@@ -113,6 +113,9 @@ type Conn struct {
 	name   string
 	out    io.Writer
 	ErrOut io.Writer
+	// Env is set for each process of the program Spawn starts, over the
+	// driver's own of the same names.
+	Env []string
 	// Boot is this driver process's, fresh for each.
 	Boot string
 	// UpdateWait bounds the program's updater, UpdateWait when zero, and
@@ -534,14 +537,14 @@ func isTerminal(fd int) bool {
 
 // runOnTerminal replaces the driver with the harness's command, its words
 // as given, so the terminal is the harness's; with SignInWord last, its
-// login in its place (SignIn).
+// login in its place (Program.SignIn).
 func runOnTerminal(name string, program Program, command []string, home string) int {
-	command, env := program.SignIn.command(command)
+	command = program.loginOf(command)
 	path, st := installed(name, program, command, home, os.Stderr)
 	if st != 0 {
 		return st
 	}
-	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), environ(env))
+	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), os.Environ())
 	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 	if errors.Is(err, syscall.ENOENT) {
 		return 127

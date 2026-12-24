@@ -371,14 +371,14 @@ func less(usage, told json.RawMessage) json.RawMessage {
 
 // failed is the wire's type for a request's error and, in Unix seconds, when
 // the limit it reports lifts, 0 where it names no time: read from ACP's own
-// sign-in code and what the profile reads of the error's typed `data`,
-// never from its words.
+// sign-in code and what the profile reads of the error's code and typed
+// `data`, never from its words.
 func failed(p *profile, e *rpcError, now time.Time) (string, int64) {
 	if e.Code == codeSignIn {
 		return "authentication", 0
 	}
 	if p.failure != nil {
-		if kind, resets := p.failure(e.Data, now); kind != "" {
+		if kind, resets := p.failure(e, now); kind != "" {
 			return kind, resets
 		}
 	}

@@ -19,7 +19,7 @@ defmodule Prima.Drivers do
   @path Path.expand("../../../locus/keeper/internal/drivers/drivers.json", __DIR__)
   @external_resource @path
 
-  @members ~w(driver binary name title program sign_in works packs beside tools)
+  @members ~w(driver binary name title program sign_in packs beside tools)
 
   # arca:bypass-ok=C — compile-time embed of the tracked declaration.
   declared = @path |> File.read!() |> Jason.decode!() |> Map.fetch!("drivers")
@@ -36,7 +36,6 @@ defmodule Prima.Drivers do
                title: driver["title"],
                command: driver["driver"] <> " " <> driver["program"],
                sign_in: %{"required" => :required, "optional" => :optional}[driver["sign_in"]],
-               works?: driver["works"],
                packs?: driver["packs"],
                beside: driver["beside"],
                tools: %{
@@ -59,10 +58,9 @@ defmodule Prima.Drivers do
   @typedoc """
   One shipped driver: the word it runs under, the row CYFR adds for it (its
   `name` and fixed `command`), the program's `title`, whether its models
-  answer unsigned (`sign_in`), whether Aqua and crew may run on it
-  (`works?`), whether it loads the person's packs (`packs?`), what else of
-  its vendor's CYFR runs it with (`beside`, nil for nothing), and what it
-  takes of a turn's tools.
+  answer unsigned (`sign_in`), whether it loads the person's packs
+  (`packs?`), what else of its vendor's CYFR runs it with (`beside`, nil for
+  nothing), and what it takes of a turn's tools.
   """
   @type t :: %{
           driver: String.t(),
@@ -70,7 +68,6 @@ defmodule Prima.Drivers do
           title: String.t(),
           command: String.t(),
           sign_in: :required | :optional,
-          works?: boolean(),
           packs?: boolean(),
           beside: String.t() | nil,
           tools: tools()

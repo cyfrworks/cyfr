@@ -1911,7 +1911,7 @@ defmodule PrismWeb.ProgramsLive do
             >
               <span class="text-read font-medium text-text-primary">{brain.title}</span>
               <span class="order-last col-span-2 text-note text-text-secondary @xl:order-none @xl:col-span-1">
-                {SetUpComponent.terminal_only(brain) || SetUpComponent.need(brain)}
+                {SetUpComponent.need(brain)}
               </span>
               <.button
                 variant="secondary"
@@ -2025,14 +2025,8 @@ defmodule PrismWeb.ProgramsLive do
                   </td>
                   <%!-- Stacked, who uses it and its memory are the row's third
                         line, each named, since no header stands above them. --%>
-                  <%!-- A program used by nobody, since it runs in its own
-                        terminal alone, says so with no label before it. --%>
                   <td
-                    class={[
-                      "col-start-1 row-start-3 px-4 pb-2 text-note text-text-secondary @4xl:py-3 @4xl:text-read",
-                      !terminal_only?(server) &&
-                        "before:mr-1 before:text-text-muted before:content-['Used_by'] @4xl:before:content-none"
-                    ]}
+                    class="col-start-1 row-start-3 px-4 pb-2 text-note text-text-secondary @4xl:py-3 @4xl:text-read before:mr-1 before:text-text-muted before:content-['Used_by'] @4xl:before:content-none"
                     data-test="used-by"
                   >
                     {used_by(server)}
@@ -2314,12 +2308,6 @@ defmodule PrismWeb.ProgramsLive do
 
   # A brain's crew members and the one Aqua runs on; any other row is used
   # by no crew member.
-  defp terminal_only?(server),
-    do: match?(%{brain: %{known: %{shipped: %{works?: false}}}}, server)
-
-  defp used_by(%{brain: %{known: %{shipped: %{works?: false} = shipped}}}),
-    do: SetUpComponent.terminal_only(shipped)
-
   defp used_by(%{brain: %{crew: []}}), do: "no crew member yet"
 
   defp used_by(%{brain: %{crew: crew, runs_on: runs_on}}),

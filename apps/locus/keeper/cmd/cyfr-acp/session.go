@@ -292,10 +292,12 @@ func readPage(result json.RawMessage, session string) (here bool, next string, e
 
 // cleanupWait bounds each request of a removal of a session a command made
 // for itself, and removalWait the whole of one by the program's own command:
-// it is removed though the command's time is over or it was stopped.
+// it is removed though the command's time is over or it was stopped. That
+// whole is inside the time a session's close is given (CloseWaitMs); a
+// signed-in Grok Build takes about 6 s of it.
 const (
 	cleanupWait = 3 * time.Second
-	removalWait = 9 * time.Second
+	removalWait = 12 * time.Second
 )
 
 // discard removes a session a command made for itself in the folder `cwd`,
@@ -303,11 +305,11 @@ const (
 // gone: by the profile's own removal, once the program that made it has
 // ended, or by its delete and its listing of that folder.
 func (d *driver) discard(o *oneOff, session, cwd string) bool {
-	if d.p.forget != nil {
+	if d.p.removal != nil {
 		o.close()
 		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
-		return d.p.forget(d, bound.Done(), session) == left{}
+		return byCommand(d, bound.Done(), session, true) == left{}
 	}
 	o.stop, o.wait = nil, cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
@@ -324,7 +326,7 @@ func deletes(m rpc) bool { return m.Error == nil || m.Error.Code == codeNotFound
 // removes says the program has a documented way to remove a session, so that
 // one of the driver's own can be made.
 func (d *driver) removes(caps agentCapabilities) bool {
-	if d.p.forget != nil {
+	if d.p.removal != nil {
 		return !d.before(d.p.forgets)
 	}
 	return caps.disposable()
@@ -449,9 +451,9 @@ func (d *driver) forget(id, session string) error {
 	if d.h != nil && (d.session == session || d.starting != nil && d.starting.session == session) {
 		return d.c.Refuse(id, "That session runs now; it is closed before it is forgotten.")
 	}
-	remove := d.p.forget
-	if remove == nil {
-		remove = deleted
+	remove := deleted
+	if d.p.removal != nil {
+		remove = func(d *driver, stop <-chan struct{}, session string) left { return byCommand(d, stop, session, false) }
 	}
 	return d.apart(func(stop <-chan struct{}) func() error {
 		ended := remove(d, stop, session)
@@ -496,32 +498,35 @@ func deleted(d *driver, stop <-chan struct{}, session string) left {
 	return unproven(d.p.title + " did not show the session as removed, so it may still be there.")
 }
 
-// agyForget removes a session with its sub-agents by the program's own
-// command (agyRemoval), and proves it by a new server that has none: one
-// that had it open goes on answering for it. The command is run only on a
-// session the server says it has, so one already absent is not asked for.
-func agyForget(d *driver, stop <-chan struct{}, session string) left {
+// byCommand removes a session with its sub-agents by the program's own
+// command (the profile's removal), and proves it by a new server that has
+// none: one that had it open goes on answering for it. The command is run only
+// on a session that is there, as `made`, one the driver just made, is: any
+// other the server is asked for first, and one already absent is removed.
+func byCommand(d *driver, stop <-chan struct{}, session string, made bool) left {
 	if d.before(d.p.forgets) {
 		return d.unremovable()
 	}
-	// The command also takes a prefix of an id, and flags: a full id alone
+	// A command may also take a prefix of an id, and flags: a full id alone
 	// reaches it.
 	if !brainwire.IsUUID(session) {
 		return plainly("That names no session of " + d.p.title + "'s.")
 	}
-	const still = " did not show the session as removed, so it may still be there"
-	here, ended := d.has(stop, session)
-	if ended != (left{}) || !here {
-		return ended
+	if !made {
+		if here, ended := d.has(stop, session); ended != (left{}) || !here {
+			return ended
+		}
 	}
-	status, err := d.ran(stop, slices.Concat(agyRemoval, []string{session})...)
+	const still = " did not show the session as removed, so it may still be there"
+	status, err := d.ran(stop, slices.Concat(d.p.removal, []string{session})...)
 	switch {
 	case errors.Is(err, brainwire.ErrNotStarted):
 		return plainly(d.p.title + " did not start to remove the session.")
 	case err != nil:
 		return unproven(fmt.Sprintf("%s%s: %v.", d.p.title, still, err))
 	}
-	if here, ended = d.has(stop, session); ended != (left{}) {
+	here, ended := d.has(stop, session)
+	if ended != (left{}) {
 		return unproven(d.p.title + still + ".")
 	}
 	if here {
@@ -530,11 +535,37 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 	return left{}
 }
 
+// word is what the program's refusal to go on with a session says of it.
+type word int
+
+const (
+	// unsaid is a refusal that says nothing of it by its types: the program's
+	// whole listing does.
+	unsaid word = iota
+	lacksIt
+	somethingElse
+)
+
+// says reads, at a start and at a removal alike, what a refusal to go on with
+// `session` says of it: that the program lacks it, by ACP's typed word naming
+// this very one; something else, by that word of another or the program's own
+// typed one (profile.saysElse), after which no listing says it is gone; or
+// nothing.
+func (p *profile) says(e *rpcError, session string) word {
+	missing, named := e.notFound()
+	switch {
+	case missing && named == session:
+		return lacksIt
+	case missing && named != "", p.saysElse != nil && p.saysElse(e):
+		return somethingElse
+	}
+	return unsaid
+}
+
 // has says whether a new process of the program has the session: one it
 // lists or loads, since it lists none before its first prompt; and it has
-// not one its whole listing lacks and that it will not load either, by its
-// code for a resource it lacks, of the one asked for. An answer that names
-// another session, or one that is neither, settles nothing.
+// not one it says it lacks, or that its whole listing lacks where its refusal
+// to load it says nothing (says).
 func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 	o, err := d.open(stop)
 	if err != nil {
@@ -555,10 +586,9 @@ func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 		return true, left{}
 	case m.Error.Code == codeSignIn:
 		return false, left{signedOut: true}
-	case unlisted:
-		if missing, named := m.Error.notFound(); missing && (named == "" || named == session) {
-			return false, left{}
-		}
+	}
+	if said := d.p.says(m.Error, session); said == lacksIt || said == unsaid && unlisted {
+		return false, left{}
 	}
 	return false, plainly(d.p.title + " did not say whether it has the session, so it was not removed.")
 }

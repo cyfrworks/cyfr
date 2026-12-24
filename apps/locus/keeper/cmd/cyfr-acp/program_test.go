@@ -27,7 +27,7 @@ var programCases = []struct {
 }{
 	{antigravity, "", "1.5.16", "1.5.15"},
 	{opencode, "FAKE_OPENCODE", "2.4.1", "2.4.0"},
-	{cursor, "FAKE_CURSOR", "2026.11.22-e9042b2", "2026.11.21-0000000"},
+	{grok, "FAKE_GROK", "2.0.25", "2.0.24"},
 }
 
 // startProgram runs the driver of `p` bound to its program, the stand-in
@@ -94,19 +94,19 @@ func TestAVersionsTerminalSequencesStayOffTheWire(t *testing.T) {
 	s.end()
 }
 
-// Each program's sign-in on a terminal is the login its vendor documents,
-// with what it adds to the environment: Cursor's alone names
-// NO_OPEN_BROWSER, and no program opened without the word has either.
+// Each program's sign-in on a terminal is the login its vendor documents, and
+// a program opened with any other word is given that word. The terminal is the
+// person's: what a driver sets for its own process of Grok is not set there.
 func TestEachProgramsSignInIsItsOwnLoginOnTheTerminal(t *testing.T) {
 	for _, c := range []struct{ driver, program, word, ran string }{
-		{"cyfr-antigravity", ".local/bin/agy", brainwire.SignInWord, "acp --login, NO_OPEN_BROWSER=unset"},
-		{"cyfr-opencode", ".opencode/bin/opencode", brainwire.SignInWord, "acp --login, NO_OPEN_BROWSER=unset"},
-		{"cyfr-cursor", ".local/bin/cursor-agent", brainwire.SignInWord, "login, NO_OPEN_BROWSER=1"},
-		{"cyfr-cursor", ".local/bin/cursor-agent", "--help", "--help, NO_OPEN_BROWSER=unset"},
+		{"cyfr-antigravity", ".local/bin/agy", brainwire.SignInWord, "acp --login, asks=unset"},
+		{"cyfr-opencode", ".opencode/bin/opencode", brainwire.SignInWord, "acp --login, asks=unset"},
+		{"cyfr-grok", ".local/bin/grok", brainwire.SignInWord, "login, asks=unset"},
+		{"cyfr-grok", ".local/bin/grok", "--help", "--help, asks=unset"},
 	} {
 		home := t.TempDir()
 		full := filepath.Join(home, c.program)
-		script := "#!/bin/sh\nprintf '%s, NO_OPEN_BROWSER=%s' \"$*\" \"${NO_OPEN_BROWSER-unset}\" > \"$HOME/ran\"\n"
+		script := "#!/bin/sh\nprintf '%s, asks=%s' \"$*\" \"${GROK_ASK_USER_QUESTION-unset}\" > \"$HOME/ran\"\n"
 		if err := errors.Join(os.MkdirAll(filepath.Dir(full), 0o755), os.WriteFile(full, []byte(script), 0o755)); err != nil {
 			t.Fatal(err)
 		}
@@ -238,28 +238,24 @@ func TestAProgramASignalEndedDidNotSayItsAccount(t *testing.T) {
 	}
 }
 
-// An earlier Antigravity is asked in ACP's way where it says it has one, and
-// otherwise cannot tell. Neither that nor Cursor's needs a session's own
-// abilities, a load among them.
-func TestAStatusByACPNeedsNoLoadAndAnEarlierAntigravityIsAskedSo(t *testing.T) {
+// An earlier Antigravity is asked in ACP's way, `auth/status`, where it says
+// it has one, and otherwise cannot tell. That needs none of a session's own
+// abilities, a load among them, and makes none.
+func TestAnEarlierAntigravityIsAskedItsAccountByACP(t *testing.T) {
 	t.Setenv("FAKE_NO_LOAD", "1")
-	for state, account := range map[string]any{"": "unknown", `{"state":"authenticated"}`: "signed_in"} {
-		t.Setenv("FAKE_AUTH_STATUS", state)
-		s := startProgram(t, cursor, "FAKE_CURSOR")
-		s.expect("hello")
-		if e := status(s); e["account"] != account {
-			t.Errorf("Cursor, %s: %v, not %v", state, e, account)
-		}
-		s.end()
-	}
-	t.Setenv("FAKE_CURSOR", "")
 	t.Setenv("FAKE_VERSION", "1.5.27")
-	for state, account := range map[string]any{"": "unknown", `{"state":"unauthenticated"}`: "signed_out"} {
+	for state, account := range map[string]any{
+		"": "unknown", `{"state":"authenticated"}`: "signed_in", `{"state":"unauthenticated"}`: "signed_out",
+		`{"state":"not_required"}`: "not_needed", `{"state":"unknown"}`: "unknown", `{"state":"another"}`: "unknown",
+	} {
 		t.Setenv("FAKE_AUTH_STATUS", state)
 		s := startProgram(t, antigravity, "")
 		s.expect("hello")
 		if e := status(s); e["version"] != "1.5.27" || e["account"] != account {
 			t.Errorf("Antigravity 1.5.27, %s: %v, not %v", state, e, account)
+		}
+		if made := fakeSessions(s.home); len(made) != 0 {
+			t.Errorf("%s: a status made a session: %v", state, made)
 		}
 		s.end()
 	}
@@ -271,7 +267,7 @@ func TestEachProgramIsUpdatedByItsVendorsOwnCommand(t *testing.T) {
 	for _, c := range []struct {
 		p              *profile
 		version, words string
-	}{{antigravity, "1.6.1", "update"}, {opencode, "opencode v2.6.6", "upgrade"}, {cursor, "2026.12.15-99da7c2", "update"}} {
+	}{{antigravity, "1.6.1", "update"}, {opencode, "opencode v2.6.6", "upgrade"}, {grok, "grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]", "update"}} {
 		s := commandStandIn(t, c.p, c.version, "", 0)
 		s.send(map[string]any{"t": "update", "id": "u1"})
 		if e := s.expect("updated"); e["change"] != "unchanged" {
@@ -325,26 +321,6 @@ func TestOpenCodesAccountIsTheConnectionsItLists(t *testing.T) {
 		}
 		if got := askedOf(s); got != "--version\nauth list --format json --standalone\n" {
 			t.Errorf("OpenCode was asked %q", got)
-		}
-		s.end()
-	}
-}
-
-// Cursor's account is ACP's `auth/status` where it says it has one, and
-// otherwise it cannot tell; no session is made for it.
-func TestCursorsAccountIsItsAuthStatusWhereItHasOne(t *testing.T) {
-	for state, account := range map[string]any{
-		"": "unknown", `{"state":"authenticated"}`: "signed_in", `{"state":"unauthenticated"}`: "signed_out",
-		`{"state":"not_required"}`: "not_needed", `{"state":"unknown"}`: "unknown", `{"state":"another"}`: "unknown",
-	} {
-		t.Setenv("FAKE_AUTH_STATUS", state)
-		s := startProgram(t, cursor, "FAKE_CURSOR")
-		s.expect("hello")
-		if e := status(s); e["account"] != account {
-			t.Errorf("%s: %v, not %v", state, e, account)
-		}
-		if made := fakeSessions(s.home); len(made) != 0 {
-			t.Errorf("%s: a status made a session: %v", state, made)
 		}
 		s.end()
 	}

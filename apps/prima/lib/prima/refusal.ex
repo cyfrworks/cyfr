@@ -1046,12 +1046,6 @@ defmodule Prima.Refusal do
          "or add a program whose talk is brain, with a kept folder and a command that starts " <>
          "with its driver"}
 
-  defp row({:crew_unready, member, :program_left_out}) when is_binary(member),
-    do:
-      {:setup_required,
-       "#{member}'s program documents no way to be given instructions, so it runs only in its " <>
-         "own terminal — choose another program or key on its card on the Aqua page"}
-
   defp row({:crew_unready, member, :signed_out}) when is_binary(member),
     do:
       {:setup_required,
