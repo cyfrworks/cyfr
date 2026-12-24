@@ -783,6 +783,7 @@ defmodule PrismWeb.SharedThreadLive do
   attr :mine, :boolean, default: false, doc: "whether the person reading wrote it"
   attr :thread_id, :string, required: true
   attr :addresses, :list, required: true
+  attr :dom, :string, required: true, doc: "where it is drawn, which its words' id begins with"
 
   @doc """
   A line of the chat as it draws it: who wrote it (`name`, credited as
@@ -790,7 +791,9 @@ defmodule PrismWeb.SharedThreadLive do
   the reader's own (`mine`) in a bubble at the right, as in a thread,
   when, in the reader's zone once the hook around it has written it (the
   chat's `LocalTimes`, the floating layer's `AquaFloat`), its words and
-  its files. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw a
+  its files. A copy of an assistant's line is read as Markdown, as the
+  thread it came from reads it (`MarkdownContent`); a person's own words
+  never are. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw a
   chat's line by it too.
 
   Its words' links (`Prima.Links.of/1`), whoever wrote them, are each
@@ -810,13 +813,23 @@ defmodule PrismWeb.SharedThreadLive do
         </span>
       </p>
       <p
-        :if={@msg.content != ""}
+        :if={@msg.content != "" and not @msg.shared_agent}
         class={[
           "whitespace-pre-wrap text-read",
           if(@mine, do: bubble_class(), else: "max-w-full text-text-primary")
         ]}
         phx-no-format
       ><%= for part <- words(@msg.content, @addresses) do %><%= case part do %><% {:visit, text, path} -> %><.link navigate={path} class="text-text-primary underline hover:text-text-secondary" data-link="visit">{text}</.link><% {:web, text} -> %><a href={text} target="_blank" rel="noopener noreferrer" class="text-text-primary underline hover:text-text-secondary" data-link="web">{text}</a><% {:text, text} -> %>{text}<% end %><% end %></p>
+      <div
+        :if={@msg.content != "" and @msg.shared_agent}
+        id={"#{@dom}-words-#{@msg.id}"}
+        phx-hook="MarkdownContent"
+        phx-update="ignore"
+        data-raw-content={@msg.content}
+        data-own={Enum.join(@addresses, " ")}
+        class="prose max-w-[60ch] text-read"
+      >
+      </div>
       <ul
         :if={@msg.attachments != []}
         class={["flex max-w-full flex-wrap gap-1", @mine && "justify-end"]}
@@ -1117,6 +1130,7 @@ defmodule PrismWeb.SharedThreadLive do
             mine={mine?(msg, @context.user_id)}
             thread_id={@thread_id}
             addresses={@addresses}
+            dom="shared"
           />
         </div>
       </div>

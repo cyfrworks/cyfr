@@ -617,7 +617,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "an answer in the panel pastes onto the External thread, attributed, and its chat shows it",
+  test "a press of Paste on an answer shows its words and the chat and posts nothing; the yes pastes it onto the External thread, attributed, and its chat shows it",
        %{conn: conn, user: user, me: me, team: team} do
     view = desktop!(conn)
     panel = beside!(view, team)
@@ -638,17 +638,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
     on_thread!(pane, you_thread.id)
     assert render(pane) =~ "They mean Friday."
 
-    html =
-      pane
-      |> element(~s(button[phx-click="paste"][phx-value-id="#{answer.id}"]))
-      |> render_click()
+    said = fn ->
+      {:ok, said} =
+        Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
 
-    assert html =~ "Pasted onto #{team.title}"
+      Enum.find(said, &(&1.content == "They mean Friday."))
+    end
 
-    {:ok, said} =
-      Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
+    pane
+    |> element(~s(button[phx-click="ask_paste"][phx-value-id="#{answer.id}"]))
+    |> render_click()
 
-    copy = Enum.find(said, &(&1.content == "They mean Friday."))
+    render(panel)
+    assert %{title: title, label: "Paste"} = ask_card(panel, "system-layer-panel")
+    assert title =~ team.title
+    assert render(panel) =~ "They mean Friday."
+    assert said.() == nil
+
+    answer_ask(panel, "system-layer-panel")
+    assert render(pane) =~ "Pasted onto #{team.title}"
+    copy = said.()
     assert copy.author == user.user_id
 
     {:ok, stored} =
@@ -4648,7 +4657,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
       line = ~s([id$="-m-#{post.id}"])
 
-      refute has_element?(pane, ~s(#{line} div.justify-end > button[phx-click="paste"]))
+      refute has_element?(pane, ~s(#{line} div.justify-end > button[phx-click="ask_paste"]))
       assert has_element?(pane, ~s(#{line} details summary), "Paste to…")
 
       assert has_element?(
@@ -4660,6 +4669,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(pane, ~s(#{line} details button[phx-value-to="#{team.id}"]), team.title)
 
       pane |> element(~s(#{line} details button[phx-value-to="#{team.id}"])) |> render_click()
+      render(panel)
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
       {:ok, said} = Sanctum.SharedThreads.messages(instance(), user.user_id, team.id)
       copy = Enum.find(said, &(&1.content == "Done here"))
       assert copy.author == user.user_id
@@ -4679,7 +4691,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       on_thread!(pane, earlier.id)
       earlier_line = ~s([id$="-m-#{said.id}"])
 
-      refute has_element?(pane, ~s(#{earlier_line} div.justify-end > button[phx-click="paste"]))
+      refute has_element?(
+               pane,
+               ~s(#{earlier_line} div.justify-end > button[phx-click="ask_paste"])
+             )
 
       assert has_element?(
                pane,

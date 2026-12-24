@@ -7,7 +7,9 @@
 // lists below are the whole sanitizer policy for assistant- and
 // user-authored markdown; loosen them only with the XSS surface in mind.
 // An element that names data-link-base has its rendered links that name
-// no address of their own resolved against that base (resolveLinks). A
+// no address of their own resolved against that base (resolveLinks), and one
+// that names data-own, this CYFR's origins, holds words another person's
+// Aqua may have written: its links are told apart by them (tellLinks). A
 // message keeps each of its line breaks; an element marked data-flow holds
 // prose wrapped at its source, whose single line breaks are spaces, so its
 // paragraphs flow to the width they are read at.
@@ -102,6 +104,41 @@ export function resolveLinks(root, base) {
   }
 }
 
+// What a link is to a CYFR of the origins own, as Prima.Links.kind/2 reads
+// one in a line's plain words: a visit's path, "web", or null for any other
+// address of this CYFR and for what is no web address.
+export function linkKind(href, own) {
+  let url
+  try { url = new URL(href) } catch { return null }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null
+  if (!own.some((origin) => new URL(origin).origin === url.origin)) return "web"
+  return /^\/visit\/shr_[\w-]+$/.test(url.pathname) && !url.search && !url.hash ? url.pathname : null
+}
+
+// Draws root's links as a line of a chat draws its own: a visit moves the
+// page to it as the page's own links do, a web address opens apart, and any
+// other link, and every picture, is its words alone.
+export function tellLinks(root, own) {
+  for (const img of root.querySelectorAll("img")) img.replaceWith(img.alt)
+  for (const a of root.querySelectorAll("a")) {
+    const kind = linkKind(a.getAttribute("href"), own)
+    if (kind === null) {
+      a.replaceWith(...a.childNodes)
+    } else if (kind === "web") {
+      a.target = "_blank"
+      a.rel = "noopener noreferrer"
+      a.title = a.href
+      a.dataset.link = "web"
+    } else {
+      a.removeAttribute("target")
+      a.setAttribute("href", kind)
+      a.dataset.phxLink = "redirect"
+      a.dataset.phxLinkState = "push"
+      a.dataset.link = "visit"
+    }
+  }
+}
+
 const MarkdownContent = {
   mounted() { this._render() },
   updated() { this._render() },
@@ -112,6 +149,8 @@ const MarkdownContent = {
       this.el.innerHTML = cleanHTML(parseMarkdown(raw, {flow: this.el.hasAttribute("data-flow")}))
       const base = this.el.getAttribute("data-link-base")
       if (base) resolveLinks(this.el, base)
+      const own = this.el.getAttribute("data-own")
+      if (own) tellLinks(this.el, own.split(" "))
     } catch (e) {
       console.error('[MarkdownContent] render failed:', e)
     }

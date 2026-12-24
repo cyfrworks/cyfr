@@ -834,7 +834,8 @@ defmodule Cyfr.Bus do
         "PrismWeb.VaultLive",
         "PrismWeb.SystemLayer.Listener",
         "PrismWeb.ShellLive",
-        "PrismWeb.AquaLive"
+        "PrismWeb.AquaLive",
+        "PrismWeb.ThreadPaneLive"
       ],
       reason:
         "a share's recipients live in other athanors and must read again what they are " <>

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {describe, test} from "node:test"
 
-import {parseMarkdown, resolveLinks} from "../../js/hooks/markdown_content.js"
+import {linkKind, parseMarkdown, resolveLinks} from "../../js/hooks/markdown_content.js"
 
 // The account service's address, as a legal page's element names it.
 const BASE = "https://cyfr.run"
@@ -63,4 +63,23 @@ describe("a legal page's links", () => {
     resolveLinks(root, BASE)
     assert.deepEqual(root.anchors.map((a) => a.attrs.href), hrefs)
   })
+})
+
+// A line of a chat that a person's Aqua wrote, read by whoever is in it.
+describe("a chat line's links", () => {
+  const own = ["https://cyfr.example", "http://localhost:4000"]
+  const visit = "/visit/shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f"
+  const cases = [
+    ["a visit of this CYFR is its path", `https://cyfr.example${visit}`, visit],
+    ["a visit at its other address too", `http://localhost:4000${visit}`, visit],
+    ["a visit with more after it is none", `https://cyfr.example${visit}?next=/vault`, null],
+    ["another address of this CYFR is none", "https://cyfr.example/vault", null],
+    ["an address that reads as this CYFR's is none", "HTTPS://CYFR.example:443/x/../vault", null],
+    ["a path of this page is none", "/vault", null],
+    ["a script is none", "javascript:alert(1)", null],
+    ["an address with a sign-in in it is none", "https://cyfr.example@evil.example/", null],
+    ["no address is none", null, null],
+    ["a web address is the web's", "https://example.com/a", "web"]
+  ]
+  for (const [name, href, kind] of cases) test(name, () => assert.equal(linkKind(href, own), kind))
 })
