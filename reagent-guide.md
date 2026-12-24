@@ -173,6 +173,9 @@ crate-type = ["cdylib"]
 wit-bindgen = { version = "=0.64.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
 futures = "0.3.31"
 
+[lints.cargo]
+unused_dependencies = "allow"
+
 [profile.release]
 opt-level = "s"
 lto = true

@@ -26,6 +26,9 @@ const Template = "[package]\n" +
 	"wit-bindgen = { version = \"=0.64.0\", default-features = false, features = [\"macros\", \"realloc\", \"async\", \"std\"] }\n" +
 	"futures = \"0.3.31\"\n" +
 	"\n" +
+	"[lints.cargo]\n" +
+	"unused_dependencies = \"allow\"\n" +
+	"\n" +
 	"[profile.release]\n" +
 	"opt-level = \"s\"\n" +
 	"lto = true\n" +
