@@ -768,16 +768,14 @@ func (s *Spawn) readLoop(conn net.Conn) {
 		draining, done := s.draining, s.done
 		s.mu.Unlock()
 		if done {
-			s.connGone(false)
-			_ = conn.Close()
+			s.connGone(conn, false)
 			return
 		}
 		var handed, fault bool
 		held, handed, fault = s.take(held, scratch)
 		switch {
 		case fault:
-			s.connGone(true)
-			_ = conn.Close()
+			s.connGone(conn, true)
 			return
 		case handed:
 			continue
@@ -785,8 +783,7 @@ func (s *Spawn) readLoop(conn net.Conn) {
 			if draining && errors.Is(end, os.ErrDeadlineExceeded) {
 				s.c.log.Warn("a released spawn's relay left its connection open past %v: it is closed, and what it had not read is lost", DrainBound)
 			}
-			s.connGone(false)
-			_ = conn.Close()
+			s.connGone(conn, false)
 			return
 		}
 		n, err := conn.Read(buf)
@@ -854,12 +851,16 @@ func (s *Spawn) take(data, scratch []byte) (rest []byte, handed, fault bool) {
 	}
 }
 
-// connGone ends what the connection held: its writer, whose waiting writes
-// are refused; a control spawn's control channel and relay stream, each
-// heard once; a fault; a held exit; and, released already, the release.
-func (s *Spawn) connGone(fault bool) {
+// connGone closes conn, the connection its reader has ended, and then ends
+// what it held: its writer, whose waiting writes are refused; a control
+// spawn's control channel and relay stream, each heard once; a fault; a held
+// exit; and, released already, the release. It is closed before any of this
+// is told, so an owner that hears the release finds nothing of the spawn
+// left (EventReleased).
+func (s *Spawn) connGone(conn net.Conn, fault bool) {
 	s.mu.Lock()
 	s.conn = nil
+	_ = conn.Close()
 	s.owed = 0
 	s.owingSince = time.Time{}
 	if s.stop != nil {
