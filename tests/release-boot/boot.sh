@@ -35,7 +35,8 @@
 #            fingerprint the database records, over `bin/cyfr rpc` while the
 #            cell runs and offline through `bin/cyfr eval` once it stopped.
 #            The fresh cell serves its sign-in page at /login, which says
-#            no one is set up yet. The running release reads none of Arca's,
+#            no one is set up yet, and every file its pages load from
+#            /assets. The running release reads none of Arca's,
 #            Sanctum's or the host's test seams, with each seam's key the probe reads and
 #            the test permission set at runtime: it still holds its slot,
 #            writes on its own pool and takes write turns, and starts every
@@ -361,6 +362,15 @@ status="$(curl -sS -m 10 --resolve "$private_host:$PORT:127.0.0.1" -o "$CELL/log
 [ "$status" = 200 ] || fail "GET $private/login answered ${status:-nothing}, not 200"
 grep -q 'data-test="not-set-up"' "$CELL/login.html" || fail "the sign-in page does not say no one is set up yet"
 echo "GET /login -> 302 to $private/login -> 200, the sign-in page saying no one is set up yet"
+
+step "the fresh CYFR serves every file its pages load from /assets"
+assets="$(grep -rhoE '~p"/assets/[^"]+"' "$ROOT/apps/cyfr/lib" | cut -d'"' -f2 | sort -u)"
+[ -n "$assets" ] || fail "no page under apps/cyfr/lib names a file of /assets"
+for asset in $assets; do
+  status="$(curl -sS -m 10 --resolve "$private_host:$PORT:127.0.0.1" -o /dev/null -w '%{http_code}' "$private$asset")" || status=""
+  [ "$status" = 200 ] || fail "GET $asset answered ${status:-nothing}, not 200: the release was built without it"
+  echo "GET $asset -> 200"
+done
 
 # Who holds the CYFR's file as `cyfr update` reads it, by the expression it
 # runs: the one `CYFR_LIVE_SLOTS=` line, holding this release and the
