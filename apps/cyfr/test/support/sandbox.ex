@@ -421,7 +421,7 @@ defmodule Cyfr.Test.Sandbox do
 
     ended =
       holding_runners(fn ->
-        between_queries(fn -> stop_descendants(test, spared, killed_roots()) end)
+        between_queries(fn -> end_descendants(test, spared, killed_roots(), swept()) end)
       end)
 
     stopped =
@@ -557,21 +557,26 @@ defmodule Cyfr.Test.Sandbox do
   # something may then be left. The suspension this replaces had the same
   # limit and said nothing.
   @doc """
-  End every process that leads back to `test` (`descendants/2`), or to
-  one of the `beside` (never ended itself), the `spared` apart: the sweep
-  of an async test, and the first step of each pass of a sync test's,
-  which ends beside the descendants the work of `killed_supervisors/0`.
-  Answers the pids it killed, or fails the test when, once those were
-  gone, it found more that it had not known.
+  End every process that leads back to `test` (`descendants/2`), the
+  `spared` apart: the sweep of an async test. Answers the pids it killed,
+  or fails the test when, once those were gone, it found more that it had
+  not known.
   """
-  @spec stop_descendants(pid(), [pid()], [pid()]) :: [pid()]
-  def stop_descendants(test, spared, beside \\ []) do
+  @spec stop_descendants(pid(), [pid()]) :: [pid()]
+  def stop_descendants(test, spared), do: end_descendants(test, spared, [], [])
+
+  # The first step of each pass of a sync test's sweep too, which ends with
+  # the descendants what leads back to one of the `beside`, the supervisors
+  # of `killed_supervisors/0`, never ended themselves. They are roots of the
+  # kill alone. What one of the `swept`, the supervisors whose turn is still
+  # to come, starts after the kills is its turn's to stop, not a process the
+  # test left unknown, whoever asked for it: a request a killed process had
+  # sent its supervisor is answered all the same, and the child names the
+  # process that asked.
+  defp end_descendants(test, spared, beside, swept) do
     sweeping(test)
     listed = Process.list()
 
-    # The `beside` are roots of the kill alone: work a supervisor starts
-    # after it, for whoever asks, is its turn's in the sweep, not a process
-    # the test left unknown.
     case listed |> origins(spared) |> trace({MapSet.new([test | beside]), []}) do
       {_reached, []} ->
         []
@@ -588,7 +593,7 @@ defmodule Cyfr.Test.Sandbox do
 
         await(killed)
 
-        case unknown(test, spared, killed, {0, []}, @reads) do
+        case unknown(test, spared, swept, killed, {0, []}, @reads) do
           {0, [], _left} ->
             killed
 
@@ -625,6 +630,8 @@ defmodule Cyfr.Test.Sandbox do
       Sanctum.ProvisioningSupervisor
     ]
   end
+
+  defp swept, do: for(name <- @supervisors, pid = whereis(name), is_pid(pid), do: pid)
 
   # Each child leads back to its supervisor through `$ancestors`.
   defp killed_roots, do: for(name <- killed_supervisors(), pid = Process.whereis(name), do: pid)
@@ -763,13 +770,14 @@ defmodule Cyfr.Test.Sandbox do
   end
 
   # Kills and awaits what leads back to the test or to anything `killed`,
-  # and reads again with those among the killed, until a read finds none
-  # (`:none`) or the reads run out (`:unread`). Answers how many it found
-  # and the first five as they were before it killed them.
-  defp unknown(_test, _spared, _killed, {count, first}, 0), do: {count, first, :unread}
+  # the children of the `swept` supervisors apart, and reads again with
+  # those among the killed, until a read finds none (`:none`) or the reads
+  # run out (`:unread`). Answers how many it found and the first five as
+  # they were before it killed them.
+  defp unknown(_test, _spared, _swept, _killed, {count, first}, 0), do: {count, first, :unread}
 
-  defp unknown(test, spared, killed, {count, first}, reads) do
-    case found([test | killed], spared) do
+  defp unknown(test, spared, swept, killed, {count, first}, reads) do
+    case Enum.reject(found([test | killed], spared), &child_of?(&1, swept)) do
       [] ->
         {count, first, :none}
 
@@ -777,7 +785,15 @@ defmodule Cyfr.Test.Sandbox do
         named = left |> Enum.take(5 - length(first)) |> Enum.map(&still_running/1)
         kill(left)
         await(left)
-        unknown(test, spared, left ++ killed, {count + length(left), first ++ named}, reads - 1)
+        found = {count + length(left), first ++ named}
+        unknown(test, spared, swept, left ++ killed, found, reads - 1)
+    end
+  end
+
+  defp child_of?(pid, supervisors) do
+    case Process.info(pid, :parent) do
+      {:parent, parent} -> parent in supervisors
+      nil -> false
     end
   end
 

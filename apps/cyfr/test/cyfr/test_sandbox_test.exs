@@ -860,6 +860,74 @@ defmodule Cyfr.Test.SandboxTest do
     assert left == [], "#{length(left)} processes outlived a sweep that failed"
   end
 
+  describe "a start a killed process had asked a supervisor for" do
+    setup do
+      # Started before the sandbox, so the sweep spares it: it lets the
+      # supervisor go on once the process that asked has been killed.
+      release =
+        spawn(fn ->
+          Process.flag(:priority, :high)
+
+          receive do
+            {:release, supervisor, once} ->
+              ref = Process.monitor(once)
+              receive do: ({:DOWN, ^ref, :process, ^once, _reason} -> :sys.resume(supervisor))
+          end
+        end)
+
+      collector = spawn(fn -> collect(%{}) end)
+
+      # Registered before the sandbox, so it runs after the sweep.
+      on_exit(fn ->
+        send(collector, {:reports, self()})
+        assert_receive {:reports, reports}, 5_000
+        assert [{started, :started}] = Map.to_list(reports)
+        refute Process.alive?(started), "what the supervisor started outlived the sweep"
+      end)
+
+      Sandbox.setup!()
+      {:ok, collector: collector, release: release}
+    end
+
+    # As a fill killed while it asks for its keeper: the supervisor answers
+    # the request it finds, and the child names the process that asked. The
+    # sweep waits for the end of everything it killed before it reads again,
+    # and a process with a large table is long in ending, so the child runs
+    # by then.
+    test "is stopped in its supervisor's turn, and is nothing the test left unknown",
+         %{collector: collector, release: release} do
+      supervisor = Process.whereis(Sanctum.ProvisioningSupervisor)
+      :ok = :sys.suspend(supervisor)
+
+      asking =
+        spawn(fn ->
+          Task.Supervisor.start_child(supervisor, fn ->
+            send(collector, {:report, self(), :started})
+            Process.sleep(:infinity)
+          end)
+        end)
+
+      send(release, {:release, supervisor, asking})
+
+      Prima.Test.Wait.wait_until(
+        fn -> Process.info(supervisor, :message_queue_len) == {:message_queue_len, 1} end,
+        5_000,
+        "the start to be asked for"
+      )
+
+      test = self()
+
+      spawn(fn ->
+        table = :ets.new(:large, [])
+        :ets.insert(table, for(n <- 1..500_000, do: {n}))
+        send(test, :filled)
+        Process.sleep(:infinity)
+      end)
+
+      assert_receive :filled, 10_000
+    end
+  end
+
   test "a kill pass gives the caller back the priority it had" do
     for priority <- [:low, :normal, :high, :max] do
       was = Process.flag(:priority, priority)
