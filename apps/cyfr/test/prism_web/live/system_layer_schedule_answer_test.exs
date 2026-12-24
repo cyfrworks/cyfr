@@ -218,7 +218,7 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
            "<script>alert(1)</script> **bold**"},
           {long, "Answered\\s+\\d", long},
           {%{"ok" => %{"branch" => "main", "failed" => 2}}, "Answered\\s+\\d",
-           ~s({"branch":"main","failed":2})},
+           ~s({\n  "branch": "main",\n  "failed": 2\n})},
           {%{"err" => %{"message" => "No such repository"}}, "Answered with an error\\s+\\d",
            "No such repository"},
           # Told by when it was due: it may never have started.

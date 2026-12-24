@@ -30,7 +30,7 @@ defmodule Opus.Schedules.AnswerTest do
 
   test "an answer reads as its text, anything else as its JSON, an error as its own sentence" do
     assert Answer.text({:answer, "red\non main"}) == "red\non main"
-    assert Answer.text({:answer, %{"count" => 2}}) == ~s({"count":2})
+    assert Answer.text({:answer, %{"count" => 2}}) == ~s({\n  "count": 2\n})
 
     for error <- [
           "GitHub said no",

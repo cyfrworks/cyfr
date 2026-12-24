@@ -338,7 +338,7 @@ defmodule Opus.Schedules.ProviderTest do
 
       for {answer, ended, text} <- [
             {long, "answer", long},
-            {%{"ok" => %{"n" => 1}}, "answer", ~s({"n":1})},
+            {%{"ok" => %{"n" => 1}}, "answer", ~s({\n  "n": 1\n})},
             {%{"err" => %{"message" => "No such repository"}}, "error", "No such repository"},
             {{:failed, "It timed out."}, "failed", "It timed out."}
           ] do
