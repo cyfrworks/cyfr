@@ -309,7 +309,7 @@ func (d *driver) discard(o *oneOff, session, cwd string) bool {
 		o.close()
 		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
-		return byItsCommand(d, bound.Done(), session) == left{}
+		return byCommand(d, bound.Done(), session, true) == left{}
 	}
 	o.stop, o.wait = nil, cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
@@ -453,7 +453,7 @@ func (d *driver) forget(id, session string) error {
 	}
 	remove := deleted
 	if d.p.removal != nil {
-		remove = byCommand
+		remove = func(d *driver, stop <-chan struct{}, session string) left { return byCommand(d, stop, session, false) }
 	}
 	return d.apart(func(stop <-chan struct{}) func() error {
 		ended := remove(d, stop, session)
@@ -501,8 +501,9 @@ func deleted(d *driver, stop <-chan struct{}, session string) left {
 // byCommand removes a session with its sub-agents by the program's own
 // command (the profile's removal), and proves it by a new server that has
 // none: one that had it open goes on answering for it. The command is run only
-// on a session the server says it has, so one already absent is not asked for.
-func byCommand(d *driver, stop <-chan struct{}, session string) left {
+// on a session that is there, as `made`, one the driver just made, is: any
+// other the server is asked for first, and one already absent is removed.
+func byCommand(d *driver, stop <-chan struct{}, session string, made bool) left {
 	if d.before(d.p.forgets) {
 		return d.unremovable()
 	}
@@ -511,15 +512,11 @@ func byCommand(d *driver, stop <-chan struct{}, session string) left {
 	if !brainwire.IsUUID(session) {
 		return plainly("That names no session of " + d.p.title + "'s.")
 	}
-	if here, ended := d.has(stop, session); ended != (left{}) || !here {
-		return ended
+	if !made {
+		if here, ended := d.has(stop, session); ended != (left{}) || !here {
+			return ended
+		}
 	}
-	return byItsCommand(d, stop, session)
-}
-
-// byItsCommand is byCommand of a session known to be there, as one the
-// driver just made is.
-func byItsCommand(d *driver, stop <-chan struct{}, session string) left {
 	const still = " did not show the session as removed, so it may still be there"
 	status, err := d.ran(stop, slices.Concat(d.p.removal, []string{session})...)
 	switch {
@@ -538,12 +535,37 @@ func byItsCommand(d *driver, stop <-chan struct{}, session string) left {
 	return left{}
 }
 
+// word is what the program's refusal to go on with a session says of it.
+type word int
+
+const (
+	// unsaid is a refusal that says nothing of it by its types: the program's
+	// whole listing does.
+	unsaid word = iota
+	lacksIt
+	somethingElse
+)
+
+// says reads, at a start and at a removal alike, what a refusal to go on with
+// `session` says of it: that the program lacks it, by ACP's typed word naming
+// this very one; something else, by that word of another or the program's own
+// typed one (profile.saysElse), after which no listing says it is gone; or
+// nothing.
+func (p *profile) says(e *rpcError, session string) word {
+	missing, named := e.notFound()
+	switch {
+	case missing && named == session:
+		return lacksIt
+	case missing && named != "", p.saysElse != nil && p.saysElse(e):
+		return somethingElse
+	}
+	return unsaid
+}
+
 // has says whether a new process of the program has the session: one it
 // lists or loads, since it lists none before its first prompt; and it has
-// not one its whole listing lacks and that it will not load either, by its
-// code for a resource it lacks (or the profile's absent), of the one asked
-// for. An answer that names
-// another session, or one that is neither, settles nothing.
+// not one it says it lacks, or that its whole listing lacks where its refusal
+// to load it says nothing (says).
 func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 	o, err := d.open(stop)
 	if err != nil {
@@ -564,12 +586,9 @@ func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 		return true, left{}
 	case m.Error.Code == codeSignIn:
 		return false, left{signedOut: true}
-	case unlisted && d.p.absent != nil && d.p.absent(m.Error):
+	}
+	if said := d.p.says(m.Error, session); said == lacksIt || said == unsaid && unlisted {
 		return false, left{}
-	case unlisted:
-		if missing, named := m.Error.notFound(); missing && (named == "" || named == session) {
-			return false, left{}
-		}
 	}
 	return false, plainly(d.p.title + " did not say whether it has the session, so it was not removed.")
 }

@@ -19,7 +19,8 @@ exactly its members.
 - A new session has the start's instructions as its rules, its model and
   effort, and CYFR's tools under a name of the session's own; a session
   resumed in a new process is handed the start's instructions at the head of
-  its first prompt.
+  its first prompt. Both are whole at the length of a day's, the words Aqua
+  ships with twice over, though Grok leaves the text of so long a file out.
 - CYFR's tool, which Grok calls through a tool of its own after asking leave,
   is an ask and no question, answered to the program; two sessions at
   once are each answered their own.
@@ -29,8 +30,8 @@ exactly its members.
   an ask.
 - A command left running is told until it ends, and what Grok then says by
   itself is the next work's.
-- A post while a prompt runs is `later`, and a close cancels the turn and ends
-  the program.
+- A post while a prompt runs is `later`, and a close cancels the turn, which
+  the program is told, and ends the program.
 - A session not there is `gone`; a forget deletes that session alone.
 - Nothing of the program's standard error, its folder or its sign-in reaches
   a line of the driver's, and on a terminal the program runs unchanged.
@@ -65,8 +66,9 @@ FILES = {
     "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "path": {"type": "string"}},
                    "required": ["action", "path"]},
 }
-SYSTEM = "You are a crew member of this athanor."
-LATER = "You are its cook now."
+with open(os.path.join(ROOT, "seed", "aqua", "aqua.md"), encoding="utf-8") as _shipped:
+    SYSTEM = _shipped.read() * 2
+LATER = "You are its cook now.\n" + SYSTEM + "Check your wording today."
 TIMEOUT_S = 60
 
 
@@ -268,6 +270,8 @@ def main():
         seen += d.lines
         d.close()
         eventually(lambda: not harnesses(stack), "the closed sessions' programs to end")
+        at_end = json.loads(probe_run(c, "kept", f'cat "$HOME/.grok/sessions/{first}.json"'))
+        expect(at_end.get("cancelled") is True, "the close cancelled the turn, as the program was told", sorted(at_end))
 
         # ————— a new process goes on with the session —————
         d = Driver(c, "brain-two")
@@ -275,7 +279,8 @@ def main():
         expect(again["session"] == first and again["fresh"] is False, "the session goes on", again)
         work(d, "trn_3")
         words = said(post(d, "trn_3", "hello"))
-        expect("opened by resume" in words and f"rules {SYSTEM}" in words and f"session:\\n{LATER}\"]" in words,
+        led = json.dumps("Your current instructions, in place of any given earlier in this session:\n" + LATER, ensure_ascii=False)
+        expect("opened by resume" in words and f"rules {SYSTEM}" in words and f"led by [{led}]" in words,
                "it keeps the instructions it began with, and the start's own lead the prompt in their place", words)
         expect("led by []" in said(post(d, "trn_3", "hello")), "they are handed once")
 

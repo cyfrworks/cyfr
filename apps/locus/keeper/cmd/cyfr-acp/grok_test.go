@@ -37,14 +37,17 @@ import (
 //	params      replies with what the session, the prompt and its process were given
 //	files       calls CYFR's `files` through its session's server
 //	theirs      calls a tool of the person's server `github`
+//	calls:K     calls the MCP tool `K`, `OURS` in it the name of CYFR's server
+//	unmetered   replies, its model service having given no usage
+//	usage:J     replies with the usage J, "" for none
 //	remove       asks leave to run a command; refused, it ends the turn cancelled
 //	sub-agent   starts one that says words, runs a command and calls CYFR's `files`
 //	background  leaves `make watch` running; stirred, it ends it and works on
 //	slow        streams, then waits for the turn's cancel
 //	fails:E     answers with the JSON-RPC error E
 //
-// FAKE_SIGNED_OUT refuses each session; FAKE_CLEAN is its removal's, as
-// Antigravity's stand-in has it.
+// FAKE_SIGNED_OUT refuses each session; FAKE_HELD says another of its processes
+// holds each; FAKE_CLEAN is its removal's, as Antigravity's stand-in has it.
 func fakeGrok() int {
 	home, args := os.Getenv("HOME"), os.Args[1:]
 	switch words := strings.Join(args, " "); {
@@ -125,12 +128,16 @@ func fakeGrok() int {
 		says := func(marked bool, text string) {
 			update(marked, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}})
 		}
+		usage := map[string]any{"inputTokens": 2000, "outputTokens": 100, "totalTokens": 2100, "cachedReadTokens": 1200, "cacheCreationTokens": 50,
+			"reasoningTokens": 40, "modelCalls": 2, "numTurns": 1, "modelUsage": map[string]any{model: map[string]any{"inputTokens": 2000}}}
 		over := func(stop string) {
+			meta := map[string]any{"sessionId": session, "promptId": prompt, "modelId": model, "usage": usage}
+			if usage[""] != nil {
+				delete(meta, "usage")
+			}
 			write(map[string]any{"jsonrpc": "2.0", "method": "_x.ai/session_notification", "params": map[string]any{"sessionId": session,
 				"update": map[string]any{"sessionUpdate": "turn_completed", "prompt_id": prompt, "stop_reason": stop}}})
-			answer(id, map[string]any{"stopReason": stop, "_meta": map[string]any{"sessionId": session, "promptId": prompt, "modelId": model,
-				"usage": map[string]any{"inputTokens": 2000, "outputTokens": 100, "totalTokens": 2100, "cachedReadTokens": 1200, "cacheCreationTokens": 50,
-					"reasoningTokens": 40, "modelCalls": 2, "modelUsage": map[string]any{}}}})
+			answer(id, map[string]any{"stopReason": stop, "_meta": meta})
 		}
 		// calls shows a call as Grok does, asks leave for it, and says whether it
 		// was given it.
@@ -173,6 +180,18 @@ func fakeGrok() int {
 			says(true, "It said: "+mcp(true, "call_1", server, "files"))
 		case words == "theirs":
 			says(true, mcp(true, "call_1", "github", "search"))
+		case strings.HasPrefix(words, "calls:"):
+			key := strings.ReplaceAll(strings.TrimPrefix(words, "calls:"), "OURS", server)
+			calls(true, "call_1", key, "other", "always allow", map[string]any{"variant": "MCPTool", "tool_name": key, "tool_input": map[string]any{}})
+			ends(true, "call_1", "completed", map[string]any{"type": "MCP"})
+		case words == "unmetered":
+			usage = map[string]any{"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "cachedReadTokens": 0, "cacheCreationTokens": 0,
+				"reasoningTokens": 0, "modelCalls": 0, "numTurns": 0}
+			says(true, "Hello.")
+		case strings.HasPrefix(words, "usage:"):
+			usage = map[string]any{"": "none"}
+			_ = json.Unmarshal([]byte(strings.TrimPrefix(words, "usage:")), &usage)
+			says(true, "Hello.")
 		case words == "remove":
 			if !calls(true, "call_1", "Execute `rm x`", "execute", "Yes, and don't ask again for bash commands", map[string]any{"variant": "Bash", "command": "rm x"}) {
 				ends(true, "call_1", "failed", nil)
@@ -260,6 +279,10 @@ func fakeGrok() int {
 				begun(m.ID, params, true)
 			case "session/resume", "session/load":
 				id, _ := params["sessionId"].(string)
+				if os.Getenv("FAKE_HELD") != "" {
+					fail(m.ID, `{"code":-32600,"message":"The session is open in another process.","data":{"code":"held_by_other_process"}}`)
+					break
+				}
 				if !slices.ContainsFunc(fakeSessions(home), func(s [2]string) bool { return s[0] == id }) {
 					missing(m.ID)
 					break
@@ -328,8 +351,7 @@ func TestGroksInstructionsAreASessionsRulesAndLeadALaterStart(t *testing.T) {
 	if len(blocks) != 2 || given["session"].(map[string]any)["_meta"] != nil {
 		t.Fatalf("the instructions lead the prompt, and are no rules: %v", given)
 	}
-	resource, _ := blocks[0].(map[string]any)["resource"].(map[string]any)
-	if text, _ := resource["text"].(string); !strings.HasPrefix(text, "Your current instructions") || !strings.HasSuffix(text, "\nbe brief") {
+	if text, _ := blocks[0].(map[string]any)["text"].(string); !strings.HasPrefix(text, "Your current instructions") || !strings.HasSuffix(text, "\nbe brief") {
 		t.Fatalf("they are the start's own, in place of any before: %v", blocks[0])
 	}
 	if again := sessionGiven(r, "stp_3"); len(again["prompt"].([]any)) != 1 {
@@ -365,6 +387,27 @@ func TestGroksCallOfCYFRsIsAnAskAndThePersonsServersAQuestion(t *testing.T) {
 	}
 	if own := ofType(s.until("idle"), "own"); len(own) != 2 || own[0]["name"] != "mcp:github/search" {
 		t.Fatalf("it is a row under its server: %v", own)
+	}
+}
+
+// A call is CYFR's by the whole name of one of the start's tools: one of a
+// server of the person's whose name begins with CYFR's, and Grok's own sign-in
+// tool under CYFR's name, are each the person's to allow, and rows of Grok's.
+func TestGroksCallUnderANameLikeCYFRsIsAQuestion(t *testing.T) {
+	for _, key := range []string{"OURS__one__files", "OURS___files", "OURS__mcp_auth"} {
+		s := startGrok(t, "")
+		startFresh(s, map[string]any{})
+		q, got := asked(t, s, "calls:"+key)
+		if about := q["about"].(map[string]any); len(ofType(got, "ask")) != 0 || !strings.HasPrefix(q["text"].(string), s.d.server) || about["name"] != "other" {
+			t.Fatalf("%s is the person's to allow: %v", key, got)
+		}
+		if e := reply(s, "rpl_1", q["question"].(string), map[string]any{"outcome": "chosen", "choice": "allow-once"}); e["t"] != "accepted" {
+			t.Fatalf("their answer is taken: %v", e)
+		}
+		if own := ofType(s.until("idle"), "own"); len(own) != 2 {
+			t.Fatalf("%s is a row of Grok's own: %v", key, own)
+		}
+		s.end()
 	}
 }
 
@@ -418,7 +461,7 @@ func TestGroksSubAgentSaysNothingInTheMembersPlace(t *testing.T) {
 
 // A command Grok let run on is told by its process until that ends, and the
 // turn Grok then begins by itself is the next work's, its words its own: the
-// ended command's last update is none of it.
+// ended command's last update is none of it, and its end is told once.
 func TestGroksBackgroundCommandRunsOnAndItsTurnAfterIsTheNextWork(t *testing.T) {
 	soon(t)
 	s := startGrok(t, "")
@@ -429,23 +472,19 @@ func TestGroksBackgroundCommandRunsOnAndItsTurnAfterIsTheNextWork(t *testing.T) 
 		t.Fatalf("the command runs on past the answer: %v", got)
 	}
 	stir(s)
-	for on := []any{""}; len(on) != 0; {
-		e := s.next()
-		if e["t"] == "woke" {
-			worked(s, "b")
-			got := s.until("idle")
-			if saidOf(got) != "It ended." || len(ofType(got, "own")) != 0 || got[len(got)-1]["work"] != "trn_b" {
-				t.Fatalf("its own turn is its words: %v", got)
-			}
-			return
-		}
-		if e["t"] != "background" {
-			t.Fatalf("nothing else comes before its turn: %v", e)
-		}
-		on, _ = e["on"].([]any)
-		if len(on) == 0 {
-			on = []any{""}
-		}
+	// The command's end is told by its process and the turn by its words, in
+	// either order.
+	before := s.until("woke")
+	if len(before) > 1+len(ofType(before, "background")) {
+		t.Fatalf("nothing else comes before its turn: %v", before)
+	}
+	s.send(map[string]any{"t": "work", "id": "wrk_b", "work": "trn_b"})
+	got = s.until("idle")
+	if saidOf(got) != "It ended." || len(ofType(got, "own")) != 0 || got[len(got)-1]["work"] != "trn_b" {
+		t.Fatalf("its own turn is its words: %v", got)
+	}
+	if told := ofType(append(before, got...), "background"); len(told) != 1 || fmt.Sprint(told[0]["on"]) != "[]" {
+		t.Fatalf("the command's end is told, once: %v", told)
 	}
 }
 
@@ -476,8 +515,22 @@ func TestGroksUsageCountsItsCachedInputOnce(t *testing.T) {
 	}
 }
 
+// Where its model service gave no usage Grok writes zeros, as recorded at
+// 2.0.25: nothing measured them, and none is told, as where Grok gives none.
+func TestGroksZerosNobodyMeasuredAreNoUsage(t *testing.T) {
+	s := startGrok(t, "")
+	startFresh(s, map[string]any{})
+	for i, words := range []string{"unmetered", "usage:", "usage:null"} {
+		postText(s, "stp_"+strconv.Itoa(i), "trn_1", words)
+		if usage := ofType(s.until("idle"), "usage"); len(usage) != 1 || usage[0]["accounting"] != "unavailable" || usage[0]["models"] != nil {
+			t.Fatalf("%s is no usage: %v", words, usage)
+		}
+	}
+}
+
 // An error is typed by its model service's status, or by Grok's own code of a
-// rate limit, as each was recorded at 2.0.25.
+// rate limit, as each was recorded at 2.0.25. One of a credential names both
+// that it may be of.
 func TestGroksFailureIsTypedByItsStatus(t *testing.T) {
 	s := startGrok(t, "")
 	startFresh(s, map[string]any{})
@@ -493,6 +546,8 @@ func TestGroksFailureIsTypedByItsStatus(t *testing.T) {
 		got := s.until("idle")
 		if e := ofType(got, "error"); len(e) != 1 || e[0]["type"] != c[1] {
 			t.Errorf("%s reads %s: %v", c[0], c[1], e)
+		} else if words := e[0]["message"].(string); c[1] == "authentication" && (!strings.Contains(words, "sign in again") || !strings.Contains(words, "key set for the model")) {
+			t.Errorf("a refused credential is the sign-in or the model's key: %q", words)
 		}
 	}
 }
@@ -528,6 +583,25 @@ func TestGroksForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
 	g := startGrok(t, s.home)
 	if e := resumed(g, first, filesTool); e["t"] != "gone" {
 		t.Fatalf("a session neither resumed, loaded nor listed is gone: %v", e)
+	}
+}
+
+// A session another process of Grok's holds is left out of its listing, and is
+// never gone: a start ends uncertain, and a removal runs nothing.
+func TestGroksSessionHeldElsewhereIsNeverGone(t *testing.T) {
+	s := startGrok(t, "")
+	held := startFresh(s, map[string]any{})
+	s.end()
+	t.Setenv("FAKE_HELD", "1")
+	r := startGrok(t, s.home)
+	if e := resumed(r, held, filesTool); e["t"] != "ending" || e["why"] != "uncertain" {
+		t.Fatalf("Grok said it is held, not that it lacks it: %v", e)
+	}
+	f := startGrok(t, s.home)
+	f.expect("hello")
+	f.send(map[string]any{"t": "forget", "id": "obx_1", "session": held})
+	if e := f.next(); e["t"] != "refused" || len(fakeSessions(s.home)) != 1 {
+		t.Fatalf("it is not forgotten: %v", e)
 	}
 }
 

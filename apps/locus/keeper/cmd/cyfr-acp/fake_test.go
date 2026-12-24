@@ -114,12 +114,12 @@ import (
 // rest after, as OpenCode 2.6.6 does on a slow start;
 // FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
-// instructions; FAKE_NO_EMBED takes no embedded context, Antigravity's only
-// place for them otherwise; FAKE_VERSION is the version it names to `--version`;
+// instructions; FAKE_VERSION is the version it names to `--version`;
 // FAKE_MODE is the session's mode, and FAKE_NO_MODE offers none; FAKE_NO_LIST never lists the tools;
 // FAKE_STEER_FAIL answers a second prompt with that code at once, and
 // FAKE_CONFIRM_LATE confirms a steer only after the turn's call reached the
-// socket; FAKE_BAD_SESSION answers session/new with no session id;
+// socket; FAKE_BAD_SESSION answers session/new with no session id, and
+// FAKE_SHORT_ID is the one it names in place of a UUID;
 // FAKE_ASK_AT_NEW asks a permission before it answers session/new;
 // FAKE_DEAF reads nothing more once it has answered initialize, and ends once
 // its input is closed;
@@ -1010,7 +1010,7 @@ func fakeACP() int {
 				if os.Getenv("FAKE_NO_RESUME") == "" {
 					sessionCaps["resume"] = map[string]any{}
 				}
-				caps := map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "promptCapabilities": map[string]any{"image": true, "audio": false, "embeddedContext": os.Getenv("FAKE_NO_EMBED") == ""},
+				caps := map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "promptCapabilities": map[string]any{"image": true, "audio": false, "embeddedContext": true},
 					"sessionCapabilities": sessionCaps, "auth": auth,
 					"_meta": map[string]any{"antigravity": map[string]any{"tier": true, "systemPrompt": map[string]any{"append": true}}}}
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps,
@@ -1030,7 +1030,7 @@ func fakeACP() int {
 					continue
 				}
 				state.Lock()
-				state.session = brainwire.NewUUID()
+				state.session = cmp.Or(os.Getenv("FAKE_SHORT_ID"), brainwire.NewUUID())
 				if oc {
 					state.session = "ses_" + strings.ReplaceAll(brainwire.NewUUID(), "-", "")[:26]
 				}

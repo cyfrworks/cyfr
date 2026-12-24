@@ -30,8 +30,9 @@
 // - A prompt is a turn, by the words of its last text block: `hello` runs
 //   its own `read_file` and replies naming the session, the request that
 //   opened it in this process, its config, the
-//   tools its servers offered, the prompt's text blocks, how many prompts
-//   the session held before and the instructions this prompt embedded;
+//   tools its servers offered, the prompt's text blocks that are not the
+//   assistant's own, how many prompts the session held before and the
+//   instructions, the assistant's own block, that led this prompt;
 //   `read` calls CYFR's `files` through its server, as a person whose
 //   settings allow that server has it, and replies with the answer; `ask`
 //   asks for a permission first (`session/request_permission`), as agy does
@@ -123,9 +124,9 @@ const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const answer = (id, result) => out({ jsonrpc: '2.0', result, id });
 const fail = (id, code, message) => out({ jsonrpc: '2.0', error: { code, message }, id });
 
-// The session this process holds, and the instructions a prompt embedded.
+// The session this process holds, and the instructions that led a prompt.
 let session = null;
-let embedded = '';
+let handed = '';
 let openedBy = '';
 const update = (u) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session.id, update: u } });
 
@@ -303,9 +304,9 @@ async function turn(words, params, earlier) {
     update(call);
     const read = fs.readFileSync(where, 'utf8');
     update({ ...call, sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: read, content: [{ type: 'content', content: { type: 'text', text: read } }] });
-    const blocks = params.prompt.filter((b) => b.type === 'text').length;
+    const blocks = params.prompt.filter((b) => b.type === 'text' && !b.annotations).length;
     reply(`Hello from the fake Antigravity: session ${session.id}, opened by ${openedBy}, model ${current.model}, effort ${current.thought_level}, mode ${current.mode}, `
-      + `tools ${offered().join(',')}, blocks ${blocks}, earlier ${earlier}, instructions ${JSON.stringify(embedded)}.`);
+      + `tools ${offered().join(',')}, blocks ${blocks}, earlier ${earlier}, instructions ${JSON.stringify(handed)}.`);
   } else if (await asks(words)) {
     // The program's own questions.
   } else if (words.includes('read') || words.includes('ask')) {
@@ -395,7 +396,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       const texts = (p.prompt || []).filter((b) => b.type === 'text').map((b) => b.text);
       const words = texts[texts.length - 1] ?? '';
       const earlier = session.history.length;
-      embedded = (p.prompt || []).find((b) => b.resource?.uri === 'cyfr://instructions')?.resource.text ?? '';
+      handed = (p.prompt || []).find((b) => b.annotations?.audience?.join() === 'assistant')?.text ?? '';
       heard(words, p._meta?.cyfr?.post);
       if (active !== null) {
         const before = active;

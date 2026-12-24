@@ -23,14 +23,15 @@
 //   is not there. `session/list` lists the sessions that had a prompt.
 // - A prompt is a turn, by the words of its last text block: `hello` replies
 //   naming the session, the request that opened it in this process, its model,
-//   effort and rules, the tools its servers offered, what led the prompt and
+//   effort and rules, the tools its servers offered, what led the prompt as its
+//   model reads it, an embedded file past 5,000 tokens as a reference alone, and
 //   how many prompts the session held before; `read` calls CYFR's `files`
 //   through its own `use_tool`, after a permission; `remove` asks leave to run a
 //   command and, refused, ends the whole turn cancelled; `helper` has a
 //   sub-agent say words and call CYFR's `files`, whose updates carry no turn's
 //   `promptId`; `watch` leaves a command running, and once that has ended
 //   says so in a turn of its own; `slow` streams a first part and waits for
-//   its cancel. Every other update carries the turn's `promptId`, and the usage
+//   its cancel, which the session's file then says came. Every other update carries the turn's `promptId`, and the usage
 //   is in the answer's `_meta`.
 // - It writes a canary to its stderr, to its folder and to its stand-in
 //   sign-in, none of which the driver may pass on.
@@ -76,6 +77,10 @@ const options = () => [option('model', 'model', Object.keys(EFFORTS)),
 const out = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const answer = (id, result) => out({ id, result });
 const fail = (id, code, message, data) => out({ id, error: { code, message, ...(data ? { data } : {}) } });
+
+// An embedded file as Grok gives it to its model: one past its limit is named,
+// its text left out.
+const attached = ({ uri, text }) => (text.length / 4 > 5000 ? `<file path="${uri}" skipped="true">file too large</file>` : text);
 
 let session = null;
 let openedBy = '';
@@ -123,7 +128,8 @@ async function turn(id, blocks) {
     ...(marked ? { _meta: { promptId: prompt, turnStartMs: Date.now() } } : {}) } });
   const says = (text, marked = true) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }, marked);
   const over = (stopReason) => answer(id, { stopReason, _meta: { sessionId: session.id, promptId: prompt, modelId: current.model,
-    usage: { inputTokens: 2000, outputTokens: 100, totalTokens: 2100, cachedReadTokens: 1200, cacheCreationTokens: 0, reasoningTokens: 0 } } });
+    usage: { inputTokens: 2000, outputTokens: 100, totalTokens: 2100, cachedReadTokens: 1200, cacheCreationTokens: 0, reasoningTokens: 0,
+      modelCalls: 1, numTurns: 1, modelUsage: { [current.model]: { inputTokens: 2000 } } } } });
   // Whether the person lets the call `call` run.
   const lets = (call, title, kind, rawInput, marked = true) => new Promise((done) => {
     update({ sessionUpdate: 'tool_call', toolCallId: call, title: kind === 'execute' ? 'run_terminal_command' : 'use_tool', rawInput }, marked);
@@ -148,7 +154,7 @@ async function turn(id, blocks) {
   if (said.includes('hello')) {
     says(`Hello from the fake Grok: session ${session.id}, opened by ${openedBy}, model ${current.model}, effort ${current.reasoning_effort}, `);
     says(`rules ${session.rules}, tools ${servers.flatMap((s) => s.tools.map((tool) => `${s.name}__${tool}`)).join(',')}, `
-      + `led by ${JSON.stringify(blocks.slice(0, -1).map((b) => b.resource?.text ?? b.text))}, earlier ${session.prompts - 1}.`);
+      + `led by ${JSON.stringify(blocks.slice(0, -1).map((b) => (b.resource ? attached(b.resource) : b.text)))}, earlier ${session.prompts - 1}.`);
   } else if (said.includes('read')) {
     says(`The file says: ${await files('call-read')}`);
   } else if (said.includes('remove')) {
@@ -218,6 +224,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       turn(id, p.prompt);
       return undefined;
     case 'session/cancel':
+      session.cancelled = true;
+      save();
       return cancelled?.();
     case 'session/close':
       return answer(id, {});

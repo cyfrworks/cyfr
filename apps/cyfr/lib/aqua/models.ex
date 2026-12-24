@@ -277,9 +277,8 @@ defmodule Aqua.Models do
   What is known of the program `agent` names, at its row's epoch
   (`Opus.Brain.known/3`): how it stands, its version and its account, as its
   last status answered them, and what it last listed. It never asks the
-  program. Nothing is known of a name whose row does not stand as a brain's, one left
-  out of Aqua and crew standing all the same, or of an agent that names no
-  program. With it, `shipped`, what CYFR ships of the
+  program. Nothing is known of a name whose row does not stand as a brain's,
+  or of an agent that names no program. With it, `shipped`, what CYFR ships of the
   driver that row runs (`Prima.Drivers`), nil where nothing is known: what a
   page says of a program is that driver's, whatever the row is called.
   """

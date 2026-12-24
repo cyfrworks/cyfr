@@ -5522,7 +5522,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert has_element?(
                  view,
                  form <> ~s( select[data-test="access"][disabled] option),
-                 "Full access, no approvals"
+                 "Build"
                )
       end
 
@@ -9270,13 +9270,13 @@ defmodule PrismWeb.AquaLiveTest do
     do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
 
   defp driver_access("cyfr-antigravity" <> _rest),
-    do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
+    do: [%{"id" => "full-access", "name" => "Default"}]
 
   defp driver_access("cyfr-opencode" <> _rest),
-    do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
+    do: [%{"id" => "full-access", "name" => "Build"}]
 
   defp driver_access("cyfr-grok" <> _rest),
-    do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
+    do: [%{"id" => "full-access", "name" => "Agent"}]
 
   @backends_root :crypto.strong_rand_bytes(32)
 

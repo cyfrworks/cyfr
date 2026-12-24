@@ -37,11 +37,6 @@ type profile struct {
 	// steers says a second prompt while a turn runs steers that turn;
 	// otherwise a post mid-turn is answered `later`.
 	steers bool
-	// audience says the program hands a text block whose audience is the
-	// assistant alone to its model outside the person's message, its
-	// documented place for context, which carries the instructions where it
-	// advertises no `systemPrompt`.
-	audience bool
 	// rules says a new session takes the instructions as the `rules` of its
 	// `_meta`, and keeps them.
 	rules bool
@@ -56,9 +51,10 @@ type profile struct {
 	// that has it.
 	removal []string
 	forgets [3]int
-	// absent, where it is set, reads the program's own word that it lacks the
-	// session asked for, beside ACP's (notFound).
-	absent func(*rpcError) bool
+	// saysElse, where it is set, says a refusal to go on with a session is
+	// the program's typed word of something else than that it lacks it
+	// (session.go's says).
+	saysElse func(*rpcError) bool
 	// mcpCall is the server and tool a tool call names when it is a call of
 	// an MCP server's, by the tool's name and its input.
 	mcpCall func(d *driver, name string, input json.RawMessage) (server, tool string, ok bool)
@@ -125,9 +121,7 @@ func programOf(p *profile) brainwire.Program {
 
 // antigravity is Antigravity's standalone CLI, `agy acp`, which Google's
 // installer puts in `~/.local/bin` as one file, driven by its ACP page and
-// the headless, changelog and saved-session pages of its CLI. Its instructions are
-// embedded context, since its system prompt has a private place alone. In
-// its `default` mode it asks the person before a call of any MCP tool,
+// the headless, changelog and saved-session pages of its CLI. In its `default` mode it asks the person before a call of any MCP tool,
 // CYFR's among them, unless their own settings allow it, and its request
 // names the server in the call's input (`ServerName`), CYFR's by the name
 // this process gave. A removed session leaves its logs and artifacts.
@@ -197,7 +191,6 @@ var opencode = &profile{
 		// back or a key, so any machine's browser does.
 		SignIn:  []string{"acp", "--login"},
 		Account: openCodeAccount},
-	audience: true,
 	// A client's server replaces a configured one of its name (2.4.1, 2.6.7).
 	binds: [3]int{2, 4, 1},
 	// A call is CYFR's by exactly the name OpenCode spells for one of the
@@ -323,22 +316,33 @@ var grok = &profile{
 	binds:   [3]int{2, 0, 25},
 	removal: []string{"sessions", "delete"},
 	forgets: [3]int{2, 0, 25},
-	absent: func(e *rpcError) bool {
+	// Seen in 2.0.25: a session it lacks is FS_NOT_FOUND, which names none, and
+	// one another of its processes holds is held_by_other_process, which its
+	// listing leaves out.
+	saysElse: func(e *rpcError) bool {
 		var data struct {
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(e.Data, &data)
-		return data.Code == "FS_NOT_FOUND"
+		return data.Code != "" && data.Code != "FS_NOT_FOUND"
 	},
-	// Its settings page spells an MCP server's tool `<server>__<tool>`.
-	mcpCall: func(_ *driver, _ string, input json.RawMessage) (string, string, bool) {
+	// Its settings page spells an MCP server's tool `<server>__<tool>`. A call
+	// is CYFR's by exactly that name of one of the start's tools: a server whose
+	// name begins with CYFR's, and Grok's own `mcp_auth` under CYFR's, are not.
+	// Another server's is named where its name splits one way alone.
+	mcpCall: func(d *driver, _ string, input json.RawMessage) (string, string, bool) {
 		var call struct {
-			Name  string          `json:"tool_name"`
-			Input json.RawMessage `json:"tool_input"`
+			Name string `json:"tool_name"`
 		}
 		_ = json.Unmarshal(input, &call)
+		for _, t := range d.tools {
+			if d.server != "" && call.Name == d.server+"__"+t.Name {
+				return d.server, t.Name, true
+			}
+		}
 		server, tool, ok := strings.Cut(call.Name, "__")
-		return server, tool, ok && server != "" && tool != "" && len(call.Input) > 0
+		ok = ok && server != "" && tool != "" && !strings.HasPrefix(tool, "_") && !strings.Contains(tool, "__")
+		return server, tool, ok && server != d.server
 	},
 	command: "command",
 	leaves: func(output json.RawMessage) int {
@@ -356,23 +360,35 @@ var grok = &profile{
 	counts: map[string][]string{"input_tokens": {"inputTokens"}, "output_tokens": {"outputTokens"},
 		"cache_read_tokens": {"cachedReadTokens"}, "cache_write_tokens": {"cacheCreationTokens"}},
 	signedOutSentence: "Grok Build has no sign-in it can use; sign it in on the Programs page.",
-	failure:           grokFailure,
-	turnMeta:          "promptId",
+	// Which of the two was refused, its error does not say.
+	refusedSentence: "Grok Build's model service refused its sign-in or the key set for the model; sign in again on the Programs page, or change that key where it is set",
+	failure:         grokFailure,
+	turnMeta:        "promptId",
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Agent"}},
 	},
 }
 
 // grokUsage is the usage Grok's page has in a prompt answer's `_meta`, whose
-// input is the whole prompt's, with its cached parts taken out of it.
+// input is the whole prompt's, with its cached parts taken out of it. Where
+// its model service gave none, Grok writes zeros, with no model call and no
+// model named: no usage.
 func grokUsage(meta map[string]json.RawMessage) json.RawMessage {
 	var usage map[string]json.RawMessage
 	var counts struct {
-		Input   uint64 `json:"inputTokens"`
-		Read    uint64 `json:"cachedReadTokens"`
-		Written uint64 `json:"cacheCreationTokens"`
+		Input   uint64                     `json:"inputTokens"`
+		Read    uint64                     `json:"cachedReadTokens"`
+		Written uint64                     `json:"cacheCreationTokens"`
+		Calls   uint64                     `json:"modelCalls"`
+		Models  map[string]json.RawMessage `json:"modelUsage"`
 	}
-	if json.Unmarshal(meta["usage"], &usage) != nil || json.Unmarshal(meta["usage"], &counts) != nil || counts.Read+counts.Written > counts.Input {
+	if json.Unmarshal(meta["usage"], &usage) != nil || json.Unmarshal(meta["usage"], &counts) != nil {
+		return meta["usage"]
+	}
+	if counts.Calls == 0 || len(counts.Models) == 0 {
+		return nil
+	}
+	if counts.Read+counts.Written > counts.Input {
 		return meta["usage"]
 	}
 	usage["inputTokens"], _ = json.Marshal(counts.Input - counts.Read - counts.Written)

@@ -435,26 +435,19 @@ func (d *driver) askSession(s *starting, stage string) error {
 // instruct hands the session its instructions by the strongest documented
 // way the program has: ACP's `systemPrompt` where it advertises it; else as a
 // new session's rules, where it documents them; else at the head of the first
-// prompt, as the text OpenCode documents for its model alone, or as an
-// embedded resource. It says whether it has one.
-func (d *driver) instruct(s *starting) bool {
-	const uri = "cyfr://instructions"
-	handed := "Your current instructions, in place of any given earlier in this session:\n" + s.system
+// prompt, as a text block whose audience is the assistant, which every ACP
+// program takes whole.
+func (d *driver) instruct(s *starting) {
 	switch {
 	case s.system == "":
 	case offered(d.caps.Session.SystemPrompt):
 		s.params["systemPrompt"] = map[string]any{"mode": "append", "content": []any{textBlock(s.system)}}
 	case d.p.rules && !s.resume:
 		s.params["_meta"] = map[string]any{"rules": s.system}
-	case d.p.audience:
-		d.handing = textBlock(handed)
-		d.handing["annotations"] = map[string]any{"audience": []string{"assistant"}}
-	case d.caps.Prompt.EmbeddedContext:
-		d.handing = map[string]any{"type": "resource", "resource": map[string]any{"uri": uri, "mimeType": "text/markdown", "text": handed}}
 	default:
-		return false
+		d.handing = textBlock("Your current instructions, in place of any given earlier in this session:\n" + s.system)
+		d.handing["annotations"] = map[string]any{"audience": []string{"assistant"}}
 	}
-	return true
 }
 
 // post writes the post as a prompt, or, while a prompt runs, as the second
@@ -636,9 +629,7 @@ func (d *driver) startStep(s *starting, m rpc) error {
 		if code, why := qualify(d.p, init, d.caps); why != "" {
 			return brainwire.Fail(1, code, why)
 		}
-		if !d.instruct(s) {
-			return brainwire.Fail(1, brainwire.WhyUnsupported, d.p.title+" offers no documented way to be given a turn's instructions")
-		}
+		d.instruct(s)
 		switch {
 		case !s.resume:
 			return d.askSession(s, stageNew)
@@ -688,20 +679,19 @@ func (d *driver) startStep(s *starting, m rpc) error {
 }
 
 // notGiven is a session the program did not give. Of one to go on with, its
-// typed word that this very session is not there is `gone`, and that another
-// is not, which contradicts what was asked, is uncertain; a resume it
-// refused in any other way is tried as a load, and after that its whole
-// listing is read. Nothing else says the session is not there.
+// typed word that it lacks it is `gone`, and of anything else is uncertain;
+// a resume it refused with neither is tried as a load, and after that its
+// whole listing is read (session.go's says).
 func (d *driver) notGiven(s *starting, e *rpcError) error {
-	missing, named := e.notFound()
+	said := d.p.says(e, s.session)
 	switch {
 	case e.Code == codeSignIn:
 		return d.startedSignedOut(s)
 	case !s.resume:
 		return brainwire.Fail(1, brainwire.WhyRefused, d.p.title+" refused to start the session")
-	case missing && named == s.session:
+	case said == lacksIt:
 		return d.gone()
-	case missing && named != "":
+	case said == somethingElse:
 		return d.uncertain()
 	case s.stage == stageResume && d.caps.LoadSession:
 		return d.askSession(s, stageLoad)

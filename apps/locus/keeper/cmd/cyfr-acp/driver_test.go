@@ -361,7 +361,7 @@ func named(opened map[string]any) string {
 }
 
 // A new session names CYFR's server, the stub on the socket, and its first
-// prompt leads with the instructions as embedded context; a resume in a
+// prompt leads with the instructions as a text block for the assistant; a resume in a
 // second process names it by the session and leads with that start's
 // instructions, and the stub's listing there is that start's tools, a set
 // changed since.
@@ -378,9 +378,9 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	}
 	handed := func(given map[string]any) string {
 		blocks := given["prompt"].(map[string]any)["prompt"].([]any)
-		first, _ := blocks[0].(map[string]any)["resource"].(map[string]any)
-		if len(blocks) != 2 || first["uri"] != "cyfr://instructions" {
-			t.Fatalf("the first prompt leads with the instructions as embedded context: %v", blocks)
+		first := blocks[0].(map[string]any)
+		if len(blocks) != 2 || first["type"] != "text" || !reflect.DeepEqual(first["annotations"], map[string]any{"audience": []any{"assistant"}}) {
+			t.Fatalf("the first prompt leads with the instructions, the assistant's own text: %v", blocks)
 		}
 		return first["text"].(string)
 	}
@@ -459,7 +459,8 @@ func TestALoadGoesOnOrSaysTheSessionIsGone(t *testing.T) {
 // session it is gone, and anything less, the session listed, a listing
 // refused, torn or without end, ends the driver uncertain. A resource not
 // found is this session only where its typed data names it: the words that
-// name it settle nothing, and data that names another contradicts them.
+// name it settle nothing, and data that names another contradicts them. A
+// removal reads the same: one gone is forgotten, and any other is refused.
 func TestOnlyPositiveEvidenceIsGone(t *testing.T) {
 	absent := "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"
 	for _, c := range []struct {
@@ -492,6 +493,15 @@ func TestOnlyPositiveEvidenceIsGone(t *testing.T) {
 			}
 			if c.ends != "gone" && s.exit() != 1 {
 				t.Fatalf("%s: the driver ends with 1", c.name)
+			}
+			if c.there {
+				return
+			}
+			r := startDriverWith(t, antigravity, s.home)
+			r.expect("hello")
+			r.send(map[string]any{"t": "forget", "id": "obx_1", "session": absent})
+			if e := r.next(); (e["t"] == "forgot") != (c.ends == "gone") {
+				t.Fatalf("%s: a removal reads it as a start does: %v", c.name, e)
 			}
 		})
 	}
@@ -617,18 +627,6 @@ func TestInstructionsGoInACPsOwnPlaceWhereOffered(t *testing.T) {
 	r := startDriverWith(t, antigravity, s.home)
 	resumed(r, session, filesTool)
 	check(sessionGiven(r, "stp_2"))
-}
-
-// A program that offers no place for a turn's instructions is given no work
-// without them: the start ends unsupported, with no session made.
-func TestAStartWithNoPlaceForItsInstructionsEnds(t *testing.T) {
-	t.Setenv("FAKE_NO_EMBED", "1")
-	s := startDriver(t)
-	s.expect("hello")
-	s.send(startCommand("", map[string]any{}, filesTool))
-	if s.exit() != 1 || s.why() != "unsupported" || len(fakeSessions(s.home)) != 0 {
-		t.Fatalf("the start ends unsupported, before any session: %s", s.output())
-	}
 }
 
 // CYFR's tools are given only from the version whose own rule keeps them
@@ -1126,7 +1124,7 @@ func TestAntigravitysForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
 	}
 	o.end()
 	// One neither listed nor plainly absent is not said to be forgotten.
-	for env, value := range map[string]string{"FAKE_LOAD_DATA": `{"sessionId":"another"}`, "FAKE_LISTING": "error", "FAKE_LOAD_OTHER": "1"} {
+	for env, value := range map[string]string{"FAKE_LOAD_DATA": `{"sessionId":"another"}`, "FAKE_LISTING": "error"} {
 		t.Setenv(env, value)
 		c := startDriverWith(t, antigravity, s.home)
 		c.expect("hello")
@@ -1486,6 +1484,16 @@ func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 		t.Fatalf("a listing whose session stays says so: %v", e)
 	}
 	k.end()
+	// The start of an id could be another session's.
+	t.Setenv("FAKE_CLEAN", "")
+	t.Setenv("FAKE_SHORT_ID", "00112233")
+	p := startDriver(t)
+	p.expect("hello")
+	p.send(map[string]any{"t": "models", "id": "mdl_6"})
+	if e := p.expect("refused"); e["why"] != "uncertain" || len(fakeSessions(p.home)) != 1 {
+		t.Fatalf("no command is run on what is no full id, and the session may still be there: %v", e)
+	}
+	p.end()
 	t.Setenv("FAKE_VERSION", "1.5.18")
 	o := startDriver(t)
 	o.expect("hello")
