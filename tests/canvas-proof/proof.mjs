@@ -4163,7 +4163,7 @@ async function stepRequest(page, name) {
     const inApp = await full.frame.evaluate(() => document.querySelector('[data-kind="request"], #system-layer-desktop-dialog') !== null).catch(() => null);
     return {
       raised: raised !== null,
-      names: /schedule\.update/.test(text) && /canvas-full/.test(text) && text.includes(renamed),
+      names: /change the schedule/.test(text) && /canvas-full/.test(text) && text.includes(renamed),
       requested,
       in_app: inApp,
     };
