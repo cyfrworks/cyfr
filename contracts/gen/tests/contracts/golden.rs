@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A family of every shape a contract may have (`tests/golden/note.yaml`),
+//! and what is written of it in each language. The catalog's own families
+//! are held to their files by `contracts-gen check`; this holds the shapes
+//! that none of them has yet.
+
+use std::path::Path;
+
+use contracts_gen::stub_home::{TOOLS, spelled};
+use contracts_gen::{emit, load, model::Family, shape};
+use serde_json::Value;
+
+use crate::suite::GOLDEN;
+use crate::support::{read, text};
+
+fn family() -> Family {
+    let file = load::yaml("note.yaml", &text(&format!("{GOLDEN}/note.yaml"))).unwrap();
+    let families = load::read(&read(load::SCHEMA), &[("note".to_owned(), file)]);
+    families.unwrap_or_else(|why| panic!("{why}")).remove(0)
+}
+
+#[test]
+fn every_shape_is_written_as_it_was() {
+    let fragments = emit::all(&[family()]).unwrap();
+    let mut held = 0;
+    for (path, golden) in [
+        ("crates/aqua/src/gen/note.rs", "types.rs"),
+        ("crates/cyfrd/src/gen/roster/note.rs", "roster.rs"),
+        ("web/prism/app/src/gen/note.ts", "app.ts"),
+        ("web/prism/kernel/src/gen/allow/note.ts", "allow.ts"),
+        ("apps/codex/internal/ops/v2/note_gen.go", "table.go"),
+        (&format!("{TOOLS}/note.json"), "tools.json"),
+    ] {
+        let written = &fragments[path];
+        let at = Path::new(env!("CARGO_TARGET_TMPDIR")).join(golden);
+        std::fs::write(&at, written).unwrap();
+        assert!(
+            *written == text(&format!("{GOLDEN}/{golden}")),
+            "{path} is not what {GOLDEN}/{golden} says it was. If it should be, copy {} there.",
+            at.display()
+        );
+        held += 1;
+    }
+    // The seventh is examples, which the next test holds to their schemas.
+    assert_eq!(fragments.len(), held + 1);
+}
+
+/// The examples are made by one reading of a type and judged here by another.
+#[test]
+fn every_shapes_examples_are_what_they_say() {
+    let family = family();
+    let fragments = emit::all(std::slice::from_ref(&family)).unwrap();
+    let file: Value =
+        serde_json::from_str(&fragments["contracts/generated/conformance/note.json"]).unwrap();
+    let operations = family.operations.iter();
+    let operations = operations.map(|op| {
+        let cases = &file["operations"][&op.name]["calls"];
+        (&op.name, &op.args, cases, &op.cases)
+    });
+    let streams = family.streams.iter().map(|stream| {
+        let cases = &file["streams"][&stream.name]["subjects"];
+        (&stream.name, &stream.subject, cases, &stream.cases)
+    });
+    let (mut accepted, mut refused, mut by_hand) = (0, 0, 0);
+    for (name, args, cases, own) in operations.chain(streams) {
+        for case in cases.as_array().unwrap() {
+            by_hand += usize::from(own.iter().any(|it| it.why == case["why"]));
+            let read = shape::read(&family, args, &spelled(&case["args"]));
+            let expected = case["expect"] == "accepted";
+            assert_eq!(read.is_ok(), expected, "{name}: {}: {read:?}", case["why"]);
+            *(if expected {
+                &mut accepted
+            } else {
+                &mut refused
+            }) += 1;
+        }
+    }
+    assert!(accepted > 20 && refused > 150, "{accepted} and {refused}");
+    assert_eq!(by_hand, 1);
+}
+
+/// What the generator says of `change` in the golden family's file.
+fn written_with(
+    changes: &[(&str, &str)],
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut whole = text(&format!("{GOLDEN}/note.yaml"));
+    for (change, into) in changes {
+        assert!(whole.contains(change), "{change}");
+        whole = whole.replace(change, into);
+    }
+    let file = load::yaml("note.yaml", &whole)?;
+    let families = load::read(&read(load::SCHEMA), &[("note".to_owned(), file)])?;
+    emit::all(&families)
+}
+
+/// Two things that would be one name in a language are refused, and said by
+/// name.
+#[test]
+fn two_things_of_one_name_are_refused() {
+    for (changes, said) in [
+        (
+            &[("enum: [plain, LIST, to_do]", "enum: [to_1, to1, plain]")][..],
+            "two words of NoteWriteArgsKind are both To1",
+        ),
+        (
+            &[
+                ("  Note:\n", "  NoteWriteArgsKind:\n"),
+                ("#/$defs/Note\"", "#/$defs/NoteWriteArgsKind\""),
+            ],
+            "two types are both NoteWriteArgsKind",
+        ),
+        // In TypeScript alone: Rust has no type of a text's name.
+        (
+            &[
+                ("  Word:", "  NoteWriteArgs:"),
+                ("#/$defs/Word\"", "#/$defs/NoteWriteArgs\""),
+            ],
+            "NoteWriteArgs: the generated code has a type of this name",
+        ),
+        // `note.write` is keyed, and its repeat has a handler.
+        (
+            &[("  note.count:", "  note.write_repeat:")],
+            "two handlers are both write_repeat",
+        ),
+        (
+            &[("  note.typing:", "  note.write_repeat:")],
+            "two handlers are both write_repeat",
+        ),
+    ] {
+        let refused = written_with(changes).unwrap_err();
+        assert!(refused.contains(said), "{said}: {refused}");
+    }
+    // One that is not asked for under a key has no other handler.
+    let safe = [("  note.count:", "  note.erase_repeat:")];
+    assert!(written_with(&safe).is_ok());
+}
+
+/// Whatever is named in what is written is declared there, or is a language's
+/// or Prima's own.
+#[test]
+fn every_type_that_is_named_is_declared() {
+    let fragments = written_with(&[]).unwrap();
+    let rust = &fragments["crates/aqua/src/gen/note.rs"];
+    let whole: String = rust.split_whitespace().collect();
+    for (stream, item) in [
+        ("NoteWords", "String"),
+        ("NoteTags", "Vec<TagsItem>"),
+        ("NoteChanges", "Change"),
+        ("NoteTyping", "Typed"),
+    ] {
+        assert!(whole.contains(&format!("typeItem={item};")), "{stream}");
+        let handler = format!("Event<{item}>");
+        assert!(whole.contains(&handler), "{stream}: {handler}");
+    }
+    assert!(!whole.contains("Event<Word>") && !whole.contains("Event<Tags>"));
+    assert_eq!(whole.matches("pubstructTagsItem{").count(), 1);
+
+    // Prima's destination is itself in place, behind a reference and as an
+    // answer, and no empty type of the family's.
+    let own = "::prima::dest::Destination";
+    for named in [
+        format!("pubto:{own},"),
+        format!("pubfrom:Option<{own}>,"),
+        format!("Sent({own}),"),
+    ] {
+        assert!(whole.contains(&named), "{named}");
+    }
+    assert!(!whole.contains("structNoteWriteArgsFrom") && !whole.contains("structDestination"));
+
+    // A comment ends where it was meant to, whatever it says.
+    let app = &fragments["web/prism/app/src/gen/note.ts"];
+    let said = "/** How many notes there are, /* counted *\\/ every *\\/5 minutes. */\n";
+    assert!(app.contains(said), "{app}");
+    for line in app.lines().filter(|line| line.starts_with("/**")) {
+        assert_eq!(line.find("*/"), Some(line.len() - 2), "{line}");
+    }
+    let count = |name: &str| {
+        let declared = [
+            format!("export interface {name} "),
+            format!("export type {name} "),
+        ];
+        declared
+            .iter()
+            .map(|it| app.matches(it.as_str()).count())
+            .sum::<usize>()
+    };
+    for name in [
+        "NoteWriteArgs",
+        "NoteWriteAnswer",
+        "NoteWordsSubject",
+        "Destination",
+        "Tags",
+    ] {
+        assert!(count(name) <= 1, "{name}");
+    }
+    assert_eq!(count("NoteWriteArgs"), 1);
+}

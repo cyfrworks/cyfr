@@ -6,34 +6,41 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use prima::{Activation, Generation, HomeId, PersonId, ScopeId, Seq};
+use prima::{Activation, Generation, HomeId, PersonId, RestoreId, ScopeId, Seq};
 use rusqlite::types::ValueRef;
 use rusqlite::{ffi, params};
 use tokio::sync::watch;
 
+use crate::blob::Depot;
 use crate::db::{Db, defect, failed};
+use crate::disk::Lock;
 use crate::domain::{Statement, TableScope};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
 use crate::plan::{Plan, Plans};
-use crate::schema::{RELEASE, number};
-use crate::store::{OpeningId, WallTime};
+use crate::points::Point;
+use crate::reserve::Reserve;
+use crate::schema::{ARCA, RELEASE, number};
+use crate::store::{Lane, OpeningId, WallTime};
 use crate::tx::{Changed, Params, Purged, ReadTx, Row, Value, WriteTx};
 
-/// Where an opening reads the time, and which start of the machine it is.
-pub(crate) trait Times: Send + Sync {
+/// What an opening asks of the machine it runs on.
+pub(crate) trait Machine: Send + Sync {
     fn wall(&self) -> WallTime;
     /// Milliseconds since the machine started, asleep or not.
     fn boot_ms(&self) -> u64;
+    /// Which start of the machine it is.
     fn boot_id(&self) -> &str;
+    /// How much of the disk `folder` is on is free to its user.
+    fn free(&self, folder: &Path) -> std::io::Result<u64>;
 }
 
 /// The counters whoever reads on watches.
@@ -48,27 +55,21 @@ impl Heads {
     }
 }
 
+/// How long after a panic another at the same statement ends the opening.
+const PANIC_MS: u64 = 60_000;
+
 /// How long the journal grows before it is folded into the file.
 const LONG_JOURNAL: u64 = 4 * 1024 * 1024;
 
 /// The folder a home is in, as its writer has it.
 pub(crate) struct Folder {
-    /// Whoever holds its lock has the folder. It is let go of when the file
-    /// closes, however the process ends.
-    pub(crate) lock: File,
-    pub(crate) held: Cell<bool>,
+    /// It is held from the transaction that took the home on, and let go of
+    /// with the last connection.
+    pub(crate) _lock: Lock,
     pub(crate) journal: PathBuf,
 }
 
 impl Folder {
-    /// Holds the folder if nobody else does. An opening that took the home
-    /// from one that stopped answering gets it once that one is gone.
-    pub(crate) fn hold(&self) -> bool {
-        self.held
-            .set(self.held.get() || self.lock.try_lock().is_ok());
-        self.held.get()
-    }
-
     fn journal_is_long(&self) -> bool {
         let journal = self.journal.metadata();
         journal.is_ok_and(|journal| journal.len() >= LONG_JOURNAL)
@@ -110,8 +111,11 @@ pub(crate) struct Engine {
     pub(crate) plans: Arc<Plans>,
     pub(crate) opening: OpeningId,
     pub(crate) claim: Claim,
-    pub(crate) times: Arc<dyn Times>,
+    pub(crate) machine: Arc<dyn Machine>,
     pub(crate) heads: Arc<Heads>,
+    /// What this opening knows of the bytes it stores.
+    pub(crate) depot: Arc<Depot>,
+    pub(crate) reserve: Arc<Reserve>,
     /// How long a transaction may run.
     pub(crate) budget: Option<Duration>,
     /// The writer's alone, unless its rows are of this process.
@@ -124,13 +128,35 @@ pub(crate) struct Engine {
     pub(crate) folding: Cell<bool>,
     /// Why the transaction that is open can come to nothing any more.
     pub(crate) broken: RefCell<Option<StoreError>>,
+    /// When the lease that the open transaction began under is taken for
+    /// lost, since the machine started.
+    pub(crate) until: Cell<u64>,
+    /// Whether this opening holds the home for nobody any more, on every
+    /// connection it has.
+    pub(crate) ended: Arc<AtomicBool>,
+    pub(crate) faults: Faults,
 }
 
-pub(crate) fn here(times: &dyn Times, locked: bool) -> Here {
+/// A statement by its domain and its name. Two domains may each have one of a
+/// name.
+type At = (&'static str, &'static str);
+
+/// What this connection's transactions panicked at.
+#[derive(Default)]
+pub(crate) struct Faults {
+    /// The statement that is run or was run last, in the one that is open.
+    at: Cell<At>,
+    /// Whether that one panicked.
+    now: Cell<bool>,
+    /// When since the machine started one last did at each statement.
+    last: RefCell<HashMap<At, u64>>,
+}
+
+pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
     Here {
-        boot_id: times.boot_id().to_owned(),
-        boot_ms: times.boot_ms(),
-        wall_ms: times.wall().0,
+        boot_id: machine.boot_id().to_owned(),
+        boot_ms: machine.boot_ms(),
+        wall_ms: machine.wall().0,
         locked,
     }
 }
@@ -204,13 +230,53 @@ pub(crate) fn read_home(db: &Db) -> rusqlite::Result<Option<HomeId>> {
 }
 
 impl Engine {
-    /// Runs `f` as one transaction. It stays if `f` answers `Ok` in time.
-    pub(crate) fn transact<T, E: From<StoreError>>(
+    /// Runs `f` for a domain that asked for it in `lane`. It has `budget`,
+    /// if it said how much it needs.
+    ///
+    /// One panic undoes its transaction. A second at the same statement so
+    /// soon is no accident, whatever panicked in between, and what leads to it
+    /// leads to a third: the opening holds the home for nobody from then on,
+    /// to write or to read, and its keeper is told so at the next renewal.
+    pub(crate) fn asked<T, E: From<StoreError>>(
         &self,
+        lane: Lane,
+        budget: Option<Duration>,
         f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.faults.now.set(false);
+        let came_to = self.transact_in(Point::Write, lane, budget, f);
+        if self.faults.now.take() {
+            let now = self.machine.boot_ms();
+            let mut last = self.faults.last.borrow_mut();
+            last.retain(|_, when| now - *when < PANIC_MS);
+            if last.insert(self.faults.at.get(), now).is_some() {
+                self.ended.store(true, Ordering::SeqCst);
+            }
+        }
+        came_to
+    }
+
+    /// Runs `f` as one transaction of Arca's own, or of a consumer. It stays
+    /// if `f` answers `Ok` in time.
+    pub(crate) fn transact<T, E: From<StoreError>>(
+        &self,
+        at: Point,
+        lane: Lane,
+        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.transact_in(at, lane, None, f)
+    }
+
+    fn transact_in<T, E: From<StoreError>>(
+        &self,
+        at: Point,
+        lane: Lane,
+        budget: Option<Duration>,
+        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let budget = budget.or(self.budget);
         let (mut f, mut came_to) = (Some(f), None);
-        self.write(&mut |tx| {
+        self.write((at, lane), budget, &mut |tx| {
             came_to = f.take().map(|f| f(tx));
             matches!(came_to, Some(Ok(_)))
         })?;
@@ -228,11 +294,22 @@ impl Engine {
     }
 
     /// Runs `work` as one transaction, which stays if it answers so.
-    fn write(&self, work: &mut dyn FnMut(&WriteTx<'_>) -> bool) -> Result<(), StoreError> {
+    fn write(
+        &self,
+        (at, lane): (Point, Lane),
+        budget: Option<Duration>,
+        work: &mut dyn FnMut(&WriteTx<'_>) -> bool,
+    ) -> Result<(), StoreError> {
+        self.takes(lane)?;
         self.begin("BEGIN IMMEDIATE")?;
         let tx = WriteTx::begin(self);
         let worked = || {
             let keep = work(&tx);
+            // The disk may have filled up since it began.
+            let settled = || self.settled(&tx.claimed()).and_then(|()| self.takes(lane));
+            if keep && let Err(why) = settled() {
+                self.broken.replace(Some(why));
+            }
             // What it did between two statements took time as well, whatever
             // it says that came of it.
             if self.db.late() {
@@ -240,9 +317,9 @@ impl Engine {
             }
             keep
         };
-        let kept = self.guarded(worked).and_then(|keep| {
+        let kept = self.guarded(budget, worked).and_then(|keep| {
             if keep {
-                self.commit()?;
+                self.commit(at)?;
             }
             Ok(keep)
         });
@@ -259,22 +336,42 @@ impl Engine {
         Ok(())
     }
 
+    /// Runs `change` while no other opening can take the home, if it is this
+    /// one's. It is of the folder and not of the rows.
+    pub(crate) fn fenced(
+        &self,
+        change: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<(), StoreError> {
+        self.begin("BEGIN IMMEDIATE")?;
+        let changed = change();
+        self.rollback();
+        changed.map_err(|_| StoreError::Unavailable)
+    }
+
     /// Runs `work` on one snapshot.
     fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
-        let read = self.guarded(|| work(&ReadTx::begin(self)));
+        let read = self.guarded(self.budget, || work(&ReadTx::begin(self)));
         self.rollback();
         read
     }
 
     /// Runs what a domain wrote, for as long as a transaction may. One that
     /// panicked or was stopped comes to nothing, whatever it says.
-    fn guarded<T>(&self, work: impl FnOnce() -> T) -> Result<T, StoreError> {
-        self.db.limit(self.budget);
+    fn guarded<T>(
+        &self,
+        budget: Option<Duration>,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, StoreError> {
+        self.db.limit(budget);
+        self.faults.at.set(At::default());
         // What a panic left half done is rolled back, and nothing it had is
         // used after it.
         let done = catch_unwind(AssertUnwindSafe(work));
         self.db.limit(None);
+        self.faults.now.set(done.is_err());
+        // Whatever it comes to is not this opening's to say any more.
+        self.owns()?;
         match (done, self.broken.take()) {
             (Err(_), _) => Err(StoreError::Internal),
             (Ok(_), Some(why)) => Err(why),
@@ -288,11 +385,21 @@ impl Engine {
     fn begin(&self, how: &str) -> Result<(), StoreError> {
         self.broken.take();
         self.rollback();
-        let begun = self.db.run(how, []);
-        begun.map_err(|why| failed("begin", &why))?;
+        if let Err(why) = self.db.run(how, []) {
+            // Whoever keeps it from beginning may be the one that has the home
+            // now. Its rows say so, and are read whoever writes.
+            let lost = self.db.run("BEGIN DEFERRED", []).is_ok() && self.is_lost();
+            self.rollback();
+            return Err(if lost {
+                StoreError::NotOwner
+            } else {
+                failed("begin", &why)
+            });
+        }
         let held = read_lease(&self.db).map(|lease| {
-            let now = self.times.boot_ms();
-            lease.is_some_and(|lease| lease.held_by(self.claim, now))
+            let lease = lease.filter(|lease| lease.is_of(self.claim));
+            self.until.set(lease.map_or(0, |lease| lease.until()));
+            self.owns().is_ok()
         });
         let refused = match held {
             Ok(true) => return Ok(()),
@@ -303,10 +410,38 @@ impl Engine {
         Err(refused)
     }
 
-    fn commit(&self) -> Result<(), StoreError> {
-        let committed = self.db.run("COMMIT", []);
+    /// Whether the rows say that the home is this opening's no more, or its
+    /// time is up. What cannot be read says neither.
+    fn is_lost(&self) -> bool {
+        let ended = self.ended.load(Ordering::SeqCst);
+        ended
+            || read_lease(&self.db).is_ok_and(|lease| {
+                let now = self.machine.boot_ms();
+                !lease.is_some_and(|lease| lease.held_by(self.claim, now))
+            })
+    }
+
+    /// Fails once the time has come to take the home for lost, by the lease
+    /// that the open transaction began under. Nobody else can take it before
+    /// that ends, and what ends later than that is not kept all the same.
+    fn owns(&self) -> Result<(), StoreError> {
+        let ended = self.ended.load(Ordering::SeqCst);
+        if ended || self.machine.boot_ms() >= self.until.get() {
+            Err(StoreError::NotOwner)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn commit(&self, at: Point) -> Result<(), StoreError> {
+        self.owns()?;
+        self.keep(at)
+    }
+
+    fn keep(&self, at: Point) -> Result<(), StoreError> {
+        let committed = self.db.commit(at);
         self.wrote.set(true);
-        committed.map(drop).map_err(|why| failed("commit", &why))
+        committed.map_err(|why| failed("commit", &why))
     }
 
     /// Undoes what is open, if anything still is: a commit that worked ended
@@ -340,6 +475,7 @@ impl Engine {
         run: impl FnOnce(&Db) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         self.going()?;
+        self.faults.at.set((ARCA, statement));
         run(&self.db).map_err(|why| self.broke(statement, &why))
     }
 
@@ -359,6 +495,7 @@ impl Engine {
                 "this home was opened without its domain",
             ));
         };
+        self.faults.at.set((domain, plan.statement.name));
         self.run(plan, place, params, each)
     }
 
@@ -438,7 +575,8 @@ impl Engine {
         })
     }
 
-    /// Deletes up to `limit` of the rows `scope` has in `domain`'s tables.
+    /// Deletes up to `limit` of the rows `scope` has in `domain`'s tables,
+    /// and lets go of the blobs that nothing refers to without them.
     pub(crate) fn purge(
         &self,
         domain: &'static str,
@@ -460,6 +598,7 @@ impl Engine {
                     return Ok(Purged::More);
                 }
                 self.going()?;
+                self.faults.at.set((domain, purge.table.name));
                 let mode = Mode::Change(domain);
                 let gone = self.db.under(mode, Some(&whose), |conn| {
                     conn.prepare_cached(&purge.sql)?.execute([left])
@@ -471,15 +610,34 @@ impl Engine {
                 left -= i64::try_from(gone).unwrap_or(left);
             }
         }
+        if self.unrefer(scope, left)? == left {
+            return Ok(Purged::More);
+        }
         Ok(Purged::Done)
+    }
+
+    /// Takes the restore `id` for done.
+    pub(crate) fn restored(&self, id: RestoreId) -> Result<(), StoreError> {
+        let done = self.own("server_meta", |db| {
+            db.run(
+                "UPDATE server_meta SET restore_marker = NULL, last_restore_id = ?1, \
+                 authority_rev = authority_rev + 1 WHERE id = 1 AND restore_marker = ?1",
+                [id.to_string()],
+            )
+        })?;
+        if done == 1 {
+            Ok(())
+        } else {
+            Err(defect(
+                "server_meta",
+                "the home does not declare this restore",
+            ))
+        }
     }
 
     /// Holds the home from `asked` on, if it is still this opening's, and
     /// says until when.
     pub(crate) fn renew(&self, asked: u64) -> Result<u64, StoreError> {
-        if let Some(folder) = &self.folder {
-            folder.hold();
-        }
         self.lease(|lease, here| {
             let here = Here {
                 boot_ms: asked,
@@ -489,7 +647,8 @@ impl Engine {
         })
     }
 
-    /// Lets the home go. Whoever opens it next need not wait.
+    /// Lets the home go. Whoever opens it next need not wait, and whoever
+    /// still reads here reads what is another's by then.
     pub(crate) fn release(&self) -> Result<(), StoreError> {
         self.lease(|lease, _| lease.released()).map(drop)
     }
@@ -518,7 +677,7 @@ impl Engine {
     /// Writes the lease as `next` has it, and says until when it is held.
     fn lease(&self, next: impl FnOnce(&Lease, Here) -> Option<Lease>) -> Result<u64, StoreError> {
         self.begin("BEGIN IMMEDIATE")?;
-        let here = here(&*self.times, false);
+        let here = here(&*self.machine, false);
         let now = here.wall_ms;
         let written = read_lease(&self.db).and_then(|lease| {
             // `begin` read that there is one.
@@ -528,10 +687,18 @@ impl Engine {
                 let close = "UPDATE server_meta SET last_close = ? WHERE id = 1";
                 self.db.run(close, [number(now)?])?;
             }
-            Ok(lease.until())
+            Ok(lease)
         });
         let ended = written.map_err(|why| failed("leases", &why));
-        let ended = ended.and_then(|until| self.commit().map(|()| until));
+        let ended = ended.and_then(|lease| {
+            self.owns()?;
+            if lease.holder.is_none() {
+                // Before another can have it: a reader that ends between the
+                // two would answer with rows that are not the last any more.
+                self.ended.store(true, Ordering::SeqCst);
+            }
+            self.keep(Point::Lease).map(|()| lease.until())
+        });
         if ended.is_err() {
             self.rollback();
         }

@@ -3,7 +3,7 @@
 
 //! Reading the catalog, and refusing one that does not say enough.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -16,6 +16,16 @@ pub const SCHEMA: &str = "contracts/schema/catalog.schema.json";
 pub const CATALOG: &str = "contracts/catalog";
 /// How a request may be answered before the Gate.
 pub const ADMISSION: &str = "contracts/admission.json";
+
+/// The workspace this is run in: the nearest folder up that holds the
+/// catalog's schema.
+pub fn root() -> Result<PathBuf, String> {
+    let here = std::env::current_dir().map_err(|why| format!("no working folder: {why}"))?;
+    here.ancestors()
+        .find(|folder| folder.join(SCHEMA).is_file())
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("no {SCHEMA} in {} or above it", here.display()))
+}
 
 fn text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))
@@ -67,7 +77,9 @@ pub fn read(schema: &Value, files: &[(String, Value)]) -> Result<Vec<Family>, St
     }
     let mut problems = Vec::new();
     for (family, value) in files {
-        problems.extend(against(schema, "", &format!("{family}.yaml"), value)?);
+        let file = format!("{family}.yaml");
+        problems.extend(against(schema, "", &file, value)?);
+        problems.extend(refuse::written(&file, value));
         if value["family"] != **family {
             problems.push(format!(
                 "{family}.yaml: declares another family, {}",

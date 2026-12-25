@@ -218,18 +218,19 @@ mod tests {
                 "web/prism/kernel/src/gen/allow/message.ts",
             ]
         );
-        assert_eq!(of("run").len(), 7);
-        // On no command line and offered over no MCP: nothing in either.
-        assert_eq!(
-            of("thread"),
-            [
-                "contracts/generated/conformance/thread.json",
-                "crates/aqua/src/gen/thread.rs",
-                "crates/cyfrd/src/gen/roster/thread.rs",
-                "web/prism/app/src/gen/thread.ts",
-                "web/prism/kernel/src/gen/allow/thread.ts",
-            ]
-        );
+        // On no command line or offered over no MCP: nothing in either.
+        let families = families();
+        for family in &families {
+            let of = of(&family.name);
+            let has = |folder: &str| of.iter().any(|path| path.starts_with(folder));
+            let operations = || family.operations.iter();
+            let (cli, mcp) = (operations().any(|op| op.cli), operations().any(|op| op.mcp));
+            assert_eq!(has("apps/codex/"), cli, "{}", family.name);
+            assert_eq!(has("contracts/generated/mcp/"), mcp, "{}", family.name);
+            let everywhere = 5 + usize::from(cli) + usize::from(mcp);
+            assert_eq!(of.len(), everywhere, "{}", family.name);
+        }
+        assert!(families.iter().any(|family| of(&family.name).len() == 5));
     }
 
     #[test]

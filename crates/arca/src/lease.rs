@@ -34,7 +34,8 @@ pub(crate) struct Here {
     /// Since the machine started, time it slept included.
     pub(crate) boot_ms: u64,
     pub(crate) wall_ms: u64,
-    /// Whether the asker holds the lock on the home's folder.
+    /// Whether the asker holds the lock on the home's folder: the one its
+    /// last holder had (`disk::Lock`).
     pub(crate) locked: bool,
 }
 
@@ -122,8 +123,12 @@ impl Lease {
     /// Whether the home is `claim`'s, and still is at `boot_ms`: to write
     /// it, to read it and to hold it for longer, all alike.
     pub(crate) fn held_by(&self, claim: Claim, boot_ms: u64) -> bool {
-        let last = self.holder == Some(claim.activation) && self.generation == claim.generation;
-        last && boot_ms < self.until()
+        self.is_of(claim) && boot_ms < self.until()
+    }
+
+    /// Whether `claim` is the last that got the home, and did not let go.
+    pub(crate) fn is_of(&self, claim: Claim) -> bool {
+        self.holder == Some(claim.activation) && self.generation == claim.generation
     }
 
     /// When its holder takes it for lost.
@@ -373,5 +378,136 @@ mod tests {
         let mut visited = 0;
         explore(&fresh, 5, &mut visited);
         assert_eq!(visited, 111_111);
+    }
+
+    /// Longer than every order can be tried of, and with all that may befall
+    /// a machine: three processes that are ended and started again, a lock
+    /// that is let go of as its process ends and replaced by whoever takes
+    /// the home without it, a machine that sleeps or is started again, and a
+    /// wall clock that is set. No holder that is alive and in time loses the
+    /// home to another, either.
+    #[test]
+    fn no_long_history_lets_two_openings_write() {
+        /// One process, for as long as it runs.
+        #[derive(Clone, Copy, Default)]
+        struct Process {
+            claim: Option<Claim>,
+            has_lock: bool,
+        }
+        let (mut taken, mut refused, mut wrote, mut lost) = (0, 0, 0, 0);
+        for run in 1..=2_000u64 {
+            let mut state = run.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut roll = |sides: u64| {
+                state ^= state >> 12;
+                state ^= state << 25;
+                state ^= state >> 27;
+                (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) % sides
+            };
+            let mut row: Option<Lease> = None;
+            let mut processes = [Process::default(); 3];
+            // The one process that may write, by the takes there were.
+            let mut owner: Option<usize> = None;
+            let mut seen = 0;
+            let (mut boots, mut boot_ms, mut wall_ms) = (0, 0, 1_000_000_000);
+            for _ in 0..200 {
+                let who = roll(3) as usize;
+                let here = |locked| Here {
+                    boot_id: format!("boot-{boots}"),
+                    boot_ms,
+                    wall_ms,
+                    locked,
+                };
+                let held = |process: Process| {
+                    let mine = process.claim.zip(row.as_ref());
+                    mine.is_some_and(|(claim, row)| row.held_by(claim, boot_ms))
+                };
+                match roll(16) {
+                    // It starts, and tries the lock and the row.
+                    0..4 => {
+                        let free = processes.iter().all(|process| !process.has_lock);
+                        processes[who].has_lock |= free;
+                        let locked = processes[who].has_lock;
+                        match admit(row.as_ref(), None, false, &here(locked)) {
+                            Ok(generation) => {
+                                assert!(generation.get() > seen, "{run}: a generation again");
+                                let alive = owner.filter(|it| *it != who);
+                                let displaced = alive.is_some_and(|it| held(processes[it]));
+                                assert!(!displaced, "{run}: a living holder is displaced");
+                                seen = generation.get();
+                                let activation = Activation::mint(seen, [who as u8; 10]);
+                                let claim = Claim {
+                                    activation,
+                                    generation,
+                                };
+                                row = Lease::taken(row.as_ref(), claim, &here(locked));
+                                // The lock that has the name is its own now.
+                                for process in &mut processes {
+                                    process.has_lock = false;
+                                }
+                                processes[who].has_lock = true;
+                                processes[who].claim = Some(claim);
+                                owner = Some(who);
+                                taken += 1;
+                            }
+                            Err(why) => {
+                                assert_eq!(why, Denied::Held);
+                                refused += 1;
+                            }
+                        }
+                    }
+                    4..8 => {
+                        if held(processes[who]) {
+                            assert_eq!(owner, Some(who), "{run}: two write");
+                            wrote += 1;
+                        } else {
+                            lost += u32::from(processes[who].claim.is_some());
+                        }
+                    }
+                    8..11 => {
+                        if held(processes[who]) {
+                            assert_eq!(owner, Some(who), "{run}: another's is renewed");
+                            row = row.as_ref().and_then(|row| row.renewed(&here(false)));
+                        }
+                    }
+                    11 => {
+                        if held(processes[who]) {
+                            assert_eq!(owner, Some(who), "{run}: another's is let go of");
+                            row = row.as_ref().and_then(Lease::released);
+                            owner = None;
+                        }
+                    }
+                    // It is ended, and its lock with it.
+                    12 => processes[who] = Process::default(),
+                    13 => {
+                        let passes = [1, 5_000, LEASE_MS - MARGIN_MS, LEASE_MS][roll(4) as usize];
+                        boot_ms += passes;
+                        wall_ms += passes;
+                    }
+                    14 => {
+                        let set = roll(2 * LEASE_MS);
+                        wall_ms = if roll(2) == 0 {
+                            wall_ms + set
+                        } else {
+                            wall_ms - set
+                        };
+                    }
+                    _ => {
+                        if roll(4) == 0 {
+                            processes = [Process::default(); 3];
+                            (boots, boot_ms) = (boots + 1, roll(100));
+                        }
+                    }
+                }
+                let writers = processes.iter().filter(|process| {
+                    let mine = process.claim.zip(row.as_ref());
+                    mine.is_some_and(|(claim, row)| row.held_by(claim, boot_ms))
+                });
+                assert!(writers.count() <= 1, "{run}: two could write");
+            }
+        }
+        // Each of these is come to again and again.
+        for often in [taken, refused, wrote, lost] {
+            assert!(often > 10_000, "{taken} {refused} {wrote} {lost}");
+        }
     }
 }

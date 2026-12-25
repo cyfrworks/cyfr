@@ -49,7 +49,7 @@ async fn a_transaction_stays_whole_or_not_at_all() {
 }
 
 /// The one test that waits: a transaction has a quarter of a second, for
-/// all it does.
+/// all it does, unless it says it needs longer.
 #[tokio::test]
 async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     enum Endless {}
@@ -64,7 +64,6 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
             name: "endless_rows",
             scope: TableScope::Home,
         }];
-        const BLOBS: &'static [(&'static str, &'static str)] = &[];
         const SEARCH: &'static [arca::SearchIndex] = &[];
     }
     arca::statements! { Endless;
@@ -108,6 +107,22 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
         Ok::<_, StoreError>(())
     });
     assert_eq!(soon(many).await, Err(StoreError::Timeout));
+    // One that says it needs longer has it, and no longer than two seconds.
+    let slow = |budget| {
+        let waits = move |tx: &WriteTx<'_>| {
+            std::thread::sleep(Duration::from_millis(300));
+            tx.home::<Endless>().one::<Num>(ROWS, ())
+        };
+        store.write_within(Lane::Normal, Duration::from_millis(budget), waits)
+    };
+    assert_eq!(slow(250).await, Err(StoreError::Timeout));
+    assert_eq!(slow(1_900).await, Ok(Some(Num(0))));
+    let began = Instant::now();
+    let spins = store.write_within(Lane::Normal, Duration::from_secs(3_600), |tx| {
+        tx.home::<Endless>().one::<Num>(ALL, ())
+    });
+    assert_eq!(soon(spins).await, Err(StoreError::Timeout));
+    assert!(began.elapsed() >= Duration::from_secs(2));
     // SQLite sees nothing of this one's time, whatever it says of itself.
     const GREW: Head = Head::new("endless.grew");
     let heard = store.signal(GREW);
@@ -396,4 +411,265 @@ async fn a_long_snapshot_holds_up_the_fold_and_not_the_writer() {
     assert_eq!(offered(&store).await, 30);
     assert!(length() < LONG, "{}", length());
     opening.lease.release().await.unwrap();
+}
+
+/// A panic is an accident once. What panics at the same statement again so
+/// soon would go on, and the home is let go of by whoever has it.
+#[tokio::test]
+async fn a_second_panic_at_the_same_statement_ends_the_opening() {
+    let clock = testkit::clock();
+    async fn panics(store: &Store, at: fn(&arca::AthanorTx<'_, '_>)) {
+        let done = on_mine(store, move |mine| -> Result<(), StoreError> {
+            at(mine);
+            panic!("half way");
+        });
+        assert_eq!(done.await, Err(StoreError::Internal));
+    }
+    let count = |mine: &arca::AthanorTx<'_, '_>| drop(mine.one::<_, Num>(COUNT, ()));
+    let list = |mine: &arca::AthanorTx<'_, '_>| drop(notes(mine));
+    let mut opening = home(&clock).await;
+    let store = opening.store.clone();
+    panics(&store, count).await;
+    // Another statement is another accident, and so is one much later.
+    panics(&store, list).await;
+    for _ in 0..6 {
+        clock.pass_ms(10_000);
+        opening.lease.renew().await.unwrap();
+    }
+    panics(&store, list).await;
+    panics(&store, count).await;
+    on_mine(&store, |mine| add(mine, 1, "a")).await.unwrap();
+    // One that failed otherwise in between is none.
+    let failed = on_mine(&store, |mine| add(mine, 1, "a")).await;
+    assert_eq!(failed, Err(StoreError::Constraint { statement: "ADD" }));
+    clock.pass_ms(1);
+    // Whatever else panicked in between.
+    panics(&store, list).await;
+    assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
+    let more = on_mine(&store, |mine| add(mine, 2, "b")).await;
+    assert_eq!(more, Err(StoreError::NotOwner));
+    // Its keeper ends the process at the next renewal.
+    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
+}
+
+/// A domain that has a statement by the name of one of the notes'.
+mod beside {
+    use super::{Domain, Migration, Table, TableScope};
+
+    pub(super) enum Other {}
+
+    impl Domain for Other {
+        const PREFIX: &'static str = "other_";
+        const AFTER: &'static [&'static str] = &[];
+        const MIGRATIONS: &'static [Migration] = &[Migration {
+            name: "0001_rows",
+            sql: "CREATE TABLE other_rows (n INTEGER NOT NULL PRIMARY KEY) STRICT",
+        }];
+        const TABLES: &'static [Table] = &[Table {
+            name: "other_rows",
+            scope: TableScope::Home,
+        }];
+        const SEARCH: &'static [arca::SearchIndex] = &[];
+    }
+
+    arca::statements! { Other;
+        COUNT = query "SELECT count(*) AS n FROM other_rows";
+    }
+}
+
+/// Two domains may each have a statement of the same name, and an accident at
+/// each is one at each.
+#[tokio::test]
+async fn a_panic_is_counted_by_its_domains_statement() {
+    let domains = [PEOPLE, NOTES, DomainSpec::of::<beside::Other>()];
+    let store = testkit::opening_with_domains(&testkit::clock(), &domains).store;
+    let notes = || {
+        on_mine(&store, |mine| -> Result<(), StoreError> {
+            let _: Option<Num> = mine.one(COUNT, ())?;
+            panic!("half way");
+        })
+    };
+    let others = || {
+        store.write(Lane::Normal, |tx| -> Result<(), StoreError> {
+            let _: Option<Num> = tx.home::<beside::Other>().one(beside::COUNT, ())?;
+            panic!("half way");
+        })
+    };
+    assert_eq!(notes().await, Err(StoreError::Internal));
+    assert_eq!(others().await, Err(StoreError::Internal));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    // The control: a second at either.
+    assert_eq!(others().await, Err(StoreError::Internal));
+    assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
+}
+
+/// Whoever reads has connections of their own, and they are the opening's too:
+/// it serves nobody from the panic on, though its keeper asks much later.
+#[tokio::test]
+async fn an_opening_that_panics_again_ends_for_its_readers_too() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let mut opening = admitted(opening).await;
+    let store = opening.store.clone();
+    on_mine(&store, |mine| add(mine, 1, "a")).await.unwrap();
+    // One that began before that has read nothing either.
+    let (began, reading) = tokio::sync::oneshot::channel();
+    let (free, held) = mpsc::channel::<()>();
+    let reads = store.clone();
+    let reader = tokio::spawn(async move {
+        let read = reads.read(move |tx| {
+            let found = notes(&tx.athanor(&testkit::athanor(tx, ids().0)))?;
+            began.send(()).unwrap();
+            let _ = held.recv();
+            Ok::<_, StoreError>(found)
+        });
+        read.await
+    });
+    reading.await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(seen(&store).await, Ok(vec![1]));
+        let panics = on_mine(&store, |mine| -> Result<(), StoreError> {
+            notes(mine)?;
+            panic!("half way");
+        });
+        assert_eq!(panics.await, Err(StoreError::Internal));
+    }
+    drop(free);
+    assert_eq!(reader.await.unwrap(), Err(StoreError::NotOwner));
+    // More of them than there are connections, so that each is asked.
+    for _ in 0..12 {
+        assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
+    }
+    let more = on_mine(&store, |mine| add(mine, 2, "b")).await;
+    assert_eq!(more, Err(StoreError::NotOwner));
+    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
+}
+
+/// A test's home stops nobody by itself, and one that says how long it has
+/// is held to that there as anywhere.
+#[tokio::test]
+async fn a_budget_that_is_given_holds_in_a_tests_home_too() {
+    let store = home(&testkit::clock()).await.store;
+    let slow = |mine: &WriteTx<'_>| {
+        std::thread::sleep(Duration::from_millis(20));
+        add(&mine.athanor(&testkit::athanor(mine, ids().0)), 1, "a")
+    };
+    let short = Duration::from_millis(10);
+    let late = store.write_within(Lane::Normal, short, slow).await;
+    assert_eq!(late, Err(StoreError::Timeout));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert_eq!(store.write(Lane::Normal, slow).await, Ok(()));
+}
+
+/// Openings that never learn that they lost the home but by its row: each
+/// goes on writing as fast as it can while the next ones take it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn however_many_openings_write_at_once_none_writes_after_the_next() {
+    const OPENINGS: u64 = 6;
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let mut writers = Vec::new();
+    let mut openings = Vec::new();
+    for turn in 1..=OPENINGS {
+        // Whoever has it writes all along, so it may be busy just now.
+        let opening = loop {
+            match testkit::opening_in(&folder, None, DOMAINS, &clock) {
+                Ok(opening) => break opening,
+                Err(why) => assert_eq!(why, arca::OpenError::Held),
+            }
+        };
+        assert_eq!(opening.store.generation().get(), turn);
+        let store = opening.store.clone();
+        openings.push(opening);
+        let (began, begun) = tokio::sync::oneshot::channel();
+        writers.push(tokio::spawn(async move {
+            let mut began = Some(began);
+            for number in 0.. {
+                let record = changed(&format!("{turn} {number}"), turn.into());
+                let owed = store.write(Lane::Control, move |tx| {
+                    tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)
+                });
+                match owed.await {
+                    Ok(_) => drop(began.take().map(|began| began.send(()))),
+                    // It is no more than lost, and the last one is told to
+                    // stop so too.
+                    Err(why) => {
+                        assert_eq!(why, StoreError::NotOwner);
+                        return number;
+                    }
+                }
+            }
+            unreachable!("it writes until it is refused")
+        }));
+        soon(begun).await.unwrap();
+        clock.pass_ms(15_000);
+    }
+    let mut kept = 0;
+    for writer in writers {
+        kept += soon(writer).await.unwrap();
+    }
+    drop(openings);
+    let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    let mut rows = file
+        .prepare("SELECT payload FROM outbox ORDER BY seq")
+        .unwrap();
+    let rows = rows.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    let turns: Vec<u64> = rows.map(|turn| turn.unwrap().parse().unwrap()).collect();
+    // All that any was told is kept is there, each in its opening's turn.
+    assert_eq!(turns.len(), kept);
+    assert!(turns.is_sorted(), "{turns:?}");
+    assert_eq!((turns[0], *turns.last().unwrap()), (1, OPENINGS));
+}
+
+/// Decisions that wait to be written down are only so many. One more is
+/// refused, and those that wait are not lost.
+#[tokio::test]
+async fn a_decision_that_cannot_be_written_down_is_refused() {
+    let folder = Folder::new();
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &testkit::clock()).unwrap();
+    let store = admitted(opening).await.store;
+    let (free, held) = mpsc::channel::<()>();
+    let (at_work, working) = tokio::sync::oneshot::channel();
+    let holds = store.clone();
+    let stuck = tokio::spawn(async move {
+        let stuck = holds.write(Lane::Normal, move |_| {
+            at_work.send(()).unwrap();
+            let _ = held.recv();
+            Ok::<_, StoreError>(())
+        });
+        stuck.await
+    });
+    working.await.unwrap();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let write = |lane, name: &'static str| {
+        let order = order.clone();
+        let mut asked = Box::pin(store.write(lane, move |_| {
+            order.lock().unwrap().push(name);
+            Ok::<_, StoreError>(())
+        }));
+        async move {
+            // It is asked for as it is first polled.
+            let first = std::future::poll_fn(|cx| std::task::Poll::Ready(asked.as_mut().poll(cx)));
+            match first.await {
+                std::task::Poll::Ready(refused) => Err(refused),
+                std::task::Poll::Pending => Ok(asked),
+            }
+        }
+    };
+    let mut waiting = Vec::new();
+    while waiting.len() < 1_024 {
+        waiting.push(write(Lane::Audit, "audit").await.unwrap());
+    }
+    let refused = write(Lane::Audit, "audit").await.err();
+    assert_eq!(refused, Some(Err(StoreError::Unavailable)));
+    // Its lane is full and no other is.
+    waiting.push(write(Lane::Normal, "normal").await.unwrap());
+    waiting.push(write(Lane::Control, "control").await.unwrap());
+    drop(free);
+    stuck.await.unwrap().unwrap();
+    for asked in waiting {
+        asked.await.unwrap();
+    }
+    let order = order.lock().unwrap();
+    assert_eq!(order[..3], ["control", "normal", "audit"]);
+    assert_eq!(order.len(), 1_026);
 }

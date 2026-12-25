@@ -3,7 +3,7 @@
 
 //! `contracts/generated/conformance/<family>.json`: for each operation, a
 //! call that is well formed, one that breaks each rule its schema states,
-//! and each answer at its least and its most.
+//! those its family wrote by hand, and each answer at its least and its most.
 //!
 //! A long text is written `{"$repeat": [text, times]}`, and a list of one
 //! item many times `{"$repeat": [[item], times]}`.
@@ -11,7 +11,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::emit::{json_comment, json_text};
-use crate::model::{Family, Object, Type};
+use crate::model::{Case, Family, Object, Type};
 
 const HOLDS: &str = "Each call is made through every surface that offers the operation. \
     `accepted` reads the arguments, and `refused` answers invalid_argument before a handler \
@@ -41,7 +41,8 @@ pub fn fragment(family: &Family) -> String {
                     (case.clone(), value)
                 })
                 .collect();
-            let calls = json!({ "calls": cases(family, &op.args), "answers": answers });
+            let calls = cases(family, &op.args, &op.cases);
+            let calls = json!({ "calls": calls, "answers": answers });
             (op.name.clone(), calls)
         })
         .collect();
@@ -54,7 +55,8 @@ pub fn fragment(family: &Family) -> String {
                 "least": sample(family, &item, Size::Least),
                 "most": sample(family, &item, Size::Most),
             });
-            let value = json!({ "subjects": cases(family, &stream.subject), "items": items });
+            let subjects = cases(family, &stream.subject, &stream.cases);
+            let value = json!({ "subjects": subjects, "items": items });
             (stream.name.clone(), value)
         })
         .collect();
@@ -92,7 +94,7 @@ impl Edge {
     }
 }
 
-fn cases(family: &Family, args: &Object) -> Vec<Value> {
+fn cases(family: &Family, args: &Object, by_hand: &[Case]) -> Vec<Value> {
     let whole = [
         Edge::new("well formed", object(family, args, Size::Least), true),
         Edge::new(
@@ -101,9 +103,13 @@ fn cases(family: &Family, args: &Object) -> Vec<Value> {
             true,
         ),
     ];
+    let by_hand = by_hand
+        .iter()
+        .map(|case| Edge::new(&*case.why, case.args.clone(), case.accepted));
     whole
         .into_iter()
         .chain(of_object(family, args))
+        .chain(by_hand)
         .map(|edge| {
             let expect = if edge.accepted { "accepted" } else { "refused" };
             json!({ "why": edge.why, "args": edge.value, "expect": expect })

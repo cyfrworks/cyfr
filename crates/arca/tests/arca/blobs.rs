@@ -1,0 +1,950 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Bytes that are kept for whoever holds them, and for no longer.
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::sync::Arc;
+
+use arca::{BlobRef, Blobs, Charge, HolderId, PurgeTx, Purged, Quota, SharedTx, StagedBlob};
+use prima::digest::Digest;
+use prima::limits::CapacityCeiling;
+use prima::task::BoxFuture;
+use prima::{Class, Reason};
+
+use super::*;
+
+/// The same for everyone.
+struct Ceiling(CapacityCeiling);
+
+impl Quota for Ceiling {
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        Box::pin(async { Ok(self.0) })
+    }
+}
+
+fn blobs(store: &Store, ceiling: CapacityCeiling) -> Blobs {
+    store.blobs(Arc::new(Ceiling(ceiling)))
+}
+
+fn unlimited(store: &Store) -> Blobs {
+    blobs(store, CapacityCeiling::Unlimited)
+}
+
+fn holder(name: &str) -> HolderId {
+    HolderId(name.to_owned())
+}
+
+fn reason<T>(refused: Result<T, Refusal>) -> (Class, Reason) {
+    let why = refused.err().expect("it is refused");
+    (why.class, why.reason)
+}
+
+/// Stages `bytes` in `scope`, charged to `payer`.
+async fn stage(
+    blobs: &Blobs,
+    scope: ScopeId,
+    payer: AthanorId,
+    bytes: &[u8],
+) -> (StagedBlob, Charge) {
+    let charge = blobs.charge(payer, bytes.len() as u64).await.unwrap();
+    let staged = blobs.stage(scope, &charge, bytes.to_owned()).await;
+    (staged.unwrap(), charge)
+}
+
+const MISSING: (Class, Reason) = (Class::NotFound, Reason::new("blob_not_found"));
+const FULL: (Class, Reason) = (Class::Forbidden, Reason::new("storage_quota_reached"));
+
+/// Two people who sit in one thread, each with an athanor to pay from.
+fn members() -> [(PersonId, AthanorId); 2] {
+    [(ids().2, ids().0), (PersonId::mint(1, [8; 10]), other())]
+}
+
+fn thread_scope() -> ScopeId {
+    ScopeId::Shared(ids().1)
+}
+
+/// A home with a folder, which is gone with it.
+struct Placed {
+    folder: Folder,
+    clock: Clock,
+    opening: Opening,
+}
+
+impl Placed {
+    async fn new() -> Self {
+        let (folder, clock) = (Folder::new(), testkit::clock());
+        let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+        let opening = admitted(opening).await;
+        Self {
+            folder,
+            clock,
+            opening,
+        }
+    }
+
+    async fn again(self) -> Self {
+        let Self {
+            folder,
+            clock,
+            opening,
+        } = self;
+        opening.lease.release().await.unwrap();
+        let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+        Self {
+            folder,
+            clock,
+            opening,
+        }
+    }
+
+    fn store(&self) -> &Store {
+        &self.opening.store
+    }
+
+    /// Every file of a blob there is, whole or not.
+    fn files(&self) -> Vec<String> {
+        files_of(&self.folder)
+    }
+}
+
+/// The files in `blobs`, each by its folder and its name.
+pub(super) fn files_of(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for scope in std::fs::read_dir(folder.join("blobs")).unwrap() {
+        let scope = scope.unwrap();
+        for file in std::fs::read_dir(scope.path()).unwrap() {
+            let names = [scope.file_name(), file.unwrap().file_name()];
+            found.push(names.map(|name| name.into_string().unwrap()).join("/"));
+        }
+    }
+    found.sort();
+    found
+}
+
+fn file(scope: ScopeId, bytes: &[u8]) -> String {
+    format!("{scope}/{}", Digest::of(bytes).hex())
+}
+
+/// Writes a note that refers to what was staged, held by `note-<seq>`.
+fn attach(
+    rows: &impl ScopedTx,
+    seq: i64,
+    staged: StagedBlob,
+    charge: Charge,
+) -> Result<BlobRef, StoreError> {
+    let name = format!("note-{seq}");
+    let blob = rows.publish_blob(staged, holder(&name), charge)?;
+    refer(rows, seq, blob, &name)?;
+    Ok(blob)
+}
+
+fn refer(rows: &impl ScopedTx, seq: i64, blob: BlobRef, name: &str) -> Result<(), StoreError> {
+    let row = [
+        ("seq", Value::Integer(seq)),
+        ("body", Value::Text("")),
+        ("body_blob", Value::Text(&blob.digest.to_string())),
+        ("holder", Value::Text(name)),
+    ];
+    rows.run(ATTACH, row).map(drop)
+}
+
+/// Has that note refer to nothing.
+fn unrefer(rows: &impl ScopedTx, seq: i64) -> Result<(), StoreError> {
+    let row = [
+        ("seq", Value::Integer(seq)),
+        ("body_blob", Value::Null),
+        ("holder", Value::Null),
+    ];
+    rows.run(REFER, row).map(drop)
+}
+
+/// Deletes that note, and lets go of what it held.
+fn detach(rows: &impl ScopedTx, number: i64) -> Result<(), StoreError> {
+    rows.run(DROP, seq(number))?;
+    rows.release_blob(holder(&format!("note-{number}")))
+}
+
+/// Charges for `bytes`, stages them and attaches them to a note of `mine`.
+async fn keep(blobs: &Blobs, store: &Store, seq: i64, bytes: &[u8]) -> Result<BlobRef, Refusal> {
+    let mine = ids().0;
+    let charge = blobs.charge(mine, bytes.len() as u64).await?;
+    let staged = blobs.stage(athanor_scope(), &charge, bytes.to_owned());
+    let staged = staged.await?;
+    let kept = store.write(Lane::Normal, move |tx| {
+        let grant = testkit::athanor(tx, mine);
+        attach(&tx.athanor(&grant), seq, staged, charge)
+    });
+    Ok(kept.await?)
+}
+
+async fn mine<T: Send + 'static>(
+    store: &Store,
+    f: impl for<'t, 'x> FnOnce(&arca::AthanorTx<'t, 'x>) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
+    let done = store.write(Lane::Normal, move |tx| {
+        f(&tx.athanor(&testkit::athanor(tx, ids().0)))
+    });
+    done.await
+}
+
+async fn ours<T: Send + 'static>(
+    store: &Store,
+    who: PersonId,
+    f: impl for<'t, 'x> FnOnce(&SharedTx<'t, 'x>) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
+    let done = store.write(Lane::Normal, move |tx| {
+        f(&tx.shared(&testkit::seated(tx, ids().1, who)))
+    });
+    done.await
+}
+
+#[tokio::test]
+async fn what_a_row_holds_is_read_back_until_it_is_let_go_of() {
+    let placed = Placed::new().await;
+    let in_memory = home(&testkit::clock()).await;
+    for store in [placed.store(), &in_memory.store] {
+        let blobs = unlimited(store);
+        let kept = keep(&blobs, store, 1, b"a file").await.unwrap();
+        assert_eq!((kept.scope, kept.size), (athanor_scope(), 6));
+        assert_eq!(kept.digest, Digest::of(b"a file"));
+        // What the row says is all there is to find it by.
+        let said: Option<Body> = mine(store, |rows| rows.one(ATTACHED, seq(1)))
+            .await
+            .unwrap();
+        assert_eq!(said, Some(Body(kept.digest.to_string())));
+        assert_eq!(blobs.read(&kept).await.unwrap(), b"a file");
+        assert_eq!(store.collect().await, Ok(0));
+        assert_eq!(blobs.read(&kept).await.unwrap(), b"a file");
+
+        let elsewhere = BlobRef {
+            scope: thread_scope(),
+            ..kept
+        };
+        let missing = (Class::NotFound, Reason::new("blob_not_found"));
+        assert_eq!(reason(blobs.read(&elsewhere).await), missing);
+        mine(store, |rows| detach(rows, 1)).await.unwrap();
+        // Nobody reads it from then on, though its bytes are there still.
+        assert_eq!(reason(blobs.read(&kept).await), missing);
+        assert_eq!(store.collect().await, Ok(1));
+        assert_eq!(store.collect().await, Ok(0));
+    }
+    assert_eq!(placed.files(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_blob_is_for_its_homes_user_alone_and_leaves_nothing_beside_it() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    keep(&unlimited(store), store, 1, b"a file").await.unwrap();
+    let kept = file(athanor_scope(), b"a file");
+    assert_eq!(placed.files(), [kept.as_str()]);
+    let blobs = placed.folder.join("blobs");
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&blobs), 0o700);
+    assert_eq!(mode(blobs.join(&kept).parent().unwrap()), 0o700);
+    assert_eq!(mode(&blobs.join(&kept)), 0o600);
+}
+
+/// Both offer the very same bytes. There is one file, each is charged for
+/// it, and it goes with whichever offer ends last.
+#[tokio::test]
+async fn bytes_two_members_hold_stay_until_both_let_go_in_either_order() {
+    const BYTES: &[u8] = b"the same photograph";
+    let size = BYTES.len() as u64;
+    let bytes = file(thread_scope(), BYTES);
+    for first in [0, 1] {
+        let placed = Placed::new().await;
+        let in_memory = home(&testkit::clock()).await;
+        for (store, on_disk) in [(placed.store(), true), (&in_memory.store, false)] {
+            // Enough for this once, and for nothing else.
+            let blobs = blobs(store, CapacityCeiling::At(size));
+            let mut kept = None;
+            for (seq, (person, payer)) in (0..).zip(members()) {
+                let charge = blobs.charge(payer, size).await.unwrap();
+                assert_eq!((charge.payer(), charge.bytes()), (payer, size));
+                let staged = blobs.stage(thread_scope(), &charge, BYTES.to_owned());
+                let staged = staged.await.unwrap();
+                let offered = ours(store, person, move |rows| attach(rows, seq, staged, charge));
+                kept = Some(offered.await.unwrap());
+            }
+            let kept = kept.unwrap();
+            let full = (Class::Forbidden, Reason::new("storage_quota_reached"));
+            for (_, payer) in members() {
+                assert_eq!(reason(blobs.charge(payer, 1).await), full);
+            }
+            for (left, who) in [(1, first), (0, 1 - first)] {
+                assert_eq!(blobs.read(&kept).await.unwrap(), BYTES);
+                if on_disk {
+                    assert_eq!(placed.files(), [bytes.as_str()]);
+                }
+                let seq = i64::try_from(who).unwrap();
+                let (person, payer) = members()[who];
+                ours(store, person, move |rows| detach(rows, seq))
+                    .await
+                    .unwrap();
+                // Its own payer has the room again, and the other not.
+                assert!(blobs.charge(payer, size).await.is_ok());
+                let (_, others) = members()[1 - who];
+                let still = blobs.charge(others, size).await.is_err();
+                assert_eq!(still, left == 1, "{who} let go");
+                assert_eq!(store.collect().await, Ok(1 - left));
+            }
+            if on_disk {
+                assert_eq!(placed.files(), [""; 0]);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_charge_covers_both_copies_of_a_move_and_no_third() {
+    let store = home(&testkit::clock()).await.store;
+    let blobs = blobs(&store, CapacityCeiling::At(12));
+    let payer = ids().0;
+    let mut charge = blobs.charge(payer, 12).await.unwrap();
+    // The payer has nothing left while it is held, though nothing is stored.
+    let full = (Class::Forbidden, Reason::new("storage_quota_reached"));
+    assert_eq!(reason(blobs.charge(payer, 1).await), full);
+    let second = charge.part(6).unwrap();
+    assert_eq!((charge.bytes(), second.bytes()), (6, 6));
+    let custody = blobs.stage(athanor_scope(), &charge, b"a file".to_vec());
+    let custody = custody.await.unwrap();
+    // It was for these two, and is not good for more.
+    let uncharged = (Class::Internal, Reason::new("storage_not_charged"));
+    let third = blobs.stage(athanor_scope(), &charge, b"x".to_vec()).await;
+    assert_eq!(reason(third), uncharged);
+    assert_eq!(reason(charge.part(1)), uncharged);
+    let accepted = mine(&store, move |rows| attach(rows, 1, custody, charge));
+    accepted.await.unwrap();
+    assert_eq!(reason(blobs.charge(payer, 1).await), full);
+    let placed = blobs.stage(athanor_scope(), &second, b"a file".to_vec());
+    let placed = placed.await.unwrap();
+    let completed = mine(&store, move |rows| {
+        attach(rows, 2, placed, second)?;
+        detach(rows, 1)
+    });
+    completed.await.unwrap();
+    // The one that is left is charged once.
+    assert_eq!(reason(blobs.charge(payer, 7).await), full);
+    assert!(blobs.charge(payer, 6).await.is_ok());
+    assert_eq!(store.collect().await, Ok(0));
+}
+
+#[tokio::test]
+async fn a_payer_is_charged_no_more_than_their_ceiling_whoever_asks_at_once() {
+    let store = home(&testkit::clock()).await.store;
+    let payer = ids().0;
+    let limited = blobs(&store, CapacityCeiling::At(10));
+    let (one, two) = tokio::join!(limited.charge(payer, 6), limited.charge(payer, 6));
+    assert_eq!(one.is_ok() as u8 + two.is_ok() as u8, 1);
+    // Each payer has a ceiling of their own.
+    assert!(limited.charge(other(), 10).await.is_ok());
+    // What nobody drew is given back.
+    drop((one, two));
+    assert!(limited.charge(payer, 10).await.is_ok());
+    assert!(limited.charge(payer, 11).await.is_err());
+    assert!(limited.charge(payer, u64::MAX).await.is_err());
+    // At zero nothing may start, however small.
+    let none = blobs(&store, CapacityCeiling::At(0));
+    assert!(none.charge(payer, 0).await.is_err());
+    assert!(unlimited(&store).charge(payer, 1 << 30).await.is_ok());
+}
+
+/// It would be collected as if it had been let go of.
+#[tokio::test]
+async fn a_blob_no_row_refers_to_is_not_published() {
+    let store = home(&testkit::clock()).await.store;
+    let blobs = unlimited(&store);
+    let staged = |bytes: &'static [u8]| {
+        let blobs = &blobs;
+        async move {
+            let charge = blobs.charge(ids().0, bytes.len() as u64).await.unwrap();
+            let staged = blobs.stage(athanor_scope(), &charge, bytes.to_owned());
+            (staged.await.unwrap(), charge)
+        }
+    };
+    let (lost, charge) = staged(b"lost").await;
+    let published = mine(&store, move |rows| {
+        rows.publish_blob(lost, holder("nobody"), charge)
+    });
+    assert_eq!(published.await, Err(StoreError::Internal));
+    // One of another scope refers to its own scope's and not to this.
+    let (lost, charge) = staged(b"lost").await;
+    let published = store.write(Lane::Normal, move |tx| {
+        let theirs = testkit::athanor(tx, other());
+        refer(&tx.athanor(&theirs), 1, lost.blob(), "nobody")?;
+        let grant = testkit::athanor(tx, ids().0);
+        tx.athanor(&grant)
+            .publish_blob(lost, holder("nobody"), charge)
+    });
+    assert_eq!(published.await, Err(StoreError::Internal));
+    // One that says it is another's is not this holder's.
+    let (lost, charge) = staged(b"lost").await;
+    let published = mine(&store, move |rows| {
+        refer(rows, 1, lost.blob(), "somebody")?;
+        rows.publish_blob(lost, holder("nobody"), charge)
+    });
+    assert_eq!(published.await, Err(StoreError::Internal));
+    // One that is let go of in the same transaction needs none.
+    let (brief, charge) = staged(b"brief").await;
+    let published = mine(&store, move |rows| {
+        rows.publish_blob(brief, holder("brief"), charge)?;
+        rows.release_blob(holder("brief"))
+    });
+    assert_eq!(published.await, Ok(()));
+    assert_eq!(store.collect().await, Ok(2));
+}
+
+#[tokio::test]
+async fn what_was_staged_is_published_where_and_for_whom_it_was_and_nowhere_else() {
+    let clock = testkit::clock();
+    let (here, elsewhere) = (home(&clock).await.store, home(&clock).await.store);
+    let blobs = unlimited(&here);
+    let of = async |payer: AthanorId| {
+        let charge = blobs.charge(payer, 1).await.unwrap();
+        let staged = blobs.stage(athanor_scope(), &charge, b"a".to_vec());
+        (staged.await.unwrap(), charge)
+    };
+    // In another scope.
+    let (staged, charge) = of(ids().0).await;
+    let wrong = ours(&here, ids().2, move |rows| attach(rows, 1, staged, charge));
+    assert_eq!(wrong.await, Err(StoreError::Internal));
+    // In another opening.
+    let (staged, charge) = of(ids().0).await;
+    let wrong = mine(&elsewhere, move |rows| attach(rows, 1, staged, charge));
+    assert_eq!(wrong.await, Err(StoreError::Internal));
+    // On another's charge, of what each may pay for.
+    let (staged, _own) = of(ids().0).await;
+    let others = blobs.charge(other(), 1).await.unwrap();
+    let wrong = mine(&here, move |rows| attach(rows, 1, staged, others));
+    assert_eq!(wrong.await, Err(StoreError::Internal));
+    // As what it is called while nobody holds it.
+    let (staged, charge) = of(ids().0).await;
+    let wrong = mine(&here, move |rows| {
+        rows.publish_blob(staged, holder("staged:x"), charge)
+    });
+    assert_eq!(wrong.await, Err(StoreError::Internal));
+    // The control.
+    let (staged, charge) = of(ids().0).await;
+    let right = mine(&here, move |rows| attach(rows, 1, staged, charge));
+    assert!(right.await.is_ok());
+}
+
+#[tokio::test]
+async fn a_transaction_that_comes_to_nothing_holds_and_lets_go_of_nothing() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let kept = keep(&blobs, store, 1, b"kept").await.unwrap();
+    let undone = mine(store, |rows| {
+        detach(rows, 1)?;
+        Err::<(), _>(StoreError::Unavailable)
+    });
+    assert!(undone.await.is_err());
+    let charge = blobs.charge(ids().0, 4).await.unwrap();
+    let staged = blobs.stage(athanor_scope(), &charge, b"lost".to_vec());
+    let staged = staged.await.unwrap();
+    // Somebody has it still.
+    assert_eq!(store.collect().await, Ok(0));
+    let undone = mine(store, move |rows| {
+        attach(rows, 2, staged, charge)?;
+        Err::<(), _>(StoreError::Unavailable)
+    });
+    assert!(undone.await.is_err());
+    assert_eq!(store.collect().await, Ok(1));
+    assert_eq!(placed.files(), [file(athanor_scope(), b"kept")]);
+    assert_eq!(blobs.read(&kept).await.unwrap(), b"kept");
+}
+
+/// Whoever stages and stops waiting leaves nothing that stays.
+#[tokio::test]
+async fn a_staging_nobody_waits_for_is_collected() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let charge = blobs.charge(ids().0, 4).await.unwrap();
+    let mut staging = Box::pin(blobs.stage(athanor_scope(), &charge, b"left".to_vec()));
+    let begun =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(staging.as_mut().poll(cx).is_pending()));
+    begun.await;
+    drop(staging);
+    // It ends by itself, and the collector finds it whenever that is.
+    let gone = async { while store.collect().await != Ok(1) {} };
+    soon(gone).await;
+    assert_eq!(placed.files(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_holder_that_holds_the_same_bytes_again_is_charged_once() {
+    let store = home(&testkit::clock()).await.store;
+    let blobs = blobs(&store, CapacityCeiling::At(10));
+    let bytes = || b"12345".to_vec();
+    for round in 0..3 {
+        let charge = blobs.charge(ids().0, 5).await.unwrap();
+        let staged = blobs.stage(athanor_scope(), &charge, bytes()).await;
+        let staged = staged.unwrap();
+        let again = mine(&store, move |rows| {
+            // Let go of or not, before it is held again.
+            if round == 1 {
+                rows.release_blob(holder("file"))?;
+            }
+            let blob = rows.publish_blob(staged, holder("file"), charge)?;
+            if round == 0 {
+                refer(rows, 1, blob, "file")?;
+            }
+            Ok(blob)
+        });
+        let blob = again.await.unwrap();
+        assert_eq!(store.collect().await, Ok(0));
+        assert_eq!(blobs.read(&blob).await.unwrap(), bytes());
+    }
+    assert!(blobs.charge(ids().0, 5).await.is_ok());
+    assert!(blobs.charge(ids().0, 6).await.is_err());
+}
+
+#[tokio::test]
+async fn the_collector_finds_what_no_row_holds_however_it_came_to_be() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let kept = keep(&blobs, store, 1, b"kept").await.unwrap();
+    // A domain that deleted its row and did not say what the row held.
+    keep(&blobs, store, 2, b"forgotten").await.unwrap();
+    mine(store, |rows| rows.run(DROP, seq(2)).map(drop))
+        .await
+        .unwrap();
+    // What an opening staged that is gone.
+    let charge = blobs.charge(ids().0, 5).await.unwrap();
+    let staged = blobs.stage(athanor_scope(), &charge, b"stale".to_vec());
+    std::mem::forget(staged.await.unwrap());
+    drop((charge, blobs));
+    // What it was writing then, and what it wrote and had no row for.
+    let folder = placed.folder.join("blobs");
+    std::fs::write(folder.join("staging/half"), "ha").unwrap();
+    let stray = folder.join(file(thread_scope(), b"stray"));
+    made(stray.parent().unwrap());
+    written(&stray, "stray");
+    assert_eq!(placed.files().len(), 5);
+    let placed = placed.again().await;
+    let store = placed.store();
+    assert_eq!(placed.files().len(), 4);
+    assert_eq!(store.collect().await, Ok(3));
+    assert_eq!(placed.files(), [file(athanor_scope(), b"kept")]);
+    assert!(!stray.parent().unwrap().exists());
+    assert_eq!(unlimited(store).read(&kept).await.unwrap(), b"kept");
+}
+
+/// More than one page of rows and of files, half of which are held.
+#[tokio::test]
+async fn the_collector_goes_through_all_there_is_a_little_at_a_time() {
+    let store = home(&testkit::clock()).await.store;
+    let blobs = unlimited(&store);
+    const MANY: i64 = 600;
+    let mut kept = Vec::new();
+    for number in 0..MANY {
+        kept.push(
+            keep(&blobs, &store, number, &number.to_le_bytes())
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(store.collect().await, Ok(0));
+    let half = mine(&store, |rows| {
+        (0..MANY).step_by(2).try_for_each(|number| {
+            // Said of some, and left to be found of others.
+            if number % 4 == 0 {
+                detach(rows, number)
+            } else {
+                rows.run(DROP, seq(number)).map(drop)
+            }
+        })
+    });
+    half.await.unwrap();
+    assert_eq!(store.collect().await, Ok(300));
+    for (number, blob) in kept.iter().enumerate() {
+        assert_eq!(blobs.read(blob).await.is_ok(), number % 2 == 1, "{number}");
+    }
+}
+
+#[tokio::test]
+async fn a_purge_lets_go_of_a_scopes_blobs_and_of_no_others() {
+    let placed = Placed::new().await;
+    let store = &placed.store().clone();
+    let blobs = unlimited(store);
+    for number in 0..5 {
+        keep(&blobs, store, number, &[number as u8]).await.unwrap();
+    }
+    let (person, payer) = members()[0];
+    let charge = blobs.charge(payer, 1).await.unwrap();
+    let staged = blobs.stage(thread_scope(), &charge, vec![1]).await.unwrap();
+    let theirs = ours(store, person, move |rows| attach(rows, 1, staged, charge));
+    let theirs = theirs.await.unwrap();
+    let mut cap = placed.opening.cap;
+    let mut rounds = 0;
+    loop {
+        let round = store.write(Lane::Control, move |tx| {
+            let gone = PurgeCap::mint(&cap, tx, athanor_scope());
+            let purge: PurgeTx<'_, '_> = tx.purge(&gone);
+            Ok::<_, StoreError>((purge.rows::<NoteTables>(3)?, cap))
+        });
+        let (purged, back) = round.await.unwrap();
+        (cap, rounds) = (back, rounds + 1);
+        if purged == Purged::Done {
+            break;
+        }
+    }
+    // Five rows and five blobs, three at a time.
+    assert_eq!(rounds, 4);
+    assert_eq!(store.collect().await, Ok(5));
+    let left = files_of(&placed.folder);
+    assert_eq!(left, [file(thread_scope(), &[1])]);
+    assert_eq!(blobs.read(&theirs).await.unwrap(), [1]);
+}
+
+#[tokio::test]
+async fn bytes_the_disk_changed_are_not_given_out() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let kept = keep(&blobs, store, 1, b"as it was").await.unwrap();
+    let on_disk = placed.folder.join("blobs").join(&placed.files()[0]);
+    std::fs::write(&on_disk, b"as it is ").unwrap();
+    let corrupt = (Class::Corrupt, Reason::new("store_corrupt"));
+    assert_eq!(reason(blobs.read(&kept).await), corrupt);
+    std::fs::remove_file(&on_disk).unwrap();
+    assert_eq!(reason(blobs.read(&kept).await), corrupt);
+}
+
+/// An opening that lost the home neither stages, reads nor deletes.
+#[tokio::test]
+async fn an_opening_that_lost_the_home_is_no_longer_at_its_blobs() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let kept = keep(&blobs, store, 1, b"kept").await.unwrap();
+    keep(&blobs, store, 2, b"gone").await.unwrap();
+    mine(store, |rows| detach(rows, 2)).await.unwrap();
+    let charge = blobs.charge(ids().0, 1).await.unwrap();
+    placed.clock.pass_ms(15_000);
+    let clock = &placed.clock;
+    let next = testkit::opening_in(&placed.folder, None, DOMAINS, clock).unwrap();
+    let lost = (Class::NotOwner, Reason::new("home_not_owned"));
+    let staged = blobs.stage(athanor_scope(), &charge, vec![1]).await;
+    assert_eq!(reason(staged), lost);
+    assert_eq!(reason(blobs.read(&kept).await), lost);
+    assert_eq!(store.collect().await, Err(StoreError::NotOwner));
+    assert_eq!(placed.files().len(), 2);
+    // The one that has it does.
+    assert_eq!(next.store.collect().await, Ok(1));
+    assert_eq!(unlimited(&next.store).read(&kept).await.unwrap(), b"kept");
+}
+
+/// Whoever lets go of what a row of theirs still refers to would find it gone.
+#[tokio::test]
+async fn what_a_row_still_refers_to_is_not_let_go_of() {
+    let placed = Placed::new().await;
+    let in_memory = home(&testkit::clock()).await;
+    for store in [placed.store(), &in_memory.store] {
+        let blobs = unlimited(store);
+        let (staged, charge) = stage(&blobs, athanor_scope(), ids().0, b"a").await;
+        // In the transaction that published it, and in a later one.
+        let both = mine(store, move |rows| {
+            attach(rows, 1, staged, charge)?;
+            rows.release_blob(holder("note-1"))
+        });
+        assert_eq!(both.await, Err(StoreError::Internal));
+        store.collect().await.unwrap();
+        let kept = keep(&blobs, store, 1, b"a").await.unwrap();
+        let later = mine(store, |rows| rows.release_blob(holder("note-1")));
+        assert_eq!(later.await, Err(StoreError::Internal));
+        assert_eq!(store.collect().await, Ok(0));
+        assert_eq!(blobs.read(&kept).await.unwrap(), b"a");
+        // Of a row that is there and refers to nothing any more, it may.
+        let gone = mine(store, |rows| {
+            unrefer(rows, 1)?;
+            rows.release_blob(holder("note-1"))
+        });
+        assert_eq!(gone.await, Ok(()));
+        assert_eq!(store.collect().await, Ok(1));
+        assert_eq!(reason(blobs.read(&kept).await), MISSING);
+    }
+}
+
+/// Both offered the same, and one offer is deleted without a word of its blob.
+#[tokio::test]
+async fn a_holder_that_is_gone_is_charged_no_more_whoever_holds_the_same() {
+    const BYTES: &[u8] = b"the same photograph";
+    let size = BYTES.len() as u64;
+    for first in [0, 1] {
+        let store = home(&testkit::clock()).await.store;
+        let blobs = blobs(&store, CapacityCeiling::At(size));
+        let mut kept = None;
+        for (seq, (person, payer)) in (0..).zip(members()) {
+            let (staged, charge) = stage(&blobs, thread_scope(), payer, BYTES).await;
+            let offered = ours(&store, person, move |rows| {
+                attach(rows, seq, staged, charge)
+            });
+            kept = Some(offered.await.unwrap());
+        }
+        let kept = kept.unwrap();
+        for (who, deleted) in [(first, 0), (1 - first, 1)] {
+            let (person, payer) = members()[who];
+            assert_eq!(reason(blobs.charge(payer, 1).await), FULL);
+            let gone = seq(i64::try_from(who).unwrap());
+            let gone = ours(&store, person, move |rows| rows.run(DROP, gone));
+            assert_eq!(gone.await, Ok(arca::Changed(1)));
+            assert_eq!(store.collect().await, Ok(deleted));
+            assert!(blobs.charge(payer, size).await.is_ok(), "{who} is charged");
+            let left = blobs.read(&kept).await;
+            assert_eq!(left.is_ok(), deleted == 0);
+        }
+    }
+}
+
+/// A row that comes to refer to it again holds nothing by that: nobody was
+/// charged for it, and what its payer had back may be spent.
+#[tokio::test]
+async fn what_was_let_go_of_is_held_again_by_being_published_alone() {
+    let store = home(&testkit::clock()).await.store;
+    let blobs = blobs(&store, CapacityCeiling::At(4));
+    let old = keep(&blobs, &store, 1, b"old ").await.unwrap();
+    mine(&store, |rows| detach(rows, 1)).await.unwrap();
+    let new = keep(&blobs, &store, 2, b"new ").await.unwrap();
+    let again = mine(&store, move |rows| refer(rows, 1, old, "note-1"));
+    again.await.unwrap();
+    assert_eq!(reason(blobs.read(&old).await), MISSING);
+    assert_eq!(store.collect().await, Ok(1));
+    assert_eq!(reason(blobs.read(&old).await), MISSING);
+    assert_eq!(blobs.read(&new).await.unwrap(), b"new ");
+    assert_eq!(reason(blobs.charge(ids().0, 1).await), FULL);
+    // Whoever has the room for it publishes it, before the collector comes
+    // or after.
+    for collects in [false, true] {
+        mine(&store, |rows| detach(rows, 2)).await.unwrap();
+        if collects {
+            store.collect().await.unwrap();
+        }
+        let (staged, charge) = stage(&blobs, athanor_scope(), ids().0, b"old ").await;
+        let held = mine(&store, move |rows| {
+            unrefer(rows, 1)?;
+            rows.publish_blob(staged, holder("note-2"), charge)?;
+            refer(rows, 2, old, "note-2")
+        });
+        held.await.unwrap();
+        store.collect().await.unwrap();
+        assert_eq!(blobs.read(&old).await.unwrap(), b"old ");
+        assert_eq!(reason(blobs.charge(ids().0, 1).await), FULL);
+    }
+}
+
+/// As a collector leaves it that was killed between the file and its rows.
+#[tokio::test]
+async fn a_row_that_outlived_its_file_is_never_held_again() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let kept = keep(&unlimited(store), store, 1, b"kept").await.unwrap();
+    mine(store, |rows| detach(rows, 1)).await.unwrap();
+    let on_disk = placed.folder.join("blobs").join(&placed.files()[0]);
+    std::fs::remove_file(on_disk).unwrap();
+    let placed = placed.again().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let again = mine(store, move |rows| refer(rows, 1, kept, "note-1"));
+    again.await.unwrap();
+    assert_eq!(reason(blobs.read(&kept).await), MISSING);
+    store.collect().await.unwrap();
+    assert_eq!(reason(blobs.read(&kept).await), MISSING);
+    // Published again it is there again, whatever was left of it.
+    mine(store, |rows| rows.run(DROP, seq(1)).map(drop))
+        .await
+        .unwrap();
+    keep(&blobs, store, 1, b"kept").await.unwrap();
+    assert_eq!(blobs.read(&kept).await.unwrap(), b"kept");
+}
+
+/// Nobody can publish it any more, so nobody is charged for it either.
+#[tokio::test]
+async fn what_the_last_opening_staged_is_charged_to_nobody_in_the_next() {
+    let placed = Placed::new().await;
+    let blobs_then = blobs(placed.store(), CapacityCeiling::At(4));
+    let left = stage(&blobs_then, athanor_scope(), ids().0, b"left").await;
+    assert_eq!(reason(blobs_then.charge(ids().0, 1).await), FULL);
+    // As one that is killed leaves it: nothing of it is let go of.
+    std::mem::forget(left);
+    drop(blobs_then);
+    let placed = placed.again().await;
+    let store = placed.store();
+    // Before anyone collects, and its bytes go with that.
+    let blobs = blobs(store, CapacityCeiling::At(4));
+    drop(blobs.charge(ids().0, 4).await.unwrap());
+    assert_eq!(placed.files().len(), 1);
+    assert_eq!(store.collect().await, Ok(1));
+    assert_eq!(placed.files(), [""; 0]);
+}
+
+/// What the home's row says is held on the disk, looked at from outside.
+#[tokio::test]
+async fn a_charge_nobody_used_is_not_held_on_the_disk() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let held = || {
+        let file = rusqlite::Connection::open(placed.folder.join("home.db")).unwrap();
+        let held = "SELECT held_bytes FROM storage_reserve";
+        file.query_row(held, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let charge = blobs.charge(ids().0, 7).await.unwrap();
+    assert_eq!(held(), 7);
+    drop(charge);
+    store.collect().await.unwrap();
+    assert_eq!(held(), 0);
+    // And by whoever charges next.
+    drop(blobs.charge(ids().0, 7).await.unwrap());
+    let next = blobs.charge(ids().0, 2).await.unwrap();
+    assert_eq!(held(), 2);
+    drop(next);
+}
+
+#[tokio::test]
+async fn what_was_not_published_is_not_read() {
+    let placed = Placed::new().await;
+    let in_memory = home(&testkit::clock()).await;
+    for store in [placed.store(), &in_memory.store] {
+        let blobs = unlimited(store);
+        let (staged, charge) = stage(&blobs, athanor_scope(), ids().0, b"early").await;
+        let blob = staged.blob();
+        assert_eq!(reason(blobs.read(&blob).await), MISSING);
+        let undone = mine(store, move |rows| {
+            attach(rows, 1, staged, charge)?;
+            Err::<(), _>(StoreError::Unavailable)
+        });
+        assert!(undone.await.is_err());
+        // Its bytes are there, before the collector comes and after.
+        assert_eq!(reason(blobs.read(&blob).await), MISSING);
+        assert_eq!(store.collect().await, Ok(1));
+        assert_eq!(reason(blobs.read(&blob).await), MISSING);
+    }
+}
+
+#[tokio::test]
+async fn a_charge_is_good_in_its_opening_and_for_its_payers_own() {
+    let placed = Placed::new().await;
+    let uncharged = (Class::Internal, Reason::new("storage_not_charged"));
+    let limited = |store: &Store| blobs(store, CapacityCeiling::At(4));
+    let old = limited(placed.store()).charge(ids().0, 4).await.unwrap();
+    let placed = placed.again().await;
+    let store = placed.store();
+    let blobs = limited(store);
+    keep(&blobs, store, 1, b"full").await.unwrap();
+    let past = blobs.stage(athanor_scope(), &old, b"more".to_vec()).await;
+    assert_eq!(reason(past), uncharged);
+    // Nor is it published with there.
+    mine(store, |rows| detach(rows, 1)).await.unwrap();
+    let (staged, _new) = stage(&blobs, athanor_scope(), ids().0, b"more").await;
+    let past = mine(store, move |rows| attach(rows, 2, staged, old));
+    assert_eq!(past.await, Err(StoreError::Internal));
+    // Nobody else pays for what is in a person's own.
+    let theirs = blobs.charge(other(), 1).await.unwrap();
+    let wrong = blobs.stage(athanor_scope(), &theirs, vec![1]).await;
+    assert_eq!(reason(wrong), uncharged);
+    // Each does in a thread they sit in, and in their own.
+    assert!(blobs.stage(thread_scope(), &theirs, vec![1]).await.is_ok());
+    let theirs = blobs.charge(other(), 1).await.unwrap();
+    let own = blobs.stage(ScopeId::Athanor(other()), &theirs, vec![1]);
+    assert!(own.await.is_ok());
+}
+
+/// It is counted by the writer, whenever that comes to it.
+#[tokio::test]
+async fn a_charge_nobody_waits_for_is_given_back() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = blobs(store, CapacityCeiling::At(10));
+    let (at_work, working) = tokio::sync::oneshot::channel();
+    let (free, held) = std::sync::mpsc::channel::<()>();
+    let stuck = store.write(Lane::Normal, move |_| {
+        at_work.send(()).unwrap();
+        let _ = held.recv();
+        Ok::<_, StoreError>(())
+    });
+    let stuck = async { stuck.await.unwrap() };
+    let asks = async {
+        working.await.unwrap();
+        let mut asked = Box::pin(blobs.charge(ids().0, 10));
+        let waits =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(asked.as_mut().poll(cx).is_pending()));
+        assert!(waits.await);
+        drop(asked);
+        drop(free);
+    };
+    tokio::join!(stuck, asks);
+    // This is asked for after it, and done after it.
+    let charge = blobs.charge(ids().0, 10).await.unwrap();
+    assert_eq!(reason(blobs.charge(ids().0, 1).await), FULL);
+    drop(charge);
+    assert!(blobs.charge(ids().0, 10).await.is_ok());
+}
+
+/// The disk has room for one of the two, or for both and for nothing else.
+#[tokio::test]
+async fn a_move_has_the_disks_room_for_both_its_copies_or_does_not_begin() {
+    use arca::testkit::MARK;
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let payer = ids().0;
+    let no_room = (Class::Unavailable, Reason::new("store_unavailable"));
+    placed.clock.leave_free(MARK + 4);
+    assert_eq!(reason(blobs.charge(payer, 8).await), no_room);
+    // Nothing is held for one that was refused.
+    drop(blobs.charge(payer, 4).await.unwrap());
+    placed.clock.leave_free(MARK + 8);
+    let mut charge = blobs.charge(payer, 8).await.unwrap();
+    assert_eq!(reason(blobs.charge(other(), 1).await), no_room);
+    let second = charge.part(4).unwrap();
+    let staged = blobs.stage(athanor_scope(), &charge, b"one ".to_vec());
+    let staged = staged.await.unwrap();
+    // Those are written, and are none of what is free any more.
+    placed.clock.leave_free(MARK + 4);
+    assert_eq!(reason(blobs.charge(other(), 1).await), no_room);
+    let first = mine(store, move |rows| attach(rows, 1, staged, charge));
+    first.await.unwrap();
+    let staged = blobs.stage(athanor_scope(), &second, b"two ".to_vec());
+    let staged = staged.await.unwrap();
+    let both = mine(store, move |rows| attach(rows, 2, staged, second));
+    assert!(both.await.is_ok());
+}
+
+/// The bytes of another holder are found changed as the same come again.
+#[tokio::test]
+async fn bytes_the_disk_changed_are_written_again_for_whoever_brings_them() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let first = keep(&blobs, store, 1, b"as it was").await.unwrap();
+    let on_disk = placed.folder.join("blobs").join(&placed.files()[0]);
+    std::fs::write(&on_disk, b"as it is ").unwrap();
+    let second = keep(&blobs, store, 2, b"as it was").await.unwrap();
+    for blob in [first, second] {
+        assert_eq!(blobs.read(&blob).await.unwrap(), b"as it was");
+    }
+    assert_eq!(placed.files().len(), 1);
+}
+
+/// What the last opening staged is there still, and the clock shows the same.
+#[tokio::test]
+async fn the_same_bytes_are_staged_again_in_the_next_opening() {
+    let placed = Placed::new().await;
+    let before = placed.opening.store.activation();
+    let blobs = unlimited(placed.store());
+    let left = stage(&blobs, athanor_scope(), ids().0, b"twice").await;
+    drop((left, blobs));
+    let placed = placed.again().await;
+    let store = placed.store();
+    assert_ne!(store.activation(), before);
+    let kept = keep(&unlimited(store), store, 1, b"twice").await.unwrap();
+    assert_eq!(store.collect().await, Ok(0));
+    assert_eq!(unlimited(store).read(&kept).await.unwrap(), b"twice");
+}

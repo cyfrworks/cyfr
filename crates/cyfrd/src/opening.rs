@@ -73,12 +73,24 @@ impl From<OpenError> for Stop {
                 row.get(),
                 floor.get()
             )),
+            OpenError::Exposed => Self::Refused(
+                "the description: folder is another user's, or is not shut to every other"
+                    .to_owned(),
+            ),
+            OpenError::Denied => Self::Refused(
+                "the machine does not let this user write the home's files".to_owned(),
+            ),
             OpenError::UnknownMigration { domain, name } => Self::Refused(format!(
                 "this release does not know {domain}'s migration {name}"
             )),
-            OpenError::Full => Self::Refused("the disk has no room to open this home".to_owned()),
-            OpenError::Refused { statement } => {
-                Self::Refused(format!("{statement} is not a statement a home may run"))
+            OpenError::ChangedMigration { domain, name } => Self::Refused(format!(
+                "the home had another {domain} migration {name} than this release has"
+            )),
+            OpenError::Full { needs_bytes } => Self::Refused(format!(
+                "the disk has no room to open this home: {needs_bytes} bytes have to be free"
+            )),
+            OpenError::Refused { statement, why } => {
+                Self::Refused(format!("{statement} is not what a home may have: {why}"))
             }
             OpenError::Failed(why) => Self::Faulted(why.to_string()),
         }

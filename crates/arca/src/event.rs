@@ -17,6 +17,7 @@ use crate::db::defect;
 use crate::domain::{Domain, DomainSpec};
 use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
+use crate::points::Point;
 use crate::schema::number;
 use crate::store::{Lane, Store, WallTime};
 use crate::tx::WriteTx;
@@ -223,6 +224,12 @@ pub trait Consumer: Send + Sync + 'static {
     /// The domain whose tables hold its cursor.
     type Domain: Domain;
     const SPEC: ConsumerSpec;
+    /// Whether all it ever does is take authority away: it stops what a right
+    /// that is gone had started, and starts, grants and keeps nothing more
+    /// for anyone. Such a one goes in the lane of what it reacts to
+    /// (`Lane::Control`), and so on a disk that is nearly full. One that does
+    /// anything else besides is not.
+    const REDUCES_AUTHORITY: bool = false;
 
     /// Reacts to one record. Its writes, its answer and its cursor are one
     /// commit: `Err` undoes them all, and the record is owed again.
@@ -267,12 +274,17 @@ impl Store {
     /// that commits its reaction and its cursor together. One it fails at is
     /// owed again, and after `MAX_FAILURES` in a row it is parked and passed.
     ///
+    /// While the disk is nearly full it hands out none, and it is owed until
+    /// there is room: what a reaction writes is as much as anything else. A
+    /// consumer that only takes authority away goes on
+    /// (`Consumer::REDUCES_AUTHORITY`).
+    ///
     /// Two at once are one after the other: a delivery is one piece of the
     /// writer's work, from the record it reads to what a failure leads to.
     pub async fn deliver<C: Consumer>(&self, consumer: &Arc<C>) -> Result<Delivery, StoreError> {
         let consumer = consumer.clone();
         let deliver = move |engine: &Engine| deliver(engine, &*consumer);
-        self.ask(Lane::Normal, false, deliver).await
+        self.ask(lane::<C>(), false, deliver).await
     }
 
     /// Delivers every record `consumer` is owed, in their order, as they
@@ -303,12 +315,21 @@ impl Store {
     }
 }
 
+/// Where a consumer's reactions wait, and commit.
+const fn lane<C: Consumer>() -> Lane {
+    if C::REDUCES_AUTHORITY {
+        Lane::Control
+    } else {
+        Lane::Normal
+    }
+}
+
 /// One delivery, by whoever writes.
 fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, StoreError> {
     let spec = &C::SPEC;
     // Known however the reaction ends, in a panic too.
     let at_hand = Cell::new(None);
-    let reacted = engine.transact(|tx| {
+    let reacted = engine.transact(Point::Write, lane::<C>(), |tx| {
         let Some(record) = Delivered::next(tx, spec)? else {
             return Ok(Delivery::Idle);
         };
@@ -330,7 +351,8 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
             return Ok(delivery);
         }
         // The home's trouble, and not the record's.
-        (Err(why @ (StoreError::NotOwner | StoreError::Unavailable)), _) | (Err(why), None) => {
+        (Err(why @ (StoreError::NotOwner | StoreError::Unavailable | StoreError::Depleted)), _)
+        | (Err(why), None) => {
             return Err(why);
         }
         (Err(_), Some(seq)) => {
@@ -343,7 +365,7 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
             seq
         }
     };
-    let parked = engine.transact(|tx| park(tx, spec, seq))?;
+    let parked = engine.transact(Point::Write, lane::<C>(), |tx| park(tx, spec, seq))?;
     engine.failures.borrow_mut().remove(spec.name);
     Ok(if parked {
         Delivery::Parked(seq)
@@ -458,7 +480,6 @@ mod tests {
                 scope: TableScope::Home,
             },
         ];
-        const BLOBS: &'static [(&'static str, &'static str)] = &[];
         const SEARCH: &'static [SearchIndex] = &[];
     }
 
@@ -481,7 +502,7 @@ mod tests {
         const HOME: DomainSpec = DomainSpec::of::<Own>().emitting(&[KIND]).consuming(&[SPEC]);
         let store = opening_with_domains(&clock(), &[HOME]).store;
         let done = store.ask(Lane::Normal, false, |engine: &Engine| {
-            engine.transact(|tx| {
+            engine.transact(Point::Write, Lane::Normal, |tx| {
                 for source_id in ["a", "b"] {
                     let record = OutboxRecord {
                         kind: KIND,

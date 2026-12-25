@@ -39,6 +39,30 @@
 //! }
 //! ```
 //!
+//! ```compile_fail
+//! # use arca::{ReadTx, SeatCheck};
+//! fn read_beside<'a, 'b>(snapshot: &ReadTx<'b>, of_the_write: SeatCheck<'a>) {
+//!     snapshot.shared(&of_the_write);
+//! }
+//! ```
+//!
+//! and what is left of a scope is deleted in no other than where it was
+//! found to be erased:
+//!
+//! ```
+//! # use arca::{PurgeCap, WriteTx};
+//! fn erase<'x>(tx: &WriteTx<'x>, gone: PurgeCap<'x>) {
+//!     tx.purge(&gone);
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use arca::{PurgeCap, WriteTx};
+//! fn erase<'a, 'b>(other: &WriteTx<'b>, gone: PurgeCap<'a>) {
+//!     other.purge(&gone);
+//! }
+//! ```
+//!
 //! What a transaction comes to leaves it, and a witness does not:
 //!
 //! ```
@@ -59,7 +83,87 @@
 //! }
 //! ```
 //!
-//! None is made without Sanctum's capability, which nobody else makes:
+//! ```compile_fail
+//! # use arca::{Lane, SeatCheck, SecurityCap, StandingRev, Store, StoreError};
+//! # use prima::{PersonId, SharedThreadId};
+//! async fn keep(
+//!     store: &Store,
+//!     cap: SecurityCap,
+//!     (thread, person): (SharedThreadId, PersonId),
+//!     rev: StandingRev,
+//! ) {
+//!     let _ = store
+//!         .write(Lane::Normal, move |tx| {
+//!             Ok::<_, StoreError>(SeatCheck::mint(&cap, tx, thread, person, rev))
+//!         })
+//!         .await;
+//! }
+//! ```
+//!
+//! nor is it put down where the next transaction would find it:
+//!
+//! ```
+//! # use arca::{SeatCheck, Lane, Store, StoreError};
+//! async fn once(store: &Store, seated: for<'x> fn(&arca::WriteTx<'x>) -> SeatCheck<'x>) {
+//!     let write = store.write(Lane::Normal, move |tx| {
+//!         let kept = Some(seated(tx));
+//!         tx.shared(kept.as_ref().unwrap());
+//!         Ok::<_, StoreError>(())
+//!     });
+//!     let _ = write.await;
+//! }
+//! ```
+//!
+//! ```compile_fail,E0521
+//! # use arca::{SeatCheck, Lane, Store, StoreError};
+//! async fn cached(store: &Store, seated: for<'x> fn(&arca::WriteTx<'x>) -> SeatCheck<'x>) {
+//!     let mut kept = None;
+//!     let write = store.write(Lane::Normal, move |tx| {
+//!         kept = Some(seated(tx));
+//!         tx.shared(kept.as_ref().unwrap());
+//!         Ok::<_, StoreError>(())
+//!     });
+//!     let _ = write.await;
+//! }
+//! ```
+//!
+//! None is made without Sanctum's capability:
+//!
+//! ```
+//! # use arca::{ReadTx, SeatCheck, SecurityCap, StandingRev};
+//! # use prima::{PersonId, SharedThreadId};
+//! fn seat<'x>(cap: &SecurityCap, tx: &ReadTx<'x>, at: SharedThreadId, who: PersonId, rev: StandingRev) {
+//!     let _ = SeatCheck::mint(cap, tx, at, who, rev);
+//! }
+//! ```
+//!
+//! ```compile_fail,E0061
+//! # use arca::{ReadTx, SeatCheck, SecurityCap, StandingRev};
+//! # use prima::{PersonId, SharedThreadId};
+//! fn seat<'x>(tx: &ReadTx<'x>, at: SharedThreadId, who: PersonId, rev: StandingRev) {
+//!     let _ = SeatCheck::mint(tx, at, who, rev);
+//! }
+//! ```
+//!
+//! nor put together from another's parts:
+//!
+//! ```compile_fail,E0451
+//! # use arca::SeatCheck;
+//! # use prima::PersonId;
+//! fn as_another<'x>(seat: SeatCheck<'x>, person: PersonId) -> SeatCheck<'x> {
+//!     SeatCheck { person, ..seat }
+//! }
+//! ```
+//!
+//! ```compile_fail,E0451
+//! # use arca::AthanorGrant;
+//! # use prima::AthanorId;
+//! fn of_another<'x>(grant: AthanorGrant<'x>, athanor: AthanorId) -> AthanorGrant<'x> {
+//!     AthanorGrant { athanor, ..grant }
+//! }
+//! ```
+//!
+//! and that is nobody else's to make:
 //!
 //! ```compile_fail,E0451
 //! fn forge(of: arca::SecurityCap) -> arca::SecurityCap {

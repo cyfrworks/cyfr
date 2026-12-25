@@ -358,6 +358,7 @@ version = "0.0.0"
 dependencies = [
  "jsonschema",
  "prettyplease",
+ "serde",
  "serde_json",
  "serde_yaml_ng",
  "syn 3.0.10",

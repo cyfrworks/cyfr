@@ -16,15 +16,20 @@ extern crate self as arca;
 
 mod blob;
 mod db;
+mod disk;
 mod domain;
 mod engine;
 mod error;
 mod event;
 mod guard;
+mod holding;
 mod lease;
+mod objects;
 mod open;
 mod plan;
+mod points;
 mod queue;
+mod reserve;
 mod schema;
 mod sql;
 mod store;
@@ -36,8 +41,8 @@ mod witness;
 
 pub use blob::{BlobRef, Blobs, Charge, HolderId, Quota, StagedBlob};
 pub use domain::{
-    Change, Domain, DomainSpec, Migration, Query, SearchIndex, Shape, Statement, Statements, Table,
-    TableScope,
+    BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
+    Statement, Statements, Table, TableScope,
 };
 pub use error::StoreError;
 pub use event::{
