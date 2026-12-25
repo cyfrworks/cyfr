@@ -67,14 +67,15 @@ function rings(store = new FakeStore()) {
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      const framed = card.app !== undefined;
+      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
       return undefined;
     },
     state: (open, waiting) => void sys.push([open, waiting]),
     now: () => performance.now(),
   });
-  const bridge = new Bridge(sync, frames, forms, (message) => kernelEnd.postMessage(message));
+  const bridge = new Bridge(sync, frames, forms, (message) => kernelEnd.postMessage(message), () => layer.open);
   kernelEnd.onmessage = (event) => bridge.heard(event.data);
   sync.sub("system.cards", {}, { ev: (_seq, card) => layer.take(card), end() {} });
   sync.start();
@@ -108,7 +109,7 @@ function signedBy(url: string): string {
 test("the application may not reach what is the kernel's alone, over a real port", async () => {
   const { app, appEnd, end } = rings();
   const before = home.heard.length;
-  for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle"] as const) {
+  for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle", "share.create"] as const) {
     await assert.rejects(app.call(op as never, {} as never), (why: unknown) => why instanceof Refused && why.refusal.reason === "kernel_only", op);
   }
   const ended = new Promise((resolve) => app.sub("system.cards" as never, {} as never, { item() {}, end: resolve }));
@@ -220,6 +221,70 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   second.end();
 });
 
+test("a share is made in the kernel's form, with the audience its person chose, under a signature", async () => {
+  const first = rings();
+  const filled = first.app.form("share_form" as never);
+  const form = first.forms.dialog as unknown as FakeElement;
+  await until(() => form.open);
+  const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
+  what.value = "t:local.weather-lookup:0.5.0";
+  who.value = "sam";
+  form.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(await filled, { state: "signing" });
+  await first.answer("Share this", "Sign");
+  await until(() => first.left.length === 1);
+  first.end();
+
+  const second = rings(first.store);
+  const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
+  const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
+  assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: "sam" } });
+  assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
+  second.forms.done(asked, outcome);
+  assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");
+  const shares = home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "share.create");
+  assert.deepEqual(shares.map(({ idem, confirmation }) => [idem, confirmation]), [[asked?.idem, undefined], [asked?.idem, card]]);
+  second.end();
+});
+
+test("an ask and a restore's checklist come by the same stream, and are answered with their own answers", async () => {
+  const { answer, dialog, sys, end } = rings();
+  const payload = '{"to":"sam@example.com","body":"<b>green</b>"}';
+  const asked = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
+  const restored = home.raise({
+    kind: "restore_checklist",
+    title: "Your CYFR was restored",
+    sentence: "These were suspended.",
+    facts: [{ label: "Credential", value: "OpenAI", untrusted: false }],
+    verdicts: ["dismiss"],
+  });
+  await until(() => dialog.open && sys.at(-1)?.[1] === 1);
+  assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [payload]);
+  await answer("Send an email", "Always allow");
+  assert.equal(await asked, "allow_always");
+  await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "Your CYFR was restored");
+  assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss"]);
+  await answer("Your CYFR was restored", "Dismiss");
+  assert.equal(await restored, "dismiss");
+  await until(() => !dialog.open);
+  end();
+});
+
+test("a device's ticket is taken once, in a form, from this home's own page and no other", async () => {
+  const redeem = (ticket: string, headers: Record<string, string>, body = `ticket=${ticket}`) =>
+    fetch(`${home.origin}/auth/device/complete`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body });
+  const ticket = home.ticket();
+  assert.equal((await fetch(`${home.origin}/auth/device/complete`)).headers.get("content-security-policy")?.includes("require-trusted-types-for 'script'"), true);
+  // Another origin's page, a request that names no origin, and a body that is no form: none of them spends the ticket.
+  assert.equal((await redeem(ticket, { origin: home.accounts })).status, 403);
+  assert.equal((await redeem(ticket, {})).status, 403);
+  assert.equal((await redeem(ticket, { origin: home.origin, "content-type": "application/json" }, JSON.stringify({ ticket }))).status, 403);
+  const taken = await redeem(ticket, { origin: home.origin });
+  assert.equal(taken.status, 204);
+  assert.match(taken.headers.get("set-cookie") ?? "", /^cyfr_session=[\w-]+; HttpOnly; SameSite=Strict; Path=\/$/);
+  assert.equal((await redeem(ticket, { origin: home.origin })).status, 403);
+});
+
 test("a message is sent, its turn streams, and the line card it raises is settled by the kernel", async () => {
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
@@ -299,6 +364,21 @@ test("the seed tincture's call runs through its port, the kernel and the home's 
   const after = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
   await answer("Let Weather Lookup reach wttr.in?", "Allow once");
   assert.equal(((await after) as Json).ok.status, 200);
+
+  // The frame's own port, as a page that speaks for itself would use it: what it may not say is answered and never
+  // carried, and it asks for nothing as its person, since the catalog lets an app ask for nothing yet.
+  const port = handed?.ports[0] as MessagePort;
+  const results = new Map<number, Json>();
+  port.addEventListener("message", (event) => void (event.data.t === "result" && results.set(event.data.id, event.data)));
+  const before = home.heard.length;
+  port.postMessage({ t: "invoke", id: 70, ref: "r:local.http:2.0.4" });
+  for (const [at, operation] of ["system.settle", "vault.put", "thread.stop", "message.send"].entries()) port.postMessage({ t: "request", id: 71 + at, operation, args: {} });
+  await until(() => results.size === 5);
+  assert.deepEqual([70, 71, 72, 73, 74].map((id) => [results.get(id)?.refusal.class, results.get(id)?.refusal.reason]), [
+    ["invalid_argument", "malformed"],
+    ...Array(4).fill(["forbidden", frame.hidden ? "hidden" : "not_requestable"]),
+  ]);
+  assert.deepEqual(home.heard.slice(before).filter((text) => JSON.parse(text).t === "frame"), []);
 
   // Closed by the application: the frame is gone and the home is told.
   app.closeFrame(opened.frame_id);

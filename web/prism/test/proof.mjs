@@ -3,9 +3,10 @@
 
 // Prism's slice in a real browser, against the stub home with the headers a
 // home sends: a person signs in, stores a secret and a bot's token and pairs
-// a chat, each under a signature, sends a message and answers its card, and
-// opens the seed tincture, whose shipped files run as they are. Along the
-// way each ring is asked for what it must not have.
+// a chat, each under a signature, sends a message and answers its card,
+// opens the seed tincture, whose shipped files run as they are, answers each
+// other kind of card, is signed out, and comes back by a device's ticket.
+// Along the way each ring is asked for what it must not have.
 //
 //   node build.mjs && node test/proof.mjs
 
@@ -15,8 +16,8 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { browser, click, says } from "./browser.mjs";
-import { APP, CARD, FORM, GUARD_MS, TINCTURE, lookUp, person, say } from "./person.mjs";
+import { browser, click, proof, says, within } from "./browser.mjs";
+import { ACCOUNT, APP, CARD, FORM, GUARD_MS, TINCTURE, fill, lookUp, person, say } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SEED = at("../../../seed/entries/local/t/weather-lookup/0.5.0");
@@ -24,9 +25,8 @@ const SECRET = "sk-test-not-a-real-key-4729";
 const TOKEN = "4729:test-not-a-real-bot-token";
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 
-const home = await stubHome({ dist: at("../dist"), tincture: SEED });
-const page = await browser();
-const { answer, sign, store } = person(page, KERNEL);
+/** The home, the browser's page and what a person does in it: the proof's, from when it begins. */
+let home, page, answer, sign, store;
 const passed = [];
 const step = (what) => {
   passed.push(what);
@@ -42,7 +42,7 @@ const tried = (where, fn, ...args) =>
     (why) => why.message.split(":")[0],
   );
 
-try {
+async function slice() {
   // ── Ring 1: the kernel document ────────────────────────────
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
@@ -57,8 +57,8 @@ try {
 
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
-  assert.equal(await page.call(KERNEL, () => location.hash + document.cookie), "");
-  step("sign-in goes to the account's pages and back to /login; the fragment is cleared and no script reads the session");
+  assert.equal(await page.call(KERNEL, () => location.pathname + location.hash + document.cookie), "/");
+  step("sign-in goes to the account's pages and back; the address is the home's own, the fragment is cleared and no script reads the session");
 
   // ── Ring 2: the application's frame ────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
@@ -114,6 +114,48 @@ try {
   assert.equal(pairings.length, 1);
   step("a bot's token is stored as a chat credential of its own, and a chat is paired with it once, its code shown by the kernel alone");
 
+  // ── a card left to be signed, and Back ─────────────────────
+  await page.call(APP, click, "button", "Add a credential");
+  await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
+  await page.call(KERNEL, fill, "api_key", "Unused", SECRET, "api.example.com");
+  await answer("Store this credential", "Sign");
+  await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
+  await page.call(ACCOUNT, () => history.back());
+  await page.waitFor(KERNEL, "the card, back from the account's page", says, CARD, "Store this credential");
+  await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
+  await page.call(KERNEL, click, "dialog.system button", "Cancel");
+  await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);
+  assert.equal(home.opened.length, 2);
+  step("back from the account's page without signing, the card is still answered: it is cancelled, and nothing is stored");
+
+  // ── no form over a card ────────────────────────────────────
+  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.call(APP, click, "button", "Pair a chat");
+  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
+  const waits = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "a card over the form", says, CARD, "Send a request?");
+  const onTop = () => {
+    const at = (made) => {
+      const { x, y, width, height } = made.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2);
+    };
+    return [...document.querySelectorAll("dialog.form button")].every((made) => at(made) !== made) && [...document.querySelectorAll("dialog.system button")].every((made) => at(made) === made);
+  };
+  assert.equal(await page.call(KERNEL, onTop), true, "the card is over the form, and the form's buttons take no click");
+  await page.call(APP, click, "button", "Add a credential");
+  await sleep(150);
+  assert.equal(await page.call(KERNEL, says, FORM, "Pair a chat"), true, "the application opens no other form while a card waits");
+  await page.call(KERNEL, () => document.querySelector("dialog.form").close());
+  await page.call(APP, click, "button", "Add a credential");
+  await sleep(150);
+  assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form").open), false, "nor any form at all");
+  // It has stood for its guard since it was shown: the form beneath it closing is nothing to it.
+  await sleep(GUARD_MS);
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  assert.equal(await within(waits, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("a card is shown over an open form and takes the clicks, and the application opens no form while a card waits");
+
   // ── a message, its turn, and its line card ─────────────────
   await page.call(APP, say, "What is the weather?");
   await page.waitFor(APP, "the turn working", () => document.querySelector(".turn").textContent.includes("working"));
@@ -125,6 +167,27 @@ try {
   ]);
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system").open), false);
   step("a message is sent and its turn streams; the line card stands still for its guard, and is settled by the kernel");
+
+  // Escape closes a dialog whatever its page says, pressed again or before anything else was: a card comes straight back.
+  const kept = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
+  const standing = () => {
+    const dialog = document.querySelector("dialog.system");
+    return [dialog.open, dialog.matches(":modal"), dialog.querySelector("h2").textContent, document.activeElement?.className];
+  };
+  for (let press = 1; press <= 3; press++) {
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(60);
+    assert.deepEqual(await page.call(KERNEL, standing), [true, true, "Send a request?", "safe"], `after Escape ${press}`);
+  }
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  await sleep(100);
+  assert.equal(await page.call(KERNEL, says, CARD, "Send a request?"), true, "a card that just came back takes no approving click");
+  await sleep(GUARD_MS);
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  assert.equal(await within(kept, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("Escape pressed three times closes no card: it stays asked, in the top layer, and is answered after its guard");
 
   await page.call(APP, say, "And tomorrow?");
   await page.waitFor(KERNEL, "the card", says, CARD, "Send your OpenAI key?");
@@ -203,18 +266,78 @@ try {
   await page.waitFor(KERNEL, "the frame closed", () => document.querySelector("iframe.tincture") === null);
   step("the application closes the frame, and the kernel ends it");
 
-  // What the probes above provoked on purpose, a browser's own favicon request, and
-  // the seed tincture's focus at load, which a frame is not given: nothing else.
-  const provoked = /TrustedHTML|Content Security Policy|favicon\.ico|focus-without-user-activation/;
+  // ── the other kinds of card ────────────────────────────────
+  const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
+  const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
+  const request = home.raise({ kind: "frame_request", title: "Send a message as you?", verdicts: ["deny", "approve"], app: "t:local.weather-lookup:0.5.0", operation: "message.send", payload: '{"body":"hi"}' });
+  const restored = home.raise({ kind: "restore_checklist", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
+  const drawn = () => [document.querySelector("dialog.system").className, ...[...document.querySelectorAll("dialog.system > :is(p.from, code, pre), dialog.system button")].map((made) => made.textContent)];
+  await page.waitFor(KERNEL, "the ask", says, CARD, "Send an email");
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow"]);
+  assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system img")), null);
+  await answer("Send an email", "Allow once");
+  await page.waitFor(KERNEL, "the app's request", says, CARD, "Send a message as you?");
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system frame_request", "t:local.weather-lookup:0.5.0", "message.send", '{"body":"hi"}', "Deny", "Approve"]);
+  await answer("Send a message as you?", "Approve");
+  await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss"]);
+  assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
+  await page.call(KERNEL, click, "dialog.system button", "Dismiss");
+  assert.deepEqual(await within(Promise.all([ask, request, restored]), "the three cards' answers at the home"), ["allow_once", "approve", "dismiss"]);
+  await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
+  step("an ask, an app's request and a restore's checklist are each drawn as text with their own answers, and settled by the kernel");
+
+  // ── the session ends, and comes back by a device's ticket ──
+  await page.call(APP, click, "button", "Open Weather Lookup");
+  await page.waitFor(KERNEL, "the frame", () => document.querySelector("iframe.tincture") !== null);
+  await page.call(APP, click, "button", "Add a credential");
+  await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
+  await page.call(KERNEL, (secret) => void (document.querySelector("dialog.form input[type=password]").value = secret), SECRET);
+  void home.raise({ kind: "line", title: "Send your OpenAI key?", verdicts: ["deny", "allow_once"] });
+  await page.waitFor(KERNEL, "a card over the form", says, CARD, "Send your OpenAI key?");
+  home.signOut();
+  await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  const left = () => [document.querySelectorAll("iframe").length, document.querySelectorAll("dialog[open]").length, document.querySelectorAll("dialog.form input").length, document.querySelector("header p").textContent];
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  await sleep(600);
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");
+
+  const ticket = home.ticket();
+  await page.goto(`${home.origin}/auth/device/complete#${ticket}`);
+  await page.waitFor(KERNEL, "the application, by the ticket", () => document.querySelector("iframe.app") !== null);
+  assert.equal(await page.call(KERNEL, () => location.pathname + location.hash + document.cookie + JSON.stringify(sessionStorage)), "/{}");
+  const again = await fetch(`${home.origin}/auth/device/complete`, { method: "POST", headers: { origin: home.origin, "content-type": "application/x-www-form-urlencoded" }, body: `ticket=${ticket}` });
+  assert.equal(again.status, 403);
+  // A ticket that was spent, in a browser whose cookie is still a session's: it is not unlocked, and that session is not opened in its place.
+  const UNLOCK = /^http:\/\/127\.0\.0\.1:\d+\/auth\/device\/complete$/;
+  await page.goto(`${home.origin}/auth/device/complete#${ticket}`);
+  await page.waitFor(UNLOCK, "the refusal said", () => document.querySelector("header p").textContent === "Not unlocked");
+  await sleep(300);
+  assert.deepEqual(await page.call(UNLOCK, () => [location.hash, document.querySelectorAll("iframe").length]), ["", 0]);
+  await page.goto(`${home.origin}/`);
+  await page.waitFor(KERNEL, "the application, by the session", () => document.querySelector("iframe.app") !== null);
+  step("a device's ticket is redeemed once for a session, from the fragment of the page a device sends its browser to, and is kept nowhere; spent, it unlocks nothing");
+
+  // What the probes above provoked on purpose, a browser's own favicon request, the
+  // ticket that was none, the socket of the page a browser kept while its person was
+  // away, the application's own complaint that the form it asked for over a card was
+  // refused, and the seed tincture's focus at load, which a frame is not given:
+  // nothing else.
+  const provoked = /TrustedHTML|Content Security Policy|favicon\.ico|focus-without-user-activation|403 \(Forbidden\) \S+\/auth\/device\/complete|Page entered Back-Forward Cache|^Refused: Answer what your CYFR asks you first\./;
   const own = page.troubles.filter((trouble) => !provoked.test(trouble));
   assert.deepEqual(own, [], "no error of Prism's own");
   console.log(`\n${passed.length} steps passed`);
-} catch (why) {
-  console.error(`\nFAILED after ${passed.length} steps`);
-  console.error(why);
-  console.error(page.troubles.join("\n"));
-  process.exitCode = 1;
-} finally {
-  await page.close();
-  await home.close();
 }
+
+// Its home and its browser are ended however it goes: done, failed, out of time or told to stop.
+await proof(async (keep) => {
+  home = keep(await stubHome({ dist: at("../dist"), tincture: SEED }));
+  page = keep(await browser());
+  ({ answer, sign, store } = person(page, KERNEL));
+  await slice().catch((why) => {
+    console.error(`\nFAILED after ${passed.length} steps`);
+    console.error(page.troubles.join("\n"));
+    throw why;
+  });
+});

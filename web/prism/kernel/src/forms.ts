@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The kernel's own forms: a new secret, and a chat to pair. They are pages
-// of the kernel document, in its top layer, so what is typed in them is
-// typed to the kernel alone. Submitting one is an ordinary call, which the
-// home answers with a card where its person has to sign.
+// The kernel's own forms: a new secret, who to share with, and a chat to
+// pair. They are pages of the kernel document, in its top layer, so what is
+// typed in them is typed to the kernel alone, and is gone when one closes.
+// Submitting one is an ordinary call, which the home answers with a card
+// where its person has to sign.
 
 import type { Asked, Confirmations, Store } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
@@ -15,11 +16,7 @@ import { isObject } from "./wire/port.ts";
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
-interface Entry {
-  entry: string;
-  name: string;
-  kind: string;
-}
+type Entry = { entry: string; name: string; kind: string };
 
 const ENTRIES = "cyfr.entries";
 
@@ -35,27 +32,28 @@ export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
   readonly #confirmations: Confirmations;
   readonly #store: Store;
-  #closed: (filled: Filled) => void = () => {};
+  /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
+  #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
   constructor(confirmations: Confirmations, store: Store) {
-    this.#confirmations = confirmations;
-    this.#store = store;
-    this.dialog.addEventListener("close", () => this.#closed({ state: "closed" }));
+    [this.#confirmations, this.#store] = [confirmations, store];
+    // A browser says a form closed after the fact: by then another may be open, and this is not its end.
+    this.dialog.addEventListener("close", () => void (this.dialog.open || this.#end("closed")));
+    // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
+    this.dialog.addEventListener("cancel", () => this.#end("closed"));
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
   }
 
-  /** The session is over: whatever was being filled in is closed. */
+  /** The session is over: whatever was being filled in is closed, and what the tab kept of its person is dropped. */
   clear(): void {
-    if (this.dialog.open) this.dialog.close();
+    this.#end("closed");
+    this.#store.removeItem(ENTRIES);
   }
 
   /** Asks for a new secret, seals it and stores it. */
   secret(): Promise<Filled> {
     const name = el("input", { required: "", maxlength: "80", autocomplete: "off" });
-    const kind = choice([
-      ["api_key", "API key"],
-      ["chat", "Chat bot token"],
-    ]);
+    const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"]]);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
     const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
@@ -63,17 +61,10 @@ export class Forms {
     return this.#ask(
       "Add a credential",
       "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
-      [
-        field("Name", name),
-        field("Kind", kind),
-        field("Secret", secret),
-        field("Hosts it may be sent to", hosts),
-        field("Paths", paths),
-        field("Methods", methods),
-      ],
-      async () => {
+      [field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)],
+      async (live) => {
         const answer = await this.#confirmations.call("vault.intake", {});
-        if ("refusal" in answer) return answer;
+        if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
         // What is sealed is what is shown: the form says the destination as it is bound.
@@ -84,9 +75,29 @@ export class Forms {
         const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination };
         const args = await sealedPut(intake, typed, secret.value);
         secret.value = "";
+        // Cancelled while it was sealed: nothing of it is sent.
+        if (!live()) return answer;
         const outcome = await this.#confirmations.call("vault.put", args);
         if (!("refusal" in outcome)) this.#remember(args);
         return outcome;
+      },
+    );
+  }
+
+  /** Asks what to share and who may use it: one person, a shared thread's members, or everyone here. */
+  share(): Promise<Filled> {
+    const what = el("input", { required: "", maxlength: "200", autocomplete: "off" });
+    const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
+    const who = el("input", { required: "", maxlength: "200", autocomplete: "off" });
+    audience.addEventListener("change", () => void (who.disabled = audience.value === "everyone"));
+    return this.#ask(
+      "Share",
+      "They can use it and never see what it holds. You can end the share at any time.",
+      [field("What", what), field("With", audience), field("Who, or which thread", who)],
+      () => {
+        const named = who.value.trim();
+        const whom = audience.value === "everyone" ? "everyone" : audience.value === "thread" ? { thread: named } : { person: named };
+        return this.#confirmations.call("share.create", { subject: what.value.trim(), audience: whom });
       },
     );
   }
@@ -117,6 +128,8 @@ export class Forms {
       this.#say("Stored", String(asked.args.name));
     } else if (asked?.op === "channel.pair" && isObject(answer.unpaired)) {
       this.#say("Send this code to your bot", String(answer.unpaired.code));
+    } else if (asked?.op === "share.create") {
+      this.#say("Shared", String(asked.args.subject));
     }
   }
 
@@ -137,7 +150,8 @@ export class Forms {
     void this.#ask(title, sentence, [], undefined);
   }
 
-  #ask(title: string, sentence: string, fields: HTMLElement[], submit: (() => Promise<Outcome>) | undefined, again?: () => void): Promise<Filled> {
+  #ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, again?: () => void): Promise<Filled> {
+    this.#end("closed", false);
     const status = el("p", { class: "status", role: "status" });
     const close = el("button", { type: "button", class: "safe" }, submit ? "Cancel" : "Close");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
@@ -145,28 +159,33 @@ export class Forms {
     if (again) restart.addEventListener("click", again);
     const more = again ? [restart] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, status, el("div", { class: "answers" }, close, ...more));
-    close.addEventListener("click", () => this.dialog.close());
+    const live = () => this.#open?.form === form && this.dialog.open;
+    close.addEventListener("click", () => void (live() && this.#end("closed")));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!submit || send.disabled) return;
       send.disabled = true;
-      void submit().then((outcome) => {
+      const failed = (): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") });
+      void submit(live).catch(failed).then((outcome) => {
+        // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
+        if (!live()) return;
         send.disabled = false;
-        if (!("refusal" in outcome)) return this.#finish({ state: "done" });
-        if (outcome.refusal.class === "confirmation_required") return this.#finish({ state: "signing" });
+        if (!("refusal" in outcome)) return this.#end("done");
+        if (outcome.refusal.class === "confirmation_required") return this.#end("signing");
         status.textContent = outcome.refusal.message;
       });
     });
     this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
-    this.#closed({ state: "closed" });
     if (!this.dialog.open) this.dialog.showModal();
-    return new Promise((closed) => {
-      this.#closed = closed;
-    });
+    return new Promise((resolve) => void (this.#open = { form, resolve }));
   }
 
-  #finish(filled: Filled): void {
-    this.#closed(filled);
-    this.dialog.close();
+  /** Ends the open form: whoever waits is told how, and what was typed is in no field any more, shown or not. */
+  #end(state: Filled["state"], shut = true): void {
+    this.#open?.resolve({ state });
+    this.#open = undefined;
+    for (const field of this.dialog.querySelectorAll("input")) field.value = "";
+    this.dialog.replaceChildren();
+    if (shut && this.dialog.open) this.dialog.close();
   }
 }

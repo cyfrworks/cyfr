@@ -10,8 +10,18 @@ import { el, trapFocus } from "./dom.ts";
 import { isObject } from "./wire/port.ts";
 import type { Outcome } from "./sync.ts";
 
-export const verdicts = ["deny", "allow_once", "allow_always", "cancel", "sign"] as const;
+export const verdicts = ["deny", "allow_once", "allow_always", "cancel", "sign", "approve", "dismiss"] as const;
 export type Verdict = (typeof verdicts)[number];
+
+/** The five kinds of card, and what this screen may answer each (`sanctum::cards`). A card offers some of these and no other. */
+export const kinds = {
+  line: ["deny", "allow_once", "allow_always"],
+  ask: ["deny", "allow_once", "allow_always"],
+  frame_request: ["deny", "approve"],
+  fresh_confirmation: ["cancel", "sign"],
+  restore_checklist: ["dismiss"],
+} as const satisfies Record<string, readonly Verdict[]>;
+export type Kind = keyof typeof kinds;
 
 export interface Fact {
   label: string;
@@ -20,11 +30,11 @@ export interface Fact {
   untrusted: boolean;
 }
 
-/** One item of `system.cards`. */
+/** One item of `system.cards`. A restore's checklist lists what was suspended as its facts. */
 export interface Card {
   card: string;
   revision: number;
-  kind: "line" | "fresh_confirmation";
+  kind: Kind;
   state: "open" | "left" | "settled" | "expired" | "withdrawn";
   title: string;
   sentence?: string;
@@ -32,44 +42,46 @@ export interface Card {
   verdicts: Verdict[];
   /** What the account's pages sign, with `sign` among the verdicts. */
   signing?: string;
+  /** Which of the lines a line is: one of `secret` asks to disclose one. */
+  line?: string;
+  /** The tincture whose app asks: on every frame request, and on a confirmation one raised. */
+  app?: string;
+  /** The operation a frame request asks for. */
+  operation?: string;
+  /** What exactly would be done, as it would be sent: text of an outsider's. */
+  payload?: string;
 }
 
 /** An approving answer takes no click this soon after its card is shown. */
 export const GUARD_MS = 400;
 
-const words: Record<Verdict, string> = {
-  deny: "Deny",
-  cancel: "Cancel",
-  allow_once: "Allow once",
-  allow_always: "Always allow",
-  sign: "Sign",
-};
-const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel";
-const isVerdict = (value: unknown): value is Verdict => (verdicts as readonly unknown[]).includes(value);
+const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", approve: "Approve", sign: "Sign" };
+const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
+const said = (value: unknown) => typeof value === "string" && value !== "";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, signing } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, signing, line, app, operation, payload } = value;
+  const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
+  const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
+    known &&
     typeof card === "string" &&
     Number.isSafeInteger(revision) &&
-    (kind === "line" || kind === "fresh_confirmation") &&
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
-    typeof title === "string" &&
-    (sentence === undefined || typeof sentence === "string") &&
+    said(title) &&
+    [sentence, line, app, operation, payload].every((text) => text === undefined || typeof text === "string") &&
     Array.isArray(offered) &&
-    offered.every(isVerdict) &&
-    // A card to sign that names nothing to sign is none.
-    (offered.includes("sign") ? typeof signing === "string" && signing !== "" : signing === undefined) &&
+    offered.every((verdict) => may.includes(verdict)) &&
+    // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done,
+    // nor an app's request that does not name its app, its operation and what exactly it would send.
+    (offered.includes("sign") ? said(signing) : signing === undefined) &&
+    // One that no longer waits needs none of it to be taken down.
+    ((kind !== "ask" && kind !== "frame_request") || said(payload) || (state !== "open" && state !== "left")) &&
+    (kind !== "frame_request" || (said(app) && said(operation))) &&
     Array.isArray(facts) &&
-    facts.every(
-      (fact) =>
-        isObject(fact) &&
-        typeof fact.label === "string" &&
-        typeof fact.value === "string" &&
-        typeof fact.untrusted === "boolean",
-    );
+    facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean");
   return whole ? (value as unknown as Card) : undefined;
 }
 
@@ -93,8 +105,15 @@ export class SystemLayer {
 
   constructor(answers: Answers) {
     this.#answers = answers;
-    // Only an answer closes a card.
+    // Only an answer closes a card. A browser closes one all the same when Escape is pressed again, or before
+    // anything else was: a card that is still asked is shown again as it closes, its approving answers waiting anew.
     this.dialog.addEventListener("cancel", (event) => event.preventDefault());
+    this.dialog.addEventListener("close", () => {
+      if (!this.#shown || this.dialog.open) return;
+      this.dialog.showModal();
+      this.rearm();
+      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus();
+    });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
 
@@ -106,18 +125,18 @@ export class SystemLayer {
   take(item: unknown): void {
     const card = readCard(item);
     if (!card) return;
-    // A card nobody was watching (`left`) waits for its answer as an open one does.
-    if (card.state === "open" || card.state === "left") this.#waiting.set(card.card, card);
+    // A card nobody was watching (`left`) waits for its answer as an open one does. One with no answer here is not asked.
+    if ((card.state === "open" || card.state === "left") && card.verdicts.length > 0) this.#waiting.set(card.card, card);
     else this.#waiting.delete(card.card);
     this.#draw();
   }
 
-  /** The card moved or was out of sight: its approving answers wait anew. */
+  /** The card moved, was out of sight, was uncovered or was come back to: its approving answers wait anew. */
   rearm(): void {
     this.#armedAt = this.#answers.now() + GUARD_MS;
   }
 
-  /** Puts an open card over whatever else the kernel opened since. */
+  /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */
   raise(): void {
     if (!this.dialog.open) return;
     this.dialog.close();
@@ -150,14 +169,17 @@ export class SystemLayer {
       button.addEventListener("click", () => void this.#answer(first, verdict, status));
       return button;
     });
-    const facts = first.facts.flatMap((fact) => [
-      el("dt", {}, fact.label),
-      el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value),
-    ]);
+    const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    // Each part is text and nothing else: who asks, the question, what would be done, and its facts.
+    const part = (tag: "p" | "code" | "pre", cls: string, text?: string) => (text ? [el(tag, { class: cls }, text)] : []);
+    this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.dialog.replaceChildren(
+      ...part("p", "from", first.app),
       el("h2", { id: "card-title" }, first.title),
       el("p", { id: "card-sentence" }, first.sentence ?? ""),
+      ...part("code", "operation", first.operation),
       el("dl", {}, ...facts),
+      ...part("pre", "untrusted", first.payload),
       status,
       el("div", { class: "answers" }, ...buttons),
     );
@@ -168,14 +190,12 @@ export class SystemLayer {
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
     if (this.#busy || (!safe(verdict) && this.#answers.now() < this.#armedAt)) return;
-    this.#busy = true;
     if (verdict === "sign") {
-      const why = this.#answers.sign(card);
-      if (why === undefined) return;
-      this.#busy = false;
-      status.textContent = why;
-      return;
+      // Leaving to sign holds the card to nothing: left, kept by the browser or stopped as it loads, it is answered again, its guard begun anew.
+      this.rearm();
+      return void (status.textContent = this.#answers.sign(card) ?? "");
     }
+    this.#busy = true;
     const outcome = await this.#answers.settle(card, verdict);
     if (this.#shown !== card) return;
     this.#busy = false;

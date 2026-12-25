@@ -4,6 +4,7 @@
 // The kernel document: the one page at a home's own address, and what its
 // script has of the browser it runs in.
 
+import { pagesOf } from "./confirm.ts";
 import style from "./kernel.css";
 import { boot } from "./shell.ts";
 
@@ -24,29 +25,23 @@ void boot({
   },
   clock: { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as number) },
   store: sessionStorage,
-  pages: URL.canParse(directory) ? new URL(directory).origin : "",
+  pages: pagesOf(directory, location.origin),
   leave: (url) => location.assign(url),
   fragment() {
     const fragment = location.hash.slice(1);
     if (fragment) history.replaceState(null, "", location.pathname);
     return fragment;
   },
-  async door(body) {
-    try {
-      const answer = await fetch("/auth/sign-in", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return answer.ok ? await answer.json() : undefined;
-    } catch {
-      return undefined;
-    }
+  // The browser sends this page's own `Origin` with it, which is what the home's doors are held by. No script reads the cookie they set.
+  post: (path, type, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined),
+  unlocking: location.pathname === "/auth/device/complete",
+  arrived() {
+    if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
   now: () => performance.now(),
 }).then((layer) => {
   // A card that moved, or that its person could not see, is not answered at once.
   addEventListener("resize", () => layer.rearm());
   document.addEventListener("visibilitychange", () => layer.rearm());
+  addEventListener("pageshow", () => layer.rearm());
 });

@@ -36,6 +36,43 @@ const fresh: Card = {
   signing: "eyJwdXJwb3NlIjoiY29uZmlybSJ9",
 };
 
+const ask: Card = {
+  card: "card_01a09fee-045d-770b-b745-a62792bb8791",
+  revision: 1,
+  kind: "ask",
+  state: "open",
+  title: "Send an email",
+  sentence: "Tell Sam the build is green",
+  facts: [{ label: "Asked by", value: "r:local.mail:1.0.0", untrusted: false }],
+  verdicts: ["deny", "allow_once", "allow_always"],
+  payload: '{"to":"sam@example.com","body":"<a href=//evil.example>green</a>"}',
+};
+const request: Card = {
+  card: "card_01a09fee-045d-770b-b745-a62792bb8792",
+  revision: 1,
+  kind: "frame_request",
+  state: "open",
+  title: "Send a message as you?",
+  facts: [{ label: "Body", value: "hello", untrusted: true }],
+  verdicts: ["deny", "approve"],
+  app: "t:local.weather-lookup:0.5.0",
+  operation: "message.send",
+  payload: '{"body":"hello"}',
+};
+const checklist: Card = {
+  card: "card_01a09fee-045d-770b-b745-a62792bb8793",
+  revision: 1,
+  kind: "restore_checklist",
+  state: "open",
+  title: "Your CYFR was restored",
+  sentence: "These were suspended. Turn on again what you still want.",
+  facts: [
+    { label: "Credential", value: "OpenAI", untrusted: false },
+    { label: "Chat", value: "Telegram bot", untrusted: false },
+  ],
+  verdicts: ["dismiss"],
+};
+
 /** The System Layer over a fake home, as the kernel document wires it. */
 function layered() {
   const document = fakeDocument();
@@ -50,8 +87,9 @@ function layered() {
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      const framed = card.app !== undefined;
+      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
       return undefined;
     },
     state: (open, waiting) => void states.push([open, waiting]),
@@ -81,6 +119,171 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   // The safe answer is first and has the focus.
   assert.deepEqual(answers.elements.map((made) => made.textContent), ["Deny", "Always allow", "Allow once"]);
   assert.equal(document.activeElement, answers.elements[0]);
+});
+
+/** What a shown card is made of: each part's tag, class and text, down to its answers. */
+const parts = (dialog: FakeElement) =>
+  dialog.elements.filter(({ tagName }) => tagName !== "dl" && tagName !== "div").map((made) => [made.tagName, made.getAttribute("class"), made.textContent]);
+
+test("each of the five kinds is shown as what it is, with its own answers and no markup", async () => {
+  const { layer, dialog, button, home, document, wait } = layered();
+  const settled = async (verdict: string, card: Card) => {
+    const call = home.sent.at(-1) as Json;
+    assert.deepEqual([call.op, call.args], ["system.settle", { card: card.card, revision: card.revision, verdict }]);
+    home.say({ t: "ret", id: call.id, ok: {} });
+    await settle();
+  };
+  const labels = () => dialog.querySelectorAll("button").map((made) => made.textContent);
+
+  // A line that asks to disclose a secret is marked as one, and answered as any line.
+  layer.take({ ...line, line: "secret" });
+  assert.equal(dialog.getAttribute("class"), "system line secret");
+  layer.take({ ...line, revision: 2, line: "http" });
+  assert.equal(dialog.getAttribute("class"), "system line");
+  button("Deny").click();
+  await settled("deny", { ...line, revision: 2 });
+
+  // An ask: the action its manifest declares, the reagent's one line, and the payload whole, as text.
+  layer.take(ask);
+  assert.equal(dialog.getAttribute("class"), "system ask");
+  assert.deepEqual(parts(dialog), [
+    ["h2", null, "Send an email"],
+    ["p", null, "Tell Sam the build is green"],
+    ["pre", "untrusted", ask.payload],
+    ["p", "status", ""],
+  ]);
+  assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [ask.payload]);
+  assert.equal(dialog.all.some(({ tagName }) => tagName === "a"), false);
+  assert.deepEqual(labels(), ["Deny", "Allow once", "Always allow"]);
+  wait(GUARD_MS);
+  button("Always allow").click();
+  await settled("allow_always", ask);
+
+  // An app's request: which tincture asks, for which operation, and with what.
+  layer.take(request);
+  assert.equal(dialog.getAttribute("class"), "system frame_request");
+  assert.deepEqual(parts(dialog), [
+    ["p", "from", "t:local.weather-lookup:0.5.0"],
+    ["h2", null, "Send a message as you?"],
+    ["p", null, ""],
+    ["code", "operation", "message.send"],
+    ["pre", "untrusted", '{"body":"hello"}'],
+    ["p", "status", ""],
+  ]);
+  assert.deepEqual(labels(), ["Deny", "Approve"]);
+  assert.equal(document.activeElement, button("Deny"));
+  button("Approve").click();
+  assert.equal(home.sent.at(-1)?.op, "system.settle", "the last card's settlement, and no other yet");
+  assert.equal(home.sent.at(-1)?.args.card, ask.card);
+  wait(GUARD_MS);
+  button("Approve").click();
+  await settled("approve", request);
+
+  // A restore's checklist: what was suspended, read through, and put away.
+  layer.take(checklist);
+  assert.equal(dialog.getAttribute("class"), "system restore_checklist");
+  assert.deepEqual(dialog.querySelectorAll("dt, dd").map((made) => made.textContent), ["Credential", "OpenAI", "Chat", "Telegram bot"]);
+  assert.deepEqual(labels(), ["Dismiss"]);
+  assert.equal(document.activeElement, button("Dismiss"));
+  button("Dismiss").click();
+  await settled("dismiss", checklist);
+  assert.equal(dialog.open, false);
+});
+
+test("a confirmation an app's request raised is signed in any tab, settled, and its call left to the home", async () => {
+  const { layer, button, home, store, left, wait } = layered();
+  const raised = { ...fresh, app: "t:local.weather-lookup:0.5.0" };
+  layer.take(raised);
+  wait(GUARD_MS);
+  button("Sign").click();
+  assert.equal(left.length, 1);
+
+  // Back from the account's pages: the card is settled, and no call is made from here.
+  const { sync, home: later } = wired();
+  sync.start();
+  later.greet();
+  const back = new Confirmations(sync, store, "https://accounts.example", () => {});
+  assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3, framed: true });
+  const done = back.signed(CARD, 3, "c2lnbmVk", true);
+  const settled = later.sent.at(-1) as Json;
+  assert.deepEqual([settled.op, settled.args], ["system.settle", { card: CARD, revision: 3, verdict: "sign", signed: "c2lnbmVk" }]);
+  later.say({ t: "ret", id: settled.id, ok: { settled: {} } });
+  assert.deepEqual(await done, { outcome: { ok: { settled: {} } } });
+  assert.equal(later.sent.filter(({ t }) => t === "call").length, 1);
+  assert.equal(home.sent.some(({ t }) => t === "call"), false);
+});
+
+test("a card left to be signed is held to nothing: come back to, or its leaving stopped, it is answered again", async () => {
+  const { layer, button, home, left, confirmations, wait } = layered();
+  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  layer.take(fresh);
+  wait(GUARD_MS);
+  button("Sign").click();
+  assert.equal(left.length, 1);
+
+  // The page is still here: its loading was stopped, or the browser kept it and shows it again.
+  // Signing again waits its guard anew, and cancelling is taken at once.
+  button("Sign").click();
+  wait(GUARD_MS - 1);
+  button("Sign").click();
+  assert.equal(left.length, 1);
+  wait(1);
+  button("Sign").click();
+  assert.equal(left.length, 2);
+  layer.rearm();
+  button("Cancel").click();
+  assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
+});
+
+test("a card that no longer waits is taken down, whatever its last word leaves out", () => {
+  const { layer, dialog } = layered();
+  for (const card of [ask, request]) {
+    for (const state of ["settled", "withdrawn", "expired"]) {
+      layer.take(card);
+      assert.equal(dialog.open, true);
+      layer.take({ ...card, state, verdicts: [], payload: undefined });
+      assert.equal(dialog.open, false, `${card.kind} ${state}`);
+    }
+  }
+});
+
+test("a card a browser closes while it is still asked is shown again at once, and takes no approving click as it comes back", async () => {
+  const { layer, dialog, button, home, document, wait } = layered();
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").length;
+  layer.take(line);
+  layer.take(fresh);
+  wait(GUARD_MS);
+  // Escape, pressed again: the browser closes the dialog whatever the page said to its cancel.
+  for (const shows of [2, 3, 4]) {
+    dialog.close();
+    await settle();
+    assert.deepEqual([dialog.open, dialog.shows, document.activeElement], [true, shows, button("Deny")]);
+    button("Allow once").click();
+    assert.equal(settles(), 0);
+    wait(GUARD_MS - 1);
+  }
+  wait(1);
+  button("Allow once").click();
+  assert.equal(settles(), 1);
+
+  // Put over a notice, it is shown once more and no oftener, and with nothing asked any more it stays closed.
+  layer.raise();
+  await settle();
+  assert.deepEqual([dialog.open, dialog.shows], [true, 5]);
+  layer.clear();
+  await settle();
+  assert.deepEqual([dialog.open, dialog.shows], [false, 5]);
+});
+
+test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {
+  const { layer, dialog } = layered();
+  layer.take({ ...line, verdicts: [] });
+  assert.equal(dialog.open, false);
+  layer.take(line);
+  layer.take({ ...line, revision: 2, verdicts: [] });
+  assert.equal(dialog.open, false);
 });
 
 test("only an answer closes a card, and Tab stays among its answers", () => {
@@ -169,7 +372,22 @@ test("what is no card is not shown", () => {
     { ...line, verdicts: ["approve"] },
     { ...line, facts: [{ label: "To", value: 7, untrusted: false }] },
     { ...line, title: { html: "<b>" } },
-    { ...line, kind: "ask" },
+    { ...line, kind: "notice" },
+    { ...line, kind: "constructor", verdicts: [] },
+    { ...line, title: "" },
+    { ...line, payload: { html: "<b>" } },
+    // A kind is answered what its own row says, and nothing of another's.
+    { ...line, verdicts: ["deny", "sign"], signing: "x" },
+    { ...line, kind: "ask", verdicts: ["cancel"] },
+    { ...request, verdicts: ["deny", "allow_always"] },
+    { ...fresh, verdicts: ["cancel", "sign", "approve"] },
+    { ...checklist, verdicts: ["dismiss", "allow_once"] },
+    // An app's request says which app, for what, and with what exactly. An ask shows what would be done.
+    { ...request, app: undefined },
+    { ...request, operation: "" },
+    { ...request, payload: undefined },
+    { ...ask, payload: undefined },
+    { ...ask, payload: "" },
     { ...fresh, signing: undefined },
     { ...fresh, signing: "" },
     { ...line, signing: "x" },
@@ -206,7 +424,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   sync.start();
   later.greet();
   const back = new Confirmations(sync, store, "https://accounts.example", () => {});
-  assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3 });
+  assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3, framed: false });
   assert.equal(back.returned(), undefined);
   const done = back.signed(CARD, 3, "c2lnbmVk");
   const settled = later.sent.at(-1) as Json;
