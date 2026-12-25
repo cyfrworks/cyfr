@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A stub home for Prism's tests and its development loop: the routes a home
+// serves the three rings by, with their headers, `/sync` with a scripted
+// roster behind it, and the account's sign page on an origin of its own.
+// It holds a teller's intake key, so a secret the kernel seals is opened
+// here under the binding the call's own arguments spell, as a home's teller
+// opens it. Nothing here is a part of CYFR: it stands where Emissary,
+// Sanctum, Teller and the account's pages stand.
+
+import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
+
+import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
+import { canonical } from "../src/jcs.ts";
+import { curve, open } from "./teller.ts";
+
+type Json = Record<string, any>;
+
+export interface Options {
+  /** Where `node build.mjs` wrote Prism. */
+  dist: string;
+  /** The tincture's files: the seed's, as shipped. */
+  tincture: string;
+  /** Every socket is a signed-in session's, whatever it carries. */
+  signedIn?: boolean;
+  port?: number;
+  accountPort?: number;
+}
+
+/** A secret the stub's teller opened, and the binding it opened under. */
+export interface Opened {
+  binding: Json;
+  fields: Json;
+}
+
+export interface StubHome {
+  origin: string;
+  accounts: string;
+  /** Every secret stored, opened as a teller opens it. */
+  opened: Opened[];
+  /** Every text frame a kernel sent over `/sync`, in order. */
+  heard: string[];
+  /** Reads `dist` again, and makes every kernel connect again. */
+  reload(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const HOME = "abcdefghijklmnop";
+const ATHANOR = "ath_01a09fee-045b-770b-b745-a62792bb8798";
+const ENTRY = "t:local.weather-lookup:0.5.0";
+const KID = "k1";
+const TYPES: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  json: "application/json",
+};
+
+// What wttr.in answers for a place, as far as the tincture reads it.
+const FORECAST = {
+  current_condition: [
+    { temp_C: "18", temp_F: "64", FeelsLikeC: "17", FeelsLikeF: "63", humidity: "60", windspeedKmph: "12", weatherDesc: [{ value: "Partly cloudy" }] },
+  ],
+  nearest_area: [{ areaName: [{ value: "Paris" }], country: [{ value: "France" }] }],
+};
+
+function id(prefix: string): string {
+  const bytes = randomBytes(16);
+  bytes.writeUIntBE(Date.now(), 0, 6);
+  bytes[6] = 0x70 | (bytes[6]! & 0x0f);
+  bytes[8] = 0x80 | (bytes[8]! & 0x3f);
+  const hex = bytes.toString("hex");
+  return `${prefix}_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+const refusal = (cls: string, reason: string, message: string, stage: string, card?: string) => ({
+  class: cls,
+  reason,
+  message,
+  stage,
+  ...(card ? { card } : {}),
+});
+
+/** One `/sync` socket, as RFC 6455 frames it: text in, text out. */
+class Socket {
+  onText: (text: string) => void = () => {};
+  onClose: () => void = () => {};
+  #buffer = Buffer.alloc(0);
+  readonly #stream: Duplex;
+
+  constructor(stream: Duplex) {
+    this.#stream = stream;
+    stream.on("data", (chunk: Buffer) => this.#read(chunk));
+    stream.on("close", () => this.onClose());
+    stream.on("error", () => stream.destroy());
+  }
+
+  send(frame: Json): void {
+    this.#write(1, Buffer.from(JSON.stringify(frame)));
+  }
+
+  close(): void {
+    this.#write(8, Buffer.alloc(0));
+    this.#stream.end();
+  }
+
+  #write(opcode: number, payload: Buffer): void {
+    if (this.#stream.destroyed) return;
+    const head =
+      payload.length < 126
+        ? Buffer.from([0x80 | opcode, payload.length])
+        : payload.length < 65536
+          ? Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 0xff])
+          : Buffer.concat([Buffer.from([0x80 | opcode, 127]), Buffer.from(new BigUint64Array([BigInt(payload.length)]).buffer).reverse()]);
+    this.#stream.write(Buffer.concat([head, payload]));
+  }
+
+  #read(chunk: Buffer): void {
+    this.#buffer = Buffer.concat([this.#buffer, chunk]);
+    for (;;) {
+      const buffer = this.#buffer;
+      if (buffer.length < 2) return;
+      let length = buffer[1]! & 0x7f;
+      let at = 2;
+      if (length === 126) {
+        if (buffer.length < 4) return;
+        length = buffer.readUInt16BE(2);
+        at = 4;
+      } else if (length === 127) {
+        if (buffer.length < 10) return;
+        length = Number(buffer.readBigUInt64BE(2));
+        at = 10;
+      }
+      if (buffer.length < at + 4 + length) return;
+      const mask = buffer.subarray(at, at + 4);
+      const payload = Buffer.from(buffer.subarray(at + 4, at + 4 + length));
+      for (let i = 0; i < payload.length; i++) payload[i]! ^= mask[i % 4]!;
+      this.#buffer = buffer.subarray(at + 4 + length);
+      const opcode = buffer[0]! & 0x0f;
+      if (opcode === 1) this.onText(payload.toString("utf8"));
+      else if (opcode === 8) this.close();
+      else if (opcode === 9) this.#write(10, payload);
+    }
+  }
+}
+
+interface Reading {
+  socket: Socket;
+  id: number;
+  stream: string;
+  /** Lane 0 has none. */
+  credit?: number;
+  waiting: Json[];
+}
+
+export async function stubHome(options: Options): Promise<StubHome> {
+  const teller = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
+  const intakeKey = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", teller.publicKey)));
+  const activation = id("act");
+  let manifest: Json = {};
+  let origin = "";
+  let accounts = "";
+
+  const opened: Opened[] = [];
+  const heard: string[] = [];
+  const sockets = new Set<Socket>();
+  const readings = new Set<Reading>();
+  const sessions = new Set<string>();
+  const challenges = new Set<string>();
+  // The home's own state, which outlasts a socket and a page.
+  const cards = new Map<string, Json>();
+  const journal: { seq: number; data: Json }[] = [];
+  const settled = new Map<string, (verdict: string) => void>();
+  const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
+  // Frames are the session's, and outlast a socket.
+  const frames = new Set<string>();
+  const kinds = new Map<string, string>();
+  const used = new Set<string>();
+  const thread = id("thr");
+  let cardSeq = 0;
+  let turn: { id: string; card?: string } | undefined;
+
+  const load = async () => {
+    manifest = JSON.parse(await readFile(`${options.dist}/manifest.json`, "utf8"));
+  };
+  await load();
+
+  // ── streams ────────────────────────────────────────────────
+
+  function deliver(reading: Reading, seq: number, data: Json): void {
+    if (reading.credit === 0) {
+      reading.waiting.push({ seq, data });
+      return;
+    }
+    if (reading.credit !== undefined) reading.credit--;
+    reading.socket.send({ t: "ev", id: reading.id, seq, data });
+  }
+
+  function publish(stream: string, seq: number, data: Json): void {
+    for (const reading of readings) if (reading.stream === stream) deliver(reading, seq, data);
+  }
+
+  function showCard(card: Json): void {
+    cards.set(card.card, card);
+    publish("system.cards", ++cardSeq, card);
+  }
+
+  function say(data: Json): number {
+    const seq = journal.length + 1;
+    journal.push({ seq, data });
+    publish("thread.events", seq, data);
+    return seq;
+  }
+
+  /** Raises a line card, and resolves to what its person answered. */
+  function line(title: string, sentence: string, facts: Json[]): { card: string; verdict: Promise<string> } {
+    const card = id("card");
+    showCard({ card, revision: 1, kind: "line", state: "open", title, sentence, facts, verdicts: ["deny", "allow_once", "allow_always"] });
+    return { card, verdict: new Promise((resolve) => settled.set(card, resolve)) };
+  }
+
+  function end(card: string, state: string, verdict?: string): void {
+    const held = cards.get(card);
+    if (!held || held.state !== "open") return;
+    showCard({ ...held, state, ...(verdict ? { verdict } : {}) });
+  }
+
+  // ── operations ─────────────────────────────────────────────
+
+  /** A change its person signs for: a card the first time, the change once the card is signed. */
+  function fresh(call: Json, title: string, sentence: string, facts: Json[]): Json | undefined {
+    const asked = { op: call.op, args: canonical(call.args), idem: call.idem };
+    const named = call.confirmation ? confirmations.get(call.confirmation) : undefined;
+    // A signature is used once: the call it was for is not answered twice.
+    if (used.has(call.confirmation)) return { refusal: refusal("conflict", "already_answered", "That was already answered.", "once") };
+    if (named) {
+      const same = named.op === asked.op && named.args === asked.args && named.idem === asked.idem;
+      if (same && named.signed) {
+        confirmations.delete(call.confirmation);
+        used.add(call.confirmation);
+        return undefined;
+      }
+      return { refusal: refusal("forbidden", "confirmation_mismatch", "That is not what was signed.", "fresh") };
+    }
+    const card = id("card");
+    const challenge = toBase64Url(randomBytes(32));
+    const request = {
+      audience: origin,
+      challenge,
+      expires_at: Date.now() + 300_000,
+      protocol: "cyfr-sign-in/v1",
+      purpose: "confirm",
+      return: `${origin}/login`,
+      subject: `sha256:${createHash("sha256").update(asked.args).digest("hex")}`,
+    };
+    confirmations.set(card, { ...asked, challenge, signed: false });
+    showCard({
+      card,
+      revision: 1,
+      kind: "fresh_confirmation",
+      state: "open",
+      title,
+      sentence,
+      facts,
+      verdicts: ["cancel", "sign"],
+      signing: toBase64Url(utf8(canonical(request))),
+    });
+    return { refusal: refusal("confirmation_required", "confirmation_required", "Confirm this change first.", "fresh", card) };
+  }
+
+  const fact = (label: string, value: unknown, untrusted = false) => ({ label, value: String(value), untrusted });
+
+  async function call(frame: Json): Promise<Json> {
+    const { op, args } = frame;
+    switch (op) {
+      case "vault.intake":
+        return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
+      case "vault.put": {
+        const waits = fresh(frame, "Store this credential", "It is sent only to the addresses below, and nobody can read it back.", [
+          fact("Name", args.name),
+          fact("Kind", args.kind),
+          fact("Where it may be sent", args.destination.hosts.join(", ")),
+          fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
+        ]);
+        if (waits) return waits;
+        const { entry, revision, kind, destination, disclosable, sealed } = args;
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable };
+        try {
+          const plain = await open(
+            teller,
+            utf8(`cyfr-teller/v1/intake${sealed.kid}`),
+            utf8(canonical(binding)),
+            fromBase64Url(sealed.enc)!,
+            fromBase64Url(sealed.ciphertext)!,
+          );
+          opened.push({ binding, fields: JSON.parse(new TextDecoder().decode(plain)) });
+        } catch {
+          return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
+        }
+        kinds.set(entry, kind);
+        return { ok: { stored: { entry, revision } } };
+      }
+      case "channel.pair": {
+        // Only a stored chat credential is a bot.
+        if (kinds.get(args.bot) !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
+        const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
+          fact("Chat app", args.platform),
+          fact("Bot", args.bot),
+        ]);
+        if (waits) return waits;
+        return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000 } } };
+      }
+      case "system.settle": {
+        const card = cards.get(args.card);
+        if (!card || card.state !== "open" || card.revision !== args.revision || !card.verdicts.includes(args.verdict)) {
+          return { refusal: refusal("conflict", "card_moved", "That card is no longer open.", "handler") };
+        }
+        const waits = confirmations.get(args.card);
+        if (args.verdict === "sign") {
+          const answer = JSON.parse(new TextDecoder().decode(fromBase64Url(String(args.signed)) ?? utf8("{}")));
+          if (!waits || answer.challenge !== waits.challenge) {
+            return { refusal: refusal("forbidden", "signature_invalid", "That signature is not for this card.", "handler") };
+          }
+          waits.signed = true;
+        } else if (waits) {
+          confirmations.delete(args.card);
+        }
+        end(args.card, "settled", args.verdict);
+        settled.get(args.card)?.(args.verdict);
+        settled.delete(args.card);
+        return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
+      }
+      case "message.send": {
+        const message = id("msg");
+        const seq = say({ message: { at: Date.now(), author: { person: "per_1" }, body: args.body, id: message } });
+        void answer(args.body);
+        return { ok: { sent: { message, seq, thread } } };
+      }
+      case "thread.stop": {
+        if (!turn) return { ok: { idle: {} } };
+        const stopped = turn;
+        turn = undefined;
+        if (stopped.card) end(stopped.card, "withdrawn");
+        say({ turn: { id: stopped.id, state: "stopped" } });
+        return { ok: { stopped: { turn: stopped.id } } };
+      }
+      case "frame.open": {
+        if (!ENTRY.startsWith(args.entry)) return { refusal: refusal("not_found", "no_such_entry", "There is no such tincture.", "handler") };
+        const frame = id("frm");
+        frames.add(frame);
+        return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup" } } };
+      }
+      default:
+        return { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
+    }
+  }
+
+  /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
+  async function answer(body: string): Promise<void> {
+    const mine = { id: id("turn") } as { id: string; card?: string };
+    turn = mine;
+    say({ turn: { id: mine.id, state: "working" } });
+    const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
+      fact("To", "https://api.openai.com/v1/chat/completions"),
+      fact("With", "OpenAI key"),
+      fact("Asked by", "r:local.openai:2.0.3"),
+    ]);
+    mine.card = asked.card;
+    say({ turn: { id: mine.id, state: "waiting" } });
+    const verdict = await asked.verdict;
+    if (turn !== mine) return;
+    turn = undefined;
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } });
+    say({ message: { at: Date.now(), author: { aqua: "per_1" }, body: `You said: ${body}`, id: id("msg") } });
+    say({ turn: { id: mine.id, state: "answered" } });
+  }
+
+  /** A frame's own message, judged by what its tincture declares. */
+  async function fromFrame(socket: Socket, frameId: string, msg: Json): Promise<void> {
+    if (!frames.has(frameId)) return;
+    if (msg.t === "close") return void frames.delete(frameId);
+    if (msg.t !== "invoke") return;
+    const reply = (rest: Json) => socket.send({ t: "frame", frame_id: frameId, msg: { t: "result", id: msg.id, ...rest } });
+    const declared: string[] = JSON.parse(await readFile(`${options.tincture}/cyfr-manifest.json`, "utf8")).dependencies.static;
+    if (!declared.includes(msg.ref)) {
+      return reply({ refusal: refusal("forbidden", "undeclared", "This tincture does not name that reagent.", "may") });
+    }
+    const url = new URL(String(msg.args.url));
+    const { verdict } = line(`Let Weather Lookup reach ${url.host}?`, "A tincture asks to fetch a page.", [
+      fact("Address", url.href, true),
+      fact("Asked by", ENTRY),
+    ]);
+    if ((await verdict) === "deny") return reply({ refusal: refusal("forbidden", "denied", "You said no to that.", "handler") });
+    socket.send({ t: "frame", frame_id: frameId, msg: { t: "event", id: msg.id, event: { type: "execution.started" } } });
+    const page = Buffer.from(JSON.stringify(FORECAST)).toString("base64");
+    reply({ ok: { ok: { status: 200, headers: [], body: page, truncated: false } } });
+  }
+
+  // ── /sync ──────────────────────────────────────────────────
+
+  function sync(socket: Socket, session: boolean): void {
+    sockets.add(socket);
+    socket.onClose = () => {
+      sockets.delete(socket);
+      for (const reading of readings) if (reading.socket === socket) readings.delete(reading);
+    };
+    socket.onText = (text) => {
+      heard.push(text);
+      const frame: Json = JSON.parse(text);
+      const mine = [...readings].find((reading) => reading.socket === socket && reading.id === frame.id);
+      switch (frame.t) {
+        case "hello":
+          if (!session) {
+            socket.send({ t: "revoke", reason: "no_session" });
+            return socket.close();
+          }
+          return socket.send({ t: "ready", activation, session_expires: Date.now() + 3_600_000, app: manifest.app.hash });
+        case "sub": {
+          const reading: Reading = { socket, id: frame.id, stream: frame.stream, waiting: [] };
+          if (frame.stream === "system.cards") {
+            readings.add(reading);
+            for (const card of cards.values()) if (card.state === "open") deliver(reading, ++cardSeq, card);
+          } else if (frame.stream === "thread.events" && frame.args.thread === thread) {
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            const after = frame.cursor === undefined ? journal.length : Number(frame.cursor);
+            for (const { seq, data } of journal) if (seq > after) deliver(reading, seq, data);
+          } else {
+            socket.send({ t: "end", id: frame.id, reason: "refused" });
+          }
+          return;
+        }
+        case "unsub":
+          if (mine) readings.delete(mine);
+          return;
+        case "credit":
+          if (mine?.credit === undefined) return;
+          mine.credit += frame.n;
+          while (mine.credit > 0 && mine.waiting.length > 0) {
+            const { seq, data } = mine.waiting.shift()!;
+            deliver(mine, seq, data);
+          }
+          return;
+        case "call":
+          return void call(frame).then((outcome) => socket.send({ t: "ret", id: frame.id, ...outcome }));
+        case "frame":
+          return void fromFrame(socket, frame.frame_id, frame.msg);
+      }
+    };
+  }
+
+  function upgrade(request: IncomingMessage, stream: Duplex): void {
+    const key = request.headers["sec-websocket-key"];
+    const cookie = /(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "";
+    const here = request.headers.origin === origin || options.signedIn === true;
+    if (new URL(request.url ?? "/", origin).pathname !== "/sync" || !key || !here) return void stream.destroy();
+    const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    stream.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sync(new Socket(stream), options.signedIn === true || sessions.has(cookie));
+  }
+
+  // ── routes ─────────────────────────────────────────────────
+
+  const shared = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+  const lower = "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+  const kernelPolicy =
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'";
+
+  async function file(response: ServerResponse, path: string, headers: Record<string, string>, change?: (text: string) => string): Promise<void> {
+    try {
+      const bytes = await readFile(path);
+      const type = TYPES[path.slice(path.lastIndexOf(".") + 1)] ?? "application/octet-stream";
+      response.writeHead(200, { ...shared, "content-type": type, ...headers });
+      response.end(change ? change(bytes.toString("utf8")) : bytes);
+    } catch {
+      response.writeHead(404, shared).end();
+    }
+  }
+
+  async function body(request: IncomingMessage): Promise<Json> {
+    let text = "";
+    for await (const chunk of request) text += chunk;
+    return JSON.parse(text || "{}");
+  }
+
+  async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const { pathname } = new URL(request.url ?? "/", origin);
+    const framed = ["iframe", "frame"].includes(String(request.headers["sec-fetch-dest"]));
+    const app = `/_app/${manifest.app.hash}/`;
+    const tincture = /^\/_t\/(frm_[0-9a-f-]{36})\/([A-Za-z0-9._-]+)$/.exec(pathname);
+
+    if (request.method === "GET" && pathname.startsWith(app) && !pathname.includes("..")) {
+      const policy = `sandbox allow-scripts; default-src 'none'; script-src ${origin}${app}; style-src ${origin}${app}; font-src ${origin}${app}; img-src blob: data:; ${lower}`;
+      return file(response, `${options.dist}${pathname}`, { "content-security-policy": policy, "access-control-allow-origin": "*", "cache-control": "public, max-age=31536000, immutable" });
+    }
+    if (request.method === "GET" && tincture && frames.has(tincture[1]!)) {
+      const own = `${origin}/_t/${tincture[1]}/`;
+      const sdk = `${origin}/${manifest.sdk.script}`;
+      const policy = `sandbox allow-scripts; default-src 'none'; script-src ${own} ${sdk}; style-src ${own}; img-src ${own} data: blob:; font-src ${own}; ${lower}`;
+      const headers = { "content-security-policy": policy, "connection-allowlist": "(response-origin)", "access-control-allow-origin": "*" };
+      // The SDK runs before the page's own scripts. Nothing else of the page changes.
+      const inject = (page: string) => page.replace("<head>", `<head>\n  <script src="/${manifest.sdk.script}"></script>`);
+      return file(response, `${options.tincture}/${tincture[2]}`, headers, tincture[2] === "index.html" ? inject : undefined);
+    }
+    // No other route opens in a frame, before any session is read.
+    if (framed) return void response.writeHead(403, shared).end();
+
+    if (request.method === "GET" && (pathname === "/" || pathname === "/login")) {
+      const headers = { "content-security-policy": kernelPolicy, "cross-origin-opener-policy": "same-origin", "cache-control": "no-cache" };
+      return file(response, `${options.dist}/index.html`, headers, (page) => page.replace("{{account_directory}}", accounts));
+    }
+    if (request.method === "GET" && /^\/_k\/[0-9a-f]+\.js$/.test(pathname)) {
+      return file(response, `${options.dist}${pathname}`, { "cache-control": "public, max-age=31536000, immutable" });
+    }
+    if (request.method === "POST" && pathname === "/auth/sign-in") {
+      if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
+      const { signed } = await body(request);
+      if (signed === undefined) {
+        const challenge = toBase64Url(randomBytes(32));
+        challenges.add(challenge);
+        const asked = { audience: origin, challenge, expires_at: Date.now() + 300_000, protocol: "cyfr-sign-in/v1", purpose: "sign_in", return: `${origin}/login` };
+        response.writeHead(200, { ...shared, "content-type": TYPES.json });
+        return void response.end(JSON.stringify({ request: toBase64Url(utf8(canonical(asked))) }));
+      }
+      const answer = JSON.parse(new TextDecoder().decode(fromBase64Url(String(signed)) ?? utf8("{}")));
+      if (!challenges.delete(answer.challenge)) return void response.writeHead(401, shared).end();
+      const token = toBase64Url(randomBytes(32));
+      sessions.add(token);
+      response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
+      return void response.end("{}");
+    }
+    response.writeHead(404, shared).end();
+  }
+
+  // The account's sign page: it reads the request from its fragment and
+  // answers in the fragment of the request's `return`, as the real one does.
+  // What a real passkey signs, this one only names.
+  const signPage = `<!doctype html><meta charset="utf-8"><title>Sign</title><h1 id="what"></h1><button id="sign">Sign</button><script>
+const text = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0)));
+const request = JSON.parse(text(location.hash.slice(1)));
+document.getElementById("what").textContent = request.purpose === "sign_in" ? "Sign in to " + request.audience : "Confirm a change to your CYFR";
+document.getElementById("sign").onclick = () => {
+  const answer = btoa(JSON.stringify({ challenge: request.challenge })).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  location.replace(request.return + "#" + answer);
+};
+</script>`;
+
+  const listen = (server: Server, port: number) =>
+    new Promise<number>((resolve) => server.listen(port, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
+  const home = createServer((request, response) => void route(request, response));
+  home.on("upgrade", upgrade);
+  const account = createServer((request, response) => {
+    const found = new URL(request.url ?? "/", accounts).pathname === "/account/sign";
+    response.writeHead(found ? 200 : 404, { "content-type": TYPES.html! }).end(found ? signPage : "");
+  });
+  origin = `http://127.0.0.1:${await listen(home, options.port ?? 0)}`;
+  accounts = `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
+
+  return {
+    origin,
+    accounts,
+    opened,
+    heard,
+    async reload() {
+      await load();
+      for (const socket of sockets) socket.close();
+    },
+    async close() {
+      for (const socket of sockets) socket.close();
+      for (const server of [home, account]) {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    },
+  };
+}

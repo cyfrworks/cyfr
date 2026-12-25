@@ -10,6 +10,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # The path of the carried vector files and a reader of them, for tests.
 testkit = ["serde_json/unbounded_depth"]

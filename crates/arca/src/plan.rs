@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Every statement a home will run, made and judged once as it opens. A
+//! statement that is not here is not run.
+
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::Statement as Prepared;
+
+use crate::db::Db;
+use crate::domain::{DomainSpec, SearchIndex, Shape, Statement, Table};
+use crate::event::ConsumerSpec;
+use crate::guard::{Mode, OWN, Reach, SCOPE, owner};
+use crate::schema::{self, Problem, Reference};
+use crate::sql::{self, Text};
+
+/// One statement, as SQLite runs it.
+#[derive(Debug)]
+pub(crate) struct Plan {
+    pub(crate) statement: Statement,
+    pub(crate) sql: String,
+    pub(crate) mode: Mode,
+    pub(crate) reach: Reach,
+    /// Its parameters by their places, without the colon.
+    pub(crate) params: Vec<String>,
+    /// What it answers with, by their places.
+    pub(crate) columns: Vec<String>,
+}
+
+/// The statements by which Arca runs one consumer.
+#[derive(Debug)]
+pub(crate) struct Owed {
+    pub(crate) spec: ConsumerSpec,
+    /// The first record of its kinds after its cursor.
+    pub(crate) next: String,
+    /// Moves its cursor to `?2`, and never back.
+    pub(crate) pass: String,
+    /// Keeps the record `?2` for a person.
+    pub(crate) park: String,
+    /// Whether it is through with the record `?2`, and well.
+    pub(crate) through: String,
+}
+
+/// Deletes some of what a scope left in one table.
+#[derive(Debug)]
+pub(crate) struct Purge {
+    pub(crate) table: Table,
+    /// At most `?1` rows, of those no row of the table itself refers to.
+    pub(crate) sql: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Plans {
+    statements: HashMap<(&'static str, &'static str), Plan>,
+    owed: Vec<Owed>,
+    /// Each domain's tables, a table before those it refers to.
+    purges: HashMap<&'static str, Vec<Purge>>,
+    /// The kinds of record this home's domains said they emit.
+    pub(crate) emits: Vec<&'static str>,
+}
+
+impl Plans {
+    /// `domains`' statements, against the tables `db` has.
+    pub(crate) fn compile(db: &Db, domains: &[DomainSpec]) -> Result<Self, Problem> {
+        let mut plans = Self::default();
+        let real = Real::of(db).map_err(|why| Problem::new("sqlite_schema", why))?;
+        for domain in domains {
+            for statement in domain.statements {
+                let plan = plan(db, &real, domain, statement)
+                    .map_err(|why| Problem::new(statement.name, why))?;
+                let same = (domain.prefix, statement.name);
+                if plans.statements.insert(same, plan).is_some() {
+                    return Err(Problem::new(statement.name, "is declared twice"));
+                }
+            }
+            for spec in domain.consumers {
+                let owed = owed(db, domain, spec).map_err(|why| Problem::new(spec.name, why))?;
+                plans.owed.push(owed);
+            }
+            plans.purges.insert(domain.prefix, purges(db, domain)?);
+            let kinds = domain.emits.iter().map(|kind| kind.name());
+            plans.emits.extend(kinds);
+        }
+        Ok(plans)
+    }
+
+    /// The plan of `statement`, if it is one `domain` declared.
+    pub(crate) fn of(&self, domain: &'static str, statement: &Statement) -> Option<&Plan> {
+        let plan = self.statements.get(&(domain, statement.name));
+        plan.filter(|plan| plan.statement == *statement)
+    }
+
+    #[cfg(feature = "testkit")]
+    pub(crate) fn of_domain(&self, domain: &'static str) -> impl Iterator<Item = &Plan> {
+        let own = self.statements.iter();
+        own.filter(move |((of, _), _)| *of == domain)
+            .map(|(_, plan)| plan)
+    }
+
+    pub(crate) fn consumer(&self, spec: &ConsumerSpec) -> Option<&Owed> {
+        self.owed.iter().find(|owed| owed.spec == *spec)
+    }
+
+    pub(crate) fn consumers(&self) -> impl Iterator<Item = &Owed> {
+        self.owed.iter()
+    }
+
+    pub(crate) fn purge(&self, domain: &'static str) -> Option<&[Purge]> {
+        self.purges.get(domain).map(Vec::as_slice)
+    }
+}
+
+/// What a prepared statement takes, and what it answers with.
+type Faces = (Vec<String>, Vec<String>);
+
+fn faces(prepared: &Prepared<'_>) -> Result<Faces, String> {
+    let params = (1..=prepared.parameter_count()).map(|at| {
+        let name = prepared.parameter_name(at)?.strip_prefix(':')?;
+        Some(name.to_owned())
+    });
+    let params = params
+        .collect::<Option<_>>()
+        .ok_or("a parameter is written `:name`")?;
+    let columns = prepared.column_names().map(str::to_owned);
+    Ok((params, columns.collect()))
+}
+
+/// Everything in a file that has a name, Arca's and SQLite's included.
+struct Real(HashSet<String>);
+
+impl Real {
+    fn of(db: &Db) -> rusqlite::Result<Self> {
+        let names = db.rows(
+            "SELECT lower(name) FROM main.sqlite_schema UNION \
+             SELECT lower(name) FROM temp.sqlite_schema UNION \
+             SELECT lower(name) FROM pragma_module_list",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(Self(names.into_iter().collect()))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let kept = [OWN, "sqlite_", "pragma_"];
+        self.0.contains(name) || kept.iter().any(|kept| name.starts_with(kept))
+    }
+}
+
+/// Holds text a domain wrote to what it may name, and says what kinds of
+/// table that is. SQLite is asked nothing here: it does not tell of every
+/// table it reads (`Names::reads`), and one cannot be read unnamed.
+fn named(db: &Db, real: &Real, domain: &DomainSpec, text: &Text<'_>) -> Result<Reach, String> {
+    if let Some(name) = text.withs().iter().find(|name| real.has(name)) {
+        return Err(format!("its WITH takes the name {name}"));
+    }
+    let mut reach = Reach::default();
+    for name in text.names().filter(|name| real.has(name)) {
+        let scope = db.names.shown(domain.prefix, &name);
+        reach.add(scope.ok_or_else(|| format!("it names {name}, which it may not read"))?);
+    }
+    Ok(reach)
+}
+
+/// Prepares a query of a domain's words under the rules that are for them,
+/// which it is run under too.
+fn judge(db: &Db, domain: &DomainSpec, text: &Text<'_>) -> Result<(Faces, Mode), String> {
+    let mode = Mode::Declared {
+        domain: domain.prefix,
+        withs: text.withs().into(),
+    };
+    let look = |prepared: &Prepared<'_>| {
+        if prepared.column_count() == 0 || !prepared.readonly() || prepared.is_explain() != 0 {
+            return Err("it is not a query".to_owned());
+        }
+        faces(prepared)
+    };
+    let faces = db.judge(mode.clone(), text.source(), look);
+    Ok((faces.map_err(|why| why.to_string())??, mode))
+}
+
+fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Result<Plan, String> {
+    let made = |sql: String, mode: Mode, reach| {
+        let faces = db.judge(mode.clone(), &sql, faces);
+        let (params, columns) = faces.map_err(|why| why.to_string())??;
+        Ok(Plan {
+            statement: *statement,
+            sql,
+            mode,
+            reach,
+            params,
+            columns,
+        })
+    };
+    let own = |name: &str| {
+        let table = domain.tables.iter().find(|table| table.name == name);
+        table.ok_or_else(|| format!("{name} is no table of its domain"))
+    };
+    let change = Mode::Change(domain.prefix);
+    match statement.shape {
+        Shape::Query { sql } => {
+            let text = Text::read(sql)?;
+            let reach = named(db, real, domain, &text)?;
+            let ((params, columns), mode) = judge(db, domain, &text)?;
+            Ok(Plan {
+                statement: *statement,
+                sql: sql.to_owned(),
+                mode,
+                reach,
+                params,
+                columns,
+            })
+        }
+        Shape::Search {
+            index,
+            words,
+            from,
+            limit,
+        } => {
+            let index = domain.search.iter().find(|it| it.name == index);
+            let index = index.ok_or("it searches no index of its domain")?;
+            let table = own(index.table)?;
+            made(
+                search(db, index, table, words, from, limit)?,
+                Mode::Search(index),
+                Reach::of(table.scope),
+            )
+        }
+        Shape::Insert { table, columns } => {
+            let table = own(table)?;
+            let owner = owner(table.scope);
+            if columns.iter().any(|column| Some(*column) == owner) {
+                return Err("it names its owner's column, which Arca writes".to_owned());
+            }
+            let scope = owner.map(|owner| (sql::name(owner), format!("{SCOPE}()")));
+            let given = columns
+                .iter()
+                .map(|column| (sql::name(column), format!(":{column}")));
+            let (names, values): (Vec<_>, Vec<_>) = scope.into_iter().chain(given).unzip();
+            let sql = format!(
+                "INSERT INTO main.{} ({}) VALUES ({})",
+                sql::name(table.name),
+                names.join(", "),
+                values.join(", ")
+            );
+            made(sql, change, Reach::of(table.scope))
+        }
+        Shape::Update {
+            table,
+            set,
+            condition,
+        } => {
+            let table = own(table)?;
+            let set = Text::read(set)?.assignments()?;
+            let owned = |(column, _): &(String, _)| {
+                owner(table.scope).is_some_and(|owner| column.eq_ignore_ascii_case(owner))
+            };
+            if set.iter().any(owned) {
+                return Err("it sets its owner's column".to_owned());
+            }
+            let values = set.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+            let reach = pieces(db, real, domain, table, &values, condition)?;
+            let set = set
+                .iter()
+                .map(|(column, value)| format!("{} = ({value})", sql::name(column)));
+            let sql = format!(
+                "UPDATE main.{} SET {} WHERE {}",
+                sql::name(table.name),
+                set.collect::<Vec<_>>().join(", "),
+                held(table, condition)
+            );
+            made(sql, change, reach)
+        }
+        Shape::Delete { table, condition } => {
+            let table = own(table)?;
+            let reach = pieces(db, real, domain, table, &[], condition)?;
+            let sql = format!(
+                "DELETE FROM main.{} WHERE {}",
+                sql::name(table.name),
+                held(table, condition)
+            );
+            made(sql, change, reach)
+        }
+    }
+}
+
+/// `condition`, of this scope's rows alone.
+fn held(table: &Table, condition: &str) -> String {
+    match owner(table.scope) {
+        Some(owner) => format!("{} = {SCOPE}() AND ({condition})", sql::name(owner)),
+        None => format!("({condition})"),
+    }
+}
+
+/// Judges each piece a domain wrote of a change as what it is in it: a
+/// value computed from a row of the table, or a condition on one. Each is
+/// whole by itself, so none reaches past the parentheses Arca puts it in.
+fn pieces(
+    db: &Db,
+    real: &Real,
+    domain: &DomainSpec,
+    table: &Table,
+    values: &[&str],
+    condition: &str,
+) -> Result<Reach, String> {
+    let mut reach = Reach::of(table.scope);
+    for piece in values.iter().chain([&condition]) {
+        reach = reach.and(named(db, real, domain, &Text::read(piece)?)?);
+    }
+    let values = values.iter().map(|value| format!("({value})"));
+    let values: Vec<_> = values.chain(["1".to_owned()]).collect();
+    let rows = match owner(table.scope) {
+        Some(_) => sql::name(&format!("{OWN}{}", table.name)),
+        None => sql::name(table.name),
+    };
+    let text = format!(
+        "SELECT {} FROM {rows} AS {} WHERE ({condition})",
+        values.join(", "),
+        sql::name(table.name)
+    );
+    judge(db, domain, &Text::read(&text)?)?;
+    Ok(reach)
+}
+
+/// The rows of one scope an index finds, best first. What orders them is
+/// computed from every tenant's rows, so it is not among the columns.
+fn search(
+    db: &Db,
+    index: &SearchIndex,
+    table: &Table,
+    words: &str,
+    from: &str,
+    limit: u32,
+) -> Result<String, String> {
+    let words = Text::read(words)?;
+    let words = words.param().ok_or("its words are not one parameter")?;
+    let from = Text::read(from)?;
+    let rows = from
+        .table()
+        .filter(|(rows, _)| rows.strip_prefix(OWN) == Some(table.name));
+    let (_, alias) = rows.ok_or_else(|| format!("it looks in other than {OWN}{}", table.name))?;
+    let owner = owner(table.scope).ok_or("its table is no tenant's")?;
+    let row = sql::name(alias);
+    let columns = schema::columns(db, table.name).map_err(|why| why.to_string())?;
+    let columns = columns
+        .iter()
+        .map(|column| format!("{row}.{}", sql::name(&column.name)));
+    let name = sql::name(index.name);
+    Ok(format!(
+        "SELECT {} FROM main.{name} AS arca_found JOIN main.{} AS {row} \
+         ON {row}.rowid = arca_found.rowid \
+         WHERE arca_found.{name} MATCH :{words} AND {row}.{} = {SCOPE}() \
+         ORDER BY arca_found.rank, arca_found.rowid LIMIT {limit}",
+        columns.collect::<Vec<_>>().join(", "),
+        sql::name(table.name),
+        sql::name(owner),
+    ))
+}
+
+/// What runs a consumer, once its two tables are found to be as Arca
+/// writes them.
+fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, String> {
+    for name in [spec.cursors, spec.parked] {
+        let own = domain.tables.iter().find(|table| table.name == name);
+        if own.is_none_or(|table| table.scope != crate::TableScope::Home) {
+            return Err(format!("{name} is no table of its domain's, of the home"));
+        }
+    }
+    let (cursors, parked) = (sql::name(spec.cursors), sql::name(spec.parked));
+    let kinds = spec.subscribes.iter().map(|kind| sql::text(kind.name()));
+    let kinds = kinds.collect::<Vec<_>>().join(", ");
+    if kinds.is_empty() {
+        return Err("it hears nothing".to_owned());
+    }
+    let cursor = format!("coalesce((SELECT seq FROM main.{cursors} WHERE consumer = ?1), 0)");
+    let owed = Owed {
+        spec: *spec,
+        next: format!(
+            "SELECT seq, scope_id, kind, source_id, source_revision, payload, at \
+             FROM main.outbox WHERE kind IN ({kinds}) AND seq > {cursor} ORDER BY seq LIMIT 1"
+        ),
+        pass: format!(
+            "INSERT INTO main.{cursors} (consumer, seq) VALUES (?1, ?2) \
+             ON CONFLICT (consumer) DO UPDATE SET seq = max(seq, excluded.seq)"
+        ),
+        park: format!("INSERT INTO main.{parked} (consumer, seq, at) VALUES (?1, ?2, ?3)"),
+        through: format!(
+            "SELECT {cursor} >= ?2 AND NOT EXISTS \
+             (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
+        ),
+    };
+    for sql in [&owed.next, &owed.pass, &owed.park, &owed.through] {
+        db.judge(Mode::Own, sql, |_| ())
+            .map_err(|why| why.to_string())?;
+    }
+    Ok(owed)
+}
+
+/// How to delete a scope's rows of every tenant's table of `domain`, a row
+/// before those it refers to.
+fn purges(db: &Db, domain: &DomainSpec) -> Result<Vec<Purge>, Problem> {
+    let mut left = Vec::new();
+    for table in domain.tables {
+        if let Some(owner) = owner(table.scope) {
+            let found = schema::references(db, table.name)
+                .and_then(|references| Ok((references, schema::columns(db, table.name)?)));
+            let (references, columns) = found.map_err(|why| Problem::new(table.name, why))?;
+            let mut key: Vec<_> = columns.iter().filter(|column| column.key > 0).collect();
+            key.sort_by_key(|column| column.key);
+            let key: Vec<_> = key.iter().map(|column| column.name.clone()).collect();
+            left.push((table, owner, key, references));
+        }
+    }
+    let mut purges = Vec::new();
+    while !left.is_empty() {
+        // One that no other table left refers to.
+        let free = left.iter().position(|(table, ..)| {
+            left.iter().all(|(other, .., references)| {
+                other.name == table.name
+                    || references
+                        .iter()
+                        .all(|it| !it.parent.eq_ignore_ascii_case(table.name))
+            })
+        });
+        let Some(free) = free else {
+            let why = "it and others of its domain refer to each other in a ring";
+            return Err(Problem::new(left[0].0.name, why));
+        };
+        let (table, owner, key, references) = left.remove(free);
+        let sql = purge(table, owner, &key, &references);
+        db.judge(Mode::Change(domain.prefix), &sql, |_| ())
+            .map_err(|why| Problem::new(table.name, why))?;
+        purges.push(Purge { table: *table, sql });
+    }
+    Ok(purges)
+}
+
+fn purge(table: &Table, owner: &str, key: &[String], references: &[Reference]) -> String {
+    let columns = |of: &str| {
+        let columns = key
+            .iter()
+            .map(|column| format!("{of}{}", sql::name(column)));
+        columns.collect::<Vec<_>>().join(", ")
+    };
+    // A row of the same table that refers to this one goes first.
+    let within = references
+        .iter()
+        .filter(|it| it.parent.eq_ignore_ascii_case(table.name));
+    let last = within.map(|reference| {
+        let pairs = reference.columns.iter().map(|(from, to)| {
+            let to = to.as_ref().unwrap_or(from);
+            format!("child.{} = gone.{}", sql::name(from), sql::name(to))
+        });
+        format!(
+            " AND NOT EXISTS (SELECT 1 FROM main.{} AS child WHERE {} AND ({}) <> ({}))",
+            sql::name(table.name),
+            pairs.collect::<Vec<_>>().join(" AND "),
+            columns("child."),
+            columns("gone."),
+        )
+    });
+    format!(
+        "DELETE FROM main.{table} WHERE ({}) IN (SELECT {} FROM main.{table} AS gone \
+         WHERE gone.{} = {SCOPE}(){} LIMIT ?1)",
+        columns(""),
+        columns("gone."),
+        sql::name(owner),
+        last.collect::<String>(),
+        table = sql::name(table.name),
+    )
+}
+
+#[cfg(test)]
+mod tests;

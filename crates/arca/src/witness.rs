@@ -4,7 +4,17 @@
 //! What a transaction demands before it shows a tenant's rows. Sanctum
 //! mints each, in the transaction it is for, and each dies with it.
 //!
-//! A witness of one transaction is no witness in another:
+//! A witness opens rows in the transaction it was minted in:
+//!
+//! ```
+//! # use arca::{AthanorGrant, SeatCheck, WriteTx};
+//! fn enter<'x>(tx: &WriteTx<'x>, seat: SeatCheck<'x>, grant: AthanorGrant<'x>) {
+//!     tx.shared(&seat);
+//!     tx.athanor(&grant);
+//! }
+//! ```
+//!
+//! and in no other, though both are open:
 //!
 //! ```compile_fail
 //! # use arca::{SeatCheck, WriteTx};
@@ -13,7 +23,43 @@
 //! }
 //! ```
 //!
-//! and none is made without Sanctum's capability, which nobody else makes:
+//! ```compile_fail
+//! # use arca::{AthanorGrant, WriteTx};
+//! fn reuse<'a, 'b>(other: &WriteTx<'b>, grant: AthanorGrant<'a>) {
+//!     other.athanor(&grant);
+//! }
+//! ```
+//!
+//! not even in a snapshot read beside a write:
+//!
+//! ```compile_fail
+//! # use arca::{AthanorGrant, ReadTx};
+//! fn read_beside<'a, 'b>(snapshot: &ReadTx<'b>, of_the_write: AthanorGrant<'a>) {
+//!     snapshot.athanor(&of_the_write);
+//! }
+//! ```
+//!
+//! What a transaction comes to leaves it, and a witness does not:
+//!
+//! ```
+//! # use arca::{Lane, Store, StoreError};
+//! async fn now(store: &Store) -> Result<arca::WallTime, StoreError> {
+//!     store.write(Lane::Normal, |tx| Ok(tx.now())).await
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use arca::{Access, AthanorGrant, Lane, SecurityCap, StandingRev, Store, StoreError};
+//! async fn keep(store: &Store, cap: SecurityCap, id: prima::AthanorId, rev: StandingRev) {
+//!     let _ = store
+//!         .write(Lane::Normal, move |tx| {
+//!             Ok::<_, StoreError>(AthanorGrant::mint(&cap, tx, id, Access::Own, rev))
+//!         })
+//!         .await;
+//! }
+//! ```
+//!
+//! None is made without Sanctum's capability, which nobody else makes:
 //!
 //! ```compile_fail,E0451
 //! fn forge(of: arca::SecurityCap) -> arca::SecurityCap {

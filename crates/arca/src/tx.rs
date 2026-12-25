@@ -2,6 +2,61 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The transactions a domain works in, and the rows each one shows.
+//!
+//! A domain runs its own statements, which carry its marker:
+//!
+//! ```
+//! # use arca::{Change, Domain, HomeTx, StoreError};
+//! fn own<D: Domain>(rows: &HomeTx<'_, '_, D>, of: &'static Change<D>) -> Result<(), StoreError> {
+//!     rows.run(of, ()).map(drop)
+//! }
+//! ```
+//!
+//! and never another's:
+//!
+//! ```compile_fail,E0308
+//! # use arca::{Change, Domain, HomeTx, StoreError};
+//! fn others<D: Domain, E: Domain>(
+//!     rows: &HomeTx<'_, '_, D>,
+//!     of: &'static Change<E>,
+//! ) -> Result<(), StoreError> {
+//!     rows.run(of, ()).map(drop)
+//! }
+//! ```
+//!
+//! What a witness opened lasts as long as the transaction:
+//!
+//! ```
+//! # use arca::{AthanorGrant, AthanorTx, WriteTx};
+//! fn open<'t, 'x>(tx: &'t WriteTx<'x>, grant: &AthanorGrant<'x>) -> AthanorTx<'t, 'x> {
+//!     tx.athanor(grant)
+//! }
+//! ```
+//!
+//! and no longer:
+//!
+//! ```compile_fail
+//! # use arca::{AthanorGrant, AthanorTx, WriteTx};
+//! fn keep<'x>(tx: &WriteTx<'x>, grant: &AthanorGrant<'x>) -> AthanorTx<'static, 'x> {
+//!     tx.athanor(grant)
+//! }
+//! ```
+//!
+//! The security tables are opened by Sanctum's capability alone:
+//!
+//! ```
+//! # use arca::{SecurityCap, WriteTx};
+//! fn open(tx: &WriteTx<'_>, cap: &SecurityCap) {
+//!     tx.security(cap);
+//! }
+//! ```
+//!
+//! ```compile_fail,E0061
+//! # use arca::WriteTx;
+//! fn open(tx: &WriteTx<'_>) {
+//!     tx.security();
+//! }
+//! ```
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -10,6 +65,7 @@ use prima::{PersonId, ScopeId, Seq};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::domain::{Change, Domain, Query};
+use crate::engine::{Engine, Place};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
 use crate::store::{OpeningId, WallTime};
@@ -25,6 +81,7 @@ pub enum Value<'a> {
 }
 
 /// The values a statement is run with, each by its name without the colon.
+/// A statement is given every one it takes and no other.
 pub trait Params {
     fn each(&self, bind: &mut dyn FnMut(&'static str, Value<'_>));
 }
@@ -42,11 +99,16 @@ impl<const N: usize> Params for [(&'static str, Value<'_>); N] {
 }
 
 /// One row of a query's answer.
+#[cfg_attr(feature = "testkit", derive(Debug))]
 pub struct Row<'r> {
     columns: &'r [(&'r str, Value<'r>)],
 }
 
 impl<'r> Row<'r> {
+    pub(crate) fn of(columns: &'r [(&'r str, Value<'r>)]) -> Self {
+        Self { columns }
+    }
+
     /// The column `name`, which the query must have.
     pub fn get(&self, name: &str) -> Result<Value<'r>, StoreError> {
         let column = self.columns.iter().find(|(column, _)| *column == name);
@@ -111,7 +173,7 @@ pub trait Tx<'x>: Opened {
 /// let tx = arca::WriteTx {};
 /// ```
 pub struct WriteTx<'x> {
-    opening: OpeningId,
+    engine: &'x Engine,
     now: WallTime,
     /// What to signal once it commits.
     raised: RefCell<Vec<Head>>,
@@ -120,19 +182,24 @@ pub struct WriteTx<'x> {
 
 /// One snapshot of the home, for reading.
 pub struct ReadTx<'x> {
-    opening: OpeningId,
+    engine: &'x Engine,
     now: WallTime,
     _brand: Brand<'x>,
 }
 
-impl WriteTx<'_> {
-    pub(crate) fn begin(opening: OpeningId, now: WallTime) -> Self {
+impl<'x> WriteTx<'x> {
+    /// The transaction `engine` has open, once it found the home its own.
+    pub(crate) fn begin(engine: &'x Engine) -> Self {
         Self {
-            opening,
-            now,
+            engine,
+            now: engine.times.wall(),
             raised: RefCell::default(),
             _brand: PhantomData,
         }
+    }
+
+    pub(crate) fn engine(&self) -> &'x Engine {
+        self.engine
     }
 
     pub(crate) fn into_raised(self) -> Vec<Head> {
@@ -140,11 +207,11 @@ impl WriteTx<'_> {
     }
 }
 
-impl ReadTx<'_> {
-    pub(crate) fn begin(opening: OpeningId, now: WallTime) -> Self {
+impl<'x> ReadTx<'x> {
+    pub(crate) fn begin(engine: &'x Engine) -> Self {
         Self {
-            opening,
-            now,
+            engine,
+            now: engine.times.wall(),
             _brand: PhantomData,
         }
     }
@@ -179,7 +246,7 @@ impl<'x> WriteTx<'x> {
     }
 
     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x> {
-        cap.holds(self.opening);
+        cap.holds(self.engine.opening);
         SecurityTx { tx: self }
     }
 
@@ -198,37 +265,41 @@ impl<'x> WriteTx<'x> {
     fn raise(&self, head: Head) {
         self.raised.borrow_mut().push(head);
     }
+
+    /// Writes the record, and raises the head of its kind with it.
+    fn emit(&self, scope: Option<ScopeId>, record: &OutboxRecord) -> Result<Seq, StoreError> {
+        let seq = self.engine.emit(scope, record, self.now)?;
+        self.raise(Head::of(record.kind));
+        Ok(seq)
+    }
 }
 
 impl<'x> ReadTx<'x> {
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
-        let scope = ScopeId::Athanor(grant.athanor());
-        AthanorRead {
-            scope,
-            _tx: PhantomData,
-        }
+        AthanorRead::of(self.engine, grant)
     }
 
     pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedRead<'_, 'x> {
-        let scope = ScopeId::Shared(seat.thread());
         SharedRead {
-            scope,
+            engine: self.engine,
+            scope: ScopeId::Shared(seat.thread()),
             person: seat.person(),
-            _tx: PhantomData,
+            _brand: PhantomData,
         }
     }
 
     /// `D`'s own rows of the home.
     pub fn home<D: Domain>(&self) -> HomeRead<'_, 'x, D> {
         HomeRead {
-            _tx: PhantomData,
+            engine: self.engine,
             domain: PhantomData,
+            _brand: PhantomData,
         }
     }
 
     pub fn security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
-        cap.holds(self.opening);
-        SecurityRead { _tx: PhantomData }
+        cap.holds(self.engine.opening);
+        SecurityRead::of(self.engine)
     }
 
     pub fn now(&self) -> WallTime {
@@ -238,13 +309,13 @@ impl<'x> ReadTx<'x> {
 
 impl Opened for WriteTx<'_> {
     fn opening(&self) -> OpeningId {
-        self.opening
+        self.engine.opening
     }
 }
 
 impl Opened for ReadTx<'_> {
     fn opening(&self) -> OpeningId {
-        self.opening
+        self.engine.opening
     }
 }
 
@@ -258,10 +329,7 @@ impl<'x> Tx<'x> for WriteTx<'x> {
     }
 
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
-        AthanorRead {
-            scope: ScopeId::Athanor(grant.athanor()),
-            _tx: PhantomData,
-        }
+        AthanorRead::of(self.engine, grant)
     }
 }
 
@@ -284,7 +352,8 @@ impl<'x> Tx<'x> for ReadTx<'x> {
 pub trait ScopedRead: Sealed {
     fn scope(&self) -> ScopeId;
 
-    /// The one row the query finds, or none.
+    /// The one row the query finds, or none. Two are a defect: which of
+    /// them it is asked for would be SQLite's to say.
     fn one<D: Domain, R: Record>(
         &self,
         query: &'static Query<D>,
@@ -300,6 +369,9 @@ pub trait ScopedRead: Sealed {
 
 /// Writing one scope's rows.
 pub trait ScopedTx: ScopedRead {
+    /// When the transaction began. It is read once.
+    fn now(&self) -> WallTime;
+
     fn run<D: Domain>(
         &self,
         change: &'static Change<D>,
@@ -330,8 +402,29 @@ pub struct AthanorTx<'t, 'x> {
 
 /// One athanor's rows, read.
 pub struct AthanorRead<'t, 'x> {
+    engine: &'t Engine,
     scope: ScopeId,
-    _tx: PhantomData<(&'t (), Brand<'x>)>,
+    _brand: Brand<'x>,
+}
+
+impl<'t, 'x> AthanorRead<'t, 'x> {
+    fn of(engine: &'t Engine, grant: &AthanorGrant<'x>) -> Self {
+        Self {
+            engine,
+            scope: ScopeId::Athanor(grant.athanor()),
+            _brand: PhantomData,
+        }
+    }
+
+    fn place(&self) -> (&Engine, Place) {
+        (self.engine, Place::Athanor(self.scope))
+    }
+}
+
+impl AthanorTx<'_, '_> {
+    fn place(&self) -> (&Engine, Place) {
+        (self.tx.engine, Place::Athanor(self.scope))
+    }
 }
 
 /// One shared thread's rows, written by someone who sits there. Every
@@ -344,9 +437,10 @@ pub struct SharedTx<'t, 'x> {
 
 /// One shared thread's rows, read by someone who sits there.
 pub struct SharedRead<'t, 'x> {
+    engine: &'t Engine,
     scope: ScopeId,
     person: PersonId,
-    _tx: PhantomData<&'t ReadTx<'x>>,
+    _brand: Brand<'x>,
 }
 
 /// One scope's rows, read, whichever kind it is.
@@ -399,6 +493,10 @@ impl<'x> SharedTx<'_, 'x> {
     pub fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
         self.tx.read_security(cap)
     }
+
+    fn place(&self) -> (&Engine, Place) {
+        (self.tx.engine, Place::Shared(self.scope, self.person))
+    }
 }
 
 impl SharedRead<'_, '_> {
@@ -406,6 +504,51 @@ impl SharedRead<'_, '_> {
     pub fn person(&self) -> PersonId {
         self.person
     }
+
+    fn place(&self) -> (&Engine, Place) {
+        (self.engine, Place::Shared(self.scope, self.person))
+    }
+}
+
+/// Every row `query` finds at `place`.
+fn many<D: Domain, R: Record>(
+    (engine, place): (&Engine, Place),
+    query: &Query<D>,
+    params: &dyn Params,
+) -> Result<Vec<R>, StoreError> {
+    let mut found = Vec::new();
+    engine.declared(D::PREFIX, query.statement(), place, params, &mut |row| {
+        found.push(R::read(row)?);
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn one<D: Domain, R: Record>(
+    at: (&Engine, Place),
+    query: &Query<D>,
+    params: &dyn Params,
+) -> Result<Option<R>, StoreError> {
+    let mut found = many(at, query, params)?;
+    if found.len() > 1 {
+        let why = "it found more than one row";
+        return Err(crate::db::defect(query.statement().name, why));
+    }
+    Ok(found.pop())
+}
+
+fn run<D: Domain>(
+    (engine, place): (&Engine, Place),
+    change: &Change<D>,
+    params: &dyn Params,
+) -> Result<Changed, StoreError> {
+    engine.declared(
+        D::PREFIX,
+        change.statement(),
+        place,
+        params,
+        &mut |_| Ok(()),
+    )
 }
 
 macro_rules! scoped_read {
@@ -422,7 +565,7 @@ macro_rules! scoped_read {
                 query: &'static Query<D>,
                 params: impl Params,
             ) -> Result<Option<R>, StoreError> {
-                todo!()
+                one(self.place(), query, &params)
             }
 
             fn many<D: Domain, R: Record>(
@@ -430,7 +573,7 @@ macro_rules! scoped_read {
                 query: &'static Query<D>,
                 params: impl Params,
             ) -> Result<Vec<R>, StoreError> {
-                todo!()
+                many(self.place(), query, &params)
             }
         }
     )+};
@@ -439,16 +582,20 @@ macro_rules! scoped_read {
 macro_rules! scoped_tx {
     ($($name:ident),+) => {$(
         impl ScopedTx for $name<'_, '_> {
+            fn now(&self) -> WallTime {
+                self.tx.now
+            }
+
             fn run<D: Domain>(
                 &self,
                 change: &'static Change<D>,
                 params: impl Params,
             ) -> Result<Changed, StoreError> {
-                todo!()
+                run(self.place(), change, &params)
             }
 
             fn emit(&self, record: OutboxRecord) -> Result<Seq, StoreError> {
-                todo!()
+                self.tx.emit(Some(self.scope), &record)
             }
 
             fn signal(&self, head: Head) {
@@ -457,14 +604,14 @@ macro_rules! scoped_tx {
 
             fn publish_blob(
                 &self,
-                staged: StagedBlob,
-                held_by: HolderId,
-                charge: Charge,
+                _staged: StagedBlob,
+                _held_by: HolderId,
+                _charge: Charge,
             ) -> Result<BlobRef, StoreError> {
                 todo!()
             }
 
-            fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
+            fn release_blob(&self, _held_by: HolderId) -> Result<(), StoreError> {
                 todo!()
             }
         }
@@ -476,16 +623,25 @@ scoped_tx!(AthanorTx, SharedTx);
 
 /// Sanctum's tables, read. They have no scope of their own.
 pub struct SecurityRead<'t, 'x> {
-    _tx: PhantomData<(&'t (), Brand<'x>)>,
+    engine: &'t Engine,
+    _brand: Brand<'x>,
 }
 
-impl SecurityRead<'_, '_> {
+impl<'t> SecurityRead<'t, '_> {
+    fn of(engine: &'t Engine) -> Self {
+        Self {
+            engine,
+            _brand: PhantomData,
+        }
+    }
+
+    /// The one row the query finds, or none.
     pub fn one<D: Domain, R: Record>(
         &self,
         query: &'static Query<D>,
         params: impl Params,
     ) -> Result<Option<R>, StoreError> {
-        todo!()
+        one((self.engine, Place::Security), query, &params)
     }
 
     pub fn many<D: Domain, R: Record>(
@@ -493,7 +649,7 @@ impl SecurityRead<'_, '_> {
         query: &'static Query<D>,
         params: impl Params,
     ) -> Result<Vec<R>, StoreError> {
-        todo!()
+        many((self.engine, Place::Security), query, &params)
     }
 }
 
@@ -504,7 +660,12 @@ pub struct SecurityTx<'t, 'x> {
 
 impl<'t, 'x> SecurityTx<'t, 'x> {
     pub fn read(&self) -> SecurityRead<'t, 'x> {
-        SecurityRead { _tx: PhantomData }
+        SecurityRead::of(self.tx.engine)
+    }
+
+    /// When the transaction began. It is read once.
+    pub fn now(&self) -> WallTime {
+        self.tx.now
     }
 
     pub fn run<D: Domain>(
@@ -512,12 +673,12 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
         change: &'static Change<D>,
         params: impl Params,
     ) -> Result<Changed, StoreError> {
-        todo!()
+        run((self.tx.engine, Place::Security), change, &params)
     }
 
     /// Owes a reaction in `scope`, or in the home itself.
     pub fn emit(&self, scope: Option<ScopeId>, record: OutboxRecord) -> Result<Seq, StoreError> {
-        todo!()
+        self.tx.emit(scope, &record)
     }
 
     pub fn signal(&self, head: Head) {
@@ -534,8 +695,21 @@ pub struct HomeTx<'t, 'x, D> {
 
 /// `D`'s own rows of the home, read.
 pub struct HomeRead<'t, 'x, D> {
-    _tx: PhantomData<&'t ReadTx<'x>>,
+    engine: &'t Engine,
     domain: PhantomData<fn() -> D>,
+    _brand: Brand<'x>,
+}
+
+impl<D> HomeTx<'_, '_, D> {
+    fn engine(&self) -> &Engine {
+        self.tx.engine
+    }
+}
+
+impl<D> HomeRead<'_, '_, D> {
+    fn engine(&self) -> &Engine {
+        self.engine
+    }
 }
 
 macro_rules! home_read {
@@ -547,7 +721,7 @@ macro_rules! home_read {
                 query: &'static Query<D>,
                 params: impl Params,
             ) -> Result<Option<R>, StoreError> {
-                todo!()
+                one((self.engine(), Place::Home), query, &params)
             }
 
             pub fn many<R: Record>(
@@ -555,7 +729,7 @@ macro_rules! home_read {
                 query: &'static Query<D>,
                 params: impl Params,
             ) -> Result<Vec<R>, StoreError> {
-                todo!()
+                many((self.engine(), Place::Home), query, &params)
             }
         }
     )+};
@@ -564,12 +738,17 @@ macro_rules! home_read {
 home_read!(HomeTx, HomeRead);
 
 impl<D: Domain> HomeTx<'_, '_, D> {
+    /// When the transaction began. It is read once.
+    pub fn now(&self) -> WallTime {
+        self.tx.now
+    }
+
     pub fn run(
         &self,
         change: &'static Change<D>,
         params: impl Params,
     ) -> Result<Changed, StoreError> {
-        todo!()
+        run((self.tx.engine, Place::Home), change, &params)
     }
 
     /// Tells whoever watches `head` to look again, once this commits.
@@ -595,7 +774,6 @@ impl PurgeTx<'_, '_> {
     /// Deletes up to `limit` rows of this scope from every tenant table `D`
     /// declared, and lets go of their blobs.
     pub fn rows<D: Domain>(&self, limit: u32) -> Result<Purged, StoreError> {
-        let _ = (self.tx, self.scope);
-        todo!()
+        self.tx.engine.purge(D::PREFIX, self.scope, limit)
     }
 }

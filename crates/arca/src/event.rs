@@ -4,14 +4,23 @@
 //! How one domain hears of another's commit: a record it must act on, or a
 //! signal to look again.
 
+use std::cell::Cell;
 use std::marker::PhantomData;
+use std::sync::Arc;
+use std::time::Duration;
 
+use prima::task::{BoxFuture, Token};
 use prima::{Refusal, Revision, ScopeId, Seq};
+use rusqlite::params;
 
+use crate::db::defect;
 use crate::domain::{Domain, DomainSpec};
+use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
-use crate::store::WallTime;
+use crate::schema::number;
+use crate::store::{Lane, Store, WallTime};
 use crate::tx::WriteTx;
+use crate::wait::first;
 use crate::witness::Brand;
 
 /// A kind of outbox record: `opus.run.ended`. Its owner declares it.
@@ -74,7 +83,33 @@ pub struct Delivered<'x> {
 }
 
 impl<'x> Delivered<'x> {
-    /// The row `seq` of the outbox, as `tx` read it.
+    /// The first record `consumer` has not passed, as `tx` reads it.
+    fn next(tx: &WriteTx<'x>, consumer: &ConsumerSpec) -> Result<Option<Self>, StoreError> {
+        let engine = tx.engine();
+        let Some(owed) = engine.plans.consumer(consumer) else {
+            let why = "no domain of this home declares it";
+            return Err(defect(consumer.name, why));
+        };
+        engine.own("outbox", |db| {
+            db.row(&owed.next, [consumer.name], |row| {
+                let scope: Option<String> = row.get(1)?;
+                let scope = scope.map(|scope| ScopeId::parse(&scope)).transpose();
+                Ok(Self {
+                    seq: Seq(unsigned(row, 0)?),
+                    scope: read_back(scope)?,
+                    kind: row.get(2)?,
+                    source_id: row.get(3)?,
+                    source_revision: Revision(unsigned(row, 4)?),
+                    payload: read_back(serde_json::from_str(&row.get::<_, String>(5)?))?,
+                    at: WallTime(unsigned(row, 6)?),
+                    _brand: PhantomData,
+                })
+            })
+        })
+    }
+
+    /// A record of no row, for a consumer's own test.
+    #[cfg(feature = "testkit")]
     pub(crate) fn of(
         tx: &WriteTx<'x>,
         seq: Seq,
@@ -139,7 +174,21 @@ impl<'x> Delivered<'x> {
         tx: &WriteTx<'x>,
         consumer: &ConsumerSpec,
     ) -> Result<bool, StoreError> {
-        todo!()
+        let engine = tx.engine();
+        let others = engine.plans.consumers().filter(|owed| {
+            let hears = |kind: &RecordKind| kind.name() == self.kind;
+            owed.spec.name != consumer.name && owed.spec.subscribes.iter().any(hears)
+        });
+        for owed in others {
+            let through = engine.own("outbox", |db| {
+                let at = params![owed.spec.name, number(self.seq.0)?];
+                db.row(&owed.through, at, |row| row.get::<_, bool>(0))
+            })?;
+            if through != Some(true) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -206,6 +255,131 @@ pub enum Delivery {
     Parked(Seq),
 }
 
+/// How long a consumer waits after it failed `times` in a row.
+fn backoff(times: u32) -> Duration {
+    const FIRST: Duration = Duration::from_millis(100);
+    const LONGEST: Duration = Duration::from_secs(30);
+    FIRST.saturating_mul(1 << times.min(16)).min(LONGEST)
+}
+
+impl Store {
+    /// Hands `consumer` the next record it has not passed, in a transaction
+    /// that commits its reaction and its cursor together. One it fails at is
+    /// owed again, and after `MAX_FAILURES` in a row it is parked and passed.
+    ///
+    /// Two at once are one after the other: a delivery is one piece of the
+    /// writer's work, from the record it reads to what a failure leads to.
+    pub async fn deliver<C: Consumer>(&self, consumer: &Arc<C>) -> Result<Delivery, StoreError> {
+        let consumer = consumer.clone();
+        let deliver = move |engine: &Engine| deliver(engine, &*consumer);
+        self.ask(Lane::Normal, false, deliver).await
+    }
+
+    /// Delivers every record `consumer` is owed, in their order, as they
+    /// come, until `token` is cancelled or the home is closed. A failure is
+    /// tried again later and later.
+    pub async fn consume<C: Consumer>(&self, consumer: Arc<C>, token: Token) {
+        let heads = C::SPEC.subscribes.iter().map(|kind| Head::of(*kind));
+        let mut heads: Vec<_> = heads.map(|head| self.signal(head)).collect();
+        let mut troubled = 0;
+        while !token.is_cancelled() {
+            let mut waits: Vec<BoxFuture<'_, ()>> =
+                vec![Box::pin(token.cancelled()), Box::pin(self.closed())];
+            let delivered = self.deliver(&consumer).await;
+            troubled = if delivered.is_err() { troubled + 1 } else { 0 };
+            match delivered {
+                Ok(Delivery::Passed(_) | Delivery::Again(_) | Delivery::Parked(_)) => continue,
+                // One that rose while the outbox was read is ready at once.
+                Ok(Delivery::Idle) => waits.extend(heads.iter_mut().map(|head| {
+                    let rise = async { drop(head.changed().await) };
+                    Box::pin(rise) as BoxFuture<'_, ()>
+                })),
+                Ok(Delivery::Failed(_, times)) => waits.push(Box::pin(self.later(backoff(times)))),
+                Err(StoreError::NotOwner) => return,
+                Err(_) => waits.push(Box::pin(self.later(backoff(troubled)))),
+            }
+            first(waits).await;
+        }
+    }
+}
+
+/// One delivery, by whoever writes.
+fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, StoreError> {
+    let spec = &C::SPEC;
+    // Known however the reaction ends, in a panic too.
+    let at_hand = Cell::new(None);
+    let reacted = engine.transact(|tx| {
+        let Some(record) = Delivered::next(tx, spec)? else {
+            return Ok(Delivery::Idle);
+        };
+        let seq = record.seq;
+        at_hand.set(Some(seq));
+        // What it says of its refusal is for nobody here to read.
+        let reaction = consumer.react(tx, &record);
+        match reaction.map_err(|_| StoreError::Internal)? {
+            Reaction::Again => Ok(Delivery::Again(seq)),
+            Reaction::Done => {
+                pass(tx, spec, seq)?;
+                Ok(Delivery::Passed(seq))
+            }
+        }
+    });
+    let seq = match (reacted, at_hand.get()) {
+        (Ok(delivery), _) => {
+            engine.failures.borrow_mut().remove(spec.name);
+            return Ok(delivery);
+        }
+        // The home's trouble, and not the record's.
+        (Err(why @ (StoreError::NotOwner | StoreError::Unavailable)), _) | (Err(why), None) => {
+            return Err(why);
+        }
+        (Err(_), Some(seq)) => {
+            let mut failures = engine.failures.borrow_mut();
+            let times = failures.entry(spec.name).or_insert(0);
+            *times += 1;
+            if *times < MAX_FAILURES {
+                return Ok(Delivery::Failed(seq, *times));
+            }
+            seq
+        }
+    };
+    let parked = engine.transact(|tx| park(tx, spec, seq))?;
+    engine.failures.borrow_mut().remove(spec.name);
+    Ok(if parked {
+        Delivery::Parked(seq)
+    } else {
+        Delivery::Passed(seq)
+    })
+}
+
+/// Keeps the record at `seq` for a person and passes it, if it is still the
+/// one `consumer` is owed. One it passed meanwhile is not given up on.
+fn park(tx: &WriteTx<'_>, consumer: &ConsumerSpec, seq: Seq) -> Result<bool, StoreError> {
+    if Delivered::next(tx, consumer)?.is_none_or(|owed| owed.seq != seq) {
+        return Ok(false);
+    }
+    let engine = tx.engine();
+    let owed = engine.plans.consumer(consumer);
+    let owed = owed.ok_or(StoreError::Internal)?;
+    engine.own(consumer.parked, |db| {
+        let row = params![consumer.name, number(seq.0)?, number(tx.now().0)?];
+        db.run(&owed.park, row)
+    })?;
+    pass(tx, consumer, seq)?;
+    Ok(true)
+}
+
+/// Moves `consumer`'s cursor to `seq`.
+fn pass(tx: &WriteTx<'_>, consumer: &ConsumerSpec, seq: Seq) -> Result<(), StoreError> {
+    let engine = tx.engine();
+    let owed = engine.plans.consumer(consumer);
+    let owed = owed.ok_or(StoreError::Internal)?;
+    engine.own(consumer.cursors, |db| {
+        db.run(&owed.pass, params![consumer.name, number(seq.0)?])
+    })?;
+    Ok(())
+}
+
 /// Every record nobody consumes and every subscription to one nobody emits,
 /// among the domains of a home. A home whose list is not empty is not built.
 pub fn unheard(domains: &[DomainSpec]) -> Vec<String> {
@@ -253,5 +427,82 @@ impl Head {
 
     pub const fn name(self) -> &'static str {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{clock, opening_with_domains};
+    use crate::{Migration, SearchIndex, Statement, Statements, Table, TableScope};
+
+    enum Own {}
+
+    impl Domain for Own {
+        const PREFIX: &'static str = "heard_";
+        const AFTER: &'static [&'static str] = &[];
+        const MIGRATIONS: &'static [Migration] = &[Migration {
+            name: "0001_places",
+            sql: "CREATE TABLE heard_cursors (consumer TEXT NOT NULL PRIMARY KEY, \
+                  seq INTEGER NOT NULL) STRICT; \
+                  CREATE TABLE heard_parked (consumer TEXT NOT NULL, seq INTEGER NOT NULL, \
+                  at INTEGER NOT NULL, PRIMARY KEY (consumer, seq)) STRICT",
+        }];
+        const TABLES: &'static [Table] = &[
+            Table {
+                name: "heard_cursors",
+                scope: TableScope::Home,
+            },
+            Table {
+                name: "heard_parked",
+                scope: TableScope::Home,
+            },
+        ];
+        const BLOBS: &'static [(&'static str, &'static str)] = &[];
+        const SEARCH: &'static [SearchIndex] = &[];
+    }
+
+    impl Statements for Own {
+        const ALL: &'static [Statement] = &[];
+    }
+
+    const KIND: RecordKind = RecordKind::new("heard.kind");
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "heard.one",
+        subscribes: &[KIND],
+        cursors: "heard_cursors",
+        parked: "heard_parked",
+    };
+
+    /// A delivery reads what is owed again before it gives up on a record,
+    /// whatever it believed when the reaction failed.
+    #[tokio::test]
+    async fn a_record_that_is_not_owed_any_more_is_not_parked() {
+        const HOME: DomainSpec = DomainSpec::of::<Own>().emitting(&[KIND]).consuming(&[SPEC]);
+        let store = opening_with_domains(&clock(), &[HOME]).store;
+        let done = store.ask(Lane::Normal, false, |engine: &Engine| {
+            engine.transact(|tx| {
+                for source_id in ["a", "b"] {
+                    let record = OutboxRecord {
+                        kind: KIND,
+                        source_id: source_id.to_owned(),
+                        source_revision: Revision(1),
+                        payload: serde_json::Value::Null,
+                    };
+                    engine.emit(None, &record, tx.now())?;
+                }
+                // The second is not its turn yet, and the first has passed.
+                assert_eq!(park(tx, &SPEC, Seq(2)), Ok(false));
+                pass(tx, &SPEC, Seq(1))?;
+                assert_eq!(park(tx, &SPEC, Seq(1)), Ok(false));
+                assert_eq!(park(tx, &SPEC, Seq(2)), Ok(true));
+                assert_eq!(park(tx, &SPEC, Seq(2)), Ok(false));
+                let parked = "SELECT seq FROM heard_parked";
+                engine.own("parked", |db| {
+                    db.rows(parked, [], |row| row.get::<_, i64>(0))
+                })
+            })
+        });
+        assert_eq!(done.await, Ok::<_, StoreError>(vec![2]));
     }
 }

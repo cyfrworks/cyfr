@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The kernel's own forms: a new secret, and a chat to pair. They are pages
+// of the kernel document, in its top layer, so what is typed in them is
+// typed to the kernel alone. Submitting one is an ordinary call, which the
+// home answers with a card where its person has to sign.
+
+import type { Asked, Confirmations, Store } from "./confirm.ts";
+import { el, trapFocus } from "./dom.ts";
+import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
+import { type Outcome, refused } from "./sync.ts";
+import { isObject } from "./wire/port.ts";
+
+/** What became of a form: done, waiting for a signature, or closed. */
+export type Filled = { state: "done" | "signing" | "closed" };
+
+interface Entry {
+  entry: string;
+  name: string;
+  kind: string;
+}
+
+const ENTRIES = "cyfr.entries";
+
+function field(label: string, control: HTMLElement): HTMLElement {
+  return el("label", {}, el("span", {}, label), control);
+}
+
+function choice(options: [value: string, label: string][]): HTMLSelectElement {
+  return el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
+}
+
+export class Forms {
+  readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
+  readonly #confirmations: Confirmations;
+  readonly #store: Store;
+  #closed: (filled: Filled) => void = () => {};
+
+  constructor(confirmations: Confirmations, store: Store) {
+    this.#confirmations = confirmations;
+    this.#store = store;
+    this.dialog.addEventListener("close", () => this.#closed({ state: "closed" }));
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
+  }
+
+  /** The session is over: whatever was being filled in is closed. */
+  clear(): void {
+    if (this.dialog.open) this.dialog.close();
+  }
+
+  /** Asks for a new secret, seals it and stores it. */
+  secret(): Promise<Filled> {
+    const name = el("input", { required: "", maxlength: "80", autocomplete: "off" });
+    const kind = choice([
+      ["api_key", "API key"],
+      ["chat", "Chat bot token"],
+    ]);
+    const secret = el("input", { type: "password", required: "", autocomplete: "off" });
+    const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
+    const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
+    const methods = el("input", { required: "", autocomplete: "off", value: "POST" });
+    return this.#ask(
+      "Add a credential",
+      "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
+      [
+        field("Name", name),
+        field("Kind", kind),
+        field("Secret", secret),
+        field("Hosts it may be sent to", hosts),
+        field("Paths", paths),
+        field("Methods", methods),
+      ],
+      async () => {
+        const answer = await this.#confirmations.call("vault.intake", {});
+        if ("refusal" in answer) return answer;
+        const intake = readIntake(answer.ok);
+        if (!intake) return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
+        // What is sealed is what is shown: the form says the destination as it is bound.
+        const destination = destinationOf(hosts.value, paths.value, methods.value);
+        hosts.value = destination.hosts.join(", ");
+        paths.value = destination.paths.join(", ");
+        methods.value = destination.methods.join(", ");
+        const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination };
+        const args = await sealedPut(intake, typed, secret.value);
+        secret.value = "";
+        const outcome = await this.#confirmations.call("vault.put", args);
+        if (!("refusal" in outcome)) this.#remember(args);
+        return outcome;
+      },
+    );
+  }
+
+  /** Asks which chat to pair with which bot. */
+  pair(): Promise<Filled> {
+    const bots = this.#entries().filter(({ kind }) => kind === "chat");
+    const platform = choice([["telegram", "Telegram"]]);
+    const bot = choice(bots.map(({ entry, name }) => [entry, name]));
+    return this.#ask(
+      "Pair a chat",
+      bots.length > 0 ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
+      bots.length > 0 ? [field("Chat app", platform), field("Bot", bot)] : [],
+      () => this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value }),
+    );
+  }
+
+  /** Says what became of a call that was made again once its card was signed. */
+  done(asked: Asked | undefined, outcome: Outcome): void {
+    if ("refusal" in outcome) {
+      // A pairing whose answer was lost is not asked for twice: its person starts one again.
+      const again = outcome.refusal.class === "uncertain" && asked?.op === "channel.pair";
+      return void this.#ask("That was not done", outcome.refusal.message, [], undefined, again ? () => void this.pair() : undefined);
+    }
+    const answer = isObject(outcome.ok) ? outcome.ok : {};
+    if (asked?.op === "vault.put") {
+      this.#remember(asked.args);
+      this.#say("Stored", String(asked.args.name));
+    } else if (asked?.op === "channel.pair" && isObject(answer.unpaired)) {
+      this.#say("Send this code to your bot", String(answer.unpaired.code));
+    }
+  }
+
+  /** Keeps which entry a stored secret is, so a chat can name its bot. */
+  #remember({ entry, name, kind }: Record<string, unknown>): void {
+    this.#store.setItem(ENTRIES, JSON.stringify([...this.#entries(), { entry, name, kind }]));
+  }
+
+  #entries(): Entry[] {
+    try {
+      return JSON.parse(this.#store.getItem(ENTRIES) ?? "[]");
+    } catch {
+      return [];
+    }
+  }
+
+  #say(title: string, sentence: string): void {
+    void this.#ask(title, sentence, [], undefined);
+  }
+
+  #ask(title: string, sentence: string, fields: HTMLElement[], submit: (() => Promise<Outcome>) | undefined, again?: () => void): Promise<Filled> {
+    const status = el("p", { class: "status", role: "status" });
+    const close = el("button", { type: "button", class: "safe" }, submit ? "Cancel" : "Close");
+    const send = el("button", { type: "submit", class: "approve" }, "Continue");
+    const restart = el("button", { type: "button", class: "approve" }, "Start again");
+    if (again) restart.addEventListener("click", again);
+    const more = again ? [restart] : submit && fields.length > 0 ? [send] : [];
+    const form = el("form", { method: "dialog" }, ...fields, status, el("div", { class: "answers" }, close, ...more));
+    close.addEventListener("click", () => this.dialog.close());
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!submit || send.disabled) return;
+      send.disabled = true;
+      void submit().then((outcome) => {
+        send.disabled = false;
+        if (!("refusal" in outcome)) return this.#finish({ state: "done" });
+        if (outcome.refusal.class === "confirmation_required") return this.#finish({ state: "signing" });
+        status.textContent = outcome.refusal.message;
+      });
+    });
+    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
+    this.#closed({ state: "closed" });
+    if (!this.dialog.open) this.dialog.showModal();
+    return new Promise((closed) => {
+      this.#closed = closed;
+    });
+  }
+
+  #finish(filled: Filled): void {
+    this.#closed(filled);
+    this.dialog.close();
+  }
+}

@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 fast product
+
+# What every pull request has to pass, in under five minutes: the generated
+# files, the workspace's structure, and the crates and parts of Prism it
+# touches. v2-kernel-fortress.yml adds to it for a change that could mint
+# authority.
+#
+# No path is filtered here. `workspace-check lane` reads the change first and
+# the jobs after it run by what it answers, so a path nobody thought of is
+# judged and not passed over. A label runs it all again, since one that ran
+# nothing would stand in place of the run before it.
+#
+# scripts/v2/measure reads how long a run took from its steps, by the first
+# word of each one's name: Set, Compile, Lint, Check or Test.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-fast-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # A pull request's checkout is its merge, and a push to main is one: the
+  # first parent is what the change is from.
+  BASE: HEAD^1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  classify:
+    name: The lane
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lane: ${{ steps.change.outputs.lane }}
+      packages: ${{ steps.change.outputs.packages }}
+      suites: ${{ steps.change.outputs.suites }}
+    env: &linker
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+      CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - &rust
+        name: Set up the Rust release rust-toolchain.toml names
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+
+      # What main last built of this lockfile with this release of Rust.
+      - &cargo-cache
+        name: Set out Cargo's cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+
+      - name: Compile contracts-gen and workspace-check
+        run: |
+          mkdir -p target
+          rm -f "$CYFR_LINK_LOG"
+          cargo build --locked -p contracts-gen -p workspace-check
+
+      - name: Check the generated files are the catalog's
+        run: target/debug/contracts-gen check
+
+      - name: Check what the catalog changes
+        run: |
+          set -euo pipefail
+          { echo '### The catalog'; echo '```'; target/debug/contracts-gen diff "$BASE"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check who the crates depend on
+        run: target/debug/workspace-check deps
+
+      # Beside the checkout: a file in it would be part of the change.
+      - name: Check the lane and what the change needs
+        id: change
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'fortress') }}
+        run: |
+          set -euo pipefail
+          reasons="$RUNNER_TEMP/reasons"
+          lane="$(target/debug/workspace-check lane --base "$BASE" --contracts-gen target/debug/contracts-gen 2>"$reasons")" || { cat "$reasons" >&2; exit 1; }
+          if [ "$LABELLED" = true ]; then
+            lane=fortress
+            echo 'fortress  the label: fortress' >>"$reasons"
+          fi
+          affected="$(target/debug/workspace-check affected --base "$BASE" --contracts-gen target/debug/contracts-gen)"
+          { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
+
+      - &links
+        name: Check how long the links took
+        if: always()
+        run: python3 -I scripts/v2/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  crates:
+    name: The changed crates
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: *linker
+    steps:
+      - *checkout
+      - *rust
+      - *cargo-cache
+
+      - name: Check formatting
+        run: |
+          mkdir -p target
+          rm -f "$CYFR_LINK_LOG"
+          cargo fmt --all -- --check
+
+      - name: Check the licence headers and the retired names
+        run: |
+          python3 -I scripts/ci/license-boundary.py
+          scripts/ci/vocabulary.sh
+
+      - name: Check that no shipped seed version changed
+        run: scripts/ci/seed-guard.sh "$BASE"
+
+      # main's run builds every crate, and the cache it leaves holds them.
+      - name: Check which crates to build
+        id: crates
+        if: needs.classify.outputs.packages != ''
+        env:
+          PACKAGES: ${{ needs.classify.outputs.packages }}
+        run: |
+          options=
+          for package in $PACKAGES; do options="$options -p $package"; done
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || options=--workspace
+          echo "options=$options" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Lint the changed crates and their dependents
+        if: needs.classify.outputs.packages != ''
+        run: cargo clippy --locked ${{ steps.crates.outputs.options }} --all-targets -- -D warnings
+
+      - name: Compile their tests
+        if: needs.classify.outputs.packages != ''
+        run: cargo test --locked ${{ steps.crates.outputs.options }} --no-run
+
+      - name: Test them
+        if: needs.classify.outputs.packages != ''
+        run: cargo test --locked ${{ steps.crates.outputs.options }}
+
+      - name: Set up Go
+        if: contains(needs.classify.outputs.suites, 'cli-table')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Test the command line's table
+        if: contains(needs.classify.outputs.suites, 'cli-table')
+        run: scripts/v2/cli-table.sh
+
+      - name: Compile what the stage chooses its rows by
+        run: cargo build --locked -p contracts-gen -p workspace-check
+
+      - name: Test the stage and the measurements
+        run: |
+          bash scripts/v2/stage-test.sh
+          python3 -I scripts/v2/measure/measure_test.py
+
+      - *links
+
+      # Under a key of this commit's own, since a cache that is saved is never
+      # written again. A change of no crate leaves the last one as it is, and
+      # a pull request's would be read by no other.
+      - name: Set aside Cargo's cache
+        if: github.ref == 'refs/heads/main' && needs.classify.outputs.packages != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  prism:
+    name: Prism
+    needs: classify
+    if: contains(needs.classify.outputs.suites, 'prism-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test Prism
+        run: scripts/v2/prism.sh
