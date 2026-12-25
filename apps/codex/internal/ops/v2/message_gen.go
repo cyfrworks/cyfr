@@ -7,12 +7,12 @@
 
 package ops
 
-// MessageSend: Say something in a thread. In your own, your Aqua answers.
+// MessageSend: Say something in a thread. In one of your own, your Aqua answers.
 const MessageSend = "message.send"
 
 func init() {
 	add(
-		MessageSend, "Send a message", "Say something in a thread. In your own, your Aqua answers.", "keyed", "",
+		MessageSend, "Send a message", "Say something in a thread. In one of your own, your Aqua answers.", "keyed", "",
 		argument("body", "text", true, "Message"),
 		argument("thread", "text", false, "Thread"),
 	)

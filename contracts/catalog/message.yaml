@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   message.send:
-    summary: Say something in a thread. In your own, your Aqua answers.
+    summary: Say something in a thread. In one of your own, your Aqua answers.
     effect: write
     planes: [external]
     caller: any

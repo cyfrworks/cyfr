@@ -9,7 +9,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Say something in a thread. In your own, your Aqua answers.",
+      "description": "Say something in a thread. In one of your own, your Aqua answers.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
