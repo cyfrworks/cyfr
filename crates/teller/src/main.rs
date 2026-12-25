@@ -4,6 +4,9 @@
 //! `cyfr-teller`.
 #![forbid(unsafe_code)]
 
+#[cfg(all(feature = "testkit", not(debug_assertions)))]
+compile_error!("teller's `testkit` feature is for tests: a release build must not enable it");
+
 use std::process::ExitCode;
 
 use teller::{Config, Stop};
