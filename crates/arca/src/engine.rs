@@ -248,7 +248,11 @@ impl Engine {
         });
         self.rollback();
         if kept? {
-            for head in tx.into_raised() {
+            let (told, raised) = tx.owed();
+            for tell in told {
+                let _ = catch_unwind(AssertUnwindSafe(tell));
+            }
+            for head in raised {
                 self.heads.of(head).send_modify(|count| *count += 1);
             }
         }

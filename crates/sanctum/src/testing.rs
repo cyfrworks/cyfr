@@ -557,12 +557,13 @@ impl Judge for Allow {
 
     fn watch(
         &self,
-        _core: &Core,
+        core: &Core,
         person: PersonId,
-        _via: Option<StandingId>,
+        via: Option<StandingId>,
         thread: Option<SharedThreadId>,
     ) -> Token {
-        self.rights.opened(person, thread)
+        let taken = self.rights.opened(person, thread);
+        taken.or(&core.rights.of(person, via))
     }
 
     fn record<'a>(
@@ -787,6 +788,10 @@ impl Judge for Refuse {
 /// A Sanctum whose Gate lets everyone of `people()` do what they ask, and
 /// whose guarded calls are all allowed until a test scripts them. Each part
 /// is a handle a test keeps to look or to act while the Gate is at work.
+///
+/// It reads none of Sanctum's rows: what `deny`, `archive` and `stop` end is
+/// told to whoever waits for it, and the Gate lets them in all the same.
+/// `Rights::deny` has it refuse them too.
 #[derive(Default)]
 pub struct AllowGate {
     pub rights: Rights,
@@ -905,10 +910,10 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
             row.rev += 1;
             rows.set_person(&row)?;
         }
+        core.rights.end_person(tx, person);
         Ok::<_, Refusal>(())
     });
     denied.await.expect("the person's row is written");
-    sanctum.core.rights.end_person(person);
 }
 
 /// `person`'s athanor is archived, as it is when they are denied and when
@@ -922,10 +927,10 @@ pub async fn archive(sanctum: &Sanctum, person: PersonId) {
             row.rev += 1;
             rows.set_athanor(&row)?;
         }
+        core.rights.end_person(tx, person);
         Ok::<_, Refusal>(())
     });
     archived.await.expect("the athanor's row is written");
-    sanctum.core.rights.end_person(person);
 }
 
 /// `standing` acts no more: paused, or revoked when it is `for_good`. What
@@ -943,10 +948,10 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
             row.rev += 1;
             rows.set_standing(&row)?;
         }
+        core.rights.end_standing(tx, standing);
         Ok::<_, Refusal>(())
     });
     stopped.await.expect("the standing's row is written");
-    sanctum.core.rights.end_standing(standing);
 }
 
 /// Hands Sanctum's own consumer the next record it is owed.

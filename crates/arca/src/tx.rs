@@ -164,6 +164,9 @@ pub trait Tx<'x>: Opened {
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
 }
 
+/// What is told in memory of what was committed.
+pub(crate) type Tell = Box<dyn FnOnce() + Send>;
+
 /// The writer's transaction. Its opening checked that this process holds
 /// the home's lease, so a write that does not is not one.
 ///
@@ -175,7 +178,8 @@ pub trait Tx<'x>: Opened {
 pub struct WriteTx<'x> {
     engine: &'x Engine,
     now: WallTime,
-    /// What to signal once it commits.
+    /// What to tell and to signal once it commits.
+    told: RefCell<Vec<Tell>>,
     raised: RefCell<Vec<Head>>,
     _brand: Brand<'x>,
 }
@@ -193,6 +197,7 @@ impl<'x> WriteTx<'x> {
         Self {
             engine,
             now: engine.times.wall(),
+            told: RefCell::default(),
             raised: RefCell::default(),
             _brand: PhantomData,
         }
@@ -202,8 +207,9 @@ impl<'x> WriteTx<'x> {
         self.engine
     }
 
-    pub(crate) fn into_raised(self) -> Vec<Head> {
-        self.raised.into_inner()
+    /// What is owed once it has committed.
+    pub(crate) fn owed(self) -> (Vec<Tell>, Vec<Head>) {
+        (self.told.into_inner(), self.raised.into_inner())
     }
 }
 
@@ -260,6 +266,19 @@ impl<'x> WriteTx<'x> {
 
     pub fn now(&self) -> WallTime {
         self.now
+    }
+
+    /// Has the writer run `tell` once this has committed: before it begins
+    /// another, before the heads this raised rise and before its caller is
+    /// answered, even if nobody waits for that any more. One that comes to
+    /// nothing, by its own word, for its time or as it commits, runs none.
+    ///
+    /// It says in memory what the rows now say, to whoever holds something
+    /// that stood on them. Nothing can undo the change any more, so one that
+    /// panics changes nothing of it. The home's one writer waits while it
+    /// runs, so it waits for nothing itself.
+    pub fn after_commit(&self, tell: impl FnOnce() + Send + 'static) {
+        self.told.borrow_mut().push(Box::new(tell));
     }
 
     fn raise(&self, head: Head) {

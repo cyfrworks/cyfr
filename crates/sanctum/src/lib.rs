@@ -88,8 +88,8 @@ struct Core {
     /// The sign-ins that wait for their answer.
     waiting: people::Waiting,
     /// What ends with each session, and with each right to read.
-    sessions: people::Sessions,
-    rights: live::Rights,
+    sessions: Arc<people::Sessions>,
+    rights: Arc<live::Rights>,
 }
 
 impl Core {
@@ -164,6 +164,7 @@ pub struct Sanctum {
 impl Sanctum {
     fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
         let core = Arc::new(Core {
+            sessions: Arc::new(people::Sessions::new(base.store.clone())),
             store: base.store,
             cap: base.cap,
             judge,
@@ -173,8 +174,7 @@ impl Sanctum {
             custody: ports.custody,
             at_work: gate::AtWork::default(),
             waiting: people::Waiting::default(),
-            sessions: people::Sessions::default(),
-            rights: live::Rights::default(),
+            rights: Arc::default(),
         });
         let gate = Gate::new(core.clone(), Arc::new(ports.catalog), ports.handlers);
         Self {

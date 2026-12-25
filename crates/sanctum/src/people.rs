@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, Quota, Store, WallTime};
+use arca::{Lane, Quota, Store, WallTime, WriteTx};
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
 use prima::digest::Digest;
@@ -98,37 +98,64 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What is cancelled when a session ends before its time: one token for
 /// every caller of the same session. One that ended is kept until that time,
-/// so that whoever found its row before is told as they ask for its token.
-#[derive(Default)]
-pub(crate) struct Sessions(Mutex<BTreeMap<SessionId, (Canceller, Token, u64)>>);
+/// so that whoever read its row before is told as they ask for its token.
+/// None is kept past it, and none made: whoever holds one ends by the clock.
+pub(crate) struct Sessions {
+    clock: Store,
+    held: Mutex<BTreeMap<SessionId, Going>>,
+}
 
-fn going_on_until(expires_at: u64) -> (Canceller, Token, u64) {
+type Going = (Canceller, Token, u64);
+
+fn going_on_until(expires_at: u64) -> Going {
     let (canceller, token) = Token::new();
     (canceller, token, expires_at)
 }
 
 impl Sessions {
-    fn of(&self, session: SessionId, expires_at: u64) -> Token {
-        let mut held = lock(&self.0);
+    pub(crate) fn new(clock: Store) -> Self {
+        Self {
+            clock,
+            held: Mutex::default(),
+        }
+    }
+
+    /// The token of `session`, which goes on until `expires_at` if nothing
+    /// ends it. None once it is over: it ended, or its time has come.
+    fn of(&self, session: SessionId, expires_at: u64) -> Option<Token> {
+        // The time is read by whoever has the lock: one that was swept is
+        // past it for everyone who comes after.
+        let mut held = lock(&self.held);
+        if self.clock.now().0 >= expires_at {
+            return None;
+        }
         let (_, token, _) = held
             .entry(session)
             .or_insert_with(|| going_on_until(expires_at));
-        token.clone()
+        (!token.is_cancelled()).then(|| token.clone())
     }
 
-    /// Ends `session`, which would have gone on until `expires_at`, for
-    /// whoever holds it, now.
-    fn end(&self, session: SessionId, expires_at: u64) {
-        let mut held = lock(&self.0);
-        let (canceller, ..) = held
-            .entry(session)
-            .or_insert_with(|| going_on_until(expires_at));
-        canceller.cancel();
+    /// Ends `session` for whoever holds it, by the commit of `tx`, which
+    /// says so in its row. It would have gone on until `expires_at`.
+    fn end(self: &Arc<Self>, tx: &WriteTx<'_>, session: SessionId, expires_at: u64) {
+        let sessions = self.clone();
+        tx.after_commit(move || {
+            let mut held = lock(&sessions.held);
+            if sessions.clock.now().0 < expires_at {
+                held.entry(session)
+                    .or_insert_with(|| going_on_until(expires_at));
+            }
+            if let Some((canceller, ..)) = held.get(&session) {
+                canceller.cancel();
+            }
+        });
     }
 
     /// Forgets the sessions whose time has come: each ended by itself.
-    fn sweep(&self, now: u64) {
-        lock(&self.0).retain(|_, (_, _, expires_at)| now < *expires_at);
+    fn sweep(&self) {
+        let mut held = lock(&self.held);
+        let now = self.clock.now().0;
+        held.retain(|_, (_, _, expires_at)| now < *expires_at);
     }
 }
 
@@ -298,7 +325,7 @@ async fn account(core: &Arc<Core>, person: PersonRow) -> Result<State, Refusal> 
                 session.ended = true;
                 rows.set_session(&session)?;
                 rows.end_frames(session.id)?;
-                held.sessions.end(session.id, session.expires_at);
+                held.sessions.end(tx, session.id, session.expires_at);
             }
         }
         Ok::<_, Refusal>(())
@@ -356,7 +383,7 @@ impl Admission {
     /// Lets the account in, if this home admits it, and opens its session.
     /// The first account a home meets is its administrator's. A person's
     /// first sign-in makes their athanor, in the same commit.
-    fn open(self, core: &Core, tx: &arca::WriteTx<'_>) -> Result<SessionRow, Refusal> {
+    fn open(self, core: &Core, tx: &WriteTx<'_>) -> Result<SessionRow, Refusal> {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [session, person, athanor] = self.ids;
         let person = match rows.person_of(&self.account)? {
@@ -471,7 +498,7 @@ impl People {
             .store
             .write(Lane::Normal, move |tx| admission.open(&held, tx));
         let session = opened.await?;
-        core.sessions.sweep(now);
+        core.sessions.sweep();
         Ok(NewSession {
             token,
             expires_at: WallTime(session.expires_at),
@@ -502,13 +529,14 @@ impl People {
             Ok::<_, Refusal>(row)
         });
         let row = found.await?;
+        let revoked = self.core.sessions.of(row.id, row.expires_at);
         Ok(PersonCaller {
             person: row.person,
             ingress,
             session: Some(Session {
                 id: row.id,
                 expires_at: WallTime(row.expires_at),
-                revoked: self.core.sessions.of(row.id, row.expires_at),
+                revoked: revoked.ok_or(NOBODY)?,
             }),
             frame: None,
         })
@@ -531,9 +559,9 @@ impl People {
             row.ended = true;
             rows.set_session(&row)?;
             rows.end_frames(row.id)?;
-            // Before the commit and not after: nothing that began once the
-            // row says so finds the session still going on.
-            core.sessions.end(row.id, row.expires_at);
+            // By the commit, and before the writer begins another: nothing is
+            // written in the session once its row says that it ended.
+            core.sessions.end(tx, row.id, row.expires_at);
             Ok::<_, Refusal>(())
         });
         ended.await
@@ -554,24 +582,68 @@ impl Quota for StorageQuota {
 
 #[cfg(test)]
 mod tests {
+    use arca::testkit::{EPOCH, clock, opening};
+
     use super::*;
 
-    #[test]
-    fn a_session_that_ended_is_over_for_whoever_asks_for_its_token_after() {
-        let sessions = Sessions::default();
+    /// Ends `session` in a transaction that stays, or in one that does not.
+    async fn ends(sessions: &Arc<Sessions>, session: SessionId, at: u64, stays: bool) {
+        let ending = sessions.clone();
+        let ended = sessions.clock.write(Lane::Control, move |tx| {
+            ending.end(tx, session, at);
+            if stays { Ok(()) } else { Err(NOBODY) }
+        });
+        assert_eq!(ended.await.is_ok(), stays);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ended_is_over_for_whoever_asks_for_its_token_after() {
+        let clock = clock();
+        let sessions = Arc::new(Sessions::new(opening(&clock).store));
         let [held, unheld, other] = [1, 2, 3].map(|n| SessionId::mint(1, [n; 10]));
-        let (before, others) = (sessions.of(held, 10), sessions.of(other, 20));
-        for ended in [held, unheld] {
-            sessions.end(ended, 10);
-            assert!(sessions.of(ended, 10).is_cancelled());
+        let (soon, later) = (EPOCH.0 + 10, EPOCH.0 + 20);
+        let before = sessions.of(held, soon).unwrap();
+        let others = sessions.of(other, later).unwrap();
+
+        // A change that came to nothing ended neither.
+        for session in [held, unheld] {
+            ends(&sessions, session, soon, false).await;
+            assert!(!sessions.of(session, soon).unwrap().is_cancelled());
+        }
+        assert!(!before.is_cancelled());
+        for session in [held, unheld] {
+            ends(&sessions, session, soon, true).await;
+            assert!(sessions.of(session, soon).is_none());
         }
         assert!(before.is_cancelled());
 
         // It is kept for as long as it could have been found, and no longer.
-        sessions.sweep(9);
-        assert!(sessions.of(held, 10).is_cancelled());
-        sessions.sweep(10);
-        assert_eq!(lock(&sessions.0).keys().collect::<Vec<_>>(), [&other]);
+        clock.advance_ms(9);
+        sessions.sweep();
+        assert!(sessions.of(held, soon).is_none());
+        clock.advance_ms(1);
+        sessions.sweep();
+        assert_eq!(lock(&sessions.held).keys().collect::<Vec<_>>(), [&other]);
         assert!(!others.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn no_token_is_kept_for_a_session_whose_time_has_come() {
+        let clock = clock();
+        let sessions = Arc::new(Sessions::new(opening(&clock).store));
+        let [held, unheld] = [1, 2].map(|n| SessionId::mint(1, [n; 10]));
+        let at = EPOCH.0 + 10;
+        let before = sessions.of(held, at).unwrap();
+        clock.advance_ms(10);
+
+        // Looked up late, whether or not it was swept, and signed out late.
+        assert!(sessions.of(held, at).is_none());
+        sessions.sweep();
+        assert!(sessions.of(held, at).is_none());
+        ends(&sessions, unheld, at, true).await;
+        assert!(sessions.of(unheld, at).is_none());
+        assert!(lock(&sessions.held).is_empty());
+        // Nobody ended it: whoever holds it goes by the clock.
+        assert!(!before.is_cancelled());
     }
 }

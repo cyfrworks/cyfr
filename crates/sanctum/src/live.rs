@@ -69,9 +69,9 @@ const CHANNEL_READS: [&str; 2] = ["system.cards", "thread.events"];
 /// when that right is taken away, and never before.
 ///
 /// Whether a right stands is the rows' to say. This only wakes whoever waits,
-/// so a right that acted is ended here once the change to its rows has
-/// committed, and a token is taken before they are read: whoever took one by
-/// then is told, and whoever takes one later reads that the right is gone.
+/// so a right is ended here by the commit that changes its rows, and a token
+/// is taken before they are read: whoever took one by then is told, and
+/// whoever takes one later reads that the right is gone.
 #[derive(Default)]
 pub(crate) struct Rights(Mutex<Held>);
 
@@ -83,33 +83,41 @@ impl Rights {
     }
 
     /// What is cancelled when `person` may act no more, by `via` or at all.
-    fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
+    pub(crate) fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
         let mut held = self.held();
         let (_, token) = held.entry((person, via)).or_insert_with(Token::new);
         token.clone()
     }
 
-    /// Ends what was opened or started by `standing`. What is by it
-    /// afterwards, if it ever acts again, is not ended by this.
-    pub(crate) fn end_standing(&self, standing: StandingId) {
-        self.end(|_, via| via == Some(standing));
+    /// Ends what was opened or started by `standing`, which `tx` has act no
+    /// more. What is by it afterwards, if it ever acts again, is not ended
+    /// by this.
+    pub(crate) fn end_standing(self: &Arc<Self>, tx: &WriteTx<'_>, standing: StandingId) {
+        self.end(tx, move |_, via| via == Some(standing));
     }
 
     /// Ends what `person` opened or started, themselves or by any standing
-    /// of theirs. Whatever denies them or archives their athanor calls it.
-    /// What is theirs afterwards, if they are ever let in again, is not
-    /// ended by this.
-    pub(crate) fn end_person(&self, person: PersonId) {
-        self.end(|whose, _| whose == person);
+    /// of theirs. Whatever denies them or archives their athanor calls it in
+    /// its own `tx`. What is theirs afterwards, if they are ever let in
+    /// again, is not ended by this.
+    pub(crate) fn end_person(self: &Arc<Self>, tx: &WriteTx<'_>, person: PersonId) {
+        self.end(tx, move |whose, _| whose == person);
     }
 
-    fn end(&self, ends: impl Fn(PersonId, Option<StandingId>) -> bool) {
-        self.held().retain(|(person, via), (canceller, _)| {
-            let ended = ends(*person, *via);
-            if ended {
-                canceller.cancel();
-            }
-            !ended
+    fn end(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        ends: impl Fn(PersonId, Option<StandingId>) -> bool + Send + 'static,
+    ) {
+        let rights = self.clone();
+        tx.after_commit(move || {
+            rights.held().retain(|(person, via), (canceller, _)| {
+                let ended = ends(*person, *via);
+                if ended {
+                    canceller.cancel();
+                }
+                !ended
+            });
         });
     }
 }
@@ -528,5 +536,47 @@ impl Judge for Live {
 
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         deck::line(core, tx, line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arca::testkit;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_right_ends_by_the_commit_that_takes_it_away_and_by_no_other() {
+        let (store, rights) = (testkit::store(), Arc::new(Rights::default()));
+        let [person, other] = [1, 2].map(|n| PersonId::mint(1, [n; 10]));
+        let [chat, beside] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+        let held = [
+            (person, None),
+            (person, Some(chat)),
+            (person, Some(beside)),
+            (other, None),
+        ];
+        let held = held.map(|(person, via)| rights.of(person, via));
+        let cancelled = || held.each_ref().map(Token::is_cancelled);
+        type Ends = fn(&Arc<Rights>, &WriteTx<'_>, PersonId, StandingId);
+        let standing: Ends = |rights, tx, _, chat| rights.end_standing(tx, chat);
+        let whole: Ends = |rights, tx, person, _| rights.end_person(tx, person);
+        for (ends, after) in [
+            (standing, [false, true, false, false]),
+            (whole, [true, true, true, false]),
+        ] {
+            let before = cancelled();
+            for stays in [false, true] {
+                let ending = rights.clone();
+                let ended = store.write(Lane::Control, move |tx| {
+                    ends(&ending, tx, person, chat);
+                    if stays { Ok(()) } else { Err(ENDED) }
+                });
+                assert_eq!(ended.await.is_ok(), stays);
+                assert_eq!(cancelled(), if stays { after } else { before });
+            }
+        }
+        // Whoever comes after an end is not ended by it.
+        assert!(!rights.of(person, Some(chat)).is_cancelled());
     }
 }
