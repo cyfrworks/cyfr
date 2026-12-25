@@ -425,7 +425,8 @@ func (h *Home) stateNow() State {
 }
 
 // startCyfrd starts cyfrd, and answers it and the reader's end of its status
-// pipe. Every other end is the child's alone.
+// pipe. Every other end is the child's alone, and its user's: a home opens
+// the descriptors it is given anew, which only their owner may.
 func (h *Home) startCyfrd() (*process, *os.File, error) {
 	description, err := h.description().pipe()
 	if err != nil {
@@ -442,6 +443,11 @@ func (h *Home) startCyfrd() (*process, *os.File, error) {
 		return nil, nil, err
 	}
 	defer said.Close()
+	for _, pipe := range []*os.File{description, said} {
+		if err := pipe.Chown(int(h.Users.Cyfrd), int(h.Users.Group)); err != nil {
+			return nil, nil, errors.Join(err, status.Close())
+		}
+	}
 	given := []*os.File{description, null, said}
 	cyfrd, err := start(h.Users.Cyfrd, h.Users.Group, h.programs.Log, given,
 		h.programs.Cyfrd, "serve", "--description", fmt.Sprintf("fd:%d", descriptionFD))
