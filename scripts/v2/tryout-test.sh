@@ -26,9 +26,12 @@ cat >"$S/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >>"$CALLS"
 case $* in
+  'save --output '*) cp "$ARCHIVE" "$3" ;;
+  load*) gzip -dc >"$LOADED" && [ -z "${NO_ROOM:-}" ] ;;
+  'image inspect'*) echo "${THERE:-$BY_CONFIG}" ;;
+  'image ls'*) printf 'cyfr-v2-tryout:%s\n' "$OLD" "$NEW" ;;
   *' ps --quiet cyfrd') echo cyfrd-id ;;
-  inspect*) echo "${RUNS:-true 0} $(sed -n 's/^CYFRD_IMAGE=//p' deploy/v2/.env)" ;;
-  pull*) [ -z "${NO_IMAGE:-}" ] ;;
+  inspect*) echo "${RUNS:-true 0} ${RUNS_IMAGE:-${THERE:-$BY_CONFIG}}" ;;
 esac
 STUB
 printf '#!/bin/sh\n' >"$S/bin/sleep"
@@ -39,8 +42,18 @@ TRYOUT_KEY=$(cat "$S/key")
 TRYOUT_HOST_KEYS="tryout.invalid $(cut -d' ' -f1,2 "$S/key.pub")"
 export TRYOUT_HOST=cyfr@tryout.invalid TRYOUT_KEY TRYOUT_HOST_KEYS TRYOUT_FOLDER=$S/home
 
-old=ghcr.io/cyfrworks/cyfr-v2-tryout@sha256:$(printf '0%.0s' {1..64})
-new=ghcr.io/cyfrworks/cyfr-v2-tryout@sha256:$(printf 'a%.0s' {1..64})
+OLD=$(printf '0%.0s' {1..40}) NEW=$(printf 'a%.0s' {1..40})
+BY_CONFIG=sha256:$(printf 'c%.0s' {1..64}) BY_MANIFEST=sha256:$(printf 'd%.0s' {1..64}) LAYER=sha256:$(printf 'e%.0s' {1..64})
+export OLD NEW BY_CONFIG ARCHIVE=$S/archive LOADED=$S/loaded
+old=cyfr-v2-tryout:$OLD new=cyfr-v2-tryout:$NEW
+# archive TAG: an image as Docker saves one, whose id is one of the two.
+archive() {
+  mkdir -p "$S/image"
+  printf '[{"Config":"blobs/sha256/%s","RepoTags":["%s"],"Layers":["blobs/sha256/%s"]}]' "${BY_CONFIG#*:}" "$1" "${LAYER#*:}" >"$S/image/manifest.json"
+  printf '{"manifests":[{"digest":"%s"}]}' "$BY_MANIFEST" >"$S/image/index.json"
+  tar -cf "$ARCHIVE" -C "$S/image" "${@:2}"
+}
+archive "$new" manifest.json index.json
 home() {
   rm -rf "${S:?}/home"
   mkdir -p "$S/home/deploy/v2/data/home"
@@ -70,7 +83,9 @@ while IFS= read -r file; do
   case $file in '' | '#'*) continue ;; esac
   cmp -s "$root/$file" "$S/home/$file" || fail "$file was not sent"
 done <"$root/deploy/v2/files"
-[ "$(grep '^docker' "$CALLS" | head -n 1)" = "docker pull --quiet $new" ] || fail "$(cat "$CALLS")"
+cmp -s "$ARCHIVE" "$LOADED" || fail 'what was loaded there is not what was saved here'
+if grep -E 'docker (pull|push|login)|ghcr\.io' "$CALLS"; then fail 'a registry was asked'; fi
+grep -qx "docker image rm $old" "$CALLS" || fail "the image before it is still there: $(cat "$CALLS")"
 grep -q '^docker compose --project-directory deploy/v2 up --detach' "$CALLS" || fail "$(cat "$CALLS")"
 [ "$(grep -c '^ssh ' "$CALLS")" = "$(grep -c -- "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=[^ ]*/hosts -- cyfr@tryout.invalid" "$CALLS")" ] ||
   fail "a host nobody vouched for: $(cat "$CALLS")"
@@ -81,20 +96,38 @@ rm "$S/home/cyfr-v2-tryout"
 deploys 1 "$new"
 untouched && ! grep -q '^docker' "$CALLS" || fail "$(cat "$CALLS")"
 
-begin 'an image that cannot be had changes nothing'
+begin 'an image is taken by either of its own ids and by no other, before anything is changed'
 home
-NO_IMAGE=1 deploys 1 "$new"
+THERE=$BY_MANIFEST deploys 0 "$new"
+for there in "$LAYER" "sha256:$(printf 'f%.0s' {1..64})" "${BY_CONFIG%?}" "${BY_CONFIG#*:}" "$BY_CONFIG $BY_MANIFEST" 'none'; do
+  home
+  THERE=$there deploys 1 "$new"
+  untouched && ! grep -q ' up ' "$CALLS" || fail "$there was taken: $(cat "$CALLS")"
+done
+
+begin 'an image that does not arrive, or is saved as another, changes nothing'
+home
+NO_ROOM=1 deploys 1 "$new"
 untouched && ! grep -q ' up ' "$CALLS" || fail "$(cat "$CALLS")"
+archive "$old" manifest.json index.json
+deploys 1 "$new"
+untouched && ! grep -q 'docker load' "$CALLS" || fail "$(cat "$CALLS")"
+# Of a Docker that writes no index the configuration alone is known.
+archive "$new" manifest.json
+THERE=$BY_MANIFEST deploys 1 "$new"
+untouched || fail 'an id nobody vouched for was taken'
+deploys 0 "$new"
+archive "$new" manifest.json index.json
 
 begin 'a home that does not stay up is a failure'
 home
 RUNS='true 3' deploys 1 "$new"
 RUNS='false 0' deploys 1 "$new"
+RUNS_IMAGE=$LAYER deploys 1 "$new"
 
 begin 'a release, a tag, and a place that is none are refused before anything is asked'
 home
-digest=${new#*@}
-for image in "ghcr.io/cyfrworks/cyfr@$digest" ghcr.io/cyfrworks/cyfr-v2-tryout:latest "ghcr.io/other/cyfr-v2-tryout@$digest" "$new;id" ''; do
+for image in "ghcr.io/cyfrworks/cyfr:$NEW" "ghcr.io/cyfrworks/$new" cyfr-v2-tryout:latest cyfr-v2-tryout cyfrd:ci "$BY_CONFIG" "$new;id" ''; do
   deploys 64 "$image"
   [ ! -s "$CALLS" ] || fail "$image: $(cat "$CALLS")"
 done
@@ -137,8 +170,11 @@ keys 0 "tryout.invalid ssh-ed25519 AAAAnot-a-key" "tryout.invalid $one"
 keys 0 "@revoked tryout.invalid $other" "# said" "tryout.invalid,other.invalid $one a comment"
 keys 0 "$(printf 'tryout.invalid %s\n' "$one" >"$S/hashed" && ssh-keygen -q -H -f "$S/hashed" >/dev/null 2>&1 && cat "$S/hashed")"
 
-begin 'the workflow asks for its settings before it builds, and builds before it pushes'
-order=$(grep -oE 'tryout\.sh --check|docker build|stack-smoke\.sh|docker push|tryout\.sh "\$DIGEST"' "$root/.github/workflows/v2-tryout.yml" | paste -sd ,)
-[ "$order" = 'tryout.sh --check,docker build,stack-smoke.sh,docker push,tryout.sh "$DIGEST"' ] || fail "$order"
+begin 'the workflow asks for its settings before it builds, proves what it sends, and may write no package'
+workflow=$root/.github/workflows/v2-tryout.yml
+order=$(grep -oE 'tryout\.sh --check|image-build|docker tag cyfrd:ci "\$IMAGE"|stack-smoke\.sh --image "\$IMAGE"|tryout\.sh "\$IMAGE"' "$workflow" | paste -sd ,)
+[ "$order" = 'tryout.sh --check,image-build,docker tag cyfrd:ci "$IMAGE",stack-smoke.sh --image "$IMAGE",tryout.sh "$IMAGE"' ] || fail "$order"
+if grep -nE 'packages:|docker (login|push)|ghcr\.io' "$workflow"; then fail 'it can publish'; fi
+if grep -nE 'packages: *write|write-all' "$root"/.github/workflows/v2-*.yml; then fail 'a workflow of V2 may write a package'; fi
 
 echo 'every case passed'

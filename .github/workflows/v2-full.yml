@@ -103,12 +103,12 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace keeper runner codex hostd stack locus slice
+            suites: workspace keeper runner codex hostd stack prism-rings locus slice
           # The slice's proof needs Chrome, which has no build for it, and
           # locus-arm64.yml builds the carried image there.
           - name: arm64
             runner: ubuntu-24.04-arm
-            suites: workspace keeper runner codex hostd stack
+            suites: workspace keeper runner codex hostd stack prism-rings
     uses: ./.github/workflows/v2-suites.yml
     with:
       suites: ${{ matrix.suites }}
@@ -167,9 +167,6 @@ jobs:
     name: The try-out home
     needs: verdict
     if: ${{ needs.verdict.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.CYFR_V2_TRYOUT_HOST != '' || vars.CYFR_V2_TRYOUT_FOLDER != '' || vars.CYFR_V2_TRYOUT_HOST_KEYS != '') }}
-    permissions:
-      contents: read
-      packages: write
     uses: ./.github/workflows/v2-tryout.yml
     secrets:
       key: ${{ secrets.CYFR_V2_TRYOUT_KEY }}

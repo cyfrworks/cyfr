@@ -21,6 +21,8 @@ const RULES: &[Rule] = &[
     // cyfr-host §4.3. The home's tasks are its Scope's, but for the thread
     // that keeps its lease; Arca's threads are the ones that hold its file;
     // and the teller is a process of its own, which Scope is no part of.
+    // contracts-gen's stand-in for a home is for tests: no release has it
+    // (ARCHITECTURE §2.2), and it is exempted by a stated decision.
     Rule {
         words: &[
             "spawn",
@@ -36,6 +38,7 @@ const RULES: &[Rule] = &[
             "crates/cyfrd/src/serve.rs",
             "crates/arca/src/",
             "crates/teller/src/",
+            "contracts/gen/src/stub_home/",
         ],
     },
     // Prima has the codecs a key goes through, and the teller is where a
@@ -166,6 +169,23 @@ mod tests {
                 assert!(of(name, file, text).is_empty(), "{name} {file}");
             }
             assert_eq!(of("cyfrd", "wiring.rs", text).len(), 1);
+            // The stand-in for a home is none of a release, and the rest of
+            // the generator is held like any other.
+            let scratch = Scratch::new("stub-home");
+            scratch.write("Cargo.toml", "[workspace]\nmembers = ['contracts/gen']\n");
+            scratch.write(
+                "contracts/gen/Cargo.toml",
+                "[package]\nname = 'contracts-gen'\n",
+            );
+            scratch.write("contracts/gen/src/lib.rs", "mod load;\nmod stub_home;\n");
+            scratch.write("contracts/gen/src/stub_home/mod.rs", text);
+            scratch.write("contracts/gen/src/load.rs", text);
+            assert_eq!(
+                broken(&Workspace::read(&scratch.0).unwrap()).unwrap(),
+                [format!(
+                    "contracts/gen/src/load.rs begins a task outside of a Scope: {word}"
+                )]
+            );
             let test = format!("#[cfg(test)]\nmod tests {{ {text} }}");
             assert!(of("sanctum", "deck.rs", &test).is_empty());
         }

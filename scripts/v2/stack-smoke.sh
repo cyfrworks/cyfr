@@ -104,7 +104,7 @@ export CYFR_NET=172.16.$((RANDOM % 200 + 20))
 export CYFR_HTTP_PORT=127.0.0.1:0 CYFR_HTTPS_PORT=127.0.0.1:0
 borrow "$(compose --profile domain config --images caddy | grep '^caddy')"
 compose --profile domain up --detach --quiet-pull cyfrd teller caddy >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the stack does not start'; }
-container() { compose ps --all --quiet "$1"; }
+container() { compose --profile '*' ps --all --quiet "$1"; }
 declare -A id
 for service in cyfrd teller caddy; do id[$service]=$(container "$service"); done
 of() { docker inspect --format "$2" "${id[$1]}"; }
@@ -185,9 +185,8 @@ fi
 # --- with its Locus --------------------------------------------------------
 
 if [ -n "$locus" ]; then
-  printf 'services:\n  locus: {image: "%s", build: !reset null}\n  locus-guard: {image: "%s", build: !reset null}\n' "$locus" "$locus" >"$tree/locus.yml"
-  carried() { compose --file "$tree/deploy/v2/docker-compose.yml" --file "$tree/locus.yml" "$@"; }
-  carried up --detach --wait --wait-timeout 120 locus-guard locus >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the carried Locus does not start'; }
+  export CYFR_LOCUS_IMAGE=$locus
+  compose --profile locus up --detach --wait --wait-timeout 120 locus-guard locus >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the carried Locus does not start'; }
   id[locus]=$(container locus)
   # From the space a process of Locus's is in, found by its command. Its
   # user would not do: the relay of each runner is the runtime's user too, and

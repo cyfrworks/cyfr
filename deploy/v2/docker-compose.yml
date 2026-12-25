@@ -5,7 +5,7 @@
 # user of its own, and the carried services beside them.
 #
 #   deploy/v2/prepare.sh --image IMAGE         once: the home's folders and .env
-#   docker compose --project-directory deploy/v2 up -d cyfrd teller
+#   docker compose --project-directory deploy/v2 up -d
 #
 # What is carried is docker-compose.yml's own, by `extends`: Locus, its
 # guard, the link, Caddy and Tailscale are defined there once, and here is
@@ -93,10 +93,16 @@ services:
         limits:
           memory: 256M
 
+  # A home without a Locus opens, and runs nothing. One with it has `locus`
+  # among its profiles and its image, a release's own by its digest, in
+  # CYFR_LOCUS_IMAGE. Both are .env's, and nothing is built here.
   locus-guard:
     extends:
       file: ../../docker-compose.yml
       service: locus-guard
+    profiles: ["locus"]
+    image: &locus ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    build: !reset null
     container_name: !reset null
     security_opt: !override
       - no-new-privileges:true
@@ -109,6 +115,9 @@ services:
     extends:
       file: ../../docker-compose.yml
       service: locus
+    profiles: ["locus"]
+    image: *locus
+    build: !reset null
     container_name: !reset null
     security_opt: !override
       - no-new-privileges:true
@@ -122,8 +131,8 @@ services:
     environment:
       - LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300
 
-  # `cyfrd` listens to no tunnel, so the link reaches no home here yet, and
-  # is started by nobody who does not name its profile.
+  # The description prepare.sh writes has no tunnel in it, so the link reaches
+  # no home here, and is started by nobody who does not name its profile.
   link:
     extends:
       file: ../../docker-compose.yml

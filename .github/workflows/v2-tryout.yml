@@ -6,10 +6,10 @@ name: V2 try-out
 # Has CYFR's own try-out home run what was just merged. v2-full.yml calls it
 # for a merge that passed, and nothing else does.
 #
-# It is no release and can be taken for none: the image has a name of its
-# own, cyfr-v2-tryout, which `cyfr` never asks for; its tag is the commit's
-# and never `latest`; and nothing here signs it or writes a manifest that
-# `cyfr update` reads. release.yml alone does those, for a tag.
+# It is no release and can be taken for none: the image goes to that home's
+# machine by SSH and to no registry, so there is nothing `cyfr update` or
+# anybody else could ask for, and this may write no package. release.yml alone
+# publishes, for a tag.
 #
 # It runs once the repository has:
 #   variables   CYFR_V2_TRYOUT_HOST        user@host
@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/cyfrworks/cyfr-v2-tryout
+  IMAGE: cyfr-v2-tryout:${{ github.sha }}
   TRYOUT_HOST: ${{ vars.CYFR_V2_TRYOUT_HOST }}
   TRYOUT_FOLDER: ${{ vars.CYFR_V2_TRYOUT_FOLDER }}
   TRYOUT_HOST_KEYS: ${{ vars.CYFR_V2_TRYOUT_HOST_KEYS }}
@@ -45,9 +45,6 @@ jobs:
     name: Build, prove and run it
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,29 +67,22 @@ jobs:
 
       - name: Compile the image
         if: steps.main.outputs.still == 'true'
-        run: docker build --quiet --tag "$IMAGE:$GITHUB_SHA" --label "org.opencontainers.image.revision=$GITHUB_SHA" --file Dockerfile.cyfrd .
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
 
-      # What is run there is what was proved here, byte for byte.
+      # What is run there is what was proved here, by its id.
       - name: Test this image as it is deployed
         if: steps.main.outputs.still == 'true'
-        run: scripts/v2/stack-smoke.sh --image "$IMAGE:$GITHUB_SHA"
-
-      - name: Set it out by its digest
-        id: image
-        if: steps.main.outputs.still == 'true'
-        env:
-          TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          scripts/ci/retry.sh docker push --quiet "$IMAGE:$GITHUB_SHA"
-          docker logout ghcr.io
-          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep "^$IMAGE@sha256:")
-          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          docker tag cyfrd:ci "$IMAGE"
+          scripts/v2/stack-smoke.sh --image "$IMAGE"
 
       - name: Set the try-out home to it
         if: steps.main.outputs.still == 'true'
         env:
-          DIGEST: ${{ steps.image.outputs.digest }}
           TRYOUT_KEY: ${{ secrets.key }}
-        run: scripts/v2/tryout.sh "$DIGEST"
+        run: |
+          set -euo pipefail
+          scripts/v2/tryout.sh "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -14,6 +14,7 @@ name: V2 suites
 #   codex       the carried command line, as V2 builds it
 #   hostd       the stand-in for the hosting daemon, with the race detector
 #   stack       a home's image, and its two programs as two users
+#   prism-rings   what each ring of Prism is kept from, in three browsers
 #   locus       the carried Locus image: its runtime's suite, and beside a home
 #   slice       the slice's proof: a person, a home and its Locus, whole
 #
@@ -193,10 +194,24 @@ jobs:
       - *checkout
 
       - name: Compile the image
-        run: docker build --quiet --tag cyfr-v2:stack --file Dockerfile.cyfrd .
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
 
       - name: Test it as it is deployed, and in three browsers
-        run: scripts/v2/stack-smoke.sh --image cyfr-v2:stack --browsers
+        run: scripts/v2/stack-smoke.sh --image cyfrd:ci --browsers
+
+  rings:
+    name: Prism's rings, in three browsers
+    if: contains(inputs.suites, 'prism-rings')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - *checkout
+
+      - name: Test that no ring reaches what is another's
+        run: scripts/v2/rings.sh
 
   locus:
     name: Carried, the Locus image
@@ -216,7 +231,10 @@ jobs:
           write: 'false'
 
       - name: Compile the home's image
-        run: docker build --quiet --tag cyfr-v2:stack --file Dockerfile.cyfrd .
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
 
       - name: Test the runtime role's kills, bounds, settlement and cleanup
         run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
@@ -228,7 +246,7 @@ jobs:
         run: python3 tests/locus-runtime-image/canary.py cyfr-locus:ci
 
       - name: Test a home with its Locus and its guard
-        run: scripts/v2/stack-smoke.sh --image cyfr-v2:stack --locus cyfr-locus:ci
+        run: scripts/v2/stack-smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
 
   slice:
     name: The slice, whole
