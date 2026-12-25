@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use arca::{AthanorTx, ScopedRead};
+use arca::AthanorTx;
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::{Class, EntryRef, Reason, Refusal};
@@ -21,7 +21,7 @@ use crate::entries::EntryView;
 use crate::entries::Shelf;
 use crate::frames::content_type;
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, is_page_path};
-use crate::rows::{Stored, Version};
+use crate::rows::{self, Stored, Version};
 
 /// The seed entries this release loads into an athanor.
 pub const SHIPPED: [&str; 3] = [
@@ -120,7 +120,7 @@ fn served(
             if files.len() == MAX_FILES {
                 return Err(TOO_LARGE);
             }
-            let bytes = file(&item.path(), MAX_FILE_BYTES)?.into();
+            let bytes = file(&item.path(), MAX_FILE_BYTES)?;
             files.insert(
                 path,
                 Stored {
@@ -173,7 +173,7 @@ impl Seed<'_> {
                 Version {
                     manifest,
                     artifact: Digest::of(&bytes),
-                    reagent: Some(bytes.into()),
+                    reagent: Some(bytes),
                     files: BTreeMap::new(),
                 }
             }
@@ -213,20 +213,21 @@ impl Seed<'_> {
     /// version that runs there where the athanor runs none of that entry:
     /// the version a person runs is never changed under them. A version
     /// stored before with other bytes, or given twice with other bytes,
-    /// refuses the whole fill.
+    /// refuses the whole fill. Every row of it is written in the transaction
+    /// `tx` is of: one that does not commit leaves none.
     pub fn fill(
         &self,
         tx: &AthanorTx<'_, '_>,
         shipped: &[Shipped],
     ) -> Result<Vec<EntryView>, Refusal> {
-        let versions: Vec<_> = shipped.iter().map(|it| it.0.clone()).collect();
+        let versions: Vec<_> = shipped.iter().map(|it| &*it.0).collect();
         match self.shelf {
-            Shelf::Stored(table) => table.fill(tx.scope(), &versions)?,
+            Shelf::Stored => rows::fill(tx, &versions)?,
             // A test's list is what it was made with.
             #[cfg(feature = "testkit")]
             Shelf::Listed(_) => return Err(MISSING),
         }
-        let view = |version: &Arc<Version>| EntryView {
+        let view = |version: &&Version| EntryView {
             entry: version.manifest.entry.clone(),
             manifest: version.manifest.digest,
             description: version.manifest.description.clone(),

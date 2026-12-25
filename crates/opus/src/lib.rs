@@ -34,7 +34,6 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
-pub use rows::Rows;
 pub use runs::{
     RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs, UncertainPost,
 };
@@ -55,8 +54,6 @@ pub struct Opus {
     #[expect(dead_code, reason = "a run stores no blob in this release")]
     quota: Arc<dyn Quota>,
     engine: runs::Engine,
-    /// The runs of this opening.
-    rows: Arc<rows::Table>,
     /// Where a host's name is looked up.
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
@@ -70,11 +67,8 @@ impl Opus {
         locus: Arc<LocusClient>,
         packs: Arc<dyn PackSource>,
         quota: Arc<dyn Quota>,
-        rows: Rows,
     ) -> Self {
-        rows.0.keep_time(sanctum.store());
         Self {
-            rows: rows.0,
             sanctum,
             compendium,
             locus,
@@ -100,17 +94,18 @@ impl Opus {
     }
 
     /// Settles what the last opening left undone. It runs before the Gate
-    /// opens. An opening begins with no run: those of the one before ended
-    /// with it, and a call of theirs names another opening and is refused.
+    /// opens. An attempt is its opening's: one an earlier opening gave out
+    /// and left open is ended here, its worker service is told so, and a
+    /// call of it names another opening and is refused.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(self.orphans())
     }
 
-    /// Starts what Opus does by itself: telling the worker service to end
-    /// each run that was ended here, once that end has committed. It has no
-    /// consumer: whoever hears that a card was settled tells its runs
-    /// (`Runs::card_settled`).
+    /// Starts what Opus does by itself: ending each attempt nobody holds
+    /// any more, and telling the worker service to end each run that was
+    /// ended here, once that end has committed. It has no consumer: whoever
+    /// hears that a card was settled tells its runs (`Runs::card_settled`).
     pub fn start(&self) {
-        self.sanctum.tasks().run("opus.kills", self.kills());
+        self.sanctum.tasks().run("opus.upkeep", self.upkeep());
     }
 }

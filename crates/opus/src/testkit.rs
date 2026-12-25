@@ -154,7 +154,6 @@ impl Scripted {
             locus,
             Arc::new(NoPacks),
             Arc::new(NoQuota),
-            crate::Rows::default(),
         );
         Opus {
             engine: Engine::Scripted(self.clone()),
@@ -214,14 +213,13 @@ impl Hosts {
         looked_up.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// An Opus on the Locus at `endpoint`, over the runs `rows`, which
-    /// finds hosts here and nowhere else.
+    /// An Opus on the Locus at `endpoint`, which finds hosts here and
+    /// nowhere else.
     pub fn opus(
         self,
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
         endpoint: LocusEndpoint,
-        rows: crate::Rows,
     ) -> Opus {
         let locus = Arc::new(LocusClient::new(Some(endpoint)));
         let built = Opus::new(
@@ -230,7 +228,6 @@ impl Hosts {
             locus,
             Arc::new(NoPacks),
             Arc::new(NoQuota),
-            rows,
         );
         Opus {
             names: Arc::new(self),

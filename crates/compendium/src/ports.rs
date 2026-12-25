@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What Compendium answers for the crates below it. Each reads through the
-//! transaction it is given, in the rows of the opening it was made for.
+//! What Compendium answers for the crates below it. Each holds nothing, and
+//! reads through the transaction it is given.
 
-use arca::{AthanorRead, ScopedRead};
+use arca::AthanorRead;
 use prima::digest::Digest;
 use prima::{EntryRef, Refusal};
 use sanctum::{EntryFacts, FrameFacts};
 
-use crate::rows::Rows;
+use crate::rows;
 
-/// What the Gate asks of an entry, answered from the rows of one opening:
-/// the one it was made with, and never another's.
-#[derive(Clone)]
-pub struct Facts {
-    rows: Rows,
-}
-
-impl Facts {
-    /// The facts of the opening whose rows are `rows`.
-    pub fn new(rows: &Rows) -> Self {
-        Self { rows: rows.clone() }
-    }
-}
+/// What the Gate asks of an entry.
+pub struct Facts;
 
 impl EntryFacts for Facts {
     fn manifest(
@@ -31,7 +20,7 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        let version = self.rows.0.find(rows.scope(), entry);
+        let version = rows::find(rows, entry)?;
         Ok(version.map(|version| version.manifest.digest))
     }
 
@@ -40,7 +29,7 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        let version = self.rows.0.find(rows.scope(), entry);
+        let version = rows::find(rows, entry)?;
         let policy = version.and_then(|version| version.frame_policy());
         Ok(policy.map(|policy| FrameFacts {
             manifest: policy.manifest(),

@@ -192,8 +192,8 @@ impl Worker {
     }
 }
 
-/// A run's fence as the Gate asks for it: this opening's own.
-struct RunFences(opus::ports::Fences);
+/// A run's fence as the Gate asks for it, as a home wires it.
+struct RunFences;
 
 impl sanctum::ExecutionFences for RunFences {
     fn holds(
@@ -202,7 +202,9 @@ impl sanctum::ExecutionFences for RunFences {
         execution: sanctum::Execution,
     ) -> Result<bool, Refusal> {
         match execution {
-            sanctum::Execution::Run { run, attempt } => self.0.holds(rows, run, attempt),
+            sanctum::Execution::Run { run, attempt } => {
+                opus::ports::Fences.holds(rows, run, attempt)
+            }
             sanctum::Execution::Turn { .. } => Ok(false),
         }
     }
@@ -216,9 +218,8 @@ pub struct Home {
     pub custody: FakeCustody,
     /// Where its hosts are, and what it looked up.
     pub hosts: Hosts,
-    /// What the Gate of this opening is told of entries and of runs.
-    pub facts: compendium::ports::Facts,
-    pub fences: opus::ports::Fences,
+    /// Who the Gate of this opening lets in.
+    pub rights: sanctum::testing::Rights,
     /// The store's clock, which a test moves by hand.
     pub clock: arca::testkit::Clock,
     /// The work the home's parts started, which a test runs.
@@ -239,25 +240,24 @@ impl Home {
         egress: EgressPolicy,
         custody: FakeCustody,
     ) -> Self {
-        // The rows of this opening, shared with what answers its Gate, as
-        // a home wires them.
-        let (entries, runs) = (compendium::Rows::default(), opus::Rows::default());
-        let facts = compendium::ports::Facts::new(&entries);
-        let fences = opus::ports::Fences::new(&runs);
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
-        let sanctum = Arc::new(AllowGate::lines(lines).sanctum(Parts {
+        let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
             catalog: opus::ops::declare(Catalog::default()),
             custody: custody.custody(),
-            entries: Arc::new(facts.clone()),
-            fences: Arc::new(RunFences(fences.clone())),
+            entries: Arc::new(compendium::ports::Facts),
+            fences: Arc::new(RunFences),
             ..Parts::default()
-        }));
+        };
+        let gate = AllowGate::lines(lines);
+        let rights = gate.rights.clone();
+        let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
+        let sanctum = Arc::new(gate.sanctum(parts));
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
-        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota, entries));
+        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota));
         let me = sanctum::testing::people().seated[0];
         let filling = compendium.clone();
         let filled = sanctum.store().write(Lane::Normal, move |tx| {
@@ -276,7 +276,7 @@ impl Home {
         };
         let opus = hosts
             .clone()
-            .opus(sanctum.clone(), compendium.clone(), endpoint, runs);
+            .opus(sanctum.clone(), compendium.clone(), endpoint);
         let opus = Arc::new(opus);
         Self {
             sanctum,
@@ -284,8 +284,7 @@ impl Home {
             opus,
             custody,
             hosts,
-            facts,
-            fences,
+            rights,
             clock,
             tasks,
             me,
@@ -306,15 +305,27 @@ impl Home {
         function: &str,
         input: serde_json::Value,
     ) -> Result<RunId, sanctum::GateRejection> {
+        let caller = person(self.me);
+        self.start_as(&caller, key, entry, function, input).await
+    }
+
+    /// `run.start` by `caller`, through the Gate.
+    pub async fn start_as(
+        &self,
+        caller: &sanctum::Caller,
+        key: Option<&str>,
+        entry: &str,
+        function: &str,
+        input: serde_json::Value,
+    ) -> Result<RunId, sanctum::GateRejection> {
         let args = json!({ "entry": entry, "function": function, "input": input });
         let call = RawCall {
             idem: key.map(str::to_owned),
             ..RawCall::new(to_raw_value(&args).unwrap().into())
         };
         let (first, again) = (self.opus.clone(), self.opus.clone());
-        let caller = person(self.me);
         let answered = self.sanctum.gate().answer::<RunStart>(
-            &caller,
+            caller,
             call,
             |call| Box::pin(async move { RunHandlers::start(&*first, call).await }),
             |call| Box::pin(async move { RunHandlers::start_repeat(&*again, call).await }),
@@ -353,10 +364,10 @@ impl Home {
 
     /// The person answers `card`, as whoever hears of it tells Opus.
     pub async fn settle(&self, card: CardId, allowed: bool) {
-        let opus = self.opus.clone();
+        let (opus, me) = (self.opus.clone(), self.me);
         let settled = self.sanctum.store().write(Lane::Normal, move |tx| {
-            opus.runs().card_settled(tx, card, allowed);
-            Ok::<_, Refusal>(())
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            opus.runs().card_settled(&tx.athanor(&grant), card, allowed)
         });
         settled.await.unwrap();
     }
@@ -364,10 +375,10 @@ impl Home {
     /// Whether the Gate of this opening would believe a caller that says
     /// it is `run`'s first attempt.
     pub async fn holds(&self, run: RunId) -> bool {
-        let (me, fences) = (self.me, self.fences.clone());
+        let me = self.me;
         let read = self.sanctum.store().read(move |tx| {
             let grant = arca::testkit::athanor(tx, athanor_of(me));
-            fences.holds(&tx.athanor(&grant), run, prima::Generation::FIRST)
+            opus::ports::Fences.holds(&tx.athanor(&grant), run, prima::Generation::FIRST)
         });
         read.await.unwrap()
     }
@@ -376,11 +387,11 @@ impl Home {
     /// person's athanor.
     pub async fn knows(&self, entry: &str) -> bool {
         use sanctum::EntryFacts;
-        let (me, facts) = (self.me, self.facts.clone());
+        let me = self.me;
         let entry = prima::EntryRef::parse(entry).unwrap();
         let read = self.sanctum.store().read(move |tx| {
             let grant = arca::testkit::athanor(tx, athanor_of(me));
-            facts.manifest(&tx.athanor(&grant), &entry)
+            compendium::ports::Facts.manifest(&tx.athanor(&grant), &entry)
         });
         read.await.unwrap().is_some()
     }
@@ -403,6 +414,15 @@ impl Home {
             Ok::<_, Refusal>(())
         });
         filled.await.unwrap();
+    }
+
+    /// One round of what Opus does by itself, as its own task does it: the
+    /// task looks as it starts, and is ended while it waits to look again.
+    pub async fn tends(&self) {
+        self.opus.start();
+        let (_cancel, upkeep) = self.tasks.take("opus.upkeep").expect("Opus keeps its runs");
+        let round = std::time::Duration::from_millis(250);
+        assert!(tokio::time::timeout(round, upkeep).await.is_err());
     }
 
     /// Its person stops the run.

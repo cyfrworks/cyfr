@@ -3,14 +3,14 @@
 
 //! What answers for the operations Compendium owns.
 
-use arca::{Lane, ScopedRead, Tx};
+use arca::{Lane, Tx};
 use prima::Refusal;
 use prima::task::BoxFuture;
 use sanctum::{Admitted, FrameBinding, NewFrame, Repeat};
 
 use crate::entries::Shelf;
 use crate::ops::{FrameHandlers, FrameOpen, FrameOpenAnswer};
-use crate::{Compendium, FramePolicy};
+use crate::{Compendium, FramePolicy, rows};
 
 const NO_SESSION: Refusal = Refusal::new(
     prima::Class::Forbidden,
@@ -45,8 +45,8 @@ impl FrameHandlers for Compendium {
                 binding: FrameBinding::Tincture,
             };
             let frame = sanctum.frames().open(tx, &grant, session, frame)?;
-            if let (Some(key), Shelf::Stored(table)) = (call.key(), &shelf) {
-                table.opened(rows.scope(), key.clone(), policy.entry().clone(), frame);
+            if let (Some(key), Shelf::Stored) = (call.key(), &shelf) {
+                rows::opened(&tx.athanor(&grant), key, policy.entry(), frame)?;
             }
             Ok(opened(&policy, frame))
         }))
@@ -63,7 +63,7 @@ impl FrameHandlers for Compendium {
             let entries = crate::Entries { shelf: &shelf };
             let policy = entries.frame_policy(&rows, &call.args().entry)?;
             let frame = match &shelf {
-                Shelf::Stored(table) => table.opened_by(rows.scope(), call.key(), policy.entry()),
+                Shelf::Stored => rows::opened_by(&rows, call.key(), policy.entry())?,
                 #[cfg(feature = "testkit")]
                 Shelf::Listed(_) => None,
             };

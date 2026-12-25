@@ -328,6 +328,18 @@ fn page(name: &str, value: &Value) -> Result<Page, Refusal> {
 }
 
 impl Manifest {
+    /// The rules of a frame of it, for a tincture.
+    pub(crate) fn frame_policy(&self) -> Option<crate::FramePolicy> {
+        let page = self.page.as_ref()?;
+        Some(crate::FramePolicy::derived(
+            self.entry.clone(),
+            self.digest,
+            page.entry.clone(),
+            page.title.clone(),
+            self.invokes.clone(),
+        ))
+    }
+
     /// The manifest `bytes` spell for the version `stored_as` names.
     pub(crate) fn read(stored_as: &EntryRef, bytes: &[u8]) -> Result<Self, Refusal> {
         if bytes.len() > MAX_MANIFEST_BYTES {

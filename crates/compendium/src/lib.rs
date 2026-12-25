@@ -35,7 +35,6 @@ pub use builds::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 pub use entries::{Entries, EntryView, Need, Runnable};
 pub use frames::{FrameFile, FramePolicy, Frames, SdkScript};
 pub use manifest::MAX_MANIFEST_BYTES;
-pub use rows::Rows;
 pub use seed::{SHIPPED, Seed, Shipped};
 
 /// Compendium's tables, for `Store::open`.
@@ -51,15 +50,8 @@ pub struct Compendium {
 }
 
 impl Compendium {
-    /// Compendium over `rows`, the rows of this opening, which whatever
-    /// answers the Gate for it (`ports::Facts`) was made with too.
-    pub fn new(
-        sanctum: Arc<Sanctum>,
-        builds: Arc<dyn BuildRunner>,
-        quota: Arc<dyn Quota>,
-        rows: Rows,
-    ) -> Self {
-        let shelf = entries::Shelf::Stored(rows.0);
+    pub fn new(sanctum: Arc<Sanctum>, builds: Arc<dyn BuildRunner>, quota: Arc<dyn Quota>) -> Self {
+        let shelf = entries::Shelf::Stored;
         Self {
             sanctum,
             builds,

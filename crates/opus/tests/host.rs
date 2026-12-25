@@ -1250,11 +1250,25 @@ async fn an_attempt_no_runner_claims_in_time_is_nobody_s() {
     assert!(home.holds(run).await);
     assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
     home.clock.advance_ms(1);
-    // No caller is believed to be it, and it is no longer running.
+    // Opus ends it by itself. No caller is believed to be it, and it is no
+    // longer running.
+    home.tends().await;
     assert!(!home.holds(run).await);
     assert!(expired(&home, run).await);
     let mut late = Runner::of(&home.opus, &started, "run_one");
     assert_eq!(late.attach(&started).await.refused().0, "ended");
+    // Its worker service was told to end what it was given.
+    let killed = worker.killed.recv().await.unwrap();
+    assert!(killed.ends_with(&run.to_string()));
+
+    // One that claims too late finds it ended itself, before anything looks.
+    let run = home.start(HTTP, "api#fetch", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    home.clock.advance_ms(30_001);
+    let mut late = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(late.attach(&started).await.refused().0, "ended");
+    assert!(!home.holds(run).await);
+    assert!(expired(&home, run).await);
 }
 
 #[tokio::test]
@@ -1287,13 +1301,14 @@ async fn an_attempt_is_its_runner_s_for_as_long_as_it_renews() {
     );
 
     // It renews no more: at its lease's end it is nobody's.
+    // Its next call finds it so, whether or not anything looked before.
     home.clock.advance_ms(10_001);
-    assert!(!home.holds(run).await);
-    assert!(expired(&home, run).await);
     assert_eq!(
         runner.call(Callback::TakeRate, rate).await.refused().0,
         "ended"
     );
+    assert!(!home.holds(run).await);
+    assert!(expired(&home, run).await);
     assert_eq!(
         runner.call(Callback::Renew, &renew).await.refused().0,
         "ended"
@@ -1310,12 +1325,13 @@ async fn the_worker_service_is_told_to_end_a_run_only_once_its_end_has_committed
     use sanctum::testing::athanor_of;
     let (home, mut worker) = home(vec![], FakeCustody::default()).await;
     home.opus.start();
-    let (_cancel, kills) = home.tasks.take("opus.kills").expect("Opus tells of ends");
+    let (_cancel, kills) = home.tasks.take("opus.upkeep").expect("Opus tells of ends");
     tokio::spawn(kills);
     let (first, _, _) = attached(&home, &mut worker, HTTP, "api#fetch").await;
     let (second, _, _) = attached(&home, &mut worker, HTTP, "api#fetch").await;
 
     // A stop in a transaction that does not commit reaches nobody.
+    let ended = home.sanctum.store().signal(opus::RUN_ENDED);
     let (opus, me) = (home.opus.clone(), home.me);
     let undone = home.sanctum.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor_of(me));
@@ -1329,6 +1345,12 @@ async fn the_worker_service_is_told_to_end_a_run_only_once_its_end_has_committed
     assert!(undone.await.is_err());
     let waited = tokio::time::timeout(std::time::Duration::from_millis(200), worker.killed.recv());
     assert!(waited.await.is_err(), "nothing leaves the home for it");
+    // Nor is anything left of it in the home: the run is running, its
+    // attempt is still its runner's, and nobody who waits for an end is
+    // woken.
+    assert_eq!(home.run(first).await.unwrap().state, RunState::Running);
+    assert!(home.holds(first).await);
+    assert!(!ended.has_changed().unwrap());
 
     // One that commits is told to the worker service.
     home.stop(second).await;
@@ -1347,4 +1369,166 @@ async fn the_worker_service_is_told_to_end_a_run_only_once_its_end_has_committed
         told.iter()
             .any(|killed| killed.ends_with(&second.to_string()))
     );
+}
+
+/// A home whose lookup of the model's host waits until the test lets it go,
+/// with a run of the model reagent attached and its request allowed.
+async fn looking_up(custody: FakeCustody) -> (Home, Worker, prima::RunId, Runner) {
+    let mut worker = Worker::serve().await;
+    let hosts = Hosts::default()
+        .at("api.openai.com", public())
+        .holding("api.openai.com");
+    let lines = vec![LineAnswer::Allow; 2];
+    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, runner) = attached(&home, &mut worker, OPENAI, function).await;
+    (home, worker, run, runner)
+}
+
+fn head() -> Answer {
+    Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_run_nobody_answers_for_any_more_is_stopped_at_its_next_call() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let rate = r#"{"bucket":"b"}"#;
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.ok(),
+        value("true")
+    );
+    // Its person is no longer anyone the home lets in.
+    home.rights.deny(home.me);
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.refused().0,
+        "lost"
+    );
+    // That ended it, for every call after and for whoever asks of it.
+    let state = home.run(run).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "authority_ended"),
+        "{state:?}"
+    );
+    assert!(!home.holds(run).await);
+    for (callback, args) in [
+        (Callback::TakeRate, rate.to_owned()),
+        (Callback::EgressPin, pin(1, "https://example.com/")),
+        (Callback::PushDeltas, r#"{"deltas":[]}"#.to_owned()),
+        (Callback::Complete, completed(&runner, 200)),
+    ] {
+        assert_eq!(runner.call(callback, &args).await.refused().0, "ended");
+    }
+    assert!(home.hosts.looked_up().is_empty());
+    assert!(home.events(run).await.is_empty());
+    // And its worker service is told to end what it still runs.
+    home.tends().await;
+    let killed = worker.killed.recv().await.unwrap();
+    assert!(killed.ends_with(&run.to_string()));
+}
+
+#[tokio::test]
+async fn a_credential_is_not_handed_over_once_nobody_answers_for_its_run() {
+    let custody = FakeCustody::default().answers(Ok(head()));
+    let (home, _worker, run, mut runner) = looking_up(custody).await;
+    let request = models(1, CALL_ONE, "");
+    let denied_meanwhile = async {
+        // Allowed, and its host being looked up.
+        while home.hosts.looked_up().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        home.rights.deny(home.me);
+        home.hosts.release("api.openai.com");
+    };
+    let (answered, ()) = tokio::join!(
+        runner.call(Callback::AttachedFetch, &request),
+        denied_meanwhile
+    );
+    let (error, fields) = answered.refused();
+    assert_eq!(error, "lost");
+    assert!(fields.contains(CALL_ONE));
+    // The teller was asked nothing: the key went nowhere.
+    assert!(home.custody.asked().is_empty());
+    let state = home.run(run).await.unwrap().state;
+    assert!(matches!(state, RunState::Ended(RunEnd::Failed(_))));
+}
+
+#[tokio::test]
+async fn a_browser_that_signs_out_ends_nothing_it_started() {
+    let custody = FakeCustody::default().answers(Ok(head()));
+    let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+    let (browser, sign_out) = sanctum::testing::signed_in(home.me);
+    let function = "model:chat/chat@1.0.0#models";
+    let browser = sanctum::Caller::from(browser);
+    let started = home.start_as(&browser, None, OPENAI, function, json!({}));
+    let run = started.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+
+    // Its session is over, and the run goes on to its end: its calls are
+    // answered, a credential is still attached for it, and it completes.
+    sign_out.cancel();
+    let rate = r#"{"bucket":"b"}"#;
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.ok(),
+        value("true")
+    );
+    let sent = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert!(matches!(sent, Reply::Frames(_)), "{sent:?}");
+    assert_eq!(home.custody.asked().len(), 1);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    let outcome = completed(&runner, 200);
+    assert_eq!(runner.call(Callback::Complete, &outcome).await.ok(), output);
+    assert_eq!(
+        home.run(run).await.unwrap().state,
+        RunState::Ended(RunEnd::Completed(output))
+    );
+}
+
+#[tokio::test]
+async fn a_home_that_lost_its_lease_answers_no_call_and_hands_no_credential_over() {
+    let custody = FakeCustody::default().answers(Ok(head()));
+    let (home, _worker, _run, mut runner) = looking_up(custody).await;
+    let request = models(1, CALL_ONE, "");
+    let lost_meanwhile = async {
+        // Allowed, and its host being looked up.
+        while home.hosts.looked_up().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        // Long enough that the home is no longer this process's to write,
+        // and not so long that the attempt is anyone else's.
+        home.clock.pass_ms(20_000);
+        home.hosts.release("api.openai.com");
+    };
+    let (answered, ()) = tokio::join!(
+        runner.call(Callback::AttachedFetch, &request),
+        lost_meanwhile
+    );
+    let (error, fields) = answered.refused();
+    assert_eq!(error, "unavailable");
+    assert!(fields.contains(CALL_ONE));
+    // The teller was asked nothing: the key went nowhere.
+    assert!(home.custody.asked().is_empty());
+    // No call of the runner is answered by a home that cannot commit: the
+    // attempt's row says it is live, and no transaction proves it.
+    let rate = r#"{"bucket":"b"}"#;
+    for (callback, args) in [
+        (Callback::TakeRate, rate.to_owned()),
+        (Callback::PushDeltas, r#"{"deltas":[]}"#.to_owned()),
+        (Callback::Complete, completed(&runner, 200)),
+    ] {
+        assert_eq!(
+            runner.call(callback, &args).await.refused().0,
+            "unavailable"
+        );
+    }
+    // It is the home's own lease that is lost, and not the attempt's.
+    let read = home.sanctum.store().read(|_| Ok::<_, prima::Refusal>(()));
+    assert_eq!(read.await.unwrap_err().class, Class::NotOwner);
 }

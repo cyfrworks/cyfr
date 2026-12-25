@@ -12,9 +12,9 @@ use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use prima::digest::Digest;
 use prima::teller::Placement;
-use prima::{AthanorId, Class, EntryRef, FrameId, PersonId, Refusal, SessionId};
+use prima::{AthanorId, Class, EntryRef, FrameId, Refusal};
 use sanctum::testing::{AllowGate, NoQuota, Parts};
-use sanctum::{EntryFacts, FrameBinding, FrameContext, Sanctum};
+use sanctum::{EntryFacts, Sanctum};
 
 const HTTP: &str = "r:local.http:2.0.4";
 const OPENAI: &str = "r:local.openai:2.0.3";
@@ -42,19 +42,19 @@ fn athanor(number: u8) -> AthanorId {
 struct Home {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
-    /// What the Gate of this opening is told.
-    facts: Facts,
 }
 
 impl Home {
     fn new() -> Self {
-        let sanctum = Arc::new(AllowGate::default().sanctum(Parts::default()));
+        let parts = Parts {
+            entries: Arc::new(Facts),
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[compendium::DOMAIN]);
+        let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let builds = Arc::new(FakeBuilds::default());
-        let rows = compendium::Rows::default();
-        let facts = Facts::new(&rows);
-        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), rows);
+        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota));
         Self {
-            facts,
             sanctum,
             compendium: Arc::new(compendium),
         }
@@ -114,7 +114,7 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
 
     // Its blob is the shipped bytes, named by what they hash to.
     let shipped = shipped_file("r/openai/2.0.3/reagent.wasm");
-    assert_eq!(*bytes, *shipped);
+    assert_eq!(bytes, shipped);
     assert_eq!(runnable.artifact.digest, Digest::of(&shipped));
     assert_eq!(runnable.artifact.size, shipped.len() as u64);
 
@@ -151,7 +151,7 @@ async fn the_web_reagent_loads_and_asks_for_no_credential() {
     });
     let (runnable, bytes) = read.await.unwrap();
     assert_eq!(runnable.entry, entry(HTTP));
-    assert_eq!(*bytes, *shipped_file("r/http/2.0.4/reagent.wasm"));
+    assert_eq!(bytes, shipped_file("r/http/2.0.4/reagent.wasm"));
     assert!(runnable.needs.is_empty());
     assert_eq!(runnable.egress.domains, ["*"]);
     assert_eq!(runnable.egress.schemes, ["https", "http"]);
@@ -190,7 +190,7 @@ async fn both_reagents_are_runnable_and_a_tincture_is_not() {
 async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone() {
     let athanor = athanor(5);
     let home = Home::filled(athanor).await;
-    let told = home.facts.clone();
+    let told = Facts;
     let read = home.read(athanor, move |compendium, rows| {
         let policy = compendium
             .entries()
@@ -252,53 +252,6 @@ async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone
     );
 }
 
-#[tokio::test]
-async fn a_frame_is_served_the_files_of_its_version_and_nothing_else() {
-    let home = Home::filled(athanor(6)).await;
-    let told = home.facts.clone();
-    let manifest = home.read(athanor(6), move |_, rows| {
-        told.manifest(rows, &entry(WEATHER))
-    });
-    let open = FrameContext {
-        frame: FrameId::mint(1, [8; 10]),
-        session: SessionId::mint(1, [8; 10]),
-        person: PersonId::mint(1, [8; 10]),
-        entry: entry(WEATHER),
-        manifest: manifest.await.unwrap().unwrap(),
-        binding: FrameBinding::Tincture,
-    };
-    let frames = home.compendium.frames();
-    for (path, content_type) in [
-        ("index.html", "text/html; charset=utf-8"),
-        ("app.js", "text/javascript; charset=utf-8"),
-        ("style.css", "text/css; charset=utf-8"),
-    ] {
-        let file = frames.serve(&open, path).unwrap();
-        assert_eq!(file.content_type, content_type);
-        assert_eq!(
-            file.bytes,
-            shipped_file(&format!("t/weather-lookup/0.5.0/{path}"))
-        );
-        assert_eq!(file.policy.sandbox(), "allow-scripts");
-    }
-    // Its manifest is no page, and no path leaves its root.
-    for path in [
-        "cyfr-manifest.json",
-        "../../r/http/2.0.4/reagent.wasm",
-        "",
-        "/index.html",
-    ] {
-        let refused = frames.serve(&open, path).map(drop).unwrap_err();
-        assert_eq!(refused.class, Class::NotFound, "{path}");
-    }
-    // A frame of another version is served nothing.
-    let other = FrameContext {
-        manifest: Digest::of(b"another manifest"),
-        ..open
-    };
-    assert!(frames.serve(&other, "index.html").is_err());
-}
-
 /// A seed folder of a test's own, holding one reagent.
 fn folder(name: &str, component: &[u8]) -> PathBuf {
     release("first", name, "1.0.0", component)
@@ -344,7 +297,7 @@ async fn a_stored_version_never_changes_in_any_athanor() {
         let runnable = entries.runnable(rows, &named)?;
         entries.artifact(rows, runnable.artifact.digest)
     });
-    assert_eq!(*kept.await.unwrap(), *COMPONENT);
+    assert_eq!(kept.await.unwrap(), COMPONENT);
 }
 
 #[test]
@@ -439,7 +392,7 @@ async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
     // Two openings whose athanors share an id.
     let (first, second) = (Home::filled(athanor(13)).await, Home::new());
     async fn told(home: &Home) -> Result<(bool, bool, bool), Refusal> {
-        let facts = home.facts.clone();
+        let facts = Facts;
         let read = home.read(athanor(13), move |compendium, rows| {
             let manifest = facts.manifest(rows, &entry(HTTP))?;
             let frame = facts.frame(rows, &entry(WEATHER))?;
@@ -450,4 +403,35 @@ async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
     }
     assert_eq!(told(&first).await, Ok((true, true, true)));
     assert_eq!(told(&second).await, Ok((false, false, false)));
+}
+
+#[tokio::test]
+async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
+    let home = Home::new();
+    let shipped = home.compendium.seed().shipped(&seed()).unwrap();
+    let compendium = home.compendium.clone();
+    let undone = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor(14));
+        let rows = tx.athanor(&grant);
+        compendium.seed().fill(&rows, &shipped)?;
+        // Within the transaction it is all there.
+        assert!(compendium.entries().runnable(&rows, &entry(HTTP)).is_ok());
+        Err::<(), _>(Refusal::new(
+            Class::Conflict,
+            prima::Reason::new("undone"),
+            "No.",
+        ))
+    });
+    assert!(undone.await.is_err());
+    // Nothing of it is: no entry runs, in this athanor or as a version of
+    // the home another could be told it holds.
+    let left = home.read(athanor(14), |compendium, rows| {
+        let entries = compendium.entries();
+        let gone = |named: &str| entries.inspect(rows, &entry(named)).is_err();
+        Ok([HTTP, OPENAI, WEATHER].map(gone))
+    });
+    assert_eq!(left.await, Ok([true; 3]));
+    // And the same fill, committed, is whole.
+    let shipped = home.compendium.seed().shipped(&seed()).unwrap();
+    assert_eq!(home.fill(athanor(14), shipped).await, Ok(3));
 }

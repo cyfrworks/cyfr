@@ -24,6 +24,7 @@ ipnet.workspace = true
 prima.workspace = true
 sanctum.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "sync", "time"] }
 
 [dev-dependencies]
@@ -31,6 +32,5 @@ arca = { workspace = true, features = ["testkit"] }
 getrandom.workspace = true
 opus = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
-serde_json.workspace = true
 static_assertions.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "test-util"] }

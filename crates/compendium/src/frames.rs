@@ -7,9 +7,11 @@ use std::sync::Arc;
 
 use prima::digest::Digest;
 use prima::{Class, EntryRef, FrameId, Reason, Refusal};
-use sanctum::{FrameContext, Sanctum};
+use sanctum::Sanctum;
 
 use crate::entries::Shelf;
+use crate::rows;
+use crate::tables::CompendiumTables;
 
 /// What a frame is told of a file it does not have, of a frame that ended
 /// and of one that never was.
@@ -173,39 +175,25 @@ impl Frames<'_> {
     /// The file at `path` of an open frame's version. An ended frame, one
     /// that never was and a file it does not have are refused alike.
     pub async fn file(&self, frame: FrameId, path: &str) -> Result<FrameFile, Refusal> {
-        let sanctum = self.sanctum.clone();
-        let store = self.sanctum.store();
-        let entered = store.read(move |tx| sanctum.frames().enter(tx, frame));
-        let open = entered.await.map_err(|_| NOT_FOUND)?;
-        self.of_frame(&open, path)
-    }
-
-    /// The file at `path` of the version `frame` was opened of. A frame's
-    /// row names that version, and the path reads nothing else.
-    fn of_frame(&self, frame: &FrameContext, path: &str) -> Result<FrameFile, Refusal> {
-        let version = match self.shelf {
-            Shelf::Stored(table) => table.of_frame(&frame.entry, frame.manifest),
+        if !matches!(self.shelf, Shelf::Stored) {
             // A test's list holds no file.
-            #[cfg(feature = "testkit")]
-            Shelf::Listed(_) => None,
-        };
-        let version = version.ok_or(NOT_FOUND)?;
-        let policy = version.frame_policy().ok_or(NOT_FOUND)?;
-        let stored = version.files.get(path).ok_or(NOT_FOUND)?;
-        Ok(FrameFile {
-            content_type: stored.content_type,
-            bytes: stored.bytes.to_vec(),
-            policy,
-        })
-    }
-}
-
-#[cfg(feature = "testkit")]
-impl Frames<'_> {
-    /// What `file` serves a frame whose row is `frame`, for a test that has
-    /// no Sanctum to open one in. A home serves a frame through `file`
-    /// alone, which reads the row itself.
-    pub fn serve(&self, frame: &FrameContext, path: &str) -> Result<FrameFile, Refusal> {
-        self.of_frame(frame, path)
+            return Err(NOT_FOUND);
+        }
+        let (sanctum, path) = (self.sanctum.clone(), path.to_owned());
+        let read = self.sanctum.store().read(move |tx| {
+            // The frame's own row names the version, and the path reads
+            // nothing else of the home.
+            let open = sanctum.frames().enter(tx, frame).map_err(|_| NOT_FOUND)?;
+            let home = tx.home::<CompendiumTables>();
+            let found = rows::file(&home, open.entry(), open.manifest(), &path)?;
+            let (manifest, stored_as, bytes) = found.ok_or(NOT_FOUND)?;
+            let served = content_type(&path).filter(|served| *served == stored_as);
+            Ok(FrameFile {
+                content_type: served.ok_or(NOT_FOUND)?,
+                bytes,
+                policy: manifest.frame_policy().ok_or(NOT_FOUND)?,
+            })
+        });
+        read.await
     }
 }

@@ -7,14 +7,13 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx, ScopedRead};
+use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 use prima::task::BoxFuture;
 use prima::{Generation, Refusal, RunId};
 use sanctum::{ToolFacts, ToolProxy};
 
 use crate::locus::LocusClient;
-use crate::rows::{Rows, Run};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -54,29 +53,23 @@ pub trait PackSource: Send + Sync {
     ) -> Result<Vec<PackMount>, Refusal>;
 }
 
-/// Which attempt of each run is open, by the rows of one opening: the one
-/// it was made with, and never another's.
-#[derive(Clone)]
-pub struct Fences {
-    rows: Rows,
-}
+/// Which attempt of each run is open, as the rows it is asked in say.
+pub struct Fences;
 
 impl Fences {
-    /// The fences of the opening whose runs are `rows`.
-    pub fn new(rows: &Rows) -> Self {
-        Self { rows: rows.clone() }
-    }
-
     /// Whether `run` is one of `rows` and `attempt` is the one it has open:
     /// not one that ended, was taken over, or never was.
+    ///
+    /// `rows` tell no time. An attempt nobody holds any more is ended by
+    /// whoever next looks at it with a clock, which each call of its
+    /// runner and Opus's own upkeep do, and holds until then.
     pub fn holds(
         &self,
         rows: &AthanorRead<'_, '_>,
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        let open = |run: &mut Run| !run.ended() && run.fence == attempt;
-        Ok(self.rows.0.of(rows.scope(), run, open) == Some(true))
+        Ok(crate::rows::holds(rows, run, attempt.get())?)
     }
 }
 
