@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   thread.stop:
-    summary: Stop what your Aqua is doing in a thread of yours.
+    summary: Stop what your Aqua is doing in one of your threads.
     effect: write
     planes: [external]
     caller: any
