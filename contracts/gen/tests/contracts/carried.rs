@@ -82,18 +82,30 @@ fn every_carried_vector_is_where_it_was() {
     for name in &carried.redrawn {
         assert!(vectors.contains(&name), "{name} is redrawn and not listed");
     }
-    // One that comes, one that goes and one that is given twice are noticed.
-    let mut planted = found.clone();
-    planted.retain(|name| name != "link.json");
-    planted.push("another.json".to_owned());
-    let mut twice = self::carried();
-    let again = ("mcp_wire".to_owned(), BTreeSet::new());
-    twice.groups[0].files.extend([again]);
+}
+
+#[test]
+fn apart_reports_duplicate_missing_and_unlisted_files() {
+    let carried = Carried {
+        comment: String::new(),
+        folder: String::new(),
+        groups: vec![Group {
+            pins: String::new(),
+            awaited_by: BTreeSet::new(),
+            files: BTreeMap::from([
+                ("alpha".to_owned(), BTreeSet::new()),
+                ("beta".to_owned(), BTreeSet::new()),
+            ]),
+        }],
+        redrawn: BTreeSet::new(),
+        beside: vec!["alpha.json".to_owned()],
+    };
+    let found = ["alpha.json".to_owned(), "another.json".to_owned()];
     assert_eq!(
-        apart(&twice, &planted),
+        apart(&carried, &found),
         [
-            "mcp_wire.json is listed twice",
-            "link.json is listed and not there",
+            "alpha.json is listed twice",
+            "beta.json is listed and not there",
             "another.json is there and not listed",
         ]
     );
