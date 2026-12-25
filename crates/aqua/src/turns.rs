@@ -12,28 +12,39 @@ use aqua_core::{
     BrainRequest, Decision, Delta, EndReason, Message, OwnThreadKind, Phase, StopReason, ToolCall,
     Transcript, TurnEvent, TurnState, step,
 };
-use arca::{AthanorTx, ScopedRead, ScopedTx, Value, WallTime};
+use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use opus::Opus;
 use prima::{
-    Class, Generation, PersonId, Reason, Refusal, RunId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
+    Class, Generation, PersonId, Reason, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId,
+    ThreadRef, TurnId,
 };
+use sanctum::{Admitted, Execution};
 
 use crate::brain;
 use crate::messages::{self, By};
+use crate::ops::MessageSend;
 use crate::tables::{
     ADD_STEP, ADD_TURN, EVENTS, LAST_STEP, LAST_TURN, MessageRow, NOTE_RUN, PENDING_STEPS,
     SAVE_TURN, SETTLE_STEP, StepRow, TURN, TurnRow, integer, json, maybe,
 };
 
 /// The turns somebody carries on in this opening. A live turn that is none
-/// of them was left so when the home was closed on it, or when the right it
-/// was carried on under ended.
+/// of them was left so when the home was closed on it, or when it let go of
+/// its person or of the paired chat they asked by.
 #[derive(Clone, Default)]
 pub(crate) struct Carried(Arc<Mutex<BTreeSet<TurnId>>>);
 
-/// One of them, for as long as this is kept.
+/// One of them, for as long as this is kept, and what it goes on under: its
+/// person's place in the home, whatever became of the session they asked in,
+/// and the standing that asked for them, if one did.
 pub(crate) struct Carrying {
-    turn: TurnId,
+    pub(crate) turn: TurnId,
+    pub(crate) person: PersonId,
+    pub(crate) standing: Option<StandingId>,
+    /// Of the step it is at.
+    fence: Mutex<Generation>,
+    /// A call that asked for it.
+    pub(crate) call: Arc<Admitted<MessageSend>>,
     all: Carried,
 }
 
@@ -41,19 +52,24 @@ impl Carried {
     fn held(&self) -> MutexGuard<'_, BTreeSet<TurnId>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    fn begin(&self, turn: TurnId) -> Carrying {
-        self.held().insert(turn);
-        Carrying {
-            turn,
-            all: self.clone(),
-        }
-    }
 }
 
 impl Carrying {
-    pub(crate) fn turn(&self) -> TurnId {
-        self.turn
+    pub(crate) fn fence(&self) -> Generation {
+        *self.fence.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The turn has come to the step of `fence`.
+    pub(crate) fn comes_to(&self, fence: Generation) {
+        *self.fence.lock().unwrap_or_else(PoisonError::into_inner) = fence;
+    }
+
+    /// The step of `fence`, as Sanctum asks who holds it.
+    pub(crate) fn step(&self, fence: Generation) -> Execution {
+        Execution::Turn {
+            turn: self.turn,
+            fence,
+        }
     }
 
     /// Nobody carries it on any more.
@@ -79,8 +95,7 @@ const NOT_DECIDED: Refusal = Refusal::new(
 
 /// What a turn waits to have done, and what it is done under.
 pub(crate) struct Open {
-    pub(crate) turn: TurnId,
-    pub(crate) person: PersonId,
+    turn: TurnId,
     /// The step is this turn's for as long as the turn is at it.
     pub(crate) fence: Generation,
     seq: u64,
@@ -88,6 +103,14 @@ pub(crate) struct Open {
     /// The run that does it, once one was started.
     pub(crate) run: Option<RunId>,
     pub(crate) work: Work,
+}
+
+/// Where a turn is once a step of it has landed.
+pub(crate) enum Landed {
+    /// At its next, of this fence.
+    At(Generation),
+    /// It ended, and the turn that answers what was said meanwhile began.
+    Ended(Option<Carrying>),
 }
 
 pub(crate) enum Work {
@@ -119,7 +142,6 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
     };
     Ok(Some(Open {
         turn,
-        person: row.person,
         fence: row.fence,
         seq: step.seq,
         idem: step.idem,
@@ -147,18 +169,17 @@ fn is_live(phase: &Phase) -> bool {
 /// `aqua_turns` and `aqua_steps`.
 pub(crate) struct Turns<'r, 't, 'x> {
     pub(crate) rows: &'r AthanorTx<'t, 'x>,
-    pub(crate) at: WallTime,
     pub(crate) opus: &'r Opus,
     pub(crate) carried: &'r Carried,
 }
 
 impl Turns<'_, '_, '_> {
     /// Begins a turn that answers what `thread` holds unanswered, unless one
-    /// goes on there: that one's end begins the next.
+    /// goes on there: that one's end begins the next. `call` asked for it.
     pub(crate) fn begin(
         &self,
         thread: ThreadId,
-        person: PersonId,
+        call: &Arc<Admitted<MessageSend>>,
     ) -> Result<Option<Carrying>, Refusal> {
         let last = self.last(thread)?;
         let answered = last.as_ref().map_or(Seq(0), |turn| turn.asked);
@@ -183,9 +204,9 @@ impl Turns<'_, '_, '_> {
         });
         let transcript = Transcript(before.collect());
         let turn = TurnRow {
-            id: TurnId::mint(self.at.0, messages::random()?),
+            id: TurnId::mint(self.rows.now().0, messages::random()?),
             thread,
-            person,
+            person: question.person,
             seq: messages::next(self.rows, ThreadRef::Own(thread))?,
             asked: question.seq,
             fence: Generation::FIRST,
@@ -205,26 +226,35 @@ impl Turns<'_, '_, '_> {
             },
         };
         self.add(&turn)?;
-        let carrying = self.carried.begin(turn.id);
-        self.take(turn, None, vec![TurnEvent::UserMessage(told(question))])?;
+        self.carried.held().insert(turn.id);
+        let carrying = Carrying {
+            turn: turn.id,
+            person: question.person,
+            standing: question.standing,
+            fence: Mutex::new(turn.fence),
+            call: call.clone(),
+            all: self.carried.clone(),
+        };
+        let turn = self.take(turn, None, vec![TurnEvent::UserMessage(told(question))])?;
+        carrying.comes_to(turn.fence);
         Ok(Some(carrying))
     }
 
-    /// Says what the step `of` came to, if the turn is still at it, and
-    /// begins the next turn if this one's end leaves something unanswered.
+    /// Says what the step `of` came to, and begins the next turn if this
+    /// one's end leaves something unanswered. The turn is at that step, by
+    /// which these rows were entered.
     pub(crate) fn land(
         &self,
         of: &Open,
         events: Vec<TurnEvent>,
-    ) -> Result<Option<Carrying>, Refusal> {
-        let Some(turn) = self.at(of)? else {
-            return Ok(None);
-        };
-        let (thread, person) = (turn.thread, turn.person);
-        match self.take(turn, Some(of.seq), events)? {
-            Phase::Ended(_) => self.begin(thread, person),
-            Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => Ok(None),
-        }
+        by: &Carrying,
+    ) -> Result<Landed, Refusal> {
+        let turn = self.take(self.turn(of.turn)?, Some(of.seq), events)?;
+        Ok(if turn.live {
+            Landed::At(turn.fence)
+        } else {
+            Landed::Ended(self.begin(turn.thread, &by.call)?)
+        })
     }
 
     /// Ends what goes on in `thread`, and says which turn it was: none when
@@ -239,12 +269,8 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Writes down the run that does the step `of`, which the turn's end
-    /// ends. One started for a step that is over is ended here.
-    pub(crate) fn note(&self, of: &Open, run: RunId) -> Result<bool, Refusal> {
-        if self.at(of)?.is_none() {
-            self.opus.runs().end(self.rows, run)?;
-            return Ok(false);
-        }
+    /// ends.
+    pub(crate) fn note(&self, of: &Open, run: RunId) -> Result<(), Refusal> {
         let (turn, run) = (of.turn.to_string(), run.to_string());
         let noted = [
             ("turn", Value::Text(&turn)),
@@ -252,7 +278,7 @@ impl Turns<'_, '_, '_> {
             ("run", Value::Text(&run)),
         ];
         self.rows.run(NOTE_RUN, noted)?;
-        Ok(true)
+        Ok(())
     }
 
     fn last(&self, thread: ThreadId) -> Result<Option<TurnRow>, Refusal> {
@@ -260,12 +286,10 @@ impl Turns<'_, '_, '_> {
         Ok(self.rows.one(LAST_TURN, [("thread", Value::Text(&id))])?)
     }
 
-    /// The turn of `of`, if it is still at that step.
-    fn at(&self, of: &Open) -> Result<Option<TurnRow>, Refusal> {
-        let id = of.turn.to_string();
-        let row: Option<TurnRow> = self.rows.one(TURN, [("turn", Value::Text(&id))])?;
-        // An end raises the fence too.
-        Ok(row.filter(|row| row.fence == of.fence))
+    fn turn(&self, id: TurnId) -> Result<TurnRow, Refusal> {
+        let id = id.to_string();
+        let row = self.rows.one(TURN, [("turn", Value::Text(&id))])?;
+        row.ok_or(NOT_DECIDED)
     }
 
     /// Everything `events` do to `turn`: what is decided is written, and
@@ -275,7 +299,7 @@ impl Turns<'_, '_, '_> {
         mut turn: TurnRow,
         landed: Option<u64>,
         events: Vec<TurnEvent>,
-    ) -> Result<Phase, Refusal> {
+    ) -> Result<TurnRow, Refusal> {
         if let Some(seq) = landed {
             self.settle(turn.id, seq, "done")?;
         }
@@ -297,7 +321,7 @@ impl Turns<'_, '_, '_> {
         }
         turn.fence = turn.fence.next().ok_or(NOT_DECIDED)?;
         self.save(&turn)?;
-        Ok(turn.state.phase)
+        Ok(turn)
     }
 
     /// Writes one decision down. A message is posted by that; a brain or a
@@ -308,13 +332,7 @@ impl Turns<'_, '_, '_> {
             Decision::CallTool(call) => ("call_tool", Some(call.id.0.as_str()), "pending"),
             Decision::PostMessage(message) => {
                 let by = By::Aqua(turn.person, turn.id, &turn.state.read_scopes);
-                messages::add(
-                    self.rows,
-                    self.at,
-                    ThreadRef::Own(turn.thread),
-                    &by,
-                    message,
-                )?;
+                messages::add(self.rows, ThreadRef::Own(turn.thread), &by, message)?;
                 ("post_message", None, "done")
             }
             Decision::EndTurn(_) => ("end_turn", None, "done"),
@@ -336,7 +354,7 @@ impl Turns<'_, '_, '_> {
             ("idem", Value::Text(&idem)),
             ("run_id", Value::Null),
             ("outcome", Value::Text(outcome)),
-            ("at", integer(self.at.0)),
+            ("at", integer(self.rows.now().0)),
         ];
         self.rows.run(ADD_STEP, row)?;
         Ok(())
@@ -385,7 +403,7 @@ impl Turns<'_, '_, '_> {
             ("live", integer(turn.live.into())),
             ("shown", Value::Text(&turn.shown)),
             ("state", Value::Text(&state)),
-            ("at", integer(self.at.0)),
+            ("at", integer(self.rows.now().0)),
         ];
         self.rows.run(ADD_TURN, row)?;
         Ok(())
@@ -400,7 +418,7 @@ impl Turns<'_, '_, '_> {
             ("live", integer(turn.live.into())),
             ("shown", Value::Text(&turn.shown)),
             ("state", Value::Text(&state)),
-            ("at", integer(self.at.0)),
+            ("at", integer(self.rows.now().0)),
         ];
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);

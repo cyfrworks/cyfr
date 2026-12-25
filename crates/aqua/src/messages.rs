@@ -4,9 +4,10 @@
 //! The threads that are a person's own, and the messages of every thread.
 
 use aqua_core::NewMessage;
-use arca::{AthanorTx, ScopedRead, ScopedTx, Value, WallTime};
+use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use prima::{
-    Class, MessageId, PersonId, Reason, Refusal, ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
+    Actor, Class, MessageId, PersonId, Reason, Refusal, ScopeSet, Seq, StandingId, ThreadId,
+    ThreadRef, TurnId,
 };
 use sanctum::{Admitted, CallKey};
 
@@ -43,8 +44,9 @@ pub(crate) fn holds(rows: &impl ScopedRead, thread: ThreadId) -> Result<(), Refu
 
 /// Today's Daily thread, made if this is the first that is said in it. A day
 /// is one of UTC.
-fn daily(rows: &AthanorTx<'_, '_>, at: WallTime) -> Result<ThreadId, Refusal> {
+fn daily(rows: &AthanorTx<'_, '_>) -> Result<ThreadId, Refusal> {
     const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+    let at = rows.now();
     let day = integer(at.0 / DAY_MS);
     if let Some(ThreadRow(thread)) = rows.one(DAILY, [("day", day)])? {
         return Ok(thread);
@@ -94,23 +96,36 @@ pub(crate) fn next(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Seq, Ref
 
 /// Who says a message, and from what.
 pub(crate) enum By<'a> {
-    Person(PersonId, Option<&'a CallKey>),
+    /// Whoever makes this call.
+    Caller(&'a Admitted<MessageSend>),
     /// Their Aqua, in a turn that drew on these.
     Aqua(PersonId, TurnId, &'a ScopeSet),
 }
 
+/// What acts for its person in `call`, when they are not there.
+fn standing(call: &Admitted<MessageSend>) -> Option<StandingId> {
+    match call.actor() {
+        Actor::Standing { id, .. } => Some(id),
+        Actor::Person(_) | Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => None,
+    }
+}
+
 pub(crate) fn add(
     rows: &impl ScopedTx,
-    at: WallTime,
     thread: ThreadRef,
     by: &By<'_>,
     message: &NewMessage,
 ) -> Result<MessageId, Refusal> {
+    let at = rows.now();
     let id = MessageId::mint(at.0, random()?);
     let nothing = ScopeSet::new();
-    let (author, person, key, turn, sources) = match by {
-        By::Person(person, key) => ("person", person, *key, None, &nothing),
-        By::Aqua(person, turn, read) => ("aqua", person, None, Some(turn.to_string()), *read),
+    let (author, person, turn, sources) = match by {
+        By::Caller(call) => ("person", call.person(), None, &nothing),
+        By::Aqua(person, turn, read) => ("aqua", *person, Some(turn.to_string()), *read),
+    };
+    let (key, standing) = match by {
+        By::Caller(call) => (call.key(), standing(call).map(|id| id.to_string())),
+        By::Aqua(..) => (None, None),
     };
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
@@ -119,6 +134,7 @@ pub(crate) fn add(
         ("seq", integer(next(rows, thread)?.0)),
         ("message_id", Value::Text(&message_id)),
         ("person_id", Value::Text(&person)),
+        ("standing_id", maybe(standing.as_deref())),
         ("author", Value::Text(author)),
         ("body", Value::Text(&message.body)),
         ("turn_id", maybe(turn.as_deref())),
@@ -144,7 +160,6 @@ pub(crate) fn sent(rows: &impl ScopedRead, key: &CallKey) -> Result<Option<Messa
 /// Says in `thread` what the call says, once however often it is made.
 pub(crate) fn say(
     rows: &impl ScopedTx,
-    at: WallTime,
     thread: ThreadRef,
     op: &Admitted<MessageSend>,
     message: &NewMessage,
@@ -154,35 +169,28 @@ pub(crate) fn say(
     {
         return Ok(said.id);
     }
-    add(
-        rows,
-        at,
-        thread,
-        &By::Person(op.person(), op.key()),
-        message,
-    )
+    add(rows, thread, &By::Caller(op), message)
 }
 
 pub struct Messages;
 
 impl Messages {
     /// Posts what the call says in the thread of its person's own that it
-    /// names, or in the Daily one of `at`. The same call twice posts once:
-    /// its key names the message.
+    /// names, or in today's Daily one. The same call twice posts once: its
+    /// key names the message.
     pub fn post(
         tx: &AthanorTx<'_, '_>,
-        at: WallTime,
         op: &Admitted<MessageSend>,
-        message: &NewMessage,
+        message: NewMessage,
     ) -> Result<MessageId, Refusal> {
         let thread = match op.args().thread {
-            None => daily(tx, at)?,
+            None => daily(tx)?,
             Some(ThreadRef::Own(thread)) => {
                 holds(tx, thread)?;
                 thread
             }
             Some(ThreadRef::Shared(_)) => return Err(NO_THREAD),
         };
-        say(tx, at, ThreadRef::Own(thread), op, message)
+        say(tx, ThreadRef::Own(thread), op, &message)
     }
 }

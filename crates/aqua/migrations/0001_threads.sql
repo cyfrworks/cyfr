@@ -23,6 +23,8 @@ CREATE TABLE aqua_messages (
     message_id TEXT NOT NULL,
     -- Who said it, or whose Aqua did.
     person_id TEXT NOT NULL,
+    -- What said it for them, when they were not there: a paired chat.
+    standing_id TEXT,
     author TEXT NOT NULL CHECK (author IN ('person', 'aqua')),
     body TEXT NOT NULL,
     -- The turn it was said in, for Aqua's.

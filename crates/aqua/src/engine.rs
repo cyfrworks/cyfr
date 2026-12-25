@@ -13,24 +13,18 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use aqua_core::{BrainEnd, ToolCall, ToolOutcome, TurnEvent, heard};
-use arca::{AthanorTx, Head, Lane, Store, WallTime};
+use arca::{AthanorRead, AthanorTx, Head, Lane, Store};
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::task::{Exit, Token};
-use prima::{Class, OpName, Operation as _, Reason, Refusal, RunId, ScopeSet};
-use sanctum::{Admitted, Caller, RawCall, Sanctum, TurnClaim};
+use prima::{Class, Generation, OpName, Operation as _, Reason, Refusal, RunId, ScopeSet};
+use sanctum::{Caller, RawCall, Sanctum, TurnClaim};
 use serde_json::value::RawValue;
 
 use crate::brain;
-use crate::ops::MessageSend;
 use crate::tables::EVENTS;
-use crate::turns::{self, Carried, Carrying, Open, Turns, Work};
-
-/// The right a turn goes on under: that of the message it answers. It is
-/// read again in every transaction, so a turn does nothing more once its
-/// person's right, or the session they asked in, has ended.
-pub(crate) type Right = Arc<Admitted<MessageSend>>;
+use crate::turns::{self, Carried, Carrying, Landed, Open, Turns, Work};
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
@@ -81,33 +75,27 @@ impl Engine {
         self.sanctum.store()
     }
 
-    /// The turns of `rows`, written at `at`.
-    pub(crate) fn turns<'r, 't, 'x>(
-        &'r self,
-        rows: &'r AthanorTx<'t, 'x>,
-        at: WallTime,
-    ) -> Turns<'r, 't, 'x> {
+    pub(crate) fn turns<'r, 't, 'x>(&'r self, rows: &'r AthanorTx<'t, 'x>) -> Turns<'r, 't, 'x> {
         Turns {
             rows,
-            at,
             opus: &self.opus,
             carried: &self.carried,
         }
     }
 
-    /// Carries `turn` on in the background, under `right`.
-    pub(crate) fn start(&self, right: Right, turn: Carrying) {
+    /// Carries `turn` on in the background.
+    pub(crate) fn start(&self, turn: Carrying) {
         let (engine, turn) = (self.clone(), Arc::new(turn));
         let work = move |token: Token| {
-            let (engine, right, turn) = (engine.clone(), right.clone(), turn.clone());
-            let carried = async move { engine.carry(&right, &turn, &token).await };
+            let (engine, turn) = (engine.clone(), turn.clone());
+            let carried = async move { engine.carry(&turn, &token).await };
             Box::pin(carried) as prima::task::BoxFuture<'static, Exit>
         };
         self.sanctum.tasks().run("aqua.turn", Box::new(work));
     }
 
-    async fn carry(&self, right: &Right, turn: &Carrying, token: &Token) -> Exit {
-        match self.steps(right, turn, token).await {
+    async fn carry(&self, turn: &Arc<Carrying>, token: &Token) -> Exit {
+        match self.steps(turn, token).await {
             Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
                 Exit::Fault(why.reason)
             }
@@ -119,49 +107,70 @@ impl Engine {
         }
     }
 
-    async fn steps(&self, right: &Right, turn: &Carrying, token: &Token) -> Result<(), Refusal> {
-        let id = turn.turn();
+    async fn steps(&self, turn: &Arc<Carrying>, token: &Token) -> Result<(), Refusal> {
         loop {
-            let held = right.clone();
-            let at = self
-                .store()
-                .read(move |tx| turns::open(&tx.athanor(&held.enter(tx)?), id));
-            let Some(open) = at.await? else {
+            let id = turn.turn;
+            let open = self.read(turn, turn.fence(), move |_, rows| turns::open(rows, id));
+            let Some(Some(open)) = open.await? else {
                 return Ok(());
             };
             let open = Arc::new(open);
-            let Some(events) = self.does(right, &open, token).await? else {
-                if token.is_cancelled() {
+            let Some(events) = self.does(turn, &open, token).await? else {
+                return Ok(());
+            };
+            let (fence, by) = (open.fence, turn.clone());
+            let landed = self.write(turn, fence, move |turns| turns.land(&open, events, &by));
+            match landed.await? {
+                Some(Landed::At(fence)) => turn.comes_to(fence),
+                Some(Landed::Ended(next)) => {
+                    if let Some(next) = next {
+                        self.start(next);
+                    }
                     return Ok(());
                 }
-                continue;
-            };
-            let landed = self.write(right, move |turns| turns.land(&open, events));
-            if let Some(next) = landed.await? {
-                self.start(right.clone(), next);
+                None => return Ok(()),
             }
         }
     }
 
-    /// Runs `f` on the turns of `right`'s person, in one transaction.
+    /// Runs `f` on the rows of `turn`'s person, opened by its step of
+    /// `fence`. None when it is at that step no more.
+    async fn read<T: Send + 'static>(
+        &self,
+        turn: &Arc<Carrying>,
+        fence: Generation,
+        f: impl FnOnce(&Self, &AthanorRead<'_, '_>) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<Option<T>, Refusal> {
+        let (engine, turn) = (self.clone(), turn.clone());
+        let read = self.store().read(move |tx| {
+            let (sanctum, step) = (&engine.sanctum, turn.step(fence));
+            let grant = sanctum.enter_execution(tx, turn.person, step, turn.standing)?;
+            f(&engine, &tx.athanor(&grant))
+        });
+        unless_over(read.await)
+    }
+
+    /// The same, for writing what happens to the turn.
     async fn write<T: Send + 'static>(
         &self,
-        right: &Right,
+        turn: &Arc<Carrying>,
+        fence: Generation,
         f: impl FnOnce(&Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
-    ) -> Result<T, Refusal> {
-        let (engine, right) = (self.clone(), right.clone());
+    ) -> Result<Option<T>, Refusal> {
+        let (engine, turn) = (self.clone(), turn.clone());
         let written = self.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&right.enter(tx)?);
-            f(&engine.turns(&rows, tx.now()))
+            let (sanctum, step) = (&engine.sanctum, turn.step(fence));
+            let grant = sanctum.enter_execution(tx, turn.person, step, turn.standing)?;
+            f(&engine.turns(&tx.athanor(&grant)))
         });
-        written.await
+        unless_over(written.await)
     }
 
     /// Does one step, and answers what that is to its turn. None when the
     /// turn is at it no more, or `token` was cancelled.
     async fn does(
         &self,
-        right: &Right,
+        turn: &Arc<Carrying>,
         open: &Arc<Open>,
         token: &Token,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
@@ -177,7 +186,7 @@ impl Engine {
         };
         let came = match (name, raw) {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
-            (Ok(name), Ok(raw)) => self.calls(right, open, name, raw, token).await?,
+            (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
         };
         Ok(came.map(|came| match &open.work {
             Work::Brain(_) => brain_said(came),
@@ -189,7 +198,7 @@ impl Engine {
     /// is answered by the run's end.
     async fn calls(
         &self,
-        right: &Right,
+        turn: &Arc<Carrying>,
         open: &Arc<Open>,
         name: OpName,
         raw: RawCall,
@@ -200,7 +209,7 @@ impl Engine {
             // It was started before whoever did this started over.
             Some(run) => run,
             None => {
-                let claim = TurnClaim::new(open.turn, open.fence, open.person);
+                let claim = TurnClaim::new(turn.turn, open.fence, turn.person);
                 let raw = RawCall {
                     idem: Some(open.idem.clone()),
                     ..raw
@@ -214,20 +223,34 @@ impl Engine {
                 let started = serde_json::from_str(answer.get()).map_err(|_| UNREADABLE)?;
                 let RunStartAnswer::Started { run } = started;
                 let of = open.clone();
-                let noted = self.write(right, move |turns| turns.note(&of, run));
-                if !noted.await? {
+                let noted = self.write(turn, of.fence, move |turns| turns.note(&of, run));
+                if noted.await?.is_none() {
+                    self.recalls(turn, run).await;
                     return Ok(None);
                 }
                 run
             }
         };
-        self.ended(right, open, run, token).await
+        self.ended(turn, open, run, token).await
+    }
+
+    /// Ends `run`, which was on its way when its turn ended. A turn that has
+    /// ended opens nothing, so this goes by the right of the call that asked
+    /// for it. Where that has ended too, the run ends by itself and nobody
+    /// waits for it.
+    async fn recalls(&self, turn: &Arc<Carrying>, run: RunId) {
+        let (engine, turn) = (self.clone(), turn.clone());
+        let ended = self.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&turn.call.enter(tx)?);
+            engine.opus.runs().end(&rows, run)
+        });
+        let _: Result<(), Refusal> = ended.await;
     }
 
     /// How `run` ended, once it has.
     async fn ended(
         &self,
-        right: &Right,
+        turn: &Arc<Carrying>,
         open: &Arc<Open>,
         run: RunId,
         token: &Token,
@@ -238,14 +261,8 @@ impl Engine {
             for head in &mut heads {
                 head.borrow_and_update();
             }
-            let (engine, right, of) = (self.clone(), right.clone(), open.clone());
-            let seen = self.store().read(move |tx| {
-                let rows = tx.athanor(&right.enter(tx)?);
-                let at = turns::open(&rows, of.turn)?;
-                if at.is_none_or(|at| at.fence != of.fence) {
-                    return Ok(None);
-                }
-                engine.opus.runs().get(&rows, run).map(Some)
+            let seen = self.read(turn, open.fence, move |engine, rows| {
+                engine.opus.runs().get(rows, run)
             });
             match seen.await? {
                 None => return Ok(None),
@@ -277,6 +294,15 @@ pub(crate) async fn either(a: impl Future, b: impl Future) {
         }
     })
     .await;
+}
+
+/// What was done, or none when the turn is no more at the step it was done
+/// by: it was stopped, or somebody else landed that step.
+fn unless_over<T>(done: Result<T, Refusal>) -> Result<Option<T>, Refusal> {
+    match done {
+        Err(why) if why.class == Class::Stale => Ok(None),
+        done => done.map(Some),
+    }
 }
 
 fn arguments(call: &ToolCall) -> Result<RawCall, Refusal> {

@@ -42,21 +42,21 @@ fn posted(rows: &impl ScopedRead, id: MessageId) -> Result<MessageRow, Refusal> 
 fn receive(
     engine: &Engine,
     tx: &WriteTx<'_>,
-    call: &Admitted<MessageSend>,
+    call: &Arc<Admitted<MessageSend>>,
 ) -> Result<(MessageSendAnswer, Option<Carrying>), Refusal> {
     let message = NewMessage {
         body: call.args().body.clone(),
     };
     if let Some(at @ ThreadRef::Shared(thread)) = call.args().thread {
         let rows = tx.shared(&call.seat(tx, thread)?);
-        let id = messages::say(&rows, tx.now(), at, call, &message)?;
+        let id = messages::say(&rows, at, call, &message)?;
         return Ok((sent(&posted(&rows, id)?), None));
     }
     let rows = tx.athanor(&call.enter(tx)?);
-    let id = Messages::post(&rows, tx.now(), call, &message)?;
+    let id = Messages::post(&rows, call, message)?;
     let said = posted(&rows, id)?;
     let turn = match said.thread {
-        ThreadRef::Own(thread) => engine.turns(&rows, tx.now()).begin(thread, call.person())?,
+        ThreadRef::Own(thread) => engine.turns(&rows).begin(thread, call)?,
         ThreadRef::Shared(_) => None,
     };
     Ok((sent(&said), turn))
@@ -68,12 +68,11 @@ impl MessageHandlers for Aqua {
         call: Admitted<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(async move {
-            let (engine, right) = (self.engine.clone(), Arc::new(call));
-            let call = right.clone();
+            let (engine, call) = (self.engine.clone(), Arc::new(call));
             let received = move |tx: &WriteTx<'_>| receive(&engine, tx, &call);
             let (answer, turn) = self.engine.store().write(Lane::Normal, received).await?;
             if let Some(turn) = turn {
-                self.engine.start(right, turn);
+                self.engine.start(turn);
             }
             Ok(answer)
         })
@@ -100,7 +99,7 @@ impl ThreadHandlers for Aqua {
             let rows = tx.athanor(&call.enter(tx)?);
             let thread = call.args().thread;
             messages::holds(&rows, thread)?;
-            let stopped = engine.turns(&rows, tx.now()).stop(thread)?;
+            let stopped = engine.turns(&rows).stop(thread)?;
             Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
                 ThreadStopAnswer::Stopped { turn }
             }))

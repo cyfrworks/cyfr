@@ -3,6 +3,8 @@
 
 //! Aqua as another crate sees it.
 
+#[path = "aqua/live.rs"]
+mod live;
 #[path = "aqua/turns.rs"]
 mod turns;
 

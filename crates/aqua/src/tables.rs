@@ -7,7 +7,9 @@ use std::str::FromStr;
 
 use aqua_core::TurnState;
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
-use prima::{Generation, MessageId, PersonId, RunId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId};
+use prima::{
+    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, StandingId, ThreadId, ThreadRef, TurnId,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -31,7 +33,8 @@ arca::statements! { AquaTables;
     ADD_THREAD = insert aqua_threads (thread_id, kind, day, at);
 
     ADD_MESSAGE = insert aqua_messages (
-        thread_id, seq, message_id, person_id, author, body, turn_id, source_scopes, idem, at
+        thread_id, seq, message_id, person_id, standing_id, author, body, turn_id, source_scopes,
+        idem, at
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -124,6 +127,7 @@ pub(crate) struct MessageRow {
     pub(crate) seq: Seq,
     pub(crate) id: MessageId,
     pub(crate) person: PersonId,
+    pub(crate) standing: Option<StandingId>,
     pub(crate) by_aqua: bool,
     pub(crate) body: String,
     pub(crate) source_scopes: ScopeSet,
@@ -137,6 +141,7 @@ impl Record for MessageRow {
             seq: Seq(number(row, "seq")?),
             id: parsed(row, "message_id")?,
             person: parsed(row, "person_id")?,
+            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             by_aqua: row.text("author")? == "aqua",
             body: row.text("body")?.to_owned(),
             source_scopes: read_json(row, "source_scopes")?,

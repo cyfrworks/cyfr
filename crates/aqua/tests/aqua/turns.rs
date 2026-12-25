@@ -23,11 +23,12 @@ use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::task::{BoxFuture, Exit, Tasks, Token, Work};
 use prima::{
-    Catalog, Class, GateRejection, Generation, OpName, PersonId, Reason, Refusal, RunId, ScopeId,
-    ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
+    Class, GateRejection, Generation, OpName, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet,
+    Seq, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{
-    AllowGate, Decisions, NoQuota, Nothing, Parts, athanor_of, channel, people, person, signed_in,
+    AllowGate, Decisions, NoQuota, Nothing, Parts, Rights, athanor_of, channel, people, person,
+    signed_in,
 };
 use sanctum::{
     Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall, RawSubject,
@@ -100,29 +101,45 @@ impl Tasks for Handed {
     }
 }
 
-struct Home {
-    sanctum: Arc<Sanctum>,
+pub(crate) struct Home {
+    pub(crate) sanctum: Arc<Sanctum>,
     aqua: Arc<Aqua>,
-    runs: Scripted,
+    pub(crate) runs: Scripted,
     owners: Arc<Owners>,
     tasks: Arc<Handed>,
     decisions: Decisions,
+    rights: Rights,
 }
 
+/// A home whose people may do what they ask, until a test says otherwise.
 fn home(runs: Scripted) -> Home {
-    let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
-    let decisions = Decisions::default();
+    let (rights, decisions) = (Rights::default(), Decisions::default());
     let gate = AllowGate {
+        rights: rights.clone(),
         decisions: decisions.clone(),
         ..AllowGate::default()
     };
-    let sanctum = Arc::new(gate.sanctum(Parts {
-        catalog: opus::ops::declare(aqua::ops::declare(Catalog::default())),
+    let home = home_of(runs, Parts::default(), |parts| gate.sanctum(parts));
+    Home {
+        rights,
+        decisions,
+        ..home
+    }
+}
+
+/// A home of `parts` and of what Aqua needs beside them, whose Sanctum is
+/// made by `open`.
+pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> Sanctum) -> Home {
+    let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
+    let parts = Parts {
+        catalog: opus::ops::declare(aqua::ops::declare(parts.catalog)),
         handlers: owners.clone(),
         fences: Arc::new(Steps),
         tasks: tasks.clone(),
-        ..Parts::default()
-    }));
+        ..parts
+    };
+    let domains = [compendium::DOMAIN, opus::DOMAIN, aqua::DOMAIN];
+    let sanctum = Arc::new(open(parts.with_domains(&domains)));
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
@@ -134,7 +151,8 @@ fn home(runs: Scripted) -> Home {
         runs,
         owners,
         tasks,
-        decisions,
+        decisions: Decisions::default(),
+        rights: Rights::default(),
     }
 }
 
@@ -150,7 +168,7 @@ fn raw(args: &serde_json::Value, key: &str) -> RawCall {
 }
 
 impl Home {
-    async fn send(
+    pub(crate) async fn send(
         &self,
         caller: &Caller,
         key: &str,
@@ -185,23 +203,23 @@ impl Home {
     }
 
     /// The turn that was begun last, to be carried on.
-    fn begun(&self) -> Option<Work> {
+    pub(crate) fn begun(&self) -> Option<Work> {
         self.tasks.0.lock().unwrap().pop()
     }
 
     /// That turn, carried on once.
-    fn carried(&self) -> Option<BoxFuture<'static, Exit>> {
+    pub(crate) fn carried(&self) -> Option<BoxFuture<'static, Exit>> {
         self.begun().map(|work| work(Token::default()))
     }
 
     /// Carries on every turn there is until it ends.
-    async fn carry(&self) {
+    pub(crate) async fn carry(&self) {
         while let Some(turn) = self.carried() {
             assert_eq!(turn.await, Exit::Done);
         }
     }
 
-    async fn events(
+    pub(crate) async fn events(
         &self,
         caller: &Caller,
         thread: impl Into<Named>,
@@ -214,13 +232,28 @@ impl Home {
     }
 
     /// Everything of `thread` there is to read now, as `who` reads it.
-    async fn read(&self, who: PersonId, thread: impl Into<Named>) -> Vec<(u64, String)> {
+    pub(crate) async fn read(&self, who: PersonId, thread: impl Into<Named>) -> Vec<(u64, String)> {
         let events = self.events(&person(who), thread, None).await;
         waiting(&mut events.unwrap()).await
     }
 
-    /// Something else in the home happened that a turn may wait for.
-    async fn wakes(&self) {
+    /// The fence `turn` of `who`'s is at, while it goes on.
+    pub(crate) async fn fence(&self, who: PersonId, turn: TurnId) -> Option<u64> {
+        use arca::Tx as _;
+        let held = self.sanctum.store().read(move |tx| {
+            let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(who)));
+            let fences = (1..10).filter_map(Generation::new);
+            let held = fences.filter(|at| aqua::ports::Fences.holds(&rows, turn, *at) == Ok(true));
+            Ok::<_, Refusal>(held.map(Generation::get).collect::<Vec<_>>())
+        });
+        held.await.unwrap().pop()
+    }
+
+    /// The run that was started at `at` completes with `answer`, and whoever
+    /// waits for a run is told that one has ended.
+    pub(crate) async fn answers(&self, at: usize, answer: &serde_json::Value) {
+        self.runs
+            .ends(self.run(at), RunEnd::Completed(value(answer)));
         let ended = self.sanctum.store().write(Lane::Normal, |tx| {
             let grant = arca::testkit::athanor(tx, athanor_of(me()));
             use arca::ScopedTx as _;
@@ -235,7 +268,7 @@ impl Home {
     }
 }
 
-struct Named(ThreadRef);
+pub(crate) struct Named(ThreadRef);
 
 impl From<ThreadId> for Named {
     fn from(thread: ThreadId) -> Self {
@@ -250,7 +283,7 @@ impl From<ThreadRef> for Named {
 }
 
 /// Polls `work` until it waits for something that has not happened.
-async fn until_it_waits<T>(work: &mut BoxFuture<'static, T>) -> Option<T> {
+pub(crate) async fn until_it_waits<T>(work: &mut BoxFuture<'static, T>) -> Option<T> {
     let mut quiet = 0;
     // A store answers from a thread of its own, some time after it is asked.
     while quiet < 20 {
@@ -264,7 +297,7 @@ async fn until_it_waits<T>(work: &mut BoxFuture<'static, T>) -> Option<T> {
 }
 
 /// The items that are there, in a word each.
-async fn waiting(events: &mut Source<Event<ThreadEvent>>) -> Vec<(u64, String)> {
+pub(crate) async fn waiting(events: &mut Source<Event<ThreadEvent>>) -> Vec<(u64, String)> {
     let mut read = Vec::new();
     loop {
         let next = tokio::time::timeout(std::time::Duration::from_millis(20), events.next());
@@ -282,7 +315,7 @@ async fn waiting(events: &mut Source<Event<ThreadEvent>>) -> Vec<(u64, String)> 
     }
 }
 
-fn lines<const N: usize>(lines: [(u64, &str); N]) -> Vec<(u64, String)> {
+pub(crate) fn lines<const N: usize>(lines: [(u64, &str); N]) -> Vec<(u64, String)> {
     lines.map(|(seq, line)| (seq, line.to_owned())).to_vec()
 }
 
@@ -290,7 +323,7 @@ fn value(json: &serde_json::Value) -> Value {
     json::read(json.to_string().as_bytes()).unwrap()
 }
 
-fn ended(answer: &serde_json::Value) -> Result<RunState, Refusal> {
+pub(crate) fn ended(answer: &serde_json::Value) -> Result<RunState, Refusal> {
     Ok(RunState::Ended(RunEnd::Completed(value(answer))))
 }
 
@@ -306,7 +339,7 @@ fn model(content: &serde_json::Value) -> serde_json::Value {
     }})
 }
 
-fn says(text: &str) -> serde_json::Value {
+pub(crate) fn says(text: &str) -> serde_json::Value {
     model(&json!([{ "text": text }]))
 }
 
@@ -317,7 +350,7 @@ fn calls(arguments: &str) -> serde_json::Value {
     ]))
 }
 
-fn reads_a_page() -> serde_json::Value {
+pub(crate) fn reads_a_page() -> serde_json::Value {
     let input = json!({ "url": "https://example.com" });
     let call = json!({ "entry": "r:local.http:2.0.4", "function": "api#read", "input": input });
     calls(&call.to_string())
@@ -423,7 +456,7 @@ async fn a_stop_before_an_answer_lands_leaves_nothing_of_the_answer() {
     let read = lines([(1, "person: Hi"), (3, "Stopped")]);
     assert_eq!(home.read(me(), thread).await, read);
     // Whoever carried it on finds that, and says nothing of it.
-    home.wakes().await;
+    home.answers(0, &says("Hello.")).await;
     assert_eq!(carried.await, Exit::Done);
     assert_eq!(home.read(me(), thread).await, read);
     assert!(home.carried().is_none());
@@ -586,9 +619,7 @@ async fn a_turn_that_starts_over_goes_on_where_it_was() {
     drop(carried);
     let mut carried = work(Token::default());
     assert_eq!(until_it_waits(&mut carried).await, None);
-    let end = RunEnd::Completed(value(&says("Hello.")));
-    home.runs.ends(home.run(0), end);
-    home.wakes().await;
+    home.answers(0, &says("Hello.")).await;
     assert_eq!(carried.await, Exit::Done);
     // It asked once.
     assert_eq!(home.runs.started().len(), 1);
@@ -609,9 +640,7 @@ async fn a_step_two_carry_on_lands_once() {
     for carried in &mut both {
         assert_eq!(until_it_waits(carried).await, None);
     }
-    let end = RunEnd::Completed(value(&reads_a_page()));
-    home.runs.ends(home.run(0), end);
-    home.wakes().await;
+    home.answers(0, &reads_a_page()).await;
     let [one, other] = both;
     assert_eq!(tokio::join!(one, other), (Exit::Done, Exit::Done));
     // One brain, one page, and the brain again.
@@ -637,8 +666,12 @@ async fn a_turn_told_to_leave_off_stays_as_it_is_in_its_rows() {
 }
 
 #[tokio::test]
-async fn a_turn_does_nothing_more_once_its_person_signed_out() {
-    let home = home(Scripted::default().then(Ok(RunState::Running)));
+async fn a_turn_goes_on_after_the_session_it_was_asked_in_ended() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&json!({ "ok": "Hello" })))
+        .then(ended(&says("Hello.")));
+    let home = home(script);
     let (phone, sign_out) = signed_in(me());
     let sent = home
         .send(&phone.into(), "k1", json!({ "body": "Hi" }))
@@ -647,12 +680,30 @@ async fn a_turn_does_nothing_more_once_its_person_signed_out() {
     let mut carried = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut carried).await, None);
     sign_out.cancel();
-    let end = RunEnd::Completed(value(&says("Hello.")));
-    home.runs.ends(home.run(0), end);
-    home.wakes().await;
+    home.answers(0, &reads_a_page()).await;
     assert_eq!(carried.await, Exit::Done);
-    let read = lines([(1, "person: Hi"), (2, "Working")]);
+    // What came after was called and written too.
+    assert_eq!(home.runs.started().len(), 3);
+    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
     assert_eq!(home.read(me(), thread).await, read);
+}
+
+#[tokio::test]
+async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Hello.")));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let turn = turn(&home, thread).await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    home.rights.deny(me());
+    home.answers(0, &reads_a_page()).await;
+    assert_eq!(carried.await, Exit::Done);
+    // Its brain asked for a page, and nobody got it or wrote that down.
+    assert_eq!(home.runs.started().len(), 1);
+    assert_eq!(home.fence(me(), turn).await, Some(2));
 }
 
 #[tokio::test]
