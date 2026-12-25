@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 fast product
+
+# What every change of V2 has to pass, in under five minutes: the generated
+# files, the workspace's structure, and the crates and parts of Prism it
+# touches. v2-kernel-fortress.yml adds to it for a change that could mint
+# authority (`workspace-check lane` says which).
+#
+# scripts/v2/measure reads how long a run took from its steps, by the first
+# word of each one's name: Set, Compile, Lint, Check or Test.
+
+on:
+  push:
+    branches: [main]
+    paths: &v2
+      - '.github/workflows/v2-*.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'contracts/**'
+      - 'crates/**'
+      - 'deploy/v2/**'
+      - 'enterprise/**'
+      - 'seed/**'
+      - 'web/**'
+      - 'wit/**'
+      # The vectors both versions read, the parts V2 carries, and the command
+      # line's table.
+      - 'tests/fixtures/**'
+      - 'apps/codex/**'
+      - 'apps/locus/**'
+      - 'scripts/v2/**'
+      # What scripts/v2/stage.sh runs its rows with.
+      - 'scripts/heavy-check.sh'
+      - 'scripts/lib/**'
+  pull_request:
+    paths: *v2
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-fast-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # A pull request's checkout is its merge, and a push to main is one: the
+  # first parent is what the change is from.
+  BASE: HEAD^1
+
+jobs:
+  crates:
+    name: The workspace and the changed crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+      CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+
+      # What main last built. A pull request's own builds are not kept: its
+      # cache would be read by no other.
+      - name: Set out Cargo's cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cargo-cache |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: v2-cargo-${{ runner.os }}-
+
+      - name: Compile contracts-gen and workspace-check
+        run: |
+          mkdir -p target
+          rm -f "$CYFR_LINK_LOG"
+          cargo build --locked -p contracts-gen -p workspace-check
+
+      - name: Check the generated files are the catalog's
+        run: target/debug/contracts-gen check
+
+      - name: Check what the catalog changes
+        run: |
+          set -euo pipefail
+          { echo '### The catalog'; echo '```'; target/debug/contracts-gen diff "$BASE"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check who the crates depend on
+        run: target/debug/workspace-check deps
+
+      - name: Check the lane and what the change needs
+        id: change
+        run: |
+          set -euo pipefail
+          lane="$(target/debug/workspace-check lane --base "$BASE" --contracts-gen target/debug/contracts-gen 2>reasons)" || { cat reasons >&2; exit 1; }
+          affected="$(target/debug/workspace-check affected --base "$BASE")"
+          { echo "### The lane is $lane"; echo '```'; cat reasons; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          packages="$(sed -n 's/^packages=//p' <<<"$affected")"
+          options=
+          for package in $packages; do options="$options -p $package"; done
+          # main's run builds every crate, and the cache it leaves holds them.
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || options=--workspace
+          { echo "options=$options"; sed -n '/^suites=/p' <<<"$affected"; } >>"$GITHUB_OUTPUT"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check the licence headers and the retired names
+        run: |
+          python3 -I scripts/ci/license-boundary.py
+          scripts/ci/vocabulary.sh
+
+      - name: Check that no shipped seed version changed
+        run: scripts/ci/seed-guard.sh "$BASE"
+
+      - name: Lint the changed crates and their dependents
+        if: steps.change.outputs.options != ''
+        run: cargo clippy --locked ${{ steps.change.outputs.options }} --all-targets -- -D warnings
+
+      - name: Compile their tests
+        if: steps.change.outputs.options != ''
+        run: cargo test --locked ${{ steps.change.outputs.options }} --no-run
+
+      - name: Test them
+        if: steps.change.outputs.options != ''
+        run: cargo test --locked ${{ steps.change.outputs.options }}
+
+      - name: Set up Go
+        if: contains(steps.change.outputs.suites, 'cli-table')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Test the command line's table
+        if: contains(steps.change.outputs.suites, 'cli-table')
+        run: scripts/v2/cli-table.sh
+
+      - name: Test the stage and the measurements
+        run: |
+          bash scripts/v2/stage-test.sh
+          python3 -I scripts/v2/measure/measure_test.py
+
+      - name: Check how long the links took
+        if: always()
+        run: python3 -I scripts/v2/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Set aside Cargo's cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cargo-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  prism:
+    name: Prism
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Its own question, so that it waits for no build: any part of Prism,
+      # or a vector its kernel reads.
+      - name: Check whether the change is one of Prism's
+        id: change
+        run: |
+          set -euo pipefail
+          status=0
+          git diff --quiet "$BASE" HEAD -- web/prism contracts/vectors || status=$?
+          case $status in
+            0) echo 'prism=false' >>"$GITHUB_OUTPUT" ;;
+            1) echo 'prism=true' >>"$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Set up Node
+        if: steps.change.outputs.prism == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Test Prism
+        if: steps.change.outputs.prism == 'true'
+        run: scripts/v2/prism.sh prism-kernel prism-app prism-sdk
