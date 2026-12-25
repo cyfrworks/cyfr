@@ -4,7 +4,7 @@
 //! The home's one file: opening it, holding it, and running transactions on
 //! it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -334,7 +334,16 @@ impl Store {
             random,
             marks: Marks::HOME,
         };
-        let folder = folder.to_owned();
+        Self::open_by(folder.to_owned(), terms).await
+    }
+
+    /// Opens a home by `terms`, for whoever may come back to it long after it
+    /// is open. One that was lost meanwhile is not given out, and is closed
+    /// whole before that is said.
+    pub(crate) async fn open_by(
+        folder: PathBuf,
+        terms: Terms<'static>,
+    ) -> Result<Opening, OpenError> {
         let (to, opened) = oneshot::channel();
         // Its thread waits for the disk, and nobody else's does.
         std::thread::spawn(move || {
@@ -342,7 +351,14 @@ impl Store {
             let _ = to.send(opened.map_err(Into::into));
         });
         let ended = Err(OpenError::Failed(StoreError::Internal));
-        opened.await.unwrap_or(ended)
+        let opening = opened.await.unwrap_or(ended)?;
+        if opening.lease.in_time().is_ok() {
+            return Ok(opening);
+        }
+        let Opening { store, lease, .. } = opening;
+        drop(store);
+        let _ = lease.release().await;
+        Err(OpenError::Held)
     }
 
     pub(crate) fn new(inner: Inner) -> Self {
@@ -556,7 +572,7 @@ impl LeaseKeeper {
     }
 
     /// The time, while the home is still taken for this opening's.
-    fn in_time(&self) -> Result<u64, LeaseLost> {
+    pub(crate) fn in_time(&self) -> Result<u64, LeaseLost> {
         let now = self.store.0.machine.boot_ms();
         if now < self.until {
             Ok(now)

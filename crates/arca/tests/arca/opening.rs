@@ -712,7 +712,7 @@ async fn a_home_is_shut_to_every_other_user() {
         assert_eq!(mode(&folder.join(file)), 0o600, "{file}");
     }
     opening.lease.release().await.unwrap();
-    for shared in [0o750, 0o705, 0o701, 0o500] {
+    for shared in [0o750, 0o705, 0o701, 0o500, 0o2700, 0o1700] {
         std::fs::set_permissions(&*folder, Permissions::from_mode(shared)).unwrap();
         let refused = open(&folder, None, &clock).err();
         assert_eq!(refused, Some(OpenError::Exposed));
@@ -738,6 +738,28 @@ async fn a_home_is_shut_to_every_other_user() {
     }
 }
 
+/// A folder whose group is handed on to what is made in it hands on that as
+/// well, and what is a home's has none of it.
+#[tokio::test]
+async fn a_home_takes_nothing_over_from_the_folder_it_is_made_in() {
+    let (around, clock) = (Folder::new(), testkit::clock());
+    made(&around);
+    std::fs::set_permissions(&*around, Permissions::from_mode(0o2700)).unwrap();
+    let mode = |path: &Path| path.metadata().unwrap().mode() & 0o7777;
+    // The control: this is what such a folder does.
+    let other = around.join("other");
+    std::fs::create_dir(&other).unwrap();
+    assert_eq!(mode(&other) & 0o2000, 0o2000);
+    let home = around.join("home");
+    for _ in 0..2 {
+        let opening = testkit::opening_in(&home, None, DOMAINS, &clock).unwrap();
+        for folder in [&home, &home.join("blobs"), &home.join("blobs/staging")] {
+            assert_eq!(mode(folder), 0o700, "{}", folder.display());
+        }
+        opening.lease.release().await.unwrap();
+    }
+}
+
 /// Each file there is, one after the other: also those SQLite makes, and the
 /// blobs. Nor is any of them a program.
 #[tokio::test]
@@ -755,10 +777,10 @@ async fn a_home_with_a_file_that_is_not_for_its_user_alone_is_not_opened() {
     for name in ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"] {
         written(&copy.join(name), std::fs::read(folder.join(name)).unwrap());
     }
-    let mode = |path: &Path| path.metadata().unwrap().mode() & 0o777;
+    let mode = |path: &Path| path.metadata().unwrap().mode() & 0o7777;
     let names = ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"].map(Path::new);
     for name in names.into_iter().chain([&*blob]) {
-        for shared in [0o644, 0o604, 0o620, 0o700, 0o400] {
+        for shared in [0o644, 0o604, 0o620, 0o700, 0o400, 0o1600, 0o4600] {
             let at = copy.join(name);
             std::fs::set_permissions(&at, Permissions::from_mode(shared)).unwrap();
             let before = files(&copy);

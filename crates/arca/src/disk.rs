@@ -24,7 +24,8 @@ pub(crate) fn folder(folder: &Path) -> io::Result<()> {
     if !is_there(folder)? {
         let made = Point::FolderMade.passing(|| {
             DirBuilder::new().mode(FOLDER).create(folder)?;
-            // Whatever the process was started with takes away.
+            // Whatever the process was started with takes away, and the folder
+            // it is made in hands on.
             std::fs::set_permissions(folder, Permissions::from_mode(FOLDER))
         });
         match made {
@@ -52,9 +53,10 @@ const FOLDER: u32 = 0o700;
 /// And a file, which nobody runs.
 const FILE: u32 = 0o600;
 
-/// Whether `found` is this user's, and for them alone as it should be.
+/// Whether `found` is this user's, and for them alone as it should be: with
+/// nothing more, such as a group it hands on or a user it is run as.
 fn is_own(found: &Metadata, mode: u32) -> bool {
-    found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o777 == mode
+    found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o7777 == mode
 }
 
 /// Whether `folder` is one, this user's, and shut to every other.

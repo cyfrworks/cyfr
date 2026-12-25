@@ -38,8 +38,8 @@ use crate::queue::Queue;
 use crate::reserve::{self, Marks, Monitor, Reserve};
 use crate::schema::{self, ARCA, ARCA_MIGRATIONS, Problem, Strange, number};
 use crate::store::{
-    FileStanding, Handling, Inner, Job, Lane, LeaseKeeper, OpenError, Opening, OpeningId, Store,
-    Workers,
+    FileStanding, Handling, Inner, Job, Lane, LeaseKeeper, LeaseLost, OpenError, Opening,
+    OpeningId, Store, Workers,
 };
 use crate::wait::Alarms;
 use crate::witness::SecurityCap;
@@ -231,17 +231,17 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
         journal,
     };
     let until = believed(&db, taken.claim, terms)?;
-    let opening = start(db, readers, folder, parts, taken, until, terms)?;
-    Ok(in_time(opening, terms)?)
+    Ok(in_time(start(
+        db, readers, folder, parts, taken, until, terms,
+    )?)?)
 }
 
 /// The opening, unless the time to take the home for lost has come before
 /// anyone got it. It lets go of all it has as it goes.
-fn in_time(opening: Opening, terms: &Terms<'_>) -> Result<Opening, OpenError> {
-    if terms.machine.boot_ms() < opening.lease.until {
-        Ok(opening)
-    } else {
-        Err(OpenError::Held)
+fn in_time(opening: Opening) -> Result<Opening, OpenError> {
+    match opening.lease.in_time() {
+        Ok(_) => Ok(opening),
+        Err(LeaseLost) => Err(OpenError::Held),
     }
 }
 
@@ -341,7 +341,7 @@ pub(crate) fn memory(terms: &Terms<'_>) -> Result<Opening, Fault> {
         _closing: closing,
     })))));
     let opening = given(&parts, workers, closed, taken, until, terms);
-    Ok(in_time(opening, terms)?)
+    Ok(in_time(opening)?)
 }
 
 /// The connection of such a home. `rules` are statements run before its
@@ -951,6 +951,61 @@ mod tests {
         }
         // It is had once it is taken, and looked at many times after.
         assert!(lost > 5 && looks > lost, "{lost} of {looks}");
+    }
+
+    /// Whoever asked comes back to a home that was open long before: in time,
+    /// once it is to be taken for lost, and once another has it.
+    #[tokio::test]
+    async fn an_opening_that_is_collected_too_late_is_none() {
+        const HELD: u64 = lease::LEASE_MS - lease::MARGIN_MS;
+        for (passes, taken) in [
+            (HELD - 1, false),
+            (HELD, false),
+            (HELD + 100, false),
+            (lease::LEASE_MS + 100, true),
+        ] {
+            let clock = testkit::clock();
+            let gone = Gone::new(&format!("collected-{passes}"));
+            let terms = || on(Arc::new(clock.clone()));
+            let (sent, is_sent) = std::sync::mpsc::channel();
+            let mut asked = Box::pin(Store::open_by(gone.0.clone(), terms()));
+            let waker = Arc::new(Sent(sent)).into();
+            let mut cx = std::task::Context::from_waker(&waker);
+            assert!(asked.as_mut().poll(&mut cx).is_pending());
+            // It is open by then, and nobody has it.
+            is_sent.recv_timeout(Duration::from_secs(20)).unwrap();
+            clock.pass_ms(passes);
+            let next = taken.then(|| folder(&gone.0, &terms()));
+            let next = next.map(|next| next.map_err(OpenError::from).unwrap());
+            let came = asked.await;
+            if passes < HELD {
+                let opening = came.unwrap();
+                let read = opening.store.read(|_| Ok::<_, StoreError>(()));
+                assert_eq!(read.await, Ok(()));
+                opening.lease.release().await.unwrap();
+                continue;
+            }
+            assert_eq!(came.err(), Some(OpenError::Held), "after {passes} ms");
+            let next = next.unwrap_or_else(|| {
+                // Nothing of it is left: its lock is let go of, so whoever is
+                // next has the home at once, before that lease has run out.
+                let next = folder(&gone.0, &terms());
+                next.map_err(OpenError::from).unwrap()
+            });
+            assert_eq!(next.store.generation().get(), 2);
+            let write = next.store.write(Lane::Normal, |_| Ok::<_, StoreError>(()));
+            assert_eq!(write.await, Ok(()));
+            next.lease.release().await.unwrap();
+        }
+    }
+
+    /// Says that whoever waited is called.
+    struct Sent(std::sync::mpsc::Sender<()>);
+
+    impl std::task::Wake for Sent {
+        fn wake(self: Arc<Self>) {
+            let _ = self.0.send(());
+        }
     }
 
     /// A machine on which another opens the home while one asks how much of
