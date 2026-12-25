@@ -58,12 +58,18 @@ function redacted(text) {
 }
 /** What went wrong and where. What an assertion compared, and what did not read, may be what somebody wrote, and is not said. */
 function failure(why) {
-  let said = why.message;
+  // A socket that fails to open is told of by an event, which has no stack.
+  let said = String(why?.message);
   // Its own words are the first line. What it compared is behind them.
   if (why instanceof assert.AssertionError) said = why.generatedMessage ? `it is not so (${why.operator})` : said.split("\n")[0];
   if (why instanceof SyntaxError) said = "it does not read";
-  const at = why.stack.split("\n").filter((line) => line.startsWith("    at "));
-  return redacted([`${why.name}: ${said}`, why.cause?.code, ...at].filter(Boolean).join("\n"));
+  const at = String(why?.stack).split("\n").filter((line) => line.startsWith("    at "));
+  return redacted([`${why?.name ?? "Error"}: ${said}`, why?.cause?.code, ...at].filter(Boolean).join("\n"));
+}
+/** Says what went wrong. The run has failed from here on, and whatever ends it finds that it has. */
+function fails(why) {
+  process.exitCode = 1;
+  console.error(failure(why));
 }
 /** Fails unless `what` was found to hold the forms `expected`, by their names, and no other. */
 const holds = (what, found, expected) => assert.deepEqual(found, expected, `${what} holds ${found.join(", ") || "nothing"}, and was to hold ${expected.join(", ") || "nothing"}`);
@@ -79,9 +85,7 @@ const ends = () =>
     const kept = process.exitCode && keeps;
     if (kept) console.error(keeping(home.name));
     for (const { reason } of await Promise.allSettled([opening.then((page) => page.close(), () => {}), kept || home.remove()])) {
-      if (!reason) continue;
-      console.error(failure(reason));
-      process.exitCode = 1;
+      if (reason) fails(reason);
     }
   })());
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -90,10 +94,14 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     void ends().then(() => process.exit());
   });
 }
-const page = await opening.catch(async (why) => {
+/** What nobody else heard of is said in the same words, and not in Node's, which are all there is of it. */
+async function dies(why) {
+  fails(why);
   await ends();
-  throw why;
-});
+  process.exit();
+}
+process.once("uncaughtException", dies);
+const page = await opening.catch(dies);
 const { answer, sign, store } = person(page, KERNEL);
 step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a user of its own");
 
@@ -330,12 +338,11 @@ try {
   console.log(`\n${passed.length} steps passed`);
 } catch (why) {
   console.error(`\nFAILED after ${passed.length} steps`);
-  console.error(failure(why));
-  // Which way, what kind and why not: never what was said.
-  const kinds = carried().slice(-12).map(({ sent, t, id, op, stream, refusal, data }) => [sent ? "→" : "←", t, id, op ?? stream, refusal?.reason, Object.keys(data ?? {})].flat().filter(Boolean).join(" "));
-  console.error(`the page had ${page.troubles.length} troubles, and its socket carried ${page.carried.length} frames, the last of them:\n${kinds.join("\n")}`);
+  fails(why);
+  // How many, and nothing read of them: one that does not read is as likely why.
+  const sent = page.carried.filter((frame) => frame.sent).length;
+  console.error(`the page had ${page.troubles.length} troubles, and its socket carried ${sent} frames out and ${page.carried.length - sent} in`);
   for (const role of PARTS) console.error(await home.report(role, secrets).catch(String));
-  process.exitCode = 1;
 } finally {
   await ends();
 }

@@ -5,7 +5,7 @@
 // whoever asked for it is told, and nothing of it is left.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -25,7 +25,6 @@ server.on("upgrade", (request, socket) => {
 });
 server.listen(0, "127.0.0.1", () => writeFileSync(profile + "/DevToolsActivePort", server.address().port + "\\n"));
 `;
-const profiles = async () => (await readdir(tmpdir())).filter((name) => name.startsWith("prism-proof-")).sort();
 
 for (const [how, end, why] of [
   ["drops its connection", "socket.destroy()", /connection is gone/],
@@ -33,17 +32,22 @@ for (const [how, end, why] of [
 ] as const) {
   test(`a browser that ${how} at its first request is said to, and leaves nothing`, { timeout: 10_000 }, async () => {
     const folder = await mkdtemp(join(tmpdir(), "prism-fake-browser-"));
-    const before = await profiles();
+    const { TMPDIR } = process.env;
     try {
+      // What it writes goes where nobody else's does.
+      process.env.TMPDIR = join(folder, "own");
+      await mkdir(process.env.TMPDIR);
       process.env.CHROME = join(folder, "chrome");
       await writeFile(process.env.CHROME, FAKE.replace("END", end), { mode: 0o755 });
       // Read anew, with the browser it is to start.
       const driver = `${new URL("./browser.mjs", import.meta.url)}?${end}`;
       const { browser } = await import(driver);
       await assert.rejects(browser(), why);
-      assert.deepEqual(await profiles(), before);
+      assert.deepEqual(await readdir(process.env.TMPDIR), []);
     } finally {
       delete process.env.CHROME;
+      if (TMPDIR === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = TMPDIR;
       await rm(folder, { recursive: true, force: true });
     }
   });
