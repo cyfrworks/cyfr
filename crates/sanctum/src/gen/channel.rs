@@ -48,7 +48,7 @@ pub mod channel {
             kernel_only: true,
             requestable: false,
             fresh: Some(::prima::op::Fresh::ChannelPairing),
-            replay: ::prima::op::Replay::Keyed,
+            replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             cli: false,
@@ -65,7 +65,6 @@ pub mod channel {
             None
         }
     }
-    impl ::prima::op::Keyed for ChannelPair {}
     #[derive(
         Clone,
         Copy,
@@ -87,11 +86,6 @@ pub mod channel {
         fn pair(
             &self,
             call: ::sanctum::Admitted<ChannelPair>,
-        ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
-        /// What `pair` answered the same call before, from the caller's own rows.
-        fn pair_repeat(
-            &self,
-            call: ::sanctum::Repeat<ChannelPair>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `channel`.

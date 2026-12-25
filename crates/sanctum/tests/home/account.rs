@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! An account and its directory, standing in for the real ones: the log is
+//! the carried vectors' own, and every answer is signed with their keys.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use ed25519_dalek::Signer as _;
+use prima::b64;
+use prima::digest::Digest;
+use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, fragment, parse_fragment};
+use prima::identity::web_authn::Assertion;
+use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
+use prima::json;
+use prima::task::BoxFuture;
+use prima::testkit::{text, vectors};
+use prima::{Class, Reason, Refusal};
+use sanctum::DirectoryTransport;
+
+/// Where the vectors' accounts keep their logs, and sign with a passkey.
+const DIRECTORY: &str = "https://dir.test";
+
+fn seed(key: &str) -> [u8; 32] {
+    let keys = vectors("directory_wire").section("keys");
+    let seed = b64::decode_url(text(&keys[key]["seed"])).unwrap();
+    seed.try_into().unwrap()
+}
+
+/// One account, with a passkey and a device of its own.
+pub struct Account {
+    pub identifier: String,
+    /// Its log, entry by entry, as the directory serves it.
+    pub log: Vec<String>,
+    passkey: p256::ecdsa::SigningKey,
+    credential_id: Vec<u8>,
+    device: ed25519_dalek::SigningKey,
+}
+
+fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
+    let key = &vectors("directory_wire").section("keys")["alice-passkey"];
+    let bytes = |member: &str| b64::decode_url(text(&key[member])).unwrap();
+    let signing = p256::ecdsa::SigningKey::from_slice(&bytes("private")).unwrap();
+    let point = bytes("public").try_into().unwrap();
+    (signing, bytes("credential_id"), point)
+}
+
+fn entry(name: &str) -> String {
+    text(&vectors("directory_wire").section("entries")[name]).to_owned()
+}
+
+fn hash_of(entry: &str) -> Digest {
+    Entry::read(&json::read(entry.as_bytes()).unwrap())
+        .unwrap()
+        .hash()
+}
+
+/// The vectors' Alice: her passkey, and the device it added.
+pub fn alice() -> Account {
+    let log = vec![
+        entry("genesis-alice"),
+        entry("add-passkey"),
+        entry("passkey-adds-device"),
+    ];
+    let (passkey, credential_id, _) = passkey();
+    Account {
+        identifier: format!("per_{}", hash_of(&log[0]).hex()),
+        log,
+        passkey,
+        credential_id,
+        device: ed25519_dalek::SigningKey::from_bytes(&seed("alice-device")),
+    }
+}
+
+/// The vectors' Bob, with a passkey his recovery key added.
+pub fn bob() -> Account {
+    let genesis = entry("genesis-bob");
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("bob-recovery"));
+    let (passkey, credential_id, point) = passkey();
+    let mut added = Entry {
+        prev: Some(hash_of(&genesis)),
+        seq: 1,
+        at: 1_790_000_001_000,
+        signer: Signer::Recovery(Digest::of(recovery.verifying_key().as_bytes())),
+        change: Change::AddKey {
+            key: Key::Passkey {
+                point,
+                credential_id: credential_id.clone(),
+            },
+            aaguid: None,
+        },
+        signature: None,
+    };
+    let signed = recovery.sign(added.signing_bytes().as_bytes());
+    added.signature = Some(Signature::Ed25519(signed.to_bytes()));
+    Account {
+        identifier: format!("per_{}", hash_of(&genesis).hex()),
+        log: vec![genesis, json::write(&added.to_json())],
+        passkey,
+        credential_id,
+        device: ed25519_dalek::SigningKey::from_bytes(&seed("stranger")),
+    }
+}
+
+impl Account {
+    /// The account's log with one more entry, in which its device removes
+    /// its passkey.
+    pub fn without_its_passkey(&self) -> Vec<String> {
+        let (_, _, point) = passkey();
+        let last = self.log.last().unwrap();
+        let mut removed = Entry {
+            prev: Some(hash_of(last)),
+            seq: self.log.len() as u64,
+            at: 1_790_000_003_000,
+            signer: Signer::Key(Digest::of(self.device.verifying_key().as_bytes())),
+            change: Change::RemoveKey {
+                kid: Digest::of(&point),
+            },
+            signature: None,
+        };
+        let signed = self.device.sign(removed.signing_bytes().as_bytes());
+        removed.signature = Some(Signature::Ed25519(signed.to_bytes()));
+        let mut log = self.log.clone();
+        log.push(json::write(&removed.to_json()));
+        log
+    }
+}
+
+/// The request a fragment carries.
+pub fn request(asked: &str) -> Request {
+    Request::read(&parse_fragment(asked).unwrap()).unwrap()
+}
+
+impl Account {
+    /// What the account's pages send back once its passkey has signed
+    /// `asked`, at the directory's own origin.
+    pub fn passkey_signs(&self, asked: &str) -> String {
+        self.passkey_signs_at(asked, DIRECTORY)
+    }
+
+    /// The same, signed at `origin`.
+    pub fn passkey_signs_at(&self, asked: &str, origin: &str) -> String {
+        let request = request(asked);
+        let challenge = b64::encode_url(request.digest().as_bytes());
+        let client_data = format!(
+            r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{origin}","crossOrigin":false}}"#
+        );
+        let host = origin.trim_start_matches("https://");
+        // The relying party's hash, the user present and verified, and a
+        // counter.
+        let mut authenticator_data = Digest::of(host.as_bytes()).as_bytes().to_vec();
+        authenticator_data.extend([0x05, 0, 0, 0, 0]);
+        let client = Digest::of(client_data.as_bytes());
+        let message = [authenticator_data.as_slice(), client.as_bytes()].concat();
+        let signature: p256::ecdsa::Signature = self.passkey.sign(&message);
+        let answer = PasskeyAnswer {
+            challenge: request.challenge,
+            identifier: Identifier::parse(&self.identifier).unwrap(),
+            credential_id: self.credential_id.clone(),
+            assertion: Assertion {
+                authenticator_data,
+                client_data: client_data.into_bytes(),
+                signature: signature.to_der().as_bytes().to_vec(),
+            },
+            signer: None,
+        };
+        fragment(&answer.to_json())
+    }
+
+    /// What the account's own device answers `asked` with.
+    pub fn device_signs(&self, asked: &str) -> String {
+        let request = request(asked);
+        let answer = DeviceAnswer {
+            challenge: request.challenge,
+            kid: Digest::of(self.device.verifying_key().as_bytes()),
+            signature: self.device.sign(request.digest().as_bytes()).to_bytes(),
+        };
+        fragment(&answer.to_json())
+    }
+}
+
+/// A directory that serves the logs a test gave it.
+#[derive(Default)]
+pub struct Directory {
+    logs: Mutex<BTreeMap<String, Vec<String>>>,
+    down: AtomicBool,
+}
+
+impl Directory {
+    pub fn holding(accounts: &[&Account]) -> Self {
+        let directory = Self::default();
+        for account in accounts {
+            directory.serve(&account.identifier, account.log.clone());
+        }
+        directory
+    }
+
+    /// Serves `log` as the whole log of `account` from here on.
+    pub fn serve(&self, account: &str, log: Vec<String>) {
+        self.logs.lock().unwrap().insert(account.to_owned(), log);
+    }
+
+    /// Whether it answers at all.
+    pub fn reachable(&self, up: bool) {
+        self.down.store(!up, Ordering::Relaxed);
+    }
+}
+
+impl DirectoryTransport for Directory {
+    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>> {
+        const DOWN: Refusal = Refusal::new(
+            Class::Unavailable,
+            Reason::new("directory_down"),
+            "The directory cannot be reached.",
+        );
+        const UNKNOWN: Refusal = Refusal::new(
+            Class::NotFound,
+            Reason::new("account_unknown"),
+            "There is no such account.",
+        );
+        let answer = if self.down.load(Ordering::Relaxed) {
+            Err(DOWN)
+        } else {
+            let logs = self.logs.lock().unwrap();
+            logs.get(account).ok_or(UNKNOWN).map(|log| {
+                let entries: Vec<_> = log.iter().skip(from as usize).cloned().collect();
+                let head = log.last().map(|last| hash_of(last).to_string());
+                format!(
+                    r#"{{"identifier":"{account}","from":{from},"next":null,"head":"{}","length":{},"entries":[{}]}}"#,
+                    head.unwrap_or_default(),
+                    log.len(),
+                    entries.join(",")
+                )
+                .into_bytes()
+            })
+        };
+        Box::pin(async { answer })
+    }
+}

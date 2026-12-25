@@ -5,11 +5,11 @@
 
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{
-    Access, AthanorGrant, EitherRead, ReadTx, SeatCheck, SecurityRead, StandingRev, Store, Tx,
-    WallTime, WriteTx,
+    Access, AthanorGrant, EitherRead, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json;
@@ -27,6 +27,7 @@ use serde_json::value::RawValue;
 use crate::Core;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
 use crate::ports::{Dispatch, Handlers, Subscribe};
+use crate::rows::Rows;
 use crate::source::{Event, Source, as_json};
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
@@ -54,6 +55,9 @@ pub struct PersonCaller {
     pub(crate) ingress: Ingress,
     /// None for a device's own call.
     pub(crate) session: Option<Session>,
+    /// The frame whose message this is. Its caller is held to what that
+    /// frame may do, whatever the call says of itself.
+    pub(crate) frame: Option<FrameId>,
 }
 
 impl PersonCaller {
@@ -69,6 +73,11 @@ impl PersonCaller {
     /// and what the frames it opens end with.
     pub fn session(&self) -> Option<&Session> {
         self.session.as_ref()
+    }
+
+    /// The frame the caller is one of, for a frame's own message.
+    pub fn frame(&self) -> Option<FrameId> {
+        self.frame
     }
 }
 
@@ -154,7 +163,7 @@ impl TurnClaim {
     }
 }
 
-const NOT_OPEN: Refusal = Refusal::new(
+pub(crate) const NOT_OPEN: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("execution_superseded"),
     "What asked for this has ended or was started over.",
@@ -280,7 +289,7 @@ pub(crate) enum Reach {
     Unscoped,
 }
 
-const NOWHERE: Refusal = Refusal::new(
+pub(crate) const NOWHERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_found"),
     "There is nothing here.",
@@ -327,8 +336,14 @@ pub(crate) struct Met<'a> {
     /// Whether its key is one call's: not for a call that may be made again
     /// as often as anyone likes.
     pub(crate) once: bool,
+    /// Whether an admitted call of it has a row: not a read its catalog
+    /// entry says is not recorded. A refusal always has one.
+    pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
     pub(crate) frame: Option<FrameId>,
+    /// What the call acts on, as its arguments name it: the argument its
+    /// declaration says is its resource. None before the arguments read.
+    pub(crate) resource: Option<String>,
 }
 
 /// The digest of a call's arguments. A text with no canonical form is
@@ -364,10 +379,19 @@ impl<'a> Met<'a> {
             digest: digest(args),
             idem: None,
             once: false,
+            recorded: true,
             confirmation: None,
             frame: None,
+            resource: None,
         }
     }
+}
+
+/// The text of the argument `decl` names as what a call acts on.
+fn resource(decl: &OpDecl, args: &RawValue) -> Option<String> {
+    let named = decl.resource.as_ref()?.arg;
+    let read = json::read(args.get().as_bytes()).ok()?;
+    read.get(named)?.as_text().map(str::to_owned)
 }
 
 /// What the home's rows say of a caller it let through.
@@ -375,6 +399,8 @@ impl<'a> Met<'a> {
 pub(crate) struct Found {
     pub(crate) person: PersonId,
     pub(crate) athanor: AthanorId,
+    /// The standing it called by, for one that acts for its person.
+    pub(crate) via: Option<StandingId>,
     /// The revisions of the rows it stood on.
     pub(crate) standing: StandingRev,
 }
@@ -472,6 +498,42 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
+    /// Whether the call got into no transaction: every one it tried refused
+    /// it, because the right it stood on had ended.
+    pub(crate) shut_out: bool,
+}
+
+impl Ended {
+    /// Whether the call's key is free again. A call that was refused and
+    /// never entered a transaction did nothing, and whoever makes it again
+    /// with a right that stands is not answered with that ending. One that
+    /// entered any is its owner's to answer for, whatever it ended with.
+    pub(crate) fn frees_key(&self) -> bool {
+        self.refused.is_some() && self.shut_out
+    }
+}
+
+/// What became of an admitted call's tries to enter a transaction. The
+/// Gate keeps it beside the call it handed to its owner.
+#[derive(Default)]
+pub(crate) struct Footing {
+    entered: AtomicBool,
+    refused: AtomicBool,
+}
+
+impl Footing {
+    fn note<T>(&self, tried: &Result<T, Refusal>) {
+        let which = if tried.is_ok() {
+            &self.entered
+        } else {
+            &self.refused
+        };
+        which.store(true, Ordering::Relaxed);
+    }
+
+    fn shut_out(&self) -> bool {
+        self.refused.load(Ordering::Relaxed) && !self.entered.load(Ordering::Relaxed)
+    }
 }
 
 /// What a right to a person's rows stands on: the rows that were found, the
@@ -488,6 +550,7 @@ pub(crate) struct Basis {
 #[derive(Clone)]
 pub(crate) struct Admission {
     pub(crate) basis: Basis,
+    pub(crate) named: OpName,
     pub(crate) actor: Actor,
     pub(crate) digest: Digest,
     pub(crate) key: Option<CallKey>,
@@ -524,7 +587,7 @@ pub(crate) trait Judge: Send + Sync {
     /// to the caller's session and to the fence of its attempt or step.
     fn admit<'a>(
         &'a self,
-        core: &'a Core,
+        core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met<'a>,
     ) -> BoxFuture<'a, Result<Found, Refusal>>;
@@ -539,7 +602,7 @@ pub(crate) trait Judge: Send + Sync {
     /// (`record`), and one without finds nothing left to use (`confirmed`).
     fn fresh<'a>(
         &'a self,
-        core: &'a Core,
+        core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met<'a>,
         found: &'a Found,
@@ -550,7 +613,7 @@ pub(crate) trait Judge: Send + Sync {
     /// when a row it stood on changes.
     fn open<'a>(
         &'a self,
-        core: &'a Core,
+        core: &'a Arc<Core>,
         decl: &'static StreamDecl,
         met: &'a Met<'a>,
     ) -> BoxFuture<'a, Result<(Found, Token), Refusal>>;
@@ -569,22 +632,38 @@ pub(crate) trait Judge: Send + Sync {
     /// not made.
     fn record<'a>(
         &'a self,
-        core: &'a Core,
+        core: &'a Arc<Core>,
         met: &'a Met<'a>,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>>;
 
     /// Writes how the call of `record` ended. One that is never written is
-    /// what `uncertain` is said of.
-    fn finish<'a>(&'a self, core: &'a Core, record: RecordId, ended: Ended) -> BoxFuture<'a, ()>;
+    /// what `uncertain` is said of, and one that ended because its right had
+    /// holds its key no more (`Ended::frees_key`).
+    fn finish<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        record: RecordId,
+        ended: Ended,
+    ) -> BoxFuture<'a, ()>;
+
+    /// Whose: `person` as `rows` have them now, with their athanor and the
+    /// standing `via` they act by, for whoever goes on with what that
+    /// person started.
+    fn whose(
+        &self,
+        rows: &dyn Rows,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<Found, Refusal>;
 
     /// Whether what `found` stood on still stands, as `rows` have it.
-    fn stands(&self, rows: &SecurityRead<'_, '_>, found: &Found) -> Result<StandingRev, Refusal>;
+    fn stands(&self, rows: &dyn Rows, found: &Found) -> Result<StandingRev, Refusal>;
 
     /// Whether `person` sits in `thread`, as `rows` have it.
     fn seated(
         &self,
-        rows: &SecurityRead<'_, '_>,
+        rows: &dyn Rows,
         person: PersonId,
         thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal>;
@@ -601,90 +680,21 @@ pub(crate) trait Judge: Send + Sync {
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
 }
 
-/// The judge that ships.
-pub(crate) struct Live;
-
-impl Judge for Live {
-    fn admit<'a>(
-        &'a self,
-        core: &'a Core,
-        decl: &'static OpDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>> {
-        todo!()
-    }
-
-    fn fresh<'a>(
-        &'a self,
-        core: &'a Core,
-        decl: &'static OpDecl,
-        met: &'a Met<'a>,
-        found: &'a Found,
-        asked: Arguments<'a>,
-    ) -> BoxFuture<'a, Result<(), GateRejection>> {
-        todo!()
-    }
-
-    fn open<'a>(
-        &'a self,
-        core: &'a Core,
-        decl: &'static StreamDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
-        todo!()
-    }
-
-    fn record<'a>(
-        &'a self,
-        core: &'a Core,
-        met: &'a Met<'a>,
-        decided: Decided<'a>,
-    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        todo!()
-    }
-
-    fn finish<'a>(&'a self, core: &'a Core, record: RecordId, ended: Ended) -> BoxFuture<'a, ()> {
-        todo!()
-    }
-
-    fn stands(&self, rows: &SecurityRead<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
-        todo!()
-    }
-
-    fn seated(
-        &self,
-        rows: &SecurityRead<'_, '_>,
-        person: PersonId,
-        thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal> {
-        todo!()
-    }
-
-    fn confirmed(
-        &self,
-        core: &Core,
-        tx: &WriteTx<'_>,
-        admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
-        todo!()
-    }
-
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-        todo!()
-    }
-}
-
 impl Core {
     /// The person's own athanor, if all the right stands on is so in `tx`:
     /// the session goes on, the rows it was found by are the same, and the
     /// attempt or the step is the one its owner holds open.
-    fn enter<'x>(&self, tx: &impl Tx<'x>, basis: &Basis) -> Result<AthanorGrant<'x>, Refusal> {
+    pub(crate) fn enter<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        basis: &Basis,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
         let over = |session: &Session| session.is_over(tx.now());
         if basis.session.as_ref().is_some_and(over) {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&tx.read_security(&self.cap), found)?;
+        let standing = self.judge.stands(&*self.rows(tx), found)?;
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
@@ -699,7 +709,7 @@ impl Core {
 
     /// The person's seat in `thread`, if they have one in `tx` and could
     /// enter their own athanor in it.
-    fn seat<'x>(
+    pub(crate) fn seat<'x>(
         &self,
         tx: &impl Tx<'x>,
         basis: &Basis,
@@ -707,10 +717,27 @@ impl Core {
     ) -> Result<SeatCheck<'x>, Refusal> {
         let own = self.enter(tx, basis)?;
         let person = basis.found.person;
-        let rows = tx.read_security(&self.cap);
-        let standing = self.judge.seated(&rows, person, thread)?;
+        let standing = self.judge.seated(&*self.rows(tx), person, thread)?;
         drop(own);
         Ok(SeatCheck::mint(&self.cap, tx, thread, person, standing))
+    }
+
+    /// What an attempt or a step that goes on by itself stands on in `tx`:
+    /// its person as the rows have them now, the standing it was started
+    /// by, and no session. `enter` and `seat` hold it to its owner's fence.
+    pub(crate) fn continuing<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        person: PersonId,
+        claim: Execution,
+        standing: Option<StandingId>,
+    ) -> Result<Basis, Refusal> {
+        let found = self.judge.whose(&*self.rows(tx), person, standing)?;
+        Ok(Basis {
+            found,
+            session: None,
+            execution: Some(claim),
+        })
     }
 
     /// The rows of `reach`, and never the right to them.
@@ -745,7 +772,7 @@ const NOT_HERE: Refusal = Refusal::new(
     "There is no such operation here.",
 )
 .at(Stage::Known);
-const NOBODY: Refusal = Refusal::new(
+pub(crate) const NOBODY: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("not_signed_in"),
     "Sign in first.",
@@ -823,6 +850,7 @@ impl Gate {
     ) -> Result<Passed<O>, GateRejection> {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.once = met.idem.is_some() && O::DECL.replay != Replay::Safe;
+        met.recorded = O::DECL.recorded;
         let decided = self.decide::<O>(&mut met, &raw).await;
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
         let judge = &self.core.judge;
@@ -848,12 +876,14 @@ impl Gate {
                 args,
                 admission: Admission {
                     basis,
+                    named: O::NAME,
                     actor,
                     digest: met.digest,
                     key,
                     confirmation: met.confirmation,
                 },
                 working,
+                footing: Arc::default(),
                 core,
             }),
         })
@@ -869,6 +899,7 @@ impl Gate {
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);
+        met.resource = resource(O::DECL, &raw.args);
         let judge = &self.core.judge;
         let found = judge.admit(&self.core, O::DECL, met).await?;
         let actor = met.caller.actor().ok_or(NOBODY)?;
@@ -931,12 +962,13 @@ impl Gate {
         };
         // Kept here and not by the handler, so that the call is at work
         // until its ending is written or this is dropped without one.
-        let working = call.working.take();
+        let (working, footing) = (call.working.take(), call.footing.clone());
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
         if let Some(working) = &working {
             let ended = Ended {
                 refused: outcome.as_ref().err().cloned(),
+                shut_out: footing.shut_out(),
                 bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
             };
             self.core
@@ -1054,6 +1086,7 @@ pub struct Admitted<O: Operation> {
     admission: Admission,
     /// Its row, until its ending is written.
     working: Option<Working>,
+    footing: Arc<Footing>,
     core: Arc<Core>,
 }
 
@@ -1071,6 +1104,11 @@ impl<O: Operation> Admitted<O> {
     /// Whose rights these are.
     pub fn person(&self) -> PersonId {
         self.admission.basis.found.person
+    }
+
+    /// The rows the call was admitted by.
+    pub(crate) fn found(&self) -> Found {
+        self.admission.basis.found
     }
 
     /// Who to write down as having acted.
@@ -1100,7 +1138,9 @@ impl<O: Operation> Admitted<O> {
     /// The caller's own athanor, if the right still stands in `tx`: the
     /// person, their session and the attempt or the step that called.
     pub fn enter<'x>(&self, tx: &impl Tx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
-        self.core.enter(tx, &self.admission.basis)
+        let entered = self.core.enter(tx, &self.admission.basis);
+        self.footing.note(&entered);
+        entered
     }
 
     /// The caller's seat in an open shared thread, if they have one in `tx`
@@ -1110,7 +1150,9 @@ impl<O: Operation> Admitted<O> {
         tx: &impl Tx<'x>,
         thread: SharedThreadId,
     ) -> Result<SeatCheck<'x>, Refusal> {
-        self.core.seat(tx, &self.admission.basis, thread)
+        let seated = self.core.seat(tx, &self.admission.basis, thread);
+        self.footing.note(&seated);
+        seated
     }
 
     /// Uses up the signature the call was repeated with, in the transaction
@@ -1123,7 +1165,7 @@ impl<O: Operation> Admitted<O> {
     }
 }
 
-const ENDED: Refusal = Refusal::new(
+pub(crate) const ENDED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("right_ended"),
     "You can no longer do this here.",
@@ -1239,6 +1281,12 @@ impl<S: Stream> Grant<S> {
     /// Whose rights these are.
     pub fn person(&self) -> PersonId {
         self.basis.found.person
+    }
+
+    /// The standing the subscription was opened by, for one that acts for
+    /// its person.
+    pub(crate) fn via(&self) -> Option<StandingId> {
+        self.basis.found.via
     }
 
     /// Cancelled once the right is gone, or the session it was opened in has

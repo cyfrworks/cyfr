@@ -23,6 +23,7 @@ use prima::{
 };
 
 use crate::Core;
+use crate::deck;
 
 /// What a guarded call is about to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +123,7 @@ impl Confirmed {
 /// them. Whoever makes the card keeps what it shows. Nothing else of the Gate
 /// does, and none of it is printed.
 #[derive(Clone, Copy)]
-pub(crate) struct Arguments<'a>(&'a Members);
+pub(crate) struct Arguments<'a>(pub(crate) &'a Members);
 
 impl<'a> Arguments<'a> {
     /// None when `args` is no object, which no operation's are.
@@ -253,12 +254,17 @@ impl Cards {
 
     /// Ends every open card `asker` raised.
     pub fn withdraw(&self, tx: &WriteTx<'_>, asker: Actor, why: Withdrawal) -> Result<(), Refusal> {
-        todo!()
+        deck::withdraw(&self.core, tx, asker, why)
     }
 
     /// What a chat's own pairing allows: one request to its platform with
     /// its bot's token.
     pub async fn channel(&self, channel: StandingId) -> Result<Allowed, Refusal> {
-        todo!()
+        let core = self.core.clone();
+        let allowed = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            deck::channel(&core, &*rows, channel, tx.now().0)
+        });
+        allowed.await
     }
 }

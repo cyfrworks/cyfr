@@ -47,6 +47,7 @@ bridge-telegram = { path = "crates/bridges/telegram" }
 compendium = { path = "crates/compendium" }
 ed25519-dalek = { version = "3.0.0", default-features = false }
 emissary = { path = "crates/emissary" }
+getrandom = { version = "0.4.4", default-features = false }
 hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
 ipnet = { version = "2.12.3", default-features = false, features = ["std"] }
 jsonschema = { version = "0.67.0", default-features = false }

@@ -7,12 +7,14 @@
 //! A handler is written against `Admitted` once. What differs between a test
 //! and a home is who decided.
 
+mod memory;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::testkit::{Clock, clock, opening};
-use arca::{AthanorRead, Quota, ScopedRead, SecurityRead, StandingRev, WallTime, WriteTx};
+use arca::{AthanorRead, DomainSpec, Quota, ScopedRead, StandingRev, WallTime, WriteTx};
 use prima::confirm::Preview;
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -25,7 +27,7 @@ use prima::teller::{
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
     OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
-    SharedThreadId, Stage, StreamDecl, TurnId,
+    SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -36,12 +38,16 @@ use crate::gate::{
     Admission, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named,
     PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
+use crate::live::Live;
 use crate::ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
 };
+use crate::rows::Rows;
 use crate::source::{Items, Source};
+
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
+pub use memory::Memory;
 
 const REV: StandingRev = StandingRev(Revision(1));
 
@@ -117,6 +123,7 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
         person,
         ingress: Ingress::Loopback,
         session: Some(session),
+        frame: None,
     };
     (caller, canceller)
 }
@@ -440,6 +447,9 @@ impl Decisions {
     fn finish(&self, record: RecordId, ended: Ended) {
         let at = usize::try_from(record.0).unwrap_or(usize::MAX);
         if let Some(row) = lock(&self.0).get_mut(at) {
+            // Refused in the transaction it entered, it holds its key no
+            // more.
+            row.admitted = !ended.frees_key();
             row.ended = Some(ended.refused.map_or(Ok(()), Err));
         }
     }
@@ -469,9 +479,14 @@ impl Allow {
             .person()
             .filter(|person| self.people.all().any(|it| it == *person));
         let person = known.ok_or(NOBODY)?;
+        let via = match met.caller {
+            Caller::Standing(caller) => Some(caller.standing),
+            Caller::Anonymous(_) | Caller::Person(_) | Caller::Run(_) | Caller::Turn(_) => None,
+        };
         let found = Found {
             person,
             athanor: athanor_of(person),
+            via,
             standing: REV,
         };
         if lock(&self.rights.0).denied.contains(&person) {
@@ -506,7 +521,7 @@ const NOT_SIGNED: Refusal = Refusal::new(
 impl Judge for Allow {
     fn admit<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
         met: &'a Met<'a>,
     ) -> BoxFuture<'a, Result<Found, Refusal>> {
@@ -516,7 +531,7 @@ impl Judge for Allow {
 
     fn fresh<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met<'a>,
         found: &'a Found,
@@ -531,7 +546,7 @@ impl Judge for Allow {
 
     fn open<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         _decl: &'static StreamDecl,
         met: &'a Met<'a>,
     ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
@@ -547,7 +562,7 @@ impl Judge for Allow {
 
     fn record<'a>(
         &'a self,
-        core: &'a Core,
+        core: &'a Arc<Core>,
         met: &'a Met<'a>,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
@@ -555,12 +570,35 @@ impl Judge for Allow {
         Box::pin(async { recorded })
     }
 
-    fn finish<'a>(&'a self, _core: &'a Core, record: RecordId, ended: Ended) -> BoxFuture<'a, ()> {
+    fn finish<'a>(
+        &'a self,
+        _core: &'a Arc<Core>,
+        record: RecordId,
+        ended: Ended,
+    ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
         Box::pin(async {})
     }
 
-    fn stands(&self, _rows: &SecurityRead<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
+    fn whose(
+        &self,
+        _rows: &dyn Rows,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<Found, Refusal> {
+        let known = self.people.all().any(|it| it == person);
+        if !known || lock(&self.rights.0).denied.contains(&person) {
+            return Err(NOBODY.at(Stage::Whose));
+        }
+        Ok(Found {
+            person,
+            athanor: athanor_of(person),
+            via,
+            standing: REV,
+        })
+    }
+
+    fn stands(&self, _rows: &dyn Rows, found: &Found) -> Result<StandingRev, Refusal> {
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -570,7 +608,7 @@ impl Judge for Allow {
 
     fn seated(
         &self,
-        _rows: &SecurityRead<'_, '_>,
+        _rows: &dyn Rows,
         person: PersonId,
         thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
@@ -645,7 +683,7 @@ struct Refuse {
 impl Judge for Refuse {
     fn admit<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
         _met: &'a Met<'a>,
     ) -> BoxFuture<'a, Result<Found, Refusal>> {
@@ -654,7 +692,7 @@ impl Judge for Refuse {
 
     fn fresh<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
         _met: &'a Met<'a>,
         _found: &'a Found,
@@ -665,7 +703,7 @@ impl Judge for Refuse {
 
     fn open<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         _decl: &'static StreamDecl,
         _met: &'a Met<'a>,
     ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
@@ -674,7 +712,7 @@ impl Judge for Refuse {
 
     fn record<'a>(
         &'a self,
-        core: &'a Core,
+        core: &'a Arc<Core>,
         met: &'a Met<'a>,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
@@ -682,18 +720,32 @@ impl Judge for Refuse {
         Box::pin(async { recorded })
     }
 
-    fn finish<'a>(&'a self, _core: &'a Core, record: RecordId, ended: Ended) -> BoxFuture<'a, ()> {
+    fn finish<'a>(
+        &'a self,
+        _core: &'a Arc<Core>,
+        record: RecordId,
+        ended: Ended,
+    ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
         Box::pin(async {})
     }
 
-    fn stands(&self, _rows: &SecurityRead<'_, '_>, _found: &Found) -> Result<StandingRev, Refusal> {
+    fn whose(
+        &self,
+        _rows: &dyn Rows,
+        _person: PersonId,
+        _via: Option<StandingId>,
+    ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn stands(&self, _rows: &dyn Rows, _found: &Found) -> Result<StandingRev, Refusal> {
         Err(self.why.clone())
     }
 
     fn seated(
         &self,
-        _rows: &SecurityRead<'_, '_>,
+        _rows: &dyn Rows,
         _person: PersonId,
         _thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
@@ -788,10 +840,27 @@ impl RefuseGate {
     }
 }
 
+/// A Sanctum whose Gate decides as a home's does, by its own rows: who
+/// signed in, what they confirmed, which cards they answered. The rows are
+/// kept in memory, and a test keeps a handle to look at them.
+#[derive(Default)]
+pub struct LiveGate {
+    pub rows: Memory,
+}
+
+impl LiveGate {
+    pub fn sanctum(self, parts: Parts) -> Sanctum {
+        parts.assemble_on(Box::new(Live), self.rows)
+    }
+}
+
 /// What a test's Sanctum is given. Each part does nothing until the test
 /// puts its own in its place.
 pub struct Parts {
     pub clock: Clock,
+    /// The domains whose tables the test's home has beside Sanctum's own, in
+    /// layer order.
+    pub domains: Vec<&'static DomainSpec>,
     /// Sanctum's own operations and streams, until a test adds its crate's
     /// (`ops::declare`).
     pub catalog: Catalog,
@@ -809,6 +878,7 @@ impl Default for Parts {
     fn default() -> Self {
         Self {
             clock: clock(),
+            domains: Vec::new(),
             catalog: crate::ops::declare(Catalog::default()),
             handlers: Arc::new(Nothing),
             fences: Arc::new(Fences::default()),
@@ -822,6 +892,23 @@ impl Default for Parts {
 }
 
 impl Parts {
+    /// The same parts for a home that has these domains' tables too: a
+    /// crate above Sanctum names its own, and those of the crates below it.
+    pub fn with_domains(mut self, domains: &[&'static DomainSpec]) -> Self {
+        self.domains.extend(domains);
+        self
+    }
+
+    /// Every domain of the test's home, as a home is opened with them:
+    /// Sanctum's own first.
+    pub fn domains(&self) -> Vec<&'static DomainSpec> {
+        const OWN: &DomainSpec = &crate::DOMAIN;
+        [OWN]
+            .into_iter()
+            .chain(self.domains.iter().copied())
+            .collect()
+    }
+
     /// The ports alone, for a test that opens a real `Foundation`.
     pub fn ports(self) -> Ports {
         Ports {
@@ -837,9 +924,13 @@ impl Parts {
     }
 
     fn assemble(self, judge: Box<dyn Judge>) -> Sanctum {
+        self.assemble_on(judge, Memory::default())
+    }
+
+    fn assemble_on(self, judge: Box<dyn Judge>, rows: Memory) -> Sanctum {
         let opening = opening(&self.clock);
         let base = Foundation::new(opening.store, opening.cap);
-        Sanctum::assemble(base, judge, self.ports())
+        Sanctum::assemble(base, judge, Box::new(rows), self.ports())
     }
 }
 

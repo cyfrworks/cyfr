@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The judge that ships: every step of admission, read from the home's own
+//! rows.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use arca::{Access, AthanorGrant, Lane, ReadTx, StandingRev, WriteTx};
+use prima::op::{CallerClass, Effect, ScopeClass};
+use prima::task::{BoxFuture, Canceller, Token};
+use prima::{
+    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
+    SharedThreadId, Stage, StandingId, StreamDecl,
+};
+
+use crate::Core;
+use crate::cards::{Arguments, Checked, Confirmed, Line};
+use crate::deck;
+use crate::gate::{
+    Admission, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN,
+    NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+};
+use crate::rows::{DecisionRow, Rows, StandingState};
+
+pub(crate) struct Live;
+
+const NOT_THIS_CALLER: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("caller_not_allowed"),
+    "This cannot be asked for this way.",
+)
+.at(Stage::Who);
+const NOT_AN_ADMINISTRATOR: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("not_an_administrator"),
+    "Only an administrator of this home does this.",
+)
+.at(Stage::Where);
+const CEILING: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("above_ceiling"),
+    "This cannot be done from here. Open CYFR to do it.",
+)
+.at(Stage::May);
+const NO_FRAME: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("frame_not_found"),
+    "There is no such frame.",
+)
+.at(Stage::May);
+const NOT_A_FRAMES: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("not_a_frames_to_ask"),
+    "A frame cannot do this.",
+)
+.at(Stage::May);
+
+/// What a paired chat may call: a message to its person's Aqua, a stop of
+/// its turn, and an answer to a card. Which answers is the cards' to say.
+const CHANNEL_CALLS: [&str; 3] = ["message.send", "thread.stop", "system.settle"];
+/// What a paired chat may read: the cards that wait, and what its thread
+/// says.
+const CHANNEL_READS: [&str; 2] = ["system.cards", "thread.events"];
+
+/// One token for everyone who reads by the same right: cancelled when that
+/// right is taken away, and never before.
+#[derive(Default)]
+pub(crate) struct Rights(Mutex<Held>);
+
+type Held = BTreeMap<(PersonId, Option<StandingId>), (Canceller, Token)>;
+
+impl Rights {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What is cancelled when `person` may read no more, by `via` or at all.
+    fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
+        let mut held = self.held();
+        let (_, token) = held.entry((person, via)).or_insert_with(Token::new);
+        token.clone()
+    }
+
+    /// Ends what was opened by `standing`. What is opened by it afterwards,
+    /// if it ever acts again, is not ended by this.
+    pub(crate) fn end_standing(&self, standing: StandingId) {
+        let mut held = self.held();
+        let ended: Vec<_> = held
+            .keys()
+            .filter(|(_, via)| *via == Some(standing))
+            .copied()
+            .collect();
+        for key in ended {
+            if let Some((canceller, _)) = held.remove(&key) {
+                canceller.cancel();
+            }
+        }
+    }
+}
+
+/// Whose: `person` as the rows have them now, with their athanor and the
+/// standing they call by. Someone the home does not let in, one whose
+/// athanor is not live and a standing that does not act are refused alike.
+pub(crate) fn whose(
+    rows: &dyn Rows,
+    person: PersonId,
+    via: Option<StandingId>,
+) -> Result<Found, Refusal> {
+    const NOT_LET_IN: Refusal = NOBODY.at(Stage::Whose);
+    let known = rows.person(person)?.filter(|row| row.admitted);
+    let known = known.ok_or(NOT_LET_IN)?;
+    let athanor = rows.athanor_of(person)?.filter(|row| row.live);
+    let athanor = athanor.ok_or(NOT_LET_IN)?;
+    let mut revision = known.rev + athanor.rev;
+    if let Some(via) = via {
+        let acts = rows
+            .standing(via)?
+            .filter(|row| row.athanor == athanor.id && row.state == StandingState::Active);
+        revision += acts.ok_or(NOT_LET_IN)?.rev;
+    }
+    Ok(Found {
+        person,
+        athanor: athanor.id,
+        via,
+        standing: StandingRev(Revision(revision)),
+    })
+}
+
+/// What steps three to six are told of a call or a subscription.
+struct Asked {
+    caller: Caller,
+    class: CallerClass,
+    scope: ScopeClass,
+    named: Named,
+    reach: Option<Reach>,
+    frame: Option<FrameId>,
+    kernel_only: bool,
+    /// Whether it is a run of an entry: what a frame's invoke is.
+    invokes: bool,
+    resource: Option<String>,
+}
+
+impl Asked {
+    fn of(met: &Met<'_>, class: CallerClass, scope: ScopeClass, kernel_only: bool) -> Self {
+        Self {
+            caller: met.caller.clone(),
+            class,
+            scope,
+            named: met.named.clone(),
+            reach: met.reach,
+            frame: met.frame,
+            kernel_only,
+            invokes: false,
+            resource: met.resource.clone(),
+        }
+    }
+
+    /// Who, whose, where and may, on one snapshot.
+    fn found(&self, core: &Core, tx: &ReadTx<'_>) -> Result<Found, Refusal> {
+        let rows = core.rows(tx);
+        let (person, via) = match (&self.caller, self.class) {
+            (Caller::Anonymous(_), _) => return Err(NOBODY),
+            (
+                Caller::Person(caller),
+                CallerClass::Person | CallerClass::Any | CallerClass::Anonymous,
+            ) => (caller.person, None),
+            (
+                Caller::Standing(caller),
+                CallerClass::Key | CallerClass::Any | CallerClass::Anonymous,
+            ) => (caller.person, Some(caller.standing)),
+            (Caller::Person(_), CallerClass::Key) | (Caller::Standing(_), CallerClass::Person) => {
+                return Err(NOT_THIS_CALLER);
+            }
+            // An attempt and a step act as their person. That they are open
+            // is the Gate's own to hold them to.
+            (Caller::Run(_) | Caller::Turn(_), _) => (self.caller.person().ok_or(NOBODY)?, None),
+        };
+        let found = whose(&*rows, person, via)?;
+        match self.reach {
+            // Nobody sits anywhere in a home that has no shared thread, and
+            // one that is not there is not found.
+            Some(Reach::Shared(_)) => return Err(NOWHERE),
+            Some(Reach::Unscoped) if self.scope == ScopeClass::Home => {
+                let administrator = rows.person(person)?.is_some_and(|row| row.administrator);
+                if !administrator {
+                    return Err(NOT_AN_ADMINISTRATOR);
+                }
+            }
+            Some(Reach::Own | Reach::Unscoped) | None => {}
+        }
+        if via.is_some() {
+            let within = match &self.named {
+                Named::Operation(name) => CHANNEL_CALLS.contains(&name.as_str()),
+                Named::Stream(name) => CHANNEL_READS.contains(&name.as_str()),
+            };
+            if !within {
+                return Err(CEILING);
+            }
+        }
+        let of_caller = match &self.caller {
+            Caller::Person(caller) => caller.frame,
+            Caller::Anonymous(_) | Caller::Standing(_) | Caller::Run(_) | Caller::Turn(_) => None,
+        };
+        match (of_caller, self.frame) {
+            (None, None) => {}
+            (Some(one), Some(other)) if one != other => return Err(NO_FRAME),
+            (frame, said) => self.framed(core, tx, &*rows, &found, frame.or(said))?,
+        }
+        Ok(found)
+    }
+
+    /// May, for a frame's own message: the frame is open in the caller's
+    /// session, and what it asks is a run of a reagent its release declares.
+    fn framed(
+        &self,
+        core: &Core,
+        tx: &ReadTx<'_>,
+        rows: &dyn Rows,
+        found: &Found,
+        frame: Option<FrameId>,
+    ) -> Result<(), Refusal> {
+        let session = self.caller.session().ok_or(NO_FRAME)?;
+        let row = frame.map(|frame| rows.frame(frame)).transpose()?.flatten();
+        let row = row
+            .filter(|row| {
+                row.open
+                    && tx.now().0 < row.expires_at
+                    && row.session == session.id()
+                    && row.person == found.person
+            })
+            .ok_or(NO_FRAME)?;
+        let asked = self.resource.as_deref().map(EntryRef::parse);
+        let (false, true, Some(Ok(asked))) = (self.kernel_only, self.invokes, asked) else {
+            return Err(NOT_A_FRAMES);
+        };
+        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
+        // A page that was replaced is another page: its frames are over.
+        let facts = core.entries.frame(&tx.athanor(&grant), &row.entry)?;
+        let facts = facts.filter(|facts| facts.manifest == row.manifest);
+        let facts = facts.ok_or(NO_FRAME)?;
+        let declared = |entry: &EntryRef| {
+            *entry == asked || (asked.version().is_none() && entry.unversioned() == asked)
+        };
+        if facts.invokes.iter().any(declared) {
+            Ok(())
+        } else {
+            Err(NOT_A_FRAMES)
+        }
+    }
+}
+
+/// A decision's row, before it has a place.
+fn row(met: &Met<'_>) -> DecisionRow {
+    let (named, stream) = match &met.named {
+        Named::Operation(name) => (name.to_string(), false),
+        Named::Stream(name) => (name.to_string(), true),
+    };
+    let scope = match met.reach {
+        Some(Reach::Shared(thread)) => Some(thread.to_string()),
+        Some(Reach::Own | Reach::Unscoped) | None => None,
+    };
+    let actor = met.caller.actor();
+    DecisionRow {
+        id: 0,
+        person: met.caller.person(),
+        actor: actor.and_then(|actor| serde_json::to_string(&actor).ok()),
+        named,
+        stream,
+        scope,
+        digest: met.digest,
+        bytes: met.bytes as u64,
+        idem: met.idem.map(str::to_owned),
+        keyed: false,
+        admitted: false,
+        refusal: None,
+        at: 0,
+        ended_at: None,
+        answer_bytes: 0,
+    }
+}
+
+fn written(why: &Refusal) -> Option<String> {
+    serde_json::to_string(why).ok()
+}
+
+/// What an earlier call under the same key says of this one.
+fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Recorded, Refusal> {
+    if earlier.named != row.named || earlier.digest != row.digest {
+        return Err(KEY_TAKEN);
+    }
+    if earlier.ended_at.is_none() {
+        let at_work = core.at_work.has(RecordId(earlier.id));
+        return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN });
+    }
+    match &earlier.refusal {
+        None => Ok(Recorded::Again),
+        // Its owner refused it, and refuses it so again.
+        Some(why) => Err(serde_json::from_str(why).unwrap_or(NOT_KNOWN)),
+    }
+}
+
+/// Once and recorded, in the one write.
+fn record(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    mut row: DecisionRow,
+    refused: Option<Refusal>,
+    (once, recorded): (bool, bool),
+) -> Result<Result<Recorded, Refusal>, Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    row.id = rows.last_decision()? + 1;
+    row.at = now;
+    let held = match (&refused, row.person, &row.idem) {
+        (None, Some(person), Some(idem)) if once => rows.decision_of(person, idem)?,
+        _ => None,
+    };
+    let decided = match (refused, held) {
+        (Some(why), _) => Err(why),
+        (None, Some(earlier)) => match again(core, &earlier, &row) {
+            Ok(repeat) => return Ok(Ok(repeat)),
+            Err(why) => Err(why),
+        },
+        (None, None) => Ok(()),
+    };
+    match decided {
+        Err(why) => {
+            row.refusal = written(&why);
+            row.ended_at = Some(now);
+            rows.add_decision(&row)?;
+            Ok(Err(why))
+        }
+        Ok(()) if !recorded => Ok(Ok(Recorded::First(None))),
+        // A subscription is decided and has no answer to wait for.
+        Ok(()) if row.stream => {
+            row.admitted = true;
+            row.ended_at = Some(now);
+            rows.add_decision(&row)?;
+            Ok(Ok(Recorded::First(None)))
+        }
+        Ok(()) => {
+            row.admitted = true;
+            row.keyed = once;
+            rows.add_decision(&row)?;
+            // At work before anyone else can read the row.
+            let working = core.at_work.begin(RecordId(row.id));
+            Ok(Ok(Recorded::First(Some(working))))
+        }
+    }
+}
+
+impl Judge for Live {
+    fn admit<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        decl: &'static OpDecl,
+        met: &'a Met<'a>,
+    ) -> BoxFuture<'a, Result<Found, Refusal>> {
+        let mut asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
+        let of_an_entry = |resource: &prima::op::Resource| resource.kind == "entry";
+        asked.invokes =
+            decl.effect == Effect::Execute && decl.resource.as_ref().is_some_and(of_an_entry);
+        let held = core.clone();
+        Box::pin(core.store.read(move |tx| asked.found(&held, tx)))
+    }
+
+    fn fresh<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        decl: &'static OpDecl,
+        met: &'a Met<'a>,
+        found: &'a Found,
+        asked: Arguments<'a>,
+    ) -> BoxFuture<'a, Result<(), GateRejection>> {
+        let (held, members) = (core.clone(), asked.0.clone());
+        let change = deck::Drawn::new().map(|drawn| deck::Change {
+            decl,
+            digest: met.digest,
+            found: *found,
+            session: met.caller.session().map(|session| session.id()),
+            confirmation: met.confirmation,
+            drawn,
+        });
+        Box::pin(async move {
+            let change = change.map_err(|why| why.at(Stage::Fresh))?;
+            // A card that is raised is kept: the call is refused with it,
+            // and the write commits all the same.
+            let decided = core.store.write(Lane::Normal, move |tx| {
+                Ok::<_, Refusal>(deck::fresh(&held, tx, &change, Arguments(&members)))
+            });
+            decided.await?
+        })
+    }
+
+    fn open<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        decl: &'static StreamDecl,
+        met: &'a Met<'a>,
+    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
+        let asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
+        let held = core.clone();
+        Box::pin(async move {
+            let found = core.store.read(move |tx| asked.found(&held, tx)).await?;
+            Ok((found, core.rights.of(found.person, found.via)))
+        })
+    }
+
+    fn record<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        met: &'a Met<'a>,
+        decided: Decided<'a>,
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
+        let refused = match decided {
+            Decided::Admitted(_) => None,
+            Decided::Refused(why) => Some(why.refusal().clone()),
+        };
+        let (held, row, flags) = (core.clone(), row(met), (met.once, met.recorded));
+        Box::pin(async move {
+            let asked_again = refused.clone();
+            let written = core
+                .store
+                .write(Lane::Audit, move |tx| {
+                    record(&held, tx, row, refused, flags)
+                })
+                .await?;
+            match (written, asked_again) {
+                // Whoever refused it says so. This wrote it down.
+                (Err(_), Some(_)) => Ok(Recorded::First(None)),
+                (written, _) => Ok(written?),
+            }
+        })
+    }
+
+    fn finish<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        record: RecordId,
+        ended: Ended,
+    ) -> BoxFuture<'a, ()> {
+        let held = core.clone();
+        Box::pin(async move {
+            let write = core.store.write(Lane::Audit, move |tx| {
+                let rows = held.rows_mut(tx);
+                let Some(mut row) = rows.decision(record.0)? else {
+                    return Ok(());
+                };
+                row.keyed = row.keyed && !ended.frees_key();
+                row.refusal = ended.refused.as_ref().and_then(written);
+                row.ended_at = Some(tx.now().0);
+                row.answer_bytes = ended.bytes as u64;
+                rows.set_decision(&row).map_err(Refusal::from)
+            });
+            // An ending that is not written is what `uncertain` is said of.
+            let _: Result<(), Refusal> = write.await;
+        })
+    }
+
+    fn whose(
+        &self,
+        rows: &dyn Rows,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<Found, Refusal> {
+        whose(rows, person, via).map_err(|_| ENDED)
+    }
+
+    fn stands(&self, rows: &dyn Rows, found: &Found) -> Result<StandingRev, Refusal> {
+        let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
+        if now.athanor == found.athanor && now.standing == found.standing {
+            Ok(now.standing)
+        } else {
+            Err(ENDED)
+        }
+    }
+
+    fn seated(
+        &self,
+        _rows: &dyn Rows,
+        _person: PersonId,
+        _thread: SharedThreadId,
+    ) -> Result<StandingRev, Refusal> {
+        Err(NOWHERE)
+    }
+
+    fn confirmed(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        admission: &Admission,
+    ) -> Result<Confirmed, Refusal> {
+        deck::confirmed(core, tx, admission)
+    }
+
+    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
+        deck::line(core, tx, line)
+    }
+}

@@ -8,11 +8,30 @@ use std::sync::Arc;
 
 use arca::{AthanorGrant, Tx, WriteTx};
 use prima::digest::Digest;
-use prima::{EntryRef, FrameId, PersonId, Refusal, SessionId, SharedThreadId, ThreadId};
+use prima::{
+    Class, EntryRef, FrameId, PersonId, Reason, Refusal, SessionId, SharedThreadId, ThreadId,
+};
 
 use crate::Core;
-use crate::gate::{Caller, Session};
-use crate::ports::EntryFacts;
+use crate::entropy;
+use crate::gate::{Caller, NOWHERE, PersonCaller, Session};
+use crate::live::whose;
+use crate::rows::{FrameRow, Rows};
+
+/// How long a frame stays open without its kernel renewing it.
+const FRAME_MS: u64 = 12 * 60 * 60 * 1_000;
+
+/// A frame that ended and one that never was, said alike.
+const NO_FRAME: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("frame_not_found"),
+    "There is no such frame.",
+);
+const NO_TINCTURE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("tincture_not_found"),
+    "There is no such tincture here.",
+);
 
 /// What a frame's data is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,26 +51,72 @@ pub struct NewFrame {
     pub binding: FrameBinding,
 }
 
-/// A frame's own row, read in this transaction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A frame's own row, as `Frames::enter` read it in a transaction. Whoever
+/// serves a frame takes one, and only that reading makes one:
+///
+/// ```compile_fail,E0451
+/// fn forge(of: sanctum::FrameContext, frame: prima::FrameId) -> sanctum::FrameContext {
+///     sanctum::FrameContext { frame, ..of }
+/// }
+/// ```
+#[derive(Debug)]
+#[must_use]
 pub struct FrameContext {
-    pub frame: FrameId,
+    frame: FrameId,
+    session: SessionId,
+    person: PersonId,
+    entry: EntryRef,
+    manifest: Digest,
+    binding: FrameBinding,
+}
+
+impl FrameContext {
+    pub fn frame(&self) -> FrameId {
+        self.frame
+    }
+
     /// The session it was opened in, and ends with.
-    pub session: SessionId,
-    pub person: PersonId,
-    pub entry: EntryRef,
-    pub manifest: Digest,
-    pub binding: FrameBinding,
+    pub fn session(&self) -> SessionId {
+        self.session
+    }
+
+    pub fn person(&self) -> PersonId {
+        self.person
+    }
+
+    /// The version it shows.
+    pub fn entry(&self) -> &EntryRef {
+        &self.entry
+    }
+
+    pub fn manifest(&self) -> Digest {
+        self.manifest
+    }
+
+    /// What its data is.
+    pub fn binding(&self) -> FrameBinding {
+        self.binding
+    }
 }
 
 pub struct Frames {
     core: Arc<Core>,
-    entries: Arc<dyn EntryFacts>,
+}
+
+/// The frame `id`, if it is open at `now` in a session that goes on.
+fn open(rows: &dyn Rows, id: FrameId, now: u64) -> Result<FrameRow, Refusal> {
+    let row = rows
+        .frame(id)?
+        .filter(|row| row.open && now < row.expires_at);
+    let row = row.ok_or(NO_FRAME)?;
+    let session = rows.session(row.session)?;
+    let goes_on = session.is_some_and(|session| !session.ended && now < session.expires_at);
+    if goes_on { Ok(row) } else { Err(NO_FRAME) }
 }
 
 impl Frames {
-    pub(crate) fn new(core: Arc<Core>, entries: Arc<dyn EntryFacts>) -> Self {
-        Self { core, entries }
+    pub(crate) fn new(core: Arc<Core>) -> Self {
+        Self { core }
     }
 
     /// Opens a frame for the grant's person, in the session whose kernel
@@ -91,8 +156,39 @@ impl Frames {
         session: &Session,
         frame: NewFrame,
     ) -> Result<FrameId, Refusal> {
-        let _ = &self.entries;
-        todo!()
+        let (rows, now) = (self.core.rows_mut(tx), tx.now().0);
+        let athanor = rows.athanor(grant.athanor())?.ok_or(NO_TINCTURE)?;
+        // The session is the grant's own person's, and goes on.
+        let held = rows
+            .session(session.id())?
+            .filter(|row| row.person == athanor.person && !row.ended && now < row.expires_at);
+        let held = held.ok_or(NO_FRAME)?;
+        if session.is_over(tx.now()) {
+            return Err(NO_FRAME);
+        }
+        if matches!(frame.binding, FrameBinding::Shared(_)) {
+            return Err(NOWHERE);
+        }
+        // What is opened is the version its owner has, and no other.
+        let facts = self
+            .core
+            .entries
+            .frame(&tx.read_athanor(grant), &frame.entry)?;
+        let facts = facts.filter(|facts| facts.manifest == frame.manifest);
+        facts.ok_or(NO_TINCTURE)?;
+        let row = FrameRow {
+            id: FrameId::mint(now, entropy::bytes()?),
+            person: athanor.person,
+            athanor: athanor.id,
+            session: held.id,
+            entry: frame.entry,
+            manifest: frame.manifest,
+            binding: frame.binding,
+            expires_at: held.expires_at.min(now + FRAME_MS),
+            open: true,
+        };
+        rows.add_frame(&row)?;
+        Ok(row.id)
     }
 
     /// Keeps a frame its kernel still shows from expiring.
@@ -102,13 +198,30 @@ impl Frames {
         session: &Session,
         frame: FrameId,
     ) -> Result<(), Refusal> {
-        todo!()
+        let (rows, now) = (self.core.rows_mut(tx), tx.now().0);
+        let of_session = |row: &FrameRow| row.session == session.id();
+        let mut row = open(&*rows, frame, now)?;
+        if !of_session(&row) || session.is_over(tx.now()) {
+            return Err(NO_FRAME);
+        }
+        row.expires_at = session.expires_at().0.min(now + FRAME_MS);
+        Ok(rows.set_frame(&row)?)
     }
 
     /// The frame, if it is open and what it stood on still stands. It is
     /// refused alike whether it ended or never was.
     pub fn enter<'x>(&self, tx: &impl Tx<'x>, frame: FrameId) -> Result<FrameContext, Refusal> {
-        todo!()
+        let rows = self.core.rows(tx);
+        let row = open(&*rows, frame, tx.now().0)?;
+        whose(&*rows, row.person, None).map_err(|_| NO_FRAME)?;
+        Ok(FrameContext {
+            frame: row.id,
+            session: row.session,
+            person: row.person,
+            entry: row.entry,
+            manifest: row.manifest,
+            binding: row.binding,
+        })
     }
 
     /// The caller a frame's own message is from: its person, in the frame's
@@ -116,16 +229,39 @@ impl Frames {
     /// socket of `session`, and a frame another session opened is refused as
     /// one that never was.
     pub async fn caller(&self, session: &Session, frame: FrameId) -> Result<Caller, Refusal> {
-        todo!()
+        let (core, of) = (self.core.clone(), session.id());
+        let found = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let row = open(&*rows, frame, tx.now().0)?;
+            let held = rows.session(row.session)?.filter(|held| held.id == of);
+            let held = held.ok_or(NO_FRAME)?;
+            Ok::<_, Refusal>((row.person, held.ingress))
+        });
+        let (person, ingress) = found.await?;
+        if session.is_over(self.core.store.now()) {
+            return Err(NO_FRAME);
+        }
+        Ok(Caller::Person(PersonCaller {
+            person,
+            ingress,
+            session: Some(session.clone()),
+            frame: Some(frame),
+        }))
     }
 
-    /// Ends a frame of `session`, and every card it raised.
+    /// Ends a frame of `session`.
     pub fn revoke(
         &self,
         tx: &WriteTx<'_>,
         session: &Session,
         frame: FrameId,
     ) -> Result<(), Refusal> {
-        todo!()
+        let rows = self.core.rows_mut(tx);
+        let of_session = |row: &FrameRow| row.session == session.id();
+        let Some(mut row) = rows.frame(frame)?.filter(of_session) else {
+            return Err(NO_FRAME);
+        };
+        row.open = false;
+        Ok(rows.set_frame(&row)?)
     }
 }

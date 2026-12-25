@@ -14,7 +14,7 @@ operations:
     fresh: channel_pairing
     kernel_only: true
     requestable: false
-    replay: keyed
+    replay: never
     reduces_authority: false
     recorded: true
     cli: false

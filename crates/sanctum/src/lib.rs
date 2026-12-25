@@ -24,15 +24,19 @@ extern crate self as sanctum;
 pub mod cards;
 mod channels;
 mod custody;
+mod deck;
+mod entropy;
 mod flow;
 mod frames;
 mod gate;
 mod handlers;
+mod live;
 #[path = "gen.rs"]
 pub mod ops;
 mod people;
 mod ports;
 mod reactions;
+mod rows;
 mod source;
 mod standings;
 mod tables;
@@ -41,12 +45,13 @@ pub mod testing;
 
 use std::sync::Arc;
 
-use arca::{SecurityCap, Store};
-use prima::RestoreId;
+use arca::{AthanorGrant, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::task::{BoxFuture, Tasks};
+use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{Channels, Pairing};
 pub use custody::{Attach, Attached, Custody, Floor};
+pub use deck::CARD_SETTLED;
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
@@ -71,9 +76,31 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
 struct Core {
     store: Store,
     cap: SecurityCap,
+    /// Where the rows are.
+    keeps: Box<dyn rows::Keeps>,
     judge: Box<dyn gate::Judge>,
     fences: Arc<dyn ExecutionFences>,
+    entries: Arc<dyn EntryFacts>,
+    directory: Arc<dyn DirectoryTransport>,
+    custody: Custody,
     at_work: gate::AtWork,
+    /// The sign-ins that wait for their answer.
+    waiting: people::Waiting,
+    /// What ends with each session, and with each right to read.
+    sessions: people::Sessions,
+    rights: live::Rights,
+}
+
+impl Core {
+    /// Sanctum's rows as `tx` sees them.
+    fn rows<'t, 'x: 't>(&'t self, tx: &'t impl Tx<'x>) -> Box<dyn rows::Rows + 't> {
+        self.keeps.reading(tx.read_security(&self.cap))
+    }
+
+    /// The same rows, to write in the writer's transaction.
+    fn rows_mut<'t, 'x: 't>(&'t self, tx: &'t WriteTx<'x>) -> Box<dyn rows::RowsMut + 't> {
+        self.keeps.writing(tx.security(&self.cap))
+    }
 }
 
 /// The first stage: the store and the capability, and no port. A declared
@@ -121,7 +148,7 @@ impl Foundation {
     /// The second stage. It takes the foundation whole, so the capability
     /// has had one holder throughout.
     pub fn open(self, ports: Ports) -> Sanctum {
-        Sanctum::assemble(self, Box::new(gate::Live), ports)
+        Sanctum::assemble(self, Box::new(live::Live), Box::new(tables::File), ports)
     }
 }
 
@@ -129,30 +156,36 @@ impl Foundation {
 pub struct Sanctum {
     core: Arc<Core>,
     gate: Gate,
-    entries: Arc<dyn EntryFacts>,
     tools: Arc<dyn ToolProxy>,
-    directory: Arc<dyn DirectoryTransport>,
-    custody: Custody,
     tasks: Arc<dyn Tasks>,
 }
 
 impl Sanctum {
-    fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
+    fn assemble(
+        base: Foundation,
+        judge: Box<dyn gate::Judge>,
+        keeps: Box<dyn rows::Keeps>,
+        ports: Ports,
+    ) -> Self {
         let core = Arc::new(Core {
             store: base.store,
             cap: base.cap,
+            keeps,
             judge,
             fences: ports.fences,
+            entries: ports.entries,
+            directory: ports.directory,
+            custody: ports.custody,
             at_work: gate::AtWork::default(),
+            waiting: people::Waiting::default(),
+            sessions: people::Sessions::default(),
+            rights: live::Rights::default(),
         });
         let gate = Gate::new(core.clone(), Arc::new(ports.catalog), ports.handlers);
         Self {
             core,
             gate,
-            entries: ports.entries,
             tools: ports.tools,
-            directory: ports.directory,
-            custody: ports.custody,
             tasks: ports.tasks,
         }
     }
@@ -176,7 +209,7 @@ impl Sanctum {
 
     /// The teller's one client.
     pub fn custody(&self) -> &Custody {
-        &self.custody
+        &self.core.custody
     }
 
     pub fn flow(&self) -> Flow {
@@ -184,11 +217,11 @@ impl Sanctum {
     }
 
     pub fn frames(&self) -> Frames {
-        Frames::new(self.core.clone(), self.entries.clone())
+        Frames::new(self.core.clone())
     }
 
     pub fn people(&self) -> People {
-        People::new(self.core.clone(), self.directory.clone())
+        People::new(self.core.clone())
     }
 
     pub fn reactions(&self) -> Reactions {
@@ -199,19 +232,54 @@ impl Sanctum {
         Standings::new(self.core.clone())
     }
 
+    /// `person`'s own athanor, for an attempt of a run or a step of a turn
+    /// that goes on after whoever started it has gone: a browser that
+    /// signed out ends none of what it began. Nothing of a session is asked.
+    /// In `tx` the person and their athanor are live, the standing the work
+    /// was started by still acts, if it was started by one, and the owner
+    /// of `claim` holds it open at that very fence in that person's own
+    /// rows. An attempt or a step that ended, was taken over, or is anyone
+    /// else's opens nothing.
+    pub fn enter_execution<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        person: PersonId,
+        claim: Execution,
+        standing: Option<StandingId>,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        let basis = self.core.continuing(tx, person, claim, standing)?;
+        self.core.enter(tx, &basis)
+    }
+
+    /// The same person's seat in an open shared thread, for the same work
+    /// and on the same grounds, if they sit there in `tx`.
+    pub fn seat_execution<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        person: PersonId,
+        claim: Execution,
+        standing: Option<StandingId>,
+        thread: SharedThreadId,
+    ) -> Result<SeatCheck<'x>, Refusal> {
+        let basis = self.core.continuing(tx, person, claim, standing)?;
+        self.core.seat(tx, &basis, thread)
+    }
+
     /// What starts work a caller does not wait for.
     pub fn tasks(&self) -> &Arc<dyn Tasks> {
         &self.tasks
     }
 
     /// Settles what the last opening left undone. It runs before the Gate
-    /// opens.
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), prima::Refusal>> {
-        todo!()
+    /// opens. A call that opening admitted and never ended is left as it
+    /// is: its row has no ending, and whoever makes it again is told that
+    /// what became of it is not known.
+    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
+        Box::pin(async { Ok(()) })
     }
 
-    /// Starts Sanctum's own consumers and sweeps.
-    pub fn start(&self) {
-        todo!()
-    }
+    /// Starts Sanctum's own consumers and sweeps. It has none that runs by
+    /// itself: a card, a code and a session each end at their time when
+    /// they are next looked at.
+    pub fn start(&self) {}
 }
