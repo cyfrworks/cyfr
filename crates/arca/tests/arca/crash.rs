@@ -89,6 +89,9 @@ async fn the_process_that_is_ended() {
         testkit::die_at(Point::ALL[point], after == 1, passes as u32);
     }
     let folder = Path::new(&folder);
+    // Nothing the home makes counts on what this would take away. SQLite's
+    // files are made here too.
+    rustix::process::umask(rustix::fs::Mode::empty());
     let mut said = std::fs::OpenOptions::new();
     let mut said = said.append(true).create(true).open(told(folder)).unwrap();
     let mut say = |what: String| said.write_all(format!("{what}\n").as_bytes()).unwrap();
@@ -361,7 +364,7 @@ fn a_home_is_whole_wherever_its_process_ends() {
         "lock.part",
         "blobs/staging/act_gone.1",
     ] {
-        std::fs::write(served.join(half), "half").unwrap();
+        written(&served.join(half), "half");
     }
     let reached = std::sync::Mutex::new(BTreeSet::new());
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -468,6 +471,9 @@ fn nothing_changes_the_folder_but_at_a_point() {
         ("disk.rs", "rename"),
         // It names two of these, and asks how much of the disk is free.
         ("disk.rs", "rustix::fs::"),
+        // Of a folder and of a file, each as it is made.
+        ("disk.rs", "set_permissions"),
+        ("disk.rs", "set_permissions"),
         ("store.rs", "rustix::fs::"),
     ];
     assert_eq!(found, expected.map(|(file, word)| (file.to_owned(), word)));

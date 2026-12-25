@@ -111,17 +111,31 @@ impl Objects {
         }
     }
 
-    /// Every folder of the home's `blobs`, that one first.
-    pub(crate) fn folders(blobs: &Path) -> io::Result<Vec<PathBuf>> {
+    /// Whether all there is in the home's `blobs` is for its user alone: every
+    /// folder, and every blob. What was being written is cleared away.
+    pub(crate) fn kept(blobs: &Path) -> io::Result<bool> {
         if !disk::is_there(blobs)? {
-            return Ok(Vec::new());
+            return Ok(true);
         }
-        // Whatever else is there is not the home's: a disk has places of its
-        // own.
-        let own = |name: &String| name == STAGING || ScopeId::parse(name).is_ok();
-        let within = names(blobs)?.into_iter().filter(own);
-        let within = within.map(|name| blobs.join(name));
-        Ok([blobs.to_owned()].into_iter().chain(within).collect())
+        if !disk::is_private(blobs)? {
+            return Ok(false);
+        }
+        for name in names(blobs)? {
+            let folder = blobs.join(&name);
+            // Whatever else is there is not the home's: a disk has places of
+            // its own.
+            let kept = if name == STAGING {
+                disk::is_private(&folder)?
+            } else if ScopeId::parse(&name).is_ok() {
+                disk::is_private(&folder)? && disk::are_private(&folder, names(&folder)?)?
+            } else {
+                true
+            };
+            if !kept {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Every scope there is a place for.

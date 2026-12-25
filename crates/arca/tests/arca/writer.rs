@@ -452,6 +452,57 @@ async fn a_second_panic_at_the_same_statement_ends_the_opening() {
     assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
 }
 
+/// A domain that has a statement by the name of one of the notes'.
+mod beside {
+    use super::{Domain, Migration, Table, TableScope};
+
+    pub(super) enum Other {}
+
+    impl Domain for Other {
+        const PREFIX: &'static str = "other_";
+        const AFTER: &'static [&'static str] = &[];
+        const MIGRATIONS: &'static [Migration] = &[Migration {
+            name: "0001_rows",
+            sql: "CREATE TABLE other_rows (n INTEGER NOT NULL PRIMARY KEY) STRICT",
+        }];
+        const TABLES: &'static [Table] = &[Table {
+            name: "other_rows",
+            scope: TableScope::Home,
+        }];
+        const SEARCH: &'static [arca::SearchIndex] = &[];
+    }
+
+    arca::statements! { Other;
+        COUNT = query "SELECT count(*) AS n FROM other_rows";
+    }
+}
+
+/// Two domains may each have a statement of the same name, and an accident at
+/// each is one at each.
+#[tokio::test]
+async fn a_panic_is_counted_by_its_domains_statement() {
+    let domains = [PEOPLE, NOTES, DomainSpec::of::<beside::Other>()];
+    let store = testkit::opening_with_domains(&testkit::clock(), &domains).store;
+    let notes = || {
+        on_mine(&store, |mine| -> Result<(), StoreError> {
+            let _: Option<Num> = mine.one(COUNT, ())?;
+            panic!("half way");
+        })
+    };
+    let others = || {
+        store.write(Lane::Normal, |tx| -> Result<(), StoreError> {
+            let _: Option<Num> = tx.home::<beside::Other>().one(beside::COUNT, ())?;
+            panic!("half way");
+        })
+    };
+    assert_eq!(notes().await, Err(StoreError::Internal));
+    assert_eq!(others().await, Err(StoreError::Internal));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    // The control: a second at either.
+    assert_eq!(others().await, Err(StoreError::Internal));
+    assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
+}
+
 /// Whoever reads has connections of their own, and they are the opening's too:
 /// it serves nobody from the panic on, though its keeper asks much later.
 #[tokio::test]

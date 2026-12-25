@@ -4,8 +4,7 @@
 //! Who gets a home, and what is written to it before they do.
 
 use std::collections::BTreeMap;
-use std::fs::Permissions;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 
 use arca::{FileStanding, LeaseLost, OpenError};
 use prima::{Generation, HomeId, RestoreId};
@@ -138,10 +137,9 @@ async fn a_refusal_leaves_the_journal_of_a_home_that_was_cut_off() {
     let (folder, copy, clock) = (Folder::new(), Folder::new(), testkit::clock());
     let first = open(&folder, None, &clock).unwrap();
     note(&first.store, 1).await.unwrap();
-    std::fs::create_dir(&*copy).unwrap();
-    std::fs::set_permissions(&*copy, Permissions::from_mode(0o700)).unwrap();
+    made(&copy);
     for (name, bytes) in files(&folder) {
-        std::fs::write(copy.join(name), bytes).unwrap();
+        written(&copy.join(name), bytes);
     }
     let before = files(&copy);
     assert!(!before["home.db-wal"].is_empty());
@@ -705,8 +703,9 @@ async fn a_home_is_shut_to_every_other_user() {
         std::fs::set_permissions(&blobs, Permissions::from_mode(0o700)).unwrap();
         // Nor anything in it that is the home's.
         let scope = blobs.join(athanor_scope().to_string());
-        std::fs::create_dir_all(&scope).unwrap();
-        std::fs::set_permissions(&scope, Permissions::from_mode(0o700)).unwrap();
+        if !scope.exists() {
+            made(&scope);
+        }
         for within in [blobs.join("staging"), scope] {
             std::fs::set_permissions(&within, Permissions::from_mode(shared)).unwrap();
             assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Exposed));
@@ -714,6 +713,83 @@ async fn a_home_is_shut_to_every_other_user() {
             std::fs::set_permissions(&within, Permissions::from_mode(0o700)).unwrap();
         }
     }
+}
+
+/// Each file there is, one after the other: also those SQLite makes, and the
+/// blobs.
+#[tokio::test]
+async fn a_home_with_a_file_another_user_may_read_is_not_opened() {
+    let (folder, copy, clock) = (Folder::new(), Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    note(&opening.store, 1).await.unwrap();
+    // As one that was cut off leaves it, with its journal.
+    made(&copy);
+    made(&copy.join("blobs"));
+    let blob = Path::new("blobs").join(athanor_scope().to_string());
+    made(&copy.join(&blob));
+    let blob = blob.join("00".repeat(32));
+    written(&copy.join(&blob), "a blob");
+    for name in ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"] {
+        written(&copy.join(name), std::fs::read(folder.join(name)).unwrap());
+    }
+    let mode = |path: &Path| path.metadata().unwrap().mode() & 0o777;
+    let names = ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"].map(Path::new);
+    for name in names.into_iter().chain([&*blob]) {
+        for shared in [0o644, 0o604, 0o620] {
+            let at = copy.join(name);
+            std::fs::set_permissions(&at, Permissions::from_mode(shared)).unwrap();
+            let before = files(&copy);
+            let refused = open(&copy, None, &clock).err();
+            assert_eq!(refused, Some(OpenError::Exposed), "{}", name.display());
+            assert_eq!((files(&copy), mode(&at)), (before, shared));
+            std::fs::set_permissions(&at, Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    // What was being made is cleared away, whoever could read it.
+    let half = copy.join("reserve.part.act_gone");
+    std::fs::write(&half, "half").unwrap();
+    std::fs::set_permissions(&half, Permissions::from_mode(0o644)).unwrap();
+    let whole = open(&copy, None, &clock).unwrap();
+    assert_eq!(count(&whole.store).await, Ok(Some(Num(1))));
+    assert!(!half.exists());
+}
+
+/// Whoever still reads as the home is let go of has read what is another's.
+#[tokio::test]
+async fn a_reader_that_ends_after_its_home_was_let_go_has_read_nothing() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    note(&opening.store, 1).await.unwrap();
+    let (began, reading) = tokio::sync::oneshot::channel();
+    let (free, held) = std::sync::mpsc::channel::<()>();
+    let reads = opening.store.clone();
+    let reader = tokio::spawn(async move {
+        let read = reads.read(move |tx| {
+            let found = notes(&tx.athanor(&testkit::athanor(tx, ids().0)))?;
+            began.send(()).unwrap();
+            let _ = held.recv();
+            Ok::<_, StoreError>(found)
+        });
+        read.await
+    });
+    reading.await.unwrap();
+    let releasing = tokio::spawn(opening.lease.release());
+    // It is let go of by the row, before every connection is closed.
+    let next = soon(async {
+        loop {
+            match open(&folder, None, &clock) {
+                Ok(next) => break next,
+                Err(why) => assert_eq!(why, OpenError::Held),
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    let next = next.await;
+    note(&next.store, 2).await.unwrap();
+    drop(free);
+    assert_eq!(reader.await.unwrap(), Err(StoreError::NotOwner));
+    assert_eq!(soon(releasing).await.unwrap(), Ok(()));
+    assert_eq!(count(&next.store).await, Ok(Some(Num(2))));
 }
 
 /// Someone has to change something first, and is told so.

@@ -28,7 +28,7 @@ use crate::lease::{Claim, Here, Lease};
 use crate::plan::{Plan, Plans};
 use crate::points::Point;
 use crate::reserve::Reserve;
-use crate::schema::{RELEASE, number};
+use crate::schema::{ARCA, RELEASE, number};
 use crate::store::{Lane, OpeningId, WallTime};
 use crate::tx::{Changed, Params, Purged, ReadTx, Row, Value, WriteTx};
 
@@ -137,15 +137,19 @@ pub(crate) struct Engine {
     pub(crate) faults: Faults,
 }
 
+/// A statement by its domain and its name. Two domains may each have one of a
+/// name.
+type At = (&'static str, &'static str);
+
 /// What this connection's transactions panicked at.
 #[derive(Default)]
 pub(crate) struct Faults {
     /// The statement that is run or was run last, in the one that is open.
-    at: Cell<&'static str>,
+    at: Cell<At>,
     /// Whether that one panicked.
     now: Cell<bool>,
     /// When since the machine started one last did at each statement.
-    last: RefCell<HashMap<&'static str, u64>>,
+    last: RefCell<HashMap<At, u64>>,
 }
 
 pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
@@ -360,7 +364,7 @@ impl Engine {
         work: impl FnOnce() -> T,
     ) -> Result<T, StoreError> {
         self.db.limit(budget);
-        self.faults.at.set("");
+        self.faults.at.set(At::default());
         // What a panic left half done is rolled back, and nothing it had is
         // used after it.
         let done = catch_unwind(AssertUnwindSafe(work));
@@ -411,6 +415,10 @@ impl Engine {
 
     fn commit(&self, at: Point) -> Result<(), StoreError> {
         self.owns()?;
+        self.keep(at)
+    }
+
+    fn keep(&self, at: Point) -> Result<(), StoreError> {
         let committed = self.db.commit(at);
         self.wrote.set(true);
         committed.map_err(|why| failed("commit", &why))
@@ -447,7 +455,7 @@ impl Engine {
         run: impl FnOnce(&Db) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         self.going()?;
-        self.faults.at.set(statement);
+        self.faults.at.set((ARCA, statement));
         run(&self.db).map_err(|why| self.broke(statement, &why))
     }
 
@@ -467,6 +475,7 @@ impl Engine {
                 "this home was opened without its domain",
             ));
         };
+        self.faults.at.set((domain, plan.statement.name));
         self.run(plan, place, params, each)
     }
 
@@ -479,7 +488,6 @@ impl Engine {
     ) -> Result<Changed, StoreError> {
         let name = plan.statement.name;
         self.going()?;
-        self.faults.at.set(name);
         if !place.admits(plan.reach) {
             let why = format!("it reaches {:?} and is run at {place:?}", plan.reach);
             return Err(defect(name, &why));
@@ -570,6 +578,7 @@ impl Engine {
                     return Ok(Purged::More);
                 }
                 self.going()?;
+                self.faults.at.set((domain, purge.table.name));
                 let mode = Mode::Change(domain);
                 let gone = self.db.under(mode, Some(&whose), |conn| {
                     conn.prepare_cached(&purge.sql)?.execute([left])
@@ -618,7 +627,8 @@ impl Engine {
         })
     }
 
-    /// Lets the home go. Whoever opens it next need not wait.
+    /// Lets the home go. Whoever opens it next need not wait, and whoever
+    /// still reads here reads what is another's by then.
     pub(crate) fn release(&self) -> Result<(), StoreError> {
         self.lease(|lease, _| lease.released()).map(drop)
     }
@@ -657,10 +667,18 @@ impl Engine {
                 let close = "UPDATE server_meta SET last_close = ? WHERE id = 1";
                 self.db.run(close, [number(now)?])?;
             }
-            Ok(lease.until())
+            Ok(lease)
         });
         let ended = written.map_err(|why| failed("leases", &why));
-        let ended = ended.and_then(|until| self.commit(Point::Lease).map(|()| until));
+        let ended = ended.and_then(|lease| {
+            self.owns()?;
+            if lease.holder.is_none() {
+                // Before another can have it: a reader that ends between the
+                // two would answer with rows that are not the last any more.
+                self.ended.store(true, Ordering::SeqCst);
+            }
+            self.keep(Point::Lease).map(|()| lease.until())
+        });
         if ended.is_err() {
             self.rollback();
         }

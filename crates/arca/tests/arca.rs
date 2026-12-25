@@ -21,6 +21,8 @@ mod scoping;
 #[path = "arca/writer.rs"]
 mod writer;
 
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -182,6 +184,18 @@ impl Folder {
         );
         Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
     }
+}
+
+/// Makes a folder or writes a file as a home's are: for its user alone,
+/// whatever this process was started with leaves open.
+fn made(at: &Path) {
+    std::fs::create_dir(at).unwrap();
+    std::fs::set_permissions(at, Permissions::from_mode(0o700)).unwrap();
+}
+
+fn written(at: &Path, bytes: impl AsRef<[u8]>) {
+    std::fs::write(at, bytes).unwrap();
+    std::fs::set_permissions(at, Permissions::from_mode(0o600)).unwrap();
 }
 
 impl std::ops::Deref for Folder {

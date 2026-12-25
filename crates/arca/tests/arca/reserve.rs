@@ -168,7 +168,8 @@ async fn an_opening_finds_the_latch_from_the_disk_and_the_file() {
     for made in [&short as &dyn Fn(_), &hollow] {
         let file = folder.join("reserve");
         let _ = std::fs::remove_file(&file);
-        made(std::fs::File::create(&file).unwrap());
+        written(&file, "");
+        made(std::fs::File::options().write(true).open(&file).unwrap());
         clock.leave_free(MARK);
         let opening = open(&folder, &clock).unwrap();
         assert_eq!(opening.store.reserve(), ReserveState::Depleted);
@@ -219,6 +220,93 @@ async fn an_opening_that_lost_the_home_is_not_at_the_others_reserve() {
     assert!(!left.into_iter().any(|name| name.starts_with("reserve")));
     look_at_disk(&next.store);
     assert_eq!(next.store.reserve(), ReserveState::Ok);
+}
+
+/// What stops whatever a right had started goes on, with its place, and what
+/// does anything else waits.
+#[tokio::test]
+async fn a_consumer_that_only_takes_authority_away_goes_on_when_depleted() {
+    /// Deletes the note a record names.
+    struct Stops;
+    impl Consumer for Stops {
+        type Domain = NoteTables;
+        const SPEC: ConsumerSpec = ConsumerSpec {
+            name: "note.stops",
+            ..Copier::SPEC
+        };
+        const REDUCES_AUTHORITY: bool = true;
+
+        fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+            let rows = testkit::athanor(tx, ids().0);
+            let named = record
+                .source_id()
+                .parse()
+                .map_err(|_| StoreError::Internal)?;
+            let gone = tx.athanor(&rows).run(DROP, seq(named))?;
+            if gone.0 == 0 {
+                return Err(StoreError::Internal.into());
+            }
+            Ok(Reaction::Done)
+        }
+    }
+    let domains = [
+        PEOPLE,
+        DomainSpec::of::<NoteTables>()
+            .emitting(&[CHANGED])
+            .consuming(&[Copier::SPEC, Stops::SPEC]),
+    ];
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let placed = testkit::opening_in(&folder, None, &domains, &clock)
+        .unwrap()
+        .store;
+    let in_memory = testkit::opening_with_domains(&clock, &domains).store;
+    let (stops, copies) = (Arc::new(Stops), Arc::new(Copier));
+    for store in [placed, in_memory] {
+        clock.leave_free(2 * MARK);
+        look_at_disk(&store);
+        for seq in [1, 2] {
+            write(&store, Lane::Normal, seq).await.unwrap();
+            let owed = store.write(Lane::Normal, move |tx| {
+                let grant = testkit::athanor(tx, ids().0);
+                let record = changed(&seq.to_string(), serde_json::json!({}));
+                tx.athanor(&grant).emit(record)
+            });
+            owed.await.unwrap();
+        }
+        clock.leave_free(MARK - 1);
+        look_at_disk(&store);
+        for passed in [1, 2] {
+            assert_eq!(store.deliver(&copies).await, Err(StoreError::Depleted));
+            let stopped = store.deliver(&stops).await;
+            assert_eq!(stopped, Ok(arca::Delivery::Passed(prima::Seq(passed))));
+        }
+        // Its place is kept with what it did.
+        assert_eq!(store.deliver(&stops).await, Ok(arca::Delivery::Idle));
+        let left = store.read(|tx| notes(&tx.athanor(&testkit::athanor(tx, ids().0))));
+        assert_eq!(left.await, Ok(vec![]));
+        // One it fails at is tried as often, and given up on there as well.
+        let owed = store.write(Lane::Control, |tx| {
+            let grant = testkit::athanor(tx, ids().0);
+            tx.athanor(&grant).emit(changed("9", serde_json::json!({})))
+        });
+        owed.await.unwrap();
+        for _ in 1..arca::MAX_FAILURES {
+            let failed = store.deliver(&stops).await;
+            assert!(
+                matches!(failed, Ok(arca::Delivery::Failed(..))),
+                "{failed:?}"
+            );
+        }
+        let parked = store.deliver(&stops).await;
+        assert_eq!(parked, Ok(arca::Delivery::Parked(prima::Seq(3))));
+        // The other hears of all of them once there is room.
+        clock.leave_free(2 * MARK);
+        look_at_disk(&store);
+        for passed in [1, 2, 3] {
+            let heard = store.deliver(&copies).await;
+            assert_eq!(heard, Ok(arca::Delivery::Passed(prima::Seq(passed))));
+        }
+    }
 }
 
 /// The disk fills up while a transaction is at work.

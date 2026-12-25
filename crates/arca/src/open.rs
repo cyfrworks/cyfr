@@ -47,6 +47,10 @@ use crate::witness::SecurityCap;
 #[cfg(feature = "testkit")]
 use crate::store::Whole;
 
+/// The files of a home's folder that hold what is its own. What was being
+/// made is cleared away, whoever's it is.
+const FILES: &[&str] = &["lock", "home.db", "home.db-wal", "home.db-shm", "reserve"];
+
 /// How many snapshots are read at a time.
 const READERS: usize = 3;
 /// How many blobs are written and read at a time. Each waits for the disk,
@@ -155,10 +159,11 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     if !disk::is_there(place).map_err(unwritable)? {
         disk::folder(place).map_err(unwritable)?;
     }
-    shut(place, terms)?;
     let blobs = place.join("blobs");
-    for folder in Objects::folders(&blobs).map_err(unwritable)? {
-        shut(&folder, terms)?;
+    let kept = disk::is_private(place)
+        .and_then(|kept| Ok(kept && disk::are_private(place, FILES)? && Objects::kept(&blobs)?));
+    if !kept.map_err(unwritable)? {
+        return Err(OpenError::Exposed.into());
     }
     let path = place.join("home.db");
     let mut lock = Lock::of(place).map_err(unwritable)?;
@@ -177,18 +182,19 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     if locked {
         disk::file(&path).map_err(unwritable)?;
     }
-    let mut had = || {
+    let had = |lock: &mut Lock| {
         let db = Db::open(Site::File(&path), names.clone()).map_err(terms.stopped("open"))?;
-        let taken = take(&db, terms, Some((place, &mut lock)))?;
+        let taken = take(&db, terms, Some((place, lock)))?;
         Ok((db, taken))
     };
-    let (db, taken) = match had() {
+    let (db, taken) = match had(&mut lock) {
         // SQLite makes files of its own before it says who has the home, and
-        // a disk may be too full for those. Whoever has the lock knows that
-        // what is kept there is the last holder's.
-        Err(OpenError::Full { .. } | OpenError::Failed(StoreError::Unavailable)) if locked => {
-            reserve::ease(place, &*terms.machine, terms.marks).map_err(unwritable)?;
-            had()?
+        // a disk may be too full for those.
+        Err(why @ (OpenError::Full { .. } | OpenError::Failed(StoreError::Unavailable))) => {
+            if !eased(place, terms, &lock).map_err(unwritable)? {
+                return Err(why.into());
+            }
+            had(&mut lock)?
         }
         had => had?,
     };
@@ -222,6 +228,18 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     };
     let until = believed(&db, terms)?;
     Ok(start(db, readers, folder, parts, taken, until, terms)?)
+}
+
+/// Lets go of the reserve in `place` before the home is taken, if what is
+/// kept there is the last holder's, and says whether it is. It is while this
+/// opening holds the lock that has the name now: one that did may have been
+/// too slow, and another has the home and what it keeps.
+fn eased(place: &Path, terms: &Terms<'_>, lock: &Lock) -> std::io::Result<bool> {
+    if !lock.holds() {
+        return Ok(false);
+    }
+    reserve::ease(place, &*terms.machine, terms.marks)?;
+    Ok(true)
 }
 
 /// What every connection of an opening shares.
@@ -325,15 +343,6 @@ pub(crate) fn bench(terms: &Terms<'_>, rules: &str) -> Result<(Engine, Taken), F
     let objects = Objects::Memory(Mutex::default());
     let parts = Parts::new(plans, objects, taken.claim.activation, reserve);
     Ok((parts.engine(db, None, taken.claim, terms), taken))
-}
-
-/// Fails unless `folder` is this user's and shut to every other.
-fn shut(folder: &Path, terms: &Terms<'_>) -> Result<(), OpenError> {
-    if disk::is_private(folder).map_err(|why| terms.unwritable(why))? {
-        Ok(())
-    } else {
-        Err(OpenError::Exposed)
-    }
 }
 
 /// Fails unless the file may be opened, having written nothing: an opening
@@ -535,8 +544,9 @@ fn ready(db: &Db, terms: &Terms<'_>, claim: Claim) -> Result<Plans, Fault> {
 }
 
 /// Runs a step of an opening that already holds the home, and holds it for
-/// as long again. No other can take it while the step runs, however long
-/// that is.
+/// as long again. No other can take it while the step runs. One that takes
+/// longer than the opening has the home for is undone all the same, and what
+/// is lost is not renewed.
 fn held(
     db: &Db,
     terms: &Terms<'_>,
@@ -548,10 +558,13 @@ fn held(
     db.run("BEGIN IMMEDIATE", []).map_err(stopped("begin"))?;
     let done = lease().map_err(stopped("leases")).map_err(Fault::Home);
     let done = done.and_then(|lease| {
-        if !lease.held_by(claim, terms.machine.boot_ms()) {
-            return Err(OpenError::Held.into());
-        }
+        let in_time = || {
+            let held = lease.held_by(claim, terms.machine.boot_ms());
+            held.then_some(()).ok_or(OpenError::Held)
+        };
+        in_time()?;
         step(db)?;
+        in_time()?;
         let lease = ending(lease.renewed(&here(&*terms.machine, false)));
         let written = lease.and_then(|lease| write_lease(db, &lease));
         written.map_err(stopped("leases"))?;
@@ -678,6 +691,15 @@ mod tests {
     use super::*;
     use crate::store::WallTime;
 
+    /// A folder of a test's own, gone with this.
+    struct Gone(std::path::PathBuf);
+
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// A machine on which every look at the clock takes a tenth of a
     /// second.
     struct Slow(AtomicU64);
@@ -738,17 +760,88 @@ mod tests {
         }
     }
 
+    /// Nobody else can have it while the step runs, and one that has it no
+    /// longer renews nothing.
+    #[test]
+    fn a_step_that_ends_after_its_lease_is_undone_and_renews_nothing() {
+        for (passes, kept) in [
+            (lease::LEASE_MS - lease::MARGIN_MS - 1, true),
+            (lease::LEASE_MS - lease::MARGIN_MS, false),
+            (lease::LEASE_MS + 1, false),
+        ] {
+            let clock = crate::testkit::clock();
+            let engine = crate::testkit::bench(&clock, &[]);
+            let terms = Terms {
+                home: HomeId::mint([0; 10]),
+                floor: None,
+                domains: &[],
+                machine: Arc::new(clock.clone()),
+                budget: None,
+                random: |_| [0; 10],
+                marks: Marks::HOME,
+            };
+            let before = read_lease(&engine.db).unwrap().unwrap();
+            let done = held(&engine.db, &terms, engine.claim, |db| {
+                let step = "UPDATE server_meta SET last_close = 7";
+                db.run(step, []).map_err(terms.stopped("step"))?;
+                clock.pass_ms(passes);
+                Ok(())
+            });
+            let after = read_lease(&engine.db).unwrap().unwrap();
+            let stayed = "SELECT last_close FROM server_meta";
+            let stayed = engine
+                .db
+                .row(stayed, [], |row| row.get::<_, Option<i64>>(0));
+            assert_eq!(stayed.unwrap().flatten(), kept.then_some(7), "{passes}");
+            if kept {
+                done.unwrap();
+                assert_eq!(after.until(), before.until() + passes);
+            } else {
+                assert!(matches!(done, Err(Fault::Home(OpenError::Held))));
+                assert_eq!(after, before, "{passes}");
+            }
+        }
+    }
+
+    /// One that was too slow finds another's lock in the place of its own.
+    #[test]
+    fn what_another_opening_keeps_is_not_let_go_of_before_the_home_is_taken() {
+        let clock = crate::testkit::clock();
+        clock.leave_free(0);
+        let place = std::env::temp_dir().join(format!("arca-eased-{}", std::process::id()));
+        let gone = Gone(place.clone());
+        let terms = Terms {
+            home: HomeId::mint([0; 10]),
+            floor: None,
+            domains: &[],
+            machine: Arc::new(clock),
+            budget: None,
+            random: |_| [0; 10],
+            marks: Marks {
+                mark: 1,
+                reserve: 1,
+            },
+        };
+        disk::folder(&place).unwrap();
+        let kept = place.join("reserve");
+        std::fs::write(&kept, "k").unwrap();
+        let slow = Lock::of(&place).unwrap();
+        assert!(slow.holds());
+        let mut other = Lock::of(&place).unwrap();
+        other.replace().unwrap();
+        assert!(!eased(&place, &terms, &slow).unwrap());
+        assert!(kept.exists());
+        // The control: whoever has it.
+        assert!(eased(&place, &terms, &other).unwrap());
+        assert!(!kept.exists());
+        drop(gone);
+    }
+
     /// A newer release opens the home after this one looked at the file and
     /// before it takes it.
     #[tokio::test]
     async fn what_migrations_a_file_had_is_read_again_as_it_is_taken() {
         let machine = crate::testkit::clock();
-        struct Gone(std::path::PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
         let place = std::env::temp_dir().join(format!("arca-taken-{}", std::process::id()));
         let gone = Gone(place.clone());
         let terms = Terms {

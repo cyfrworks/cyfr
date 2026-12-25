@@ -6,7 +6,8 @@
 -- for as long as a row of it is.
 --   staged    nothing refers to it yet. `held_by` is the staging itself
 --   live      a row of its holder's domain refers to it
---   dropping  it is let go of, and is deleted once nobody else holds it
+--   dropping  it is let go of, and is deleted once nobody else holds it. It is
+--             not held again but by being published again
 CREATE TABLE blobs (
     scope_id   TEXT    NOT NULL,
     digest     TEXT    NOT NULL,
@@ -20,6 +21,7 @@ CREATE TABLE blobs (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX blobs_holder ON blobs (scope_id, held_by);
 CREATE INDEX blobs_payer ON blobs (charged_to, state, size);
+CREATE INDEX blobs_staged ON blobs (scope_id, digest) WHERE state = 'staged';
 CREATE INDEX blobs_dropping ON blobs (scope_id, digest) WHERE state = 'dropping';
 
 -- What is kept free on each disk the home writes to, and how much of the

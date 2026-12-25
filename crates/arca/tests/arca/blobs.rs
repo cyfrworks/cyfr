@@ -523,8 +523,8 @@ async fn the_collector_finds_what_no_row_holds_however_it_came_to_be() {
     let folder = placed.folder.join("blobs");
     std::fs::write(folder.join("staging/half"), "ha").unwrap();
     let stray = folder.join(file(thread_scope(), b"stray"));
-    std::fs::create_dir(stray.parent().unwrap()).unwrap();
-    std::fs::write(&stray, "stray").unwrap();
+    made(stray.parent().unwrap());
+    written(&stray, "stray");
     assert_eq!(placed.files().len(), 5);
     let placed = placed.again().await;
     let store = placed.store();
@@ -702,20 +702,109 @@ async fn a_holder_that_is_gone_is_charged_no_more_whoever_holds_the_same() {
     }
 }
 
-/// A row comes to refer to it again before the collector came by.
+/// A row that comes to refer to it again holds nothing by that: nobody was
+/// charged for it, and what its payer had back may be spent.
 #[tokio::test]
-async fn what_is_referred_to_again_is_held_again() {
+async fn what_was_let_go_of_is_held_again_by_being_published_alone() {
     let store = home(&testkit::clock()).await.store;
     let blobs = blobs(&store, CapacityCeiling::At(4));
-    let kept = keep(&blobs, &store, 1, b"kept").await.unwrap();
+    let old = keep(&blobs, &store, 1, b"old ").await.unwrap();
     mine(&store, |rows| detach(rows, 1)).await.unwrap();
-    assert_eq!(reason(blobs.read(&kept).await), MISSING);
-    let again = mine(&store, move |rows| refer(rows, 1, kept, "note-1"));
+    let new = keep(&blobs, &store, 2, b"new ").await.unwrap();
+    let again = mine(&store, move |rows| refer(rows, 1, old, "note-1"));
     again.await.unwrap();
-    assert_eq!(store.collect().await, Ok(0));
-    assert_eq!(blobs.read(&kept).await.unwrap(), b"kept");
-    // And charged for again.
+    assert_eq!(reason(blobs.read(&old).await), MISSING);
+    assert_eq!(store.collect().await, Ok(1));
+    assert_eq!(reason(blobs.read(&old).await), MISSING);
+    assert_eq!(blobs.read(&new).await.unwrap(), b"new ");
     assert_eq!(reason(blobs.charge(ids().0, 1).await), FULL);
+    // Whoever has the room for it publishes it, before the collector comes
+    // or after.
+    for collects in [false, true] {
+        mine(&store, |rows| detach(rows, 2)).await.unwrap();
+        if collects {
+            store.collect().await.unwrap();
+        }
+        let (staged, charge) = stage(&blobs, athanor_scope(), ids().0, b"old ").await;
+        let held = mine(&store, move |rows| {
+            unrefer(rows, 1)?;
+            rows.publish_blob(staged, holder("note-2"), charge)?;
+            refer(rows, 2, old, "note-2")
+        });
+        held.await.unwrap();
+        store.collect().await.unwrap();
+        assert_eq!(blobs.read(&old).await.unwrap(), b"old ");
+        assert_eq!(reason(blobs.charge(ids().0, 1).await), FULL);
+    }
+}
+
+/// As a collector leaves it that was killed between the file and its rows.
+#[tokio::test]
+async fn a_row_that_outlived_its_file_is_never_held_again() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let kept = keep(&unlimited(store), store, 1, b"kept").await.unwrap();
+    mine(store, |rows| detach(rows, 1)).await.unwrap();
+    let on_disk = placed.folder.join("blobs").join(&placed.files()[0]);
+    std::fs::remove_file(on_disk).unwrap();
+    let placed = placed.again().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let again = mine(store, move |rows| refer(rows, 1, kept, "note-1"));
+    again.await.unwrap();
+    assert_eq!(reason(blobs.read(&kept).await), MISSING);
+    store.collect().await.unwrap();
+    assert_eq!(reason(blobs.read(&kept).await), MISSING);
+    // Published again it is there again, whatever was left of it.
+    mine(store, |rows| rows.run(DROP, seq(1)).map(drop))
+        .await
+        .unwrap();
+    keep(&blobs, store, 1, b"kept").await.unwrap();
+    assert_eq!(blobs.read(&kept).await.unwrap(), b"kept");
+}
+
+/// Nobody can publish it any more, so nobody is charged for it either.
+#[tokio::test]
+async fn what_the_last_opening_staged_is_charged_to_nobody_in_the_next() {
+    let placed = Placed::new().await;
+    let blobs_then = blobs(placed.store(), CapacityCeiling::At(4));
+    let left = stage(&blobs_then, athanor_scope(), ids().0, b"left").await;
+    assert_eq!(reason(blobs_then.charge(ids().0, 1).await), FULL);
+    // As one that is killed leaves it: nothing of it is let go of.
+    std::mem::forget(left);
+    drop(blobs_then);
+    let placed = placed.again().await;
+    let store = placed.store();
+    // Before anyone collects, and its bytes go with that.
+    let blobs = blobs(store, CapacityCeiling::At(4));
+    drop(blobs.charge(ids().0, 4).await.unwrap());
+    assert_eq!(placed.files().len(), 1);
+    assert_eq!(store.collect().await, Ok(1));
+    assert_eq!(placed.files(), [""; 0]);
+}
+
+/// What the home's row says is held on the disk, looked at from outside.
+#[tokio::test]
+async fn a_charge_nobody_used_is_not_held_on_the_disk() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let held = || {
+        let file = rusqlite::Connection::open(placed.folder.join("home.db")).unwrap();
+        let held = "SELECT held_bytes FROM storage_reserve";
+        file.query_row(held, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let charge = blobs.charge(ids().0, 7).await.unwrap();
+    assert_eq!(held(), 7);
+    drop(charge);
+    store.collect().await.unwrap();
+    assert_eq!(held(), 0);
+    // And by whoever charges next.
+    drop(blobs.charge(ids().0, 7).await.unwrap());
+    let next = blobs.charge(ids().0, 2).await.unwrap();
+    assert_eq!(held(), 2);
+    drop(next);
 }
 
 #[tokio::test]

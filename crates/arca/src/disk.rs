@@ -4,9 +4,11 @@
 //! The files of a home's folder. Each is for its user alone, and each change
 //! of one is a `Point`.
 
-use std::fs::{DirBuilder, File, Metadata, OpenOptions};
+use std::fs::{DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{
+    DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{FallocateFlags, fallocate};
@@ -18,7 +20,11 @@ use crate::points::Point;
 /// and is not is no folder of the home's.
 pub(crate) fn folder(folder: &Path) -> io::Result<()> {
     if !is_there(folder)? {
-        let made = Point::FolderMade.passing(|| DirBuilder::new().mode(0o700).create(folder));
+        let made = Point::FolderMade.passing(|| {
+            DirBuilder::new().mode(0o700).create(folder)?;
+            // Whatever the process was started with takes away.
+            std::fs::set_permissions(folder, Permissions::from_mode(0o700))
+        });
         match made {
             Err(why) if why.kind() == ErrorKind::AlreadyExists => {}
             made => made?,
@@ -46,14 +52,43 @@ pub(crate) fn is_private(folder: &Path) -> io::Result<bool> {
     Ok(found.is_dir() && own && found.mode() & 0o077 == 0)
 }
 
+/// Whether each of `names` in `folder` that is there is a file of this user's
+/// alone.
+pub(crate) fn are_private(
+    folder: &Path,
+    names: impl IntoIterator<Item: AsRef<Path>>,
+) -> io::Result<bool> {
+    let user = rustix::process::geteuid().as_raw();
+    for name in names {
+        match folder.join(name).metadata() {
+            Err(why) if why.kind() == ErrorKind::NotFound => {}
+            Err(why) => return Err(why),
+            Ok(found) => {
+                if !found.is_file() || found.uid() != user || found.mode() & 0o077 != 0 {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Shuts a file that is being made to every other user, whatever the process
+/// was started with leaves open.
+fn shut(file: &File) -> io::Result<()> {
+    file.set_permissions(Permissions::from_mode(0o600))
+}
+
 /// The file at `path`, made empty if it is not there.
 pub(crate) fn file(path: &Path) -> io::Result<File> {
     let mut open = OpenOptions::new();
     let open = open.read(true).write(true).mode(0o600);
     match open.open(path) {
-        Err(why) if why.kind() == ErrorKind::NotFound => {
-            Point::FileMade.passing(|| open.create(true).open(path))
-        }
+        Err(why) if why.kind() == ErrorKind::NotFound => Point::FileMade.passing(|| {
+            let file = open.create(true).open(path)?;
+            shut(&file)?;
+            Ok(file)
+        }),
         found => found,
     }
 }
@@ -151,6 +186,7 @@ fn write_whole(content: &Content<'_>, at: &Path) -> io::Result<()> {
     let mut open = OpenOptions::new();
     let open = open.write(true).create(true).truncate(true).mode(0o600);
     let mut file = open.open(at)?;
+    shut(&file)?;
     match content {
         Content::Bytes(bytes) => file.write_all(bytes)?,
         Content::Room(length) => match fallocate(&file, FallocateFlags::empty(), 0, *length) {

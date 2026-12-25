@@ -27,8 +27,10 @@ const PAGE: u32 = 256;
 /// How many files one deletes.
 const FILES: u32 = 32;
 
-/// Writes down what is kept free on the home's disk. Nothing is being
-/// written yet, whatever the last opening had promised.
+/// Writes down what is kept free on the home's disk, for an opening that is
+/// not at any bytes yet. Nothing is being written, whatever the last one had
+/// promised, and what others staged is let go of: they alone could publish
+/// it, and nobody is charged for it any more.
 pub(crate) fn keep(db: &Db, marks: Marks) -> rusqlite::Result<()> {
     db.run(
         "INSERT INTO storage_reserve (root, mark_bytes, reserve_bytes, held_bytes) \
@@ -36,6 +38,8 @@ pub(crate) fn keep(db: &Db, marks: Marks) -> rusqlite::Result<()> {
          reserve_bytes = excluded.reserve_bytes, held_bytes = 0",
         params![HOME, number(marks.mark)?, number(marks.reserve)?],
     )?;
+    let ends = "UPDATE blobs SET state = 'dropping' WHERE state = 'staged'";
+    db.run(ends, [])?;
     Ok(())
 }
 
@@ -131,7 +135,8 @@ impl Engine {
 
     fn hold(&self) -> Result<(), StoreError> {
         self.own("storage_reserve", |db| {
-            let held = "UPDATE storage_reserve SET held_bytes = ? WHERE root = ?";
+            let held = "UPDATE storage_reserve SET held_bytes = ?1 \
+                        WHERE root = ?2 AND held_bytes <> ?1";
             db.run(held, params![number(self.depot.unwritten())?, HOME])
         })?;
         Ok(())
@@ -238,9 +243,11 @@ impl Engine {
 
     /// Lets go of what a page of the rows after `after` holds for nobody: a
     /// staging nobody has any more, and a blob that no row of its holder
-    /// refers to, whoever else holds the same. One that is let go of and is
-    /// referred to again is held again: its bytes are there. It answers where
-    /// the page ended, if that is not at the end.
+    /// refers to, whoever else holds the same. It answers where the page
+    /// ended, if that is not at the end.
+    ///
+    /// One that was let go of stays so, whatever refers to it since: nobody
+    /// was charged for it again, and its bytes may be gone.
     pub(crate) fn reconcile(&self, after: &Row) -> Result<Option<Row>, StoreError> {
         self.transact(Point::Drop, Lane::Control, |_| {
             let last = self.own("blobs", |db| {
@@ -266,7 +273,6 @@ impl Engine {
                     to.0,
                     to.1,
                     to.2,
-                    self.claim.activation.to_string(),
                     had
                 ];
                 db.run(&self.plans.blobs.reconcile, within)
@@ -283,9 +289,18 @@ impl Engine {
     pub(crate) fn sweep(&self) -> Result<(u64, bool), StoreError> {
         self.transact(Point::Collect, Lane::Control, |_| {
             // The bytes stay for whoever else holds them.
-            self.own("blobs", |db| db.run(&self.plans.blobs.part, []))?;
+            self.own("blobs", |db| {
+                db.run(
+                    "DELETE FROM blobs WHERE state = 'dropping' AND EXISTS (SELECT 1 \
+                     FROM blobs AS other WHERE other.scope_id = blobs.scope_id \
+                     AND other.digest = blobs.digest AND other.state <> 'dropping')",
+                    [],
+                )
+            })?;
             let gone = self.own("blobs", |db| {
-                db.rows(&self.plans.blobs.gone, [FILES], object)
+                let gone = "SELECT DISTINCT scope_id, digest FROM blobs \
+                            WHERE state = 'dropping' LIMIT ?";
+                db.rows(gone, [FILES], object)
             })?;
             for object in &gone {
                 let deleted = self.depot.objects.delete(object);
@@ -345,6 +360,9 @@ pub(crate) fn collect(store: &crate::Store) -> Result<u64, StoreError> {
             break;
         }
     }
+    // What was charged and given back unused is written down by whoever comes
+    // next, or here.
+    store.ask_now(false, Engine::unhold)?;
     // A crash between a file and its rows, or an opening that was slow to
     // learn that it lost the home, leaves bytes of no row.
     let unreadable = |_| StoreError::Unavailable;
@@ -369,13 +387,10 @@ pub(crate) struct Referring {
     settled: String,
     /// Lets go of up to `?2` blobs of the scope `?1` that nothing refers to.
     unrefer: String,
-    /// Holds what is referred to and lets go of what is not, from the row
-    /// after `?1`, `?2`, `?3` to `?5`, `?6`, `?7`, or to the end.
+    /// Lets go of what nothing refers to and of the stagings that are not in
+    /// `?8`, from the row after `?1`, `?2`, `?3` to `?5`, `?6`, `?7`, or to the
+    /// end.
     reconcile: String,
-    /// Deletes the rows let go of whose bytes others hold.
-    part: String,
-    /// Up to `?1` objects that nobody holds.
-    gone: String,
 }
 
 /// A table whose rows each hold a blob, as SQL writes its names.
@@ -412,37 +427,17 @@ impl Referring {
                  AND state = 'live' AND NOT {any} LIMIT ?2)"
             ),
             reconcile: format!(
-                "UPDATE blobs SET state = iif(state = 'dropping', 'live', 'dropping') \
+                "UPDATE blobs SET state = 'dropping' \
                  WHERE (scope_id, digest, held_by) > (?1, ?2, ?3) \
                  AND (?4 OR (scope_id, digest, held_by) <= (?5, ?6, ?7)) \
-                 AND ((state = 'staged' AND (staged_by <> ?8 \
-                 OR instr(?9, char(10) || held_by || char(10)) = 0)) \
-                 OR (state = 'live' AND NOT {any}) OR (state = 'dropping' AND {any}))"
-            ),
-            // One that a row came to refer to since is left to be held again.
-            part: format!(
-                "DELETE FROM blobs WHERE state = 'dropping' AND NOT {any} AND EXISTS (SELECT 1 \
-                 FROM blobs AS other WHERE other.scope_id = blobs.scope_id \
-                 AND other.digest = blobs.digest AND other.state <> 'dropping')"
-            ),
-            gone: format!(
-                "SELECT DISTINCT scope_id, digest FROM blobs AS gone WHERE state = 'dropping' \
-                 AND NOT EXISTS (SELECT 1 FROM blobs WHERE blobs.scope_id = gone.scope_id \
-                 AND blobs.digest = gone.digest AND (blobs.state <> 'dropping' OR {any})) \
-                 LIMIT ?1"
+                 AND ((state = 'staged' AND instr(?8, char(10) || held_by || char(10)) = 0) \
+                 OR (state = 'live' AND NOT {any}))"
             ),
         }
     }
 
-    pub(crate) fn all(&self) -> [&str; 5] {
-        let Self {
-            settled,
-            unrefer,
-            reconcile,
-            part,
-            gone,
-        } = self;
-        [settled, unrefer, reconcile, part, gone]
+    pub(crate) fn all(&self) -> [&str; 3] {
+        [&self.settled, &self.unrefer, &self.reconcile]
     }
 }
 
