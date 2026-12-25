@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: message
+owner: aqua
+
+operations:
+  message.send:
+    summary: Say something in a thread. In your own, your Aqua answers.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        # Without one, today's Daily thread.
+        thread: { $ref: "#/$defs/ThreadRef" }
+        body: { type: string, minLength: 1, maxLength: 32768 }
+    answers:
+      sent:
+        type: object
+        additionalProperties: false
+        required: [message, thread, seq]
+        properties:
+          message: { $ref: "#/$defs/MessageId" }
+          thread: { $ref: "#/$defs/ThreadRef" }
+          seq: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    words:
+      title: Send a message
+      labels: { thread: Thread, body: Message }
+
+$defs:
+  ThreadRef:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadRef
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  MessageId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::MessageId
+    examples: [msg_01a09fee-045b-770b-b745-a62792bb8798]

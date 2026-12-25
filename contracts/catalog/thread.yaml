@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: thread
+owner: aqua
+
+operations:
+  thread.stop:
+    summary: Stop what your Aqua is doing in a thread of yours.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: thread, kind: thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/ThreadId" }
+    answers:
+      stopped:
+        type: object
+        additionalProperties: false
+        required: [turn]
+        properties:
+          turn: { $ref: "#/$defs/TurnId" }
+      # Nothing was going on, or the answer had already landed.
+      idle: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Stop
+      labels: { thread: Thread }
+
+streams:
+  thread.events:
+    summary: What is said and done in a thread, in order.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+    item: { $ref: "#/$defs/ThreadEvent" }
+    lane: interactive
+    kind: journal
+    replay_window: { items: 500 }
+    planes: [external]
+    caller: any
+    scope: thread
+    kernel_only: false
+
+$defs:
+  ThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadId
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  ThreadRef:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadRef
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  TurnId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::TurnId
+    examples: [turn_01a09fee-045b-770b-b745-a62792bb8798]
+  MessageId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::MessageId
+    examples: [msg_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  ThreadEvent:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [message]
+        properties: { message: { $ref: "#/$defs/PostedMessage" } }
+      - type: object
+        additionalProperties: false
+        required: [turn]
+        properties: { turn: { $ref: "#/$defs/TurnChange" } }
+  PostedMessage:
+    type: object
+    additionalProperties: false
+    required: [id, author, body, at]
+    properties:
+      id: { $ref: "#/$defs/MessageId" }
+      author: { $ref: "#/$defs/Author" }
+      body: { type: string, maxLength: 32768 }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Author:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [person]
+        properties: { person: { $ref: "#/$defs/PersonId" } }
+      # That person's Aqua, in one of its turns.
+      - type: object
+        additionalProperties: false
+        required: [aqua]
+        properties: { aqua: { $ref: "#/$defs/PersonId" } }
+  TurnChange:
+    type: object
+    additionalProperties: false
+    required: [id, state]
+    properties:
+      id: { $ref: "#/$defs/TurnId" }
+      state: { type: string, enum: [working, waiting, answered, stopped, failed] }

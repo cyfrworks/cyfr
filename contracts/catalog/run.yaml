@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: run
+owner: opus
+
+operations:
+  run.start:
+    summary: Run a reagent.
+    effect: execute
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry, function, input]
+      properties:
+        # Without a version, the one that is active.
+        entry:
+          type: string
+          minLength: 5
+          maxLength: 200
+          x-rust: prima::EntryRef
+          examples: ["r:local.http"]
+        # An export of the reagent: `api#fetch`.
+        function: { type: string, minLength: 1, maxLength: 200 }
+        # The function's arguments by name, as its own types read them.
+        input: { x-document: { maxBytes: 262144 } }
+    answers:
+      # It runs, or waits at a card. `opus` streams what becomes of it.
+      started:
+        type: object
+        additionalProperties: false
+        required: [run]
+        properties:
+          run: { $ref: "#/$defs/RunId" }
+    words:
+      title: Run
+      labels: { entry: Reagent, function: Function, input: With }
+
+$defs:
+  RunId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]

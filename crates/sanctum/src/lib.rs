@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! May this caller do this, here, now? Sanctum answers it for the whole
+//! home, and keeps what the answer stands on.
+//!
+//! Every operation and stream passes the `Gate`. What comes out, `Admitted`
+//! or `Grant`, is the only thing a domain's handler takes, and it opens a
+//! person's rows only after reading again, in the handler's own
+//! transaction, that the right still stands.
+#![forbid(unsafe_code)]
+#![expect(
+    dead_code,
+    unused_variables,
+    reason = "a signature whose body is `todo!()` uses neither its arguments nor its fields"
+)]
+
+#[cfg(all(feature = "testkit", not(debug_assertions)))]
+compile_error!("sanctum's `testkit` feature is for tests: a release build must not enable it");
+
+// Generated code names this crate as every other crate does.
+extern crate self as sanctum;
+
+pub mod cards;
+mod channels;
+mod custody;
+mod flow;
+mod frames;
+mod gate;
+mod handlers;
+#[path = "gen.rs"]
+pub mod ops;
+mod people;
+mod ports;
+mod reactions;
+mod source;
+mod standings;
+mod tables;
+#[cfg(feature = "testkit")]
+pub mod testing;
+
+use std::sync::Arc;
+
+use arca::{SecurityCap, Store};
+use prima::RestoreId;
+use prima::task::{BoxFuture, Tasks};
+
+pub use channels::{Channels, Pairing};
+pub use custody::{Attach, Attached, Custody, Floor};
+pub use flow::{Clearance, Cleared, Flow, Said};
+pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
+pub use gate::{
+    Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
+    RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
+};
+pub use people::{Challenge, NewSession, People, SessionToken, SignInAnswer};
+pub use ports::{
+    DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
+    Subscribe, ToolFacts, ToolProxy,
+};
+pub use prima::GateRejection;
+pub use prima::flow::Widening;
+pub use reactions::{Entered, Reactions};
+pub use source::{Event, Items, Source};
+pub use standings::{StandingLive, Standings};
+
+/// Sanctum's tables, for `Store::open`.
+pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>();
+
+/// What every part of Sanctum reads and mints with.
+struct Core {
+    store: Store,
+    cap: SecurityCap,
+    judge: Box<dyn gate::Judge>,
+    fences: Arc<dyn ExecutionFences>,
+    at_work: gate::AtWork,
+}
+
+/// The first stage: the store and the capability, and no port. A declared
+/// restore runs here, before anything exists that it could take from.
+pub struct Foundation {
+    store: Store,
+    cap: SecurityCap,
+}
+
+/// What a restore did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    /// How many people have something to look over.
+    pub checklists: u32,
+}
+
+/// A restore that did not commit. Nothing changed, and the next opening
+/// tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreError {
+    /// The disk has no room for it: this much is needed.
+    Full {
+        needs_bytes: u64,
+    },
+    Failed(arca::StoreError),
+}
+
+impl Foundation {
+    pub fn new(store: Store, cap: SecurityCap) -> Self {
+        Self { store, cap }
+    }
+
+    /// How much each person may store.
+    pub fn quota(&self) -> Arc<dyn arca::Quota> {
+        Arc::new(people::StorageQuota {
+            store: self.store.clone(),
+        })
+    }
+
+    /// Takes away, in one transaction, every authority that acts by itself.
+    pub async fn restore(&self, id: RestoreId) -> Result<Restored, RestoreError> {
+        todo!()
+    }
+
+    /// The second stage. It takes the foundation whole, so the capability
+    /// has had one holder throughout.
+    pub fn open(self, ports: Ports) -> Sanctum {
+        Sanctum::assemble(self, Box::new(gate::Live), ports)
+    }
+}
+
+/// Every part of Sanctum, once it has its ports.
+pub struct Sanctum {
+    core: Arc<Core>,
+    gate: Gate,
+    entries: Arc<dyn EntryFacts>,
+    tools: Arc<dyn ToolProxy>,
+    directory: Arc<dyn DirectoryTransport>,
+    custody: Custody,
+    tasks: Arc<dyn Tasks>,
+}
+
+impl Sanctum {
+    fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
+        let core = Arc::new(Core {
+            store: base.store,
+            cap: base.cap,
+            judge,
+            fences: ports.fences,
+            at_work: gate::AtWork::default(),
+        });
+        let gate = Gate::new(core.clone(), Arc::new(ports.catalog), ports.handlers);
+        Self {
+            core,
+            gate,
+            entries: ports.entries,
+            tools: ports.tools,
+            directory: ports.directory,
+            custody: ports.custody,
+            tasks: ports.tasks,
+        }
+    }
+
+    /// The handle every domain keeps its own rows through.
+    pub fn store(&self) -> &Store {
+        &self.core.store
+    }
+
+    pub fn gate(&self) -> &Gate {
+        &self.gate
+    }
+
+    pub fn cards(&self) -> cards::Cards {
+        cards::Cards::new(self.core.clone())
+    }
+
+    pub fn channels(&self) -> Channels {
+        Channels::new(self.core.clone())
+    }
+
+    /// The teller's one client.
+    pub fn custody(&self) -> &Custody {
+        &self.custody
+    }
+
+    pub fn flow(&self) -> Flow {
+        Flow::new(self.core.clone())
+    }
+
+    pub fn frames(&self) -> Frames {
+        Frames::new(self.core.clone(), self.entries.clone())
+    }
+
+    pub fn people(&self) -> People {
+        People::new(self.core.clone(), self.directory.clone())
+    }
+
+    pub fn reactions(&self) -> Reactions {
+        Reactions::new(self.core.clone())
+    }
+
+    pub fn standings(&self) -> Standings {
+        Standings::new(self.core.clone())
+    }
+
+    /// What starts work a caller does not wait for.
+    pub fn tasks(&self) -> &Arc<dyn Tasks> {
+        &self.tasks
+    }
+
+    /// Settles what the last opening left undone. It runs before the Gate
+    /// opens.
+    pub fn settle(&self) -> BoxFuture<'_, Result<(), prima::Refusal>> {
+        todo!()
+    }
+
+    /// Starts Sanctum's own consumers and sweeps.
+    pub fn start(&self) {
+        todo!()
+    }
+}

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "aqua-memory"
+description = "What a person's Aqua remembers of what was said and done"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+testkit = ["opus/testkit", "sanctum/testkit"]
+
+[dependencies]
+aqua-core.workspace = true
+arca.workspace = true
+opus.workspace = true
+prima.workspace = true
+sanctum.workspace = true
+
+[dev-dependencies]
+aqua-memory = { workspace = true, features = ["testkit"] }
+arca = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["macros", "rt"] }

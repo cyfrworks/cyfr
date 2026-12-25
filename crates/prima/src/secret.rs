@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Values that must not be printed, copied or kept.
+//!
+//! A `Secret` has none of the traits that would let one out by accident:
+//!
+//! ```compile_fail,E0277
+//! let secret = prima::Secret::new(vec![1u8]);
+//! println!("{secret:?}");
+//! ```
+//!
+//! ```compile_fail,E0599
+//! let secret = prima::Secret::new(vec![1u8]);
+//! let copy = secret.clone();
+//! ```
+//!
+//! ```compile_fail,E0369
+//! let (a, b) = (prima::Secret::new(vec![1u8]), prima::Secret::new(vec![1u8]));
+//! let same = a == b;
+//! ```
+
+use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
+
+/// A value behind one allocation, zeroed when it is dropped. Moving a
+/// `Secret` moves a pointer, so it leaves no copy behind.
+pub struct Secret<T: Zeroize>(Box<T>);
+
+impl<T: Zeroize> Secret<T> {
+    pub fn new(value: T) -> Self {
+        Self(Box::new(value))
+    }
+
+    /// The value itself. The structure check allows a call of this in the
+    /// files it lists and in no other.
+    pub fn expose_secret(&self) -> &T {
+        &self.0
+    }
+
+    /// Whether both hold the same bytes, in time that depends on their
+    /// lengths alone.
+    pub fn eq_ct(&self, other: &Self) -> bool
+    where
+        T: AsRef<[u8]>,
+    {
+        eq_ct(self.0.as_ref().as_ref(), other.0.as_ref().as_ref())
+    }
+}
+
+impl<T: Zeroize> Drop for Secret<T> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// The secret `source` holds as it came off a wire. The bytes are moved
+/// into the box and `source` is zeroed. This is the only way a `Secret` is
+/// read from outside.
+pub fn from_wire(source: &mut [u8]) -> Secret<Vec<u8>> {
+    let secret = Secret::new(source.to_vec());
+    source.zeroize();
+    secret
+}
+
+/// Whether two texts of bytes are the same, in time that depends on their
+/// lengths alone: every MAC, digest and token is compared by this.
+pub fn eq_ct(a: &[u8], b: &[u8]) -> bool {
+    a.ct_eq(b).into()
+}
+
+/// `Debug` for a type that holds what somebody wrote or a machine answered:
+/// its name and how long each such field is, and nothing any of them says.
+///
+/// ```
+/// struct Note {
+///     body: String,
+/// }
+/// prima::lengths_only! { Note { body } }
+/// let note = Note { body: "between us".to_owned() };
+/// assert_eq!(format!("{note:?}"), "Note { body: 10, .. }");
+/// ```
+#[macro_export]
+macro_rules! lengths_only {
+    ($($name:ident { $($field:ident),+ $(,)? })+) => {$(
+        impl ::core::fmt::Debug for $name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field.len()))+
+                    .finish_non_exhaustive()
+            }
+        }
+    )+};
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::{Debug, Display};
+    use std::hash::Hash;
+    use std::ops::Deref;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    static_assertions::assert_not_impl_any!(
+        Secret<Vec<u8>>: Clone, Copy, Debug, Display, serde::Serialize, Hash, PartialEq, Deref,
+        AsRef<[u8]>, AsRef<Vec<u8>>, serde::de::DeserializeOwned
+    );
+
+    #[test]
+    fn equality_is_of_bytes() {
+        let a = Secret::new(b"one".to_vec());
+        assert!(a.eq_ct(&Secret::new(b"one".to_vec())));
+        assert!(!a.eq_ct(&Secret::new(b"two".to_vec())));
+        assert!(!a.eq_ct(&Secret::new(b"ones".to_vec())));
+    }
+
+    #[test]
+    fn the_source_of_a_secret_is_zeroed() {
+        let mut wire = b"key".to_vec();
+        let secret = from_wire(&mut wire);
+        assert_eq!(secret.expose_secret(), b"key");
+        assert_eq!(wire, [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_dropped_secret_is_zeroed() {
+        struct Probe(Arc<AtomicBool>);
+        impl Zeroize for Probe {
+            fn zeroize(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let zeroed = Arc::new(AtomicBool::new(false));
+        drop(Secret::new(Probe(zeroed.clone())));
+        assert!(zeroed.load(Ordering::Relaxed));
+    }
+}

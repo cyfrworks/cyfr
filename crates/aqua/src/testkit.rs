@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Aqua for a screen's or a bridge's tests: threads in memory, behind the
+//! handlers a home has.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use arca::{Lane, ReadTx, ScopedRead, Store, WriteTx};
+use prima::task::BoxFuture;
+use prima::{MessageId, PersonId, Refusal, ScopeId, Seq, ThreadId, ThreadRef};
+use sanctum::testing::{Listed, numbered};
+use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
+
+use crate::ops::thread::{Author, PostedMessage, ThreadEvent};
+use crate::ops::{
+    MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
+    ThreadStopAnswer,
+};
+
+/// Where a thread's rows would be: in its person's scope, or in one of its
+/// own when it is shared. The same id in two people's scopes is two threads.
+type Place = (ScopeId, ThreadRef);
+
+#[derive(Default)]
+struct Kept {
+    threads: BTreeMap<Place, Vec<ThreadEvent>>,
+    /// How many messages there are in all of them.
+    posted: u64,
+    /// What each keyed call was answered.
+    sent: BTreeMap<CallKey, MessageSendAnswer>,
+    replies: VecDeque<String>,
+}
+
+/// Threads a test reads and writes. Each message is answered at once with
+/// the next reply of the script, or not at all.
+///
+/// A call is held to its right as Aqua's own is: it acts, and reads what it
+/// did, in a transaction of its home that it can still enter.
+#[derive(Clone)]
+pub struct ScriptedThreads {
+    store: Store,
+    kept: Arc<Mutex<Kept>>,
+}
+
+/// The one Daily thread of `person`.
+pub fn daily(person: PersonId) -> ThreadId {
+    let text = person
+        .to_string()
+        .replacen(PersonId::PREFIX, ThreadId::PREFIX, 1);
+    ThreadId::parse(&text).expect("an id under another prefix is an id")
+}
+
+impl ScriptedThreads {
+    /// Those of `sanctum`'s home, whose Gate lets their calls through.
+    pub fn new(sanctum: &Sanctum) -> Self {
+        Self {
+            store: sanctum.store().clone(),
+            kept: Arc::default(),
+        }
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn replies(self, body: &str) -> Self {
+        self.kept().replies.push_back(body.to_owned());
+        self
+    }
+
+    fn posted(kept: &mut Kept, place: Place, author: Author, body: String) -> (MessageId, Seq) {
+        let id = MessageId::mint(1, numbered(kept.posted));
+        kept.posted += 1;
+        let events = kept.threads.entry(place).or_default();
+        events.push(ThreadEvent::Message(PostedMessage {
+            at: 0,
+            author,
+            body,
+            id,
+        }));
+        (id, Seq(events.len() as u64))
+    }
+
+    /// Posts what `call` says, and the answer to it, if it still may in `tx`.
+    fn sends(
+        &self,
+        tx: &WriteTx<'_>,
+        call: &Admitted<MessageSend>,
+    ) -> Result<MessageSendAnswer, Refusal> {
+        let (person, args) = (call.person(), call.args());
+        let thread = args.thread.unwrap_or(ThreadRef::Own(daily(person)));
+        let scope = match thread {
+            ThreadRef::Own(_) => tx.athanor(&call.enter(tx)?).scope(),
+            ThreadRef::Shared(shared) => tx.shared(&call.seat(tx, shared)?).scope(),
+        };
+        let place = (scope, thread);
+        let mut kept = self.kept();
+        let author = Author::Person(person);
+        let (message, seq) = Self::posted(&mut kept, place, author, args.body.clone());
+        // Nobody's Aqua answers in a shared thread.
+        let reply = match thread {
+            ThreadRef::Own(_) => kept.replies.pop_front(),
+            ThreadRef::Shared(_) => None,
+        };
+        if let Some(reply) = reply {
+            Self::posted(&mut kept, place, Author::Aqua(person), reply);
+        }
+        let answer = MessageSendAnswer::Sent {
+            message,
+            seq: seq.0,
+            thread,
+        };
+        if let Some(key) = call.key() {
+            kept.sent.insert(key.clone(), answer.clone());
+        }
+        Ok(answer)
+    }
+}
+
+impl MessageHandlers for ScriptedThreads {
+    fn send(
+        &self,
+        call: Admitted<MessageSend>,
+    ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
+        let threads = self.clone();
+        let sent = move |tx: &WriteTx<'_>| threads.sends(tx, &call);
+        Box::pin(self.store.write(Lane::Normal, sent))
+    }
+
+    fn send_repeat(
+        &self,
+        call: Repeat<MessageSend>,
+    ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
+        let threads = self.clone();
+        let answered = move |tx: &ReadTx<'_>| {
+            let scope = call.read(tx)?.scope();
+            let kept = threads.kept();
+            let answered = kept.sent.get(call.key()).filter(|answered| {
+                let MessageSendAnswer::Sent { thread, .. } = answered;
+                kept.threads.contains_key(&(scope, *thread))
+            });
+            let answered = answered.cloned();
+            answered.ok_or(Repeat::<MessageSend>::unanswerable())
+        };
+        Box::pin(self.store.read(answered))
+    }
+}
+
+impl ThreadHandlers for ScriptedThreads {
+    fn stop(&self, call: Admitted<ThreadStop>) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
+        // Every answer lands with its message, so nothing is ever going on.
+        let stopped = move |tx: &WriteTx<'_>| {
+            drop(call.enter(tx)?);
+            Ok(ThreadStopAnswer::Idle {})
+        };
+        Box::pin(self.store.write(Lane::Normal, stopped))
+    }
+
+    fn events(
+        &self,
+        grant: Grant<ThreadEvents>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<ThreadEvent>>, Refusal>> {
+        let threads = self.clone();
+        let read = move |tx: &ReadTx<'_>| {
+            let place = (grant.read(tx)?.scope(), grant.subject().thread);
+            let events = threads.kept().threads.get(&place).cloned();
+            let after = after.unwrap_or_default();
+            let numbered = (1..).map(Seq).zip(events.unwrap_or_default());
+            let events: VecDeque<_> = numbered
+                .filter(|(seq, _)| *seq > after)
+                .map(|(seq, data)| Event { seq, data })
+                .collect();
+            Ok(Source::new(Listed(events)))
+        };
+        Box::pin(self.store.read(read))
+    }
+}

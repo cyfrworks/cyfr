@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "sanctum"
+description = "Authority: the Gate, cards, standings, frames and the teller's one client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+testkit = ["arca/testkit"]
+
+[dependencies]
+arca.workspace = true
+prima.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+arca = { workspace = true, features = ["testkit"] }
+sanctum = { workspace = true, features = ["testkit"] }
+static_assertions.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

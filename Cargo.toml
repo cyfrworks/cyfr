@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# The Rust workspace: cyfrd, cyfr-teller and every crate they are built
+# from, and the two development tools no shipped crate depends on.
+#
+# The carried Rust under apps/, seed/ and tests/ (the WASM runner, the seed
+# reagents and the test guests) keeps its own manifests and lockfiles, and
+# no cargo command here reaches it.
+[workspace]
+resolver = "3"
+members = [
+    "contracts/gen",
+    "crates/aqua",
+    "crates/aqua-core",
+    "crates/aqua-memory",
+    "crates/arca",
+    "crates/bridges/telegram",
+    "crates/compendium",
+    "crates/cyfrd",
+    "crates/emissary",
+    "crates/opus",
+    "crates/prima",
+    "crates/sanctum",
+    "crates/teller",
+    "crates/workspace-check",
+]
+exclude = ["apps", "seed", "tests"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+# Alphabetical. A crate names a dependency here and in its own manifest as
+# `name.workspace = true`.
+[workspace.dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+aqua = { path = "crates/aqua" }
+aqua-core = { path = "crates/aqua-core" }
+aqua-memory = { path = "crates/aqua-memory" }
+arca = { path = "crates/arca" }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+bridge-telegram = { path = "crates/bridges/telegram" }
+compendium = { path = "crates/compendium" }
+ed25519-dalek = { version = "3.0.0", default-features = false }
+emissary = { path = "crates/emissary" }
+hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
+ipnet = { version = "2.12.3", default-features = false, features = ["std"] }
+jsonschema = { version = "0.67.0", default-features = false }
+opus = { path = "crates/opus" }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+prettyplease = "0.3.0"
+prima = { path = "crates/prima" }
+sanctum = { path = "crates/sanctum" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde_yaml_ng = "0.10.0"
+sha2 = { version = "0.11.3", default-features = false }
+static_assertions = "1.1.0"
+subtle = { version = "2.6.1", default-features = false }
+syn = { version = "3.0.10", default-features = false, features = ["full", "parsing"] }
+tokio = "1.55.0"
+uuid = { version = "1.30.0", default-features = false, features = ["std"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+# Line numbers in a backtrace for this workspace, and nothing for what it
+# depends on: debug information is most of what a relink of cyfrd writes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# A panic ends its task and not the process (cyfrd's Scope catches it), and
+# the symbols are a file beside the binary.
+[profile.release]
+debug = "line-tables-only"
+panic = "unwind"
+split-debuginfo = "packed"

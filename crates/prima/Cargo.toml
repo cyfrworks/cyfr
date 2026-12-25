@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "prima"
+description = "Shared types, grammars, codecs and pure rules. No I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The path of the carried vector files and a reader of them, for tests.
+testkit = ["serde_json/unbounded_depth"]
+
+[dependencies]
+aes-gcm.workspace = true
+base64.workspace = true
+hmac.workspace = true
+ipnet.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+# The two curves are the caller's to check (`identity::Verifier`): only the
+# vectors' own test does it here.
+[dev-dependencies]
+ed25519-dalek.workspace = true
+p256.workspace = true
+prima = { workspace = true, features = ["testkit"] }
+static_assertions.workspace = true
