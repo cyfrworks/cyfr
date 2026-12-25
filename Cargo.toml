@@ -64,7 +64,8 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prettyplease = "0.3.0"
 prima = { path = "crates/prima" }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
-rustix = { version = "1.1.7", features = ["fs", "process", "thread"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "functions", "hooks"] }
+rustix = { version = "1.1.7", features = ["fs", "process", "rand", "thread", "time"] }
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 sanctum = { path = "crates/sanctum" }
 serde = { version = "1.0.230", features = ["derive"] }

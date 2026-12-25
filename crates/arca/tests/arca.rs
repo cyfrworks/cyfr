@@ -4,10 +4,24 @@
 //! Arca as a domain uses it: everything here is what another crate can
 //! reach.
 
+#[path = "arca/opening.rs"]
+mod opening;
+#[path = "arca/outbox.rs"]
+mod outbox;
+#[path = "arca/scoping.rs"]
+mod scoping;
+#[path = "arca/writer.rs"]
+mod writer;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use arca::testkit::{self, Clock};
 use arca::{
     Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, Head, Lane,
-    OutboxRecord, PurgeCap, Reaction, RecordKind, ScopedRead, ScopedTx, SeatCheck, SecurityCap,
-    Shape, StandingRev, Statements, StoreError, TableScope, WriteTx, testkit,
+    Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row, ScopedRead,
+    ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store, StoreError, Table,
+    TableScope, Value, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
 
@@ -18,7 +32,7 @@ static_assertions::assert_not_impl_any!(PurgeCap<'static>: Clone, Default);
 static_assertions::assert_not_impl_any!(WriteTx<'static>: Clone, Default);
 static_assertions::assert_not_impl_any!(Delivered<'static>: Clone, Default);
 
-/// A domain of every kind of table and statement there is.
+/// A domain of every kind of table and statement there is but Sanctum's.
 enum NoteTables {}
 
 arca::domain! {
@@ -27,6 +41,9 @@ arca::domain! {
     tables {
         note_items: Either,
         note_books: Athanor,
+        note_tags: Either,
+        note_marks: Either,
+        note_offers: Shared,
         note_cursors: Home,
         note_parked: Home,
     }
@@ -35,12 +52,181 @@ arca::domain! {
 }
 
 arca::statements! { NoteTables;
-    PAGE = query "SELECT n.seq FROM own_note_items n WHERE n.seq > :after ORDER BY n.seq";
-    ADD = insert note_items (seq, body);
+    PAGE = query "SELECT n.seq, n.body FROM own_note_items n WHERE n.seq > :after ORDER BY n.seq";
+    BODY = query "SELECT n.body FROM own_note_items n WHERE n.seq = :seq";
+    // Every way to name another table in a query.
+    AROUND = query "WITH tagged AS (SELECT t.seq, count(*) AS tags FROM own_note_tags t GROUP BY t.seq)
+        SELECT n.seq, coalesce(g.tags, 0) AS tags, (SELECT count(*) FROM own_note_marks) AS marks
+        FROM own_note_items n LEFT JOIN tagged g ON g.seq = n.seq
+        WHERE EXISTS (SELECT 1 FROM own_note_items) OR n.seq IN (SELECT m.seq FROM own_note_marks m)
+        UNION ALL SELECT max(a.seq), 0, 0 FROM own_note_items a JOIN own_note_items b ON b.answers = a.seq
+        ORDER BY 1";
+    COUNT = query "SELECT count(*) AS n FROM own_note_items";
+    ADD = insert note_items (seq, answers, body);
     EDIT = update note_items set "body = :body" where "seq = :seq";
+    // A value and a condition that each look at other rows.
+    BUMP = update note_items
+        set "body = (SELECT max(b.body) FROM own_note_items b), answers = NULL"
+        where "seq = :seq AND EXISTS (SELECT 1 FROM own_note_tags t WHERE t.seq = note_items.seq)";
     DROP = delete note_items where "seq = :seq";
+    DROP_UNTAGGED = delete note_items where "seq NOT IN (SELECT t.seq FROM own_note_tags t)";
+    TAG = insert note_tags (seq, tag);
+    MARK = insert note_marks (seq, mark);
     FIND = search note_fts for ":words" in "own_note_items n" limit 50;
+    BOOK = insert note_books (book, title);
+    BOOKS = query "SELECT b.book, b.title FROM own_note_books b ORDER BY b.book";
+    OFFER = insert note_offers (offer, sender, recipient);
+    OFFERS = query "SELECT o.offer FROM own_note_offers o WHERE :seat IN (o.sender, o.recipient)
+        ORDER BY o.offer";
+    WITHDRAW = delete note_offers where "offer = :offer AND sender = :seat";
     PLACE = query "SELECT c.seq FROM note_cursors c WHERE c.consumer = :consumer";
+    PARKED = query "SELECT p.seq FROM note_parked p WHERE p.consumer = :consumer ORDER BY p.seq";
+}
+
+/// The domain below it, which has the tables every tenant's row refers to.
+enum People {}
+
+impl Domain for People {
+    const PREFIX: &'static str = "sanctum_";
+    const AFTER: &'static [&'static str] = &[];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_people",
+        sql: "CREATE TABLE sanctum_athanors (athanor_id TEXT NOT NULL PRIMARY KEY) STRICT",
+    }];
+    const TABLES: &'static [Table] = &[Table {
+        name: "sanctum_athanors",
+        scope: TableScope::Security,
+    }];
+    const BLOBS: &'static [(&'static str, &'static str)] = &[];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
+}
+
+arca::statements! { People;
+    ADMIT = insert sanctum_athanors (athanor_id);
+    ADMITTED = query "SELECT count(*) AS n FROM sanctum_athanors";
+    LEAVE = delete sanctum_athanors where "athanor_id = :athanor_id";
+}
+
+const PEOPLE: DomainSpec = DomainSpec::of::<People>();
+const NOTES: DomainSpec = DomainSpec::of::<NoteTables>()
+    .emitting(&[CHANGED])
+    .consuming(&[Copier::SPEC]);
+const DOMAINS: &[DomainSpec] = &[PEOPLE, NOTES];
+
+/// A home with both, in which `ids` are admitted.
+async fn home(clock: &Clock) -> Opening {
+    let opening = testkit::opening_with_domains(clock, DOMAINS);
+    admitted(opening).await
+}
+
+async fn admitted(opening: Opening) -> Opening {
+    let admit = move |tx: &WriteTx<'_>, cap: &SecurityCap| {
+        for athanor in [ids().0, other()] {
+            let athanor = athanor.to_string();
+            let row = [("athanor_id", Value::Text(&athanor))];
+            tx.security(cap).run(ADMIT, row)?;
+        }
+        Ok::<_, StoreError>(())
+    };
+    let Opening { cap, .. } = opening;
+    let (sent, cap) = opening
+        .store
+        .write(Lane::Normal, move |tx| {
+            Ok::<_, StoreError>((admit(tx, &cap), cap))
+        })
+        .await
+        .unwrap();
+    sent.unwrap();
+    Opening { cap, ..opening }
+}
+
+/// A folder of a test's own, gone with it.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let name = format!(
+            "home-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::Relaxed)
+        );
+        Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+}
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // One that nothing was opened in is not there.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What `wait` comes to, which is soon or never.
+async fn soon<T>(wait: impl Future<Output = T>) -> T {
+    let patience = std::time::Duration::from_secs(20);
+    let came = tokio::time::timeout(patience, wait).await;
+    came.expect("what the test waits for never comes")
+}
+
+/// The numbers and texts of a row, as they come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Num(i64);
+
+impl Record for Num {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        ["seq", "n", "book", "offer"]
+            .iter()
+            .find_map(|name| row.integer(name).ok())
+            .map(Self)
+            .ok_or(StoreError::Internal)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Body(String);
+
+impl Record for Body {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.text("body").map(|body| Self(body.to_owned()))
+    }
+}
+
+fn seq(seq: i64) -> [(&'static str, Value<'static>); 1] {
+    [("seq", Value::Integer(seq))]
+}
+
+/// Adds a note, which answers none.
+fn add(rows: &impl ScopedTx, seq: i64, body: &str) -> Result<(), StoreError> {
+    let row = [
+        ("seq", Value::Integer(seq)),
+        ("answers", Value::Null),
+        ("body", Value::Text(body)),
+    ];
+    rows.run(ADD, row).map(drop)
+}
+
+/// The numbers of the notes `rows` shows.
+fn notes(rows: &impl ScopedRead) -> Result<Vec<i64>, StoreError> {
+    let found: Vec<Num> = rows.many(PAGE, [("after", Value::Integer(0))])?;
+    Ok(found.into_iter().map(|Num(seq)| seq).collect())
+}
+
+fn athanor_scope() -> ScopeId {
+    ScopeId::Athanor(ids().0)
+}
+
+/// Someone else's athanor.
+fn other() -> AthanorId {
+    AthanorId::mint(1, [9; 10])
 }
 
 fn ids() -> (AthanorId, SharedThreadId, PersonId) {
@@ -54,6 +240,7 @@ fn ids() -> (AthanorId, SharedThreadId, PersonId) {
 #[test]
 fn a_domain_declares_its_tables_and_statements() {
     testkit::check::<NoteTables>();
+    testkit::check::<People>();
     assert_eq!(NoteTables::TABLES[0].scope, TableScope::Either);
     assert_eq!(NoteTables::BLOBS, [("note_items", "body_blob")]);
     assert_eq!(NoteTables::SEARCH[0].table, "note_items");
@@ -61,16 +248,16 @@ fn a_domain_declares_its_tables_and_statements() {
         .iter()
         .map(|statement| statement.name)
         .collect();
-    assert_eq!(names, ["PAGE", "ADD", "EDIT", "DROP", "FIND", "PLACE"]);
+    assert_eq!((names.len(), names[0], names[4]), (19, "PAGE", "ADD"));
     assert_eq!(
         ADD.statement().shape,
         Shape::Insert {
             table: "note_items",
-            columns: &["seq", "body"]
+            columns: &["seq", "answers", "body"]
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(DomainSpec::of::<NoteTables>().statements.len(), 6);
+    assert_eq!(NOTES.statements.len(), 19);
 }
 
 #[tokio::test]
@@ -127,7 +314,6 @@ async fn a_transaction_reads_the_clock_once() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "another opening's transaction")]
 async fn a_capability_is_good_in_its_own_opening_alone() {
     let clock = testkit::clock();
     let (here, elsewhere) = (testkit::opening(&clock), testkit::opening(&clock));
@@ -144,16 +330,18 @@ async fn a_capability_is_good_in_its_own_opening_alone() {
         Ok::<_, StoreError>(here.cap)
     });
     let cap = own.await.unwrap();
+    // It is a defect, and what it was used for is not done.
     let other = elsewhere.store.read(move |tx| {
         tx.security(&cap);
         Ok::<_, StoreError>(())
     });
-    let _ = other.await;
+    assert_eq!(other.await, Err(StoreError::Internal));
 }
 
 const CHANGED: RecordKind = RecordKind::new("note.changed");
 
-/// What another part of the home would do about a change of a note.
+/// What another part of the home does about a change of a note: it keeps
+/// how many it heard of as a note of the same scope.
 struct Copier;
 
 impl Consumer for Copier {
@@ -166,42 +354,17 @@ impl Consumer for Copier {
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        assert!(record.is(CHANGED));
-        let own: bool = record.read()?;
-        // Its own rows of the home are reached without anyone's right.
-        tx.home::<NoteTables>().signal(Head::of(CHANGED));
-        Ok(if own { Reaction::Done } else { Reaction::Again })
+        outbox::copy(tx, record)
     }
 }
 
-#[tokio::test]
-async fn a_consumer_is_handed_a_record_in_the_transaction_of_its_reaction() {
-    testkit::check_consumer::<Copier>();
-    let store = testkit::store();
-    let heard = store.signal(Head::of(CHANGED));
-    let scope = ScopeId::Athanor(ids().0);
-    let react = |payload: serde_json::Value| {
-        store.write(Lane::Normal, move |tx| {
-            let record = OutboxRecord {
-                kind: CHANGED,
-                source_id: "note_1".to_owned(),
-                source_revision: Revision(3),
-                payload,
-            };
-            let record = testkit::delivered(tx, Some(scope), record);
-            assert_eq!(
-                (record.scope(), record.source_id()),
-                (Some(scope), "note_1")
-            );
-            assert_eq!(format!("{record:?}"), "record 1 of note.changed");
-            Copier.react(tx, &record)
-        })
-    };
-    assert_eq!(react(true.into()).await, Ok(Reaction::Done));
-    assert_eq!(react(false.into()).await, Ok(Reaction::Again));
-    assert_eq!(*heard.borrow(), 2);
-    let unreadable = react("neither".into()).await;
-    assert_eq!(unreadable.unwrap_err().class, prima::Class::Corrupt);
+fn changed(source: &str, payload: serde_json::Value) -> OutboxRecord {
+    OutboxRecord {
+        kind: CHANGED,
+        source_id: source.to_owned(),
+        source_revision: Revision(1),
+        payload,
+    }
 }
 
 #[test]

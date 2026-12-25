@@ -81,14 +81,14 @@ impl Blobs {
     /// opening.
     pub async fn stage(
         &self,
-        scope: ScopeId,
-        charge: &Charge,
-        bytes: Vec<u8>,
+        _scope: ScopeId,
+        _charge: &Charge,
+        _bytes: Vec<u8>,
     ) -> Result<StagedBlob, Refusal> {
         todo!()
     }
 
-    pub async fn read(&self, blob: &BlobRef) -> Result<Vec<u8>, Refusal> {
+    pub async fn read(&self, _blob: &BlobRef) -> Result<Vec<u8>, Refusal> {
         todo!()
     }
 }
