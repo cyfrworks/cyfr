@@ -50,7 +50,8 @@ class Locus(stack.Stack):
 
     def __init__(self, image, plane):
         super().__init__("cyfr-k11", image, plane, idle_ttl_ms=900_000, watchdog_grace_ms=5_000, release_grace_ms=2_000)
-        self.starting = None
+        # Held while Compose starts it, and whether it is to be removed.
+        self.making, self.removed = threading.Lock(), False
         self.keys = {name: secrets.token_hex(32) for name in ("CYFR_LOCUS_BUILDS_KEY", "CYFR_LOCUS_BACKENDS_KEY")}
 
     def env(self):
@@ -60,8 +61,14 @@ class Locus(stack.Stack):
         """Starts it, and answers the seconds until each milestone."""
         began, wall = time.monotonic(), time.time()
         said = {}
-        self.starting = threading.Thread(target=lambda: said.update(up=self.compose("up", "--detach", "--no-build", stack.COMPOSE_SERVICE, check=False)))
-        self.starting.start()
+
+        def make():
+            with self.making:
+                if not self.removed:
+                    said.update(up=self.compose("up", "--detach", "--no-build", stack.COMPOSE_SERVICE, check=False))
+
+        making = threading.Thread(target=make)
+        making.start()
         times = {}
 
         def until(milestone, reached):
@@ -85,7 +92,7 @@ class Locus(stack.Stack):
         self.base = "http://" + self.compose("port", stack.GUARD, str(stack.PORT)).stdout.strip()
         until("warm", self.is_warm)
         until("healthy", lambda: inspect(self.container)["State"]["Health"]["Status"] == "healthy")
-        self.starting.join()
+        making.join()
         # These two happened before the machine was asked for them.
         checks = [check for check in inspect(self.guard)["State"]["Health"]["Log"] if check["ExitCode"] == 0]
         times["guard"] = instant(checks[0]["End"]) - wall
@@ -94,11 +101,12 @@ class Locus(stack.Stack):
 
     def down(self):
         """Removes the stack, once nothing more is being made of it: Compose
-        still starting it would make anew what is removed. It is waited for
-        and not killed, which would leave the engine to finish what it asked:
-        it ends with the guard healthy or given up on, or as interrupted."""
-        if self.starting:
-            self.starting.join()
+        still starting it would make anew what is removed, and one that has
+        yet to start never does. It is waited for and not killed, which would
+        leave the engine to finish what it asked: it ends with the guard
+        healthy or given up on, or as interrupted."""
+        with self.making:
+            self.removed = True
         super().down()
 
     def is_warm(self):

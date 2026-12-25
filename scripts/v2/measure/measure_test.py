@@ -354,8 +354,17 @@ class Hosting(unittest.TestCase):
             bench.isolation([home])
         self.assertEqual(asked, [(1, 5), (2, 5)])
 
-    def test_a_start_that_is_cut_short_is_over_before_the_stack_is_removed(self):
-        made, order = threading.Event(), []
+    def cut_short(self, before_its_thread=False):
+        """What Compose is asked, in order, of a start that a signal ends once
+        Compose is under way, and of the removal after it. Or the signal comes
+        as the thread is started that asks it, which then runs all the same,
+        when the removal is over."""
+        made, order, late = threading.Event(), [], []
+        start = threading.Thread.start
+
+        def signalled(thread):
+            late.append(thread)
+            raise SystemExit(130)
 
         def compose(locus, *args, check=True):
             order.append(args[0])
@@ -364,18 +373,33 @@ class Hosting(unittest.TestCase):
                 order.append("up is over")
             elif args[0] == "ps":
                 threading.Timer(0.2, made.set).start()
-                raise SystemExit(130)  # As a signal ends it, in the midst of the start.
+                raise SystemExit(130)
             return subprocess.CompletedProcess(args, 0, "", "")
 
-        with mock.patch.object(k11.stack.Stack, "compose", compose):
+        with mock.patch.object(k11.stack.Stack, "compose", compose), contextlib.redirect_stdout(io.StringIO()):
             locus = k11.Locus("image", mock.Mock(worker_key=b"", container_url=""))
             try:
-                with self.assertRaises(SystemExit):
+                with mock.patch.object(threading.Thread, "start", signalled if before_its_thread else start), self.assertRaises(SystemExit) as ended:
                     locus.start_timed()
+                self.assertEqual(ended.exception.code, 130)
             finally:
                 locus.down()
-        self.assertEqual(sorted(order[:2]), ["ps", "up"])
-        self.assertEqual(order[2:], ["up is over", "down"])
+            for thread in late:
+                thread.start()
+                thread.join()
+        return order
+
+    def test_a_start_that_is_cut_short_is_over_before_the_stack_is_removed(self):
+        # On CI a stack says its logs as it goes.
+        for ci, removal in (("", ["down"]), ("true", ["logs", "down"])):
+            with self.subTest(ci=ci), mock.patch.dict(os.environ, CI=ci):
+                order = self.cut_short()
+                self.assertEqual(sorted(order[:2]), ["ps", "up"])
+                self.assertEqual(order[2:], ["up is over", *removal])
+
+    def test_a_start_that_never_began_is_removed_and_does_not_begin_after(self):
+        with mock.patch.dict(os.environ, CI=""):
+            self.assertEqual(self.cut_short(before_its_thread=True), ["down"])
 
 
 if __name__ == "__main__":

@@ -14,9 +14,9 @@
 // an upgrade is taken and echoed. A file named `fault` in its folder has it
 // misbehave: silent (it is never ready), crash (it exits 70 as it says it is
 // ready, reached by nobody), deaf (it does not drain), garbled (it says what
-// is no status), mute (it closes its status pipe once ready, and stays) or
-// heir (a child it leaves behind, whose pid is in the file `heir`, holds the
-// status pipe open).
+// is no status), mute (it closes its status pipe once ready, and stays), heir
+// (a child it leaves behind, whose pid is in the file `heir`, holds the
+// status pipe open) or orphan (the same, and it exits 70 before it is ready).
 //
 // As the teller it exits 78 unless its folder is its own and private, and
 // takes connections from the home's user alone. A file named `idle` in its
@@ -208,7 +208,11 @@ func home() {
 
 	stop, gone := make(chan os.Signal, 1), make(chan struct{})
 	signal.Notify(stop, syscall.SIGTERM)
-	go unread(status, gone)
+	// The kernel keeps what is polled open, whoever closes it: a pipe that is
+	// to be closed is not polled.
+	if string(planted) != "mute" {
+		go unread(status, gone)
+	}
 	go func() { _ = server.Serve(listener) }()
 	ready := func() { say(map[string]string{"t": "ready", "activation": activation}) }
 	switch string(planted) {
@@ -222,7 +226,7 @@ func home() {
 	case "mute":
 		ready()
 		status.Close()
-	case "heir":
+	case "heir", "orphan":
 		heir := exec.Command("/proc/self/exe", "linger")
 		heir.ExtraFiles = []*os.File{status}
 		if err := heir.Start(); err != nil {
@@ -230,6 +234,9 @@ func home() {
 		}
 		if err := os.WriteFile(filepath.Join(d.Folder, "heir"), []byte(strconv.Itoa(heir.Process.Pid)), 0o600); err != nil {
 			exit(fault, err)
+		}
+		if string(planted) == "orphan" {
+			os.Exit(fault)
 		}
 		ready()
 	default:

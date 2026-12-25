@@ -85,7 +85,8 @@ type opening struct {
 	// Closed when the home is ready, when it is to drain, and when every
 	// process of it is gone.
 	ready, drain, closed chan struct{}
-	// Why it ended, unless it drained as it was told to. Set before closed is.
+	// Why it ended, unless it drained as it was told to. Set with the home's
+	// state, before closed is.
 	why error
 
 	// These are read and written under the home's mu.
@@ -208,6 +209,7 @@ func (h *Home) open(ctx context.Context) (*opening, error) {
 // that is waking is waited for first. An opening that did not end by
 // draining cleanly is the error.
 func (h *Home) Close(ctx context.Context) error {
+	var last *opening // The one waited for, which may be over by the next look.
 	for {
 		h.mu.Lock()
 		state, now := h.state, h.opening
@@ -218,11 +220,16 @@ func (h *Home) Close(ctx context.Context) error {
 		h.mu.Unlock()
 		switch state {
 		case Closed:
+			if last != nil {
+				return last.why
+			}
 			return nil
 		case Waking:
+			last = now
 			select {
 			case <-now.ready:
 			case <-now.closed:
+				return now.why
 			case <-ctx.Done():
 				return ctx.Err()
 			}

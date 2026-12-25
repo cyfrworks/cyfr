@@ -351,15 +351,7 @@ func TestAHomeThatLeavesItsStatusPipeToAnotherIsClosed(t *testing.T) {
 	b.plant(home.folder(), "fault", "heir")
 	b.ask(home.Host, "/")
 	open := home.Status()
-	text, err := os.ReadFile(filepath.Join(home.folder(), "heir"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	heir, err := strconv.Atoi(string(text))
-	if err != nil || heir <= 0 {
-		t.Fatalf("its heir is %q", text)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(heir, syscall.SIGKILL) })
+	heir := b.heir(home)
 	within, done := context.WithTimeout(t.Context(), 10*time.Second)
 	defer done()
 	if err := home.Close(within); err == nil || within.Err() != nil {
@@ -372,6 +364,68 @@ func TestAHomeThatLeavesItsStatusPipeToAnotherIsClosed(t *testing.T) {
 	// What it said last was in the pipe, and was read.
 	if status := home.Status(); status.Generation != 1 || *status.LastExit != 0 {
 		t.Errorf("it did not say how it ended: %+v", status)
+	}
+}
+
+// heir is the pid of what the home left behind, once it has, which this test
+// ends.
+func (b bench) heir(home *Home) (pid int) {
+	b.Helper()
+	eventually(b.T, "it leaves an heir", func() bool {
+		text, _ := os.ReadFile(filepath.Join(home.folder(), "heir"))
+		pid, _ = strconv.Atoi(string(text))
+		return pid > 0
+	})
+	b.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	return pid
+}
+
+func TestCloseSaysWhatEndedTheWakeItWaitedFor(t *testing.T) {
+	t.Parallel()
+	b := node(t, 1)
+	home := b.node.homes[0]
+	b.plant(home.folder(), "fault", "orphan")
+	opened := make(chan error, 1)
+	go func() { opened <- home.Open(t.Context()) }()
+	heir := b.heir(home)
+	// Its pipe is held, so its end is a while in coming.
+	if state := home.stateNow(); state != Waking {
+		t.Fatalf("it is %s", state)
+	}
+	within, done := context.WithTimeout(t.Context(), 10*time.Second)
+	defer done()
+	closed := home.Close(within)
+	for who, err := range map[string]error{"Open": <-opened, "Close": closed} {
+		if err == nil || !strings.Contains(err.Error(), "holds its status pipe") {
+			t.Errorf("%s came to %v", who, err)
+		}
+	}
+	b.gone(home)
+	if syscall.Kill(heir, 0) != nil {
+		t.Error("its heir was gone, and held nothing")
+	}
+	if err := home.Close(t.Context()); err != nil {
+		t.Errorf("closed already, it closed with %v", err)
+	}
+}
+
+// The same for a home that was ready, and had ended by the time Close looked.
+func TestCloseSaysWhatEndedAHomeThatWasReadyAMomentAgo(t *testing.T) {
+	t.Parallel()
+	b := node(t, 1)
+	home := b.node.homes[0]
+	past := &opening{ready: make(chan struct{}), drain: make(chan struct{}), closed: make(chan struct{})}
+	home.state, home.opening = Waking, past
+	closed := make(chan error)
+	go func() { closed <- home.Close(t.Context()) }()
+	time.Sleep(50 * time.Millisecond) // It waits for that opening by now.
+	home.mu.Lock()
+	past.why = errors.New("it fell")
+	home.state, home.opening = Closed, nil
+	home.mu.Unlock()
+	close(past.ready)
+	if err := <-closed; err == nil || err.Error() != "it fell" {
+		t.Errorf("it closed with %v", err)
 	}
 }
 
