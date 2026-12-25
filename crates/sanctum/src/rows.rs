@@ -95,6 +95,8 @@ pub(crate) struct ChannelRow {
     /// The platform's own ids, once paired.
     pub(crate) chat: Option<String>,
     pub(crate) user: Option<String>,
+    /// And its id of the message that held the code, which says nothing else.
+    pub(crate) paired_by: Option<String>,
     pub(crate) allow_once: bool,
     pub(crate) code: Option<PendingCode>,
 }

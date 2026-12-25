@@ -193,8 +193,11 @@ pub(crate) async fn home(
             "what the last opening left cannot be settled: {why}"
         ))
     })?;
+    // Each listener is had before anything is begun: a home that cannot be
+    // reached begins nothing, and has nothing to end.
+    let listeners = Listeners::bind(&description).await?;
     home.start();
-    home.lets_in(Listeners::bind(&description).await?);
+    home.lets_in(listeners);
     Ok(home)
 }
 
@@ -212,13 +215,14 @@ mod tests {
     }
 
     #[test]
-    fn where_a_paired_chat_stands_is_the_homes_own_to_keep() {
+    fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
         let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
         let held: Vec<_> = tables
-            .filter(|table| table.name == "emissary_bridge_cursors")
-            .map(|table| table.scope)
+            .filter(|table| table.name.starts_with("emissary_"))
+            .map(|table| (table.name, table.scope))
             .collect();
-        assert_eq!(held, [TableScope::Home]);
+        let expected = ["emissary_bot_cursors", "emissary_bridge_cursors"];
+        assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
     }
 
     #[test]

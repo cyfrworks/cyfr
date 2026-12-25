@@ -26,13 +26,34 @@ export async function until(what, check, most = WAIT_MS) {
   }
 }
 
-/** Opens a browser with one page, started with `flags` beside its own. */
+/** Opens a browser with one page, started with `flags` beside its own. One that does not open leaves nothing behind. */
 export async function browser({ flags = [] } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
   const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
     stdio: "ignore",
   });
+  let over = false;
+  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve)).then(() => (over = true));
+  /** Ends the browser, whether or not it ends when it is asked to, and drops its profile. */
+  async function ends() {
+    chrome.kill();
+    const late = setTimeout(() => chrome.kill("SIGKILL"), 5_000);
+    await exited;
+    clearTimeout(late);
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+  try {
+    return await opened(profile, () => over, ends);
+  } catch (why) {
+    await ends();
+    throw why;
+  }
+}
+
+/** The page of the browser whose profile is `profile`, once it has one. */
+async function opened(profile, isOver, ends) {
   const port = await until("the browser's DevTools port", async () => {
+    if (isOver()) throw new Error("the browser ended as it started");
     const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
     return text.split("\n")[0];
   });
@@ -141,9 +162,7 @@ export async function browser({ flags = [] } = {}) {
     },
     async close() {
       socket.close();
-      chrome.kill();
-      await new Promise((resolve) => chrome.once("exit", resolve));
-      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await ends();
     },
   };
 }

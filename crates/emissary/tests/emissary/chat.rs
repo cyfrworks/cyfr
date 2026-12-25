@@ -4,6 +4,7 @@
 //! A chat from its pairing to its end, through the gateway and a bridge a
 //! test plays the platform of.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,7 +42,7 @@ struct Side {
     /// What it was sent for a chat, in order.
     said: mpsc::UnboundedSender<(String, String)>,
     /// What it delivers, each with its place in the queue, to whichever
-    /// bridge asks.
+    /// bridge asks: to one, however many do.
     queue: tokio::sync::Mutex<mpsc::UnboundedReceiver<(Inbound, String)>>,
     /// Where each bridge that began was told to go on from.
     began: Mutex<Vec<Option<String>>>,
@@ -49,6 +50,20 @@ struct Side {
     took: mpsc::UnboundedSender<Result<(), BridgeError>>,
     /// Where requests go, for a bridge that sends them through the home.
     base: Option<&'static str>,
+    /// Whether each asking for more is such a request too.
+    asks: bool,
+}
+
+fn posts(base: &str, method: &str, body: Vec<u8>) -> BridgeRequest {
+    BridgeRequest {
+        method: Method::Post,
+        url: base.to_owned(),
+        headers: Vec::new(),
+        body,
+        placement: Placement::Path {
+            template: Template::parse(&format!("/bot{{}}/{method}")).unwrap(),
+        },
+    }
 }
 
 impl ChatBridge for Platforms {
@@ -69,12 +84,17 @@ impl ChatBridge for Platforms {
             let offset = cx.offset().map(str::to_owned);
             self.0.began.lock().unwrap().push(offset);
             let mut queue = self.0.queue.lock().await;
-            while let Some((message, offset)) = queue.recv().await {
+            loop {
+                if let Some(base) = self.0.base.filter(|_| self.0.asks) {
+                    cx.send(posts(base, "getUpdates", b"more".to_vec())).await?;
+                }
+                let Some((message, offset)) = queue.recv().await else {
+                    return Ok(());
+                };
                 let taken = sink.take(message, offset).await;
                 self.0.took.send(taken).unwrap();
                 taken?;
             }
-            Ok(())
         })
     }
 
@@ -89,16 +109,8 @@ impl ChatBridge for Platforms {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             if let Some(base) = self.0.base {
-                let request = BridgeRequest {
-                    method: Method::Post,
-                    url: base.to_owned(),
-                    headers: Vec::new(),
-                    body: out.body.clone().into_bytes(),
-                    placement: Placement::Path {
-                        template: Template::parse("/bot{}/sendMessage").unwrap(),
-                    },
-                };
-                let answer = cx.send(request).await?;
+                let body = out.body.clone().into_bytes();
+                let answer = cx.send(posts(base, "sendMessage", body)).await?;
                 assert_eq!((answer.status, answer.body), (200, b"whole".to_vec()));
             }
             self.0.said.send((out.chat, out.body)).unwrap();
@@ -132,13 +144,15 @@ fn sealed() -> Result<Answer, Refusal> {
 
 impl Chats {
     async fn new() -> Self {
-        Self::with(None, |custody| custody).await
+        Self::with(None, false, |custody| custody).await
     }
 
     /// One whose bridge sends through the home to `base`, where the teller
-    /// answers as `script` has it.
+    /// answers as `script` has it: what it says, and with `asks` each time it
+    /// asks for more.
     async fn with(
         base: Option<&'static str>,
+        asks: bool,
         script: impl FnOnce(FakeCustody) -> FakeCustody,
     ) -> Self {
         let (delivers, queue) = mpsc::unbounded_channel();
@@ -149,6 +163,7 @@ impl Chats {
             began: Mutex::default(),
             took: takes,
             base,
+            asks,
         }));
         let custody = script(FakeCustody::default().answers(sealed()));
         let bridges: Vec<Box<dyn ChatBridge>> = vec![Box::new(platforms.clone())];
@@ -224,6 +239,14 @@ impl Chats {
         (StandingId::parse(&of("channel")).unwrap(), of("code"))
     }
 
+    /// The same while "77" is paired, which is shown the card there was.
+    async fn pairs_beside(&mut self) -> String {
+        let (_, code) = self.pairs().await;
+        let (chat, card) = self.hears().await;
+        assert!(chat == "77" && card.starts_with("Pair a chat\n"), "{card}");
+        code
+    }
+
     /// A chat of Alice's that is paired, with what that said read.
     async fn paired(&mut self) -> StandingId {
         let (channel, code) = self.pairs().await;
@@ -265,6 +288,11 @@ impl Chats {
         }
     }
 
+    /// How often a reader of the bot's queue began.
+    fn readers(&self) -> usize {
+        self.platforms.0.began.lock().unwrap().len()
+    }
+
     fn sent(&self) -> Vec<String> {
         self.house.thread.sent.lock().unwrap().clone()
     }
@@ -300,6 +328,99 @@ async fn a_chat_is_paired_by_its_code_and_nobody_is_told_whether_there_is_one() 
     assert!(chats.sent().is_empty(), "nobody's words went anywhere");
     assert_eq!(chats.writes("77", "Hi").await, Ok(()));
     assert_eq!(chats.sent(), ["Hi"]);
+}
+
+#[tokio::test]
+async fn one_reader_carries_every_chat_of_a_bot() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    // A second chat pairs through the same bot while the first is carried,
+    // and what each writes is its own.
+    let code = chats.pairs_beside().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    assert_eq!(chats.writes("78", &code).await, Ok(()));
+    assert_eq!(chats.hears().await, ("78".to_owned(), PAIRED.to_owned()));
+    for (chat, body) in [("78", "From the other"), ("77", "From the first")] {
+        assert_eq!(chats.writes(chat, body).await, Ok(()));
+    }
+    assert_eq!(chats.sent(), ["Hi", "From the other", "From the first"]);
+    // Both are told what their person's Aqua says.
+    chats.house.thread.aqua_says("Hello.");
+    let told = BTreeSet::from([chats.hears().await, chats.hears().await]);
+    let hello = |chat: &str| (chat.to_owned(), "Hello.".to_owned());
+    assert_eq!(told, BTreeSet::from([hello("77"), hello("78")]));
+    chats.hears_nothing().await;
+    assert_eq!(chats.readers(), 1);
+}
+
+#[tokio::test]
+async fn a_bot_is_read_on_by_the_channels_that_are_left() {
+    const AT: &str = "https://149.154.167.220/";
+    let whole = || {
+        Ok(Answer::Head {
+            status: 200,
+            headers: Vec::new(),
+        })
+    };
+    let mut chats = Chats::with(Some(AT), true, |custody| {
+        (0..16).fold(custody, |custody, _| {
+            custody.answers_with(whole(), vec![b"whole".to_vec()])
+        })
+    })
+    .await;
+    let first = chats.paired().await;
+    let code = chats.pairs_beside().await;
+    assert_eq!(chats.writes("78", &code).await, Ok(()));
+    assert_eq!(chats.hears().await, ("78".to_owned(), PAIRED.to_owned()));
+
+    // The queue was being read by the first one's right. The next asking is
+    // refused, and made by the other's.
+    stop(&chats.house.sanctum, first, true).await;
+    for body in ["One", "Two", "Three"] {
+        assert_eq!(chats.writes("78", body).await, Ok(()));
+    }
+    assert_eq!(chats.sent(), ["One", "Two", "Three"]);
+    assert_eq!(chats.readers(), 2);
+    // Whoever writes in the one that ended is a stranger there.
+    assert_eq!(chats.writes("77", "Hello?").await, Ok(()));
+    let answer = ("77".to_owned(), NOT_PAIRED.to_owned());
+    assert_eq!(chats.hears().await, answer);
+    assert_eq!(chats.sent().len(), 3);
+}
+
+#[tokio::test]
+async fn the_message_that_paired_a_chat_is_never_said_to_an_aqua() {
+    let mut chats = Chats::new().await;
+    let (_, code) = chats.pairs().await;
+    assert_eq!(chats.writes("77", &code).await, Ok(()));
+    assert_eq!(chats.hears().await, ("77".to_owned(), PAIRED.to_owned()));
+    // The platform delivers it again: the home ended before it kept how far
+    // it had read. The chat is told again what it may not have been told.
+    let same = chats.place;
+    for _ in 0..2 {
+        assert_eq!(chats.delivered("77", same, &code).await, Ok(()));
+        assert_eq!(chats.hears().await, ("77".to_owned(), PAIRED.to_owned()));
+    }
+    assert!(chats.sent().is_empty(), "no turn began");
+    // Written anew, the same words are its person's own.
+    assert_eq!(chats.writes("77", &code).await, Ok(()));
+    assert_eq!(chats.sent(), [code]);
+}
+
+#[tokio::test]
+async fn a_chat_that_is_paired_again_is_told_everything_once() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let code = chats.pairs_beside().await;
+    assert_eq!(chats.writes("77", &code).await, Ok(()));
+    assert_eq!(chats.hears().await, ("77".to_owned(), PAIRED.to_owned()));
+    assert_eq!(chats.writes("77", "Hi again").await, Ok(()));
+    assert_eq!(chats.sent(), ["Hi", "Hi again"]);
+    chats.house.thread.aqua_says("Hello.");
+    let hello = ("77".to_owned(), "Hello.".to_owned());
+    assert_eq!(chats.hears().await, hello);
+    chats.hears_nothing().await;
 }
 
 #[tokio::test]
@@ -477,7 +598,7 @@ async fn a_bridges_request_goes_out_with_its_bots_token_and_only_while_it_is_pai
         })
     };
     let body = || vec![b"who".to_vec(), b"le".to_vec()];
-    let mut chats = Chats::with(Some(AT), |custody| {
+    let mut chats = Chats::with(Some(AT), false, |custody| {
         custody
             .answers_with(whole(), body())
             .answers_with(whole(), body())
@@ -521,7 +642,7 @@ async fn a_bot_is_not_spoken_to_at_an_address_no_request_may_reach() {
     // Private, and no operator listed it; and this machine, which nobody
     // can list.
     for at in ["https://10.0.0.7/", "https://127.0.0.1/"] {
-        let mut chats = Chats::with(Some(at), |custody| custody).await;
+        let mut chats = Chats::with(Some(at), false, |custody| custody).await;
         let (_, code) = chats.pairs().await;
         assert_eq!(chats.writes("77", &code).await, Ok(()));
         chats.hears_nothing().await;

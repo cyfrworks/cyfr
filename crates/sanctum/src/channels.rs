@@ -43,15 +43,62 @@ const NO_BOT: Refusal = Refusal::new(
     "There is no such bot in your vault.",
 );
 
-/// A verified message from someone who is paired with nobody, whose text may
-/// be a pairing code.
-pub struct Pairing<'a> {
+/// A verified message to a bot: where it was written and by whom, in the
+/// platform's own ids, and never what it says.
+#[derive(Clone)]
+pub struct Written {
+    pub platform: Platform,
+    /// The credential the bot is spoken to with.
+    pub bot: EntryId,
+    pub chat: String,
+    pub user: String,
+    pub message: String,
+}
+
+impl Written {
+    /// Whether `row` is a channel of the bot this was written to.
+    fn is_to(&self, row: &ChannelRow) -> bool {
+        row.platform == self.platform && row.bot == self.bot
+    }
+
+    /// Whether `row` is that of the chat this was written in, by whom it
+    /// was paired there.
+    fn is_from(&self, row: &ChannelRow) -> bool {
+        self.is_to(row)
+            && row.chat.as_ref() == Some(&self.chat)
+            && row.user.as_ref() == Some(&self.user)
+    }
+}
+
+/// A chat that is paired, and whoever is spoken to there.
+#[derive(Clone)]
+pub struct Paired {
+    pub channel: StandingId,
+    /// The platform's own id of the chat.
+    pub chat: String,
+    pub caller: Caller,
+}
+
+/// Who wrote a message to a bot.
+pub enum Writer {
+    /// The person the chat is paired with.
+    Theirs(Paired),
+    /// The same, in the message that held the code: the platform delivers it
+    /// again, and it says nothing to anyone's Aqua.
+    TheirCode(Paired),
+    /// Someone who is paired with nobody.
+    Stranger,
+}
+
+/// A channel a bridge should be carrying.
+pub struct Channel {
     pub channel: StandingId,
     pub platform: Platform,
-    /// The platform's own ids for the chat and the person writing.
-    pub chat: &'a str,
-    pub user: &'a str,
-    pub code: Secret<String>,
+    /// The credential its bot is spoken to with. Every channel of one bot
+    /// has its messages from the one queue the platform keeps for it.
+    pub bot: EntryId,
+    /// None while it waits for its code.
+    pub paired: Option<Paired>,
 }
 
 /// A pairing that was just asked for.
@@ -94,6 +141,25 @@ fn pending(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<bool, Refusal> {
     Ok(channel.code.is_some() && waits.is_some_and(|row| row.state == unpaired))
 }
 
+/// The chat `channel` is paired with, and whoever is spoken to there. None
+/// while it waits for its code, and once its standing acts no more.
+fn paired(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<Option<Paired>, Refusal> {
+    let (Some(chat), Some(athanor)) = (&channel.chat, rows.athanor(channel.athanor)?) else {
+        return Ok(None);
+    };
+    let (standing, person) = (channel.standing, athanor.person);
+    match whose(rows, person, Some(standing)) {
+        Ok(_) => Ok(Some(Paired {
+            channel: standing,
+            chat: chat.clone(),
+            caller: Caller::Standing(StandingCaller { standing, person }),
+        })),
+        Err(why) if why.class == Class::Unauthenticated => Ok(None),
+        // Trouble of the home's own says nothing of the chat.
+        Err(why) => Err(why),
+    }
+}
+
 /// Makes a standing that waits for its chat, and the one code that pairs
 /// it. A code that still waited for the same person, platform and bot is
 /// ended in this commit, so one is live at most. A chat that is paired
@@ -127,6 +193,7 @@ pub(crate) fn pair(
         bot,
         chat: None,
         user: None,
+        paired_by: None,
         allow_once: false,
         code: Some(PendingCode {
             hash: drawn.code,
@@ -162,24 +229,26 @@ impl Channels {
     /// Every channel a bridge should be carrying now, paired or waiting for
     /// its code. One whose code's time is up has ended, and is not among
     /// them.
-    pub async fn live(&self) -> Result<Vec<(StandingId, Platform)>, Refusal> {
+    pub async fn live(&self) -> Result<Vec<Channel>, Refusal> {
         let core = self.core.clone();
         let carried = self.core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
             let mut live = Vec::new();
-            for channel in rows.channels()? {
+            for row in rows.channels()? {
+                let waits = pending(&rows, &row)?;
                 let late = |code: &PendingCode| now >= code.expires_at;
-                if pending(&rows, &channel)? && channel.code.as_ref().is_some_and(late) {
-                    end(&core, tx, channel)?;
+                if waits && row.code.as_ref().is_some_and(late) {
+                    end(&core, tx, row)?;
                     continue;
                 }
-                let carried = match rows.standing(channel.standing)?.map(|row| row.state) {
-                    Some(StandingState::Active) => true,
-                    Some(StandingState::Suspended(why)) => why == UNPAIRED,
-                    Some(StandingState::Revoked) | None => false,
-                };
-                if carried {
-                    live.push((channel.standing, channel.platform));
+                let paired = paired(&rows, &row)?;
+                if waits || paired.is_some() {
+                    live.push(Channel {
+                        channel: row.standing,
+                        platform: row.platform,
+                        bot: row.bot,
+                        paired,
+                    });
                 }
             }
             Ok::<_, Refusal>(live)
@@ -187,28 +256,54 @@ impl Channels {
         carried.await
     }
 
-    /// Binds the chat to whoever asked for the code, and lets the standing
-    /// act, in one commit. A code works once, and a wrong one is counted:
-    /// the pairing ends with the fifth, as it does when its time is up.
-    pub async fn redeem(&self, pairing: Pairing<'_>) -> Result<Caller, Refusal> {
-        let Pairing {
-            channel,
-            platform,
-            chat,
-            user,
-            code,
-        } = pairing;
+    /// Who wrote `written`, as the rows have it now.
+    pub async fn writer(&self, written: &Written) -> Result<Writer, Refusal> {
+        let (core, written) = (self.core.clone(), written.clone());
+        let found = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            for row in rows.channels()?.iter().filter(|row| written.is_from(row)) {
+                if let Some(paired) = paired(&rows, row)? {
+                    return Ok(if row.paired_by.as_ref() == Some(&written.message) {
+                        Writer::TheirCode(paired)
+                    } else {
+                        Writer::Theirs(paired)
+                    });
+                }
+            }
+            Ok::<_, Refusal>(Writer::Stranger)
+        });
+        found.await
+    }
+
+    /// Binds the chat `written` is from to whoever asked for `code`, lets the
+    /// standing act and keeps which message paired it, in one commit: that
+    /// message is known for what it was, however often it comes. A code works
+    /// once, and a wrong one is counted: the pairing ends with the fifth, as
+    /// it does when its time is up. A chat that is somebody's already guesses
+    /// at nothing by what is written there, and one that is paired anew is
+    /// carried by the channel it was paired by before no more.
+    pub async fn redeem(&self, written: &Written, code: Secret<String>) -> Result<Paired, Refusal> {
         let given = hashed(code.expose_secret());
         drop(code);
-        let (core, chat, user) = (self.core.clone(), chat.to_owned(), user.to_owned());
+        let (core, written) = (self.core.clone(), written.clone());
         // A try that pairs nothing is counted, and the count is kept.
         let redeemed = self.core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
-            let found = rows.channel(channel)?;
-            let Some(mut row) = found.filter(|row| row.platform == platform) else {
-                return Ok(Err(NOT_PAIRED));
-            };
-            let (true, Some(mut code)) = (pending(&rows, &row)?, row.code.clone()) else {
+            let (mut waiting, mut theirs) = (None, Vec::new());
+            for row in rows
+                .channels()?
+                .into_iter()
+                .filter(|row| written.is_to(row))
+            {
+                if pending(&rows, &row)? {
+                    waiting = Some(row);
+                } else if written.is_from(&row) && paired(&rows, &row)?.is_some() {
+                    theirs.push(row);
+                }
+            }
+            // One code of a bot is live at most.
+            let waiting = waiting.and_then(|row| row.code.clone().map(|code| (row, code)));
+            let Some((mut row, mut code)) = waiting else {
                 return Ok(Err(NOT_PAIRED));
             };
             if now >= code.expires_at {
@@ -216,90 +311,43 @@ impl Channels {
                 return Ok(Err(NOT_PAIRED));
             }
             if !eq_ct(given.as_bytes(), code.hash.as_bytes()) {
-                code.tries += 1;
-                if code.tries >= MAX_TRIES {
-                    end(&core, tx, row)?;
-                } else {
-                    row.code = Some(code);
-                    rows.set_channel(&row)?;
+                if theirs.is_empty() {
+                    code.tries += 1;
+                    if code.tries >= MAX_TRIES {
+                        end(&core, tx, row)?;
+                    } else {
+                        row.code = Some(code);
+                        rows.set_channel(&row)?;
+                    }
                 }
                 return Ok(Err(NOT_PAIRED));
             }
-            let (Some(mut standing), Some(athanor)) =
-                (rows.standing(channel)?, rows.athanor(row.athanor)?)
-            else {
+            let Some(mut standing) = rows.standing(row.standing)? else {
                 return Ok(Err(NOT_PAIRED));
             };
-            // Whoever asked for the code still stands in the home.
-            if whose(&rows, athanor.person, None).is_err() {
-                return Ok(Err(NOT_PAIRED));
-            }
+            let Written {
+                chat,
+                user,
+                message,
+                ..
+            } = written;
             (row.chat, row.user, row.code) = (Some(chat), Some(user), None);
-            rows.set_channel(&row)?;
+            row.paired_by = Some(message);
             standing.state = StandingState::Active;
             standing.rev += 1;
             rows.set_standing(&standing)?;
-            rows.signal(CHANNELS);
-            let caller = StandingCaller {
-                standing: channel,
-                person: athanor.person,
+            // Whoever asked for the code still stands in the home.
+            let Some(paired) = paired(&rows, &row)? else {
+                return Err(NOT_PAIRED);
             };
-            Ok::<_, Refusal>(Ok(Caller::Standing(caller)))
+            rows.set_channel(&row)?;
+            for earlier in theirs {
+                end(&core, tx, earlier)?;
+            }
+            rows.signal(CHANNELS);
+            Ok::<_, Refusal>(Ok(paired))
         });
         redeemed.await?
-    }
-
-    /// The chat `channel` is paired with, as its platform names it, and whoever
-    /// is spoken to there. None while it waits for its code, and once its
-    /// standing acts no more.
-    pub async fn paired(&self, channel: StandingId) -> Result<Option<(String, Caller)>, Refusal> {
-        let core = self.core.clone();
-        let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            let row = rows.channel(channel)?;
-            Ok::<_, Refusal>(row.and_then(|row| row.chat.zip(row.user)))
-        });
-        let Some((chat, user)) = found.await? else {
-            return Ok(None);
-        };
-        match self.caller(channel, &chat, &user).await {
-            Ok(caller) => Ok(Some((chat, caller))),
-            Err(why) if why == NOT_PAIRED => Ok(None),
-            Err(why) => Err(why),
-        }
-    }
-
-    /// The person a verified message is from, or a refusal when the chat is
-    /// paired with nobody or its standing has ended.
-    pub async fn caller(
-        &self,
-        channel: StandingId,
-        chat: &str,
-        user: &str,
-    ) -> Result<Caller, Refusal> {
-        let (core, chat, user) = (self.core.clone(), chat.to_owned(), user.to_owned());
-        let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            let paired = rows.channel(channel)?.filter(|row| {
-                row.chat.as_deref() == Some(chat.as_str())
-                    && row.user.as_deref() == Some(user.as_str())
-            });
-            let row = paired.ok_or(NOT_PAIRED)?;
-            let athanor = rows.athanor(row.athanor)?.ok_or(NOT_PAIRED)?;
-            whose(&rows, athanor.person, Some(channel)).map_err(|why| {
-                // Trouble of the home's own says nothing of the chat.
-                if why.class == Class::Unauthenticated {
-                    NOT_PAIRED
-                } else {
-                    why
-                }
-            })?;
-            Ok(StandingCaller {
-                standing: channel,
-                person: athanor.person,
-            })
-        });
-        found.await.map(Caller::Standing)
     }
 }
 

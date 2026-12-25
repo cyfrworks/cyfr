@@ -74,10 +74,10 @@ arca::statements! { SanctumTables;
     ADD_STANDING = insert sanctum_standings (standing_id, athanor_id, kind, state, reason, ceiling, security_rev);
     SET_STANDING = update sanctum_standings set "state = :state, reason = :reason, security_rev = :security_rev" where "standing_id = :standing_id";
 
-    CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE standing_id = :standing_id";
-    CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels ORDER BY standing_id";
-    ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, allow_once, code_hash, code_expires_at, code_tries);
-    SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
+    CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE standing_id = :standing_id";
+    CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels ORDER BY standing_id";
+    ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries);
+    SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
     ENTRY = query "SELECT entry_id, athanor_id, name, kind, destination, disclosable, state, revision FROM sanctum_vault_entries WHERE entry_id = :entry_id";
     ENTRIES = query "SELECT entry_id, athanor_id, name, kind, destination, disclosable, state, revision FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name";
@@ -453,6 +453,7 @@ impl Record for ChannelRow {
             bot: read.parsed("bot", EntryId::parse)?,
             chat: read.maybe_text("chat")?.map(str::to_owned),
             user: read.maybe_text("external_user")?.map(str::to_owned),
+            paired_by: read.maybe_text("paired_by")?.map(str::to_owned),
             allow_once: read.flag("allow_once")?,
             code,
         })
@@ -468,6 +469,7 @@ fn channel(row: &ChannelRow) -> Binds {
         ("bot", text(row.bot)),
         ("chat", maybe(row.chat.as_ref(), text)),
         ("external_user", maybe(row.user.as_ref(), text)),
+        ("paired_by", maybe(row.paired_by.as_ref(), text)),
         ("allow_once", flag(row.allow_once)),
         ("code_hash", maybe(code.map(|code| code.hash), text)),
         (
@@ -952,6 +954,7 @@ impl RowsMut<'_, '_> {
             "standing_id",
             "chat",
             "external_user",
+            "paired_by",
             "allow_once",
             "code_hash",
             "code_expires_at",

@@ -175,6 +175,26 @@ async fn a_frame_that_is_closed_asks_no_more_and_waits_for_nothing() {
 }
 
 #[tokio::test]
+async fn a_frame_closed_over_one_socket_is_waited_for_over_none() {
+    let house = running(1);
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let mut other = Kernel::ready(&house, &cookie).await;
+    let frame = opens(&mut kernel).await;
+    kernel.says(&invoke(&frame, 1, HTTP)).await;
+    started(&house, 1).await;
+    kernel.hears_nothing().await;
+
+    // The run goes on, and says nothing.
+    let close = json!({ "t": "frame", "frame_id": frame, "msg": { "t": "close" } });
+    other.says(&close).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!((of, &msg["id"]), (frame, &json!(1)));
+    assert_eq!(msg["refusal"]["reason"], "frame_not_found");
+    other.hears_nothing().await;
+}
+
+#[tokio::test]
 async fn a_frame_outlasts_the_socket_it_was_opened_over() {
     let house = running(2);
     let cookie = house.alice().await;

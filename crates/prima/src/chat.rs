@@ -151,11 +151,12 @@ pub trait Sink: Send + Sync {
 
 pub type InboundSink = Arc<dyn Sink>;
 
-/// One channel a bridge works for.
+/// One channel, by whose right to its bot's token a bridge works.
 #[derive(Clone)]
 pub struct BridgeCx {
     channel: StandingId,
-    /// Where the last message taken stood, or none before the first.
+    /// Where the last message taken from the bot's queue stood, or none
+    /// before the first.
     offset: Option<String>,
     sender: Arc<dyn Sender>,
 }
@@ -186,7 +187,9 @@ impl BridgeCx {
 pub trait ChatBridge: Send + Sync {
     fn platform(&self) -> Platform;
     fn transport(&self) -> Transport;
-    /// Carries one channel's messages in until the channel ends.
+    /// Carries in what is written to the bot of a channel, in whichever of
+    /// its chats, until that channel ends. A platform keeps one queue for a
+    /// bot, so there is one of these for it at a time.
     fn run<'a>(
         &'a self,
         cx: &'a BridgeCx,

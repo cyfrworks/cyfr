@@ -14,7 +14,7 @@ import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { written } from "../../../crates/teller/tests/custody-proof/scan.mjs";
+import { inventory, written } from "../../../crates/teller/tests/custody-proof/scan.mjs";
 import { until } from "../../../web/prism/test/browser.mjs";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -36,10 +36,19 @@ export async function run(command, args, { input, check = true, ...options } = {
   child.stdin?.end(input);
   const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
   const done = { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) };
-  if (check && code !== 0) throw new Error(`${command} ${args.join(" ")}\nexit ${code}\n${done.stdout}${done.stderr}`);
+  // Not all it was told: some of that is a key.
+  if (check && code !== 0) throw new Error(`${command} ${args.slice(0, 2).join(" ")}: exit ${code}\n${done.stderr}`);
   return done;
 }
-const docker = (...args) => run("docker", args);
+/** Told to stop, it begins nothing more: what is under way ends as if it had failed, and is removed. */
+let stopped;
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => (stopped = new Error(`stopped by ${signal}`)));
+const docker = (...args) => (stopped ? Promise.reject(stopped) : run("docker", args));
+/** Resolves once every one of `works` has, and fails once each has ended, so that none goes on beside what a failure undoes. */
+async function every(works) {
+  const failed = (await Promise.allSettled(works)).find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
+}
 const text = async (done) => (await done).stdout.toString().trim();
 
 /** The two programs as they are shipped, static; Prism; and Locus's runner and role. */
@@ -47,7 +56,7 @@ async function build() {
   const seen = { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] };
   const triple = (await text(run("rustc", ["-vV"]))).match(/^host: (.*)$/m)[1];
   const env = { ...process.env, RUSTFLAGS: "-C target-feature=+crt-static" };
-  await Promise.all([
+  await every([
     run("cargo", ["build", "--locked", "--release", "-p", "cyfrd", "-p", "teller", "--bins", "--target", triple], { ...seen, env }),
     run("npm", ["run", "build", "--prefix", "web/prism"], seen),
     run("scripts/locus-bins.sh", ["build"], seen),
@@ -82,12 +91,16 @@ export async function stack() {
   const label = ["--label", `cyfr-slice=${name}`];
   const scratch = await mkdtemp("/var/tmp/cyfr-slice-");
 
+  /** Removes all there is of it, whatever of that fails, and fails with what did. */
   async function remove() {
+    const failed = [];
+    const tries = (work) => work.catch((why) => void failed.push(why));
     for (const [listing, removing] of [[["ps", "-a"], ["rm", "-f"]], [["volume", "ls"], ["volume", "rm"]], [["network", "ls"], ["network", "rm"]]]) {
-      const ids = (await text(docker(...listing, "-q", "--filter", `label=cyfr-slice=${name}`))).split("\n").filter(Boolean);
-      if (ids.length > 0) await run("docker", [...removing, ...ids], { check: false });
+      const ids = await tries(text(run("docker", [...listing, "-q", "--filter", `label=cyfr-slice=${name}`])));
+      if (ids) await tries(run("docker", [...removing, ...ids.split("\n")]));
     }
-    await rm(scratch, { recursive: true, force: true });
+    await tries(rm(scratch, { recursive: true, force: true }));
+    if (failed.length > 0) throw new AggregateError(failed, `not all of ${name} was removed: ${failed.map(({ message }) => message).join("\n")}`);
   }
 
   try {
@@ -147,6 +160,7 @@ export async function stack() {
     for (const role of ["home", "teller", "run-teller", "run-home"]) await docker("volume", "create", ...label, `${name}-${role}`);
     const script = `
       node -e 'const { policy, description } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description);'
+      chmod 0400 /v/run-home/description.json
       chown -R ${teller}:${teller} /v/teller && chmod 0700 /v/teller
       chown -R ${cyfrd}:${cyfrd} /v/home /v/run-home && chmod 0700 /v/home && chmod 0750 /v/run-home
       chown ${teller}:${cyfrd} /v/run-teller && chmod 2770 /v/run-teller`;
@@ -171,7 +185,7 @@ export async function stack() {
     // Its standard input is its keeper's, and stays open. It is given its
     // own settings and nothing of this container's.
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner");
-    await Promise.all([
+    await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...NAMES.slice(1).flatMap((alias) => ["--network-alias", alias])], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
       start("teller", `${teller}:${teller}`, [...own(4), "--memory", "64m", "--memory-swap", "64m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
       // Its status goes where its log does, on a descriptor of its own.
@@ -185,6 +199,12 @@ export async function stack() {
       name,
       flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
       remove,
+      /** What a part wrote of late, or which of `wanted` it wrote and no more of it. */
+      async report(role, wanted) {
+        const log = await whole.log(role);
+        const held = heldIn(log, wanted);
+        return held.length > 0 ? `it wrote ${held.join(", ")}` : log.toString().slice(-3_000);
+      },
       /** All a part wrote. */
       async log(role) {
         const { stdout, stderr } = await docker("logs", `${name}-${role}`);
@@ -227,13 +247,16 @@ export async function stack() {
         });
       },
     };
-    await Promise.all([whole.says("world", '"listening"'), whole.says("edge", '"listening"'), whole.says("locus", "runtime ready"), whole.says("cyfrd", '"t":"ready"')]).catch(async (why) => {
-      for (const role of PARTS) console.error(`── ${role}\n${await whole.log(role).catch(String)}`);
+    await every([whole.says("world", '"listening"'), whole.says("edge", '"listening"'), whole.says("locus", "runtime ready"), whole.says("cyfrd", '"t":"ready"')]).catch(async (why) => {
+      const own = inventory({ "the secret of Locus": secret.toString("hex"), "its key": key });
+      for (const role of PARTS) console.error(`── ${role}\n${await whole.report(role, own).catch(String)}`);
       throw why;
     });
     return whole;
   } catch (why) {
-    await remove();
+    await remove().catch((also) => {
+      throw new AggregateError([why, also], `${why.message}\n${also.message}`);
+    });
     throw why;
   }
 }

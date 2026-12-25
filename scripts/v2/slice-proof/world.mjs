@@ -8,7 +8,8 @@
 //                     directory's fixture holds, and the page that account
 //                     signs on. Its passkey is the browser's.
 //   api.openai.com    a model that repeats what it is told, streaming. One
-//                     told to be slow says half and waits to be let go on.
+//                     told to be slow says half and waits to be let go on,
+//                     and one told to be silent waits before it says a thing.
 //                     One asked what it was called with says it, as a
 //                     careless upstream would, and it comes cut in two.
 //   api.telegram.org  the Bot API's queue and its sending.
@@ -109,6 +110,7 @@ async function model(request, response, body) {
   const reply = `You said: ${last.text}`;
   const half = Math.ceil(reply.length / 2);
   const deltas = last.text.includes("What key") ? ["You called me with ", key, "."] : [reply.slice(0, half), reply.slice(half)];
+  if (last.text.includes("silently") && !(await letGoOn(about, response))) return;
   response.writeHead(200, { "content-type": "text/event-stream", "x-seen": `it was ${key}` });
   /** One event, in two pieces: cut inside the key where it holds it. */
   const say = async (type, data) => {
@@ -191,14 +193,14 @@ function forecast(request, response) {
 
 // ── the listeners ───────────────────────────────────────────
 
-const hosts = { [ACCOUNT]: account, "api.openai.com": model, "api.telegram.org": bot, "wttr.in": forecast };
+const hosts = new Map([[ACCOUNT, account], ["api.openai.com", model], ["api.telegram.org", bot], ["wttr.in", forecast]]);
 const read = async (request) => {
   let body = "";
   for await (const piece of request) body += piece;
   return body;
 };
 const world = createServer({ cert: readFileSync(`${folder}/tls.crt`), key: readFileSync(`${folder}/tls.key`) }, async (request, response) => {
-  const host = hosts[request.headers.host];
+  const host = hosts.get(request.headers.host);
   if (!host) return void response.writeHead(421).end();
   await host(request, response, await read(request));
 });

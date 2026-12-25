@@ -106,8 +106,6 @@ pub(crate) struct Socket {
     streams: Mutex<BTreeMap<u64, Open>>,
     calls: Arc<Semaphore>,
     pub(crate) invokes: Arc<Semaphore>,
-    /// Rises when the kernel closes a frame.
-    pub(crate) frames_closed: watch::Sender<u64>,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
 }
@@ -177,7 +175,6 @@ where
         streams: Mutex::default(),
         calls: Arc::new(Semaphore::new(MAX_CALLS)),
         invokes: Arc::new(Semaphore::new(MAX_INVOKES)),
-        frames_closed: watch::Sender::new(0),
         unanswered: AtomicU32::new(0),
     });
     // Whichever ends first, the last thing said is written, and nothing after

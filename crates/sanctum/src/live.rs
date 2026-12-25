@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{Access, AthanorGrant, Lane, ReadTx, StandingRev, WriteTx};
+use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
@@ -275,7 +275,12 @@ impl Asked {
         let (false, true, Some(Ok(asked))) = (self.kernel_only, self.invokes, asked) else {
             return Err(NOT_A_FRAMES);
         };
-        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
+        let basis = Basis {
+            found: *found,
+            session: Some(session.clone()),
+            execution: None,
+        };
+        let grant = core.enter(tx, &basis)?;
         // A page that was replaced is another page: its frames are over.
         let facts = core.entries.frame(&tx.athanor(&grant), &row.entry)?;
         let facts = facts.filter(|facts| facts.manifest == row.manifest);

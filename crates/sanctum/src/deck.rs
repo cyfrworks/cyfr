@@ -15,8 +15,8 @@ use prima::json;
 use prima::op::Fresh;
 use prima::teller::{Binding, CredentialKind};
 use prima::{
-    Actor, AthanorId, CardId, Class, GateRejection, OpDecl, Reason, Refusal, Revision, SessionId,
-    Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, GateRejection, OpDecl, Reason, Refusal, Revision,
+    SessionId, Stage, StandingId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -617,11 +617,12 @@ pub(crate) fn confirmed(
 }
 
 /// What a standing answer to `kind` names, with the credential it would
-/// attach.
+/// attach: `shown`, where a card has asked about it already, and no other.
 fn named(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     kind: &LineKind,
+    shown: Option<EntryId>,
 ) -> Result<(String, Option<EntryRow>), Refusal> {
     match kind {
         LineKind::Http { host } => Ok((format!("http:{host}"), None)),
@@ -642,6 +643,7 @@ fn named(
             let fits = |entry: &EntryRow| {
                 entry.live
                     && entry.kind == CredentialKind::ApiKey
+                    && shown.is_none_or(|shown| entry.id == shown)
                     && entry.destination.covers(&target)
             };
             let entries: Vec<_> = rows.entries(athanor)?.into_iter().filter(fits).collect();
@@ -720,7 +722,9 @@ fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
 }
 
 /// Decides one guarded call: by a standing answer, by what was answered to
-/// this very question, or by a card raised here.
+/// this very question, or by a card raised here. A call a card was raised for
+/// is decided of the credential that card showed: once it no longer covers
+/// the request the call is refused, whatever else would.
 pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let asker = match line.by {
@@ -738,7 +742,12 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         Ok(found) => found,
         Err(why) => return Ok(Checked::Refused(why)),
     };
-    let (named, entry) = match named(&rows, found.athanor, &line.kind) {
+    let asked = rows.card_asked(found.athanor, &asker, line.number)?;
+    if asked.as_ref().is_some_and(|row| row.digest != line.digest) {
+        return Ok(Checked::Refused(ANOTHER));
+    }
+    let of_card = asked.as_ref().and_then(|row| row.entry);
+    let (named, entry) = match named(&rows, found.athanor, &line.kind, of_card) {
         Ok(named) => named,
         Err(why) => return Ok(Checked::Refused(why)),
     };
@@ -754,10 +763,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
             Checked::Refused(DENIED)
         });
     }
-    if let Some(row) = rows.card_asked(found.athanor, &asker, line.number)? {
-        if row.digest != line.digest {
-            return Ok(Checked::Refused(ANOTHER));
-        }
+    if let Some(row) = asked {
         let mut row = current(&rows, row, now)?;
         let allowed = matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::AllowAlways));
         return Ok(match row.state {

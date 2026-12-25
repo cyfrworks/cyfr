@@ -244,7 +244,7 @@ mod tests {
         // A name that would be another path is nobody's.
         for account in ["", "per_1/../x", "per_1?after=0", "per 1"] {
             let refused = directory.log(account, 0).await.unwrap_err();
-            assert_eq!(refused.class, Class::NotFound, "{account}");
+            assert_eq!(refused.class, Class::NotFound);
         }
         assert!(asked.try_recv().is_err());
     }

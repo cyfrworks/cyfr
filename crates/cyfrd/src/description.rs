@@ -197,11 +197,6 @@ fn open(source: &str) -> Result<File, Stop> {
         if !about.is_file() {
             return Err(refused(format!("the description at {source} is no file")));
         }
-        // It may hold the secret this home's Locus knows it by.
-        if about.mode() & 0o077 != 0 {
-            let why = format!("the description at {source} can be read by other users");
-            return Err(refused(why));
-        }
         return File::open(file).map_err(unread);
     };
     let number: u32 = number
@@ -210,8 +205,10 @@ fn open(source: &str) -> Result<File, Stop> {
     descriptor(number, File::options().read(true))
 }
 
-/// The descriptor `number`, opened anew. A pipe is its maker's own, so
-/// whoever starts this as another user gives it to that user first.
+/// The descriptor `number`, opened anew: safe code has no other way to one
+/// it was only handed, and none to close that one, which stays open for as
+/// long as the process does. A pipe is its maker's own, so whoever starts
+/// this as another user gives it to that user first.
 pub(crate) fn descriptor(number: u32, how: &std::fs::OpenOptions) -> Result<File, Stop> {
     let opened = how.open(format!("/proc/self/fd/{number}"));
     opened.map_err(|why| {
@@ -235,6 +232,14 @@ impl Description {
         if !about.is_file() && !about.file_type().is_fifo() {
             return Err(refused("the description is no file and no pipe"));
         }
+        // It may hold the secret this home's Locus knows it by, and nobody
+        // rewrites what a home was told of itself.
+        if about.is_file() && about.mode() & 0o7777 != 0o400 {
+            let why = "the description's file is not its user's alone to read (0400)";
+            return Err(refused(why));
+        }
+        // To its end: of a pipe there is nothing left to read afterwards, by
+        // whichever descriptor.
         let mut bytes = Vec::new();
         let read = file.take(MAX_BYTES + 1).read_to_end(&mut bytes);
         read.map_err(|_| refused("the description cannot be read"))?;
@@ -614,6 +619,7 @@ pub(crate) mod tests {
             let mut whole = least();
             whole["folder"] = self.0.join("home").to_str().into();
             let path = self.0.join("home.json");
+            let _ = std::fs::remove_file(&path);
             std::fs::write(&path, whole.to_string()).unwrap();
             // Whatever this process's own mask is.
             std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
@@ -634,7 +640,7 @@ pub(crate) mod tests {
             Err(Stop::Refused(why)) => why,
             other => panic!("{:?}", other.map(drop)),
         };
-        let source = scratch.describes(0o600);
+        let source = scratch.describes(0o400);
         assert!(refused(&source).ends_with("folder is not there"));
         let home = scratch.0.join("home");
         std::fs::write(&home, "").unwrap();
@@ -648,7 +654,12 @@ pub(crate) mod tests {
         std::fs::set_permissions(&home, PermissionsExt::from_mode(0o700)).unwrap();
         assert!(Description::read(&source).is_ok());
 
-        assert!(refused(&scratch.describes(0o640)).contains("other users"));
+        for mode in [0o600, 0o440, 0o404, 0o500, 0o4400] {
+            assert!(
+                refused(&scratch.describes(mode)).contains("0400"),
+                "{mode:o}"
+            );
+        }
         assert!(refused("/nowhere/home.json").contains("cannot be read"));
         assert!(refused(scratch.0.to_str().unwrap()).contains("is no file"));
         assert!(refused("fd:x").contains("a number"));
@@ -663,15 +674,19 @@ pub(crate) mod tests {
             .mode(0o700)
             .create(scratch.0.join("home"));
         made.unwrap();
-        let path = scratch.describes(0o600);
-        let (read, mut write) = std::io::pipe().unwrap();
+        let path = scratch.describes(0o400);
+        let (mut read, mut write) = std::io::pipe().unwrap();
         write.write_all(&std::fs::read(&path).unwrap()).unwrap();
         drop(write);
         let source = format!("fd:{}", read.as_raw_fd());
         assert!(Description::read(&source).is_ok());
-        // There is nothing more in it.
+        // There is nothing more in it, for whoever still holds it.
+        assert_eq!(read.read(&mut [0; 1]).unwrap(), 0);
         assert!(Description::read(&source).is_err());
         let file = File::open(&path).unwrap();
         assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_ok());
+        // A file is held to its mode however it is handed over.
+        let file = File::open(scratch.describes(0o600)).unwrap();
+        assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_err());
     }
 }

@@ -52,6 +52,7 @@ CREATE TABLE sanctum_channels (
     bot TEXT NOT NULL,
     chat TEXT,
     external_user TEXT,
+    paired_by TEXT,
     allow_once INTEGER NOT NULL CHECK (allow_once IN (0, 1)),
     code_hash TEXT,
     code_expires_at INTEGER,

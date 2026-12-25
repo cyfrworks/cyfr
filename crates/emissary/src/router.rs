@@ -16,7 +16,7 @@ use opus::{RUN_ENDED, RUN_EVENTS, RunState};
 use prima::json::Value;
 use prima::op::Lane;
 use prima::{Class, FrameId, GateRejection, Operation as _, Reason, Refusal, RunId, Seq};
-use sanctum::{RawCall, Session};
+use sanctum::{FRAMES, RawCall, Session};
 use serde::Serialize;
 use serde_json::value::RawValue;
 
@@ -69,17 +69,15 @@ fn says(socket: &Socket, frame: FrameId, id: u64, came: &Result<Value, GateRejec
 }
 
 /// Ends a frame its kernel closed. One that is no more, or was opened in
-/// another session, is left as it is.
+/// another session, is left as it is. Whoever still waits for something it
+/// asked, over whichever socket, finds it closed (`FRAMES`).
 async fn close(socket: &Socket, session: &Session, frame: FrameId) {
     let (sanctum, session) = (socket.home.sanctum.clone(), session.clone());
     let store = socket.home.sanctum.store();
     let ended = store.write(arca::Lane::Normal, move |tx| {
         sanctum.frames().revoke(tx, &session, frame)
     });
-    if ended.await.is_ok() {
-        // Whoever still waits for something it asked finds it closed.
-        socket.frames_closed.send_modify(|closed| *closed += 1);
-    }
+    let _ = ended.await;
 }
 
 /// Runs what a frame asks for, and answers what it came to. None once the
@@ -136,8 +134,8 @@ async fn follow(
     run: RunId,
 ) -> Result<Option<Value>, Refusal> {
     let store = socket.home.sanctum.store();
-    let [mut said, mut ended] = [RUN_EVENTS, RUN_ENDED].map(|head| store.signal(head));
-    let mut closed = socket.frames_closed.subscribe();
+    let heads = [RUN_EVENTS, RUN_ENDED, FRAMES];
+    let [mut said, mut ended, mut closed] = heads.map(|head| store.signal(head));
     let mut after = Seq::default();
     loop {
         // What happens from here on is heard below.

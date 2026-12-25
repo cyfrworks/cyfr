@@ -4,33 +4,36 @@
 //! The chat gateway: one contract with every chat platform.
 //!
 //! A chat is paired with one person, and what is written there is theirs to
-//! their own Aqua. The gateway reads what comes, has Sanctum say whose it is
-//! and calls what that person may call, as any other surface does. It keeps
-//! where each chat stands and nothing that was said.
+//! their own Aqua. The gateway reads what comes to each bot, once however
+//! many chats are paired through it, has Sanctum say whose it is and calls
+//! what that person may call, as any other surface does. It keeps how far
+//! each bot was read and each chat was told, and nothing that was said.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use hyper::Uri;
 use prima::chat::{
-    BridgeCx, BridgeError, BridgeRequest, BridgeResponse, ChatBridge, Inbound, Outbound, Sender,
-    Sink,
+    BridgeCx, BridgeError, BridgeRequest, BridgeResponse, ChatBridge, Inbound, Outbound, Platform,
+    Sender, Sink,
 };
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::teller::{RequestHead, SendLimits};
-use prima::{CardId, Class, OpName, Refusal, Seq, StandingId, StreamName, ThreadRef};
-use sanctum::{Attach, CHANNELS, Caller, Event, Pairing, RawCall, RawSubject, Subscription};
+use prima::{CardId, Class, EntryId, OpName, Refusal, Seq, StandingId, StreamName, ThreadRef};
+use sanctum::{
+    Attach, CHANNELS, Caller, Channel, Event, Paired, RawCall, RawSubject, Subscription, Writer,
+    Written,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
 use crate::Home;
-use crate::tables::Place;
+use crate::tables::{self, FOLLOWED, Told};
 
 /// How often the gateway looks which chats there are, when nothing told it
 /// that they changed.
@@ -65,12 +68,27 @@ pub(crate) struct Gateway {
     bridges: Vec<Arc<dyn ChatBridge>>,
 }
 
-/// A chat the gateway carries.
-struct Carried {
+/// What the gateway keeps going.
+struct Kept<T> {
+    it: Arc<T>,
     over: Canceller,
-    /// Whether whoever carries it is still there.
+    /// Whether whoever keeps it going is still there.
     alive: Weak<()>,
 }
+
+impl<T> Kept<T> {
+    /// Whether it goes on. One that is not `wanted` any more is ended here,
+    /// and one that ended by itself is begun anew by whoever keeps it.
+    fn stays(&self, wanted: bool) -> bool {
+        if !wanted {
+            self.over.cancel();
+        }
+        wanted && self.alive.strong_count() > 0
+    }
+}
+
+/// A bot, and the platform it is one of.
+type BotId = (Platform, EntryId);
 
 impl Gateway {
     pub(crate) fn new(home: Arc<Home>, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
@@ -78,32 +96,19 @@ impl Gateway {
         Self { home, bridges }
     }
 
-    /// Carries each chat there is, from when it waits for its code until it
-    /// acts no more. One that ends by itself is begun again.
+    /// Reads each bot for as long as a chat is paired through it or waits to
+    /// be, and tells each chat that is paired, until the home takes nothing
+    /// new.
     pub(crate) async fn run(self: Arc<Self>) {
         let (sanctum, closing) = (&self.home.sanctum, self.home.closing());
         let mut changed = sanctum.store().signal(CHANNELS);
-        let mut carried: BTreeMap<StandingId, Carried> = BTreeMap::new();
+        let mut bots: HashMap<BotId, Kept<Bot>> = HashMap::new();
+        let mut chats: BTreeMap<StandingId, Kept<Chat>> = BTreeMap::new();
         while !closing.is_cancelled() {
             // Marked as seen before the rows are read.
             changed.borrow_and_update();
             if let Ok(live) = sanctum.channels().live().await {
-                carried.retain(|channel, it| {
-                    let stays = live.iter().any(|(live, _)| live == channel);
-                    if !stays {
-                        it.over.cancel();
-                    }
-                    stays && it.alive.strong_count() > 0
-                });
-                let channels = live.iter().map(|(channel, _)| *channel).collect();
-                // What is left of one that is gone is looked for again.
-                let _ = Place::forget_all_but(sanctum.store(), channels).await;
-                for (channel, platform) in live {
-                    let bridge = self.bridges.iter().find(|it| it.platform() == platform);
-                    if let Some(bridge) = bridge.filter(|_| !carried.contains_key(&channel)) {
-                        carried.insert(channel, self.begins(channel, bridge.clone()));
-                    }
-                }
+                self.keeps(live, &mut bots, &mut chats).await;
             }
             tokio::select! {
                 () = closing.cancelled() => {}
@@ -111,53 +116,113 @@ impl Gateway {
                 () = sleep(LOOK_AGAIN) => {}
             }
         }
-        carried.values().for_each(|it| it.over.cancel());
+        bots.values().for_each(|it| it.over.cancel());
+        chats.values().for_each(|it| it.over.cancel());
     }
 
-    fn begins(&self, channel: StandingId, bridge: Arc<dyn ChatBridge>) -> Carried {
-        let ((over, ended), there) = (Token::new(), Arc::new(()));
-        let alive = Arc::downgrade(&there);
-        let chat = Arc::new(Chat {
-            home: self.home.clone(),
+    /// Has what is kept going be what `live` needs, and no more.
+    async fn keeps(
+        &self,
+        live: Vec<Channel>,
+        bots: &mut HashMap<BotId, Kept<Bot>>,
+        chats: &mut BTreeMap<StandingId, Kept<Chat>>,
+    ) {
+        let mut by_bot: HashMap<BotId, Vec<StandingId>> = HashMap::new();
+        for channel in &live {
+            let bot = (channel.platform, channel.bot);
+            by_bot.entry(bot).or_default().push(channel.channel);
+        }
+        bots.retain(|bot, it| it.stays(by_bot.contains_key(bot)));
+        let paired = |id: &StandingId| {
+            live.iter()
+                .any(|it| it.channel == *id && it.paired.is_some())
+        };
+        chats.retain(|channel, it| it.stays(paired(channel)));
+        // What is left of one that is gone is looked for again.
+        let (known, channels) = (
+            by_bot.keys().map(|(_, bot)| *bot).collect(),
+            live.iter().map(|it| it.channel).collect(),
+        );
+        let store = self.home.sanctum.store();
+        let _ = tables::forget_all_but(store, known, channels).await;
+
+        let bridge = |of| self.bridges.iter().find(|it| it.platform() == of).cloned();
+        for (id @ (platform, bot), channels) in by_bot {
+            if let Some(kept) = bots.get(&id) {
+                kept.it.goes_by(channels);
+            } else if let Some(bridge) = bridge(platform) {
+                bots.insert(id, self.reads(bot, bridge, channels));
+            }
+        }
+        for Channel {
             channel,
+            platform,
+            paired,
+            ..
+        } in live
+        {
+            if let (Some(paired), Some(bridge)) = (paired, bridge(platform))
+                && !chats.contains_key(&channel)
+            {
+                chats.insert(channel, self.tells(paired, bridge));
+            }
+        }
+    }
+
+    fn reads(
+        &self,
+        bot: EntryId,
+        bridge: Arc<dyn ChatBridge>,
+        channels: Vec<StandingId>,
+    ) -> Kept<Bot> {
+        let (over, ended) = Token::new();
+        let it = Arc::new(Bot {
+            home: self.home.clone(),
             bridge,
+            bot,
             over: ended.or(&self.home.closing()),
-            paired: watch::Sender::new(None),
-            thread: watch::Sender::new(None),
+            channels: Mutex::new(channels),
             strangers: Mutex::default(),
         });
-        let one = self.home.opened();
+        let reads = it.clone().hears();
+        let alive = self.goes_on("chat.bot", reads);
+        Kept { it, over, alive }
+    }
+
+    fn tells(&self, paired: Paired, bridge: Arc<dyn ChatBridge>) -> Kept<Chat> {
+        let ((over, ended), (ends, right_ended)) = (Token::new(), Token::new());
+        let over_with = ended.or(&self.home.closing()).or(&right_ended);
+        let it = Arc::new(Chat {
+            voice: Voice {
+                home: self.home.clone(),
+                bridge,
+                channel: paired.channel,
+                over: over_with,
+            },
+            paired,
+            ends,
+        });
+        let speaks = it.clone().speaks();
+        let alive = self.goes_on("chat.out", speaks);
+        Kept { it, over, alive }
+    }
+
+    /// Begins `work` as a task the home waits for as it closes, and answers
+    /// what is there for as long as it goes on.
+    fn goes_on(
+        &self,
+        name: &'static str,
+        work: impl Future<Output = ()> + Send + 'static,
+    ) -> Weak<()> {
+        let there = Arc::new(());
+        let (alive, one) = (Arc::downgrade(&there), self.home.opened());
         let work = async move {
-            chat.carried().await;
+            work.await;
             drop((there, one));
         };
-        self.home.tasks.effect("chat.channel", Box::pin(work));
-        Carried { over, alive }
+        self.home.tasks.effect(name, Box::pin(work));
+        alive
     }
-}
-
-/// Whom a chat is paired with: the platform's id of it, and who is spoken to
-/// there.
-#[derive(Clone)]
-struct Paired {
-    chat: String,
-    caller: Caller,
-}
-
-/// One chat, while it is carried.
-struct Chat {
-    home: Arc<Home>,
-    channel: StandingId,
-    bridge: Arc<dyn ChatBridge>,
-    /// Cancelled once it is carried no more.
-    over: Token,
-    /// None while it waits for its code.
-    paired: watch::Sender<Option<Paired>>,
-    /// The thread its person last wrote in from there, and the item after
-    /// which it is read on.
-    thread: watch::Sender<Option<(ThreadRef, Seq)>>,
-    /// The chats nobody paired that were answered of late.
-    strangers: Mutex<BTreeMap<String, Instant>>,
 }
 
 /// The wait after a failure, and the one after that.
@@ -191,88 +256,30 @@ fn read<T: DeserializeOwned>(answer: &RawValue) -> Option<T> {
     serde_json::from_str(answer.get()).ok()
 }
 
-impl Chat {
-    /// Carries the chat until it ends: what comes in, and what goes out.
-    async fn carried(self: Arc<Self>) {
-        let store = self.home.sanctum.store();
-        let place = Place::moved(store, self.channel, |_| {}).await;
-        let paired = self.home.sanctum.channels().paired(self.channel).await;
-        let (Ok(place), Ok(paired)) = (place, paired) else {
-            // The home could not say. Whoever began this begins it again.
-            return;
-        };
-        if let Some((chat, caller)) = paired {
-            self.paired.send_replace(Some(Paired { chat, caller }));
-            let thread = place.thread.map(|thread| (thread, place.seq));
-            self.thread.send_replace(thread);
-        }
-        // What goes out is begun beside this, each part a task of its own,
-        // and ends by the same token.
-        let speaks = self.clone().speaks();
-        self.home.tasks.effect("chat.out", Box::pin(speaks));
-        tokio::select! {
-            () = self.over.cancelled() => {}
-            () = self.hears(place.offset) => {}
-        }
-    }
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-    /// Has the bridge ask for what is written, again and again. It answers
-    /// once the channel has ended.
-    async fn hears(self: &Arc<Self>, mut offset: Option<String>) {
-        let mut backoff = Backoff::new();
-        loop {
-            let sender = Arc::new(Attached(self.home.clone()));
-            let cx = BridgeCx::new(self.channel, offset.clone(), sender);
-            let why = match self.bridge.run(&cx, Arc::new(Received(self.clone()))).await {
-                Ok(()) | Err(BridgeError::Ended) => return,
-                Err(why) => why,
-            };
-            let place = Place::moved(self.home.sanctum.store(), self.channel, |_| {}).await;
-            if let Ok(place) = place
-                && place.offset != offset
-            {
-                // It got further than the last time.
-                (offset, backoff) = (place.offset, Backoff::new());
-            }
-            sleep(backoff.after(why)).await;
-        }
-    }
+/// What a bot says in the chats of one channel, by that channel's right to
+/// its token.
+#[derive(Clone)]
+struct Voice {
+    home: Arc<Home>,
+    bridge: Arc<dyn ChatBridge>,
+    channel: StandingId,
+    /// Cancelled once nothing more is to be said.
+    over: Token,
+}
 
-    /// Calls `name` as whoever is spoken to there.
-    async fn calls(
-        &self,
-        caller: &Caller,
-        name: &'static str,
-        idem: Option<String>,
-        args: &impl Serialize,
-    ) -> Result<Box<RawValue>, Refusal> {
-        let call = RawCall {
-            idem,
-            ..RawCall::of(args)?
-        };
-        let gate = self.home.sanctum.gate();
-        let answer = gate.dispatch(caller, OpName::declared(name), call).await;
-        answer.map_err(|why| why.refusal().clone())
-    }
-
-    /// Keeps where the platform's queue stands: what is before it was taken.
-    async fn passes(&self, offset: String) -> Result<(), BridgeError> {
-        let store = self.home.sanctum.store();
-        let moved = Place::moved(store, self.channel, |place| place.offset = Some(offset));
-        moved.await.map(drop).map_err(|_| BridgeError::Unavailable)
-    }
-
+impl Voice {
     /// Says `body` in `chat`, as a task of its own: what comes in waits for
     /// nothing that goes out.
-    fn replies(self: &Arc<Self>, chat: String, body: impl Into<String>) {
-        let (this, out) = (
-            self.clone(),
-            Outbound {
-                chat,
-                body: body.into(),
-            },
-        );
-        let one = self.home.opened();
+    fn replies(&self, chat: String, body: impl Into<String>) {
+        let out = Outbound {
+            chat,
+            body: body.into(),
+        };
+        let (this, one) = (self.clone(), self.home.opened());
         let work = async move {
             this.delivers(out).await;
             drop(one);
@@ -301,56 +308,149 @@ impl Chat {
         }
         false
     }
+}
 
-    /// What somebody wrote whom the chat is not paired with: a pairing code,
-    /// or nothing to anyone.
-    async fn stranger(self: &Arc<Self>, message: Inbound) -> Result<(), BridgeError> {
+/// One bot, for as long as a chat is paired through it or waits to be. Its
+/// platform keeps one queue for it, and hands each message to one reader:
+/// this is the one, for every chat.
+struct Bot {
+    home: Arc<Home>,
+    bridge: Arc<dyn ChatBridge>,
+    bot: EntryId,
+    /// Cancelled once no chat is its any more.
+    over: Token,
+    /// The channels there are of it, by any of which it is read.
+    channels: Mutex<Vec<StandingId>>,
+    /// The chats nobody paired that were answered of late.
+    strangers: Mutex<BTreeMap<String, Instant>>,
+}
+
+impl Bot {
+    /// The channel it is read by now.
+    fn channel(&self) -> Option<StandingId> {
+        lock(&self.channels).first().copied()
+    }
+
+    fn goes_by(&self, channels: Vec<StandingId>) {
+        *lock(&self.channels) = channels;
+    }
+
+    async fn hears(self: Arc<Self>) {
+        tokio::select! {
+            () = self.over.cancelled() => {}
+            () = self.asks() => {}
+        }
+    }
+
+    /// Has the bridge ask for what is written, again and again. It answers
+    /// once there is no channel to ask by.
+    async fn asks(self: &Arc<Self>) {
+        let store = self.home.sanctum.store();
+        let (mut backoff, mut before) = (Backoff::new(), None);
+        let mut failed = None;
+        loop {
+            let taken = tables::taken(store, self.bot).await;
+            if let Ok(offset) = &taken
+                && before.as_ref() != Some(offset)
+            {
+                // It got further than the last time.
+                (before, backoff) = (Some(offset.clone()), Backoff::new());
+            }
+            if let Some(why) = failed.take() {
+                sleep(backoff.after(why)).await;
+            }
+            let Some(channel) = self.channel() else {
+                return;
+            };
+            let ended = match taken {
+                Err(_) => Err(BridgeError::Unavailable),
+                Ok(offset) => {
+                    let sender = Arc::new(Attached(self.home.clone()));
+                    let cx = BridgeCx::new(channel, offset, sender);
+                    let sink = Arc::new(Received(self.clone()));
+                    self.bridge.run(&cx, sink).await
+                }
+            };
+            let why = ended.err().unwrap_or(BridgeError::Ended);
+            // The channel it was read by may have ended with others there.
+            let passes_on = why == BridgeError::Ended && self.channel() != Some(channel);
+            failed = (!passes_on).then_some(why);
+        }
+    }
+
+    fn voice(&self, channel: StandingId) -> Voice {
+        Voice {
+            home: self.home.clone(),
+            bridge: self.bridge.clone(),
+            channel,
+            over: self.over.clone(),
+        }
+    }
+
+    /// Whatever somebody wrote: their person's own to their Aqua, a pairing
+    /// code, or nothing to anyone.
+    async fn takes(&self, message: Inbound) -> Result<(), BridgeError> {
         let Inbound {
-            chat, user, body, ..
+            chat,
+            user,
+            message,
+            body,
         } = message;
-        let platform = self.bridge.platform();
+        let written = Written {
+            platform: self.bridge.platform(),
+            bot: self.bot,
+            chat,
+            user,
+            message,
+        };
+        let channels = self.home.sanctum.channels();
+        let writer = channels.writer(&written).await;
+        let writer = writer.map_err(|_| BridgeError::Unavailable)?;
+        if let Writer::TheirCode(paired) = writer {
+            // It did all it is for when it paired them. Whether they were
+            // told so before it came again is not known.
+            self.greets(&paired);
+            return Ok(());
+        }
         // What is no code by its shape is no try at one. It is answered as
         // any other that pairs nothing.
         if is_code(&body) {
-            let pairing = Pairing {
-                channel: self.channel,
-                platform,
-                chat: &chat,
-                user: &user,
-                code: Secret::new(body),
-            };
-            match self.home.sanctum.channels().redeem(pairing).await {
-                Ok(caller) => {
-                    let app = platform.name();
-                    let paired = Paired {
-                        chat: chat.clone(),
-                        caller,
-                    };
-                    self.paired.send_replace(Some(paired));
-                    let said = format!(
-                        "This chat is paired with your CYFR. What you write here reaches your \
-                         Aqua. {app} can read every message you and your Aqua send here."
-                    );
-                    self.replies(chat, said);
+            match channels.redeem(&written, Secret::new(body.clone())).await {
+                Ok(paired) => {
+                    self.greets(&paired);
                     return Ok(());
                 }
                 Err(why) if may_pass(why.class) => return Err(BridgeError::Unavailable),
                 Err(_) => {}
             }
         }
-        if self.answers(&chat) {
-            self.replies(chat, NOT_PAIRED);
+        match writer {
+            Writer::Theirs(paired) => self.own(paired, &written.message, &body).await,
+            Writer::TheirCode(_) | Writer::Stranger => {
+                if self.answers(&written.chat)
+                    && let Some(channel) = self.channel()
+                {
+                    self.voice(channel).replies(written.chat, NOT_PAIRED);
+                }
+                Ok(())
+            }
         }
-        Ok(())
+    }
+
+    /// Tells a chat that it is paired, and who else reads what is said there.
+    fn greets(&self, paired: &Paired) {
+        let app = self.bridge.platform().name();
+        let said = format!(
+            "This chat is paired with your CYFR. What you write here reaches your Aqua. {app} \
+             can read every message you and your Aqua send here."
+        );
+        self.voice(paired.channel)
+            .replies(paired.chat.clone(), said);
     }
 
     /// Whether a chat nobody paired is answered now, and says that it was.
     fn answers(&self, chat: &str) -> bool {
-        let now = Instant::now();
-        let mut strangers = self
-            .strangers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let (now, mut strangers) = (Instant::now(), lock(&self.strangers));
         strangers.retain(|_, at| now.duration_since(*at) < STRANGER_EVERY);
         let answered = !strangers.contains_key(chat) && strangers.len() < MAX_STRANGERS;
         if answered {
@@ -359,8 +459,25 @@ impl Chat {
         answered
     }
 
+    /// Calls `name` as whoever is spoken to there.
+    async fn calls(
+        &self,
+        caller: &Caller,
+        name: &'static str,
+        idem: Option<String>,
+        args: &impl Serialize,
+    ) -> Result<Box<RawValue>, Refusal> {
+        let call = RawCall {
+            idem,
+            ..RawCall::of(args)?
+        };
+        let gate = self.home.sanctum.gate();
+        let answer = gate.dispatch(caller, OpName::declared(name), call).await;
+        answer.map_err(|why| why.refusal().clone())
+    }
+
     /// What its person wrote: a stop, or something for their Aqua.
-    async fn own(self: &Arc<Self>, caller: &Caller, message: Inbound) -> Result<(), BridgeError> {
+    async fn own(&self, paired: Paired, message: &str, body: &str) -> Result<(), BridgeError> {
         #[derive(Serialize)]
         struct Stop {
             thread: ThreadRef,
@@ -377,75 +494,65 @@ impl Chat {
             Idle {},
         }
 
-        let stops = message.body.trim() == "/stop";
-        let thread = self.thread.borrow().map(|(thread, _)| thread);
-        let answer = match (stops, thread) {
-            (true, None) => {
-                self.replies(message.chat, NOTHING_TO_STOP);
+        let Paired {
+            channel,
+            chat,
+            caller,
+        } = paired;
+        let (store, voice) = (self.home.sanctum.store(), self.voice(channel));
+        let answer = if body.trim() == "/stop" {
+            let told = tables::told(store, channel).await;
+            let Some(told) = told.map_err(|_| BridgeError::Unavailable)? else {
+                voice.replies(chat, NOTHING_TO_STOP);
                 return Ok(());
-            }
-            (true, Some(thread)) => {
-                self.calls(caller, "thread.stop", None, &Stop { thread })
-                    .await
-            }
-            (false, _) => {
-                // The platform's own id of it: delivered twice, it is said
-                // once.
-                let idem = Some(format!("chat:{}:{}", self.channel, message.message));
-                let send = Send {
-                    body: &message.body,
-                };
-                self.calls(caller, "message.send", idem, &send).await
-            }
+            };
+            let stop = Stop {
+                thread: told.thread,
+            };
+            self.calls(&caller, "thread.stop", None, &stop).await
+        } else {
+            // The platform's own id of it: delivered twice, it is said once.
+            let idem = Some(format!("chat:{channel}:{message}"));
+            self.calls(&caller, "message.send", idem, &Send { body })
+                .await
         };
         match answer.map(|answer| read(&answer)) {
-            Ok(Some(Answer::Sent { thread, seq })) => self.follows(thread, Seq(seq)).await?,
-            Ok(Some(Answer::Idle {})) => self.replies(message.chat, NOTHING_TO_STOP),
+            Ok(Some(Answer::Sent { thread, seq })) => {
+                let on = Told {
+                    thread,
+                    seq: Seq(seq),
+                };
+                let follows = tables::follows(store, channel, on).await;
+                follows.map_err(|_| BridgeError::Unavailable)?;
+            }
+            Ok(Some(Answer::Idle {})) => voice.replies(chat, NOTHING_TO_STOP),
             // The thread itself says so.
             Ok(Some(Answer::Stopped {})) => {}
-            Ok(None) => self.replies(message.chat, NOT_KNOWN),
-            // Whoever is spoken to there acts no more.
-            Err(why) if why.class == Class::Unauthenticated => return Err(BridgeError::Ended),
+            Ok(None) => voice.replies(chat, NOT_KNOWN),
+            // Its right ended as it was taken: whoever writes there next is
+            // looked up anew.
+            Err(why) if why.class == Class::Unauthenticated => {}
             Err(why) if may_pass(why.class) => return Err(BridgeError::Unavailable),
-            Err(why) if why.class == Class::Uncertain => self.replies(message.chat, NOT_KNOWN),
-            Err(why) => self.replies(message.chat, why.message),
+            Err(why) if why.class == Class::Uncertain => voice.replies(chat, NOT_KNOWN),
+            Err(why) => voice.replies(chat, why.message),
         }
-        Ok(())
-    }
-
-    /// Reads `thread` on from what was written there, if it is another than
-    /// the one that is read already.
-    async fn follows(&self, thread: ThreadRef, from: Seq) -> Result<(), BridgeError> {
-        if self.thread.borrow().is_some_and(|(read, _)| read == thread) {
-            return Ok(());
-        }
-        let store = self.home.sanctum.store();
-        let moved = Place::moved(store, self.channel, move |place| {
-            (place.thread, place.seq) = (Some(thread), from);
-        });
-        moved.await.map_err(|_| BridgeError::Unavailable)?;
-        self.thread.send_replace(Some((thread, from)));
         Ok(())
     }
 }
 
-/// Takes what a chat's bridge was sent.
-struct Received(Arc<Chat>);
+/// Takes what a bot's bridge was sent.
+struct Received(Arc<Bot>);
 
 impl Sink for Received {
     fn take(&self, message: Inbound, offset: String) -> BoxFuture<'_, Result<(), BridgeError>> {
-        let Self(chat) = self;
+        let Self(bot) = self;
         Box::pin(async move {
-            let channels = chat.home.sanctum.channels();
-            let caller = channels.caller(chat.channel, &message.chat, &message.user);
-            match caller.await {
-                Ok(caller) => chat.own(&caller, message).await?,
-                Err(why) if why.class == Class::Unauthenticated => chat.stranger(message).await?,
-                Err(_) => return Err(BridgeError::Unavailable),
-            }
+            bot.takes(message).await?;
             // Only once it was taken: what is taken twice is said once, and
             // what is passed by is never said.
-            chat.passes(offset).await
+            let store = bot.home.sanctum.store();
+            let takes = tables::takes(store, bot.bot, offset).await;
+            takes.map_err(|_| BridgeError::Unavailable)
         })
     }
 }
@@ -617,89 +724,82 @@ impl Card {
     }
 }
 
+/// One chat that is paired, while it is told what its person's Aqua says.
+struct Chat {
+    paired: Paired,
+    voice: Voice,
+    /// Ends it once its right to read has ended. One that is given it back is
+    /// begun anew.
+    ends: Canceller,
+}
+
 impl Chat {
-    /// Tells the chat, once it is paired, what its person's Aqua says there
-    /// and which cards wait for them.
+    /// Tells the chat what its person's Aqua says in the thread they wrote in
+    /// last from there, and which cards wait for them.
     async fn speaks(self: Arc<Self>) {
-        let mut paired = self.paired.subscribe();
-        let paired = tokio::select! {
-            () = self.over.cancelled() => return,
-            paired = paired.wait_for(Option::is_some) => paired.ok().and_then(|it| it.clone()),
-        };
-        let Some(paired) = paired else {
-            return;
-        };
-        let cards = self.clone().tells_cards(paired.clone());
-        self.home.tasks.effect("chat.cards", Box::pin(cards));
+        let tasks = &self.voice.home.tasks;
+        let store = self.voice.home.sanctum.store();
+        tasks.effect("chat.cards", Box::pin(self.clone().tells_cards()));
 
         // A turn that began before its day ended answers in that day's
         // thread, though its person has written in the next one's since. So
         // the one before is read too.
-        let (mut threads, mut before) = (self.thread.subscribe(), None::<Canceller>);
-        let mut last = None::<Canceller>;
+        let (mut before, mut last) = (None::<Canceller>, None::<Canceller>);
+        let (mut followed, mut read) = (store.signal(FOLLOWED), None);
         loop {
-            let thread = *threads.borrow_and_update();
-            if let Some((thread, after)) = thread {
+            // Marked as seen before the row is read.
+            followed.borrow_and_update();
+            let told = tables::told(store, self.paired.channel).await;
+            if let Ok(Some(told)) = told
+                && read != Some(told.thread)
+            {
+                read = Some(told.thread);
                 let (over, ended) = Token::new();
                 if let Some(oldest) = std::mem::replace(&mut before, last.replace(over)) {
                     oldest.cancel();
                 }
-                let tells = self
-                    .clone()
-                    .tells_thread(paired.clone(), thread, after, ended);
-                self.home.tasks.effect("chat.thread", Box::pin(tells));
+                let tells = self.clone().tells_thread(told, ended);
+                tasks.effect("chat.thread", Box::pin(tells));
             }
-            let changed = tokio::select! {
-                () = self.over.cancelled() => return,
-                changed = threads.changed() => changed,
-            };
-            if changed.is_err() {
-                return;
+            let unread = told.is_err();
+            tokio::select! {
+                () = self.voice.over.cancelled() => return,
+                _ = followed.changed() => {}
+                () = sleep(FIRST_RETRY), if unread => {}
             }
         }
     }
 
-    async fn tells_thread(
-        self: Arc<Self>,
-        paired: Paired,
-        thread: ThreadRef,
-        after: Seq,
-        ended: Token,
-    ) {
+    async fn tells_thread(self: Arc<Self>, on: Told, passed: Token) {
         #[derive(Serialize)]
         struct Subject {
             thread: ThreadRef,
         }
-        let (over, _one) = (self.over.or(&ended), self.home.opened());
-        let caller = paired.caller.clone();
-        let subject = Subject { thread };
-        let mut reading = Reading::new(&self, caller, "thread.events", &subject, over);
-        reading.after = Some(after);
+        let (home, thread) = (&self.voice.home, on.thread);
+        let (over, _one) = (self.voice.over.or(&passed), home.opened());
+        let mut reading = self.reads("thread.events", &Subject { thread }, over);
+        reading.after = Some(on.seq);
         while let Some(Event { seq, data }) = reading.next().await {
-            if let Some(body) = told(&data) {
-                let chat = paired.chat.clone();
-                if !self.delivers(Outbound { chat, body }).await {
-                    return;
-                }
+            if let Some(body) = told(&data)
+                && !self.says(body).await
+            {
+                break;
             }
             // Said and then kept: an item is said twice rather than never.
-            let store = self.home.sanctum.store();
-            let moved = Place::moved(store, self.channel, move |place| {
-                if place.thread == Some(thread) {
-                    place.seq = place.seq.max(seq);
-                }
-            });
             // One that is not kept is said again after the next opening.
-            let _ = moved.await;
+            let store = home.sanctum.store();
+            let _ = tables::tells(store, self.paired.channel, Told { thread, seq }).await;
+        }
+        if !passed.is_cancelled() {
+            self.ends.cancel();
         }
     }
 
-    async fn tells_cards(self: Arc<Self>, paired: Paired) {
+    async fn tells_cards(self: Arc<Self>) {
         #[derive(Serialize)]
         struct Subject {}
-        let (over, _one) = (self.over.clone(), self.home.opened());
-        let caller = paired.caller.clone();
-        let mut reading = Reading::new(&self, caller, "system.cards", &Subject {}, over);
+        let _one = self.voice.home.opened();
+        let mut reading = self.reads("system.cards", &Subject {}, self.voice.over.clone());
         let mut shown = BTreeSet::new();
         while let Some(Event { data, .. }) = reading.next().await {
             let Some(card) = read::<Card>(&data) else {
@@ -710,12 +810,28 @@ impl Chat {
                 continue;
             }
             // Each is said once, however often it changes while it waits.
-            if shown.insert(card.card) {
-                let (chat, body) = (paired.chat.clone(), card.preview());
-                if !self.delivers(Outbound { chat, body }).await {
-                    return;
-                }
+            if shown.insert(card.card) && !self.says(card.preview()).await {
+                break;
             }
+        }
+        self.ends.cancel();
+    }
+
+    /// Says `body` there. False once nothing more is said there.
+    async fn says(&self, body: String) -> bool {
+        let chat = self.paired.chat.clone();
+        self.voice.delivers(Outbound { chat, body }).await
+    }
+
+    fn reads(&self, name: &'static str, subject: &impl Serialize, over: Token) -> Reading {
+        Reading {
+            home: self.voice.home.clone(),
+            caller: self.paired.caller.clone(),
+            name,
+            subject: serde_json::value::to_raw_value(subject).ok().map(Arc::from),
+            after: None,
+            opened: None,
+            over,
         }
     }
 }
@@ -734,24 +850,6 @@ struct Reading {
 }
 
 impl Reading {
-    fn new(
-        chat: &Chat,
-        caller: Caller,
-        name: &'static str,
-        subject: &impl Serialize,
-        over: Token,
-    ) -> Self {
-        Self {
-            home: chat.home.clone(),
-            caller,
-            name,
-            subject: serde_json::value::to_raw_value(subject).ok().map(Arc::from),
-            after: None,
-            opened: None,
-            over,
-        }
-    }
-
     /// The next item in order. None once the chat is over or its right has
     /// ended: nothing is handed out after.
     async fn next(&mut self) -> Option<Event<Arc<RawValue>>> {

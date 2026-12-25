@@ -15,7 +15,7 @@ use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{LocusClient, LocusEndpoint, Opus};
 use prima::chat::ChatBridge;
-use prima::task::{Exit, Tasks};
+use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{Ingress, Refusal};
 use sanctum::{Custody, Foundation, Ports, Sanctum};
 use tokio::time::Instant;
@@ -213,10 +213,15 @@ impl Home {
         self.aqua.start();
         self.aqua_memory.start();
         let emissary = self.emissary.clone();
-        let carries = move |_| -> prima::task::BoxFuture<'static, Exit> {
+        let carries = move |token: Token| -> BoxFuture<'static, Exit> {
             let emissary = emissary.clone();
             Box::pin(async move {
-                emissary.run_chat().await;
+                tokio::select! {
+                    () = emissary.run_chat() => {}
+                    // The home closes without having drained it: what it
+                    // carries ends here.
+                    () = token.cancelled() => emissary.drain(std::time::Instant::now()).await,
+                }
                 Exit::Done
             })
         };
@@ -267,6 +272,18 @@ mod tests {
         // Memory answers no operation, so nobody else would.
         root.close(Instant::now() + Duration::from_secs(10)).await;
         assert_eq!(Arc::strong_count(&home.aqua_memory), 1);
+    }
+
+    #[tokio::test]
+    async fn what_a_home_began_ends_with_its_scopes_though_nobody_drained_it() {
+        let (home, root) = opened();
+        home.start();
+        // Each part is at work before it is told to stop.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let began = Instant::now();
+        let dropped = root.close(began + Duration::from_secs(10)).await;
+        assert_eq!(dropped, Vec::<String>::new());
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[tokio::test]

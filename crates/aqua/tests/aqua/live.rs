@@ -19,15 +19,17 @@ use prima::chat::Platform;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit};
 use prima::teller::{Answer, Envelope};
-use prima::{Class, GateRejection, Generation, Ingress, Refusal, StandingId, ThreadId, ThreadRef};
+use prima::{
+    Class, EntryId, GateRejection, Generation, Ingress, Refusal, StandingId, ThreadId, ThreadRef,
+};
 use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
     VaultPut,
 };
 use sanctum::testing::{self, Account, Directory, FakeCustody, LiveGate, Parts, alice, bob};
 use sanctum::{
-    Admitted, Caller, Foundation, Outcome, Pairing, RawCall, RawSubject, SessionToken,
-    SignInAnswer, TurnClaim,
+    Admitted, Caller, Foundation, Outcome, RawCall, RawSubject, SessionToken, SignInAnswer,
+    TurnClaim, Written,
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
@@ -187,15 +189,16 @@ async fn chat(home: &Home, teller: &FakeCustody, me: &Caller) -> (StandingId, Ca
     .await;
     let unpaired = &paired["unpaired"];
     let channel = serde_json::from_value(unpaired["channel"].clone()).unwrap();
-    let channels = sanctum.channels();
-    let redeemed = channels.redeem(Pairing {
-        channel,
+    let written = Written {
         platform: Platform::Telegram,
-        chat: "chat-1",
-        user: "user-1",
-        code: Secret::new(unpaired["code"].as_str().unwrap().to_owned()),
-    });
-    (channel, redeemed.await.unwrap())
+        bot: EntryId::parse(BOT).unwrap(),
+        chat: "chat-1".to_owned(),
+        user: "user-1".to_owned(),
+        message: "1".to_owned(),
+    };
+    let code = Secret::new(unpaired["code"].as_str().unwrap().to_owned());
+    let paired = sanctum.channels().redeem(&written, code).await;
+    (channel, paired.unwrap().caller)
 }
 
 async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {

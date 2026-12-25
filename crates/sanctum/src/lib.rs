@@ -49,11 +49,11 @@ use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
-pub use channels::{CHANNELS, Channels, Pairing};
+pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
 pub use custody::{Attach, Attached, Custody, Floor};
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use flow::{Clearance, Cleared, Flow, Said};
-pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
+pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
     Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
     RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,

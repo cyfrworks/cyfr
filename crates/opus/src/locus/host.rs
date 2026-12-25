@@ -22,6 +22,7 @@ use prima::locus::host_api::{
 };
 use prima::locus::worker::{AttemptKeys, Dispatch, DispatchKind};
 use prima::mac::WINDOW_MS;
+use prima::task::Token;
 use sanctum::Attached;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::time::Instant;
@@ -35,6 +36,8 @@ pub(crate) struct Call {
     pub(crate) fields: CallFields,
     pub(crate) callback: Callback,
     pub(crate) args: Members,
+    /// Cancelled once the runner that made it waits for no answer.
+    pub(crate) gone: Token,
 }
 
 /// Why an attached request was not sent, as its guest is told.
@@ -234,12 +237,24 @@ where
     };
     let answer = match read_call(callback, &plain) {
         Ok(args) => {
+            let (left, gone) = Token::new();
             let call = Call {
                 fields: fields.clone(),
                 callback,
                 args,
+                gone,
             };
-            opus.host_call(call).await
+            let mut answered = std::pin::pin!(opus.host_call(call));
+            tokio::select! {
+                answer = &mut answered => answer,
+                () = leaves(read) => {
+                    // What was asked for the runner is let go of, and the
+                    // call writes down what is to be known of that.
+                    left.cancel();
+                    answered.await;
+                    return Err(Broken);
+                }
+            }
         }
         Err(why) => Answer::refused(why.name()),
     };
@@ -251,8 +266,10 @@ where
             sent,
             until,
         } => {
-            let told = frames(write, &keys, &call_id, sent, until);
-            return while_held(read, told).await;
+            return tokio::select! {
+                told = frames(write, &keys, &call_id, sent, until) => told,
+                () = leaves(read) => Err(Broken),
+            };
         }
     };
     let seal = |plain: &str| {
@@ -270,25 +287,16 @@ where
     within(WRITE_WITHIN, written).await
 }
 
-/// Tells a runner a response, for as long as it holds its connection. One
+/// Ready once whoever sent the call holds its connection no more. A runner
 /// that was ended, for a turn its person stopped or for any reason, waits
-/// for none: what it asked for is let go of there and then, however long
-/// the other side would have been silent.
-async fn while_held<R: AsyncBufRead + Unpin>(
-    read: &mut R,
-    told: impl Future<Output = Result<(), Broken>>,
-) -> Result<(), Broken> {
-    let gone = async {
-        while let Ok(more) = read.fill_buf().await
-            && !more.is_empty()
-        {
-            let unasked = more.len();
-            read.consume(unasked);
-        }
-    };
-    tokio::select! {
-        told = told => told,
-        () = gone => Err(Broken),
+/// for no answer: what it asked for is let go of there and then, however
+/// long the other side would have been silent.
+async fn leaves<R: AsyncBufRead + Unpin>(read: &mut R) {
+    while let Ok(more) = read.fill_buf().await
+        && !more.is_empty()
+    {
+        let unasked = more.len();
+        read.consume(unasked);
     }
 }
 
@@ -401,50 +409,22 @@ mod tests {
         }
     }
 
-    fn keys() -> (AttemptKeys, String) {
+    #[tokio::test(start_paused = true)]
+    async fn a_response_that_stalls_is_ended_as_a_timeout_at_its_deadline() {
         let keys = AttemptKeys {
             call: prima::Secret::new(random().unwrap()),
             seal: prima::Secret::new(random().unwrap()),
         };
-        (keys, prima::b64::encode_url(&random::<16>().unwrap()))
-    }
-
-    fn stalls() -> Attached {
-        Attached {
+        let call_id = prima::b64::encode_url(&random::<16>().unwrap());
+        let response = Attached {
             status: 200,
             headers: Vec::new(),
             body: sanctum::Source::new(Stalls(Some(b"half".to_vec()))),
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_response_is_let_go_of_once_its_runner_is_gone() {
-        use tokio::io::AsyncReadExt as _;
-        let (keys, call_id) = keys();
-        let began = Instant::now();
-        let until = began + Duration::from_secs(180);
-        let (mut runner, home) = tokio::io::duplex(4_096);
-        let (read, mut write) = tokio::io::split(home);
-        let mut read = BufReader::new(read);
-        let told = frames(&mut write, &keys, &call_id, Ok(stalls()), until);
-        let leaves = async {
-            // It is there while the other side is silent, and then it is not.
-            runner.read_exact(&mut [0; 16]).await.unwrap();
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            drop(runner);
         };
-        let (told, ()) = tokio::join!(while_held(&mut read, told), leaves);
-        assert_eq!(told, Err(Broken));
-        assert_eq!(began.elapsed().as_secs(), 20);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_response_that_stalls_is_ended_as_a_timeout_at_its_deadline() {
-        let (keys, call_id) = keys();
         let began = Instant::now();
         let until = began + Duration::from_secs(180);
         let mut written = Vec::new();
-        let done = frames(&mut written, &keys, &call_id, Ok(stalls()), until).await;
+        let done = frames(&mut written, &keys, &call_id, Ok(response), until).await;
         assert_eq!(done, Ok(()));
         assert_eq!(began.elapsed().as_secs(), 180);
 

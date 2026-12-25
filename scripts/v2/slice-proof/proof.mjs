@@ -24,6 +24,7 @@
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { inspect } from "node:util";
 
 import { inventory } from "../../../crates/teller/tests/custody-proof/scan.mjs";
 import { browser, click, says, until } from "../../../web/prism/test/browser.mjs";
@@ -33,6 +34,8 @@ import { HOME, PARTS, USERS, heldIn, stack } from "./stack.mjs";
 const KERNEL = /^https:\/\/home\.test\/(login)?(#.*)?$/;
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 const TOKEN = `${randomBytes(5).readUIntBE(0, 5)}:AA${randomBytes(25).toString("base64url")}`;
+/** The chat the world's person writes in, as Telegram's ids are sent. */
+const CHAT = "4729";
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,8 +46,44 @@ const step = (what) => {
   console.log(`ok  ${((performance.now() - began) / 1000).toFixed(1).padStart(5)} s  ${what}`);
 };
 
+/** Every form of the two secrets, by its name. */
+const secrets = inventory({ key: KEY, token: TOKEN });
+/** `text` with the name of a form in the place of each that is in it. */
+function redacted(text) {
+  let bytes = Buffer.from(text);
+  for (const [name, form] of Object.entries(secrets))
+    for (let at = bytes.indexOf(form); at >= 0; at = bytes.indexOf(form))
+      bytes = Buffer.concat([bytes.subarray(0, at), Buffer.from(`[${name}]`), bytes.subarray(at + form.length)]);
+  return bytes.toString();
+}
+/** Fails if either secret is in `what`, and says which form of it and nothing else. */
+const holdsNone = (what, bytes) => assert.deepEqual(heldIn(Buffer.from(bytes), secrets), [], what);
+
 const home = await stack();
-const page = await browser({ flags: home.flags });
+const opening = browser({ flags: home.flags });
+
+/** Ends the browser and the stack, each whether or not the other does, and says what did not. */
+let ending;
+const ends = () =>
+  (ending ??= (async () => {
+    const kept = process.exitCode && process.argv.includes("--keep");
+    if (kept) console.error(`kept: docker ps -a --filter label=cyfr-slice=${home.name}`);
+    for (const { reason } of await Promise.allSettled([opening.then((page) => page.close(), () => {}), kept || home.remove()])) {
+      if (!reason) continue;
+      console.error(redacted(inspect(reason)));
+      process.exitCode = 1;
+    }
+  })());
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    process.exitCode = 1;
+    void ends().then(() => process.exit());
+  });
+}
+const page = await opening.catch(async (why) => {
+  await ends();
+  throw why;
+});
 const { answer, sign, store } = person(page, KERNEL);
 step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a user of its own");
 
@@ -85,10 +124,10 @@ const outcome = ({ states, replies }) => ({ states: states.slice(-1), replies })
 
 /** The model's requests so far. */
 const model = async () => (await home.asked()).filter(({ host }) => host === "api.openai.com");
-/** Asks for an answer the model holds half of, and resolves once it does. */
-async function askSlowly(text) {
+/** Asks for an answer the model holds: half of it, or all where it is to be had `how` "silently". Resolves once it does. */
+async function askHeld(text, how = "slowly") {
   const before = (await model()).length;
-  const turn = await ask(`${text}, slowly`);
+  const turn = await ask(`${text}, ${how}`);
   await until("the model holding its answer", async () => (await model())[before]?.held);
   return { turn, request: before };
 }
@@ -96,7 +135,6 @@ const stop = () => page.call(APP, () => [...document.querySelectorAll("button")]
 
 // ── the two secrets ───────────────────────────────────────────
 
-const secrets = inventory({ key: KEY, token: TOKEN });
 /** What every part of the home knows: the search that finds it looks in the right place. */
 const known = { "the home's id": Buffer.from(HOME) };
 
@@ -144,7 +182,7 @@ try {
   await store("api_key", "OpenAI", KEY, "api.openai.com");
   const puts = () => carried().filter(({ sent, op }) => sent && op === "vault.put");
   assert.deepEqual(puts().map(({ confirmation }) => typeof confirmation), ["undefined", "string"], "put once for its card, and once with it signed");
-  assert.deepEqual(heldIn(Buffer.from(page.carried.map(({ text }) => text).join("\n")), secrets), []);
+  holdsNone("what the socket carried", page.carried.map(({ text }) => text).join("\n"));
   step("a model's key is sealed in the kernel, signed for and kept by the teller, and no frame of the socket held it");
 
   // ── 3. a message, and the key let go ────────────────────────
@@ -158,35 +196,40 @@ try {
 
   const repeated = await ask("What key were you called with?");
   await answer("Use a credential", "Always allow");
-  assert.deepEqual(outcome(await ended(repeated)), answered("You called me with [REDACTED]."));
+  const repeats = await ended(repeated);
+  holdsNone("what the thread was told", page.carried.map(({ text }) => text).join("\n"));
+  assert.deepEqual(outcome(repeats), answered("You called me with [REDACTED]."));
   step("a model that repeats the key it was called with is heard without it");
 
   // ── 4. stopping, before the answer, after it and as it comes ─
-  const pending = await askSlowly("Tell me");
-  const during = await holdsNeither("cyfrd");
-  await stop();
-  assert.deepEqual(outcome(await ended(pending.turn)), { states: ["stopped"], replies: [] });
-  await until("the model hung up on", async () => (await model())[pending.request].hung_up);
-  await home.release();
-  const next = await ask("Go on");
-  assert.deepEqual(outcome(await ended(next)), answered("You said: Go on"));
-  assert.deepEqual(outcome(turns()[pending.turn]), { states: ["stopped"], replies: [] });
-  assert.equal((await shown()).some(([, said]) => said.includes("You said: Tell me")), false);
-  step("a stop before the answer: the model is hung up on, the turn is stopped, its answer never lands, and the next message is answered");
+  let during;
+  for (const [how, then] of [["slowly", "Go on"], ["silently", "And on"]]) {
+    const pending = await askHeld("Tell me", how);
+    during ??= await holdsNeither("cyfrd");
+    await stop();
+    assert.deepEqual(outcome(await ended(pending.turn)), { states: ["stopped"], replies: [] });
+    await until(`the model hung up on, that was to answer ${how}`, async () => (await model())[pending.request].hung_up);
+    await home.release();
+    const next = await ask(then);
+    assert.deepEqual(outcome(await ended(next)), answered(`You said: ${then}`));
+    assert.deepEqual(outcome(turns()[pending.turn]), { states: ["stopped"], replies: [] });
+    assert.equal((await shown()).some(([, said]) => said.includes("You said: Tell me")), false);
+  }
+  step("a stop before the answer, with half of it come and with nothing: the model is hung up on, the turn is stopped, its answer never lands, and the next message is answered");
 
   await stop();
   const late = await until("the late stop answered", () => {
-    const [, second] = carried().filter(({ sent, op }) => sent && op === "thread.stop");
-    return second && carried().find(({ sent, t, id }) => !sent && t === "ret" && id === second.id);
+    const [, , third] = carried().filter(({ sent, op }) => sent && op === "thread.stop");
+    return third && carried().find(({ sent, t, id }) => !sent && t === "ret" && id === third.id);
   });
   assert.deepEqual(late.ok, { idle: {} });
-  assert.deepEqual(outcome(turns()[next]), answered("You said: Go on"));
-  assert.deepEqual((await shown()).at(-1), ["theirs", "You said: Go on"]);
+  assert.deepEqual(outcome(turns().at(-1)), answered("You said: And on"));
+  assert.deepEqual((await shown()).at(-1), ["theirs", "You said: And on"]);
   step("a stop after the answer: nothing was going on, and the answer stays");
 
   const ends = { answered: 0, stopped: 0 };
   for (const [round, later] of [-30, -10, 0, 5, 10, 15, 20, 25, 30, 40, 60, 90].entries()) {
-    const { turn } = await askSlowly(`Round ${round}`);
+    const { turn } = await askHeld(`Round ${round}`);
     const [sooner, wait] = later < 0 ? [stop, home.release] : [home.release, stop];
     await Promise.all([sooner(), sleep(Math.abs(later)).then(wait)]);
     const { states, replies } = outcome(await ended(turn));
@@ -232,7 +275,8 @@ try {
   await home.telegram("Hello from my phone");
   await until("the Aqua's answer in the chat", async () => (await sent()).length === 2, 60_000);
   const messages = await sent();
-  assert.deepEqual(messages.map(({ body, credential }) => [body.chat_id, credential]), [[4729, sha256(TOKEN)], [4729, sha256(TOKEN)]].map(([chat, token]) => [messages[0].body.chat_id, token]));
+  const theirs = [CHAT, sha256(TOKEN)];
+  assert.deepEqual(messages.map(({ body, credential }) => [body.chat_id, credential]), [theirs, theirs]);
   assert.equal(messages[1].body.text, "You said: Hello from my phone");
   step(`a chat is paired by its code ("${messages[0].body.text}"), and a message from it is answered there, the token placed in the path by the teller`);
 
@@ -273,13 +317,13 @@ try {
   console.log(`\n${passed.length} steps passed`);
 } catch (why) {
   console.error(`\nFAILED after ${passed.length} steps`);
-  console.error(why);
-  console.error(page.troubles.join("\n"));
-  console.error(`── the page's socket\n${page.carried.slice(-12).map(({ sent, text }) => `${sent ? "→" : "←"} ${text.slice(0, 600)}`).join("\n")}`);
-  for (const role of PARTS) console.error(`── ${role}\n${(await home.log(role)).toString().slice(-3000)}`);
+  console.error(redacted(inspect(why)));
+  console.error(redacted(page.troubles.join("\n")));
+  // Which way, what kind and why not: never what was said.
+  const kinds = carried().slice(-12).map(({ sent, t, id, op, stream, refusal, data }) => [sent ? "→" : "←", t, id, op ?? stream, refusal?.reason, Object.keys(data ?? {})].flat().filter(Boolean).join(" "));
+  console.error(`── the page's socket\n${kinds.join("\n")}`);
+  for (const role of PARTS) console.error(`── ${role}\n${await home.report(role, secrets).catch(String)}`);
   process.exitCode = 1;
 } finally {
-  await page.close();
-  if (process.exitCode && process.argv.includes("--keep")) console.error(`kept: docker ps -a --filter label=cyfr-slice=${home.name}`);
-  else await home.remove();
+  await ends();
 }

@@ -575,6 +575,51 @@ async fn a_request_the_teller_does_not_send_is_answered_as_one_error_frame() {
 }
 
 #[tokio::test]
+async fn a_request_is_let_go_of_once_its_runner_is_gone_however_silent_the_other_side_is() {
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    // Before it has answered at all, and half way through what it answers.
+    for (begun, unsure) in [(None, true), (Some((head, vec![b"half".to_vec()])), false)] {
+        let (custody, let_go) = FakeCustody::default().stalls(begun);
+        let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+        let function = "model:chat/chat@1.0.0#models";
+        let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+        let asked = models(1, CALL_ONE, "");
+        let mut call = Box::pin(runner.call(Callback::AttachedFetch, &asked));
+        let waits = tokio::time::timeout(std::time::Duration::from_millis(100), &mut call);
+        assert!(waits.await.is_err(), "it is waited for");
+        assert_eq!(home.custody.asked().len(), 1);
+        assert!(!let_go.is_cancelled());
+
+        // Its turn is stopped: the service ends the runner, and with it its
+        // connections.
+        drop(call);
+        let let_go = tokio::time::timeout(std::time::Duration::from_secs(5), let_go.cancelled());
+        let_go.await.expect("nobody waits for it any more");
+        // Whether it was sent nobody knows, where nothing had come of it.
+        let posts = async || home.run(run).await.unwrap().uncertain_posts;
+        let expected = opus::UncertainPost {
+            op: "fetch".to_owned(),
+            key: CALL_ONE.to_owned(),
+        };
+        if unsure {
+            let kept = async {
+                while posts().await.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            let kept = tokio::time::timeout(std::time::Duration::from_secs(5), kept);
+            kept.await.expect("it is written down");
+            assert_eq!(posts().await, [expected]);
+        } else {
+            assert_eq!(posts().await, []);
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner() {
     let (home, mut worker) = home(vec![], FakeCustody::default()).await;
     let run = home.start(HTTP, "api#fetch", json!({})).await;

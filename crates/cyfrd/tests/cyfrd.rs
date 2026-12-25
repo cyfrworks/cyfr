@@ -65,7 +65,7 @@ impl Place {
         }
         let path = self.at(&format!("home-{port}.json"));
         std::fs::write(&path, whole.to_string()).unwrap();
-        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o400)).unwrap();
         path
     }
 }
@@ -310,6 +310,29 @@ fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
         .collect();
     assert_eq!(generations, [1, 2]);
     started.tells(Signal::INT);
+    assert_eq!(started.ended().0, 0);
+}
+
+#[test]
+fn a_home_that_cannot_be_reached_says_so_at_once_and_leaves_nothing_behind() {
+    let place = Place::new();
+    let _told = teller(&place.at("run/teller.sock"));
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = taken.local_addr().unwrap().port();
+    let description = place.describes(at, &json!({}));
+    let began = Instant::now();
+    let (code, said) = runs(&["serve", "--description", description.to_str().unwrap()]);
+    let within = began.elapsed();
+    assert_eq!(code, 75, "{said}");
+    assert!(said.contains("cannot be listened at"), "{said}");
+    // What a home begins has 15 s to end. This one had begun nothing.
+    assert!(within < Duration::from_secs(5), "{within:?}");
+
+    // The next opening finds the home let go of.
+    drop(taken);
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
     assert_eq!(started.ended().0, 0);
 }
 

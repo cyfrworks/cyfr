@@ -177,7 +177,9 @@ impl Answers {
                 // the machine's. Whoever else can reach the socket is not it.
                 let uid = stream.peer_cred()?.uid();
                 if uid != 0 && uid != rustix::process::geteuid().as_raw() {
-                    eprintln!("cyfrd: user {uid} is not the hosting daemon");
+                    eprintln!(
+                        "cyfrd: whoever asked at the home's socket is not the hosting daemon"
+                    );
                     return Ok(None);
                 }
                 let peer = Peer::Process { uid };

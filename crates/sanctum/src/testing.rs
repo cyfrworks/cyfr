@@ -1168,9 +1168,38 @@ pub struct FakeCustody {
 /// A job, and the body that came behind it.
 pub type Asked = (Job, Vec<u8>);
 
-struct Scripted {
-    answer: Result<Answer, Refusal>,
-    body: Vec<Vec<u8>>,
+enum Scripted {
+    Answers(Result<Answer, Refusal>, Vec<Vec<u8>>),
+    /// Never answered, or only so far.
+    Stalls(Option<(Answer, Vec<Vec<u8>>)>, Held),
+}
+
+/// Kept by a job whose end never comes, and says when whoever asked it has
+/// let go of it.
+struct Held(Canceller);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+/// These pieces, and then nothing more for as long as it is held.
+struct Stalls(
+    VecDeque<Vec<u8>>,
+    #[expect(dead_code, reason = "dropped")] Held,
+);
+
+impl Items<Result<Vec<u8>, Refusal>> for Stalls {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
+        let next = self.0.pop_front();
+        Box::pin(async {
+            match next {
+                Some(piece) => Some(Ok(piece)),
+                None => std::future::pending().await,
+            }
+        })
+    }
 }
 
 const UNSCRIPTED: Refusal = Refusal::new(
@@ -1187,9 +1216,17 @@ impl FakeCustody {
 
     /// The same, with a body behind the answer, chunk by chunk.
     pub fn answers_with(self, answer: Result<Answer, Refusal>, body: Vec<Vec<u8>>) -> Self {
-        let scripted = Scripted { answer, body };
-        lock(&self.script).push_back(scripted);
+        lock(&self.script).push_back(Scripted::Answers(answer, body));
         self
+    }
+
+    /// Goes silent over the next job: after what it has `begun` to answer,
+    /// if anything. What is answered beside is cancelled once whoever asked
+    /// has let go of the job.
+    pub fn stalls(self, begun: Option<(Answer, Vec<Vec<u8>>)>) -> (Self, Token) {
+        let (held, let_go) = Token::new();
+        lock(&self.script).push_back(Scripted::Stalls(begun, Held(held)));
+        (self, let_go)
     }
 
     pub fn custody(&self) -> Custody {
@@ -1203,23 +1240,34 @@ impl FakeCustody {
         lock(&self.asked).clone()
     }
 
-    fn answer(&self, job: Job, body: &[u8]) -> Result<Reply, Refusal> {
+    /// The answer, or what is held where there will be none.
+    fn answer(&self, job: Job, body: &[u8]) -> Result<Result<Reply, Held>, Refusal> {
         let mut wire = Wire::default();
         let asked = wire.job(job, body).map_err(|_| NOT_ITS_ANSWER)?;
         lock(&self.asked).push(asked);
-        let Scripted { answer, body } = lock(&self.script).pop_front().ok_or(UNSCRIPTED)?;
-        let (answer, body) = wire.answer(answer?, body).map_err(|_| NOT_ITS_ANSWER)?;
-        Ok(Reply {
-            answer,
-            body: Source::new(Listed(body.into_iter().map(Ok).collect())),
-        })
+        let (answer, body, held) = match lock(&self.script).pop_front().ok_or(UNSCRIPTED)? {
+            Scripted::Answers(answer, body) => (answer?, body, None),
+            Scripted::Stalls(Some((answer, body)), held) => (answer, body, Some(held)),
+            Scripted::Stalls(None, held) => return Ok(Err(held)),
+        };
+        let (answer, body) = wire.answer(answer, body).map_err(|_| NOT_ITS_ANSWER)?;
+        let body = match held {
+            None => Source::new(Listed(body.into_iter().map(Ok).collect())),
+            Some(held) => Source::new(Stalls(body.into(), held)),
+        };
+        Ok(Ok(Reply { answer, body }))
     }
 }
 
 impl Courier for FakeCustody {
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
         let reply = self.answer(job, &body);
-        Box::pin(async { reply })
+        Box::pin(async {
+            match reply? {
+                Ok(reply) => Ok(reply),
+                Err(_held) => std::future::pending().await,
+            }
+        })
     }
 }
 

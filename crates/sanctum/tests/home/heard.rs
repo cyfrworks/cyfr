@@ -201,39 +201,29 @@ async fn whoever_carries_chats_is_told_each_time_there_are_others() {
         changed.borrow_and_update();
         rose
     };
-    let channels = home.sanctum.channels();
-    let paired = async |channel| {
-        channels
-            .paired(channel)
-            .await
-            .unwrap()
-            .map(|(chat, _)| chat)
-    };
 
     let (first, _) = home.pairs(&me).await;
     assert!(rose());
-    assert_eq!(paired(first).await, None);
+    assert_eq!(home.carried().await, [(first, false)]);
     // A wrong code changes nothing of which chats there are.
-    assert!(home.redeems(first, "NOT-IT").await.is_err());
+    assert!(home.redeems("NOT-IT").await.is_err());
     assert!(!rose());
     // Another code ends the one before it.
     let (channel, code) = home.pairs(&me).await;
     assert!(rose());
-    home.redeems(channel, &code).await.unwrap();
+    home.redeems(&code).await.unwrap();
     assert!(rose());
-    let (chat, caller) = channels.paired(channel).await.unwrap().unwrap();
-    assert_eq!((chat.as_str(), caller.person()), ("chat-1", me.person()));
-    assert_eq!(caller.standing(), Some(channel));
+    assert_eq!(home.carried().await, [(channel, true)]);
 
     stop(&home.sanctum, channel, true).await;
     assert!(rose());
-    assert_eq!(paired(channel).await, None);
+    assert_eq!(home.carried().await, []);
 
     // One whose time is up ends as somebody looks.
     home.pairs(&me).await;
     assert!(rose());
     home.clock.advance_ms(10 * MINUTE_MS);
-    assert_eq!(channels.live().await, Ok(vec![]));
+    assert_eq!(home.carried().await, []);
     assert!(rose());
     deny(&home.sanctum, person_of(&me)).await;
     assert!(rose());
@@ -246,7 +236,7 @@ async fn a_call_says_which_standing_started_what_makes_it() {
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
     let (channel, code) = home.pairs(&me).await;
-    home.redeems(channel, &code).await.unwrap();
+    home.redeems(&code).await.unwrap();
     let turn = TurnId::mint(1, [1; 10]);
     home.open.turns.lock().unwrap().insert((turn, 1));
     for standing in [None, Some(channel)] {
