@@ -21,7 +21,7 @@ pub mod run {
     impl ::prima::op::Bounded for RunStartArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("function", &self.function, 1, 200)?;
-            ::prima::op::check_len("input", self.input.bytes(), 0, 262144)?;
+            ::prima::op::check_document("input", &self.input, 262144)?;
             Ok(())
         }
     }

@@ -32,3 +32,4 @@ aqua = { workspace = true, features = ["testkit"] }
 arca = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
 sanctum = { workspace = true, features = ["testkit"] }
+serde.workspace = true

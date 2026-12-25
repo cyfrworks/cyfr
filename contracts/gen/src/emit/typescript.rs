@@ -167,7 +167,7 @@ fn inline(kind: &Type, used: &mut BTreeSet<String>) -> String {
             .join(" | "),
         Type::Integer { .. } => "number".to_owned(),
         Type::Boolean => "boolean".to_owned(),
-        Type::Document { .. } => "unknown".to_owned(),
+        Type::Document { .. } => "Record<string, unknown>".to_owned(),
         Type::List { items, .. } => format!("Array<{}>", inline(items, used)),
         Type::OneOf(cases) => cases
             .iter()

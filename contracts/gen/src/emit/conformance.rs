@@ -158,7 +158,9 @@ fn edges(family: &Family, kind: &Type) -> Vec<(&'static str, Value, bool)> {
             ]
         }
         Type::Object(_) | Type::OneOf(_) => vec![("empty", json!({}), false)],
-        Type::Document { .. } => Vec::new(),
+        Type::Document { .. } => {
+            vec![("a text", json!("{}"), false), ("a list", json!([]), false)]
+        }
         Type::Ref(_) => unreachable!("a resolved type is no reference"),
     }
 }

@@ -20,7 +20,8 @@ pub use capture::{CapturedMessage, CapturedTurn, MessageKind};
 pub use prima::ScopeId as Scope;
 pub use prima::flow::Widening;
 pub use turn::{
-    BrainEnd, BrainRequest, CallId, Decision, EndReason, Message, NewMessage, OwnThreadKind,
-    PendingCall, Phase, StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome,
-    Transcript, TurnBudget, TurnEvent, TurnState, WaitFor, step,
+    BrainEnd, BrainRequest, CallId, CardSpec, Decision, Delta, EndReason, FrameTarget, HeldWrite,
+    Message, NewMessage, OwnThreadKind, PendingCall, Phase, ScheduleNote, Settlement, StateKey,
+    StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget,
+    TurnEvent, TurnState, WaitFor, step,
 };

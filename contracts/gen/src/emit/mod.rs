@@ -147,7 +147,7 @@ fn schema(family: &Family, kind: &Type) -> serde_json::Value {
         Type::List { items, min, max } => json!({
             "type": "array", "items": schema(family, items), "minItems": min, "maxItems": max
         }),
-        Type::Document { .. } => json!({}),
+        Type::Document { .. } => json!({ "type": "object" }),
         Type::OneOf(cases) => {
             json!({ "oneOf": cases.iter().map(|case| case_schema(family, case)).collect::<Vec<_>>() })
         }

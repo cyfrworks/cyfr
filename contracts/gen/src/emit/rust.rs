@@ -278,7 +278,7 @@ impl Writer<'_> {
                 "::prima::op::check_integer({field:?}, i128::from({copied}), {min}, {max})?;"
             )),
             Type::Document { max_bytes } => Some(format!(
-                "::prima::op::check_len({field:?}, {at}.bytes(), 0, {max_bytes})?;"
+                "::prima::op::check_document({field:?}, {by_ref}, {max_bytes})?;"
             )),
             Type::Object(_) | Type::OneOf(_) => {
                 Some(format!("::prima::op::Bounded::check({by_ref})?;"))

@@ -30,8 +30,8 @@ pub enum Caller {
     Anonymous(Ingress),
     /// A session or a device, with its person present.
     Person(PersonCaller),
-    /// A paired chat.
-    Channel(ChannelCaller),
+    /// What acts for a person who is not there: a paired chat.
+    Standing(StandingCaller),
     /// An open attempt of a run.
     Run(RunCaller),
     /// An open step of a turn.
@@ -45,7 +45,7 @@ pub struct PersonCaller {
 }
 
 #[derive(Clone)]
-pub struct ChannelCaller {
+pub struct StandingCaller {
     pub(crate) standing: StandingId,
     pub(crate) person: PersonId,
 }
@@ -89,7 +89,7 @@ impl Caller {
 
     pub fn plane(&self) -> Plane {
         match self {
-            Self::Anonymous(_) | Self::Person(_) | Self::Channel(_) => Plane::External,
+            Self::Anonymous(_) | Self::Person(_) | Self::Standing(_) => Plane::External,
             Self::Run(_) => Plane::Run,
             Self::Turn(_) => Plane::Turn,
         }
@@ -100,7 +100,7 @@ impl Caller {
         match self {
             Self::Anonymous(_) => None,
             Self::Person(caller) => Some(caller.person),
-            Self::Channel(caller) => Some(caller.person),
+            Self::Standing(caller) => Some(caller.person),
             Self::Run(caller) => Some(caller.proof.principal),
             Self::Turn(caller) => Some(caller.proof.person),
         }
@@ -110,7 +110,7 @@ impl Caller {
         match self {
             Self::Anonymous(_) => None,
             Self::Person(caller) => Some(Actor::Person(caller.person)),
-            Self::Channel(caller) => Some(Actor::Standing {
+            Self::Standing(caller) => Some(Actor::Standing {
                 id: caller.standing,
                 person: caller.person,
             }),

@@ -11,6 +11,8 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::json::Document;
+
 /// The most bytes a catalog name spans.
 pub const MAX_NAME_BYTES: usize = 64;
 
@@ -221,6 +223,8 @@ pub enum Bound {
     TooLong,
     TooSmall,
     TooLarge,
+    /// A document that is no object.
+    NotObject,
 }
 
 /// Arguments that check themselves against their schema's bounds, once
@@ -258,6 +262,21 @@ pub fn check_len(
         });
     }
     Ok(())
+}
+
+/// An open document is an object, of so many bytes at most.
+pub fn check_document(
+    field: &'static str,
+    document: &Document,
+    max: usize,
+) -> Result<(), OutOfBounds> {
+    if document.value().as_object().is_none() {
+        return Err(OutOfBounds {
+            field,
+            rule: Bound::NotObject,
+        });
+    }
+    check_len(field, document.bytes(), 0, max)
 }
 
 pub fn check_integer(
@@ -357,5 +376,15 @@ mod tests {
             check_integer("a", 10, 0, 9).unwrap_err().rule,
             Bound::TooLarge
         );
+    }
+
+    #[test]
+    fn a_document_is_an_object_within_its_bytes() {
+        let check = |text| check_document("a", &Document::parse(text).unwrap(), 8);
+        assert_eq!(check(r#"{"a":10}"#), Ok(()));
+        assert_eq!(check(r#"{"a":100}"#).unwrap_err().rule, Bound::TooLong);
+        for text in ["null", "[]", "1", "\"{}\""] {
+            assert_eq!(check(text).unwrap_err().rule, Bound::NotObject, "{text}");
+        }
     }
 }

@@ -141,6 +141,24 @@
           },
           "expect": "refused",
           "why": "input null"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "function": "a",
+            "input": "{}"
+          },
+          "expect": "refused",
+          "why": "input a text"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "function": "a",
+            "input": []
+          },
+          "expect": "refused",
+          "why": "input a list"
         }
       ]
     }

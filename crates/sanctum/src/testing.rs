@@ -23,7 +23,7 @@ use prima::{
 
 use crate::cards::{Allowed, Attachable, Checked, Line, LineKind};
 use crate::custody::{Courier, Reply};
-use crate::gate::{Admission, Caller, ChannelCaller, Judge, PersonCaller, RawCall};
+use crate::gate::{Admission, Caller, Judge, PersonCaller, RawCall, StandingCaller};
 use crate::ports::{
     DirectoryTransport, Dispatch, EntryFacts, FrameFacts, Handlers, Ports, Subscribe, ToolFacts,
     ToolProxy,
@@ -84,7 +84,7 @@ pub fn person(person: PersonId) -> Caller {
 
 /// `person`, by a chat they paired.
 pub fn channel(standing: prima::StandingId, person: PersonId) -> Caller {
-    Caller::Channel(ChannelCaller { standing, person })
+    Caller::Standing(StandingCaller { standing, person })
 }
 
 /// What a guarded call is answered in a test.

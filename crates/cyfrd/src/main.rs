@@ -13,6 +13,8 @@
 compile_error!("cyfrd's `testkit` feature is for tests: a release build must not enable it");
 
 mod capture;
+#[cfg(test)]
+mod conformance;
 mod description;
 mod directory;
 #[path = "gen.rs"]

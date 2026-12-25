@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 use prima::json::Document;
-use prima::{CardId, MessageId, Refusal, RunId, ScopeSet};
+use prima::{CardId, MessageId, Refusal, Revision, RunId, ScopeSet, SharedThreadId, ThreadRef};
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
@@ -109,19 +109,39 @@ pub struct NewMessage {
     pub body: String,
 }
 
+/// A write into a shared thread that waits for its person's yes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldWrite {
+    pub call: CallId,
+    /// What was refused, to be tried again as it was.
+    pub write: Box<Decision>,
+    pub widening: Widening,
+}
+
 /// Everything `step` needs to know of a turn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnState {
     pub phase: Phase,
     pub thread_kind: OwnThreadKind,
+    /// The shared thread its question was asked beside. It reaches that one
+    /// and no other.
+    pub beside: Option<SharedThreadId>,
     pub offered: ToolList,
     /// Everything it drew on. It only grows.
     pub read_scopes: ScopeSet,
     pub pending: Vec<PendingCall>,
+    pub held: Option<HeldWrite>,
     pub budget: TurnBudget,
     pub transcript: Transcript,
 }
+
+/// A piece of what the brain is saying, for whoever watches. The whole comes
+/// with `BrainDone`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Delta(pub String);
 
 /// How a brain's answer ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +151,22 @@ pub enum BrainEnd {
     Said(String),
     /// It could not answer.
     Failed(Refusal),
+}
+
+/// What a person decided of a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Settlement {
+    Allowed,
+    Denied,
+}
+
+/// What a schedule says when it fires.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleNote {
+    pub schedule: String,
+    pub body: String,
 }
 
 /// Who stopped a turn.
@@ -163,12 +199,11 @@ pub struct StepRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnEvent {
-    UserMessage {
-        id: MessageId,
-        body: String,
-    },
-    /// Everything the brain asks for in one answer, together.
-    BrainToolCall(Vec<ToolCall>),
+    UserMessage(Message),
+    BrainDelta(Delta),
+    /// One call the brain asked for. An answer that asks for several gives
+    /// one event for each.
+    BrainToolCall(ToolCall),
     BrainDone(BrainEnd),
     ToolResult {
         call: CallId,
@@ -182,7 +217,7 @@ pub enum TurnEvent {
     },
     CardSettled {
         call: CallId,
-        allowed: bool,
+        outcome: Settlement,
     },
     /// A write into a shared thread was refused: someone there could not
     /// have read what it drew on.
@@ -190,6 +225,18 @@ pub enum TurnEvent {
         call: CallId,
         widening: Widening,
     },
+    FrameStateWritten {
+        call: CallId,
+        revision: Revision,
+    },
+    /// Someone wrote the key first: what stands, for the brain to decide
+    /// again.
+    FrameStateConflict {
+        call: CallId,
+        current: Document,
+        revision: Revision,
+    },
+    ScheduleFired(ScheduleNote),
     Stop(StopReason),
     Timeout(TimerId),
     /// The home opened again: every step that was committed, in order.
@@ -212,6 +259,27 @@ pub enum WaitFor {
     Run(RunId),
 }
 
+/// A thread card to place: content with acts of its own, which carries no
+/// authority.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardSpec {
+    /// The turn's own thread, or the one it was asked beside.
+    pub thread: ThreadRef,
+    pub kind: String,
+    pub content: Document,
+}
+
+/// The page whose state a write is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FrameTarget(pub ThreadRef);
+
+/// One key of a page's state.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StateKey(pub String);
+
 /// What to do next. It is committed before it is done.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -220,11 +288,21 @@ pub enum Decision {
     CallTool(ToolCall),
     /// In the turn's own thread.
     PostMessage(NewMessage),
-    /// Ask the person whether a held write may be made after all.
-    RequestScopeCard {
-        call: CallId,
-        widening: Widening,
+    /// Where others read, as the person's Aqua.
+    SayAloud {
+        thread: SharedThreadId,
+        line: NewMessage,
     },
+    PlaceCard(CardSpec),
+    WriteFrameState {
+        target: FrameTarget,
+        key: StateKey,
+        value: Document,
+        /// The revision the brain read. A write of another is a conflict.
+        at_revision: Revision,
+    },
+    /// Ask the person whether a held write may be made after all.
+    RequestScopeCard(Widening),
     Wait(WaitFor),
     EndTurn(EndReason),
 }
@@ -243,6 +321,7 @@ mod tests {
         let state = TurnState {
             phase: Phase::Ended(EndReason::Answered),
             thread_kind: OwnThreadKind::Daily,
+            beside: None,
             offered: ToolList(vec!["run.start".to_owned()]),
             read_scopes: ScopeSet::new(),
             pending: vec![PendingCall {
@@ -253,6 +332,7 @@ mod tests {
                 },
                 card: None,
             }],
+            held: None,
             budget: TurnBudget {
                 brain_calls: 3,
                 tool_calls: 9,

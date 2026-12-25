@@ -50,8 +50,8 @@ pub use custody::{Attach, Attached, Custody, Floor};
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
-    Admitted, Caller, ChannelCaller, Gate, Grant, Outcome, PersonCaller, RawCall, RawSubject,
-    RunCaller, RunProof, Subscription, TurnCaller, TurnProof,
+    Admitted, Caller, Gate, Grant, Outcome, PersonCaller, RawCall, RawSubject, RunCaller, RunProof,
+    StandingCaller, Subscription, TurnCaller, TurnProof,
 };
 pub use people::{Challenge, NewSession, People, SessionToken, SignInAnswer};
 pub use ports::{

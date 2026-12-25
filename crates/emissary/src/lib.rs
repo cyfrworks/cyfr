@@ -22,7 +22,7 @@ pub mod routes;
 pub mod testkit;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::Instant;
 
 use compendium::Compendium;
 use opus::Opus;
@@ -73,8 +73,8 @@ impl Emissary {
         todo!()
     }
 
-    /// Takes nothing new, and ends within `deadline` what is open.
-    pub async fn drain(&self, deadline: Duration) {
+    /// Takes nothing new, and ends by `deadline` what is open.
+    pub async fn drain(&self, deadline: Instant) {
         todo!()
     }
 }

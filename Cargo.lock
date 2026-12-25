@@ -288,6 +288,7 @@ dependencies = [
  "opus",
  "prima",
  "sanctum",
+ "serde",
  "serde_json",
  "tokio",
 ]

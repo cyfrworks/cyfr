@@ -220,7 +220,7 @@
       "required": ["x-document"],
       "properties": {
         "x-document": {
-          "description": "Any one JSON value, whose shape its reader knows.",
+          "description": "Any one JSON object, whose members its reader knows.",
           "type": "object",
           "additionalProperties": false,
           "required": ["maxBytes"],

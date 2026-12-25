@@ -7,7 +7,7 @@
 export interface RunStartArgs {
   entry: string;
   function: string;
-  input: unknown;
+  input: Record<string, unknown>;
 }
 export type RunStartAnswer = { started: { run: RunId } };
 
