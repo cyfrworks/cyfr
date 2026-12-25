@@ -5,17 +5,20 @@
 //! fails ends the process having let nobody in.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::time::Duration;
 
-use arca::{DomainSpec, FileStanding, OpenError, Store};
+use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
 use prima::teller::Opening;
-use prima::{Class, Refusal};
+use prima::{Activation, Class, Generation, HomeId, Refusal};
 use sanctum::{Custody, Foundation, RestoreError};
+use tokio::time::Instant;
 
 use crate::description::Description;
+use crate::listen::Listeners;
 use crate::scope::Scope;
-use crate::wiring::{self, Home};
+use crate::wiring::{self, Home, Prepared};
 
 /// Every part that keeps rows, each after those whose rows it refers to.
 pub(crate) const DOMAINS: &[DomainSpec] = &[
@@ -61,6 +64,9 @@ impl From<OpenError> for Stop {
     fn from(why: OpenError) -> Self {
         match why {
             OpenError::Held => Self::Unavailable("another process holds this home".to_owned()),
+            OpenError::AnotherHome => {
+                Self::Refused("the description: folder is another home's than home_id".to_owned())
+            }
             OpenError::RolledBack { row, floor } => Self::Refused(format!(
                 "the home's file is of opening {}, and {} was already served: it was put back \
                  without saying so",
@@ -102,35 +108,94 @@ fn teller(why: Refusal) -> Stop {
     }
 }
 
-/// Opens the home `description` describes. Nothing outside can reach it
-/// until this answers.
-pub(crate) async fn open(description: Description) -> Result<Home, Stop> {
-    let custody = Custody::new(&description.teller);
-    let floor = custody
-        .hello(description.home_id, None)
-        .await
-        .map_err(teller)?
-        .floor;
-    let opened = Store::open(&description.folder, floor, DOMAINS).await?;
-    let opening = Opening {
-        activation: opened.store.activation(),
-        generation: opened.store.generation(),
-    };
-    custody
-        .hello(description.home_id, Some(opening))
-        .await
-        .map_err(teller)?;
+impl Opened {
+    /// Which opening this is.
+    pub(crate) fn activation(&self) -> Activation {
+        self.store.activation()
+    }
 
-    let base = Foundation::new(opened.store, opened.cap);
-    if let FileStanding::RestoreDeclared(id) = opened.standing {
+    pub(crate) fn generation(&self) -> Generation {
+        self.store.generation()
+    }
+}
+
+/// How long a teller that is not there yet is waited for.
+const TELLER_WITHIN: Duration = Duration::from_secs(10);
+
+/// The home's file, held by this process, and the one that opens its
+/// credentials.
+pub(crate) struct Opened {
+    store: Store,
+    cap: SecurityCap,
+    standing: FileStanding,
+    custody: Custody,
+}
+
+/// Asks the teller for its floor, and opens the file above it. A file that
+/// is older than one already served is refused with nothing written. The home
+/// is this process's for as long as somebody renews what is answered beside
+/// it.
+pub(crate) async fn store(
+    home: HomeId,
+    folder: PathBuf,
+    teller_at: PathBuf,
+) -> Result<(Opened, LeaseKeeper), Stop> {
+    let custody = Custody::new(&teller_at);
+    let until = Instant::now() + TELLER_WITHIN;
+    let floor = loop {
+        // Each asking waits a while for a teller that is not there.
+        match custody.hello(home, None).await {
+            Ok(floor) => break floor.floor,
+            Err(why) if why.class == Class::Unavailable && Instant::now() < until => {}
+            Err(why) => return Err(teller(why)),
+        }
+    };
+    let opening = Store::open(&folder, home, floor, DOMAINS).await?;
+    let opened = Opened {
+        store: opening.store,
+        cap: opening.cap,
+        standing: opening.standing,
+        custody,
+    };
+    Ok((opened, opening.lease))
+}
+
+/// Opens the home whose file is `opened`: nobody can reach it until this
+/// answers, and then through its listeners. What it needs of the disk was
+/// read before (`Prepared`).
+pub(crate) async fn home(
+    opened: Opened,
+    description: Description,
+    prepared: Prepared,
+    root: Scope,
+) -> Result<Home, Stop> {
+    let Opened {
+        store,
+        cap,
+        standing,
+        custody,
+    } = opened;
+    let opening = Opening {
+        activation: store.activation(),
+        generation: store.generation(),
+    };
+    // From here on the teller serves no opening before this one.
+    let floor = custody.hello(store.home(), Some(opening)).await;
+    floor.map_err(teller)?;
+
+    let base = Foundation::new(store, cap);
+    if let FileStanding::RestoreDeclared(id) = standing {
         base.restore(id).await?;
     }
-    Ok(wiring::home(
-        base,
-        opened.lease,
-        description,
-        Arc::new(Scope::root()),
-    ))
+    let home = wiring::home(base, custody, prepared, &root);
+    home.settle().await.map_err(|why| {
+        Stop::Faulted(format!(
+            "what the last opening left cannot be settled: {why}"
+        ))
+    })?;
+    home.start();
+    home.lets_in(Listeners::bind(&description).await?);
+    Ok(home)
 }
 
 #[cfg(test)]

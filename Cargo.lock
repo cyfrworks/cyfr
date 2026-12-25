@@ -448,12 +448,18 @@ dependencies = [
  "bridge-telegram",
  "compendium",
  "emissary",
+ "hyper",
  "opus",
  "prima",
+ "rcgen",
+ "rustix",
+ "rustls",
  "sanctum",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
+ "webpki-roots",
 ]
 
 [[package]]

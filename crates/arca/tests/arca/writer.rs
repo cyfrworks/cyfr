@@ -79,7 +79,9 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     const ENDLESS: &[DomainSpec] = &[DomainSpec::of::<Endless>()];
 
     let folder = Folder::new();
-    let opening = Store::open(&folder, None, ENDLESS).await.unwrap();
+    let opening = Store::open(&folder, prima::HomeId::mint([1; 10]), None, ENDLESS)
+        .await
+        .unwrap();
     let store = opening.store;
     let one = [("n", Value::Integer(1))];
     let grow = move |n| [("n", Value::Integer(n))];

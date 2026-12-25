@@ -45,6 +45,8 @@ const READERS: usize = 3;
 
 /// What an opening goes by.
 pub(crate) struct Terms<'d> {
+    /// Which home is opened. A file that is made is this one's.
+    pub(crate) home: HomeId,
     pub(crate) floor: Option<Generation>,
     pub(crate) domains: &'d [DomainSpec],
     pub(crate) times: Arc<dyn Times>,
@@ -330,7 +332,7 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
     if found.is_none() {
         let first = (ARCA, 1, &ARCA_MIGRATIONS[0]);
         schema::migrate(db, first, here.wall_ms).map_err(stopped("migrations"))?;
-        let home = HomeId::mint((terms.random)());
+        let home = terms.home;
         let made = number(here.wall_ms).and_then(|at| {
             db.run(
                 "INSERT INTO server_meta (id, home_id, created_at) VALUES (1, ?, ?)",
@@ -339,6 +341,12 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
         });
         made.map_err(stopped("server_meta"))?;
     }
+    let home = read_home(db).and_then(|home| read_back(home.ok_or(())));
+    let home = home.map_err(stopped("server_meta"))?;
+    // Refused before its generation is raised: nothing of it is written.
+    if home != terms.home {
+        return Err(OpenError::AnotherHome);
+    }
     let claim = Claim {
         activation: Activation::mint(here.wall_ms, (terms.random)()),
         generation,
@@ -346,10 +354,9 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
     let lease = ending(Lease::taken(row, claim, &here));
     let written = lease.and_then(|lease| write_lease(db, &lease));
     written.map_err(stopped("leases"))?;
-    let home = read_home(db).and_then(|home| read_back(home.ok_or(())));
     Ok(Taken {
         claim,
-        home: home.map_err(stopped("server_meta"))?,
+        home,
         standing: match (found, marker) {
             (_, Some(id)) => FileStanding::RestoreDeclared(id),
             (Some(_), None) => FileStanding::Continued,
@@ -549,6 +556,7 @@ mod tests {
     async fn an_opening_believes_in_its_lease_as_long_as_the_file_says() {
         let times = Arc::new(Slow(AtomicU64::new(0)));
         let terms = Terms {
+            home: HomeId::mint([0; 10]),
             floor: None,
             domains: &[],
             times: times.clone(),

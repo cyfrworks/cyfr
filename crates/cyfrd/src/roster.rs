@@ -94,6 +94,7 @@ pub(crate) struct Owners {
     pub(crate) compendium: Arc<Compendium>,
     pub(crate) opus: Arc<Opus>,
     pub(crate) aqua: Arc<Aqua>,
+    #[expect(dead_code, reason = "Memory answers no operation in this release")]
     pub(crate) aqua_memory: Arc<AquaMemory>,
 }
 
@@ -221,6 +222,7 @@ impl Roster {
     }
 
     /// The names of the operations it answers and of the streams it opens.
+    #[cfg(test)]
     pub(crate) fn names(&self) -> (Vec<String>, Vec<String>) {
         let operations = self
             .table

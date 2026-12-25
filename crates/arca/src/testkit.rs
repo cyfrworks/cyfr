@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use prima::{AthanorId, Generation, PersonId, Revision, ScopeId, Seq, SharedThreadId};
+use prima::{AthanorId, Generation, HomeId, PersonId, Revision, ScopeId, Seq, SharedThreadId};
 
 use crate::domain::{DomainSpec, Statements, TableScope};
 use crate::engine::Times;
@@ -78,6 +78,7 @@ pub fn clock() -> Clock {
 
 fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]) -> Terms<'d> {
     Terms {
+        home: HomeId::mint([0; 10]),
         floor,
         domains,
         times: Arc::new(clock.clone()),

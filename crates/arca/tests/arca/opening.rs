@@ -8,7 +8,7 @@ use std::fs::Permissions;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use arca::{FileStanding, LeaseLost, OpenError};
-use prima::{Generation, RestoreId};
+use prima::{Generation, HomeId, RestoreId};
 
 use super::*;
 
@@ -671,4 +671,22 @@ async fn what_was_purged_is_not_in_the_file() {
     assert_eq!(purged.await, Ok(arca::Purged::Done));
     opening.lease.release().await.unwrap();
     assert_eq!(holds(&folder), 0);
+}
+
+#[tokio::test]
+async fn a_folder_is_one_homes_and_is_never_opened_as_another() {
+    let folder = Folder::new();
+    let [home, other] = [1, 2].map(|n| HomeId::mint([n; 10]));
+    let first = Store::open(&folder, home, None, &[]).await.unwrap();
+    // The file that is made is the home's that was asked for.
+    assert_eq!(first.store.home(), home);
+    first.lease.release().await.unwrap();
+    let before = files(&folder);
+    let refused = Store::open(&folder, other, None, &[]).await;
+    assert_eq!(refused.err(), Some(OpenError::AnotherHome));
+    assert_eq!(files(&folder), before);
+    let again = Store::open(&folder, home, None, &[]).await.unwrap();
+    assert_eq!(again.store.home(), home);
+    assert_eq!(again.store.generation().get(), 2);
+    again.lease.release().await.unwrap();
 }
