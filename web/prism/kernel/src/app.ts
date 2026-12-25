@@ -90,7 +90,7 @@ export class Bridge {
       stream,
       args,
       {
-        ev: (seq, data) => this.#tell({ t: "ev", id, seq, data }),
+        ev: (seq, data) => this.#tell({ t: "ev", id, seq: String(seq), data }),
         end: (reason) => {
           this.#streams.delete(id);
           this.#tell({ t: "end", id, reason });

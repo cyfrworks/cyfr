@@ -65,7 +65,8 @@ test("what the application may ask is carried, and answered to the one that aske
   home.say({ t: "end", id: 2, reason: "gap" });
   await settle();
   assert.deepEqual(told, [
-    { t: "ev", id: 8, seq: 4, data: { turn: { id: "x", state: "working" } } },
+    // A place goes to the application as text, which is how it hands one back as a cursor.
+    { t: "ev", id: 8, seq: "4", data: { turn: { id: "x", state: "working" } } },
     { t: "end", id: 8, reason: "gap" },
     { t: "ret", id: 7, ok: { sent: { seq: 4 } } },
   ]);

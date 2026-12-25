@@ -249,6 +249,34 @@ test("a card that no longer waits is taken down, whatever its last word leaves o
   }
 });
 
+test("a card a browser closes while it is still asked is shown again at once, and takes no approving click as it comes back", async () => {
+  const { layer, dialog, button, home, document, wait } = layered();
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").length;
+  layer.take(line);
+  layer.take(fresh);
+  wait(GUARD_MS);
+  // Escape, pressed again: the browser closes the dialog whatever the page said to its cancel.
+  for (const shows of [2, 3, 4]) {
+    dialog.close();
+    await settle();
+    assert.deepEqual([dialog.open, dialog.shows, document.activeElement], [true, shows, button("Deny")]);
+    button("Allow once").click();
+    assert.equal(settles(), 0);
+    wait(GUARD_MS - 1);
+  }
+  wait(1);
+  button("Allow once").click();
+  assert.equal(settles(), 1);
+
+  // Put over a notice, it is shown once more and no oftener, and with nothing asked any more it stays closed.
+  layer.raise();
+  await settle();
+  assert.deepEqual([dialog.open, dialog.shows], [true, 5]);
+  layer.clear();
+  await settle();
+  assert.deepEqual([dialog.open, dialog.shows], [false, 5]);
+});
+
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {
   const { layer, dialog } = layered();
   layer.take({ ...line, verdicts: [] });

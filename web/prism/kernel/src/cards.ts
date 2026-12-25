@@ -105,8 +105,15 @@ export class SystemLayer {
 
   constructor(answers: Answers) {
     this.#answers = answers;
-    // Only an answer closes a card.
+    // Only an answer closes a card. A browser closes one all the same when Escape is pressed again, or before
+    // anything else was: a card that is still asked is shown again as it closes, its approving answers waiting anew.
     this.dialog.addEventListener("cancel", (event) => event.preventDefault());
+    this.dialog.addEventListener("close", () => {
+      if (!this.#shown || this.dialog.open) return;
+      this.dialog.showModal();
+      this.rearm();
+      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus();
+    });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
 

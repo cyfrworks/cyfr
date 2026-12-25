@@ -27,7 +27,7 @@ export type ToKernel =
 export type ToApp =
   | { t: "ret"; id: number; ok: unknown }
   | { t: "ret"; id: number; refusal: Rejection }
-  | { t: "ev"; id: number; seq: string | number; data: unknown }
+  | { t: "ev"; id: number; seq: string; data: unknown }
   | { t: "end"; id: number; reason: string }
   | { t: "sys_state"; open: boolean; waiting: number }
   | { t: "frame_verb"; frame_id: string; verb: "ready" | "title" | "close"; args: object };

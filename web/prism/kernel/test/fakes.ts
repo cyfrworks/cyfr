@@ -223,9 +223,10 @@ export class FakeElement {
     this.open = true;
   }
 
+  /** Closes it now, and tells of it after, as a browser does: what closed may be open again by then. */
   close(): void {
     this.open = false;
-    this.dispatch("close");
+    queueMicrotask(() => this.dispatch("close"));
   }
 }
 

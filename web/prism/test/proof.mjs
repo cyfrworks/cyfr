@@ -168,6 +168,27 @@ async function slice() {
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system").open), false);
   step("a message is sent and its turn streams; the line card stands still for its guard, and is settled by the kernel");
 
+  // Escape closes a dialog whatever its page says, pressed again or before anything else was: a card comes straight back.
+  const kept = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
+  const standing = () => {
+    const dialog = document.querySelector("dialog.system");
+    return [dialog.open, dialog.matches(":modal"), dialog.querySelector("h2").textContent, document.activeElement?.className];
+  };
+  for (let press = 1; press <= 3; press++) {
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(60);
+    assert.deepEqual(await page.call(KERNEL, standing), [true, true, "Send a request?", "safe"], `after Escape ${press}`);
+  }
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  await sleep(100);
+  assert.equal(await page.call(KERNEL, says, CARD, "Send a request?"), true, "a card that just came back takes no approving click");
+  await sleep(GUARD_MS);
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  assert.equal(await within(kept, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("Escape pressed three times closes no card: it stays asked, in the top layer, and is answered after its guard");
+
   await page.call(APP, say, "And tomorrow?");
   await page.waitFor(KERNEL, "the card", says, CARD, "Send your OpenAI key?");
   assert.equal(await page.call(APP, () => document.querySelector(".asking").hidden), false);
