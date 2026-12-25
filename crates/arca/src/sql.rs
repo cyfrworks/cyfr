@@ -194,6 +194,12 @@ impl<'s> Text<'s> {
             .collect()
     }
 
+    /// Whether it joins rows by columns it does not write out as a condition.
+    pub(crate) fn joins_unsaid(&self) -> bool {
+        let mut words = self.tokens.iter();
+        words.any(|token| token.word("natural") || token.word("using"))
+    }
+
     /// The parameter this is, if it is one and nothing else.
     pub(crate) fn param(&self) -> Option<&'s str> {
         match self.tokens[..] {

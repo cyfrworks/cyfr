@@ -12,6 +12,7 @@ use crate::db::Db;
 use crate::domain::{DomainSpec, SearchIndex, Shape, Statement, Table};
 use crate::event::ConsumerSpec;
 use crate::guard::{Mode, OWN, Reach, SCOPE, owner};
+use crate::holding::{Referring, Refers};
 use crate::schema::{self, Problem, Reference};
 use crate::sql::{self, Text};
 
@@ -58,6 +59,7 @@ pub(crate) struct Plans {
     purges: HashMap<&'static str, Vec<Purge>>,
     /// The kinds of record this home's domains said they emit.
     pub(crate) emits: Vec<&'static str>,
+    pub(crate) blobs: Referring,
 }
 
 impl Plans {
@@ -81,6 +83,11 @@ impl Plans {
             plans.purges.insert(domain.prefix, purges(db, domain)?);
             let kinds = domain.emits.iter().map(|kind| kind.name());
             plans.emits.extend(kinds);
+        }
+        plans.blobs = referring(domains);
+        for sql in plans.blobs.all() {
+            db.judge(Mode::Own, sql, |_| ())
+                .map_err(|why| Problem::new("blobs", why))?;
         }
         Ok(plans)
     }
@@ -109,6 +116,23 @@ impl Plans {
     pub(crate) fn purge(&self, domain: &'static str) -> Option<&[Purge]> {
         self.purges.get(domain).map(Vec::as_slice)
     }
+}
+
+/// What asks every column that keeps a blob, of every domain.
+fn referring(domains: &[DomainSpec]) -> Referring {
+    let declared = domains.iter().flat_map(|domain| {
+        let columns = domain.blobs.iter();
+        columns.filter_map(|it| {
+            let table = domain.tables.iter().find(|table| table.name == it.table)?;
+            Some(Refers {
+                table: sql::name(it.table),
+                owner: sql::name(owner(table.scope)?),
+                digest: sql::name(it.digest),
+                holder: sql::name(it.holder),
+            })
+        })
+    });
+    Referring::by(&declared.collect::<Vec<_>>())
 }
 
 /// What a prepared statement takes, and what it answers with.
@@ -158,6 +182,11 @@ fn named(db: &Db, real: &Real, domain: &DomainSpec, text: &Text<'_>) -> Result<R
     for name in text.names().filter(|name| real.has(name)) {
         let scope = db.names.shown(domain.prefix, &name);
         reach.add(scope.ok_or_else(|| format!("it names {name}, which it may not read"))?);
+        if db.names.is_lent(domain.prefix, &name) && text.joins_unsaid() {
+            // SQLite does not tell of the columns such a join matches, and one
+            // of them may be what the other domain keeps to itself.
+            return Err(format!("it joins {name} by columns it does not say"));
+        }
     }
     Ok(reach)
 }
@@ -405,9 +434,7 @@ fn purges(db: &Db, domain: &DomainSpec) -> Result<Vec<Purge>, Problem> {
             let found = schema::references(db, table.name)
                 .and_then(|references| Ok((references, schema::columns(db, table.name)?)));
             let (references, columns) = found.map_err(|why| Problem::new(table.name, why))?;
-            let mut key: Vec<_> = columns.iter().filter(|column| column.key > 0).collect();
-            key.sort_by_key(|column| column.key);
-            let key: Vec<_> = key.iter().map(|column| column.name.clone()).collect();
+            let key = schema::primary(&columns);
             left.push((table, owner, key, references));
         }
     }
@@ -447,10 +474,10 @@ fn purge(table: &Table, owner: &str, key: &[String], references: &[Reference]) -
         .iter()
         .filter(|it| it.parent.eq_ignore_ascii_case(table.name));
     let last = within.map(|reference| {
-        let pairs = reference.columns.iter().map(|(from, to)| {
-            let to = to.as_ref().unwrap_or(from);
-            format!("child.{} = gone.{}", sql::name(from), sql::name(to))
-        });
+        // One that names no column is to the primary key, each to its own.
+        let pairs = reference.columns.iter().zip(reference.target(key));
+        let pairs = pairs
+            .map(|((from, _), to)| format!("child.{} = gone.{}", sql::name(from), sql::name(&to)));
         format!(
             " AND NOT EXISTS (SELECT 1 FROM main.{} AS child WHERE {} AND ({}) <> ({}))",
             sql::name(table.name),

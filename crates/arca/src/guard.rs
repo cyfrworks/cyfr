@@ -10,7 +10,7 @@ use std::sync::Arc;
 use prima::ScopeId;
 use rusqlite::hooks::{AuthAction, AuthContext};
 
-use crate::domain::{DomainSpec, SearchIndex, Table, TableScope};
+use crate::domain::{DomainSpec, Export, SearchIndex, Table, TableScope};
 
 /// The view of a tenant's table that shows one scope's rows.
 pub(crate) const OWN: &str = "own_";
@@ -146,7 +146,9 @@ pub(crate) const fn owner(scope: TableScope) -> Option<&'static str> {
 pub(crate) struct Names {
     tables: HashMap<&'static str, (&'static str, Table)>,
     indexes: Vec<(&'static str, &'static SearchIndex)>,
-    prefixes: Vec<&'static str>,
+    /// Each domain, and those below it whose exported keys it may read.
+    prefixes: Vec<(&'static str, &'static [&'static str])>,
+    exports: Vec<&'static Export>,
 }
 
 /// What SQLite calls a table, as its schema does.
@@ -166,7 +168,8 @@ impl Names {
         Self {
             tables: tables.collect(),
             indexes: indexes.collect(),
-            prefixes: domains.iter().map(|domain| domain.prefix).collect(),
+            prefixes: domains.iter().map(|it| (it.prefix, it.after)).collect(),
+            exports: domains.iter().flat_map(|domain| domain.exports).collect(),
         }
     }
 
@@ -177,8 +180,9 @@ impl Names {
     /// The domain whose name this is: `aqua_memory_items` is not `aqua_`'s
     /// where there is an `aqua_memory_`.
     pub(crate) fn domain(&self, name: &str) -> Option<&'static str> {
-        let own = self.prefixes.iter().filter(|it| name.starts_with(**it));
-        own.max_by_key(|it| it.len()).copied()
+        let prefixes = self.prefixes.iter().map(|(prefix, _)| *prefix);
+        let own = prefixes.filter(|it| name.starts_with(it));
+        own.max_by_key(|it| it.len())
     }
 
     /// The index `name` is, or is kept in.
@@ -239,15 +243,38 @@ impl Names {
     }
 
     /// The kind of table a domain's text reaches by naming `name`, or none
-    /// where it may not. A tenant's table is named by its view alone, and
-    /// only the domain's own views and tables are named at all.
+    /// where it may not. A tenant's table is named by its view alone. Besides
+    /// the domain's own views and tables, those views are named of a domain
+    /// below it whose table exports a key: what is read of one is that key.
     pub(crate) fn shown(&self, domain: &'static str, name: &str) -> Option<TableScope> {
         let (view, name) = match name.strip_prefix(OWN) {
             Some(name) => (true, name),
             None => (false, name),
         };
         let (of, table) = self.table(name)?;
-        (of == domain && view == owner(table.scope).is_some()).then_some(table.scope)
+        let named_so = view == owner(table.scope).is_some();
+        let own = of == domain || (view && self.lends(domain, of, table.name));
+        (named_so && own).then_some(table.scope)
+    }
+
+    /// Whether `domain` is above `of` and that one's `table` exports a key.
+    fn lends(&self, domain: &str, of: &str, table: &str) -> bool {
+        let mut prefixes = self.prefixes.iter();
+        let below = prefixes.any(|(it, after)| *it == domain && after.contains(&of));
+        below && self.exports.iter().any(|export| export.table == table)
+    }
+
+    /// Whether `name` is the view of another domain's table, of which
+    /// `domain` reads the exported keys alone.
+    pub(crate) fn is_lent(&self, domain: &str, name: &str) -> bool {
+        let table = name.strip_prefix(OWN).and_then(|name| self.table(name));
+        table.is_some_and(|(of, table)| of != domain && self.lends(domain, of, table.name))
+    }
+
+    /// Whether `column` is of a key the table of the view `name` exports.
+    fn is_exported(&self, name: &str, column: &str) -> bool {
+        let mut exports = self.exports.iter();
+        exports.any(|it| name.strip_prefix(OWN) == Some(it.table) && it.key.contains(&column))
     }
 
     /// What `shown` says of a name, held of each thing SQLite does with it.
@@ -278,7 +305,10 @@ impl Names {
                 let unused = column_name.is_empty();
                 let its_view_reads = by == Some(name.as_str()) && !unused;
                 let of_a_with = unused && asked.database_name.is_none() && withs.contains(&name);
-                its_view_reads || of_a_with || self.shown(domain, &name).is_some()
+                let shown = self.shown(domain, &name).is_some();
+                let kept = self.is_lent(domain, &name) && !unused;
+                let named = shown && (!kept || self.is_exported(&name, &plain(column_name)));
+                its_view_reads || of_a_with || named
             }
             _ => false,
         }

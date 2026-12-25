@@ -16,6 +16,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Stateme
 
 use crate::error::StoreError;
 use crate::guard::{Mode, Names, SCOPE};
+use crate::points::Point;
 
 /// How long a transaction waits for one of another process.
 const PATIENCE: Duration = Duration::from_millis(250);
@@ -220,8 +221,10 @@ impl Db {
     /// left. It waits for nobody.
     pub(crate) fn fold(&self) -> rusqlite::Result<()> {
         self.conn.busy_timeout(Duration::ZERO)?;
-        let folded = self.under(Mode::Own, None, |conn| {
-            conn.wal_checkpoint_v2(Some("main"), CheckpointMode::TRUNCATE)
+        let folded = Point::Fold.passing(|| {
+            self.under(Mode::Own, None, |conn| {
+                conn.wal_checkpoint_v2(Some("main"), CheckpointMode::TRUNCATE)
+            })
         });
         self.conn.busy_timeout(PATIENCE)?;
         folded.map(drop)
@@ -231,6 +234,11 @@ impl Db {
     /// write of it was stopped or found no room.
     pub(crate) fn in_transaction(&self) -> bool {
         !self.conn.is_autocommit()
+    }
+
+    /// Keeps what the open transaction did. Nothing else does.
+    pub(crate) fn commit(&self, at: Point) -> rusqlite::Result<()> {
+        at.passing(|| self.run("COMMIT", [])).map(drop)
     }
 
     /// Arca's own statement, which changes rows. It says how many.
