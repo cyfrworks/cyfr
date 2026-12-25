@@ -126,39 +126,56 @@ pub struct StandingCaller {
 /// An attempt of a run, as Opus says one calls. The Gate believes none of it
 /// until Opus's own rows say that this is the attempt it holds open, for
 /// this person (`ExecutionFences`): when it decides, and again in every
-/// transaction the call enters.
+/// transaction the call enters. `standing` is the one the run was started
+/// by, if its person did not start it themselves. Opus says which it was,
+/// and Sanctum's own rows say, at each of those times, whether it acts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunClaim {
     run: RunId,
     attempt: Generation,
     principal: PersonId,
+    standing: Option<StandingId>,
 }
 
 impl RunClaim {
-    pub const fn new(run: RunId, attempt: Generation, principal: PersonId) -> Self {
+    pub const fn new(
+        run: RunId,
+        attempt: Generation,
+        principal: PersonId,
+        standing: Option<StandingId>,
+    ) -> Self {
         Self {
             run,
             attempt,
             principal,
+            standing,
         }
     }
 }
 
 /// A step of a turn, as Aqua says one calls. It is believed as a `RunClaim`
-/// is, by Aqua's own rows.
+/// is, by Aqua's own rows and, for the standing it was started by, by
+/// Sanctum's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TurnClaim {
     turn: TurnId,
     fence: Generation,
     person: PersonId,
+    standing: Option<StandingId>,
 }
 
 impl TurnClaim {
-    pub const fn new(turn: TurnId, fence: Generation, person: PersonId) -> Self {
+    pub const fn new(
+        turn: TurnId,
+        fence: Generation,
+        person: PersonId,
+        standing: Option<StandingId>,
+    ) -> Self {
         Self {
             turn,
             fence,
             person,
+            standing,
         }
     }
 }
@@ -217,6 +234,18 @@ impl Caller {
             Self::Standing(caller) => Some(caller.person),
             Self::Run(claim) => Some(claim.principal),
             Self::Turn(claim) => Some(claim.person),
+        }
+    }
+
+    /// The standing the caller acts by: a paired chat's own, or the one that
+    /// started the attempt or the step. None for what a person does, or
+    /// started, themselves.
+    pub fn standing(&self) -> Option<StandingId> {
+        match self {
+            Self::Anonymous(_) | Self::Person(_) => None,
+            Self::Standing(caller) => Some(caller.standing),
+            Self::Run(claim) => claim.standing,
+            Self::Turn(claim) => claim.standing,
         }
     }
 
@@ -400,7 +429,7 @@ fn resource(decl: &OpDecl, args: &RawValue) -> Option<String> {
 pub(crate) struct Found {
     pub(crate) person: PersonId,
     pub(crate) athanor: AthanorId,
-    /// The standing it called by, for one that acts for its person.
+    /// The standing it acts by (`Caller::standing`).
     pub(crate) via: Option<StandingId>,
     /// The revisions of the rows it stood on.
     pub(crate) standing: StandingRev,
@@ -612,15 +641,26 @@ pub(crate) trait Judge: Send + Sync {
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
-    /// The same steps for a stream of `met`'s reach, and what is cancelled
-    /// when a row it stood on changes.
+    /// The same steps for a stream of `met`'s reach.
     fn open(
         &self,
         core: &Core,
         tx: &ReadTx<'_>,
         decl: &'static StreamDecl,
         met: &Met,
-    ) -> Result<(Found, Token), Refusal>;
+    ) -> Result<Found, Refusal>;
+
+    /// What is cancelled once `person` may act no more, by `via` or at all,
+    /// or sits in `thread` no more. It says nothing of a right that ended
+    /// before: whoever is to be told takes it first, and reads the rows
+    /// after.
+    fn watch(
+        &self,
+        core: &Core,
+        person: PersonId,
+        via: Option<StandingId>,
+        thread: Option<SharedThreadId>,
+    ) -> Token;
 
     /// Once and recorded, in one write. The key of a call that is made
     /// `once` is its person's, and an admitted call holds it. One refused
@@ -1035,13 +1075,22 @@ impl Gate {
         let subject: S::Subject = shaped(&subject.0)?;
         let reach = Reach::of(S::DECL.scope, S::thread(&subject))?;
         met.reach = Some(reach);
+        let thread = match reach {
+            Reach::Shared(thread) => Some(thread),
+            Reach::Own | Reach::Unscoped => None,
+        };
+        let judge = &self.core.judge;
+        let revoked = met
+            .caller
+            .person()
+            .map(|person| judge.watch(&self.core, person, met.caller.standing(), thread));
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
-            let (found, revoked) = core.judge.open(&core, tx, S::DECL, &asked)?;
-            Ok::<_, Refusal>((core.stands(tx, &asked.caller, found)?, revoked))
+            let found = core.judge.open(&core, tx, S::DECL, &asked)?;
+            core.stands(tx, &asked.caller, found)
         });
-        let (basis, revoked) = found.await?;
-        Ok((subject, basis, revoked, reach))
+        let basis = found.await?;
+        Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
     }
 
     /// Makes one call by name, from any plane. A name the catalog does not
@@ -1296,8 +1345,7 @@ impl<S: Stream> Grant<S> {
         self.basis.found.person
     }
 
-    /// The standing the subscription was opened by, for one that acts for
-    /// its person.
+    /// The standing the subscription was opened by (`Caller::standing`).
     pub(crate) fn via(&self) -> Option<StandingId> {
         self.basis.found.via
     }

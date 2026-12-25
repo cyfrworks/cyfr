@@ -46,7 +46,7 @@ pub mod testing;
 use std::sync::Arc;
 
 use arca::{AthanorGrant, SeatCheck, SecurityCap, Store, Tx, WriteTx};
-use prima::task::{BoxFuture, Exit, Tasks};
+use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{Channels, Pairing};
@@ -258,6 +258,18 @@ impl Sanctum {
     ) -> Result<SeatCheck<'x>, Refusal> {
         let basis = self.core.continuing(tx, person, claim, standing)?;
         self.core.seat(tx, &basis, thread)
+    }
+
+    /// What is cancelled once an attempt or a step of `person`'s that
+    /// `standing` started, or they themselves, may go on no more: the home
+    /// lets them in no more, their athanor is archived, or that standing no
+    /// longer acts. A browser that signs out cancels nothing.
+    ///
+    /// Whoever waits on such work takes this before `enter_execution` or
+    /// `seat_execution`. A right that ended by then is refused there, and one
+    /// that ends later cancels this.
+    pub fn watch_execution(&self, person: PersonId, standing: Option<StandingId>) -> Token {
+        self.core.judge.watch(&self.core, person, standing, None)
     }
 
     /// What starts work a caller does not wait for.

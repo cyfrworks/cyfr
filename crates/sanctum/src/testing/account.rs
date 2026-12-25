@@ -18,7 +18,8 @@ use prima::json;
 use prima::task::BoxFuture;
 use prima::testkit::{text, vectors};
 use prima::{Class, Reason, Refusal};
-use sanctum::DirectoryTransport;
+
+use crate::DirectoryTransport;
 
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";

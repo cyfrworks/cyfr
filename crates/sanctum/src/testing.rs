@@ -49,6 +49,10 @@ use crate::source::{Items, Source};
 use crate::tables::Rows;
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
+
+mod account;
+
+pub use account::{Account, Directory, alice, bob, request};
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -161,7 +165,8 @@ struct Taken {
 }
 
 impl Rights {
-    /// The home lets `person` in no more. Every stream of theirs ends.
+    /// The home lets `person` in no more. Every stream of theirs ends, and
+    /// so does what they started.
     pub fn deny(&self, person: PersonId) {
         let mut taken = lock(&self.0);
         taken.denied.insert(person);
@@ -479,14 +484,10 @@ impl Allow {
             .person()
             .filter(|person| self.people.all().any(|it| it == *person));
         let person = known.ok_or(NOBODY)?;
-        let via = match &met.caller {
-            Caller::Standing(caller) => Some(caller.standing),
-            Caller::Anonymous(_) | Caller::Person(_) | Caller::Run(_) | Caller::Turn(_) => None,
-        };
         let found = Found {
             person,
             athanor: athanor_of(person),
-            via,
+            via: met.caller.standing(),
             standing: REV,
         };
         if lock(&self.rights.0).denied.contains(&person) {
@@ -550,13 +551,18 @@ impl Judge for Allow {
         _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
         met: &Met,
-    ) -> Result<(Found, Token), Refusal> {
-        let thread = match met.reach {
-            Some(Reach::Shared(thread)) => Some(thread),
-            Some(Reach::Own | Reach::Unscoped) | None => None,
-        };
+    ) -> Result<Found, Refusal> {
         self.found(met)
-            .map(|found| (found, self.rights.opened(found.person, thread)))
+    }
+
+    fn watch(
+        &self,
+        _core: &Core,
+        person: PersonId,
+        _via: Option<StandingId>,
+        thread: Option<SharedThreadId>,
+    ) -> Token {
+        self.rights.opened(person, thread)
     }
 
     fn record<'a>(
@@ -707,8 +713,19 @@ impl Judge for Refuse {
         _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
         _met: &Met,
-    ) -> Result<(Found, Token), Refusal> {
+    ) -> Result<Found, Refusal> {
         Err(self.why.clone())
+    }
+
+    /// Nobody has a right here that could end.
+    fn watch(
+        &self,
+        _core: &Core,
+        _person: PersonId,
+        _via: Option<StandingId>,
+        _thread: Option<SharedThreadId>,
+    ) -> Token {
+        Token::default()
     }
 
     fn record<'a>(
@@ -878,7 +895,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
 }
 
 /// The home lets `person` in no more: what an administrator's denial does
-/// to their row.
+/// to their row, and to what they opened or started.
 pub async fn deny(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let denied = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -891,9 +908,28 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
         Ok::<_, Refusal>(())
     });
     denied.await.expect("the person's row is written");
+    sanctum.core.rights.end_person(person);
 }
 
-/// `standing` acts no more: paused, or revoked when it is `for_good`.
+/// `person`'s athanor is archived, as it is when they are denied and when
+/// they leave.
+pub async fn archive(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let archived = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.athanor_of(person)? {
+            row.live = false;
+            row.rev += 1;
+            rows.set_athanor(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    archived.await.expect("the athanor's row is written");
+    sanctum.core.rights.end_person(person);
+}
+
+/// `standing` acts no more: paused, or revoked when it is `for_good`. What
+/// it opened or started ends.
 pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
     let core = sanctum.core.clone();
     let stopped = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -910,6 +946,7 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
         Ok::<_, Refusal>(())
     });
     stopped.await.expect("the standing's row is written");
+    sanctum.core.rights.end_standing(standing);
 }
 
 /// Hands Sanctum's own consumer the next record it is owed.

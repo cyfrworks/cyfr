@@ -14,7 +14,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["arca/testkit"]
+testkit = ["arca/testkit", "prima/testkit"]
 
 [dependencies]
 arca.workspace = true

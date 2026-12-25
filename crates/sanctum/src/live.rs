@@ -65,8 +65,13 @@ const CHANNEL_CALLS: [&str; 3] = ["message.send", "thread.stop", "system.settle"
 /// says.
 const CHANNEL_READS: [&str; 2] = ["system.cards", "thread.events"];
 
-/// One token for everyone who reads by the same right: cancelled when that
-/// right is taken away, and never before.
+/// One token for everyone who reads or works by the same right: cancelled
+/// when that right is taken away, and never before.
+///
+/// Whether a right stands is the rows' to say. This only wakes whoever waits,
+/// so a right that acted is ended here once the change to its rows has
+/// committed, and a token is taken before they are read: whoever took one by
+/// then is told, and whoever takes one later reads that the right is gone.
 #[derive(Default)]
 pub(crate) struct Rights(Mutex<Held>);
 
@@ -77,27 +82,35 @@ impl Rights {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What is cancelled when `person` may read no more, by `via` or at all.
+    /// What is cancelled when `person` may act no more, by `via` or at all.
     fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
         let mut held = self.held();
         let (_, token) = held.entry((person, via)).or_insert_with(Token::new);
         token.clone()
     }
 
-    /// Ends what was opened by `standing`. What is opened by it afterwards,
-    /// if it ever acts again, is not ended by this.
+    /// Ends what was opened or started by `standing`. What is by it
+    /// afterwards, if it ever acts again, is not ended by this.
     pub(crate) fn end_standing(&self, standing: StandingId) {
-        let mut held = self.held();
-        let ended: Vec<_> = held
-            .keys()
-            .filter(|(_, via)| *via == Some(standing))
-            .copied()
-            .collect();
-        for key in ended {
-            if let Some((canceller, _)) = held.remove(&key) {
+        self.end(|_, via| via == Some(standing));
+    }
+
+    /// Ends what `person` opened or started, themselves or by any standing
+    /// of theirs. Whatever denies them or archives their athanor calls it.
+    /// What is theirs afterwards, if they are ever let in again, is not
+    /// ended by this.
+    pub(crate) fn end_person(&self, person: PersonId) {
+        self.end(|whose, _| whose == person);
+    }
+
+    fn end(&self, ends: impl Fn(PersonId, Option<StandingId>) -> bool) {
+        self.held().retain(|(person, via), (canceller, _)| {
+            let ended = ends(*person, *via);
+            if ended {
                 canceller.cancel();
             }
-        }
+            !ended
+        });
     }
 }
 
@@ -174,9 +187,13 @@ impl Asked {
             (Caller::Person(_), CallerClass::Key) | (Caller::Standing(_), CallerClass::Person) => {
                 return Err(NOT_THIS_CALLER);
             }
-            // An attempt and a step act as their person. That they are open
-            // is the Gate's own to hold them to.
-            (Caller::Run(_) | Caller::Turn(_), _) => (self.caller.person().ok_or(NOBODY)?, None),
+            // An attempt and a step act as their person, for as long as the
+            // standing that started them does. That they are open is the
+            // Gate's own to hold them to.
+            (Caller::Run(_) | Caller::Turn(_), _) => {
+                let person = self.caller.person().ok_or(NOBODY)?;
+                (person, self.caller.standing())
+            }
         };
         let found = whose(&rows, person, via)?;
         match self.reach {
@@ -191,7 +208,9 @@ impl Asked {
             }
             Some(Reach::Own | Reach::Unscoped) | None => {}
         }
-        if via.is_some() {
+        // What a chat may ask for itself. A step it started calls on a plane
+        // of its own, and is held above to the chat's standing alone.
+        if matches!(self.caller, Caller::Standing(_)) {
             let within = match &self.named {
                 Named::Operation(name) => CHANNEL_CALLS.contains(&name.as_str()),
                 Named::Stream(name) => CHANNEL_READS.contains(&name.as_str()),
@@ -400,10 +419,18 @@ impl Judge for Live {
         tx: &ReadTx<'_>,
         decl: &'static StreamDecl,
         met: &Met,
-    ) -> Result<(Found, Token), Refusal> {
-        let asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
-        let found = asked.found(core, tx)?;
-        Ok((found, core.rights.of(found.person, found.via)))
+    ) -> Result<Found, Refusal> {
+        Asked::of(met, decl.caller, decl.scope, decl.kernel_only).found(core, tx)
+    }
+
+    fn watch(
+        &self,
+        core: &Core,
+        person: PersonId,
+        via: Option<StandingId>,
+        _thread: Option<SharedThreadId>,
+    ) -> Token {
+        core.rights.of(person, via)
     }
 
     fn record<'a>(
