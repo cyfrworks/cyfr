@@ -55,15 +55,7 @@ export interface Card {
 /** An approving answer takes no click this soon after its card is shown. */
 export const GUARD_MS = 400;
 
-const words: Record<Verdict, string> = {
-  deny: "Deny",
-  cancel: "Cancel",
-  dismiss: "Dismiss",
-  allow_once: "Allow once",
-  allow_always: "Always allow",
-  approve: "Approve",
-  sign: "Sign",
-};
+const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", approve: "Approve", sign: "Sign" };
 const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
 const said = (value: unknown) => typeof value === "string" && value !== "";
 
@@ -82,8 +74,10 @@ export function readCard(value: unknown): Card | undefined {
     [sentence, line, app, operation, payload].every((text) => text === undefined || typeof text === "string") &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&
-    // A card to sign that names nothing to sign is none, and neither is an app's request that names no app or nothing to do.
+    // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done,
+    // nor an app's request that does not name its app, its operation and what exactly it would send.
     (offered.includes("sign") ? said(signing) : signing === undefined) &&
+    ((kind !== "ask" && kind !== "frame_request") || said(payload)) &&
     (kind !== "frame_request" || (said(app) && said(operation))) &&
     Array.isArray(facts) &&
     facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean");
@@ -129,12 +123,17 @@ export class SystemLayer {
     this.#draw();
   }
 
-  /** The card moved or was out of sight: its approving answers wait anew. */
-  rearm(): void {
+  /**
+   * The card moved, was out of sight or was uncovered: its approving answers
+   * wait anew. `back` from the page it was left for to be signed, it is
+   * answered again as if it had not been.
+   */
+  rearm(back = false): void {
+    if (back) this.#busy = false;
     this.#armedAt = this.#answers.now() + GUARD_MS;
   }
 
-  /** Puts an open card over whatever else the kernel opened since. */
+  /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */
   raise(): void {
     if (!this.dialog.open) return;
     this.dialog.close();
@@ -167,10 +166,7 @@ export class SystemLayer {
       button.addEventListener("click", () => void this.#answer(first, verdict, status));
       return button;
     });
-    const facts = first.facts.flatMap((fact) => [
-      el("dt", {}, fact.label),
-      el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value),
-    ]);
+    const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     // Each part is text and nothing else: who asks, the question, what would be done, and its facts.
     const part = (tag: "p" | "code" | "pre", cls: string, text?: string) => (text ? [el(tag, { class: cls }, text)] : []);
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);

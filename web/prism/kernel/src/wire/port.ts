@@ -7,12 +7,7 @@
 
 import type { Rejection } from "./rejection.ts";
 
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type Rect = { x: number; y: number; width: number; height: number };
 
 /** What a frame's data is: the tincture's own, a thread of the person's, or a shared thread. */
 export type FrameBinding = "tincture" | { thread: string } | { shared: string };
@@ -20,14 +15,13 @@ export type FrameBinding = "tincture" | { thread: string } | { shared: string };
 /** The application to the kernel. */
 export type ToKernel =
   | { t: "op"; id: number; op: string; args: object; idem: string }
-  | { t: "sub"; id: number; stream: string; args: object; cursor?: string; credit: number }
+  | { t: "sub"; id: number; stream: string; args: object; cursor?: string | number; credit: number }
   | { t: "unsub"; id: number }
   | { t: "credit"; id: number; n: number }
   | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
   | { t: "close_frame"; frame_id: string }
   | { t: "place_frame"; frame_id: string; rect: Rect; visible: boolean }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" }
-  | { t: "host"; id: number; act: "share_form"; arg?: { subject: string } };
+  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" };
 
 /** The kernel to the application. */
 export type ToApp =
@@ -66,8 +60,8 @@ export const isFrameId = (value: unknown): value is string => typeof value === "
 
 function isBinding(value: unknown): value is FrameBinding {
   if (value === "tincture") return true;
-  const [member, ...rest] = isObject(value) ? Object.keys(value) : [];
-  return (member === "thread" || member === "shared") && rest.length === 0 && text((value as Held)[member], 200);
+  if (!isObject(value) || Object.keys(value).length !== 1) return false;
+  return text(Object.hasOwn(value, "thread") ? value.thread : value.shared, 200);
 }
 
 function isRect(value: unknown): value is Rect {
@@ -78,55 +72,66 @@ function isRect(value: unknown): value is Rect {
   );
 }
 
-const fromApp: Record<string, (m: Held) => boolean> = {
-  op: (m) => only(m, "t", "id", "op", "args", "idem") && count(m.id) && text(m.op, 200) && isObject(m.args) && text(m.idem, 200),
-  sub: (m) =>
-    only(m, "t", "id", "stream", "args", "cursor", "credit") &&
-    count(m.id) &&
-    text(m.stream, 200) &&
-    isObject(m.args) &&
-    (m.cursor === undefined || text(m.cursor, 200)) &&
-    count(m.credit),
-  unsub: (m) => only(m, "t", "id") && count(m.id),
-  credit: (m) => only(m, "t", "id", "n") && count(m.id) && count(m.n),
-  open_frame: (m) => only(m, "t", "id", "entry", "binding") && count(m.id) && text(m.entry, 200) && isBinding(m.binding),
-  close_frame: (m) => only(m, "t", "frame_id") && isFrameId(m.frame_id),
-  place_frame: (m) =>
-    only(m, "t", "frame_id", "rect", "visible") && isFrameId(m.frame_id) && isRect(m.rect) && typeof m.visible === "boolean",
-  host: (m) =>
-    count(m.id) &&
-    (m.act === "share_form"
-      ? only(m, "t", "id", "act", "arg") && (m.arg === undefined || (isObject(m.arg) && only(m.arg, "subject") && text(m.arg.subject, 200)))
-      : only(m, "t", "id", "act") && (m.act === "secret_form" || m.act === "pair_form")),
-};
-
+/** A place in a stream as the home reads one: a number, or the digits of one written the one way. */
+const place = (value: unknown) => count(value) || (typeof value === "string" && /^(0|[1-9]\d{0,18})$/.test(value));
+/** Credit as the home counts it. */
+const credit = (value: unknown) => count(value) && value <= 0xffff_ffff;
 const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
-const fromFrame: Record<string, (m: Held) => boolean> = {
-  verb: (m) =>
-    only(m, "t", "verb", "args") &&
-    (m.verb === "title"
-      ? isObject(m.args) && only(m.args, "title") && text(m.args.title, 200)
-      : (m.verb === "ready" || m.verb === "close") && none(m.args)),
-  invoke: (m) =>
-    only(m, "t", "id", "ref", "fn", "args") &&
-    count(m.id) &&
-    text(m.ref, 200) &&
-    reagent.test(m.ref) &&
-    text(m.fn, 200) &&
-    isObject(m.args),
-  request: (m) => only(m, "t", "id", "operation", "args") && count(m.id) && text(m.operation, 200) && isObject(m.args),
-};
-
-function read<Message>(shapes: Record<string, (m: Held) => boolean>, value: unknown): Message | undefined {
-  if (!isObject(value) || typeof value.t !== "string" || !Object.hasOwn(shapes, value.t)) return undefined;
-  return shapes[value.t]?.(value) ? (value as Message) : undefined;
-}
 
 /** `value` as a message of the application's, or nothing. */
-export const readToKernel = (value: unknown) => read<ToKernel>(fromApp, value);
+export function readToKernel(value: unknown): ToKernel | undefined {
+  return isObject(value) && fromApp(value) ? (value as ToKernel) : undefined;
+}
+
+function fromApp(m: Held): boolean {
+  switch (m.t) {
+    case "op":
+      return only(m, "t", "id", "op", "args", "idem") && count(m.id) && text(m.op, 200) && isObject(m.args) && text(m.idem, 200);
+    case "sub":
+      return (
+        only(m, "t", "id", "stream", "args", "cursor", "credit") &&
+        count(m.id) &&
+        text(m.stream, 200) &&
+        isObject(m.args) &&
+        (m.cursor === undefined || place(m.cursor)) &&
+        credit(m.credit)
+      );
+    case "unsub":
+      return only(m, "t", "id") && count(m.id);
+    case "credit":
+      return only(m, "t", "id", "n") && count(m.id) && credit(m.n);
+    case "open_frame":
+      return only(m, "t", "id", "entry", "binding") && count(m.id) && text(m.entry, 200) && isBinding(m.binding);
+    case "close_frame":
+      return only(m, "t", "frame_id") && isFrameId(m.frame_id);
+    case "place_frame":
+      return only(m, "t", "frame_id", "rect", "visible") && isFrameId(m.frame_id) && isRect(m.rect) && typeof m.visible === "boolean";
+    case "host":
+      return only(m, "t", "id", "act") && count(m.id) && (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form");
+    default:
+      return false;
+  }
+}
 
 /** `value` as a message of a frame's, or nothing. */
-export const readFromFrame = (value: unknown) => read<FromFrame>(fromFrame, value);
+export function readFromFrame(value: unknown): FromFrame | undefined {
+  return isObject(value) && fromFrame(value) ? (value as FromFrame) : undefined;
+}
+
+function fromFrame(m: Held): boolean {
+  switch (m.t) {
+    case "verb":
+      if (!only(m, "t", "verb", "args")) return false;
+      if (m.verb === "title") return isObject(m.args) && only(m.args, "title") && text(m.args.title, 200);
+      return (m.verb === "ready" || m.verb === "close") && none(m.args);
+    case "invoke":
+      return only(m, "t", "id", "ref", "fn", "args") && count(m.id) && text(m.ref, 200) && reagent.test(m.ref) && text(m.fn, 200) && isObject(m.args);
+    case "request":
+      return only(m, "t", "id", "operation", "args") && count(m.id) && text(m.operation, 200) && isObject(m.args);
+    default:
+      return false;
+  }
+}
 
 /** `value` as what the home says to a frame, or nothing. */
 export function readToFrame(value: unknown): ToFrame | undefined {

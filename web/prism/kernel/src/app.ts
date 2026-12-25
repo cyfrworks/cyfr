@@ -22,22 +22,24 @@ export class Bridge {
   readonly #frames: Frames;
   readonly #forms: Forms;
   readonly #tell: (message: ToApp) => void;
+  readonly #asked: () => boolean;
   #ended = false;
 
-  constructor(sync: Sync, frames: Frames, forms: Forms, tell: (message: ToApp) => void) {
-    this.#sync = sync;
-    this.#frames = frames;
-    this.#forms = forms;
+  /** `asked` says whether a card waits for its person: no form is opened over one. */
+  constructor(sync: Sync, frames: Frames, forms: Forms, tell: (message: ToApp) => void, asked: () => boolean) {
+    [this.#sync, this.#frames, this.#forms, this.#asked] = [sync, frames, forms, asked];
     // What an application asked is answered to it alone, and never to the one loaded after it.
     this.#tell = (message) => void (this.#ended || tell(message));
   }
 
-  /** One message of the application's. One that is none is refused where it names a call, and dropped. */
+  /** One message of the application's. One that is none is dropped, and where it names a call or a stream, that is refused or ended. */
   heard(data: unknown): void {
     const message = readToKernel(data);
     if (!message) {
-      if (isObject(data) && count(data.id)) this.#answer(data.id, { refusal: refused("invalid_argument", "malformed", "That is no message of an application's.") });
-      return;
+      // `unsub` and `credit` number a stream and wait for no answer.
+      if (!isObject(data) || !count(data.id) || data.t === "unsub" || data.t === "credit") return;
+      if (data.t === "sub") return this.#tell({ t: "end", id: data.id, reason: "refused" });
+      return this.#answer(data.id, { refusal: refused("invalid_argument", "malformed", "That is no message of an application's.") });
     }
     switch (message.t) {
       case "op":
@@ -61,9 +63,13 @@ export class Bridge {
         return this.#frames.close(message.frame_id);
       case "place_frame":
         return this.#frames.place(message.frame_id, message.rect, message.visible);
-      case "host":
-        if (message.act === "share_form") return this.#answer(message.id, this.#form(this.#forms.share(message.arg?.subject)));
-        return this.#answer(message.id, this.#form(message.act === "secret_form" ? this.#forms.secret() : this.#forms.pair()));
+      case "host": {
+        // A form over a card would hide it, and once it closed, a click meant for the form would be the card's.
+        if (this.#asked()) return this.#answer(message.id, { refusal: refused("conflict", "card_open", "Answer what your CYFR asks you first.") });
+        const forms = this.#forms;
+        const opened = message.act === "secret_form" ? forms.secret() : message.act === "pair_form" ? forms.pair() : forms.share();
+        return this.#answer(message.id, this.#form(opened));
+      }
     }
   }
 
@@ -93,6 +99,7 @@ export class Bridge {
       credit,
       cursor,
     );
+    if (held === undefined) return this.#tell({ t: "end", id, reason: "refused" });
     this.#streams.set(id, held);
   }
 
@@ -104,6 +111,8 @@ export class Bridge {
     if ("refusal" in outcome) return outcome;
     const opened = isObject(outcome.ok) && isObject(outcome.ok.opened) ? outcome.ok.opened : {};
     const { frame, path, title } = opened;
+    // The application that asked is gone: the frame the home made for it is ended there, and never shown here.
+    if (this.#ended) return { ok: this.#sync.frame(String(frame), { t: "close" }) };
     if (typeof frame !== "string" || typeof path !== "string" || !this.#frames.open(frame, path)) {
       return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
     }

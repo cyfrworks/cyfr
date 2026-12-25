@@ -213,6 +213,32 @@ test("a confirmation an app's request raised is signed in any tab, settled, and 
   assert.equal(home.sent.some(({ t }) => t === "call"), false);
 });
 
+test("back from the page a card was left for to be signed, the card is answered again", () => {
+  const { layer, button, home, left, confirmations, wait } = layered();
+  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  return settle().then(() => {
+    layer.take(fresh);
+    wait(GUARD_MS);
+    button("Sign").click();
+    assert.equal(left.length, 1);
+    // The browser kept this page as it was left, and shows it again: as it stood, no answer was taken any more.
+    button("Cancel").click();
+    button("Sign").click();
+    assert.deepEqual([left.length, home.sent.filter(({ op }) => op === "system.settle").length], [1, 0]);
+
+    layer.rearm(true);
+    button("Sign").click();
+    assert.equal(left.length, 1, "an approving answer waits its guard anew");
+    wait(GUARD_MS);
+    button("Sign").click();
+    assert.equal(left.length, 2);
+    layer.rearm(true);
+    button("Cancel").click();
+    assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
+  });
+});
+
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {
   const { layer, dialog } = layered();
   layer.take({ ...line, verdicts: [] });
@@ -318,9 +344,12 @@ test("what is no card is not shown", () => {
     { ...request, verdicts: ["deny", "allow_always"] },
     { ...fresh, verdicts: ["cancel", "sign", "approve"] },
     { ...checklist, verdicts: ["dismiss", "allow_once"] },
-    // An app's request says which app, and for what.
+    // An app's request says which app, for what, and with what exactly. An ask shows what would be done.
     { ...request, app: undefined },
     { ...request, operation: "" },
+    { ...request, payload: undefined },
+    { ...ask, payload: undefined },
+    { ...ask, payload: "" },
     { ...fresh, signing: undefined },
     { ...fresh, signing: "" },
     { ...line, signing: "x" },

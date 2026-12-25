@@ -45,8 +45,8 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
-  /** Every request under `/probe/` that reached the home or the account's pages: its address, and whether a session's cookie came with it. */
-  probes: { url: string; cookie: boolean }[];
+  /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
+  probes: { url: string; cookie: boolean; status?: number }[];
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
@@ -176,11 +176,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
-  const probes: { url: string; cookie: boolean }[] = [];
-  /** Notes a request a ring was planted to make, however it is answered. */
-  const probed = (request: IncomingMessage, at: string) => {
+  const probes: { url: string; cookie: boolean; status?: number }[] = [];
+  /** Notes a request a ring was planted to make, and how it was answered once it is. */
+  const probed = (request: IncomingMessage, at: string, response?: ServerResponse) => {
+    if (!request.url?.startsWith("/probe/")) return;
     const cookie = /(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "";
-    if (request.url?.startsWith("/probe/")) probes.push({ url: `${at}${request.url}`, cookie: sessions.has(cookie) });
+    const probe: (typeof probes)[number] = { url: `${at}${request.url}`, cookie: sessions.has(cookie) };
+    probes.push(probe);
+    response?.on("finish", () => void (probe.status = response.statusCode));
   };
   const sockets = new Set<Socket>();
   const readings = new Set<Reading>();
@@ -409,14 +412,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
     if (!frames.has(frameId)) return;
     if (msg.t === "close") return void frames.delete(frameId);
     const reply = (rest: Json) => socket.send({ t: "frame", frame_id: frameId, msg: { t: "result", id: msg.id, ...rest } });
-    if (msg.t === "request") {
-      // The one operation this home lets an app ask for: its person sees the exact call, and it is made once they approve.
-      if (msg.operation !== "message.send") return reply({ refusal: refusal("forbidden", "not_requestable", "An app may not ask for that.", "may") });
-      const payload = JSON.stringify(msg.args);
-      const asked = raise({ kind: "frame_request", title: "Send a message as you?", facts: [fact("Body", msg.args.body, true)], verdicts: ["deny", "approve"], app: ENTRY, operation: msg.operation, payload });
-      if ((await asked.verdict) !== "approve") return reply({ refusal: refusal("forbidden", "denied", "You said no to that.", "handler") });
-      return reply(await call({ op: msg.operation, args: JSON.parse(payload), idem: asked.card }));
-    }
     if (msg.t !== "invoke") return;
     const declared: string[] = JSON.parse(await readFile(`${options.tincture}/cyfr-manifest.json`, "utf8")).dependencies.static;
     if (!declared.includes(msg.ref)) {
@@ -522,7 +517,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    probed(request, origin);
+    probed(request, origin, response);
     const { pathname } = new URL(request.url ?? "/", origin);
     const framed = ["iframe", "frame"].includes(String(request.headers["sec-fetch-dest"]));
     const app = `/_app/${manifest.app.hash}/`;
@@ -600,7 +595,7 @@ document.getElementById("sign").onclick = () => {
   const home = createServer((request, response) => void route(request, response));
   home.on("upgrade", upgrade);
   const account = createServer((request, response) => {
-    probed(request, accounts);
+    probed(request, accounts, response);
     const found = new URL(request.url ?? "/", accounts).pathname === "/account/sign";
     response.writeHead(found ? 200 : 404, { "content-type": TYPES.html! }).end(found ? signPage : "");
   });

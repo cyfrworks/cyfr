@@ -34,8 +34,8 @@ async function watched(ms) {
   return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
 }
 
-/** Fills the kernel's secret form and submits it. */
-function fill(kind, name, secret, hosts) {
+/** In the kernel: fills the secret form and submits it. */
+export function fill(kind, name, secret, hosts) {
   const [named, typed, to] = document.querySelectorAll("dialog.form input");
   document.querySelector("dialog.form select").value = kind;
   named.value = name;

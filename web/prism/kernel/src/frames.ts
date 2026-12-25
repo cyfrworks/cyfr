@@ -8,7 +8,7 @@
 // the home as that frame's, where the frame's own row decides. A call that
 // is not carried is refused to the frame that made it, and says why.
 
-import { mayCall } from "./allow.ts";
+import { mayRequest } from "./allow.ts";
 import { el } from "./dom.ts";
 import { refused } from "./sync.ts";
 import { type Rect, type ToApp, count, isFrameId, isObject, readFromFrame, readToFrame } from "./wire/port.ts";
@@ -34,8 +34,7 @@ export class Frames {
 
   /** Frames are made in `stage`, where the application's own frame is. */
   constructor(stage: HTMLElement, carrier: Carrier) {
-    this.#stage = stage;
-    this.#carrier = carrier;
+    [this.#stage, this.#carrier] = [stage, carrier];
   }
 
   /** Opens the frame the home made a row for. False for a page that is not that frame's. */
@@ -113,9 +112,9 @@ export class Frames {
     } else if (message.t === "verb") {
       if (message.verb === "close") this.close(frameId);
       else this.#carrier.tell({ t: "frame_verb", frame_id: frameId, verb: message.verb, args: message.args });
-    } else if (message.t === "request" && !mayCall(message.operation)) {
-      // What only the kernel may do, or nobody: an app's request for it never reaches the home.
-      refuse(message.id, refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that."));
+    } else if (message.t === "request" && (open.frame.hidden || !mayRequest(message.operation))) {
+      // An app asks only for what the catalog lets an app ask, and only while its person can see it. Nothing else reaches the home.
+      refuse(message.id, refused("forbidden", open.frame.hidden ? "hidden" : "not_requestable", "An app may not ask for that."));
     } else if (this.#carrier.send(frameId, message)) {
       open.asked.add(message.id);
     } else {

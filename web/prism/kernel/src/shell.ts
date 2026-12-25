@@ -6,13 +6,14 @@
 // tincture in sandboxed frames that reach the home only by asking it.
 
 import { Bridge, mount } from "./app.ts";
+import { fromBase64Url } from "./bytes.ts";
 import { SystemLayer } from "./cards.ts";
 import { Confirmations, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { Frames } from "./frames.ts";
 import { type Clock, type Dial, type Ready, Sync } from "./sync.ts";
-import type { ToApp } from "./wire/port.ts";
+import { type ToApp, isObject } from "./wire/port.ts";
 
 /** What the kernel document has of its browser. */
 export interface Browser {
@@ -24,12 +25,10 @@ export interface Browser {
   leave(url: string): void;
   /** What was put in this page's fragment, by the account's pages or a device's shell, read once and cleared. */
   fragment(): string;
-  /** Asks the home's sign-in door: for what to sign, or with what was signed. */
-  door(body: object): Promise<Record<string, unknown> | undefined>;
+  /** Posts `body`, of the media type `type`, to one of the home's own doors, which set the session's cookie. Nothing when it was not reached. */
+  post(path: string, type: string, body: string): Promise<{ ok: boolean; json(): Promise<unknown> } | undefined>;
   /** Whether this page is where a device's shell sends its browser to be unlocked (`/auth/device/complete`). */
   unlocking: boolean;
-  /** Redeems a device's one-time ticket for a session. */
-  unlock(ticket: string): Promise<boolean>;
   /** The session is this page's: its address becomes the home's own, `/`. */
   arrived(): void;
   now(): number;
@@ -136,7 +135,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function load(): void {
     if (!live || !wanted || wanted === shown?.hash || layer.open) return;
     unload();
-    const bridge = new Bridge(sync, frames, forms, (message) => shown?.tell(message));
+    const bridge = new Bridge(sync, frames, forms, (message) => shown?.tell(message), () => layer.open);
     shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
   }
 
@@ -147,9 +146,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown = undefined;
   }
 
+  /** Asks the home's sign-in door: for what to sign, or with what was signed. */
+  const door = async (body: object): Promise<unknown> => {
+    const answer = await browser.post("/auth/sign-in", "application/json", JSON.stringify(body));
+    return answer?.ok ? answer.json().catch(() => undefined) : undefined;
+  };
   signIn.addEventListener("click", async () => {
-    const challenge = await browser.door({});
-    if (typeof challenge?.request === "string") confirmations.leave({ kind: "sign_in" }, challenge.request);
+    const challenge = await door({});
+    if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave({ kind: "sign_in" }, challenge.request);
     else status.textContent = "Your CYFR could not be reached.";
   });
 
@@ -157,11 +161,22 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();
-  signed = handoff || browser.unlocking ? browser.fragment() : "";
+  if (browser.unlocking) {
+    // A device's shell sent its browser here with a ticket: 32 bytes, used once and never kept. Whatever this tab
+    // had left for is dropped, so the ticket goes to no other door, and one that is refused opens no older session.
+    handoff = undefined;
+    const ticket = browser.fragment();
+    const form = `${new URLSearchParams({ ticket })}`;
+    const unlocked = fromBase64Url(ticket)?.length === 32 && ticket.length === 43 && (await browser.post("/auth/device/complete", "application/x-www-form-urlencoded", form))?.ok;
+    if (!unlocked) {
+      status.textContent = "Not unlocked";
+      signIn.hidden = browser.pages === "";
+      return layer;
+    }
+  }
+  signed = handoff ? browser.fragment() : "";
   if (signed === "") handoff = undefined;
-  if (handoff?.kind === "sign_in") await browser.door({ signed });
-  // A device's shell sent its browser here with a ticket: 32 bytes, used once, and never kept.
-  else if (!handoff && /^[A-Za-z0-9_-]{43}$/.test(signed)) await browser.unlock(signed);
+  if (handoff?.kind === "sign_in") await door({ signed });
   sync.start();
   return layer;
 }

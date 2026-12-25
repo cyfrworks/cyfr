@@ -30,16 +30,16 @@ function named(html: string): { value: string; at: number }[] {
   return found;
 }
 
-/** What the app's reader answers for a page: its directory and the origin of its pages, or why not. */
+/** What is discovered of a page: its directory and the origin the kernel itself goes to sign at (`pagesOf`), or why not. */
 function discovered(html: string): { directory?: string; origin?: string; refused?: string } {
   const values = named(html);
   if (values.length !== 1) return { refused: values.length === 0 ? "missing" : "duplicate" };
   const directory = values[0]?.value ?? "";
-  const whole = URL.canParse(directory) && directory.startsWith("https://") && new URL(directory).href.replace(/\/$/, "") === directory && !/[?#@]/.test(directory);
-  return whole ? { directory, origin: pagesOf(directory) } : { refused: "invalid" };
+  const origin = pagesOf(directory);
+  return origin ? { directory, origin } : { refused: "invalid" };
 }
 
-test("this reading of a page is the vector's, case by case", () => {
+test("the kernel takes and refuses a page's directory as the vector does, case by case", () => {
   assert.equal(vector.path, "/login");
   assert.ok(vector.pages.length >= 15);
   for (const { name, html, directory, origin, refused } of vector.pages) {
@@ -60,6 +60,12 @@ test("the kernel document names each directory once, on its root, before its scr
     assert.deepEqual(discovered(served), { directory, origin: pagesOf(directory) }, directory);
     assert.equal(pagesOf(directory), new URL(directory).origin);
   }
-  // A home that names none, or what is no address, has nowhere to sign in.
-  for (const none of ["", "{{account_directory}}", "accounts.example.com"]) assert.equal(pagesOf(none), "", none);
+  // A home that names none, or what is no address the app would take, has nowhere to sign in.
+  const refused = vector.pages.filter((page: { refused?: string }) => page.refused === "invalid").map((page: { html: string }) => named(page.html)[0]?.value);
+  assert.ok(refused.includes("http://cyfr.run") && refused.length >= 6);
+  for (const none of [...refused, "{{account_directory}}", "accounts.example.com", "https://cyfr.run#", "https://cyfr.run/a?", "https://cyfr.run/a#b", "http://localhost:1", "http://127.0.0.1.evil.example", "ftp://127.0.0.1"]) {
+    assert.equal(pagesOf(none), "", none);
+  }
+  // A home tried on one machine names its account's pages there, over plain http.
+  assert.equal(pagesOf("http://127.0.0.1:4781"), "http://127.0.0.1:4781");
 });

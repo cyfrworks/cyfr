@@ -75,7 +75,7 @@ function rings(store = new FakeStore()) {
     state: (open, waiting) => void sys.push([open, waiting]),
     now: () => performance.now(),
   });
-  const bridge = new Bridge(sync, frames, forms, (message) => kernelEnd.postMessage(message));
+  const bridge = new Bridge(sync, frames, forms, (message) => kernelEnd.postMessage(message), () => layer.open);
   kernelEnd.onmessage = (event) => bridge.heard(event.data);
   sync.sub("system.cards", {}, { ev: (_seq, card) => layer.take(card), end() {} });
   sync.start();
@@ -270,6 +270,21 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   end();
 });
 
+test("a device's ticket is taken once, in a form, from this home's own page and no other", async () => {
+  const redeem = (ticket: string, headers: Record<string, string>, body = `ticket=${ticket}`) =>
+    fetch(`${home.origin}/auth/device/complete`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body });
+  const ticket = home.ticket();
+  assert.equal((await fetch(`${home.origin}/auth/device/complete`)).headers.get("content-security-policy")?.includes("require-trusted-types-for 'script'"), true);
+  // Another origin's page, a request that names no origin, and a body that is no form: none of them spends the ticket.
+  assert.equal((await redeem(ticket, { origin: home.accounts })).status, 403);
+  assert.equal((await redeem(ticket, {})).status, 403);
+  assert.equal((await redeem(ticket, { origin: home.origin, "content-type": "application/json" }, JSON.stringify({ ticket }))).status, 403);
+  const taken = await redeem(ticket, { origin: home.origin });
+  assert.equal(taken.status, 204);
+  assert.match(taken.headers.get("set-cookie") ?? "", /^cyfr_session=[\w-]+; HttpOnly; SameSite=Strict; Path=\/$/);
+  assert.equal((await redeem(ticket, { origin: home.origin })).status, 403);
+});
+
 test("a message is sent, its turn streams, and the line card it raises is settled by the kernel", async () => {
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
@@ -350,33 +365,20 @@ test("the seed tincture's call runs through its port, the kernel and the home's 
   await answer("Let Weather Lookup reach wttr.in?", "Allow once");
   assert.equal(((await after) as Json).ok.status, 200);
 
-  // The frame's own port, as a page that speaks for itself would use it: what it may not say is
-  // answered and never carried, and what it asks to do as its person is theirs to approve, to the letter.
+  // The frame's own port, as a page that speaks for itself would use it: what it may not say is answered and never
+  // carried, and it asks for nothing as its person, since the catalog lets an app ask for nothing yet.
   const port = handed?.ports[0] as MessagePort;
   const results = new Map<number, Json>();
   port.addEventListener("message", (event) => void (event.data.t === "result" && results.set(event.data.id, event.data)));
   const before = home.heard.length;
   port.postMessage({ t: "invoke", id: 70, ref: "r:local.http:2.0.4" });
-  port.postMessage({ t: "request", id: 71, operation: "system.settle", args: { card: "c", revision: 1, verdict: "allow_always" } });
-  port.postMessage({ t: "request", id: 72, operation: "vault.put", args: {} });
-  port.postMessage({ t: "request", id: 73, operation: "thread.stop", args: {} });
-  port.postMessage({ t: "request", id: 74, operation: "message.send", args: { body: "From the app" } });
-  await until(() => dialog.open && dialog.querySelectorAll("h2")[0]?.textContent === "Send a message as you?");
-  const shown = dialog.querySelectorAll("p, code, pre").map((made) => made.textContent);
-  assert.deepEqual([shown[0], shown.includes("message.send"), shown.includes('{"body":"From the app"}')], ["t:local.weather-lookup:0.5.0", true, true]);
-  await answer("Send a message as you?", "Approve");
+  for (const [at, operation] of ["system.settle", "vault.put", "thread.stop", "message.send"].entries()) port.postMessage({ t: "request", id: 71 + at, operation, args: {} });
   await until(() => results.size === 5);
-  // The message it sent started a turn, as any message does: its card is answered too.
-  await answer("Send your OpenAI key?", "Deny");
-  assert.deepEqual([70, 71, 72, 73].map((id) => [results.get(id)?.refusal.class, results.get(id)?.refusal.reason]), [
+  assert.deepEqual([70, 71, 72, 73, 74].map((id) => [results.get(id)?.refusal.class, results.get(id)?.refusal.reason]), [
     ["invalid_argument", "malformed"],
-    ["forbidden", "kernel_only"],
-    ["forbidden", "kernel_only"],
-    ["forbidden", "not_requestable"],
+    ...Array(4).fill(["forbidden", frame.hidden ? "hidden" : "not_requestable"]),
   ]);
-  assert.match(results.get(74)?.ok.sent.message, /^msg_/);
-  const asks = home.heard.slice(before).map((text) => JSON.parse(text)).filter(({ t }) => t === "frame").map(({ msg }) => [msg.id, msg.operation]);
-  assert.deepEqual(asks, [[73, "thread.stop"], [74, "message.send"]]);
+  assert.deepEqual(home.heard.slice(before).filter((text) => JSON.parse(text).t === "frame"), []);
 
   // Closed by the application: the frame is gone and the home is told.
   app.closeFrame(opened.frame_id);

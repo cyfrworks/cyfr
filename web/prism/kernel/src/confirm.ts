@@ -12,18 +12,10 @@ import type { Card } from "./cards.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
 
 /** The tab's own storage. */
-export interface Store {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
+export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
 
 /** A call the kernel makes for itself. */
-export interface Asked {
-  op: string;
-  args: Record<string, unknown>;
-  idem: string;
-}
+export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
 /** Why this page was left for the account's pages. */
 export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number; framed?: boolean };
@@ -31,8 +23,18 @@ export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; rev
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.pair"]);
 
-/** The origin of the account's pages a kernel document names as its directory, or "" when it names none. */
-export const pagesOf = (directory: string): string => (URL.canParse(directory) ? new URL(directory).origin : "");
+/**
+ * The origin of the account's pages a kernel document names as its directory,
+ * or "" when it names none the CYFR app would take either: an `https` address
+ * written the one way, with no credentials, query or fragment. A home tried on
+ * one machine may name plain `http` at `127.0.0.1`.
+ */
+export function pagesOf(directory: string): string {
+  const url = URL.canParse(directory) ? new URL(directory) : undefined;
+  const safe = url?.protocol === "https:" || (url?.protocol === "http:" && url.hostname === "127.0.0.1");
+  const plain = url && !url.username && !url.password && !url.search && !url.hash && !directory.endsWith("#") && !directory.endsWith("?");
+  return safe && plain && (url.pathname === "/" ? url.origin : url.href) === directory ? url.origin : "";
+}
 
 const WAITING = "cyfr.waiting";
 const HANDOFF = "cyfr.handoff";
@@ -56,10 +58,7 @@ export class Confirmations {
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
-    this.#sync = sync;
-    this.#store = store;
-    this.#pages = pages;
-    this.#leave = leave;
+    [this.#sync, this.#store, this.#pages, this.#leave] = [sync, store, pages, leave];
   }
 
   /** Makes a call. One answered with a card is kept until the card is settled. */

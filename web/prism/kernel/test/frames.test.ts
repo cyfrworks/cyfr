@@ -6,25 +6,17 @@ import { test } from "node:test";
 
 import { readFileSync, readdirSync } from "node:fs";
 
+import { mayRequest } from "../src/allow.ts";
 import { Frames } from "../src/frames.ts";
 import { type FakeElement, type Json, fakeDocument, settle } from "./fakes.ts";
 
 const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
 const PAGE = `/_t/${FRAME}/index.html`;
 
-/** Every operation the catalog keeps to the kernel, read from the catalog itself. */
-function kernelOnly(): string[] {
+/** Every operation and stream the catalog names, read from the catalog itself. */
+function operations(): string[] {
   const catalog = new URL("../../../../contracts/catalog/", import.meta.url);
-  const kept: string[] = [];
-  for (const file of readdirSync(catalog)) {
-    let name = "";
-    for (const line of readFileSync(new URL(file, catalog), "utf8").split("\n")) {
-      name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
-      if (line === "    kernel_only: true") kept.push(name);
-    }
-  }
-  assert.ok(kept.includes("system.settle") && kept.includes("vault.put") && kept.includes("channel.pair"), kept.join());
-  return kept;
+  return readdirSync(catalog).flatMap((file) => [...readFileSync(new URL(file, catalog), "utf8").matchAll(/^ {2}([a-z_]+\.[a-z_]+):$/gm)].map(([, name]) => name as string));
 }
 
 function managed(carried = true) {
@@ -130,20 +122,25 @@ test("what is not a frame's to say is never carried, and a call among it is refu
   port.close();
 });
 
-test("an app's request for what is the kernel's alone, or nobody's, is refused here, and another is the home's to judge", async () => {
-  const { sent, load } = managed();
+test("an app's request is held to the list of what an app may ask, which is not the application's, and to a frame in sight", async () => {
+  const { frames, sent, load } = managed();
   const { port, heard } = load();
-  const kept = [...kernelOnly(), "share.create", "vault.list", "__proto__", "constructor"];
-  for (const [id, operation] of kept.entries()) port.postMessage({ t: "request", id, operation, args: {} });
-  await settle();
-  assert.deepEqual(sent, []);
-  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), kept.map((_, id) => ["result", id, "forbidden", "kernel_only"]));
+  // Everything the catalog names, and what it does not: none is marked for an app to ask, whoever else may call it.
+  const named = [...operations(), "share.create", "vault.list", "__proto__", "constructor"];
+  assert.ok(["message.send", "thread.stop", "frame.open", "run.start", "system.settle", "vault.put"].every((name) => named.includes(name)));
+  const ask = () => {
+    for (const [id, operation] of named.entries()) port.postMessage({ t: "request", id, operation, args: {} });
+    return settle();
+  };
 
-  // One the catalog keeps from no lower ring goes to the home, which holds the list of what an app may ask.
-  const request = { t: "request", id: 40, operation: "message.send", args: { body: "hi" } };
-  port.postMessage(request);
-  await settle();
-  assert.deepEqual(sent, [[FRAME, request]]);
+  // A frame its person cannot see asks for nothing.
+  await ask();
+  assert.deepEqual(heard.splice(0).map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), named.map((_, id) => ["result", id, "forbidden", "hidden"]));
+  frames.place(FRAME, { x: 0, y: 0, width: 100, height: 100 }, true);
+  await ask();
+  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), named.map((_, id) => ["result", id, "forbidden", "not_requestable"]));
+  assert.deepEqual(sent, []);
+  for (const name of named) assert.equal(mayRequest(name), false, name);
   port.close();
 });
 

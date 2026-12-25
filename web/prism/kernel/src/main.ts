@@ -15,10 +15,6 @@ document.adoptedStyleSheets = [sheet];
 // Where this home's accounts live: the page says it before any script runs.
 const directory = document.documentElement.getAttribute("data-account-directory") ?? "";
 
-/** Posts to one of the home's doors, which set the session's cookie: no script reads it. */
-const post = (path: string, type: string, body: string) =>
-  fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined);
-
 void boot({
   dial(heard) {
     const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/sync`);
@@ -36,12 +32,9 @@ void boot({
     if (fragment) history.replaceState(null, "", location.pathname);
     return fragment;
   },
-  async door(body) {
-    const answer = await post("/auth/sign-in", "application/json", JSON.stringify(body));
-    return answer?.ok ? await answer.json().catch(() => undefined) : undefined;
-  },
+  // The browser sends this page's own `Origin` with it, which is what the home's doors are held by. No script reads the cookie they set.
+  post: (path, type, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined),
   unlocking: location.pathname === "/auth/device/complete",
-  unlock: async (ticket) => (await post("/auth/device/complete", "application/x-www-form-urlencoded", `${new URLSearchParams({ ticket })}`))?.ok === true,
   arrived() {
     if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
@@ -50,4 +43,6 @@ void boot({
   // A card that moved, or that its person could not see, is not answered at once.
   addEventListener("resize", () => layer.rearm());
   document.addEventListener("visibilitychange", () => layer.rearm());
+  // Back from the page a card was left for to be signed, as the browser kept this one: the card is answered again.
+  addEventListener("pageshow", (event) => void (event.persisted && layer.rearm(true)));
 });

@@ -196,7 +196,8 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.equal(home.sent.length, calls);
 });
 
-test("the share form asks what and with whom, in the kernel alone, and its call waits for the signature", async () => {
+/** The kernel's forms over a fake home. */
+function forms_() {
   fakeDocument();
   const { sync, home } = wired();
   sync.start();
@@ -204,21 +205,28 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
   const store = new FakeStore();
   const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
   const dialog = forms.dialog as unknown as FakeElement;
+  const submit = () => dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
+  const ops = () => home.sent.filter(({ t }) => t === "call").map(({ op }) => op);
+  return { forms, dialog, home, store, submit, button, ops };
+}
+
+test("the share form asks what and with whom, in the kernel alone, and its call waits for the signature", async () => {
+  const { forms, dialog, home, store, submit } = forms_();
   const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   const shared = () => home.sent.filter(({ op }) => op === "share.create").map(({ args }) => args);
 
-  // What the application named is shown, and its person may share something else.
-  const filled = forms.share(ENTRY);
+  const filled = forms.share();
   const [what, who] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
   const [audience] = dialog.querySelectorAll("select") as [FakeElement];
-  assert.equal(what.value, ENTRY);
   assert.deepEqual(audience.elements.map((option) => option.getAttribute("value")), ["person", "thread", "everyone"]);
+  what.value = ENTRY;
   who.value = " sam ";
-  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  submit();
   assert.deepEqual(shared(), [{ subject: ENTRY, audience: { person: "sam" } }]);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: confirm });
   assert.deepEqual(await filled, { state: "signing" });
-  assert.deepEqual([dialog.open, dialog.all], [false, []]);
+  assert.deepEqual([dialog.open, dialog.all, what.value, who.value], [false, [], "", ""]);
   assert.deepEqual(Object.values(JSON.parse(store.getItem("cyfr.waiting") ?? "{}")).map((asked) => (asked as Json).op), ["share.create"]);
 
   // A shared thread's members, and everyone: one audience each, and no name where everyone is meant.
@@ -234,11 +242,80 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
     chosen.value = kind;
     chosen.dispatch("change");
     assert.equal(name.disabled, kind === "everyone");
-    dialog.querySelectorAll("form")[0]?.dispatch("submit");
+    submit();
     assert.deepEqual(shared().at(-1), { subject: "t:local.weather-lookup:0.5.0", audience: sent });
   }
 
   // Signed for and made again, it is said by the kernel.
   forms.done({ op: "share.create", args: { subject: ENTRY, audience: { person: "sam" } }, idem: "k" }, { ok: { shared: {} } });
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["Shared", ENTRY]);
+});
+
+test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async () => {
+  const { key: _, intake } = await teller();
+  for (const cancelAt of ["intake", "sealing"] as const) {
+    const { forms, dialog, home, submit, button, ops } = forms_();
+    const filled = forms.secret();
+    const [name, secret, hosts] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
+    name.value = "OpenAI";
+    secret.value = SECRET;
+    hosts.value = "api.openai.com";
+    submit();
+    const asked = home.sent.at(-1) as Json;
+    if (cancelAt === "intake") button("Cancel").click();
+    home.say({ t: "ret", id: asked.id, ok: { intake } });
+    // The answer is read and the seal begun in the same turn: the cancel comes while it is made.
+    await Promise.resolve();
+    if (cancelAt === "sealing") button("Cancel").click();
+    assert.deepEqual(await filled, { state: "closed" });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(ops(), ["vault.intake"], cancelAt);
+    assert.deepEqual([dialog.open, secret.value, name.value], [false, "", ""], cancelAt);
+  }
+});
+
+test("a late answer to a form that was cancelled is nothing to the form opened after it", async () => {
+  const { forms, dialog, home, submit, button } = forms_();
+  const first = forms.share();
+  const [what, who] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
+  what.value = "ent_1";
+  who.value = "sam";
+  submit();
+  const pending = home.sent.at(-1) as Json;
+  button("Cancel").click();
+  assert.deepEqual(await first, { state: "closed" });
+  // What was typed is in no field, though nothing holds the fields any more.
+  assert.deepEqual([what.value, who.value, dialog.all], ["", "", []]);
+
+  let second: unknown;
+  void forms.secret().then((filled) => (second = filled));
+  const [name, secret] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
+  name.value = "OpenAI";
+  secret.value = SECRET;
+  for (const answer of [{ ok: { shared: {} } }, { refusal: confirm }]) {
+    home.say({ t: "ret", id: pending.id, ...answer });
+    await settle();
+    assert.deepEqual([second, dialog.open, dialog.querySelectorAll("h2")[0]?.textContent, secret.value], [undefined, true, "Add a credential", SECRET]);
+  }
+  button("Cancel").click();
+  await settle();
+  assert.deepEqual(second, { state: "closed" });
+});
+
+test("a secret that cannot be sealed is said so, and may be tried again", async () => {
+  const { forms, dialog, home, submit, button, ops } = forms_();
+  void forms.secret();
+  const [name, secret, hosts] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
+  name.value = "OpenAI";
+  secret.value = SECRET;
+  hosts.value = "api.openai.com";
+  submit();
+  // A key of the right length that is no point of the curve: nothing is sealed to it.
+  const off = toBase64Url(new Uint8Array(65).fill(4));
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake: { home: HOME, athanor: ATHANOR, kid: "k1", public_key: off } } });
+  await until(() => dialog.querySelectorAll("p").at(-1)?.textContent !== "");
+  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "That could not be done here. Nothing was sent.");
+  assert.deepEqual([button("Continue").disabled, dialog.open, ops()], [false, true, ["vault.intake"]]);
+  submit();
+  assert.deepEqual(ops(), ["vault.intake", "vault.intake"]);
 });

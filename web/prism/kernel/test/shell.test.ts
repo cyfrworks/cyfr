@@ -14,17 +14,18 @@ const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const line = { card: CARD, revision: 1, kind: "line", state: "open", title: "Send your key?", facts: [], verdicts: ["deny", "allow_once"] };
 
 /** The kernel document over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; fragment?: string; unlocking?: boolean } = {}) {
+async function document_(with_: { store?: FakeStore; fragment?: string; unlocking?: boolean; refuses?: boolean } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
   const clock = new FakeClock();
   const store = with_.store ?? new FakeStore();
   const left: string[] = [];
-  const doors: object[] = [];
-  const tickets: string[] = [];
+  /** Every post to a door of the home's, as it was sent. */
+  const posts: [path: string, type: string, body: string][] = [];
+  const doors = () => posts.filter(([path]) => path === "/auth/sign-in").map(([, , body]) => JSON.parse(body));
   let arrivals = 0;
   let fragment = with_.fragment ?? "";
-  await boot({
+  const layer = await boot({
     dial: home.dial,
     clock,
     store,
@@ -35,9 +36,8 @@ async function document_(with_: { store?: FakeStore; fragment?: string; unlockin
       fragment = "";
       return read;
     },
-    door: async (body) => (doors.push(body), { request: "cmVxdWVzdA" }),
+    post: async (path, type, body) => (posts.push([path, type, body]), { ok: !with_.refuses, json: async () => ({ request: "cmVxdWVzdA" }) }),
     unlocking: with_.unlocking === true,
-    unlock: async (ticket) => (tickets.push(ticket), true),
     arrived: () => void arrivals++,
     now: () => clock.now,
   });
@@ -50,7 +50,7 @@ async function document_(with_: { store?: FakeStore; fragment?: string; unlockin
   const end = () => home.say({ t: "revoke", reason: "done" });
   /** The page of every frame the kernel ever made, mounted or not: what it would have fetched. */
   const fetched = () => document.made.filter(({ tagName }) => tagName === "iframe").map((frame) => frame.getAttribute("src"));
-  return { home, clock, store, left, doors, tickets, arrivals: () => arrivals, stage, form, system, status, signIn, frames, fetched, reading, end };
+  return { home, clock, store, left, doors, posts, layer, arrivals: () => arrivals, stage, form, system, status, signIn, frames, fetched, reading, end };
 }
 
 /** Opens Weather Lookup as the application would, and loads its page. */
@@ -104,7 +104,7 @@ test("a revoke leaves no frame mounted: sign-in stands alone", async () => {
   assert.deepEqual([fresh.frames(), fresh.signIn.hidden], [[], false]);
   fresh.signIn.click();
   await settle();
-  assert.deepEqual([fresh.doors, fresh.left], [[{}], ["https://accounts.example/account/sign#cmVxdWVzdA"]]);
+  assert.deepEqual([fresh.posts, fresh.left], [[["/auth/sign-in", "application/json", "{}"]], ["https://accounts.example/account/sign#cmVxdWVzdA"]]);
 });
 
 test("an open frame outlasts a reconnect of the same activation, and ends with another", async () => {
@@ -138,7 +138,7 @@ test("an open frame outlasts a reconnect of the same activation, and ends with a
 
   // The home ran anew: its frames' rows are gone, so the frame is closed and the application told.
   kernel.home.last.heard.close();
-  kernel.clock.advance(250);
+  kernel.clock.advance(500);
   kernel.home.greet("app1", "act_2");
   await settle();
   assert.deepEqual(kernel.frames(), [["app", "/_app/app1/index.html"]]);
@@ -178,7 +178,7 @@ test("back from the account's pages, only the tab that asked settles the card an
   const plain = await document_({ fragment: "c2lnbmVk" });
   plain.home.greet();
   await settle();
-  assert.deepEqual([plain.doors, plain.home.sent.some(({ t }) => t === "call")], [[], false]);
+  assert.deepEqual([plain.posts, plain.home.sent.some(({ t }) => t === "call")], [[], false]);
   for (const kernel of [origin, stranger, plain]) kernel.end();
 });
 
@@ -186,7 +186,7 @@ test("a sign-in's return is exchanged at the door before the socket opens", asyn
   const store = new FakeStore();
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
   const kernel = await document_({ store, fragment: "c2lnbmVk" });
-  assert.deepEqual(kernel.doors, [{ signed: "c2lnbmVk" }]);
+  assert.deepEqual(kernel.doors(), [{ signed: "c2lnbmVk" }]);
   assert.equal(store.getItem("cyfr.handoff"), null);
   assert.equal(kernel.home.sockets.length, 1);
 
@@ -202,30 +202,92 @@ test("a sign-in's return is exchanged at the door before the socket opens", asyn
   signedIn.end();
 });
 
-test("a device's ticket is redeemed once, before the socket opens, and only where a device sends its browser", async () => {
+test("a device's ticket is posted alone, once, before the socket opens, and only where a device sends its browser", async () => {
   const unlock = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/device_unlock.json", import.meta.url), "utf8")).exchange;
-  // The carried vector: the ticket is the fragment of the page it is posted from, alone in a form.
-  assert.deepEqual(unlock.http.unlock_complete, { get: "/auth/device/complete", fragment: "ticket", post: "/auth/device/complete", form: ["_csrf_token", "ticket"] });
-  assert.equal(unlock.units.ticket, "base64url_unpadded");
+  const { get, post, fragment, form } = unlock.http.unlock_complete;
+  assert.deepEqual([get, post, fragment, unlock.units.ticket], ["/auth/device/complete", "/auth/device/complete", "ticket", "base64url_unpadded"]);
   const ticket = Buffer.alloc(unlock.ticket_bytes, 7).toString("base64url");
 
+  // What is posted is the vector's form but for the token of a page a home wrote: the door is held by its `Origin`.
   const kernel = await document_({ unlocking: true, fragment: ticket });
-  assert.deepEqual([kernel.tickets, kernel.doors, kernel.home.sockets.length], [[ticket], [], 1]);
+  assert.deepEqual(kernel.posts, [[post, "application/x-www-form-urlencoded", `ticket=${ticket}`]]);
+  assert.deepEqual([...new URLSearchParams(kernel.posts[0]?.[2]).keys()], form.filter((field: string) => field !== "_csrf_token"));
+  assert.equal(kernel.home.sockets.length, 1);
   assert.equal(JSON.stringify([...kernel.store.held]).includes(ticket), false);
   kernel.home.greet();
   assert.equal(kernel.arrivals(), 1);
   kernel.end();
 
-  // What is no ticket is not sent, and a ticket anywhere else is not read.
-  for (const fragment of ["", `${ticket}A`, ticket.slice(1), `${ticket.slice(1)}=`, `ticket=${ticket}`.slice(0, 43), "<script>alert(1)</script>".padEnd(43, "x")]) {
-    assert.deepEqual((await document_({ unlocking: true, fragment })).tickets, [], fragment);
+  // A ticket anywhere else is not read.
+  assert.deepEqual((await document_({ fragment: ticket })).posts, []);
+});
+
+test("a ticket goes to its own door whatever the tab had left for, and one that is none or refused opens no session", async () => {
+  const ticket = Buffer.alloc(32, 7).toString("base64url");
+  // The tab had left to sign in, or to sign a card, and never came back from it: the ticket is no answer to either.
+  for (const handoff of [{ kind: "sign_in" }, { kind: "confirm", card: CARD, revision: 2 }]) {
+    const store = new FakeStore();
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
+    store.setItem("cyfr.handoff", JSON.stringify(handoff));
+    const kernel = await document_({ store, unlocking: true, fragment: ticket });
+    assert.deepEqual(kernel.posts, [["/auth/device/complete", "application/x-www-form-urlencoded", `ticket=${ticket}`]], handoff.kind);
+    assert.equal(store.getItem("cyfr.handoff"), null);
+    kernel.home.greet();
+    await settle();
+    assert.equal(kernel.home.sent.some(({ t }) => t === "call"), false, handoff.kind);
+    kernel.end();
   }
-  assert.deepEqual((await document_({ fragment: ticket })).tickets, []);
-  // A hand-off to the account's pages is this tab's own: what returns from it is no ticket.
+
+  // What is no ticket is not posted, and what the home refuses is not unlocked: either way no socket is opened,
+  // so a session an older cookie still holds is not taken for the one that was asked for.
+  const none = ["", `${ticket}A`, ticket.slice(1), `${ticket.slice(1)}=`, "<script>alert(1)</script>".padEnd(43, "x"), `${ticket.slice(0, 42)}+`];
+  for (const [fragment, refuses] of [...none.map((fragment) => [fragment, false] as const), [ticket, true] as const]) {
+    const kernel = await document_({ unlocking: true, fragment, refuses });
+    assert.equal(kernel.posts.length, refuses ? 1 : 0, fragment);
+    assert.deepEqual([kernel.status.textContent, kernel.home.sockets.length, kernel.signIn.hidden, kernel.frames()], ["Not unlocked", 0, false, []], fragment);
+  }
+});
+
+test("the application opens no form over a card, and what the kernel says over one is put beneath it, its guard begun anew", async () => {
+  // Back from signing: the kernel says what was stored, and a card waits too.
   const store = new FakeStore();
-  store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
-  const returned = await document_({ store, unlocking: true, fragment: ticket });
-  assert.deepEqual([returned.tickets, returned.doors], [[], [{ signed: ticket }]]);
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
+  store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
+  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  kernel.home.greet("app1");
+  const app = kernel.stage.elements[0] as FakeElement;
+  app.dispatch("load");
+  const port = app.posted[0]?.ports[0] as MessagePort;
+  const told: Json[] = [];
+  port.onmessage = (event) => void told.push(event.data);
+  const approve = () => kernel.system.querySelectorAll("button").find((made) => made.textContent === "Allow once")?.click();
+  const verdicts = () => kernel.home.sent.filter(({ op, args }) => op === "system.settle" && args.verdict !== "sign").length;
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line, card: CARD.replace("8798", "8799") } });
+  kernel.clock.advance(400);
+
+  // The notice opens after the card, and so over it: the card is shown again on top, and is not answered where the notice was.
+  for (const op of ["system.settle", "vault.put"]) {
+    await settle();
+    assert.equal(kernel.home.sent.at(-1)?.op, op);
+    kernel.home.say({ t: "ret", id: kernel.home.sent.at(-1)?.id, ok: { stored: { entry: "e", revision: 1 } } });
+  }
+  await settle();
+  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.system.shows], ["Stored", 2]);
+  approve();
+  kernel.clock.advance(399);
+  approve();
+  assert.equal(verdicts(), 0, "an approving click right after the card was uncovered is not taken");
+
+  // While the card waits, the application's forms are refused: nothing of a lower ring's asking covers it.
+  for (const [id, act] of ["secret_form", "pair_form", "share_form"].entries()) port.postMessage({ t: "host", id, act });
+  await settle();
+  assert.deepEqual(told.filter(({ refusal }) => refusal).map(({ id, refusal }) => [id, refusal.reason]), [[0, "card_open"], [1, "card_open"], [2, "card_open"]]);
+  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.form.shows], ["Stored", 1]);
+  kernel.clock.advance(1);
+  approve();
+  assert.equal(verdicts(), 1);
+  kernel.end();
+  port.close();
 });
 
 test("a revoke with a card open and a newer application waiting never makes a frame, at any point", async () => {
