@@ -12,6 +12,7 @@ compile_error!("cyfrd's `testkit` feature is for tests: a release build must not
 mod build_index;
 mod capture;
 #[cfg(test)]
+#[path = "../tests/unit/conformance.rs"]
 mod conformance;
 mod description;
 mod directory;
@@ -45,7 +46,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(stop) => {
             eprintln!("cyfrd: {stop}");
-            stop.exit()
+            ExitCode::from(stop.code())
         }
     }
 }

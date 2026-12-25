@@ -4,16 +4,16 @@
 //! Opening a home: each step ends before the next begins, and one that
 //! fails ends the process having let nobody in.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::time::Duration;
 
 use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
 use prima::teller::Opening;
 use prima::{Activation, Class, Generation, HomeId, Refusal};
-use sanctum::{Custody, Foundation, RestoreError};
-use tokio::time::Instant;
+use sanctum::{Custody, Floor, Foundation, RestoreError};
+use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::description::Description;
 use crate::listen::Listeners;
@@ -38,6 +38,13 @@ pub(crate) enum Stop {
     /// Something was not there yet, or another opening holds the home.
     /// Starting again will help.
     Unavailable(String),
+    /// Another machine holds the home, or may. Starting again here would have
+    /// two of it open.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no home is kept on more than one machine yet")
+    )]
+    ClaimLost(String),
     /// Somebody has to change something first.
     Refused(String),
 }
@@ -45,18 +52,41 @@ pub(crate) enum Stop {
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Faulted(why) | Self::Unavailable(why) | Self::Refused(why) => f.write_str(why),
+            Self::Faulted(why)
+            | Self::Unavailable(why)
+            | Self::ClaimLost(why)
+            | Self::Refused(why) => f.write_str(why),
         }
     }
 }
 
 impl Stop {
-    pub(crate) fn exit(&self) -> ExitCode {
-        ExitCode::from(match self {
+    /// What the process exits with (`contracts/vectors/host_control.json`).
+    /// A home that closed cleanly exits with 0.
+    pub(crate) fn code(&self) -> u8 {
+        match self {
             Self::Faulted(_) => 70,
             Self::Unavailable(_) => 75,
+            Self::ClaimLost(_) => 76,
             Self::Refused(_) => 78,
-        })
+        }
+    }
+}
+
+/// What `cyfr restore` sets, from before the first part of a snapshot lands
+/// until the restore is declared. It is the one variable of the environment
+/// that is read, and all it does is refuse.
+pub(crate) const RESTORE_BAR: &str = "CYFR_RESTORE_INCOMPLETE";
+
+/// Fails while `bar`, the bar's value, says anything: the home's files may be
+/// a snapshot's by then, with nothing to suspend the authority they carry.
+pub(crate) fn unbarred(bar: Option<&OsStr>) -> Result<(), Stop> {
+    match bar {
+        Some(bar) if !bar.is_empty() => Err(Stop::Refused(format!(
+            "a restore of this home was begun and is not declared ({RESTORE_BAR} is set): run \
+             `cyfr restore` again"
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -110,12 +140,12 @@ impl From<RestoreError> for Stop {
     }
 }
 
+const SILENT: &str = "the teller does not answer";
+
 /// What a teller that does not answer as one is.
 fn teller(why: Refusal) -> Stop {
     match why.class {
-        Class::Unavailable | Class::Timeout => {
-            Stop::Unavailable("the teller does not answer".into())
-        }
+        Class::Unavailable | Class::Timeout => Stop::Unavailable(SILENT.to_owned()),
         _ => Stop::Refused(format!("the teller refused this home: {why}")),
     }
 }
@@ -131,8 +161,40 @@ impl Opened {
     }
 }
 
-/// How long a teller that is not there yet is waited for.
+/// How long one opening waits for the teller, however often it asks: until it
+/// is there, and until it says something.
 const TELLER_WITHIN: Duration = Duration::from_secs(10);
+/// How long after a greeting that nobody took the next is.
+const GREET_AGAIN: Duration = Duration::from_millis(50);
+
+/// When an opening waits for the teller no more: one time for all it asks,
+/// whatever it does in between.
+struct Patience(Instant);
+
+impl Patience {
+    fn begins() -> Self {
+        Self(Instant::now() + TELLER_WITHIN)
+    }
+
+    /// Greets the teller of `home`, again and again while it is not there.
+    async fn greets(
+        &self,
+        custody: &Custody,
+        home: HomeId,
+        opening: Option<Opening>,
+    ) -> Result<Floor, Stop> {
+        let answered = timeout_at(self.0, async {
+            loop {
+                match custody.hello(home, opening).await {
+                    Err(why) if why.class == Class::Unavailable => sleep(GREET_AGAIN).await,
+                    answered => return answered.map_err(teller),
+                }
+            }
+        });
+        let answered = answered.await;
+        answered.unwrap_or_else(|_| Err(Stop::Unavailable(SILENT.to_owned())))
+    }
+}
 
 /// The home's file, held by this process, and the one that opens its
 /// credentials.
@@ -141,6 +203,7 @@ pub(crate) struct Opened {
     cap: SecurityCap,
     standing: FileStanding,
     custody: Custody,
+    patience: Patience,
 }
 
 /// Asks the teller for its floor, and opens the file above it. A file that
@@ -152,22 +215,15 @@ pub(crate) async fn store(
     folder: PathBuf,
     teller_at: PathBuf,
 ) -> Result<(Opened, LeaseKeeper), Stop> {
-    let custody = Custody::new(&teller_at);
-    let until = Instant::now() + TELLER_WITHIN;
-    let floor = loop {
-        // Each asking waits a while for a teller that is not there.
-        match custody.hello(home, None).await {
-            Ok(floor) => break floor.floor,
-            Err(why) if why.class == Class::Unavailable && Instant::now() < until => {}
-            Err(why) => return Err(teller(why)),
-        }
-    };
+    let (custody, patience) = (Custody::new(&teller_at), Patience::begins());
+    let floor = patience.greets(&custody, home, None).await?.floor;
     let opening = Store::open(&folder, home, floor, DOMAINS).await?;
     let opened = Opened {
         store: opening.store,
         cap: opening.cap,
         standing: opening.standing,
         custody,
+        patience,
     };
     Ok((opened, opening.lease))
 }
@@ -186,14 +242,15 @@ pub(crate) async fn home(
         cap,
         standing,
         custody,
+        patience,
     } = opened;
     let opening = Opening {
         activation: store.activation(),
         generation: store.generation(),
     };
     // From here on the teller serves no opening before this one.
-    let floor = custody.hello(store.home(), Some(opening)).await;
-    floor.map_err(teller)?;
+    let greeting = patience.greets(&custody, store.home(), Some(opening));
+    greeting.await?;
 
     let base = Foundation::new(store, cap);
     if let FileStanding::RestoreDeclared(id) = standing {
@@ -214,68 +271,5 @@ pub(crate) async fn home(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use arca::TableScope;
-
-    use super::*;
-
-    #[test]
-    fn every_record_has_a_consumer_and_every_consumer_a_record() {
-        assert_eq!(arca::unheard(DOMAINS), Vec::<String>::new());
-    }
-
-    #[test]
-    fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
-        let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
-        let held: Vec<_> = tables
-            .filter(|table| table.name.starts_with("emissary_"))
-            .map(|table| (table.name, table.scope))
-            .collect();
-        let expected = ["emissary_bot_cursors", "emissary_bridge_cursors"];
-        assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
-    }
-
-    #[test]
-    fn a_domain_comes_after_those_it_refers_to() {
-        let mut before = BTreeSet::new();
-        for domain in DOMAINS {
-            for needed in domain.after {
-                assert!(
-                    before.contains(needed),
-                    "{} is before {needed}",
-                    domain.prefix
-                );
-            }
-            assert!(
-                before.insert(domain.prefix),
-                "{} is there twice",
-                domain.prefix
-            );
-        }
-    }
-
-    #[test]
-    fn whoever_starts_it_is_told_whether_to_again() {
-        let rolled_back = OpenError::RolledBack {
-            row: prima::Generation::FIRST,
-            floor: prima::Generation::new(2).unwrap(),
-        };
-        assert!(matches!(Stop::from(OpenError::Held), Stop::Unavailable(_)));
-        assert!(matches!(Stop::from(rolled_back), Stop::Refused(_)));
-        let absent = Refusal::new(
-            Class::Unavailable,
-            prima::Reason::new("teller_absent"),
-            "No.",
-        );
-        assert!(matches!(teller(absent.clone()), Stop::Unavailable(_)));
-        assert!(matches!(
-            teller(Refusal {
-                class: Class::NotOwner,
-                ..absent
-            }),
-            Stop::Refused(_)
-        ));
-    }
-}
+#[path = "../tests/unit/opening.rs"]
+mod tests;
