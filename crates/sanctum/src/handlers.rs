@@ -200,7 +200,7 @@ impl ChannelHandlers for Sanctum {
                     ops::channel::Platform::Telegram => Platform::Telegram,
                 };
                 let bot = call.args().bot;
-                channels::bot(&*core.rows(tx), grant.athanor(), bot)?;
+                channels::bot(&core.rows(tx), grant.athanor(), bot)?;
                 // Everything that could refuse the pairing has. The
                 // signature is used up in the commit that makes it.
                 drop(call.consume_confirmation(tx)?);
@@ -262,12 +262,12 @@ impl Deck {
                 return Err(NO_ATHANOR);
             };
             let (rows, now) = (core.rows(tx), tx.now().0);
-            let (late, next_expiry) = deck::times(&*rows, athanor, now)?;
+            let (late, next_expiry) = deck::times(&rows, athanor, now)?;
             if late {
                 return Ok(Look::Late(athanor));
             }
             if let Some(change) = change {
-                let surface = Surface::of(&*rows, grant.via())?;
+                let surface = Surface::of(&rows, grant.via())?;
                 let Some(card) = rows.card(change.card)? else {
                     return Ok(Look::Shown(None));
                 };
@@ -401,7 +401,7 @@ impl SystemHandlers for Sanctum {
                     let core = core.clone();
                     move |tx| {
                         let rows = core.rows(tx);
-                        let row = deck::waiting(&*rows, found.athanor, &settlement, tx.now().0);
+                        let row = deck::waiting(&rows, found.athanor, &settlement, tx.now().0);
                         let address = rows.session(session)?.map(|row| row.address);
                         let home = address.as_deref().and_then(Home::parse);
                         Ok::<_, Refusal>((row, home.ok_or(NO_SESSION)?))

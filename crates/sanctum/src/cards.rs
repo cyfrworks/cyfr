@@ -263,7 +263,7 @@ impl Cards {
         let core = self.core.clone();
         let allowed = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
-            deck::channel(&core, &*rows, channel, tx.now().0)
+            deck::channel(&core, &rows, channel, tx.now().0)
         });
         allowed.await
     }

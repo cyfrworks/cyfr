@@ -16,7 +16,8 @@ use crate::Core;
 use crate::entropy;
 use crate::gate::{Caller, NOWHERE, PersonCaller, Session};
 use crate::live::whose;
-use crate::rows::{FrameRow, Rows};
+use crate::rows::FrameRow;
+use crate::tables::Rows;
 
 /// How long a frame stays open without its kernel renewing it.
 const FRAME_MS: u64 = 12 * 60 * 60 * 1_000;
@@ -104,7 +105,7 @@ pub struct Frames {
 }
 
 /// The frame `id`, if it is open at `now` in a session that goes on.
-fn open(rows: &dyn Rows, id: FrameId, now: u64) -> Result<FrameRow, Refusal> {
+fn open(rows: &Rows<'_, '_>, id: FrameId, now: u64) -> Result<FrameRow, Refusal> {
     let row = rows
         .frame(id)?
         .filter(|row| row.open && now < row.expires_at);
@@ -200,7 +201,7 @@ impl Frames {
     ) -> Result<(), Refusal> {
         let (rows, now) = (self.core.rows_mut(tx), tx.now().0);
         let of_session = |row: &FrameRow| row.session == session.id();
-        let mut row = open(&*rows, frame, now)?;
+        let mut row = open(&rows, frame, now)?;
         if !of_session(&row) || session.is_over(tx.now()) {
             return Err(NO_FRAME);
         }
@@ -212,8 +213,8 @@ impl Frames {
     /// refused alike whether it ended or never was.
     pub fn enter<'x>(&self, tx: &impl Tx<'x>, frame: FrameId) -> Result<FrameContext, Refusal> {
         let rows = self.core.rows(tx);
-        let row = open(&*rows, frame, tx.now().0)?;
-        whose(&*rows, row.person, None).map_err(|_| NO_FRAME)?;
+        let row = open(&rows, frame, tx.now().0)?;
+        whose(&rows, row.person, None).map_err(|_| NO_FRAME)?;
         Ok(FrameContext {
             frame: row.id,
             session: row.session,
@@ -232,7 +233,7 @@ impl Frames {
         let (core, of) = (self.core.clone(), session.id());
         let found = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
-            let row = open(&*rows, frame, tx.now().0)?;
+            let row = open(&rows, frame, tx.now().0)?;
             let held = rows.session(row.session)?.filter(|held| held.id == of);
             let held = held.ok_or(NO_FRAME)?;
             Ok::<_, Refusal>((row.person, held.ingress))

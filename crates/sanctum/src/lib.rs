@@ -46,7 +46,7 @@ pub mod testing;
 use std::sync::Arc;
 
 use arca::{AthanorGrant, SeatCheck, SecurityCap, Store, Tx, WriteTx};
-use prima::task::{BoxFuture, Tasks};
+use prima::task::{BoxFuture, Exit, Tasks};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{Channels, Pairing};
@@ -69,15 +69,16 @@ pub use reactions::{Entered, Reactions};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 
-/// Sanctum's tables, for `Store::open`.
-pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>();
+/// Sanctum's tables, the record its commits owe and its own consumer of
+/// it, for `Store::open`.
+pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>()
+    .emitting(&[CARD_SETTLED])
+    .consuming(&[<deck::FrameCalls as arca::Consumer>::SPEC]);
 
 /// What every part of Sanctum reads and mints with.
 struct Core {
     store: Store,
     cap: SecurityCap,
-    /// Where the rows are.
-    keeps: Box<dyn rows::Keeps>,
     judge: Box<dyn gate::Judge>,
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
@@ -93,13 +94,13 @@ struct Core {
 
 impl Core {
     /// Sanctum's rows as `tx` sees them.
-    fn rows<'t, 'x: 't>(&'t self, tx: &'t impl Tx<'x>) -> Box<dyn rows::Rows + 't> {
-        self.keeps.reading(tx.read_security(&self.cap))
+    fn rows<'t, 'x: 't>(&'t self, tx: &'t impl Tx<'x>) -> tables::Rows<'t, 'x> {
+        tables::Rows::of(tx.read_security(&self.cap))
     }
 
     /// The same rows, to write in the writer's transaction.
-    fn rows_mut<'t, 'x: 't>(&'t self, tx: &'t WriteTx<'x>) -> Box<dyn rows::RowsMut + 't> {
-        self.keeps.writing(tx.security(&self.cap))
+    fn rows_mut<'t, 'x: 't>(&'t self, tx: &'t WriteTx<'x>) -> tables::RowsMut<'t, 'x> {
+        tables::RowsMut::of(tx.security(&self.cap))
     }
 }
 
@@ -148,7 +149,7 @@ impl Foundation {
     /// The second stage. It takes the foundation whole, so the capability
     /// has had one holder throughout.
     pub fn open(self, ports: Ports) -> Sanctum {
-        Sanctum::assemble(self, Box::new(live::Live), Box::new(tables::File), ports)
+        Sanctum::assemble(self, Box::new(live::Live), ports)
     }
 }
 
@@ -161,16 +162,10 @@ pub struct Sanctum {
 }
 
 impl Sanctum {
-    fn assemble(
-        base: Foundation,
-        judge: Box<dyn gate::Judge>,
-        keeps: Box<dyn rows::Keeps>,
-        ports: Ports,
-    ) -> Self {
+    fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
         let core = Arc::new(Core {
             store: base.store,
             cap: base.cap,
-            keeps,
             judge,
             fences: ports.fences,
             entries: ports.entries,
@@ -278,8 +273,18 @@ impl Sanctum {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts Sanctum's own consumers and sweeps. It has none that runs by
-    /// itself: a card, a code and a session each end at their time when
-    /// they are next looked at.
-    pub fn start(&self) {}
+    /// Starts Sanctum's own consumer of the records it is owed. It has no
+    /// sweep that runs by itself: a card, a code and a session each end at
+    /// their time when they are next looked at.
+    pub fn start(&self) {
+        let store = self.core.store.clone();
+        let work = move |token| -> BoxFuture<'static, Exit> {
+            let store = store.clone();
+            Box::pin(async move {
+                store.consume(Arc::new(deck::FrameCalls), token).await;
+                Exit::Done
+            })
+        };
+        self.tasks.run(deck::FrameCalls::NAME, Box::new(work));
+    }
 }

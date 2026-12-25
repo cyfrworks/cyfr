@@ -490,7 +490,7 @@ impl People {
                     && row.address == origin
             });
             let row = row.ok_or(NOBODY)?;
-            whose(&*rows, row.person, None).map_err(|_| NOBODY)?;
+            whose(&rows, row.person, None).map_err(|_| NOBODY)?;
             Ok::<_, Refusal>(row)
         });
         let row = found.await?;

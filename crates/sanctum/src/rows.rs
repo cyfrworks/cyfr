@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What Sanctum keeps, row by row, and the two ways it is reached: read in
-//! any transaction, written in the writer's.
-//!
-//! Everything that decides reads and writes through these two traits. The
-//! home's file stands behind them (`tables`), and a test's memory
-//! (`testing`).
+//! What Sanctum keeps, row by row. `tables` reads and writes them.
 
-use arca::{Head, OutboxRecord, StoreError};
+use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::teller::{CredentialKind, Envelope};
+use prima::teller::CredentialKind;
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, StandingId,
 };
@@ -244,87 +239,4 @@ pub(crate) struct DecisionRow {
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
     pub(crate) answer_bytes: u64,
-}
-
-/// Sanctum's rows as one transaction sees them.
-pub(crate) trait Rows {
-    fn person(&self, id: PersonId) -> Kept<Option<PersonRow>>;
-    fn person_of(&self, account: &str) -> Kept<Option<PersonRow>>;
-    /// How many people the home knows.
-    fn people(&self) -> Kept<u64>;
-    fn athanor_of(&self, person: PersonId) -> Kept<Option<AthanorRow>>;
-    fn athanor(&self, id: AthanorId) -> Kept<Option<AthanorRow>>;
-    fn session(&self, id: SessionId) -> Kept<Option<SessionRow>>;
-    fn session_by(&self, token: &Digest) -> Kept<Option<SessionRow>>;
-    /// A person's sessions that have not been ended.
-    fn sessions_of(&self, person: PersonId) -> Kept<Vec<SessionRow>>;
-    fn standing(&self, id: StandingId) -> Kept<Option<StandingRow>>;
-    fn channel(&self, standing: StandingId) -> Kept<Option<ChannelRow>>;
-    /// Every channel of the home.
-    fn channels(&self) -> Kept<Vec<ChannelRow>>;
-    fn entry(&self, id: EntryId) -> Kept<Option<EntryRow>>;
-    /// An athanor's entries, by name.
-    fn entries(&self, athanor: AthanorId) -> Kept<Vec<EntryRow>>;
-    fn envelope(&self, entry: EntryId, revision: u64) -> Kept<Option<Envelope>>;
-    fn card(&self, id: CardId) -> Kept<Option<CardRow>>;
-    /// The changes to an athanor's cards after `seq`, in their order: 500
-    /// at most, which is how far back the stream of them is read.
-    fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>>;
-    /// An athanor's cards that wait, in the order they last changed.
-    fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>>;
-    /// The card `asker` raised for its call `number`.
-    fn card_asked(&self, athanor: AthanorId, asker: &str, number: u64) -> Kept<Option<CardRow>>;
-    /// The place of the last change to any card.
-    fn last_card_seq(&self) -> Kept<u64>;
-    fn answer(&self, athanor: AthanorId, caller: &Digest, line: &str) -> Kept<Option<AnswerRow>>;
-    fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>>;
-    /// The call that holds `idem` for `person`.
-    fn decision_of(&self, person: PersonId, idem: &str) -> Kept<Option<DecisionRow>>;
-    fn decision(&self, id: u64) -> Kept<Option<DecisionRow>>;
-    fn last_decision(&self) -> Kept<u64>;
-}
-
-/// The same rows, in the writer's transaction.
-pub(crate) trait RowsMut: Rows {
-    fn add_person(&self, row: &PersonRow) -> Kept<()>;
-    fn set_person(&self, row: &PersonRow) -> Kept<()>;
-    fn add_athanor(&self, row: &AthanorRow) -> Kept<()>;
-    fn add_session(&self, row: &SessionRow) -> Kept<()>;
-    fn set_session(&self, row: &SessionRow) -> Kept<()>;
-    fn add_standing(&self, row: &StandingRow) -> Kept<()>;
-    fn set_standing(&self, row: &StandingRow) -> Kept<()>;
-    fn add_channel(&self, row: &ChannelRow) -> Kept<()>;
-    fn set_channel(&self, row: &ChannelRow) -> Kept<()>;
-    fn add_entry(&self, row: &EntryRow) -> Kept<()>;
-    fn set_entry(&self, row: &EntryRow) -> Kept<()>;
-    fn add_envelope(
-        &self,
-        athanor: AthanorId,
-        entry: EntryId,
-        revision: u64,
-        sealed: &Envelope,
-    ) -> Kept<()>;
-    fn add_card(&self, row: &CardRow) -> Kept<()>;
-    fn set_card(&self, row: &CardRow) -> Kept<()>;
-    /// Keeps one change to a card, at its place.
-    fn add_card_event(&self, event: &CardEvent) -> Kept<()>;
-    /// Keeps `row` in the place of any answer to the same line by the same
-    /// caller.
-    fn put_answer(&self, row: &AnswerRow) -> Kept<()>;
-    fn add_frame(&self, row: &FrameRow) -> Kept<()>;
-    fn set_frame(&self, row: &FrameRow) -> Kept<()>;
-    /// Ends every frame opened in `session`.
-    fn end_frames(&self, session: SessionId) -> Kept<()>;
-    fn add_decision(&self, row: &DecisionRow) -> Kept<()>;
-    fn set_decision(&self, row: &DecisionRow) -> Kept<()>;
-    /// Owes a reaction in `athanor`, with what this transaction does.
-    fn emit(&self, athanor: AthanorId, record: OutboxRecord) -> Kept<()>;
-    /// Tells whoever watches `head` to look again, once this commits.
-    fn signal(&self, head: Head);
-}
-
-/// What stands behind the rows: the home's file, or a test's memory.
-pub(crate) trait Keeps: Send + Sync {
-    fn reading<'t, 'x: 't>(&'t self, rows: arca::SecurityRead<'t, 'x>) -> Box<dyn Rows + 't>;
-    fn writing<'t, 'x: 't>(&'t self, rows: arca::SecurityTx<'t, 'x>) -> Box<dyn RowsMut + 't>;
 }

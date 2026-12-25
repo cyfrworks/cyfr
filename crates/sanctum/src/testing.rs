@@ -7,14 +7,15 @@
 //! A handler is written against `Admitted` once. What differs between a test
 //! and a home is who decided.
 
-mod memory;
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::testkit::{Clock, clock, opening};
-use arca::{AthanorRead, DomainSpec, Quota, ReadTx, ScopedRead, StandingRev, WallTime, WriteTx};
+use arca::testkit::{Clock, clock, opening_with_domains};
+use arca::{
+    AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev, WallTime,
+    WriteTx,
+};
 use prima::confirm::Preview;
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -43,12 +44,11 @@ use crate::ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
 };
-use crate::rows::Rows;
+use crate::rows::StandingState;
 use crate::source::{Items, Source};
+use crate::tables::Rows;
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
-pub use memory::Memory;
-
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -581,7 +581,7 @@ impl Judge for Allow {
 
     fn whose(
         &self,
-        _rows: &dyn Rows,
+        _rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
@@ -597,7 +597,7 @@ impl Judge for Allow {
         })
     }
 
-    fn stands(&self, _rows: &dyn Rows, found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -607,7 +607,7 @@ impl Judge for Allow {
 
     fn seated(
         &self,
-        _rows: &dyn Rows,
+        _rows: &Rows<'_, '_>,
         person: PersonId,
         thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
@@ -733,20 +733,20 @@ impl Judge for Refuse {
 
     fn whose(
         &self,
-        _rows: &dyn Rows,
+        _rows: &Rows<'_, '_>,
         _person: PersonId,
         _via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
         Err(self.why.clone())
     }
 
-    fn stands(&self, _rows: &dyn Rows, _found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, _rows: &Rows<'_, '_>, _found: &Found) -> Result<StandingRev, Refusal> {
         Err(self.why.clone())
     }
 
     fn seated(
         &self,
-        _rows: &dyn Rows,
+        _rows: &Rows<'_, '_>,
         _person: PersonId,
         _thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
@@ -843,16 +843,79 @@ impl RefuseGate {
 
 /// A Sanctum whose Gate decides as a home's does, by its own rows: who
 /// signed in, what they confirmed, which cards they answered. The rows are
-/// kept in memory, and a test keeps a handle to look at them.
-#[derive(Default)]
-pub struct LiveGate {
-    pub rows: Memory,
-}
+/// those of a home of `Parts::domains`, in memory.
+pub struct LiveGate;
 
 impl LiveGate {
     pub fn sanctum(self, parts: Parts) -> Sanctum {
-        parts.assemble_on(Box::new(Live), self.rows)
+        parts.assemble(Box::new(Live))
     }
+}
+
+/// Every decision `sanctum` has written, in order.
+pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
+    let core = sanctum.core.clone();
+    let read = sanctum.core.store.read(move |tx| {
+        let rows = core.rows(tx);
+        let mut written = Vec::new();
+        for id in 1..=rows.last_decision()? {
+            let Some(row) = rows.decision(id)? else {
+                continue;
+            };
+            let refused = row.refusal.as_deref().map(|text| {
+                let refusal: Result<Refusal, _> = serde_json::from_str(text);
+                refusal.map_or(Class::Internal, |refusal| refusal.class)
+            });
+            written.push(Written {
+                named: row.named,
+                idem: row.idem,
+                ended: row.ended_at.map(|_| refused.map_or(Ok(()), Err)),
+            });
+        }
+        Ok::<_, Refusal>(written)
+    });
+    read.await.expect("the decisions are read")
+}
+
+/// The home lets `person` in no more: what an administrator's denial does
+/// to their row.
+pub async fn deny(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let denied = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.person(person)? {
+            row.admitted = false;
+            row.rev += 1;
+            rows.set_person(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    denied.await.expect("the person's row is written");
+}
+
+/// `standing` acts no more: paused, or revoked when it is `for_good`.
+pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
+    let core = sanctum.core.clone();
+    let stopped = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.standing(standing)? {
+            row.state = if for_good {
+                StandingState::Revoked
+            } else {
+                StandingState::Suspended("paused".to_owned())
+            };
+            row.rev += 1;
+            rows.set_standing(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    stopped.await.expect("the standing's row is written");
+}
+
+/// Hands Sanctum's own consumer the next record it is owed.
+pub async fn react(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
+    let consumer = Arc::new(crate::deck::FrameCalls);
+    sanctum.core.store.deliver(&consumer).await
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test
@@ -861,7 +924,7 @@ pub struct Parts {
     pub clock: Clock,
     /// The domains whose tables the test's home has beside Sanctum's own, in
     /// layer order.
-    pub domains: Vec<&'static DomainSpec>,
+    pub domains: Vec<DomainSpec>,
     /// Sanctum's own operations and streams, until a test adds its crate's
     /// (`ops::declare`).
     pub catalog: Catalog,
@@ -895,19 +958,16 @@ impl Default for Parts {
 impl Parts {
     /// The same parts for a home that has these domains' tables too: a
     /// crate above Sanctum names its own, and those of the crates below it.
-    pub fn with_domains(mut self, domains: &[&'static DomainSpec]) -> Self {
+    pub fn with_domains(mut self, domains: &[DomainSpec]) -> Self {
         self.domains.extend(domains);
         self
     }
 
-    /// Every domain of the test's home, as a home is opened with them:
-    /// Sanctum's own first.
-    pub fn domains(&self) -> Vec<&'static DomainSpec> {
-        const OWN: &DomainSpec = &crate::DOMAIN;
-        [OWN]
-            .into_iter()
-            .chain(self.domains.iter().copied())
-            .collect()
+    /// Every domain of the test's home, as it is opened with them: Sanctum's
+    /// own first.
+    pub fn domains(&self) -> Vec<DomainSpec> {
+        let own = [crate::DOMAIN].into_iter();
+        own.chain(self.domains.iter().copied()).collect()
     }
 
     /// The ports alone, for a test that opens a real `Foundation`.
@@ -925,13 +985,9 @@ impl Parts {
     }
 
     fn assemble(self, judge: Box<dyn Judge>) -> Sanctum {
-        self.assemble_on(judge, Memory::default())
-    }
-
-    fn assemble_on(self, judge: Box<dyn Judge>, rows: Memory) -> Sanctum {
-        let opening = opening(&self.clock);
+        let opening = opening_with_domains(&self.clock, &self.domains());
         let base = Foundation::new(opening.store, opening.cap);
-        Sanctum::assemble(base, judge, Box::new(rows), self.ports())
+        Sanctum::assemble(base, judge, self.ports())
     }
 }
 

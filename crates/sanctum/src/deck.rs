@@ -4,7 +4,7 @@
 //! The cards as rows: how one is raised, what it shows, who may answer it
 //! with what, and what becomes of it.
 
-use arca::{Head, OutboxRecord, RecordKind, WriteTx};
+use arca::{Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, WriteTx};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
@@ -29,9 +29,9 @@ use crate::live::whose;
 use crate::ops::system::{self, Verdict};
 use crate::people::RETURN_PATH;
 use crate::rows::{
-    AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, Rows, RowsMut,
-    StandingState,
+    AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, StandingState,
 };
+use crate::tables::{Rows, RowsMut, SanctumTables};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -39,6 +39,29 @@ pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
 /// Owed whenever a card stops waiting: it was settled, it expired or it was
 /// withdrawn. Whoever asked reads the card again and goes on, or ends.
 pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
+
+/// What is owed a frame whose request its person answered: the call the
+/// card holds, made once. No card of this home holds one, since no frame
+/// asks its person for anything yet, so every record is passed.
+pub(crate) struct FrameCalls;
+
+impl FrameCalls {
+    pub(crate) const NAME: &'static str = "sanctum.frame_call";
+}
+
+impl Consumer for FrameCalls {
+    type Domain = SanctumTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: Self::NAME,
+        subscribes: &[CARD_SETTLED],
+        cursors: "sanctum_cursors",
+        parked: "sanctum_parked",
+    };
+
+    fn react<'x>(&self, _tx: &WriteTx<'x>, _record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        Ok(Reaction::Done)
+    }
+}
 
 /// How long a confirmation waits for its signature.
 const SIGN_MS: u64 = LIFETIME_MS;
@@ -138,7 +161,7 @@ pub(crate) enum Surface {
 
 impl Surface {
     /// The surface a caller found by these rows answers from.
-    pub(crate) fn of(rows: &dyn Rows, via: Option<StandingId>) -> Kept<Self> {
+    pub(crate) fn of(rows: &Rows<'_, '_>, via: Option<StandingId>) -> Kept<Self> {
         let Some(standing) = via else {
             return Ok(Self::Kernel);
         };
@@ -222,7 +245,7 @@ fn lapsed(row: &CardRow, now: u64) -> bool {
 }
 
 /// Keeps a new card, and its raising as the first change to it.
-fn raise(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
+fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.seq = rows.last_card_seq()? + 1;
     rows.add_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
@@ -233,7 +256,7 @@ fn raise(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
 /// Keeps a change to `row`, at the next place among all of them. What it
 /// was before stays where it was: whoever reads on from an earlier place
 /// is told each change in its order.
-fn keep(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
+fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.revision += 1;
     row.seq = rows.last_card_seq()? + 1;
     rows.set_card(row)?;
@@ -244,7 +267,7 @@ fn keep(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
 
 /// Keeps a change that ends `row`'s waiting, and owes whoever asked a
 /// reaction to it.
-fn close(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
+fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)?;
     let record = OutboxRecord {
         kind: CARD_SETTLED,
@@ -252,14 +275,12 @@ fn close(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
         source_revision: Revision(row.revision),
         payload: serde_json::json!({ "card": row.id }),
     };
-    rows.emit(row.athanor, record)?;
-    rows.signal(Head::of(CARD_SETTLED));
-    Ok(())
+    rows.emit(row.athanor, record)
 }
 
 /// `row` as it is at `now`: one that waited past its time has expired, and
 /// the rows say so from here on.
-fn current(rows: &dyn RowsMut, mut row: CardRow, now: u64) -> Kept<CardRow> {
+fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kept<CardRow> {
     if waits(&row) && lapsed(&row, now) {
         row.state = CardState::Expired;
         close(rows, &mut row)?;
@@ -323,7 +344,7 @@ fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 pub(crate) fn sweep(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     for row in rows.cards_waiting(athanor)? {
-        current(&*rows, row, now)?;
+        current(&rows, row, now)?;
     }
     Ok(())
 }
@@ -331,7 +352,7 @@ pub(crate) fn sweep(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> Result
 /// What `athanor`'s cards that wait say of time at `now`: whether any has
 /// waited past its own, and when the next one will have.
 pub(crate) fn times(
-    rows: &dyn Rows,
+    rows: &Rows<'_, '_>,
     athanor: AthanorId,
     now: u64,
 ) -> Result<(bool, Option<u64>), Refusal> {
@@ -478,7 +499,7 @@ pub(crate) fn fresh(
     }
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
-        let row = current(&*rows, row, now).map_err(read)?;
+        let row = current(&rows, row, now).map_err(read)?;
         if waits(&row) {
             return Err(GateRejection::confirm(row.id));
         }
@@ -539,7 +560,7 @@ pub(crate) fn fresh(
         deadline: Some(deadline),
         seq: 0,
     };
-    raise(&*rows, &mut row).map_err(read)?;
+    raise(&rows, &mut row).map_err(read)?;
     Err(GateRejection::confirm(card))
 }
 
@@ -572,7 +593,7 @@ pub(crate) fn confirmed(
         return Err(NOT_SIGNED);
     };
     row.state = CardState::Spent;
-    keep(&*rows, &mut row)?;
+    keep(&rows, &mut row)?;
     Ok(Confirmed {
         person: found.person,
         digest: subject,
@@ -582,7 +603,7 @@ pub(crate) fn confirmed(
 /// What a standing answer to `kind` names, with the credential it would
 /// attach.
 fn named(
-    rows: &dyn Rows,
+    rows: &Rows<'_, '_>,
     athanor: AthanorId,
     kind: &LineKind,
 ) -> Result<(String, Option<EntryRow>), Refusal> {
@@ -609,7 +630,7 @@ fn named(
 /// is handed it.
 fn allow(
     core: &Core,
-    rows: &dyn Rows,
+    rows: &Rows<'_, '_>,
     line: Digest,
     entry: Option<&EntryRow>,
 ) -> Result<Allowed, Refusal> {
@@ -684,11 +705,11 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         return Ok(Checked::Refused(NOT_A_LINE));
     };
     // The person the asker acts for, as the rows have them now.
-    let found = match whose(&*rows, person, None) {
+    let found = match whose(&rows, person, None) {
         Ok(found) => found,
         Err(why) => return Ok(Checked::Refused(why)),
     };
-    let (named, entry) = match named(&*rows, found.athanor, &line.kind) {
+    let (named, entry) = match named(&rows, found.athanor, &line.kind) {
         Ok(named) => named,
         Err(why) => return Ok(Checked::Refused(why)),
     };
@@ -699,7 +720,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
     };
     if let Some(answer) = standing.filter(stands) {
         return Ok(if answer.allow {
-            Checked::Allowed(allow(core, &*rows, line.digest, entry.as_ref())?)
+            Checked::Allowed(allow(core, &rows, line.digest, entry.as_ref())?)
         } else {
             Checked::Refused(DENIED)
         });
@@ -708,15 +729,15 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         if row.digest != line.digest {
             return Ok(Checked::Refused(ANOTHER));
         }
-        let mut row = current(&*rows, row, now)?;
+        let mut row = current(&rows, row, now)?;
         let allowed = matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::AllowAlways));
         return Ok(match row.state {
             CardState::Open | CardState::Left => Checked::Asked(row.id),
             CardState::Settled if allowed => {
-                let allowed = allow(core, &*rows, line.digest, entry.as_ref())?;
+                let allowed = allow(core, &rows, line.digest, entry.as_ref())?;
                 // What it allowed is done once.
                 row.state = CardState::Spent;
-                keep(&*rows, &mut row)?;
+                keep(&rows, &mut row)?;
                 Checked::Allowed(allowed)
             }
             CardState::Settled | CardState::Spent | CardState::Expired | CardState::Withdrawn => {
@@ -745,7 +766,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         deadline: None,
         seq: 0,
     };
-    raise(&*rows, &mut row)?;
+    raise(&rows, &mut row)?;
     Ok(Checked::Asked(row.id))
 }
 
@@ -786,7 +807,7 @@ fn answered(row: &CardRow) -> Refusal {
 /// The card `athanor`'s person is about to answer: theirs, waiting, and the
 /// one they were shown. Anyone else's is not found, as one that never was.
 pub(crate) fn waiting(
-    rows: &dyn Rows,
+    rows: &Rows<'_, '_>,
     athanor: AthanorId,
     settlement: &Settlement,
     now: u64,
@@ -821,13 +842,13 @@ pub(crate) fn settle(
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let own = |row: &CardRow| row.athanor == found.athanor;
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
-        current(&*rows, row, now)?;
+        current(&rows, row, now)?;
     }
-    let mut row = match waiting(&*rows, found.athanor, settlement, now) {
+    let mut row = match waiting(&rows, found.athanor, settlement, now) {
         Ok(row) => row,
         Err(why) => return Ok(Err(why)),
     };
-    let surface = Surface::of(&*rows, found.via)?;
+    let surface = Surface::of(&rows, found.via)?;
     if !verdicts(row.kind, surface).contains(&settlement.verdict) {
         return Ok(Err(NOT_HERE));
     }
@@ -850,7 +871,7 @@ pub(crate) fn settle(
         }
         Verdict::Deny | Verdict::AllowOnce | Verdict::Cancel => {}
     }
-    close(&*rows, &mut row)?;
+    close(&rows, &mut row)?;
     Ok(Ok(row.revision))
 }
 
@@ -873,7 +894,7 @@ pub(crate) fn withdraw(
     let raised = rows.cards_waiting(athanor.id)?;
     for mut row in raised.into_iter().filter(|row| row.asker == name) {
         row.state = CardState::Withdrawn;
-        close(&*rows, &mut row)?;
+        close(&rows, &mut row)?;
     }
     Ok(())
 }
@@ -882,7 +903,7 @@ pub(crate) fn withdraw(
 /// request to its platform.
 pub(crate) fn channel(
     core: &Core,
-    rows: &dyn Rows,
+    rows: &Rows<'_, '_>,
     standing: StandingId,
     now: u64,
 ) -> Result<Allowed, Refusal> {

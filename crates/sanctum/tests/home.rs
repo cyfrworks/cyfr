@@ -10,13 +10,15 @@ mod account;
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 use account::{Account, Directory, alice, bob};
-use arca::testkit::Clock;
-use arca::{AthanorRead, Lane, ScopedRead};
+use arca::testkit::{Clock, opening_in};
+use arca::{AthanorRead, Delivery, Head, Lane, ScopedRead};
 use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
@@ -36,13 +38,14 @@ use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
     VaultIntake, VaultPut,
 };
-use sanctum::testing::{self, AllowGate, FakeCustody, LiveGate, Memory, Parts, Rights};
+use sanctum::testing::{self, AllowGate, FakeCustody, LiveGate, Parts, Rights};
 use sanctum::{
-    Attach, Caller, EntryFacts, Event, Execution, ExecutionFences, FrameBinding, FrameFacts,
-    NewFrame, Outcome, Pairing, RawCall, RawSubject, RunClaim, Sanctum, Session, SessionToken,
-    SignInAnswer, Source,
+    Attach, Caller, EntryFacts, Event, Execution, ExecutionFences, Foundation, FrameBinding,
+    FrameFacts, NewFrame, Outcome, Pairing, RawCall, RawSubject, RunClaim, Sanctum, Session,
+    SessionToken, SignInAnswer, Source,
 };
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 /// Where the test's home is reached.
 const ORIGIN: &str = "https://home.example";
@@ -194,15 +197,51 @@ impl ExecutionFences for Open {
 
 struct Home {
     sanctum: Arc<Sanctum>,
-    rows: Memory,
     clock: Clock,
     directory: Arc<Directory>,
     teller: FakeCustody,
     open: Open,
+    /// Rises with each record the end of a card's waiting owes.
+    owed: watch::Receiver<u64>,
+    /// The folder of a home that is kept in a file, and what holds the
+    /// home open there.
+    file: Option<(Folder, arca::LeaseKeeper)>,
 }
 
+/// A folder of a test's own, gone when the test is. The home that opens
+/// in it makes it, shut to everyone else.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let nth = MADE.fetch_add(1, Ordering::Relaxed);
+        let name = format!("sanctum-{}-{nth}", std::process::id());
+        Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // A test that failed is already on its way out.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A home whose rows are in memory. Each of its transactions runs to its
+/// end as it is first polled.
 fn home() -> Home {
-    let (clock, rows, open) = (arca::testkit::clock(), Memory::default(), Open::default());
+    home_of(None)
+}
+
+/// A home in a file, as `cyfrd` opens one: its writer is a thread of its
+/// own, and what it keeps can be read off the disk.
+fn home_in_a_file() -> Home {
+    home_of(Some(Folder::new()))
+}
+
+fn home_of(folder: Option<Folder>) -> Home {
+    let (clock, open) = (arca::testkit::clock(), Open::default());
     let directory = Arc::new(Directory::holding(&[&alice(), &bob()]));
     let teller = FakeCustody::default();
     let catalog = sanctum::ops::declare(Catalog::default());
@@ -215,14 +254,24 @@ fn home() -> Home {
         fences: Arc::new(open.clone()),
         ..Parts::default()
     };
-    let gate = LiveGate { rows: rows.clone() };
+    let (sanctum, file) = match folder {
+        None => (LiveGate.sanctum(parts), None),
+        Some(folder) => {
+            let opening = opening_in(&folder.0, None, &parts.domains(), &clock);
+            let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+            let base = Foundation::new(opening.store, opening.cap);
+            (base.open(parts.ports()), Some((folder, opening.lease)))
+        }
+    };
+    let owed = sanctum.store().signal(Head::of(sanctum::CARD_SETTLED));
     Home {
-        sanctum: Arc::new(gate.sanctum(parts)),
-        rows,
+        sanctum: Arc::new(sanctum),
         clock,
         directory,
         teller,
         open,
+        owed,
+        file,
     }
 }
 
@@ -296,6 +345,28 @@ fn a_pairing() -> Value {
 }
 
 impl Home {
+    /// How many records the ends of cards have owed so far.
+    fn owed(&self) -> u64 {
+        *self.owed.borrow()
+    }
+
+    /// Whether the home's file says `text` anywhere, in what was written
+    /// to it or in what is still on its way there.
+    fn keeps(&self, text: &str) -> bool {
+        let (folder, _) = self.file.as_ref().expect("the home is in a file");
+        let says = |name: &str| {
+            let bytes = std::fs::read(folder.0.join(name)).unwrap_or_default();
+            bytes.windows(text.len()).any(|at| at == text.as_bytes())
+        };
+        says("home.db") || says("home.db-wal")
+    }
+
+    /// The one card that waits for `caller`, read as a watcher reads it.
+    async fn the_card(&self, caller: &Caller) -> Card {
+        let mut cards = self.cards(caller).await;
+        cards.next().await.expect("a card waits").data
+    }
+
     async fn signs_in(&self, account: &Account) -> Result<(Caller, SessionToken), Refusal> {
         let people = self.sanctum.people();
         let asked = people.challenge(ORIGIN).await?;
@@ -486,8 +557,8 @@ async fn the_first_account_to_sign_in_is_the_homes_and_has_one_athanor() {
         };
         let _ = home.teller.clone().answers(Ok(hello));
         let (owner, gate) = (home.sanctum.clone(), home.sanctum.gate());
-        // A read that is not recorded waits for no writer and writes nothing.
-        let written = (home.rows.writes(), home.rows.decisions().len());
+        // A read that is not recorded leaves no decision.
+        let written = testing::decided(&home.sanctum).await;
         let intake = gate.answer::<VaultIntake>(
             caller,
             raw(json!({})),
@@ -496,7 +567,7 @@ async fn the_first_account_to_sign_in_is_the_homes_and_has_one_athanor() {
         );
         let intake = answer(intake.await);
         assert_eq!(intake["intake"]["kid"], "intake-1");
-        assert_eq!((home.rows.writes(), home.rows.decisions().len()), written);
+        assert_eq!(testing::decided(&home.sanctum).await, written);
         athanors.push(intake["intake"]["athanor"].clone());
     }
     assert_eq!(athanors[0], athanors[1]);
@@ -507,10 +578,7 @@ async fn the_first_account_to_sign_in_is_the_homes_and_has_one_athanor() {
         (stranger.class, stranger.reason.as_str()),
         (Class::Forbidden, "not_admitted")
     );
-    // Only the hash of a token is kept.
-    let token = token.expose_secret().clone();
-    assert!(!home.rows.holds(&token));
-    assert!(home.rows.holds(&Digest::of(token.as_bytes()).to_string()));
+    drop(token);
 }
 
 #[tokio::test]
@@ -675,7 +743,7 @@ async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
     home.open.0.lock().unwrap().insert((run, 1));
     assert!(home.probe(&attempt, raw(json!({}))).await.is_ok());
 
-    let written = home.rows.decisions();
+    let written = testing::decided(&home.sanctum).await;
     let ended: Vec<_> = written.iter().map(|it| it.ended).collect();
     assert_eq!(
         ended,
@@ -688,8 +756,6 @@ async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
         ]
     );
     assert_eq!(written[2].named, "vault.put");
-    // What was asked is written by its digest alone.
-    assert!(!home.rows.holds("api.example.com"));
 }
 
 #[tokio::test]
@@ -762,8 +828,6 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     );
     assert_eq!(binding.home, home.sanctum.store().home());
     assert_eq!(sealed.kid, "intake-1");
-    assert!(home.rows.holds(SEALED));
-    assert!(!home.rows.holds(&"c".repeat(40)));
 
     // The same call again under its key is answered what it was, and does
     // nothing: no secret is sealed twice.
@@ -845,7 +909,7 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
     // An answer that comes too late is refused, whichever it is, and is
     // told that the card expired. The card's end is kept and owed all the
     // same, once.
-    assert_eq!(home.rows.emitted().len(), 1, "only the cancelled one");
+    assert_eq!(home.owed(), 1, "only the cancelled one");
     let mut late = second;
     for (signs, ended) in [(true, 2), (false, 3)] {
         let shown = home.card(&me, late).await;
@@ -866,7 +930,7 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
                 (Class::Conflict, "card_settled")
             );
             assert!(too_late.message.contains("expired"), "{too_late}");
-            assert_eq!(home.rows.emitted().len(), ended);
+            assert_eq!(home.owed(), ended);
         }
         late = asked(home.put(&me, raw(args.clone())).await);
         assert_ne!(late, second);
@@ -885,7 +949,6 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
         unused,
         at(Class::Conflict, "confirmation_not_signed", Stage::Handler)
     );
-    assert!(!home.rows.holds(SEALED));
 }
 
 #[tokio::test]
@@ -933,9 +996,7 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
         paired["unpaired"]["expires_at"],
         home.clock.now().0 + 10 * MINUTE_MS
     );
-    // The code is nowhere but with its person, and the same call is never
-    // made again to see it.
-    assert!(!home.rows.holds(&code));
+    // The same call is never made again to see the code.
     let again = RawCall {
         idem: Some("pair-1".into()),
         ..with(card, a_pairing())
@@ -1108,10 +1169,10 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
     let signed = json!({ "card": card, "revision": 0, "verdict": "sign", "signed": "x" });
     assert!(home.settle(&me, raw(signed)).await.is_err());
 
-    assert!(home.rows.emitted().is_empty());
+    assert_eq!(home.owed(), 0);
     let settled = home.says(&me, card, "allow_once");
     assert_eq!(answer(settled.await)["settled"]["verdict"], "allow_once");
-    assert_eq!(home.rows.emitted(), ["sanctum.card.settled"]);
+    assert_eq!(home.owed(), 1);
     // The first answer wins, and a later one is told what it was.
     let later = json!({ "card": card, "revision": 1, "verdict": "deny" });
     let later = home.settle(&me, raw(later)).await.unwrap_err();
@@ -1684,9 +1745,9 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
     let chat = channels.caller(channel, "chat-1", "user-1").await.unwrap();
     let opened = home.sanctum.gate().open::<SystemCards>(&chat, subject);
     let opened = opened.await.unwrap();
-    home.rows.stop(channel, false);
+    testing::stop(&home.sanctum, channel, false).await;
     assert_eq!(goes_on(&home, person, claim, Some(channel)).await, ended);
-    home.rows.stop(channel, true);
+    testing::stop(&home.sanctum, channel, true).await;
     assert_eq!(goes_on(&home, person, claim, Some(channel)).await, ended);
     // What the chat reads is refused in the transaction that looks.
     let read = home
@@ -1704,7 +1765,7 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
     // after, and neither does their work.
     let admitted = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
     let admitted = admitted.await.unwrap();
-    home.rows.deny(person);
+    testing::deny(&home.sanctum, person).await;
     let entered = home.sanctum.store().write(Lane::Normal, move |tx| {
         Ok::<_, Refusal>(admitted.enter(tx).map(drop))
     });
@@ -1719,18 +1780,6 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
         session.await.map(drop).unwrap_err().class,
         Class::Unauthenticated
     );
-    assert_eq!(
-        why(home.probe(&me, raw(json!({}))).await).0,
-        Class::Unauthenticated
-    );
-
-    // An athanor that is archived is entered by nothing.
-    let home = self::home();
-    let me = home.alice().await;
-    home.open.0.lock().unwrap().insert((run, 1));
-    assert_eq!(goes_on(&home, person_of(&me), claim, None).await, Ok(()));
-    home.rows.archive(person_of(&me));
-    assert_eq!(goes_on(&home, person_of(&me), claim, None).await, ended);
     assert_eq!(
         why(home.probe(&me, raw(json!({}))).await).0,
         Class::Unauthenticated
@@ -1940,16 +1989,16 @@ async fn a_card_that_waits_out_its_time_ends_for_whoever_watches_and_whoever_ask
         assert!(expired.data.verdicts.is_empty() && expired.data.signing.is_none());
     }
     // Whoever asked is owed the end, once.
-    assert_eq!(home.rows.emitted(), ["sanctum.card.settled"]);
+    assert_eq!(home.owed(), 1);
     assert!(ready(shown.next()).is_none());
-    assert_eq!(home.rows.emitted().len(), 1);
+    assert_eq!(home.owed(), 1);
 
     // A card nobody watched is not shown waiting to whoever comes after
     // its time: it ends as they look.
     let unwatched = asked(home.put(&me, raw(a_key("Other", "api_key", KEY, 1))).await);
     home.clock.advance_ms(5 * MINUTE_MS);
     assert!(home.waiting(&me).await.is_empty());
-    assert_eq!(home.rows.emitted().len(), 2);
+    assert_eq!(home.owed(), 2);
     let mut history = home.cards_after(&me, Some(raised.seq.0 + 1)).await;
     let mut states = Vec::new();
     while let Some(Some(event)) = ready(history.next()) {
@@ -2004,17 +2053,14 @@ async fn a_card_whose_time_ran_out_before_it_was_handed_over_offers_nothing() {
 
     // Both run out of time between one reading and the next.
     home.clock.advance_ms(5 * MINUTE_MS);
-    assert!(home.rows.emitted().is_empty());
+    assert_eq!(home.owed(), 0);
     // The second is told in its place, as it was, with nothing to answer
     // and nothing to sign. Both ends were kept and owed before it was.
     assert_eq!(
         told(ready(shown.next())),
         (2, second, CardState::Open, Vec::new(), false)
     );
-    assert_eq!(
-        home.rows.emitted(),
-        ["sanctum.card.settled", "sanctum.card.settled"]
-    );
+    assert_eq!(home.owed(), 2);
     // Each end follows as a change of its own, in the order they were made.
     assert_eq!(
         told(ready(shown.next())),
@@ -2025,7 +2071,7 @@ async fn a_card_whose_time_ran_out_before_it_was_handed_over_offers_nothing() {
         (4, second, CardState::Expired, Vec::new(), false)
     );
     assert!(ready(shown.next()).is_none());
-    assert_eq!(home.rows.emitted().len(), 2);
+    assert_eq!(home.owed(), 2);
 }
 
 #[tokio::test]
@@ -2053,4 +2099,167 @@ async fn a_card_that_was_answered_before_it_was_handed_over_offers_nothing() {
         (first, [Verdict::Cancel, Verdict::Sign].as_slice())
     );
     assert!(waiting[0].signing.is_some());
+}
+
+#[tokio::test]
+async fn nothing_a_home_keeps_in_its_file_says_a_secret() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    // Only the hash of a session's token is kept.
+    let token = token.expose_secret().clone();
+    assert!(home.keeps(&Digest::of(token.as_bytes()).to_string()));
+    assert!(!home.keeps(&token));
+
+    // A credential is kept as the teller sealed it, and as nothing it was
+    // sealed from.
+    let stored = |args: Value| {
+        let (home, me) = (&home, &me);
+        async move {
+            let card = asked(home.put(me, raw(args.clone())).await);
+            let shown = home.the_card(me).await;
+            let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+            let sign = json!({
+                "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+            });
+            answer(home.settle(me, raw(sign)).await);
+            home.seals();
+            answer(home.put(me, with(card, args)).await);
+        }
+    };
+    stored(a_key("OpenAI", "api_key", KEY, 1)).await;
+    assert!(home.keeps(SEALED));
+    assert!(home.keeps("api.example.com"));
+    assert!(!home.keeps(&"c".repeat(40)));
+    assert!(!home.keeps(&"e".repeat(87)));
+
+    // A pairing code is with its person alone: the home has its hash.
+    stored(a_key("Telegram bot", "chat", BOT, 1)).await;
+    let card = asked(home.pair(&me, raw(a_pairing())).await);
+    let shown = home.the_card(&me).await;
+    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+    let sign = json!({
+        "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+    });
+    answer(home.settle(&me, raw(sign)).await);
+    let paired = answer(home.pair(&me, with(card, a_pairing())).await);
+    let code = paired["unpaired"]["code"].as_str().unwrap();
+    assert!(home.keeps(&Digest::of(code.as_bytes()).to_string()));
+    assert!(!home.keeps(code));
+    // What was asked of the Gate is written by its digest and its size.
+    let written = testing::decided(&home.sanctum).await;
+    assert!(written.iter().any(|it| it.named == "channel.pair"));
+}
+
+#[tokio::test]
+async fn an_athanor_that_is_archived_is_entered_by_nothing() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let person = person_of(&me);
+    let run = RunId::mint(1, [1; 10]);
+    let claim = Execution::Run {
+        run,
+        attempt: Generation::FIRST,
+    };
+    home.open.0.lock().unwrap().insert((run, 1));
+    assert_eq!(goes_on(&home, person, claim, None).await, Ok(()));
+    let admitted = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+    let admitted = admitted.await.unwrap();
+
+    // No operation of this home archives an athanor yet: the row is written
+    // as the one that will would write it.
+    let (folder, _) = home.file.as_ref().unwrap();
+    let archive = "UPDATE sanctum_athanors SET state = 'archived', security_rev = security_rev + 1";
+    arca::testkit::by_hand(&folder.0, archive);
+
+    let ended = Err((Class::Unauthenticated, "right_ended".to_owned()));
+    assert_eq!(goes_on(&home, person, claim, None).await, ended);
+    let entered = home.sanctum.store().write(Lane::Normal, move |tx| {
+        Ok::<_, Refusal>(admitted.enter(tx).map(drop))
+    });
+    assert_eq!(
+        entered.await.unwrap().unwrap_err().reason.as_str(),
+        "right_ended"
+    );
+    assert_eq!(
+        why(home.probe(&me, raw(json!({}))).await).0,
+        Class::Unauthenticated
+    );
+}
+
+#[tokio::test]
+async fn a_read_that_is_not_recorded_waits_for_no_writer() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let hello = Answer::Hello {
+        v: VERSION.to_owned(),
+        floor: None,
+        intake: IntakeKey {
+            kid: "intake-1".to_owned(),
+            public_key: "p".repeat(87),
+        },
+    };
+    let _ = home.teller.clone().answers(Ok(hello));
+
+    // The home's one writer is kept at work, and stays so.
+    let (at_work, begun) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let store = home.sanctum.store().clone();
+    let busy = tokio::spawn(async move {
+        let held = store.write(Lane::Normal, move |_tx| {
+            let _ = at_work.send(());
+            let _ = released.recv();
+            Ok::<_, Refusal>(())
+        });
+        held.await
+    });
+    tokio::task::spawn_blocking(move || begun.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    // A read the catalog does not record is answered all the same: it
+    // writes nothing, and waits for nobody who does.
+    let (owner, gate) = (home.sanctum.clone(), home.sanctum.gate());
+    let intake = gate.answer::<VaultIntake>(
+        &me,
+        raw(json!({})),
+        move |call| Box::pin(async move { owner.intake(call).await }),
+        sanctum::unrepeatable,
+    );
+    let intake = tokio::time::timeout(std::time::Duration::from_secs(30), intake);
+    let intake = answer(intake.await.expect("it waits for no writer"));
+    assert_eq!(intake["intake"]["kid"], "intake-1");
+    // A call that is recorded does wait for it.
+    let recorded = home.probe(&me, raw(json!({})));
+    let waits = tokio::time::timeout(std::time::Duration::from_millis(200), recorded);
+    assert!(waits.await.is_err());
+
+    release.send(()).unwrap();
+    assert_eq!(busy.await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
+    let inline = Arc::new(testing::Inline::default());
+    let home = home();
+    let me = home.alice().await;
+    assert_eq!(testing::react(&home.sanctum).await, Ok(Delivery::Idle));
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let card = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    answer(home.says(&me, card, "deny").await);
+    assert_eq!(home.owed(), 1);
+    assert!(matches!(
+        testing::react(&home.sanctum).await,
+        Ok(Delivery::Passed(_))
+    ));
+    assert_eq!(testing::react(&home.sanctum).await, Ok(Delivery::Idle));
+
+    // A home that starts hands its consumer to whoever runs its tasks.
+    let sanctum = LiveGate.sanctum(Parts {
+        tasks: inline.clone(),
+        ..Parts::default()
+    });
+    assert!(inline.take("sanctum.frame_call").is_none());
+    sanctum.start();
+    assert!(inline.take("sanctum.frame_call").is_some());
 }

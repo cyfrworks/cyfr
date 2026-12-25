@@ -22,7 +22,8 @@ use crate::gate::{
     Admission, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN,
     NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
-use crate::rows::{DecisionRow, Rows, StandingState};
+use crate::rows::{DecisionRow, StandingState};
+use crate::tables::Rows;
 
 pub(crate) struct Live;
 
@@ -104,7 +105,7 @@ impl Rights {
 /// standing they call by. Someone the home does not let in, one whose
 /// athanor is not live and a standing that does not act are refused alike.
 pub(crate) fn whose(
-    rows: &dyn Rows,
+    rows: &Rows<'_, '_>,
     person: PersonId,
     via: Option<StandingId>,
 ) -> Result<Found, Refusal> {
@@ -177,7 +178,7 @@ impl Asked {
             // is the Gate's own to hold them to.
             (Caller::Run(_) | Caller::Turn(_), _) => (self.caller.person().ok_or(NOBODY)?, None),
         };
-        let found = whose(&*rows, person, via)?;
+        let found = whose(&rows, person, via)?;
         match self.reach {
             // Nobody sits anywhere in a home that has no shared thread, and
             // one that is not there is not found.
@@ -206,7 +207,7 @@ impl Asked {
         match (of_caller, self.frame) {
             (None, None) => {}
             (Some(one), Some(other)) if one != other => return Err(NO_FRAME),
-            (frame, said) => self.framed(core, tx, &*rows, &found, frame.or(said))?,
+            (frame, said) => self.framed(core, tx, &rows, &found, frame.or(said))?,
         }
         Ok(found)
     }
@@ -217,7 +218,7 @@ impl Asked {
         &self,
         core: &Core,
         tx: &ReadTx<'_>,
-        rows: &dyn Rows,
+        rows: &Rows<'_, '_>,
         found: &Found,
         frame: Option<FrameId>,
     ) -> Result<(), Refusal> {
@@ -464,14 +465,14 @@ impl Judge for Live {
 
     fn whose(
         &self,
-        rows: &dyn Rows,
+        rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
         whose(rows, person, via).map_err(|_| ENDED)
     }
 
-    fn stands(&self, rows: &dyn Rows, found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
@@ -482,7 +483,7 @@ impl Judge for Live {
 
     fn seated(
         &self,
-        _rows: &dyn Rows,
+        _rows: &Rows<'_, '_>,
         _person: PersonId,
         _thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {

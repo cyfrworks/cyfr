@@ -16,7 +16,8 @@ use crate::Core;
 use crate::entropy;
 use crate::gate::{Caller, StandingCaller};
 use crate::live::whose;
-use crate::rows::{ChannelRow, PendingCode, Rows, RowsMut, StandingRow, StandingState};
+use crate::rows::{ChannelRow, PendingCode, StandingRow, StandingState};
+use crate::tables::{Rows, RowsMut};
 
 /// How long a pairing code can be sent after it is made.
 const CODE_MS: u64 = 600_000;
@@ -68,7 +69,7 @@ pub(crate) fn hashed(code: &str) -> Digest {
 
 /// Ends a standing that waits for a code that will not come, and forgets
 /// the code.
-fn end(core: &Core, rows: &dyn RowsMut, mut channel: ChannelRow) -> Result<(), Refusal> {
+fn end(core: &Core, rows: &RowsMut<'_, '_>, mut channel: ChannelRow) -> Result<(), Refusal> {
     if let Some(mut standing) = rows.standing(channel.standing)? {
         standing.state = StandingState::Revoked;
         standing.rev += 1;
@@ -81,7 +82,7 @@ fn end(core: &Core, rows: &dyn RowsMut, mut channel: ChannelRow) -> Result<(), R
 }
 
 /// Whether a channel still waits for its code.
-fn pending(rows: &dyn Rows, channel: &ChannelRow) -> Result<bool, Refusal> {
+fn pending(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<bool, Refusal> {
     let unpaired = StandingState::Suspended(UNPAIRED.to_owned());
     let waits = rows.standing(channel.standing)?;
     Ok(channel.code.is_some() && waits.is_some_and(|row| row.state == unpaired))
@@ -101,8 +102,8 @@ pub(crate) fn pair(
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     for earlier in rows.channels()? {
         let same = earlier.athanor == athanor && earlier.platform == platform && earlier.bot == bot;
-        if same && pending(&*rows, &earlier)? {
-            end(core, &*rows, earlier)?;
+        if same && pending(&rows, &earlier)? {
+            end(core, &rows, earlier)?;
         }
     }
     let standing = StandingRow {
@@ -135,7 +136,7 @@ pub(crate) fn pair(
 
 /// The bot of `athanor` a chat is paired through: a chat platform's token
 /// in that person's own vault.
-pub(crate) fn bot(rows: &dyn Rows, athanor: AthanorId, bot: EntryId) -> Result<(), Refusal> {
+pub(crate) fn bot(rows: &Rows<'_, '_>, athanor: AthanorId, bot: EntryId) -> Result<(), Refusal> {
     let entry = rows.entry(bot)?.filter(|entry| {
         entry.athanor == athanor && entry.live && entry.kind == CredentialKind::Chat
     });
@@ -161,8 +162,8 @@ impl Channels {
             let mut live = Vec::new();
             for channel in rows.channels()? {
                 let late = |code: &PendingCode| now >= code.expires_at;
-                if pending(&*rows, &channel)? && channel.code.as_ref().is_some_and(late) {
-                    end(&core, &*rows, channel)?;
+                if pending(&rows, &channel)? && channel.code.as_ref().is_some_and(late) {
+                    end(&core, &rows, channel)?;
                     continue;
                 }
                 let carried = match rows.standing(channel.standing)?.map(|row| row.state) {
@@ -200,17 +201,17 @@ impl Channels {
             let Some(mut row) = found.filter(|row| row.platform == platform) else {
                 return Ok(Err(NOT_PAIRED));
             };
-            let (true, Some(mut code)) = (pending(&*rows, &row)?, row.code.clone()) else {
+            let (true, Some(mut code)) = (pending(&rows, &row)?, row.code.clone()) else {
                 return Ok(Err(NOT_PAIRED));
             };
             if now >= code.expires_at {
-                end(&core, &*rows, row)?;
+                end(&core, &rows, row)?;
                 return Ok(Err(NOT_PAIRED));
             }
             if !eq_ct(given.as_bytes(), code.hash.as_bytes()) {
                 code.tries += 1;
                 if code.tries >= MAX_TRIES {
-                    end(&core, &*rows, row)?;
+                    end(&core, &rows, row)?;
                 } else {
                     row.code = Some(code);
                     rows.set_channel(&row)?;
@@ -223,7 +224,7 @@ impl Channels {
                 return Ok(Err(NOT_PAIRED));
             };
             // Whoever asked for the code still stands in the home.
-            if whose(&*rows, athanor.person, None).is_err() {
+            if whose(&rows, athanor.person, None).is_err() {
                 return Ok(Err(NOT_PAIRED));
             }
             (row.chat, row.user, row.code) = (Some(chat), Some(user), None);
@@ -257,7 +258,7 @@ impl Channels {
             });
             let row = paired.ok_or(NOT_PAIRED)?;
             let athanor = rows.athanor(row.athanor)?.ok_or(NOT_PAIRED)?;
-            whose(&*rows, athanor.person, Some(channel)).map_err(|_| NOT_PAIRED)?;
+            whose(&rows, athanor.person, Some(channel)).map_err(|_| NOT_PAIRED)?;
             Ok(StandingCaller {
                 standing: channel,
                 person: athanor.person,

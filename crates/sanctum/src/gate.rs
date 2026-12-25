@@ -27,8 +27,8 @@ use serde_json::value::RawValue;
 use crate::Core;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
 use crate::ports::{Dispatch, Handlers, Subscribe};
-use crate::rows::Rows;
 use crate::source::{Event, Source, as_json};
+use crate::tables::Rows;
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
 /// Sanctum itself found the person or the standing, and only it makes those.
@@ -656,18 +656,18 @@ pub(crate) trait Judge: Send + Sync {
     /// person started.
     fn whose(
         &self,
-        rows: &dyn Rows,
+        rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
     /// Whether what `found` stood on still stands, as `rows` have it.
-    fn stands(&self, rows: &dyn Rows, found: &Found) -> Result<StandingRev, Refusal>;
+    fn stands(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal>;
 
     /// Whether `person` sits in `thread`, as `rows` have it.
     fn seated(
         &self,
-        rows: &dyn Rows,
+        rows: &Rows<'_, '_>,
         person: PersonId,
         thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal>;
@@ -698,7 +698,7 @@ impl Core {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&*self.rows(tx), found)?;
+        let standing = self.judge.stands(&self.rows(tx), found)?;
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
@@ -721,7 +721,7 @@ impl Core {
     ) -> Result<SeatCheck<'x>, Refusal> {
         let own = self.enter(tx, basis)?;
         let person = basis.found.person;
-        let standing = self.judge.seated(&*self.rows(tx), person, thread)?;
+        let standing = self.judge.seated(&self.rows(tx), person, thread)?;
         drop(own);
         Ok(SeatCheck::mint(&self.cap, tx, thread, person, standing))
     }
@@ -749,7 +749,7 @@ impl Core {
         claim: Execution,
         standing: Option<StandingId>,
     ) -> Result<Basis, Refusal> {
-        let found = self.judge.whose(&*self.rows(tx), person, standing)?;
+        let found = self.judge.whose(&self.rows(tx), person, standing)?;
         Ok(Basis {
             found,
             session: None,

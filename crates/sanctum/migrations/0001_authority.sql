@@ -159,3 +159,17 @@ CREATE TABLE sanctum_decisions (
 
 CREATE UNIQUE INDEX sanctum_decisions_by_key ON sanctum_decisions (person_id, idem)
     WHERE keyed = 1;
+
+-- Where each of Sanctum's consumers of records stands, and what it gave up
+-- on. The store writes both.
+CREATE TABLE sanctum_cursors (
+    consumer TEXT NOT NULL PRIMARY KEY,
+    seq INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE sanctum_parked (
+    consumer TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (consumer, seq)
+) STRICT;

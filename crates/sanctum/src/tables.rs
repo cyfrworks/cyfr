@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Sanctum's own tables. Every one is a security table, so no other domain
-//! reads it.
+//! Sanctum's own tables, and every statement that reads or writes them. All
+//! but the two its consumer keeps its place in are security tables, which
+//! no other domain reads.
+
+use std::ops::Deref;
 
 use arca::{
     Change, Head, OutboxRecord, Params, Query, Record, Row, SecurityRead, SecurityTx, StoreError,
@@ -22,8 +25,7 @@ use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, ChannelRow, DecisionRow,
-    EntryRow, FrameRow, Keeps, Kept, PendingCode, PersonRow, Rows, RowsMut, SessionRow,
-    StandingRow, StandingState,
+    EntryRow, FrameRow, Kept, PendingCode, PersonRow, SessionRow, StandingRow, StandingState,
 };
 
 /// Marks a statement as Sanctum's.
@@ -45,6 +47,8 @@ arca::domain! {
         sanctum_answers: Security,
         sanctum_frames: Security,
         sanctum_decisions: Security,
+        sanctum_cursors: Home,
+        sanctum_parked: Home,
     }
 }
 
@@ -686,18 +690,44 @@ impl<const NAME: usize> Record for Counted<NAME> {
     }
 }
 
-/// The rows in the home's file, read.
-struct Stored<'t, 'x>(SecurityRead<'t, 'x>);
+/// Sanctum's rows as one transaction sees them: every statement that
+/// reads.
+pub(crate) struct Rows<'t, 'x>(SecurityRead<'t, 'x>);
 
-/// The rows in the home's file, in the writer's transaction.
-struct Written<'t, 'x> {
-    read: Stored<'t, 'x>,
+/// The same rows in the writer's transaction: every statement that reads,
+/// and every one that writes.
+pub(crate) struct RowsMut<'t, 'x> {
+    read: Rows<'t, 'x>,
     tx: SecurityTx<'t, 'x>,
+}
+
+impl<'t, 'x> Rows<'t, 'x> {
+    pub(crate) fn of(rows: SecurityRead<'t, 'x>) -> Self {
+        Self(rows)
+    }
+}
+
+impl<'t, 'x> RowsMut<'t, 'x> {
+    pub(crate) fn of(rows: SecurityTx<'t, 'x>) -> Self {
+        Self {
+            read: Rows(rows.read()),
+            tx: rows,
+        }
+    }
+}
+
+/// What the writer's transaction reads is what any reads.
+impl<'t, 'x> Deref for RowsMut<'t, 'x> {
+    type Target = Rows<'t, 'x>;
+
+    fn deref(&self) -> &Rows<'t, 'x> {
+        &self.read
+    }
 }
 
 type Sql = Query<SanctumTables>;
 
-impl Stored<'_, '_> {
+impl Rows<'_, '_> {
     fn one<R: Record>(&self, query: &'static Sql, binds: Binds) -> Kept<Option<R>> {
         self.0.one(query, binds)
     }
@@ -712,60 +742,60 @@ impl Stored<'_, '_> {
     }
 }
 
-impl Rows for Stored<'_, '_> {
-    fn person(&self, id: PersonId) -> Kept<Option<PersonRow>> {
+impl Rows<'_, '_> {
+    pub(crate) fn person(&self, id: PersonId) -> Kept<Option<PersonRow>> {
         self.one(PERSON, Binds(vec![("person_id", text(id))]))
     }
 
-    fn person_of(&self, account: &str) -> Kept<Option<PersonRow>> {
+    pub(crate) fn person_of(&self, account: &str) -> Kept<Option<PersonRow>> {
         self.one(PERSON_OF, Binds(vec![("account", text(account))]))
     }
 
-    fn people(&self) -> Kept<u64> {
+    pub(crate) fn people(&self) -> Kept<u64> {
         self.counted::<COUNT>(PEOPLE)
     }
 
-    fn athanor_of(&self, person: PersonId) -> Kept<Option<AthanorRow>> {
+    pub(crate) fn athanor_of(&self, person: PersonId) -> Kept<Option<AthanorRow>> {
         self.one(ATHANOR_OF, Binds(vec![("person_id", text(person))]))
     }
 
-    fn athanor(&self, id: AthanorId) -> Kept<Option<AthanorRow>> {
+    pub(crate) fn athanor(&self, id: AthanorId) -> Kept<Option<AthanorRow>> {
         self.one(ATHANOR, Binds(vec![("athanor_id", text(id))]))
     }
 
-    fn session(&self, id: SessionId) -> Kept<Option<SessionRow>> {
+    pub(crate) fn session(&self, id: SessionId) -> Kept<Option<SessionRow>> {
         self.one(SESSION, Binds(vec![("session_id", text(id))]))
     }
 
-    fn session_by(&self, token: &Digest) -> Kept<Option<SessionRow>> {
+    pub(crate) fn session_by(&self, token: &Digest) -> Kept<Option<SessionRow>> {
         self.one(SESSION_BY, Binds(vec![("token_hash", text(token))]))
     }
 
-    fn sessions_of(&self, person: PersonId) -> Kept<Vec<SessionRow>> {
+    pub(crate) fn sessions_of(&self, person: PersonId) -> Kept<Vec<SessionRow>> {
         self.many(SESSIONS_OF, Binds(vec![("person_id", text(person))]))
     }
 
-    fn standing(&self, id: StandingId) -> Kept<Option<StandingRow>> {
+    pub(crate) fn standing(&self, id: StandingId) -> Kept<Option<StandingRow>> {
         self.one(STANDING, Binds(vec![("standing_id", text(id))]))
     }
 
-    fn channel(&self, standing: StandingId) -> Kept<Option<ChannelRow>> {
+    pub(crate) fn channel(&self, standing: StandingId) -> Kept<Option<ChannelRow>> {
         self.one(CHANNEL, Binds(vec![("standing_id", text(standing))]))
     }
 
-    fn channels(&self) -> Kept<Vec<ChannelRow>> {
+    pub(crate) fn channels(&self) -> Kept<Vec<ChannelRow>> {
         self.many(CHANNELS, Binds(Vec::new()))
     }
 
-    fn entry(&self, id: EntryId) -> Kept<Option<EntryRow>> {
+    pub(crate) fn entry(&self, id: EntryId) -> Kept<Option<EntryRow>> {
         self.one(ENTRY, Binds(vec![("entry_id", text(id))]))
     }
 
-    fn entries(&self, athanor: AthanorId) -> Kept<Vec<EntryRow>> {
+    pub(crate) fn entries(&self, athanor: AthanorId) -> Kept<Vec<EntryRow>> {
         self.many(ENTRIES, Binds(vec![("athanor_id", text(athanor))]))
     }
 
-    fn envelope(&self, entry: EntryId, revision: u64) -> Kept<Option<Envelope>> {
+    pub(crate) fn envelope(&self, entry: EntryId, revision: u64) -> Kept<Option<Envelope>> {
         let binds = Binds(vec![
             ("entry_id", text(entry)),
             ("revision", number(revision)),
@@ -774,20 +804,25 @@ impl Rows for Stored<'_, '_> {
         Ok(sealed.map(|sealed| sealed.0))
     }
 
-    fn card(&self, id: CardId) -> Kept<Option<CardRow>> {
+    pub(crate) fn card(&self, id: CardId) -> Kept<Option<CardRow>> {
         self.one(CARD, Binds(vec![("card_id", text(id))]))
     }
 
-    fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>> {
+    pub(crate) fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>> {
         let binds = Binds(vec![("athanor_id", text(athanor)), ("seq", number(seq))]);
         self.many(CARD_EVENTS_AFTER, binds)
     }
 
-    fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>> {
+    pub(crate) fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>> {
         self.many(CARDS_WAITING, Binds(vec![("athanor_id", text(athanor))]))
     }
 
-    fn card_asked(&self, athanor: AthanorId, asker: &str, number_: u64) -> Kept<Option<CardRow>> {
+    pub(crate) fn card_asked(
+        &self,
+        athanor: AthanorId,
+        asker: &str,
+        number_: u64,
+    ) -> Kept<Option<CardRow>> {
         let binds = Binds(vec![
             ("athanor_id", text(athanor)),
             ("asker", text(asker)),
@@ -796,11 +831,16 @@ impl Rows for Stored<'_, '_> {
         self.one(CARD_ASKED, binds)
     }
 
-    fn last_card_seq(&self) -> Kept<u64> {
+    pub(crate) fn last_card_seq(&self) -> Kept<u64> {
         self.counted::<SEQ>(LAST_CARD_SEQ)
     }
 
-    fn answer(&self, athanor: AthanorId, caller: &Digest, line: &str) -> Kept<Option<AnswerRow>> {
+    pub(crate) fn answer(
+        &self,
+        athanor: AthanorId,
+        caller: &Digest,
+        line: &str,
+    ) -> Kept<Option<AnswerRow>> {
         let binds = Binds(vec![
             ("athanor_id", text(athanor)),
             ("caller", text(caller)),
@@ -809,75 +849,37 @@ impl Rows for Stored<'_, '_> {
         self.one(ANSWER, binds)
     }
 
-    fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>> {
+    pub(crate) fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>> {
         self.one(FRAME, Binds(vec![("frame_id", text(id))]))
     }
 
-    fn decision_of(&self, person: PersonId, idem: &str) -> Kept<Option<DecisionRow>> {
+    pub(crate) fn decision_of(&self, person: PersonId, idem: &str) -> Kept<Option<DecisionRow>> {
         let binds = Binds(vec![("person_id", text(person)), ("idem", text(idem))]);
         self.one(DECISION_OF, binds)
     }
 
-    fn decision(&self, id: u64) -> Kept<Option<DecisionRow>> {
+    pub(crate) fn decision(&self, id: u64) -> Kept<Option<DecisionRow>> {
         self.one(DECISION, Binds(vec![("decision_id", number(id))]))
     }
 
-    fn last_decision(&self) -> Kept<u64> {
+    pub(crate) fn last_decision(&self) -> Kept<u64> {
         self.counted::<DECISION_ID>(LAST_DECISION)
     }
 }
 
-/// Every read of the writer's transaction is the same read.
-macro_rules! reads {
-    ($($name:ident($($arg:ident: $of:ty),*) -> $answer:ty;)+) => {
-        impl Rows for Written<'_, '_> {
-            $(fn $name(&self, $($arg: $of),*) -> Kept<$answer> {
-                self.read.$name($($arg),*)
-            })+
-        }
-    };
-}
-
-reads! {
-    person(id: PersonId) -> Option<PersonRow>;
-    person_of(account: &str) -> Option<PersonRow>;
-    people() -> u64;
-    athanor_of(person: PersonId) -> Option<AthanorRow>;
-    athanor(id: AthanorId) -> Option<AthanorRow>;
-    session(id: SessionId) -> Option<SessionRow>;
-    session_by(token: &Digest) -> Option<SessionRow>;
-    sessions_of(person: PersonId) -> Vec<SessionRow>;
-    standing(id: StandingId) -> Option<StandingRow>;
-    channel(standing: StandingId) -> Option<ChannelRow>;
-    channels() -> Vec<ChannelRow>;
-    entry(id: EntryId) -> Option<EntryRow>;
-    entries(athanor: AthanorId) -> Vec<EntryRow>;
-    envelope(entry: EntryId, revision: u64) -> Option<Envelope>;
-    card(id: CardId) -> Option<CardRow>;
-    card_events_after(athanor: AthanorId, seq: u64) -> Vec<CardEvent>;
-    cards_waiting(athanor: AthanorId) -> Vec<CardRow>;
-    card_asked(athanor: AthanorId, asker: &str, number: u64) -> Option<CardRow>;
-    last_card_seq() -> u64;
-    answer(athanor: AthanorId, caller: &Digest, line: &str) -> Option<AnswerRow>;
-    frame(id: FrameId) -> Option<FrameRow>;
-    decision_of(person: PersonId, idem: &str) -> Option<DecisionRow>;
-    decision(id: u64) -> Option<DecisionRow>;
-    last_decision() -> u64;
-}
-
-impl Written<'_, '_> {
+impl RowsMut<'_, '_> {
     /// Runs a change that is of exactly one row.
     fn run(&self, change: &'static Change<SanctumTables>, binds: Binds) -> Kept<()> {
         self.tx.run(change, binds).map(drop)
     }
 }
 
-impl RowsMut for Written<'_, '_> {
-    fn add_person(&self, row: &PersonRow) -> Kept<()> {
+impl RowsMut<'_, '_> {
+    pub(crate) fn add_person(&self, row: &PersonRow) -> Kept<()> {
         self.run(ADD_PERSON, person(row))
     }
 
-    fn set_person(&self, row: &PersonRow) -> Kept<()> {
+    pub(crate) fn set_person(&self, row: &PersonRow) -> Kept<()> {
         let names = [
             "person_id",
             "administrator",
@@ -889,7 +891,7 @@ impl RowsMut for Written<'_, '_> {
         self.run(SET_PERSON, person(row).only(&names))
     }
 
-    fn add_athanor(&self, row: &AthanorRow) -> Kept<()> {
+    pub(crate) fn add_athanor(&self, row: &AthanorRow) -> Kept<()> {
         let state = if row.live { "live" } else { "archived" };
         let binds = Binds(vec![
             ("athanor_id", text(row.id)),
@@ -901,7 +903,7 @@ impl RowsMut for Written<'_, '_> {
         self.run(ADD_ATHANOR, binds)
     }
 
-    fn add_session(&self, row: &SessionRow) -> Kept<()> {
+    pub(crate) fn add_session(&self, row: &SessionRow) -> Kept<()> {
         let binds = Binds(vec![
             ("session_id", text(row.id)),
             ("token_hash", text(row.token)),
@@ -915,7 +917,7 @@ impl RowsMut for Written<'_, '_> {
         self.run(ADD_SESSION, binds)
     }
 
-    fn set_session(&self, row: &SessionRow) -> Kept<()> {
+    pub(crate) fn set_session(&self, row: &SessionRow) -> Kept<()> {
         let binds = Binds(vec![
             ("session_id", text(row.id)),
             ("ended", flag(row.ended)),
@@ -923,20 +925,20 @@ impl RowsMut for Written<'_, '_> {
         self.run(SET_SESSION, binds)
     }
 
-    fn add_standing(&self, row: &StandingRow) -> Kept<()> {
+    pub(crate) fn add_standing(&self, row: &StandingRow) -> Kept<()> {
         self.run(ADD_STANDING, standing(row))
     }
 
-    fn set_standing(&self, row: &StandingRow) -> Kept<()> {
+    pub(crate) fn set_standing(&self, row: &StandingRow) -> Kept<()> {
         let names = ["standing_id", "state", "reason", "security_rev"];
         self.run(SET_STANDING, standing(row).only(&names))
     }
 
-    fn add_channel(&self, row: &ChannelRow) -> Kept<()> {
+    pub(crate) fn add_channel(&self, row: &ChannelRow) -> Kept<()> {
         self.run(ADD_CHANNEL, channel(row))
     }
 
-    fn set_channel(&self, row: &ChannelRow) -> Kept<()> {
+    pub(crate) fn set_channel(&self, row: &ChannelRow) -> Kept<()> {
         let names = [
             "standing_id",
             "chat",
@@ -949,11 +951,11 @@ impl RowsMut for Written<'_, '_> {
         self.run(SET_CHANNEL, channel(row).only(&names))
     }
 
-    fn add_entry(&self, row: &EntryRow) -> Kept<()> {
+    pub(crate) fn add_entry(&self, row: &EntryRow) -> Kept<()> {
         self.run(ADD_ENTRY, entry(row)?)
     }
 
-    fn set_entry(&self, row: &EntryRow) -> Kept<()> {
+    pub(crate) fn set_entry(&self, row: &EntryRow) -> Kept<()> {
         let names = [
             "entry_id",
             "name",
@@ -966,7 +968,7 @@ impl RowsMut for Written<'_, '_> {
         self.run(SET_ENTRY, entry(row)?.only(&names))
     }
 
-    fn add_envelope(
+    pub(crate) fn add_envelope(
         &self,
         athanor: AthanorId,
         entry: EntryId,
@@ -982,18 +984,18 @@ impl RowsMut for Written<'_, '_> {
         self.run(ADD_ENVELOPE, binds)
     }
 
-    fn add_card(&self, row: &CardRow) -> Kept<()> {
+    pub(crate) fn add_card(&self, row: &CardRow) -> Kept<()> {
         self.run(ADD_CARD, card(row))
     }
 
-    fn set_card(&self, row: &CardRow) -> Kept<()> {
+    pub(crate) fn set_card(&self, row: &CardRow) -> Kept<()> {
         let names = [
             "card_id", "entry", "revision", "state", "verdict", "deadline", "seq",
         ];
         self.run(SET_CARD, card(row).only(&names))
     }
 
-    fn add_card_event(&self, event: &CardEvent) -> Kept<()> {
+    pub(crate) fn add_card_event(&self, event: &CardEvent) -> Kept<()> {
         let binds = Binds(vec![
             ("seq", number(event.seq)),
             ("athanor_id", text(event.athanor)),
@@ -1006,7 +1008,7 @@ impl RowsMut for Written<'_, '_> {
         self.run(ADD_CARD_EVENT, binds)
     }
 
-    fn put_answer(&self, row: &AnswerRow) -> Kept<()> {
+    pub(crate) fn put_answer(&self, row: &AnswerRow) -> Kept<()> {
         let of = || {
             vec![
                 ("athanor_id", text(row.athanor)),
@@ -1024,24 +1026,24 @@ impl RowsMut for Written<'_, '_> {
         self.run(ADD_ANSWER, Binds(binds))
     }
 
-    fn add_frame(&self, row: &FrameRow) -> Kept<()> {
+    pub(crate) fn add_frame(&self, row: &FrameRow) -> Kept<()> {
         self.run(ADD_FRAME, frame(row))
     }
 
-    fn set_frame(&self, row: &FrameRow) -> Kept<()> {
+    pub(crate) fn set_frame(&self, row: &FrameRow) -> Kept<()> {
         let names = ["frame_id", "expires_at", "state"];
         self.run(SET_FRAME, frame(row).only(&names))
     }
 
-    fn end_frames(&self, session: SessionId) -> Kept<()> {
+    pub(crate) fn end_frames(&self, session: SessionId) -> Kept<()> {
         self.run(END_FRAMES, Binds(vec![("session_id", text(session))]))
     }
 
-    fn add_decision(&self, row: &DecisionRow) -> Kept<()> {
+    pub(crate) fn add_decision(&self, row: &DecisionRow) -> Kept<()> {
         self.run(ADD_DECISION, decision(row))
     }
 
-    fn set_decision(&self, row: &DecisionRow) -> Kept<()> {
+    pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {
         let names = [
             "decision_id",
             "keyed",
@@ -1052,28 +1054,28 @@ impl RowsMut for Written<'_, '_> {
         self.run(SET_DECISION, decision(row).only(&names))
     }
 
-    fn emit(&self, athanor: AthanorId, record: OutboxRecord) -> Kept<()> {
+    pub(crate) fn emit(&self, athanor: AthanorId, record: OutboxRecord) -> Kept<()> {
         let scope = Some(ScopeId::Athanor(athanor));
         self.tx.emit(scope, record).map(drop)
     }
 
-    fn signal(&self, head: Head) {
+    pub(crate) fn signal(&self, head: Head) {
         self.tx.signal(head);
     }
 }
 
-/// The home's file.
-pub(crate) struct File;
+#[cfg(test)]
+mod tests {
+    use super::SanctumTables;
+    use crate::deck::FrameCalls;
 
-impl Keeps for File {
-    fn reading<'t, 'x: 't>(&'t self, rows: SecurityRead<'t, 'x>) -> Box<dyn Rows + 't> {
-        Box::new(Stored(rows))
+    #[test]
+    fn a_home_opens_with_sanctums_tables_and_runs_every_statement() {
+        arca::testkit::check::<SanctumTables>();
     }
 
-    fn writing<'t, 'x: 't>(&'t self, rows: SecurityTx<'t, 'x>) -> Box<dyn RowsMut + 't> {
-        Box::new(Written {
-            read: Stored(rows.read()),
-            tx: rows,
-        })
+    #[test]
+    fn the_consumer_keeps_its_place_in_the_homes_own_tables() {
+        arca::testkit::check_consumer::<FrameCalls>();
     }
 }
