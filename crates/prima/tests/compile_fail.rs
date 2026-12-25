@@ -65,15 +65,39 @@ fn refused_in(planted: &str) -> (BTreeSet<String>, bool) {
     (refused, !checked.status.success())
 }
 
-/// Every path `clippy.toml` lists.
+/// Every path `clippy.toml` lists, read as Clippy reads the file: a rule is
+/// a path alone or a table that names one, however it is laid out.
 fn listed() -> BTreeSet<String> {
     let rules = Path::new(env!("CARGO_MANIFEST_DIR")).join("clippy.toml");
     let rules = std::fs::read_to_string(rules).expect("Prima has its rules");
-    rules
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("{ path = \"")?.split('"').next())
-        .map(str::to_owned)
-        .collect()
+    let rules: toml::Table = rules.parse().expect("its rules are TOML");
+    let mut listed = BTreeSet::new();
+    for (list, rules) in &rules {
+        // Nothing else is set here: a list this does not know is a rule
+        // it would not hold.
+        assert!(
+            [
+                "disallowed-methods",
+                "disallowed-types",
+                "disallowed-macros"
+            ]
+            .contains(&list.as_str()),
+            "{list} is no list of what is disallowed"
+        );
+        for rule in rules.as_array().expect("a list of rules") {
+            let path = match rule {
+                toml::Value::String(path) => path,
+                toml::Value::Table(rule) => rule["path"].as_str().expect("a rule names a path"),
+                toml::Value::Integer(_)
+                | toml::Value::Float(_)
+                | toml::Value::Boolean(_)
+                | toml::Value::Datetime(_)
+                | toml::Value::Array(_) => panic!("{list} holds what is no rule: {rule}"),
+            };
+            assert!(listed.insert(path.to_owned()), "{path} is listed twice");
+        }
+    }
+    listed
 }
 
 #[test]

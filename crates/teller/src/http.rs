@@ -280,6 +280,16 @@ fn is_encoded(headers: &HeaderMap) -> bool {
     other_than(CONTENT_ENCODING, "identity") || other_than(TRANSFER_ENCODING, "chunked")
 }
 
+/// A header's value with the credential masked as the body's bytes are: in
+/// one pass, the form that begins first. Of two forms that overlap, a text
+/// searched form by form would leave the beginning of the first one.
+fn masked(mask: &Forms, value: &[u8]) -> Vec<u8> {
+    let mut stream = mask.stream();
+    let mut masked = stream.push(value);
+    masked.extend(stream.finish());
+    masked
+}
+
 /// The head with the credential masked, and without what framed the body
 /// on its way here.
 fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Said {
@@ -288,7 +298,7 @@ fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Said {
         .filter(|(name, _)| !FRAMING_HEADERS.contains(&name.as_str()))
         .filter(|(name, _)| !mask.is_in_name(name.as_str()))
         .map(|(name, value)| {
-            let value = mask.whole(value.as_bytes());
+            let value = masked(mask, value.as_bytes());
             let value = String::from_utf8_lossy(&value).into_owned();
             (name.as_str().to_owned(), value)
         })

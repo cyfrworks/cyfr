@@ -126,6 +126,8 @@ pub fn streams() {
     let _ = std::io::stdin();
     let _ = std::io::stdout();
     let _: Option<(std::io::Stderr, std::io::Stdin, std::io::Stdout)> = None;
+    let _ = std::io::pipe();
+    let _: Option<(std::io::PipeReader, std::io::PipeWriter)> = None;
     dbg!();
     eprint!("");
     eprintln!();

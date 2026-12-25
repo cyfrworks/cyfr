@@ -46,6 +46,12 @@ pub const MASK: &str = "[REDACTED]";
 
 /// A credential of fewer characters than this is looked for as it is and
 /// in no encoding: its encodings are too short to tell from anything else.
+///
+/// A character is one Unicode scalar value, as a schema counts a text's
+/// length (`op::check_text`): a letter and the mark that combines with it
+/// are two. The carried masker counted the two as one, so a credential of
+/// combining marks is looked for in its encodings here from fewer letters
+/// than there. More is masked for it, and never less.
 pub const MIN_ENCODED_CHARS: usize = 4;
 
 /// A session's value shorter than this is not looked for at all.
@@ -87,6 +93,9 @@ const PERCENT: [Percent; 4] = [
 struct Json {
     /// Every character past ASCII, as its UTF-16 in `\u` escapes.
     ascii_only: bool,
+    /// U+007F, the one character of ASCII that is not printed, as
+    /// `\u007f`.
+    delete: bool,
     /// `/` as `\/`.
     solidus: bool,
     /// `<`, `>`, `&`, U+2028 and U+2029, which a page would read.
@@ -97,41 +106,48 @@ struct Json {
 
 /// A writer that escapes no more than it must, in either case of digits
 /// (a script's `JSON.stringify` and `serde_json`, and the carried writers);
-/// one that writes ASCII alone, in either (Python's `json`, Jackson); Go's
-/// `encoding/json`; and PHP's `json_encode`.
+/// one that writes printable ASCII alone, in either (Python's `json`,
+/// .NET's `System.Text.Json`); Go's `encoding/json`; and PHP's
+/// `json_encode`, which leaves U+007F as it is.
 const JSON: [Json; 6] = [
     Json {
         ascii_only: false,
+        delete: false,
         solidus: false,
         html: false,
         digits: LOWER,
     },
     Json {
         ascii_only: false,
+        delete: false,
         solidus: false,
         html: false,
         digits: UPPER,
     },
     Json {
         ascii_only: true,
+        delete: true,
         solidus: false,
         html: false,
         digits: LOWER,
     },
     Json {
         ascii_only: true,
+        delete: true,
         solidus: false,
         html: false,
         digits: UPPER,
     },
     Json {
         ascii_only: false,
+        delete: false,
         solidus: false,
         html: true,
         digits: LOWER,
     },
     Json {
         ascii_only: true,
+        delete: false,
         solidus: true,
         html: false,
         digits: LOWER,
@@ -183,6 +199,7 @@ fn json_content(credential: &str, writer: &Json) -> Vec<u8> {
                     .for_each(|unit| escaped(*unit, &mut out));
             }
             '\0'..='\u{1f}' => escaped(character as u16, &mut out),
+            '\u{7f}' if writer.delete => escaped(0x7f, &mut out),
             character if writer.ascii_only && !character.is_ascii() => {
                 character
                     .encode_utf16(&mut [0; 2])
@@ -676,6 +693,34 @@ mod tests {
         }
         let forms = Forms::of_credentials(&["café"]);
         assert_eq!(masked(&forms, "\"caf\\u00e9\""), "\"[REDACTED]\"");
+    }
+
+    /// U+007F is ASCII and is not printed: Python's `json.dumps` and
+    /// .NET's writer escape it, and the others write the character.
+    #[test]
+    fn a_delete_character_is_found_as_the_writers_that_escape_it_spell_it() {
+        let forms = Forms::of_credentials(&["caf\u{7f}"]);
+        for spelled in ["caf\u{7f}", "caf\\u007f", "caf\\u007F"] {
+            let text = format!("{{\"key\":\"{spelled}\"}} and {spelled}.");
+            let shown = "{\"key\":\"[REDACTED]\"} and [REDACTED].";
+            assert_eq!(masked(&forms, &text), shown, "{spelled}");
+            // And wherever the text is cut in two.
+            for cut in 0..=text.len() {
+                let (head, tail) = text.as_bytes().split_at(cut);
+                let out = streamed(&forms, [head, tail].into_iter());
+                assert_eq!(
+                    String::from_utf8(out).unwrap(),
+                    shown,
+                    "{spelled} cut at {cut}"
+                );
+            }
+        }
+        // PHP's writer, which escapes past ASCII and a solidus, leaves it.
+        let forms = Forms::of_credentials(&["é/\u{7f}k"]);
+        assert_eq!(
+            masked(&forms, "\\u00e9\\/\u{7f}k \\u00e9\\/\\u007fk"),
+            "[REDACTED] \\u00e9\\/\\u007fk"
+        );
     }
 
     #[test]

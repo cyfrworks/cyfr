@@ -1310,6 +1310,7 @@ dependencies = [
  "sha2",
  "static_assertions",
  "subtle",
+ "toml",
  "trybuild",
  "uuid",
  "zeroize",
