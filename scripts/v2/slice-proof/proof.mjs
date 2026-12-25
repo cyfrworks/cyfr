@@ -75,16 +75,17 @@ function fails(why) {
 const holds = (what, found, expected) => assert.deepEqual(found, expected, `${what} holds ${found.join(", ") || "nothing"}, and was to hold ${expected.join(", ") || "nothing"}`);
 
 const keeps = process.argv.includes("--keep");
-const home = await stack({ kept: keeps });
-const opening = browser({ flags: home.flags });
-
-/** Ends the browser and the stack, each whether or not the other does, and says what did not. */
+/** The stack and the browser, each from when it begins to start. One that does not start clears itself away. */
+let starting;
+let opening;
+/** Ends what there is of both, each whether or not the other does, and says what did not. */
 let ending;
 const ends = () =>
   (ending ??= (async () => {
     const kept = process.exitCode && keeps;
-    if (kept) console.error(keeping(home.name));
-    for (const { reason } of await Promise.allSettled([opening.then((page) => page.close(), () => {}), kept || home.remove()])) {
+    const undoes = (home) => (kept ? console.error(keeping(home.name)) : home.remove());
+    const nothing = () => {};
+    for (const { reason } of await Promise.allSettled([opening?.then((page) => page.close(), nothing), starting?.then(undoes, nothing)])) {
       if (reason) fails(reason);
     }
   })());
@@ -100,7 +101,13 @@ async function dies(why) {
   await ends();
   process.exit();
 }
+// Before there is anything to go wrong.
 process.once("uncaughtException", dies);
+starting = stack({ kept: keeps });
+const home = await starting.catch(dies);
+// It may have been told to end meanwhile: then nothing more begins.
+if (ending) await ending.then(() => process.exit());
+opening = browser({ flags: home.flags });
 const page = await opening.catch(dies);
 const { answer, sign, store } = person(page, KERNEL);
 step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a user of its own");

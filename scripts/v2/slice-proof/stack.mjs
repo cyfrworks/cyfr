@@ -26,7 +26,11 @@ const SERVICE = "wrk_slice";
 /** Every part, by the name its log goes by. */
 export const PARTS = ["cyfrd", "teller", "locus", "world", "edge"];
 
-/** Runs a program to its end. One that fails ends the proof, unless `check` is false. */
+/**
+ * Runs a program to its end. One that fails ends the proof, unless `check` is
+ * false, and is told of by what it was, which part it was for and how it
+ * ended: never by what it wrote, nor by all it was told, some of which is a key.
+ */
 export async function run(command, args, { input, check = true, ...options } = {}) {
   const child = spawn(command, args.map(String), { stdio: ["pipe", "pipe", "pipe"], ...options });
   const [out, err] = [[], []];
@@ -36,8 +40,9 @@ export async function run(command, args, { input, check = true, ...options } = {
   child.stdin?.end(input);
   const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
   const done = { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) };
-  // Not all it was told: some of that is a key.
-  if (check && code !== 0) throw new Error(`${command} ${args.slice(0, 2).join(" ")}: exit ${code}\n${done.stderr}`);
+  const named = args.indexOf("--name");
+  const part = named < 0 ? "" : ` for ${args[named + 1]}`;
+  if (check && code !== 0) throw new Error(`${command} ${args.slice(0, 2).join(" ")}${part}: exit ${code}`);
   return done;
 }
 /** Told to stop, it begins nothing more: what is under way ends as if it had failed, and is removed. */
@@ -51,15 +56,16 @@ async function every(works) {
 }
 const text = async (done) => (await done).stdout.toString().trim();
 
-/** The two programs as they are shipped, static; Prism; and Locus's runner and role. */
+/** The two programs as they are shipped, static; Prism; and Locus's runner and role. What fails says why when it is run by itself. */
 async function build() {
-  const seen = { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] };
+  console.log("building cyfrd and cyfr-teller, Prism and Locus, which takes minutes the first time");
+  const unheard = { cwd: ROOT, stdio: "ignore" };
   const triple = (await text(run("rustc", ["-vV"]))).match(/^host: (.*)$/m)[1];
   const env = { ...process.env, RUSTFLAGS: "-C target-feature=+crt-static" };
   await every([
-    run("cargo", ["build", "--locked", "--release", "-p", "cyfrd", "-p", "teller", "--bins", "--target", triple], { ...seen, env }),
-    run("npm", ["run", "build", "--prefix", "web/prism"], seen),
-    run("scripts/locus-bins.sh", ["build"], seen),
+    run("cargo", ["build", "--locked", "--release", "-p", "cyfrd", "-p", "teller", "--bins", "--target", triple], { ...unheard, env }),
+    run("npm", ["run", "build", "--prefix", "web/prism"], unheard),
+    run("scripts/locus-bins.sh", ["build"], unheard),
   ]);
   const { target_directory: target } = JSON.parse(await text(run("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: ROOT })));
   const [runner, role] = (await text(run("scripts/locus-bins.sh", ["pair"], { cwd: ROOT }))).split("\n");
@@ -100,7 +106,7 @@ export async function stack({ kept = false } = {}) {
       if (ids) await tries(run("docker", [...removing, ...ids.split("\n")]));
     }
     await tries(rm(scratch, { recursive: true, force: true }));
-    if (failed.length > 0) throw new AggregateError(failed, `not all of ${name} was removed: ${failed.map(({ message }) => message).join("\n")}`);
+    if (failed.length > 0) throw new AggregateError(failed, `not all that is labelled cyfr-slice=${name} was removed: ${failed.map(({ message }) => message).join(", ")}`);
   }
 
   try {
@@ -131,7 +137,7 @@ export async function stack({ kept = false } = {}) {
       const [one, two] = randomBytes(2);
       const made = await run("docker", ["network", "create", "--internal", ...label, "--subnet", `10.${one}.${two}.0/24`, `${name}-net`], { check: false });
       if (made.code === 0) net = `10.${one}.${two}`;
-      else if (tries === 9) throw new Error(`no network: ${made.stderr}`);
+      else if (tries === 9) throw new Error(`docker network create: exit ${made.code}, ten times`);
     }
     const own = (last) => ["--network", `${name}-net`, "--ip", `${net}.${last}`];
     const [world, edge] = [`${net}.2`, `${net}.3`];
