@@ -38,7 +38,6 @@ impl Domain for Heard {
             scope: TableScope::Home,
         },
     ];
-    const BLOBS: &'static [(&'static str, &'static str)] = &[];
     const SEARCH: &'static [SearchIndex] = &[];
 }
 

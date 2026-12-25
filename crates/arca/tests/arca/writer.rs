@@ -64,7 +64,6 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
             name: "endless_rows",
             scope: TableScope::Home,
         }];
-        const BLOBS: &'static [(&'static str, &'static str)] = &[];
         const SEARCH: &'static [arca::SearchIndex] = &[];
     }
     arca::statements! { Endless;
@@ -433,24 +432,82 @@ async fn a_second_panic_at_the_same_statement_ends_the_opening() {
     panics(&store, count).await;
     // Another statement is another accident, and so is one much later.
     panics(&store, list).await;
-    clock.pass_ms(10_000);
-    opening.lease.renew().await.unwrap();
-    for _ in 0..5 {
+    for _ in 0..6 {
         clock.pass_ms(10_000);
         opening.lease.renew().await.unwrap();
     }
     panics(&store, list).await;
+    panics(&store, count).await;
     on_mine(&store, |mine| add(mine, 1, "a")).await.unwrap();
     // One that failed otherwise in between is none.
     let failed = on_mine(&store, |mine| add(mine, 1, "a")).await;
     assert_eq!(failed, Err(StoreError::Constraint { statement: "ADD" }));
     clock.pass_ms(1);
+    // Whatever else panicked in between.
     panics(&store, list).await;
     assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
     let more = on_mine(&store, |mine| add(mine, 2, "b")).await;
     assert_eq!(more, Err(StoreError::NotOwner));
     // Its keeper ends the process at the next renewal.
     assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
+}
+
+/// Whoever reads has connections of their own, and they are the opening's too:
+/// it serves nobody from the panic on, though its keeper asks much later.
+#[tokio::test]
+async fn an_opening_that_panics_again_ends_for_its_readers_too() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let mut opening = admitted(opening).await;
+    let store = opening.store.clone();
+    on_mine(&store, |mine| add(mine, 1, "a")).await.unwrap();
+    // One that began before that has read nothing either.
+    let (began, reading) = tokio::sync::oneshot::channel();
+    let (free, held) = mpsc::channel::<()>();
+    let reads = store.clone();
+    let reader = tokio::spawn(async move {
+        let read = reads.read(move |tx| {
+            let found = notes(&tx.athanor(&testkit::athanor(tx, ids().0)))?;
+            began.send(()).unwrap();
+            let _ = held.recv();
+            Ok::<_, StoreError>(found)
+        });
+        read.await
+    });
+    reading.await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(seen(&store).await, Ok(vec![1]));
+        let panics = on_mine(&store, |mine| -> Result<(), StoreError> {
+            notes(mine)?;
+            panic!("half way");
+        });
+        assert_eq!(panics.await, Err(StoreError::Internal));
+    }
+    drop(free);
+    assert_eq!(reader.await.unwrap(), Err(StoreError::NotOwner));
+    // More of them than there are connections, so that each is asked.
+    for _ in 0..12 {
+        assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
+    }
+    let more = on_mine(&store, |mine| add(mine, 2, "b")).await;
+    assert_eq!(more, Err(StoreError::NotOwner));
+    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
+}
+
+/// A test's home stops nobody by itself, and one that says how long it has
+/// is held to that there as anywhere.
+#[tokio::test]
+async fn a_budget_that_is_given_holds_in_a_tests_home_too() {
+    let store = home(&testkit::clock()).await.store;
+    let slow = |mine: &WriteTx<'_>| {
+        std::thread::sleep(Duration::from_millis(20));
+        add(&mine.athanor(&testkit::athanor(mine, ids().0)), 1, "a")
+    };
+    let short = Duration::from_millis(10);
+    let late = store.write_within(Lane::Normal, short, slow).await;
+    assert_eq!(late, Err(StoreError::Timeout));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert_eq!(store.write(Lane::Normal, slow).await, Ok(()));
 }
 
 /// Openings that never learn that they lost the home but by its row: each

@@ -269,8 +269,9 @@ async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
     assert_eq!(renewed, Err(LeaseLost));
     drop(free);
-    // It had begun in time, and nobody else can have had the home since.
-    assert_eq!(stuck.await.unwrap(), Ok(()));
+    // It had begun in time and ends too late, though nobody else can have had
+    // the home since.
+    assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
     // The renewal that was still waiting renews nothing.
     assert_eq!(note(&opening.store, 1).await, Err(StoreError::NotOwner));
 }
@@ -326,7 +327,8 @@ async fn a_lost_lease_is_told_of_as_its_time_ends() {
         let renews = async { (opening.lease.renew().await, Instant::now()) };
         let ((renewed, at), over) = soon(async { tokio::join!(renews, ends) }).await;
         drop(free);
-        stuck.await.unwrap().unwrap();
+        // What it held up ends too late to be kept.
+        assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
         assert_eq!(renewed, Err(LeaseLost));
         told.push(at.duration_since(over));
         if told.iter().any(|late| *late < Duration::from_millis(120)) {
@@ -361,18 +363,96 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
     assert_eq!(renewed, Err(LeaseLost));
 }
 
-/// An opening that took the home without the lock gets it when it can, so
-/// that a third does not take a living one for dead.
+/// The lock is the last holder's from the commit that gave it the home, so
+/// that a third takes no living one for dead: neither before that one renews
+/// for the first time nor after, and whether the stale one is gone or not.
 #[tokio::test]
-async fn one_that_took_over_holds_the_lock_once_the_stale_one_is_gone() {
+async fn one_that_took_over_is_not_taken_for_dead_by_a_third() {
     let (folder, clock) = (Folder::new(), testkit::clock());
     let stale = open(&folder, None, &clock).unwrap();
     clock.pass_ms(LEASE_MS);
     let mut next = open(&folder, None, &clock).unwrap();
+    assert_eq!(next.store.generation().get(), 2);
+    // The stale one has the lock it had, which is the home's no more.
+    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
     assert_eq!(stale.lease.release().await, Err(LeaseLost));
-    next.lease.renew().await.unwrap();
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
     note(&next.store, 1).await.unwrap();
+    next.lease.renew().await.unwrap();
+    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
+    note(&next.store, 2).await.unwrap();
+    // It is let go of as its process ends, however long it had the home for:
+    // here, with every handle to it.
+    let Opening { store, lease, .. } = next;
+    drop((store, lease));
+    let third = soon(async {
+        loop {
+            match open(&folder, None, &clock) {
+                Ok(third) => break third,
+                Err(why) => assert_eq!(why, OpenError::Held),
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    let third = third.await;
+    assert_eq!(third.store.generation().get(), 3);
+    assert_eq!(count(&third.store).await, Ok(Some(Num(2))));
+    assert!(!folder.join("lock.part").exists());
+}
+
+/// What ends once the home is taken for lost is kept by nobody and told to
+/// nobody, though it began in time and whatever it says itself.
+#[tokio::test]
+async fn a_transaction_that_ends_after_its_lease_comes_to_nothing() {
+    const HEAD: Head = Head::new("note.late");
+    for (passes, kept) in [(HELD_MS - 1, true), (HELD_MS, false), (LEASE_MS + 1, false)] {
+        for on_disk in [true, false] {
+            let (folder, clock) = (Folder::new(), testkit::clock());
+            let store = if on_disk {
+                open(&folder, None, &clock).unwrap().store
+            } else {
+                testkit::opening_with_domains(&clock, DOMAINS).store
+            };
+            let lost = |kept| {
+                if kept {
+                    Ok(())
+                } else {
+                    Err(StoreError::NotOwner)
+                }
+            };
+            let told = std::sync::Arc::new(AtomicU64::new(0));
+            let heard = store.signal(HEAD);
+            let (tells, moves) = (told.clone(), clock.clone());
+            let written = store.write(Lane::Normal, move |tx| {
+                tx.after_commit(move || {
+                    tells.fetch_add(1, Ordering::SeqCst);
+                });
+                let grant = testkit::athanor(tx, ids().0);
+                tx.athanor(&grant).signal(HEAD);
+                add(&tx.athanor(&grant), 1, "late")?;
+                moves.pass_ms(passes);
+                Ok::<_, StoreError>(())
+            });
+            assert_eq!(written.await, lost(kept), "after {passes} ms");
+            let found = (told.load(Ordering::SeqCst), *heard.borrow());
+            assert_eq!(found, (u64::from(kept), u64::from(kept)));
+            if !on_disk {
+                continue;
+            }
+            // The next one finds nothing of it, and reads by the same rule.
+            clock.pass_ms(LEASE_MS);
+            let next = open(&folder, None, &clock).unwrap();
+            assert_eq!(count(&next.store).await, Ok(Some(Num(i64::from(kept)))));
+            let moves = clock.clone();
+            let read = next.store.read(move |tx| {
+                let grant = testkit::athanor(tx, ids().0);
+                let _: Option<Num> = tx.athanor(&grant).one(COUNT, ())?;
+                moves.pass_ms(passes);
+                Ok::<_, StoreError>(())
+            });
+            assert_eq!(read.await, lost(kept), "after {passes} ms");
+        }
+    }
 }
 
 #[tokio::test]
@@ -430,7 +510,7 @@ async fn an_older_file_is_brought_to_this_release() {
         &folder,
         &format!(
             "INSERT INTO sanctum_athanors VALUES ('{athanor}');
-             INSERT INTO note_items VALUES ('{athanor}', 1, NULL, 'an old kite', NULL);
+             INSERT INTO note_items VALUES ('{athanor}', 1, NULL, 'an old kite', NULL, NULL);
              INSERT INTO note_books VALUES ('{athanor}', 1, 'BOOK');"
         ),
     );
@@ -483,7 +563,6 @@ async fn a_migration_changes_a_table_that_has_an_index() {
         const AFTER: &'static [&'static str] = &[];
         const MIGRATIONS: &'static [Migration] = &[FIRST, SECOND];
         const TABLES: &'static [Table] = ROWS;
-        const BLOBS: &'static [(&'static str, &'static str)] = &[];
         const SEARCH: &'static [arca::SearchIndex] = &[arca::SearchIndex {
             name: "sheet_fts",
             table: "sheet_rows",
@@ -624,6 +703,16 @@ async fn a_home_is_shut_to_every_other_user() {
         assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Exposed));
         assert_eq!(files(&folder), before);
         std::fs::set_permissions(&blobs, Permissions::from_mode(0o700)).unwrap();
+        // Nor anything in it that is the home's.
+        let scope = blobs.join(athanor_scope().to_string());
+        std::fs::create_dir_all(&scope).unwrap();
+        std::fs::set_permissions(&scope, Permissions::from_mode(0o700)).unwrap();
+        for within in [blobs.join("staging"), scope] {
+            std::fs::set_permissions(&within, Permissions::from_mode(shared)).unwrap();
+            assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Exposed));
+            assert_eq!(files(&folder), before);
+            std::fs::set_permissions(&within, Permissions::from_mode(0o700)).unwrap();
+        }
     }
 }
 

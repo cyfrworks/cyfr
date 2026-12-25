@@ -30,12 +30,21 @@ pub struct Table {
     pub scope: TableScope,
 }
 
-/// A key of a table that the tables of domains above may refer to.
+/// A key of a table that domains above may refer to and read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Export {
     pub table: &'static str,
     /// Its primary key, or another that no two rows share.
     pub key: &'static [&'static str],
+}
+
+/// A table whose rows each keep a blob alive, and how each says which and
+/// whose: its digest, and the text of its `HolderId`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobColumn {
+    pub table: &'static str,
+    pub digest: &'static str,
+    pub holder: &'static str,
 }
 
 /// A full-text index over one column of a tenant's table.
@@ -63,14 +72,14 @@ pub trait Domain: Send + Sync + 'static {
     const AFTER: &'static [&'static str];
     const MIGRATIONS: &'static [Migration];
     const TABLES: &'static [Table];
-    /// The keys a domain above may refer to with a foreign key. It is what
-    /// this one holds still for others: a key that is not here may change.
-    /// Nothing else of a table is another domain's, and no statement of
-    /// another reads one.
+    /// The keys a domain above may refer to with a foreign key and, of a
+    /// tenant's table, read through `own_<table>`. It is what this one holds
+    /// still for others: a key that is not here may change, and no other
+    /// column is another domain's to read.
     const EXPORTS: &'static [Export] = &[];
-    /// The columns that keep a blob alive, each a table of a tenant and a
-    /// column of the blob's digest as text.
-    const BLOBS: &'static [(&'static str, &'static str)];
+    /// The columns that keep a blob alive, each of a tenant's table. A blob is
+    /// kept for its holder while a row has both its digest and that holder.
+    const BLOBS: &'static [BlobColumn] = &[];
     const SEARCH: &'static [SearchIndex];
 }
 
@@ -167,7 +176,7 @@ pub struct DomainSpec {
     pub migrations: &'static [Migration],
     pub tables: &'static [Table],
     pub exports: &'static [Export],
-    pub blobs: &'static [(&'static str, &'static str)],
+    pub blobs: &'static [BlobColumn],
     pub search: &'static [SearchIndex],
     pub statements: &'static [Statement],
     /// The records its commits owe others.
@@ -213,7 +222,7 @@ impl DomainSpec {
 ///     migrations = "migrations/";
 ///     tables { aqua_messages: Either, aqua_threads: Athanor }
 ///     exports { aqua_threads (athanor_id, thread_id) }
-///     blobs { aqua_messages.body_blob }
+///     blobs { aqua_messages.body_blob held_by message_id }
 ///     search { aqua_messages_fts = fts5 over aqua_messages (body) }
 /// }
 /// ```
@@ -224,7 +233,7 @@ macro_rules! domain {
         migrations = "migrations/";
         tables { $($table:ident: $scope:ident),* $(,)? }
         $(exports { $($export:ident ($($key:ident),+ $(,)?)),* $(,)? })?
-        $(blobs { $($blob_table:ident.$blob_column:ident),* $(,)? })?
+        $(blobs { $($blob_table:ident.$digest:ident held_by $holder:ident),* $(,)? })?
         $(search { $($index:ident = fts5 over $over:ident ($column:ident)),* $(,)? })?
     ) => {
         impl $crate::Domain for $domain {
@@ -240,8 +249,11 @@ macro_rules! domain {
                 table: stringify!($export),
                 key: &[$(stringify!($key)),+],
             }),*)?];
-            const BLOBS: &'static [(&'static str, &'static str)] =
-                &[$($((stringify!($blob_table), stringify!($blob_column))),*)?];
+            const BLOBS: &'static [$crate::BlobColumn] = &[$($($crate::BlobColumn {
+                table: stringify!($blob_table),
+                digest: stringify!($digest),
+                holder: stringify!($holder),
+            }),*)?];
             const SEARCH: &'static [$crate::SearchIndex] = &[$($($crate::SearchIndex {
                 name: stringify!($index),
                 table: stringify!($over),

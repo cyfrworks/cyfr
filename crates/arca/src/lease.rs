@@ -34,7 +34,8 @@ pub(crate) struct Here {
     /// Since the machine started, time it slept included.
     pub(crate) boot_ms: u64,
     pub(crate) wall_ms: u64,
-    /// Whether the asker holds the lock on the home's folder.
+    /// Whether the asker holds the lock on the home's folder: the one its
+    /// last holder had (`disk::Lock`).
     pub(crate) locked: bool,
 }
 
@@ -122,8 +123,12 @@ impl Lease {
     /// Whether the home is `claim`'s, and still is at `boot_ms`: to write
     /// it, to read it and to hold it for longer, all alike.
     pub(crate) fn held_by(&self, claim: Claim, boot_ms: u64) -> bool {
-        let last = self.holder == Some(claim.activation) && self.generation == claim.generation;
-        last && boot_ms < self.until()
+        self.is_of(claim) && boot_ms < self.until()
+    }
+
+    /// Whether `claim` is the last that got the home, and did not let go.
+    pub(crate) fn is_of(&self, claim: Claim) -> bool {
+        self.holder == Some(claim.activation) && self.generation == claim.generation
     }
 
     /// When its holder takes it for lost.
@@ -377,8 +382,10 @@ mod tests {
 
     /// Longer than every order can be tried of, and with all that may befall
     /// a machine: three processes that are ended and started again, a lock
-    /// that is let go of as its process ends, a machine that sleeps or is
-    /// started again, and a wall clock that is set.
+    /// that is let go of as its process ends and replaced by whoever takes
+    /// the home without it, a machine that sleeps or is started again, and a
+    /// wall clock that is set. No holder that is alive and in time loses the
+    /// home to another, either.
     #[test]
     fn no_long_history_lets_two_openings_write() {
         /// One process, for as long as it runs.
@@ -423,6 +430,9 @@ mod tests {
                         match admit(row.as_ref(), None, false, &here(locked)) {
                             Ok(generation) => {
                                 assert!(generation.get() > seen, "{run}: a generation again");
+                                let alive = owner.filter(|it| *it != who);
+                                let displaced = alive.is_some_and(|it| held(processes[it]));
+                                assert!(!displaced, "{run}: a living holder is displaced");
                                 seen = generation.get();
                                 let activation = Activation::mint(seen, [who as u8; 10]);
                                 let claim = Claim {
@@ -430,6 +440,11 @@ mod tests {
                                     generation,
                                 };
                                 row = Lease::taken(row.as_ref(), claim, &here(locked));
+                                // The lock that has the name is its own now.
+                                for process in &mut processes {
+                                    process.has_lock = false;
+                                }
+                                processes[who].has_lock = true;
                                 processes[who].claim = Some(claim);
                                 owner = Some(who);
                                 taken += 1;

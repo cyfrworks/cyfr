@@ -12,7 +12,7 @@ use crate::db::Db;
 use crate::domain::{DomainSpec, SearchIndex, Shape, Statement, Table};
 use crate::event::ConsumerSpec;
 use crate::guard::{Mode, OWN, Reach, SCOPE, owner};
-use crate::holding::Referring;
+use crate::holding::{Referring, Refers};
 use crate::schema::{self, Problem, Reference};
 use crate::sql::{self, Text};
 
@@ -122,10 +122,14 @@ impl Plans {
 fn referring(domains: &[DomainSpec]) -> Referring {
     let declared = domains.iter().flat_map(|domain| {
         let columns = domain.blobs.iter();
-        columns.filter_map(|(name, column)| {
-            let table = domain.tables.iter().find(|table| table.name == *name)?;
-            let owner = owner(table.scope)?;
-            Some([*name, owner, *column].map(sql::name))
+        columns.filter_map(|it| {
+            let table = domain.tables.iter().find(|table| table.name == it.table)?;
+            Some(Refers {
+                table: sql::name(it.table),
+                owner: sql::name(owner(table.scope)?),
+                digest: sql::name(it.digest),
+                holder: sql::name(it.holder),
+            })
         })
     });
     Referring::by(&declared.collect::<Vec<_>>())
@@ -178,6 +182,11 @@ fn named(db: &Db, real: &Real, domain: &DomainSpec, text: &Text<'_>) -> Result<R
     for name in text.names().filter(|name| real.has(name)) {
         let scope = db.names.shown(domain.prefix, &name);
         reach.add(scope.ok_or_else(|| format!("it names {name}, which it may not read"))?);
+        if db.names.is_lent(domain.prefix, &name) && text.joins_unsaid() {
+            // SQLite does not tell of the columns such a join matches, and one
+            // of them may be what the other domain keeps to itself.
+            return Err(format!("it joins {name} by columns it does not say"));
+        }
     }
     Ok(reach)
 }
@@ -465,10 +474,10 @@ fn purge(table: &Table, owner: &str, key: &[String], references: &[Reference]) -
         .iter()
         .filter(|it| it.parent.eq_ignore_ascii_case(table.name));
     let last = within.map(|reference| {
-        let pairs = reference.columns.iter().map(|(from, to)| {
-            let to = to.as_ref().unwrap_or(from);
-            format!("child.{} = gone.{}", sql::name(from), sql::name(to))
-        });
+        // One that names no column is to the primary key, each to its own.
+        let pairs = reference.columns.iter().zip(reference.target(key));
+        let pairs = pairs
+            .map(|((from, _), to)| format!("child.{} = gone.{}", sql::name(from), sql::name(&to)));
         format!(
             " AND NOT EXISTS (SELECT 1 FROM main.{} AS child WHERE {} AND ({}) <> ({}))",
             sql::name(table.name),

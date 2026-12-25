@@ -17,6 +17,7 @@ use crate::db::defect;
 use crate::domain::{Domain, DomainSpec};
 use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
+use crate::points::Point;
 use crate::schema::number;
 use crate::store::{Lane, Store, WallTime};
 use crate::tx::WriteTx;
@@ -267,6 +268,9 @@ impl Store {
     /// that commits its reaction and its cursor together. One it fails at is
     /// owed again, and after `MAX_FAILURES` in a row it is parked and passed.
     ///
+    /// While the disk is nearly full it hands out none: what a reaction
+    /// writes is as much as anything else, and it is owed until there is room.
+    ///
     /// Two at once are one after the other: a delivery is one piece of the
     /// writer's work, from the record it reads to what a failure leads to.
     pub async fn deliver<C: Consumer>(&self, consumer: &Arc<C>) -> Result<Delivery, StoreError> {
@@ -308,7 +312,7 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
     let spec = &C::SPEC;
     // Known however the reaction ends, in a panic too.
     let at_hand = Cell::new(None);
-    let reacted = engine.transact(|tx| {
+    let reacted = engine.transact(Point::Write, Lane::Normal, |tx| {
         let Some(record) = Delivered::next(tx, spec)? else {
             return Ok(Delivery::Idle);
         };
@@ -330,7 +334,8 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
             return Ok(delivery);
         }
         // The home's trouble, and not the record's.
-        (Err(why @ (StoreError::NotOwner | StoreError::Unavailable)), _) | (Err(why), None) => {
+        (Err(why @ (StoreError::NotOwner | StoreError::Unavailable | StoreError::Depleted)), _)
+        | (Err(why), None) => {
             return Err(why);
         }
         (Err(_), Some(seq)) => {
@@ -343,7 +348,7 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
             seq
         }
     };
-    let parked = engine.transact(|tx| park(tx, spec, seq))?;
+    let parked = engine.transact(Point::Write, Lane::Normal, |tx| park(tx, spec, seq))?;
     engine.failures.borrow_mut().remove(spec.name);
     Ok(if parked {
         Delivery::Parked(seq)
@@ -458,7 +463,6 @@ mod tests {
                 scope: TableScope::Home,
             },
         ];
-        const BLOBS: &'static [(&'static str, &'static str)] = &[];
         const SEARCH: &'static [SearchIndex] = &[];
     }
 
@@ -481,7 +485,7 @@ mod tests {
         const HOME: DomainSpec = DomainSpec::of::<Own>().emitting(&[KIND]).consuming(&[SPEC]);
         let store = opening_with_domains(&clock(), &[HOME]).store;
         let done = store.ask(Lane::Normal, false, |engine: &Engine| {
-            engine.transact(|tx| {
+            engine.transact(Point::Write, Lane::Normal, |tx| {
                 for source_id in ["a", "b"] {
                     let record = OutboxRecord {
                         kind: KIND,

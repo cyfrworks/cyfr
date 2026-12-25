@@ -41,8 +41,8 @@ mod witness;
 
 pub use blob::{BlobRef, Blobs, Charge, HolderId, Quota, StagedBlob};
 pub use domain::{
-    Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape, Statement,
-    Statements, Table, TableScope,
+    BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
+    Statement, Statements, Table, TableScope,
 };
 pub use error::StoreError;
 pub use event::{

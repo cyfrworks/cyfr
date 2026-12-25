@@ -5,8 +5,8 @@
 //!
 //! They come in three steps: their payer is charged for them, they are
 //! staged, and a transaction publishes them with the row that refers to
-//! them. That row is of a column its domain declared in `blobs { … }`, and
-//! holds the digest as text. Whatever is let go of, or was never published,
+//! them. That row is of a table its domain declared in `blobs { … }`, with a
+//! column of the digest and one of its holder, both as text. Whatever is let go of, or was never published,
 //! is deleted by `Store::collect`.
 //!
 //! A charge is made by `Blobs::charge` alone, and published with once:
@@ -34,8 +34,8 @@
 //! }
 //! ```
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prima::digest::Digest;
@@ -57,13 +57,21 @@ pub trait Quota: Send + Sync {
 /// What this opening knows of bytes and no row says.
 pub(crate) struct Depot {
     pub(crate) objects: Objects,
+    opening: OpeningId,
     activation: Activation,
-    /// Every staging that somebody still has, and how many of its bytes are
-    /// yet to be written.
-    stagings: Mutex<HashMap<String, u64>>,
-    /// What each payer was promised and has not stored.
-    promised: Mutex<HashMap<AthanorId, u64>>,
+    /// Every staging that somebody still has.
+    stagings: Mutex<HashSet<String>>,
+    owed: Mutex<Owed>,
     made: AtomicU64,
+}
+
+/// What was charged and is not there yet.
+#[derive(Default)]
+struct Owed {
+    /// Of each payer: what no row of theirs says.
+    by_payer: HashMap<AthanorId, u64>,
+    /// Of the disk: what is yet to be written.
+    unwritten: u64,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -72,50 +80,72 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Depot {
-    pub(crate) fn new(objects: Objects, activation: Activation) -> Self {
+    pub(crate) fn new(objects: Objects, opening: OpeningId, activation: Activation) -> Self {
         Self {
             objects,
+            opening,
             activation,
             stagings: Mutex::default(),
-            promised: Mutex::default(),
+            owed: Mutex::default(),
             made: AtomicU64::new(0),
         }
     }
 
-    /// How many bytes are still to be written, of every staging.
+    /// How many bytes were charged and are still to be written.
     pub(crate) fn unwritten(&self) -> u64 {
-        let stagings = lock(&self.stagings);
-        stagings.values().fold(0, |sum, it| sum.saturating_add(*it))
+        lock(&self.owed).unwritten
     }
 
     /// The stagings somebody has.
     pub(crate) fn stagings(&self) -> Vec<String> {
-        lock(&self.stagings).keys().cloned().collect()
+        lock(&self.stagings).iter().cloned().collect()
     }
 
-    /// Promises `payer` this many bytes if `room` is left for them, beside
-    /// all they were promised before.
-    pub(crate) fn promise(&self, payer: AthanorId, bytes: u64, room: u64) -> bool {
-        let mut promised = lock(&self.promised);
-        let so_far = promised.get(&payer).copied().unwrap_or(0);
-        match so_far.checked_add(bytes) {
-            Some(all) if all <= room => {
-                promised.insert(payer, all);
-                true
-            }
-            _ => false,
-        }
+    /// Charges `payer` for `bytes` if they are no more than `room`, beside
+    /// all they were charged for before, and the disk has `free` for them,
+    /// beside all it was promised for. Whoever has the charge has both, and
+    /// both are given back with it: wherever it goes, and if it goes nowhere.
+    pub(crate) fn charge(
+        self: &Arc<Self>,
+        payer: AthanorId,
+        bytes: u64,
+        room: u64,
+        free: u64,
+    ) -> Result<Charge, Unmet> {
+        let mut owed = lock(&self.owed);
+        let theirs = owed.by_payer.get(&payer).copied().unwrap_or(0);
+        let theirs = theirs.checked_add(bytes).filter(|all| *all <= room);
+        let theirs = theirs.ok_or(Unmet::Quota)?;
+        let all = owed.unwritten.checked_add(bytes);
+        owed.unwritten = all.filter(|all| *all <= free).ok_or(Unmet::Disk)?;
+        owed.by_payer.insert(payer, theirs);
+        drop(owed);
+        Ok(Charge::of(self.clone(), payer, bytes))
     }
 
-    fn unpromise(&self, payer: AthanorId, bytes: u64) {
-        let mut promised = lock(&self.promised);
-        if let Some(left) = promised.get_mut(&payer) {
+    /// A row of `payer`'s says it now, or none ever will.
+    fn settled(&self, payer: AthanorId, bytes: u64) {
+        let owed = &mut *lock(&self.owed);
+        if let Some(left) = owed.by_payer.get_mut(&payer) {
             *left = left.saturating_sub(bytes);
             if *left == 0 {
-                promised.remove(&payer);
+                owed.by_payer.remove(&payer);
             }
         }
     }
+
+    /// The disk has them now, or never will.
+    fn written(&self, bytes: u64) {
+        let owed = &mut *lock(&self.owed);
+        owed.unwritten = owed.unwritten.saturating_sub(bytes);
+    }
+}
+
+/// What there is too little of for a charge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unmet {
+    Quota,
+    Disk,
 }
 
 /// One charge, as those who draw on it share it.
@@ -129,18 +159,27 @@ struct Tab {
 impl Drop for Tab {
     fn drop(&mut self) {
         let left = *lock(&self.left);
-        self.depot.unpromise(self.payer, left);
+        self.depot.settled(self.payer, left);
+        self.depot.written(left);
     }
 }
 
-/// Room its payer was charged before the first byte came. One covers every
-/// copy a move holds at once, so the second cannot fail half way: each copy
-/// that is staged draws on it, and `part` gives each its own to be published
-/// with. What nobody drew is the payer's again once it is gone.
+/// Room its payer was charged before the first byte came, in what they may
+/// store and on the disk. One covers every copy a move holds at once, so the
+/// second cannot fail half way: each copy that is staged draws on it, and
+/// `part` gives each its own to be published with. What nobody drew is given
+/// back once it is gone. It is good in the opening that made it and in no
+/// other, which has counted none of it.
 #[must_use]
 pub struct Charge {
     tab: Arc<Tab>,
     bytes: u64,
+}
+
+impl std::fmt::Debug for Charge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a charge of {} bytes", self.bytes)
+    }
 }
 
 impl Charge {
@@ -159,46 +198,63 @@ impl Charge {
         self.bytes
     }
 
+    pub(crate) fn opening(&self) -> OpeningId {
+        self.tab.depot.opening
+    }
+
     /// Takes `bytes` of what was not drawn yet into a charge of their own.
     /// Nobody is asked: they were charged with the rest.
     pub fn part(&mut self, bytes: u64) -> Result<Self, Refusal> {
-        let mut drawn = self.draw(bytes)?;
+        self.take(bytes)?;
         self.bytes -= bytes;
-        drawn.bytes = 0;
         Ok(Self::of(self.tab.depot.clone(), self.tab.payer, bytes))
     }
 
-    fn draw(&self, bytes: u64) -> Result<Drawn, Refusal> {
+    fn take(&self, bytes: u64) -> Result<(), Refusal> {
         let mut left = lock(&self.tab.left);
         *left = left.checked_sub(bytes).ok_or(UNCHARGED)?;
-        drop(left);
-        let tab = self.tab.clone();
-        Ok(Drawn { tab, bytes })
+        Ok(())
+    }
+
+    fn draw(&self, bytes: u64) -> Result<Arc<Drawn>, Refusal> {
+        self.take(bytes)?;
+        Ok(Arc::new(Drawn {
+            tab: self.tab.clone(),
+            bytes,
+            stored: AtomicBool::new(false),
+        }))
     }
 }
 
-/// What one copy drew. It goes back unless its row is there.
-pub(crate) struct Drawn {
+/// What one copy drew. It goes back unless a row says it. The disk's part of
+/// it is held for as long as anyone has this.
+struct Drawn {
     tab: Arc<Tab>,
     bytes: u64,
+    stored: AtomicBool,
 }
 
 impl Drawn {
-    /// The row says it now, and the promise does not any more.
-    fn stored(mut self) {
-        let bytes = std::mem::take(&mut self.bytes);
-        self.tab.depot.unpromise(self.tab.payer, bytes);
+    /// The row says it now, and the charge does not any more.
+    fn stored(&self) {
+        self.stored.store(true, Ordering::SeqCst);
+        self.tab.depot.settled(self.tab.payer, self.bytes);
     }
 }
 
 impl Drop for Drawn {
     fn drop(&mut self) {
-        *lock(&self.tab.left) += self.bytes;
+        if self.stored.load(Ordering::SeqCst) {
+            self.tab.depot.written(self.bytes);
+        } else {
+            *lock(&self.tab.left) += self.bytes;
+        }
     }
 }
 
 /// What keeps some bytes: a message, a file, an entry's version. It is told
-/// from every other of its scope by its text.
+/// from every other of its scope by its text, which the row that refers to
+/// the bytes has in the column its domain declared for it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HolderId(pub String);
 
@@ -214,23 +270,16 @@ pub(crate) struct Staging {
 }
 
 impl Staging {
-    pub(crate) fn begin(depot: Arc<Depot>, bytes: u64) -> Self {
+    fn begin(depot: Arc<Depot>) -> Self {
         let number = depot.made.fetch_add(1, Ordering::Relaxed);
         let name = format!("{STAGING}{}.{number}", depot.activation);
-        lock(&depot.stagings).insert(name.clone(), bytes);
+        lock(&depot.stagings).insert(name.clone());
         Self { depot, name }
     }
 
     /// What its bytes are called while they are written.
     fn file(&self) -> &str {
         &self.name[STAGING.len()..]
-    }
-
-    /// Its bytes are on the disk, or will not be.
-    pub(crate) fn written(&self) {
-        if let Some(left) = lock(&self.depot.stagings).get_mut(&self.name) {
-            *left = 0;
-        }
     }
 }
 
@@ -264,8 +313,9 @@ pub struct BlobRef {
     pub size: u64,
 }
 
-/// More was staged than was charged for. Whoever moves bytes charges for all
-/// of them first.
+/// What was staged was not charged for: not as much, not by this opening, or
+/// not to whoever pays in that scope. Whoever moves bytes charges for all of
+/// them first.
 const UNCHARGED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("storage_not_charged"),
@@ -293,7 +343,8 @@ pub struct Blobs {
 
 impl Blobs {
     /// Charges `payer` for `bytes`, or refuses before any arrives. What they
-    /// store and what they were charged for besides both count.
+    /// store and what they were charged for besides both count, and so does
+    /// what the disk has free and was promised for.
     pub async fn charge(&self, payer: AthanorId, bytes: u64) -> Result<Charge, Refusal> {
         let ceiling = self.quota.ceiling(payer).await?;
         let limit = match ceiling {
@@ -302,22 +353,16 @@ impl Blobs {
             CapacityCeiling::At(limit) => Some(limit),
         };
         // The writer adds it up, so that two that come at once are one after
-        // the other, and each sees the other's.
-        let charge = move |engine: &Engine| {
-            engine.takes(Lane::Normal)?;
-            engine.promised(payer, bytes, limit)
-        };
-        let promised = self.store.ask::<_, StoreError>(Lane::Normal, false, charge);
-        if promised.await? {
-            Ok(Charge::of(self.store.depot().clone(), payer, bytes))
-        } else {
-            Err(OVER_QUOTA)
-        }
+        // the other, and each sees the other's. What it answers with is the
+        // charge itself: whoever stopped waiting has it given back.
+        let charge = move |engine: &Engine| engine.charge(payer, bytes, limit);
+        let charged = self.store.ask::<_, StoreError>(Lane::Normal, false, charge);
+        charged.await?.ok_or(OVER_QUOTA)
     }
 
     /// Writes `bytes` in `scope`, to be published by a transaction of this
-    /// opening. They are on the disk once it answers. Room is held for them
-    /// first, so that two that fit only one at a time do not both begin.
+    /// opening. They are on the disk once it answers. In an athanor, its own
+    /// person pays.
     ///
     /// It goes on though nobody waits for it any more. What it staged then
     /// is nobody's, and is collected.
@@ -327,13 +372,20 @@ impl Blobs {
         charge: &Charge,
         bytes: Vec<u8>,
     ) -> Result<StagedBlob, Refusal> {
+        let pays = match scope {
+            ScopeId::Athanor(own) => own == charge.payer(),
+            ScopeId::Shared(_) => true,
+        };
+        if charge.opening() != self.store.opening() || !pays {
+            return Err(UNCHARGED);
+        }
         let drawn = charge.draw(bytes.len() as u64)?;
         let stage = move |store: &Store| stage(store, scope, drawn, &bytes);
         Ok(self.store.handle(stage).await?)
     }
 
-    /// The bytes of a blob somebody still holds. They are held to its
-    /// digest: ones the disk changed are not given out.
+    /// The bytes of a blob that was published and that somebody still holds.
+    /// They are held to its digest: ones the disk changed are not given out.
     pub async fn read(&self, blob: &BlobRef) -> Result<Vec<u8>, Refusal> {
         let blob = *blob;
         let found = self.store.handle(move |store: &Store| read(store, &blob));
@@ -344,7 +396,7 @@ impl Blobs {
 fn stage(
     store: &Store,
     scope: ScopeId,
-    drawn: Drawn,
+    drawn: Arc<Drawn>,
     bytes: &[u8],
 ) -> Result<StagedBlob, StoreError> {
     let (size, payer) = (drawn.bytes, drawn.tab.payer);
@@ -354,17 +406,16 @@ fn stage(
         size,
     };
     let depot = store.depot();
-    let staging = Staging::begin(depot.clone(), size);
-    let name = staging.name.clone();
+    let staging = Staging::begin(depot.clone());
+    let (name, stores) = (staging.name.clone(), drawn.clone());
     // Its row is there before its bytes are, so that nobody takes them for
     // bytes that nobody holds.
     store.ask_now(false, move |engine| {
-        engine.takes(Lane::Normal)?;
-        engine.staged(&blob, &name, payer, move || drawn.stored())
+        engine.staged(&blob, &name, payer, move || stores.stored())
     })?;
     let object = (scope, blob.digest);
     let put = depot.objects.put(&object, staging.file(), bytes);
-    staging.written();
+    drop(drawn);
     store.ask_now(false, Engine::unhold)?;
     put.map_err(|_| StoreError::Unavailable)?;
     Ok(StagedBlob {
@@ -377,7 +428,7 @@ fn stage(
 
 fn read(store: &Store, blob: &BlobRef) -> Result<Option<Vec<u8>>, StoreError> {
     let object = (blob.scope, blob.digest);
-    let held = || store.ask_now(true, move |engine| engine.holds(&object));
+    let held = || store.ask_now(true, move |engine| engine.is_live(&object));
     if !held()? {
         return Ok(None);
     }

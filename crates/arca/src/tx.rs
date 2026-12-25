@@ -151,7 +151,7 @@ use crate::domain::{Change, Domain, Query};
 use crate::engine::{Engine, Place};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
-use crate::objects::Object;
+use crate::holding::Row as Claimed;
 use crate::store::{OpeningId, WallTime};
 use crate::witness::{AthanorGrant, Brand, PurgeCap, SeatCheck, SecurityCap};
 
@@ -265,8 +265,9 @@ pub struct WriteTx<'x> {
     /// What to tell and to signal once it commits.
     told: RefCell<Vec<Tell>>,
     raised: RefCell<Vec<Head>>,
-    /// What it published. It commits if a row refers to each.
-    published: RefCell<Vec<Object>>,
+    /// What it published and what it let go of. It commits if the rows say
+    /// the same of each.
+    claimed: RefCell<Vec<Claimed>>,
     _brand: Brand<'x>,
 }
 
@@ -285,7 +286,7 @@ impl<'x> WriteTx<'x> {
             now: engine.machine.wall(),
             told: RefCell::default(),
             raised: RefCell::default(),
-            published: RefCell::default(),
+            claimed: RefCell::default(),
             _brand: PhantomData,
         }
     }
@@ -294,8 +295,8 @@ impl<'x> WriteTx<'x> {
         self.engine
     }
 
-    pub(crate) fn published(&self) -> Vec<Object> {
-        self.published.borrow().clone()
+    pub(crate) fn claimed(&self) -> Vec<Claimed> {
+        self.claimed.borrow().clone()
     }
 
     /// What is owed once it has committed.
@@ -390,13 +391,20 @@ impl<'x> WriteTx<'x> {
         holder: &HolderId,
         charge: &Charge,
     ) -> Result<BlobRef, StoreError> {
-        if charge.payer() != staged.payer {
-            let why = "it was staged for another payer";
+        if charge.payer() != staged.payer || charge.opening() != self.engine.opening {
+            let why = "it was staged for another payer, or the charge is another opening's";
             return Err(crate::db::defect("blobs", why));
         }
         let blob = self.engine.publish(scope, staged, holder, self.now)?;
-        self.published.borrow_mut().push((scope, blob.digest));
+        let claim = (scope.to_string(), blob.digest.to_string(), holder.0.clone());
+        self.claimed.borrow_mut().push(claim);
         Ok(blob)
+    }
+
+    fn let_go(&self, scope: ScopeId, holder: &HolderId) -> Result<(), StoreError> {
+        let claims = self.engine.let_go(scope, holder)?;
+        self.claimed.borrow_mut().extend(claims);
+        Ok(())
     }
 }
 
@@ -512,9 +520,10 @@ pub trait ScopedTx: ScopedRead {
     fn signal(&self, head: Head);
 
     /// Has `held_by` hold what was staged, charged to whoever `charge` is.
-    /// The same transaction writes the digest into a column its domain
-    /// declared in `blobs { … }`: one that does not is undone. A holder that
-    /// holds the same bytes already goes on holding them once.
+    /// The same transaction writes a row of a table its domain declared in
+    /// `blobs { … }`, with the digest and the holder: one that does not is
+    /// undone. A holder that holds the same bytes already goes on holding
+    /// them once.
     fn publish_blob(
         &self,
         staged: StagedBlob,
@@ -523,9 +532,10 @@ pub trait ScopedTx: ScopedRead {
     ) -> Result<BlobRef, StoreError>;
 
     /// Lets go of all `held_by` holds in this scope, and of what it was
-    /// charged. The bytes stay for as long as another holds the same. One
-    /// whose row is deleted without this is let go of by the collector, but
-    /// not before nothing of the scope refers to the same bytes.
+    /// charged. The bytes stay for as long as another holds the same. The
+    /// same transaction deletes its row or gives it other bytes: one that
+    /// does not is undone. One whose row goes without this is let go of by
+    /// the collector.
     fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError>;
 }
 
@@ -773,7 +783,7 @@ macro_rules! scoped_tx {
             }
 
             fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
-                self.tx.engine.let_go(self.scope, &held_by)
+                self.tx.let_go(self.scope, &held_by)
             }
         }
     )+};

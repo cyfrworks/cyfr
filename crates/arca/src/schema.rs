@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use rusqlite::params;
 
 use crate::db::Db;
-use crate::domain::{DomainSpec, Migration, SearchIndex, Table};
+use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table};
 use crate::guard::{Mode, OWN, SCOPE, owner};
 use crate::sql;
 
@@ -227,6 +227,17 @@ pub(crate) struct Reference {
     actions: [String; 2],
 }
 
+impl Reference {
+    /// The columns of the parent it is to, one for each of its own. One that
+    /// names none is to the parent's primary key, which is `primary`.
+    pub(crate) fn target(&self, primary: &[String]) -> Vec<String> {
+        let named = self.columns.iter().map(|(_, to)| to.clone());
+        named
+            .collect::<Option<_>>()
+            .unwrap_or_else(|| primary.to_owned())
+    }
+}
+
 pub(crate) fn references(db: &Db, table: &str) -> rusqlite::Result<Vec<Reference>> {
     let rows = db.rows(
         "SELECT id, \"table\", \"from\", \"to\", on_update, on_delete \
@@ -289,17 +300,17 @@ pub(crate) fn check(db: &Db, domains: &[DomainSpec]) -> Result<(), Problem> {
             }
             check_table(db, domains, domain, table, *rowless).map_err(problem)?;
         }
-        for (table, column) in domain.blobs {
-            let found = declared(domain, table)
+        for blob in domain.blobs {
+            let columns = declared(domain, blob.table)
                 .filter(|table| owner(table.scope).is_some())
                 .and_then(|table| columns(db, table.name).ok())
-                .is_some_and(|columns| {
-                    let of = columns.iter().find(|it| it.name == *column);
-                    of.is_some_and(|it| it.kind == "TEXT")
-                });
-            if !found {
-                let why = format!("has no text {column} of a tenant's that keeps a blob");
-                return Err(Problem::new(table, why));
+                .unwrap_or_default();
+            for column in [blob.digest, blob.holder] {
+                let of = columns.iter().find(|it| it.name == column);
+                if of.is_none_or(|it| it.kind != "TEXT") {
+                    let why = format!("has no text {column} of a tenant's that keeps a blob");
+                    return Err(Problem::new(blob.table, why));
+                }
             }
         }
         for export in domain.exports {
@@ -366,16 +377,20 @@ fn check_table(
     for reference in references(db, table.name).map_err(|why| why.to_string())? {
         let parent = reference.parent.to_ascii_lowercase();
         let of = db.names.domain(&parent);
-        // A domain alone knows whose a table is by its name.
-        let below = domain.after.iter().any(|it| parent.starts_with(it));
+        // One below it may not be in this home, and then its name alone says
+        // whose the table is. One that is here says so itself.
+        let below = match of {
+            Some(of) => domain.after.contains(&of),
+            None => domain.after.iter().any(|it| parent.starts_with(it)),
+        };
         if of != Some(domain.prefix) && !below {
             return Err(format!("it refers to {parent}, of no domain below its own"));
         }
-        // One below it may not be in this home, and then neither is its table.
         if of.is_some() && db.names.table(&parent).is_none() {
             return Err(format!("it refers to {parent}, which nobody declared"));
         }
-        let to = target(db, &parent, &reference)?;
+        let key = self::columns(db, &parent).map_err(|why| why.to_string())?;
+        let to = reference.target(&primary(&key));
         let cascades = |action: &String| !matches!(action.as_str(), "NO ACTION" | "RESTRICT");
         if of != Some(domain.prefix) && reference.actions.iter().any(cascades) {
             return Err(format!(
@@ -407,18 +422,6 @@ fn check_table(
         }
     }
     Ok(())
-}
-
-/// The columns of `parent` that `reference` names. One that names none is to
-/// the primary key.
-fn target(db: &Db, parent: &str, reference: &Reference) -> Result<Vec<String>, String> {
-    let named = reference.columns.iter().map(|(_, to)| to.clone());
-    match named.collect::<Option<Vec<_>>>() {
-        Some(to) => Ok(to),
-        None => columns(db, parent)
-            .map(|columns| primary(&columns))
-            .map_err(|why| why.to_string()),
-    }
 }
 
 /// Fails unless `to` is a key of `parent` that `lower` exports.
@@ -483,8 +486,8 @@ fn indexes(db: &Db) -> rusqlite::Result<Vec<String>> {
     db.rows(virtuals, [], |row| row.get(0))
 }
 
-/// By which a blob's digest is looked for among those a column has. It is
-/// asked of every column before a blob is let go of.
+/// By which it is looked for whether a row refers to a blob as its holder's.
+/// It is asked of every declared column before one is let go of.
 const HELD: &str = "arca_held_";
 
 fn held_index(table: &str, column: &str) -> String {
@@ -524,25 +527,27 @@ pub(crate) fn index(db: &Db, domains: &[DomainSpec]) -> Result<(), Problem> {
     let blobs = domains.iter().flat_map(|domain| {
         let owner_of = |name: &str| declared(domain, name).and_then(|table| owner(table.scope));
         let blobs = domain.blobs.iter();
-        blobs.filter_map(move |(table, column)| Some((*table, owner_of(table)?, *column)))
+        blobs.filter_map(move |blob| Some((blob, owner_of(blob.table)?)))
     });
     let blobs: Vec<_> = blobs.collect();
     for (name, table) in held_indexes(db).map_err(|why| Problem::new("sqlite_schema", why))? {
-        let wanted =
-            |(of, _, column): &(&str, &str, &str)| *of == table && held_index(of, column) == name;
+        let wanted = |(blob, _): &(&BlobColumn, &str)| {
+            blob.table == table && held_index(blob.table, blob.digest) == name
+        };
         if !blobs.iter().any(wanted) {
             let dropped = db.batch(&format!("DROP INDEX {}", sql::name(&name)));
             dropped.map_err(|why| Problem::new("sqlite_schema", why))?;
         }
     }
-    for (table, owner, column) in blobs {
-        let index = sql::name(&held_index(table, column));
-        let [on, owner, column] = [table, owner, column].map(sql::name);
+    for (blob, owner) in blobs {
+        let index = sql::name(&held_index(blob.table, blob.digest));
+        let [on, owner, digest, holder] =
+            [blob.table, owner, blob.digest, blob.holder].map(sql::name);
         db.batch(&format!(
-            "CREATE INDEX IF NOT EXISTS {index} ON {on} ({owner}, {column}) \
-             WHERE {column} IS NOT NULL"
+            "CREATE INDEX IF NOT EXISTS {index} ON {on} ({owner}, {digest}, {holder}) \
+             WHERE {digest} IS NOT NULL"
         ))
-        .map_err(|why| Problem::new(table, why))?;
+        .map_err(|why| Problem::new(blob.table, why))?;
     }
     for domain in domains {
         for index in domain.search {

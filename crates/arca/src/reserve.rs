@@ -11,9 +11,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use std::{io, thread};
+
+use prima::Activation;
 
 use crate::disk::{self, Content};
 use crate::engine::Machine;
@@ -73,15 +75,24 @@ fn next(was: ReserveState, free: Option<u64>, whole: bool, marks: Marks) -> Next
 
 /// Where the reserve is.
 enum Kept {
-    /// `reserve` in the home's folder.
-    Folder(PathBuf),
+    /// `reserve` in the home's folder, and what this opening calls one it is
+    /// making.
+    Folder { file: PathBuf, part: PathBuf },
     /// Of a home that has no folder: whether it would be there.
     #[cfg(feature = "testkit")]
     Memory(AtomicBool),
 }
 
 const FILE: &str = "reserve";
-const PART: &str = "reserve.part";
+/// What the name of one that is being made begins with. Its opening's name
+/// is the rest, so that no two write the same.
+pub(crate) const PART: &str = "reserve.part";
+
+/// Changes the file of a home that is this opening's, while no other can take
+/// it, and says whether it did. An opening that lost the home changes
+/// nothing: the file is another's by then.
+pub(crate) type Fence<'f> = &'f dyn Fn(Change) -> bool;
+pub(crate) type Change = Box<dyn FnOnce() -> io::Result<()> + Send>;
 
 pub(crate) struct Reserve {
     kept: Kept,
@@ -92,11 +103,30 @@ pub(crate) struct Reserve {
     looking: Mutex<()>,
 }
 
+/// Lets go of what the last opening of the home in `folder` kept, if the disk
+/// has no room without it. Whoever calls it is taking the home, and holds
+/// off every other that would.
+pub(crate) fn ease(folder: &Path, machine: &dyn Machine, marks: Marks) -> io::Result<()> {
+    if machine.free(folder).is_ok_and(|free| free >= marks.mark) {
+        return Ok(());
+    }
+    disk::delete(&folder.join(FILE), Point::ReserveFreed)
+}
+
 impl Reserve {
-    /// The reserve of the home in `folder`. One whose file is there held its
-    /// room until now, and one without it has none.
-    pub(crate) fn of(folder: &Path, machine: Arc<dyn Machine>, marks: Marks) -> Self {
-        let kept = Kept::Folder(folder.to_owned());
+    /// The reserve of the home in `folder`, which is this opening's. One
+    /// whose file is there held its room until now, and one without it has
+    /// none.
+    pub(crate) fn of(
+        folder: &Path,
+        opening: Activation,
+        machine: Arc<dyn Machine>,
+        marks: Marks,
+    ) -> Self {
+        let kept = Kept::Folder {
+            file: folder.join(FILE),
+            part: folder.join(format!("{PART}.{opening}")),
+        };
         Self::new(kept, machine, marks)
     }
 
@@ -129,56 +159,38 @@ impl Reserve {
     /// What the disk has free now.
     pub(crate) fn free(&self) -> io::Result<u64> {
         self.machine.free(match &self.kept {
-            Kept::Folder(folder) => folder,
+            Kept::Folder { file, .. } => file.parent().unwrap_or(file),
             #[cfg(feature = "testkit")]
             Kept::Memory(_) => Path::new(""),
         })
     }
 
-    fn looks(&self) -> MutexGuard<'_, ()> {
-        self.looking.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Lets go of the reserve if the disk has no room without it. An opening
-    /// writes before it can make one, and may need what it held.
-    pub(crate) fn ease(&self) {
-        let _one = self.looks();
-        match &self.kept {
-            // What an opening that ended was making.
-            Kept::Folder(folder) => {
-                let _ = disk::delete(&folder.join(PART), Point::Clear);
-            }
-            #[cfg(feature = "testkit")]
-            Kept::Memory(_) => {}
-        }
-        let free = self.free().ok();
-        if self.whole() && next(ReserveState::Ok, free, true, self.marks) == Next::Trip {
-            self.trip();
-        }
-    }
-
-    /// Looks at the disk, and does what follows from it.
-    pub(crate) fn look(&self) {
-        let _one = self.looks();
+    /// Looks at the disk, and does what follows from it. The latch is of this
+    /// opening alone and turns at once. The file is the home's, and only
+    /// whoever has the home changes it.
+    pub(crate) fn look(&self, fence: Fence<'_>) {
+        let _one = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
         match next(self.state(), self.free().ok(), self.whole(), self.marks) {
             Next::Hold => {}
-            Next::Trip => self.trip(),
+            Next::Trip => {
+                // The room the file gives back is never taken for room to
+                // take on more. One that stays is let go of at the next look.
+                self.depleted.store(true, Ordering::SeqCst);
+                self.free_file(fence);
+            }
             Next::Clear => {
-                if self.whole() || self.make().is_ok() {
+                if self.whole() || self.make(fence) {
                     self.depleted.store(false, Ordering::SeqCst);
                 }
             }
         }
     }
 
-    /// The latch turns first. The room the file gives back is never taken
-    /// for room to take on more.
-    fn trip(&self) {
-        self.depleted.store(true, Ordering::SeqCst);
+    fn free_file(&self, fence: Fence<'_>) {
         match &self.kept {
-            // One that stays is let go of at the next look.
-            Kept::Folder(folder) => {
-                let _ = disk::delete(&folder.join(FILE), Point::ReserveFreed);
+            Kept::Folder { file, .. } => {
+                let file = file.clone();
+                fence(Box::new(move || disk::delete(&file, Point::ReserveFreed)));
             }
             #[cfg(feature = "testkit")]
             Kept::Memory(there) => there.store(false, Ordering::SeqCst),
@@ -187,26 +199,33 @@ impl Reserve {
 
     fn whole(&self) -> bool {
         match &self.kept {
-            Kept::Folder(folder) => folder
-                .join(FILE)
-                .symlink_metadata()
-                .is_ok_and(|found| found.is_file() && found.len() == self.marks.reserve),
+            Kept::Folder { file, .. } => disk::has_room(file, self.marks.reserve),
             #[cfg(feature = "testkit")]
             Kept::Memory(there) => there.load(Ordering::SeqCst),
         }
     }
 
-    fn make(&self) -> io::Result<()> {
+    /// Writes one beside its place, which takes a while and holds nobody up,
+    /// and has it put there.
+    fn make(&self, fence: Fence<'_>) -> bool {
         match &self.kept {
-            Kept::Folder(folder) => disk::put(
-                &Content::Room(self.marks.reserve),
-                (&folder.join(PART), Point::ReserveWritten),
-                (&folder.join(FILE), Point::ReserveMade),
-            ),
+            Kept::Folder { file, part } => {
+                let room = Content::Room(self.marks.reserve);
+                let made = disk::write(&room, part, Point::ReserveWritten).is_ok() && {
+                    let (part, file) = (part.clone(), file.clone());
+                    fence(Box::new(move || {
+                        disk::name(&part, &file, Point::ReserveMade)
+                    }))
+                };
+                if !made {
+                    let _ = disk::delete(part, Point::Clear);
+                }
+                made
+            }
             #[cfg(feature = "testkit")]
             Kept::Memory(there) => {
                 there.store(true, Ordering::SeqCst);
-                Ok(())
+                true
             }
         }
     }
@@ -220,12 +239,13 @@ pub(crate) struct Monitor {
 }
 
 impl Monitor {
-    pub(crate) fn start(reserve: Arc<Reserve>, every: Duration) -> io::Result<Self> {
+    /// `look` is one look.
+    pub(crate) fn start(look: impl Fn() + Send + 'static, every: Duration) -> io::Result<Self> {
         let (ends, ended) = mpsc::channel();
         let thread = thread::Builder::new().name("arca-reserve".to_owned());
         let thread = thread.spawn(move || {
             while ended.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
-                reserve.look();
+                look();
             }
         })?;
         Ok(Self { ends, thread })
@@ -279,7 +299,9 @@ mod tests {
         let clock = crate::testkit::clock();
         clock.leave_free(MARKS.clear());
         let reserve = Arc::new(Reserve::memory(Arc::new(clock.clone()), MARKS));
-        let monitor = Monitor::start(reserve.clone(), Duration::from_millis(1)).unwrap();
+        let looks = reserve.clone();
+        let look = move || looks.look(&|change| change().is_ok());
+        let monitor = Monitor::start(look, Duration::from_millis(1)).unwrap();
         for (free, state) in [
             (MARKS.clear(), Held),
             (MARKS.mark - 1, Depleted),

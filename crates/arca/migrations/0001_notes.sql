@@ -16,6 +16,7 @@ CREATE TABLE note_items (
     answers   INTEGER,
     body      TEXT    NOT NULL,
     body_blob TEXT,
+    holder    TEXT,
     PRIMARY KEY (scope_id, seq),
     FOREIGN KEY (scope_id, answers) REFERENCES note_items (scope_id, seq)
 ) STRICT;

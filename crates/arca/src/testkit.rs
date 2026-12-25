@@ -99,15 +99,24 @@ pub fn clock() -> Clock {
     }))
 }
 
+/// Ten bytes no other opening of the same home has, though the clock show the
+/// same. They are the same in every test's fresh home.
+fn of_its_generation(generation: Generation) -> [u8; 10] {
+    let mut bytes = [0; 10];
+    bytes[2..].copy_from_slice(&generation.get().to_be_bytes());
+    bytes
+}
+
 fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]) -> Terms<'d> {
     Terms {
         home: HomeId::mint([0; 10]),
         floor,
         domains,
         machine: Arc::new(clock.clone()),
-        // A test on a busy machine is slow and not wrong.
+        // A test on a busy machine is slow and not wrong. One that says how
+        // long it needs has that long.
         budget: None,
-        random: || [0; 10],
+        random: of_its_generation,
         marks: Marks {
             mark: MARK,
             reserve: MARK,
@@ -177,13 +186,14 @@ pub fn by_hand(folder: &Path, sql: &str) {
 
 /// Has the home look at its disk, as it does every few seconds by itself.
 pub fn look_at_disk(store: &Store) {
-    store.0.reserve.look();
+    let workers = &store.0.workers;
+    store.0.reserve.look(&|change| workers.fenced(change));
 }
 
 /// Has a home of `opening_with_domains` declare the restore `id`, as a file
 /// does that was put back from a snapshot.
 pub fn declare_restore(store: &Store, id: RestoreId) {
-    let Workers::Asker(held) = &store.0.workers else {
+    let Workers::Asker(held) = &*store.0.workers else {
         panic!("a home in a folder is written `by_hand` before it is opened");
     };
     let held = held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -259,7 +269,13 @@ pub fn check_consumer<C: Consumer>() {
 /// same scope of a home that has no other. Both must come to the same, and
 /// the others' rows stay as they were. Then the scope is purged.
 pub fn check<D: Statements>() {
-    if let Err(why) = bench::compare(DomainSpec::of::<D>(), "") {
+    check_above::<D>(&[]);
+}
+
+/// The same for a domain whose statements read what domains below it export:
+/// `below` are those, in layer order, and all they come after.
+pub fn check_above<D: Statements>(below: &[DomainSpec]) {
+    if let Err(why) = bench::compare(below, DomainSpec::of::<D>(), "") {
         panic!("{why}");
     }
 }

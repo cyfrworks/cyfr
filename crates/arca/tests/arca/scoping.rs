@@ -405,6 +405,283 @@ fn a_table_refers_to_a_key_the_domain_below_exports() {
     }
 }
 
+/// `base_high_` is above `base_`, and what comes after `base_` alone is not
+/// after it, though its name begins alike.
+#[test]
+fn a_domain_below_is_told_by_its_whole_name() {
+    const HIGH: &[Table] = &[table("base_high_rows", TableScope::Home)];
+    const MADE: &[Table] = &[table("made_rows", TableScope::Home)];
+    let own = |prefix, after, name, sql, tables, exports| DomainSpec {
+        prefix,
+        after,
+        migrations: kept([Migration { name, sql }]),
+        tables,
+        exports,
+        blobs: &[],
+        search: &[],
+        statements: &[],
+        emits: &[],
+        consumers: &[],
+    };
+    let base = own("base_", &[], "0001_none", "SELECT 1", &[], &[]);
+    let high = own(
+        "base_high_",
+        &["base_"],
+        "0001_high",
+        "CREATE TABLE base_high_rows (n INTEGER NOT NULL PRIMARY KEY) STRICT",
+        HIGH,
+        &[Export {
+            table: "base_high_rows",
+            key: &["n"],
+        }],
+    );
+    let made = |after| {
+        let sql = "CREATE TABLE made_rows (n INTEGER NOT NULL PRIMARY KEY \
+                   REFERENCES base_high_rows (n)) STRICT";
+        own("made_", after, "0001_made", sql, MADE, &[])
+    };
+    let upward = testkit::unfit(&[base, high, made(&["base_"])]);
+    let why = "made_rows: it refers to base_high_rows, of no domain below its own";
+    assert_eq!(upward.as_deref(), Some(why));
+    assert_eq!(
+        testkit::unfit(&[base, high, made(&["base_", "base_high_"])]),
+        None
+    );
+}
+
+/// A domain others are above, with what it lends them and what it does not.
+enum Low {}
+
+impl Domain for Low {
+    const PREFIX: &'static str = "low_";
+    const AFTER: &'static [&'static str] = &[];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_low",
+        sql: "CREATE TABLE low_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+              secret TEXT NOT NULL, PRIMARY KEY (scope_id, n)) STRICT; \
+              CREATE TABLE low_kept (scope_id TEXT NOT NULL PRIMARY KEY, n INTEGER) STRICT; \
+              CREATE TABLE low_home (n INTEGER NOT NULL PRIMARY KEY) STRICT; \
+              CREATE TABLE low_locks (n INTEGER NOT NULL PRIMARY KEY) STRICT",
+    }];
+    const TABLES: &'static [Table] = &[
+        table("low_rows", TableScope::Either),
+        table("low_kept", TableScope::Either),
+        table("low_home", TableScope::Home),
+        table("low_locks", TableScope::Security),
+    ];
+    const EXPORTS: &'static [Export] = &[
+        Export {
+            table: "low_rows",
+            key: &["scope_id", "n"],
+        },
+        Export {
+            table: "low_home",
+            key: &["n"],
+        },
+        Export {
+            table: "low_locks",
+            key: &["n"],
+        },
+    ];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
+}
+
+arca::statements! { Low;
+    LAY = insert low_rows (n, secret);
+}
+
+enum High {}
+
+impl Domain for High {
+    const PREFIX: &'static str = "high_";
+    const AFTER: &'static [&'static str] = &["low_"];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_high",
+        sql: "CREATE TABLE high_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+              secret TEXT, PRIMARY KEY (scope_id, n), \
+              FOREIGN KEY (scope_id, n) REFERENCES low_rows (scope_id, n)) STRICT",
+    }];
+    const TABLES: &'static [Table] = &[table("high_rows", TableScope::Either)];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
+}
+
+arca::statements! { High;
+    TAKE = insert high_rows (n);
+    LENT = query "SELECT l.n FROM own_low_rows l ORDER BY l.n";
+    UNTAKEN = query "WITH mine AS (SELECT h.n FROM own_high_rows h)
+        SELECT l.n FROM own_low_rows l LEFT JOIN mine m ON m.n = l.n WHERE m.n IS NULL ORDER BY l.n";
+    HOW_MANY = query "SELECT count(*) AS n FROM own_low_rows";
+    LEAVE_LAST = delete high_rows where "n = (SELECT max(l.n) FROM own_low_rows l)";
+}
+
+const LOW: DomainSpec = DomainSpec::of::<Low>();
+const HIGH: DomainSpec = DomainSpec::of::<High>();
+
+/// What a domain below exports is read as the domain's own rows are: of one
+/// scope, through its view.
+#[tokio::test]
+async fn a_key_the_domain_below_exports_is_read_in_its_own_scope() {
+    testkit::check::<Low>();
+    testkit::check_above::<High>(&[LOW]);
+    let (athanor, thread, person) = ids();
+    let store = testkit::opening_with_domains(&testkit::clock(), &[LOW, HIGH]).store;
+    let done = store.write(Lane::Normal, move |tx| {
+        let (grant, others) = (testkit::athanor(tx, athanor), testkit::athanor(tx, other()));
+        let seat = testkit::seated(tx, thread, person);
+        let (mine, theirs, ours) = (tx.athanor(&grant), tx.athanor(&others), tx.shared(&seat));
+        let row = |n| [("n", Value::Integer(n)), ("secret", Value::Text("s"))];
+        for n in [1, 2] {
+            mine.run(LAY, row(n))?;
+        }
+        theirs.run(LAY, row(3))?;
+        ours.run(LAY, row(4))?;
+        mine.run(TAKE, [("n", Value::Integer(2))])?;
+        assert_eq!(mine.many::<_, Num>(LENT, ()), Ok(vec![Num(1), Num(2)]));
+        assert_eq!(theirs.many::<_, Num>(LENT, ()), Ok(vec![Num(3)]));
+        assert_eq!(ours.many::<_, Num>(LENT, ()), Ok(vec![Num(4)]));
+        assert_eq!(mine.many::<_, Num>(UNTAKEN, ()), Ok(vec![Num(1)]));
+        assert_eq!(mine.one(HOW_MANY, ()), Ok(Some(Num(2))));
+        assert_eq!(theirs.run(LEAVE_LAST, ()), Ok(Changed(0)));
+        assert_eq!(mine.run(LEAVE_LAST, ()), Ok(Changed(1)));
+        Ok::<_, StoreError>(())
+    });
+    done.await.unwrap();
+}
+
+#[test]
+fn nothing_else_of_a_domain_below_is_read() {
+    let with = |shape, after| {
+        let spec = DomainSpec {
+            after,
+            statements: kept([Statement {
+                name: "LOOK",
+                shape,
+            }]),
+            ..HIGH
+        };
+        testkit::unfit(&[LOW, spec])
+    };
+    let look = |sql| with(Shape::Query { sql }, &["low_"]);
+    // The control.
+    for sql in [
+        "SELECT l.n, l.scope_id FROM own_low_rows l",
+        "SELECT h.n FROM own_high_rows h JOIN own_high_rows i USING (n)",
+        "SELECT h.n FROM own_high_rows h WHERE h.n IN (SELECT n FROM own_low_rows)",
+    ] {
+        assert_eq!(look(sql), None, "{sql}");
+    }
+    let refused = |found: Option<String>, sql: &str| {
+        let found = found.unwrap_or_else(|| panic!("{sql} is let pass"));
+        assert!(found.starts_with("LOOK: "), "{sql}: {found}");
+    };
+    for sql in [
+        // The column it does not export, however it is come by.
+        "SELECT l.secret FROM own_low_rows l",
+        "SELECT l.SECRET FROM Own_Low_Rows l",
+        "SELECT * FROM own_low_rows",
+        "SELECT l.* FROM own_low_rows l",
+        "SELECT l.n FROM own_low_rows l WHERE l.secret = 's'",
+        "SELECT l.n FROM own_low_rows l ORDER BY l.secret",
+        "SELECT count(l.secret) FROM own_low_rows l",
+        "SELECT h.n FROM own_high_rows h WHERE (SELECT l.secret FROM own_low_rows l) = 's'",
+        "WITH a AS (SELECT secret AS n FROM own_low_rows) SELECT a.n FROM a",
+        "WITH a (n) AS (SELECT * FROM own_low_kept) SELECT n FROM a",
+        "SELECT x.n FROM (SELECT * FROM own_low_rows) x",
+        "SELECT h.n FROM own_high_rows h WHERE (h.scope_id, h.n, 's') IN own_low_rows",
+        // SQLite says nothing of what these match.
+        "SELECT h.n FROM own_high_rows h JOIN own_low_rows l USING (n, secret)",
+        "SELECT count(*) FROM own_high_rows NATURAL JOIN own_low_rows",
+        // A table that exports nothing, and tables of no tenant.
+        "SELECT k.n FROM own_low_kept k",
+        "SELECT count(*) FROM own_low_kept",
+        "SELECT n FROM low_home",
+        "SELECT n FROM low_locks",
+        // Past its view.
+        "SELECT n FROM low_rows",
+        "SELECT count(*) FROM main.low_rows",
+    ] {
+        refused(look(sql), sql);
+    }
+    // Nor by one that does not come after it.
+    let sql = "SELECT l.n FROM own_low_rows l";
+    let spec = DomainSpec {
+        migrations: &[],
+        tables: &[],
+        statements: kept([Statement {
+            name: "LOOK",
+            shape: Shape::Query { sql },
+        }]),
+        after: &[],
+        ..HIGH
+    };
+    refused(testkit::unfit(&[LOW, spec]), sql);
+    // And a change of the domain's own goes by no more of it.
+    let deletes = |condition| {
+        let table = "high_rows";
+        with(Shape::Delete { table, condition }, &["low_"])
+    };
+    assert_eq!(deletes("n IN (SELECT l.n FROM own_low_rows l)"), None);
+    let secret = "n IN (SELECT l.n FROM own_low_rows l WHERE l.secret = 's')";
+    refused(deletes(secret), secret);
+    let table = "low_rows";
+    let condition = "n = 1";
+    let theirs = with(Shape::Delete { table, condition }, &["low_"]);
+    refused(theirs, "a change of its rows");
+}
+
+/// Rows that refer to each other by the whole of a key that is not said, and
+/// is not called alike.
+#[tokio::test]
+async fn a_purge_deletes_rows_that_refer_to_their_own_primary_key() {
+    enum Tree {}
+    impl Domain for Tree {
+        const PREFIX: &'static str = "tree_";
+        const AFTER: &'static [&'static str] = &[];
+        const MIGRATIONS: &'static [Migration] = &[Migration {
+            name: "0001_tree",
+            sql: "CREATE TABLE tree_rows (above INTEGER, n INTEGER NOT NULL, \
+                  scope_id TEXT NOT NULL, PRIMARY KEY (scope_id, n), \
+                  FOREIGN KEY (scope_id, above) REFERENCES tree_rows) STRICT",
+        }];
+        const TABLES: &'static [Table] = &[table("tree_rows", TableScope::Either)];
+        const SEARCH: &'static [arca::SearchIndex] = &[];
+    }
+    arca::statements! { Tree;
+        GROW = insert tree_rows (n, above);
+        ALL = query "SELECT t.n FROM own_tree_rows t ORDER BY t.n";
+    }
+    testkit::check::<Tree>();
+    let opening = testkit::opening_with_domains(&testkit::clock(), &[DomainSpec::of::<Tree>()]);
+    let mut cap = opening.cap;
+    let grown = opening.store.write(Lane::Normal, |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        let rows = tx.athanor(&grant);
+        // Each below the one before it, so that only the last may go first.
+        for n in 1..=7 {
+            let above = if n == 1 {
+                Value::Null
+            } else {
+                Value::Integer(n - 1)
+            };
+            rows.run(GROW, [("n", Value::Integer(n)), ("above", above)])?;
+        }
+        Ok::<_, StoreError>(())
+    });
+    grown.await.unwrap();
+    for left in [4, 1, 0] {
+        let purge = opening.store.write(Lane::Control, move |tx| {
+            let gone = PurgeCap::mint(&cap, tx, athanor_scope());
+            let purged = tx.purge(&gone).rows::<Tree>(3)?;
+            let grant = testkit::athanor(tx, ids().0);
+            let rows: Vec<Num> = tx.athanor(&grant).many(ALL, ())?;
+            Ok::<_, StoreError>((purged, rows.len(), cap))
+        });
+        let (purged, rows, back) = purge.await.unwrap();
+        cap = back;
+        assert_eq!((rows, purged == arca::Purged::Done), (left, left == 0));
+    }
+}
+
 /// A column the collector asks what refers to a blob. One it could not ask
 /// would lose what it holds.
 #[test]
@@ -413,33 +690,39 @@ fn a_column_that_keeps_a_blob_is_text_of_a_tenants_table() {
         table("made_rows", TableScope::Either),
         table("made_places", TableScope::Home),
     ];
-    let declares = |table: &'static str, column: &'static str| {
+    let declares = |table: &'static str, digest: &'static str, holder: &'static str| {
         let spec = DomainSpec {
             prefix: "made_",
             after: &[],
             migrations: kept([Migration {
                 name: "0001_made",
                 sql: "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
-                      kept TEXT, bytes BLOB, PRIMARY KEY (scope_id, n)) STRICT; \
-                      CREATE TABLE made_places (kept TEXT NOT NULL PRIMARY KEY) STRICT",
+                      kept TEXT, by TEXT, bytes BLOB, PRIMARY KEY (scope_id, n)) STRICT; \
+                      CREATE TABLE made_places (kept TEXT NOT NULL PRIMARY KEY, by TEXT) STRICT",
             }]),
             tables: ROWS,
             exports: &[],
-            blobs: kept([(table, column)]),
+            blobs: kept([arca::BlobColumn {
+                table,
+                digest,
+                holder,
+            }]),
             statements: &[],
             ..PEOPLE
         };
         testkit::unfit(&[spec])
     };
-    assert_eq!(declares("made_rows", "kept"), None);
-    for (table, column) in [
-        ("made_rows", "bytes"),
-        ("made_rows", "gone"),
-        ("made_places", "kept"),
-        ("made_more", "kept"),
+    assert_eq!(declares("made_rows", "kept", "by"), None);
+    for (table, digest, holder, missing) in [
+        ("made_rows", "bytes", "by", "bytes"),
+        ("made_rows", "gone", "by", "gone"),
+        ("made_rows", "kept", "n", "n"),
+        ("made_rows", "kept", "gone", "gone"),
+        ("made_places", "kept", "by", "kept"),
+        ("made_more", "kept", "by", "kept"),
     ] {
-        let why = format!("{table}: has no text {column} of a tenant's that keeps a blob");
-        assert_eq!(declares(table, column), Some(why));
+        let why = format!("{table}: has no text {missing} of a tenant's that keeps a blob");
+        assert_eq!(declares(table, digest, holder), Some(why));
     }
 }
 

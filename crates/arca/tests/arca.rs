@@ -66,7 +66,7 @@ arca::domain! {
         note_cursors: Home,
         note_parked: Home,
     }
-    blobs { note_items.body_blob }
+    blobs { note_items.body_blob held_by holder }
     search { note_fts = fts5 over note_items (body) }
 }
 
@@ -102,7 +102,9 @@ arca::statements! { NoteTables;
     PARKED = query "SELECT p.seq FROM note_parked p WHERE p.consumer = :consumer ORDER BY p.seq";
     // What a note of any scope says of the person who asks, and of whom.
     SEATED = query "SELECT n.seq, :seat AS body FROM own_note_items n ORDER BY n.seq";
-    ATTACH = insert note_items (seq, body, body_blob);
+    ATTACH = insert note_items (seq, body, body_blob, holder);
+    // What it refers to, and whose that is, both of which may be nothing.
+    REFER = update note_items set "body_blob = :body_blob, holder = :holder" where "seq = :seq";
     WITHDRAW_ALL = delete note_offers where "1";
     ATTACHED = query "SELECT n.body_blob AS body FROM own_note_items n WHERE n.seq = :seq";
 }
@@ -125,7 +127,6 @@ impl Domain for People {
         table: "sanctum_athanors",
         key: &["athanor_id"],
     }];
-    const BLOBS: &'static [(&'static str, &'static str)] = &[];
     const SEARCH: &'static [arca::SearchIndex] = &[];
 }
 
@@ -270,13 +271,20 @@ fn a_domain_declares_its_tables_and_statements() {
     testkit::check::<NoteTables>();
     testkit::check::<People>();
     assert_eq!(NoteTables::TABLES[0].scope, TableScope::Either);
-    assert_eq!(NoteTables::BLOBS, [("note_items", "body_blob")]);
+    assert_eq!(
+        NoteTables::BLOBS,
+        [arca::BlobColumn {
+            table: "note_items",
+            digest: "body_blob",
+            holder: "holder",
+        }]
+    );
     assert_eq!(NoteTables::SEARCH[0].table, "note_items");
     let names: Vec<_> = NoteTables::ALL
         .iter()
         .map(|statement| statement.name)
         .collect();
-    assert_eq!((names.len(), names[0], names[4]), (23, "PAGE", "ADD"));
+    assert_eq!((names.len(), names[0], names[4]), (24, "PAGE", "ADD"));
     assert_eq!(
         ADD.statement().shape,
         Shape::Insert {
@@ -285,7 +293,7 @@ fn a_domain_declares_its_tables_and_statements() {
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(NOTES.statements.len(), 23);
+    assert_eq!(NOTES.statements.len(), 24);
 }
 
 #[tokio::test]

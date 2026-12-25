@@ -258,17 +258,12 @@ async fn bytes_are_kept_exactly_while_somebody_holds_them() {
             let (at, number) = (dice.roll(3) as usize, dice.roll(5) as i64);
             let (which, payer) = (dice.roll(4), dice.roll(ATHANORS as u64) as usize);
             let (stays, says) = (dice.roll(4) > 0, dice.roll(3) > 0);
+            // In an athanor its own person pays.
+            let payer = if at < ATHANORS { at } else { payer };
             let ScopeId::Athanor(pays) = place(payer) else {
                 unreachable!("the first two are athanors");
             };
             let there = held.contains_key(&(at, number));
-            // A holder that does not say it let go is found once nothing of
-            // its scope refers to the same bytes, and until then is charged.
-            let alike = |it: &(&(usize, i64), &(u64, usize))| {
-                let mine = held.get(&(at, number)).map(|(which, _)| *which);
-                it.0.0 == at && Some(it.1.0) == mine
-            };
-            let says = says || held.iter().filter(alike).count() > 1;
             let staged = if there {
                 None
             } else {
@@ -292,7 +287,8 @@ async fn bytes_are_kept_exactly_while_somebody_holds_them() {
                 says: bool,
                 staged: Option<(arca::StagedBlob, arca::Charge)>,
             ) -> Result<(), StoreError> {
-                let holder = HolderId(number.to_string());
+                let name = number.to_string();
+                let holder = HolderId(name.clone());
                 let Some((staged, charge)) = staged else {
                     // One that does not say so is found by the collector.
                     rows.run(DROP, seq(number))?;
@@ -307,6 +303,7 @@ async fn bytes_are_kept_exactly_while_somebody_holds_them() {
                     ("seq", Value::Integer(number)),
                     ("body", Value::Text("")),
                     ("body_blob", Value::Text(&digest.to_string())),
+                    ("holder", Value::Text(&name)),
                 ];
                 rows.run(ATTACH, row).map(drop)
             }
@@ -328,9 +325,7 @@ async fn bytes_are_kept_exactly_while_somebody_holds_them() {
                     false => drop(held.insert((at, number), (which, payer))),
                 }
             }
-            // Before anything of the scope refers to the same bytes again.
-            let unsaid = there && stays && !says;
-            if dice.roll(3) > 0 && !unsaid {
+            if dice.roll(3) > 0 {
                 continue;
             }
             store.collect().await.unwrap();

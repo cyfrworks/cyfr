@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use prima::{AthanorId, ScopeId};
 use rusqlite::params;
 
-use crate::blob::{BlobRef, HolderId, STAGING, StagedBlob};
+use crate::blob::{BlobRef, Charge, HolderId, STAGING, StagedBlob, Unmet};
 use crate::db::{Db, defect};
 use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
@@ -42,6 +42,10 @@ pub(crate) fn keep(db: &Db, marks: Marks) -> rusqlite::Result<()> {
 /// A row of `blobs` by its key.
 pub(crate) type Row = (String, String, String);
 
+fn key(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
 fn object(row: &rusqlite::Row<'_>) -> rusqlite::Result<Object> {
     let scope = read_back(ScopeId::parse(&row.get::<_, String>(0)?))?;
     let digest = read_back(Digest::parse(&row.get::<_, String>(1)?))?;
@@ -59,30 +63,39 @@ impl Engine {
         }
     }
 
-    /// Promises `payer` this much, unless it is past `limit` with all they
-    /// store and all they were promised.
-    pub(crate) fn promised(
+    /// Charges `payer` for `bytes`, unless that is past `limit` with all they
+    /// store and all they were charged for besides. It fails where the disk
+    /// has no room for all of them, with all it was promised for.
+    pub(crate) fn charge(
         &self,
         payer: AthanorId,
         bytes: u64,
         limit: Option<u64>,
-    ) -> Result<bool, StoreError> {
-        let Some(limit) = limit else {
-            return Ok(self.depot.promise(payer, bytes, u64::MAX));
-        };
-        self.look(|_| {
-            let stored = self.own("blobs", |db| {
-                let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
-                           WHERE charged_to = ? AND state IN ('staged', 'live')";
-                db.row(sum, [payer.to_string()], |row| unsigned(row, 0))
+    ) -> Result<Option<Charge>, StoreError> {
+        self.transact(Point::Charge, Lane::Normal, |_| {
+            let room = limit.map_or(Ok(u64::MAX), |limit| {
+                let stored = self.own("blobs", |db| {
+                    let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
+                               WHERE charged_to = ? AND state IN ('staged', 'live')";
+                    db.row(sum, [payer.to_string()], |row| unsigned(row, 0))
+                });
+                Ok(limit.saturating_sub(stored?.unwrap_or(0)))
             })?;
-            let room = limit.saturating_sub(stored.unwrap_or(0));
-            Ok(self.depot.promise(payer, bytes, room))
+            let free = self.reserve.free().unwrap_or(0);
+            let free = free.saturating_sub(self.reserve.marks.mark);
+            match self.depot.charge(payer, bytes, room, free) {
+                Ok(charge) => {
+                    self.hold()?;
+                    Ok(Some(charge))
+                }
+                Err(Unmet::Quota) => Ok(None),
+                Err(Unmet::Disk) => Err(StoreError::Unavailable),
+            }
         })
     }
 
     /// Writes down that `staging` holds `blob`, and that its bytes are to be
-    /// written, if the disk has room for them and all others that are.
+    /// written. The disk has the room for them: they were charged for.
     pub(crate) fn staged(
         &self,
         blob: &BlobRef,
@@ -90,12 +103,7 @@ impl Engine {
         payer: AthanorId,
         stored: impl FnOnce() + Send + 'static,
     ) -> Result<(), StoreError> {
-        self.transact_at(Point::Stage, |tx| {
-            let unwritten = self.depot.unwritten();
-            let needed = self.reserve.marks.mark.saturating_add(unwritten);
-            if self.reserve.free().map_or(true, |free| free < needed) {
-                return Err(StoreError::Unavailable);
-            }
+        self.transact(Point::Stage, Lane::Normal, |tx| {
             self.own("blobs", |db| {
                 db.run(
                     "INSERT INTO blobs (scope_id, digest, held_by, charged_to, size, state, \
@@ -111,7 +119,6 @@ impl Engine {
                     ],
                 )
             })?;
-            self.hold(unwritten)?;
             tx.after_commit(stored);
             Ok(())
         })
@@ -119,23 +126,24 @@ impl Engine {
 
     /// Gives back the room of what has been written since.
     pub(crate) fn unhold(&self) -> Result<(), StoreError> {
-        self.transact_at(Point::Staged, |_| self.hold(self.depot.unwritten()))
+        self.transact(Point::Staged, Lane::Control, |_| self.hold())
     }
 
-    fn hold(&self, bytes: u64) -> Result<(), StoreError> {
+    fn hold(&self) -> Result<(), StoreError> {
         self.own("storage_reserve", |db| {
             let held = "UPDATE storage_reserve SET held_bytes = ? WHERE root = ?";
-            db.run(held, params![number(bytes)?, HOME])
+            db.run(held, params![number(self.depot.unwritten())?, HOME])
         })?;
         Ok(())
     }
 
-    /// Whether somebody holds `object`.
-    pub(crate) fn holds(&self, object: &Object) -> Result<bool, StoreError> {
+    /// Whether `object` was published and somebody holds it still. Its bytes
+    /// were on the disk before that, and are for as long as it is so.
+    pub(crate) fn is_live(&self, object: &Object) -> Result<bool, StoreError> {
         self.look(|_| {
             let found = self.own("blobs", |db| {
                 let held = "SELECT 1 FROM blobs WHERE scope_id = ? AND digest = ? \
-                            AND state <> 'dropping' LIMIT 1";
+                            AND state = 'live' LIMIT 1";
                 let of = [object.0.to_string(), object.1.to_string()];
                 db.row(held, of, |_| Ok(()))
             })?;
@@ -186,31 +194,33 @@ impl Engine {
         Ok(blob)
     }
 
-    /// Lets go of all that `holder` holds in `scope`.
+    /// Lets go of all that `holder` holds in `scope`, and says what that was.
     pub(crate) fn let_go(
         &self,
         scope: ScopeId,
         HolderId(holder): &HolderId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<Row>, StoreError> {
         self.own("blobs", |db| {
             let ends = "UPDATE blobs SET state = 'dropping' \
-                        WHERE scope_id = ? AND held_by = ? AND state = 'live'";
-            db.run(ends, params![scope.to_string(), holder])
-        })?;
-        Ok(())
+                        WHERE scope_id = ? AND held_by = ? AND state = 'live' \
+                        RETURNING scope_id, digest, held_by";
+            db.rows(ends, params![scope.to_string(), holder], key)
+        })
     }
 
-    /// Fails unless a row refers to each blob that is held once `published`
-    /// is. One that no row does would be collected as if it were let go of,
-    /// and be missed later.
-    pub(crate) fn referred_to(&self, published: &[Object]) -> Result<(), StoreError> {
-        for (scope, digest) in published {
-            let lost = self.own("blobs", |db| {
-                let of = [scope.to_string(), digest.to_string()];
-                db.row(&self.plans.blobs.lost, of, |row| row.get::<_, i64>(0))
+    /// Fails unless each of `claims`, which a transaction published or let go
+    /// of, is held as it ends if a row refers to it as its holder's, and is
+    /// not if none does. One that no row refers to would be collected and be
+    /// missed later, and so would one that a row still counts on.
+    pub(crate) fn settled(&self, claims: &[Row]) -> Result<(), StoreError> {
+        for (scope, digest, holder) in claims {
+            let settled = self.own("blobs", |db| {
+                let of = [scope, digest, holder];
+                db.row(&self.plans.blobs.settled, of, |row| row.get::<_, bool>(0))
             })?;
-            if lost != Some(0) {
-                let why = "it was published, and no column its domain declared refers to it";
+            if settled != Some(true) {
+                let why = "it was published and no row its domain declared refers to it, \
+                           or it was let go of and one still does";
                 return Err(defect("blobs", why));
             }
         }
@@ -227,18 +237,18 @@ impl Engine {
     }
 
     /// Lets go of what a page of the rows after `after` holds for nobody: a
-    /// staging nobody has any more, and a blob nothing refers to. It answers
-    /// where the page ended, if that is not at the end.
-    pub(crate) fn drop_unheld(&self, after: &Row) -> Result<Option<Row>, StoreError> {
-        self.transact_at(Point::Drop, |_| {
+    /// staging nobody has any more, and a blob that no row of its holder
+    /// refers to, whoever else holds the same. One that is let go of and is
+    /// referred to again is held again: its bytes are there. It answers where
+    /// the page ended, if that is not at the end.
+    pub(crate) fn reconcile(&self, after: &Row) -> Result<Option<Row>, StoreError> {
+        self.transact(Point::Drop, Lane::Control, |_| {
             let last = self.own("blobs", |db| {
                 let last = "SELECT scope_id, digest, held_by FROM blobs \
                             WHERE (scope_id, digest, held_by) > (?, ?, ?) \
                             ORDER BY scope_id, digest, held_by LIMIT 1 OFFSET ?";
                 let after = params![after.0, after.1, after.2, PAGE - 1];
-                db.row(last, after, |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
+                db.row(last, after, key)
             })?;
             // Each on a line of its own, and a line before the first.
             let had = self.depot.stagings().into_iter();
@@ -259,7 +269,7 @@ impl Engine {
                     self.claim.activation.to_string(),
                     had
                 ];
-                db.run(&self.plans.blobs.drop_unheld, within)
+                db.run(&self.plans.blobs.reconcile, within)
             })?;
             Ok(last)
         })
@@ -271,20 +281,11 @@ impl Engine {
     /// No other opening can have the home while this runs, and whoever
     /// stages the same bytes again has a row before it looks for them.
     pub(crate) fn sweep(&self) -> Result<(u64, bool), StoreError> {
-        self.transact_at(Point::Collect, |_| {
+        self.transact(Point::Collect, Lane::Control, |_| {
             // The bytes stay for whoever else holds them.
-            self.own("blobs", |db| {
-                db.run(
-                    "DELETE FROM blobs WHERE state = 'dropping' AND EXISTS (SELECT 1 \
-                     FROM blobs AS other WHERE other.scope_id = blobs.scope_id \
-                     AND other.digest = blobs.digest AND other.state <> 'dropping')",
-                    [],
-                )
-            })?;
+            self.own("blobs", |db| db.run(&self.plans.blobs.part, []))?;
             let gone = self.own("blobs", |db| {
-                let gone = "SELECT DISTINCT scope_id, digest FROM blobs \
-                            WHERE state = 'dropping' LIMIT ?";
-                db.rows(gone, [FILES], object)
+                db.rows(&self.plans.blobs.gone, [FILES], object)
             })?;
             for object in &gone {
                 let deleted = self.depot.objects.delete(object);
@@ -305,7 +306,7 @@ impl Engine {
         scope: ScopeId,
         objects: &[Object],
     ) -> Result<u64, StoreError> {
-        self.transact_at(Point::Collect, |_| {
+        self.transact(Point::Collect, Lane::Control, |_| {
             let known = |digest: Option<&Digest>| {
                 self.own("blobs", |db| {
                     let of = "SELECT 1 FROM blobs WHERE scope_id = ?1 \
@@ -333,7 +334,7 @@ impl Engine {
 /// Lets go of all that nobody holds, a little at a time, and deletes it.
 pub(crate) fn collect(store: &crate::Store) -> Result<u64, StoreError> {
     let mut after = Row::default();
-    while let Some(last) = store.ask_now(false, move |engine| engine.drop_unheld(&after))? {
+    while let Some(last) = store.ask_now(false, move |engine| engine.reconcile(&after))? {
         after = last;
     }
     let mut deleted = 0;
@@ -363,48 +364,85 @@ pub(crate) fn collect(store: &crate::Store) -> Result<u64, StoreError> {
 /// The statements that ask what refers to a blob.
 #[derive(Debug, Default)]
 pub(crate) struct Referring {
-    /// How many live rows of the scope `?1` and the digest `?2` nothing
-    /// refers to.
-    lost: String,
+    /// Whether what the holder `?3` has of the digest `?2` in the scope `?1`
+    /// is live if a row refers to it, and is not if none does.
+    settled: String,
     /// Lets go of up to `?2` blobs of the scope `?1` that nothing refers to.
     unrefer: String,
-    drop_unheld: String,
+    /// Holds what is referred to and lets go of what is not, from the row
+    /// after `?1`, `?2`, `?3` to `?5`, `?6`, `?7`, or to the end.
+    reconcile: String,
+    /// Deletes the rows let go of whose bytes others hold.
+    part: String,
+    /// Up to `?1` objects that nobody holds.
+    gone: String,
+}
+
+/// A table whose rows each hold a blob, as SQL writes its names.
+pub(crate) struct Refers {
+    pub(crate) table: String,
+    pub(crate) owner: String,
+    pub(crate) digest: String,
+    pub(crate) holder: String,
 }
 
 impl Referring {
-    /// `columns` are each the table, its owner's column and the column that
-    /// keeps a blob, as SQL writes them.
-    pub(crate) fn by(columns: &[[String; 3]]) -> Self {
-        let each = columns.iter().map(|[table, owner, column]| {
-            format!(
-                "EXISTS (SELECT 1 FROM main.{table} AS refers WHERE refers.{owner} = \
-                 blobs.scope_id AND refers.{column} = blobs.digest)"
-            )
-        });
-        let any: Vec<_> = each.chain(["0".to_owned()]).collect();
-        let any = any.join(" OR ");
-        let lost = format!("state = 'live' AND NOT ({any})");
+    pub(crate) fn by(tables: &[Refers]) -> Self {
+        let any = |scope: &str, digest: &str, holder: &str| {
+            let each = tables.iter().map(|it| {
+                format!(
+                    "EXISTS (SELECT 1 FROM main.{} AS refers WHERE refers.{} = {scope} \
+                     AND refers.{} = {digest} AND refers.{} = {holder})",
+                    it.table, it.owner, it.digest, it.holder
+                )
+            });
+            let any: Vec<_> = each.chain(["0".to_owned()]).collect();
+            format!("({})", any.join(" OR "))
+        };
+        let given = any("?1", "?2", "?3");
+        let any = any("blobs.scope_id", "blobs.digest", "blobs.held_by");
         Self {
-            lost: format!(
-                "SELECT count(*) FROM blobs WHERE scope_id = ?1 AND digest = ?2 AND {lost}"
+            settled: format!(
+                "SELECT EXISTS (SELECT 1 FROM blobs WHERE scope_id = ?1 AND digest = ?2 \
+                 AND held_by = ?3 AND state = 'live') = {given}"
             ),
             unrefer: format!(
                 "UPDATE blobs SET state = 'dropping' WHERE (scope_id, digest, held_by) IN \
-                 (SELECT scope_id, digest, held_by FROM blobs WHERE scope_id = ?1 AND {lost} \
-                 LIMIT ?2)"
+                 (SELECT scope_id, digest, held_by FROM blobs WHERE scope_id = ?1 \
+                 AND state = 'live' AND NOT {any} LIMIT ?2)"
             ),
-            drop_unheld: format!(
-                "UPDATE blobs SET state = 'dropping' \
+            reconcile: format!(
+                "UPDATE blobs SET state = iif(state = 'dropping', 'live', 'dropping') \
                  WHERE (scope_id, digest, held_by) > (?1, ?2, ?3) \
                  AND (?4 OR (scope_id, digest, held_by) <= (?5, ?6, ?7)) \
                  AND ((state = 'staged' AND (staged_by <> ?8 \
-                 OR instr(?9, char(10) || held_by || char(10)) = 0)) OR ({lost}))"
+                 OR instr(?9, char(10) || held_by || char(10)) = 0)) \
+                 OR (state = 'live' AND NOT {any}) OR (state = 'dropping' AND {any}))"
+            ),
+            // One that a row came to refer to since is left to be held again.
+            part: format!(
+                "DELETE FROM blobs WHERE state = 'dropping' AND NOT {any} AND EXISTS (SELECT 1 \
+                 FROM blobs AS other WHERE other.scope_id = blobs.scope_id \
+                 AND other.digest = blobs.digest AND other.state <> 'dropping')"
+            ),
+            gone: format!(
+                "SELECT DISTINCT scope_id, digest FROM blobs AS gone WHERE state = 'dropping' \
+                 AND NOT EXISTS (SELECT 1 FROM blobs WHERE blobs.scope_id = gone.scope_id \
+                 AND blobs.digest = gone.digest AND (blobs.state <> 'dropping' OR {any})) \
+                 LIMIT ?1"
             ),
         }
     }
 
-    pub(crate) fn all(&self) -> [&str; 3] {
-        [&self.lost, &self.unrefer, &self.drop_unheld]
+    pub(crate) fn all(&self) -> [&str; 5] {
+        let Self {
+            settled,
+            unrefer,
+            reconcile,
+            part,
+            gone,
+        } = self;
+        [settled, unrefer, reconcile, part, gone]
     }
 }
 
@@ -413,45 +451,33 @@ mod tests {
     use super::*;
     use crate::testkit::{self, MARK, bench, clock};
 
-    /// Two that would each fit alone, and not both.
+    /// Whatever was charged is held until it is written or given back, and the
+    /// home's row says so.
     #[test]
     fn room_is_held_for_bytes_until_they_are_written() {
         let clock = clock();
         let engine = bench(&clock, &[]);
         clock.leave_free(MARK + 100);
         let payer = AthanorId::mint(1, [1; 10]);
-        let scope = ScopeId::Athanor(payer);
-        let blob = |size: u64| BlobRef {
-            scope,
-            digest: Digest::of(&size.to_le_bytes()),
-            size,
-        };
-        let stage = |size| {
-            let staging = crate::blob::Staging::begin(engine.depot.clone(), size);
-            let staged = engine.staged(&blob(size), &staging.name, payer, || {});
-            staged.map(|()| staging)
-        };
         let held = || {
+            engine.unhold().unwrap();
             let held = "SELECT held_bytes FROM storage_reserve";
             engine.db.row(held, [], |row| unsigned(row, 0)).unwrap()
         };
-        let first = stage(60).unwrap();
+        let charge = |bytes| engine.charge(payer, bytes, None);
+        let first = charge(60).unwrap().unwrap();
         assert_eq!(held(), Some(60));
-        // One that is refused holds nothing.
-        assert_eq!(stage(41).err(), Some(StoreError::Unavailable));
+        // One that is refused holds nothing, for either reason.
+        assert_eq!(charge(41).err(), Some(StoreError::Unavailable));
+        assert!(engine.charge(payer, 1, Some(60)).unwrap().is_none());
         assert_eq!(held(), Some(60));
-        let second = stage(40).unwrap();
+        let second = charge(40).unwrap();
         assert_eq!(held(), Some(100));
-        // Once written, they are part of what is not free.
-        first.written();
-        clock.leave_free(MARK + 40);
-        engine.unhold().unwrap();
+        drop(first);
         assert_eq!(held(), Some(40));
-        assert_eq!(stage(1).err(), Some(StoreError::Unavailable));
         drop(second);
-        engine.unhold().unwrap();
         assert_eq!(held(), Some(0));
-        assert!(stage(40).is_ok());
+        assert!(charge(u64::MAX).is_err() && charge(100).is_ok());
     }
 
     /// Whatever refers to a blob is found by an index, however many rows its
@@ -464,14 +490,18 @@ mod tests {
             migrations: &[crate::Migration {
                 name: "0001_rows",
                 sql: "CREATE TABLE sheet_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
-                      kept TEXT, PRIMARY KEY (scope_id, n)) STRICT",
+                      kept TEXT, by TEXT, PRIMARY KEY (scope_id, n)) STRICT",
             }],
             tables: &[crate::Table {
                 name: "sheet_rows",
                 scope: crate::TableScope::Either,
             }],
             exports: &[],
-            blobs: &[("sheet_rows", "kept")],
+            blobs: &[crate::BlobColumn {
+                table: "sheet_rows",
+                digest: "kept",
+                holder: "by",
+            }],
             search: &[],
             statements: &[],
             emits: &[],

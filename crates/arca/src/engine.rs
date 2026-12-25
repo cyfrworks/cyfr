@@ -6,9 +6,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use tokio::sync::watch;
 
 use crate::blob::Depot;
 use crate::db::{Db, defect, failed};
+use crate::disk::Lock;
 use crate::domain::{Statement, TableScope};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
@@ -62,22 +63,13 @@ const LONG_JOURNAL: u64 = 4 * 1024 * 1024;
 
 /// The folder a home is in, as its writer has it.
 pub(crate) struct Folder {
-    /// Whoever holds its lock has the folder. It is let go of when the file
-    /// closes, however the process ends.
-    pub(crate) lock: File,
-    pub(crate) held: Cell<bool>,
+    /// It is held from the transaction that took the home on, and let go of
+    /// with the last connection.
+    pub(crate) _lock: Lock,
     pub(crate) journal: PathBuf,
 }
 
 impl Folder {
-    /// Holds the folder if nobody else does. An opening that took the home
-    /// from one that stopped answering gets it once that one is gone.
-    pub(crate) fn hold(&self) -> bool {
-        self.held
-            .set(self.held.get() || self.lock.try_lock().is_ok());
-        self.held.get()
-    }
-
     fn journal_is_long(&self) -> bool {
         let journal = self.journal.metadata();
         journal.is_ok_and(|journal| journal.len() >= LONG_JOURNAL)
@@ -136,6 +128,12 @@ pub(crate) struct Engine {
     pub(crate) folding: Cell<bool>,
     /// Why the transaction that is open can come to nothing any more.
     pub(crate) broken: RefCell<Option<StoreError>>,
+    /// When the lease that the open transaction began under is taken for
+    /// lost, since the machine started.
+    pub(crate) until: Cell<u64>,
+    /// Whether this opening holds the home for nobody any more, on every
+    /// connection it has.
+    pub(crate) ended: Arc<AtomicBool>,
     pub(crate) faults: Faults,
 }
 
@@ -146,10 +144,8 @@ pub(crate) struct Faults {
     at: Cell<&'static str>,
     /// Whether that one panicked.
     now: Cell<bool>,
-    /// Where the last one did, and when since the machine started.
-    last: Cell<Option<(&'static str, u64)>>,
-    /// Whether the opening ends of it: it holds the home for nobody any more.
-    ended: Cell<bool>,
+    /// When since the machine started one last did at each statement.
+    last: RefCell<HashMap<&'static str, u64>>,
 }
 
 pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
@@ -234,55 +230,49 @@ impl Engine {
     /// if it said how much it needs.
     ///
     /// One panic undoes its transaction. A second at the same statement so
-    /// soon is no accident, and whatever leads to it leads to a third: the
-    /// opening holds the home for nobody from then on, and its keeper is
-    /// told so at the next renewal.
+    /// soon is no accident, whatever panicked in between, and what leads to it
+    /// leads to a third: the opening holds the home for nobody from then on,
+    /// to write or to read, and its keeper is told so at the next renewal.
     pub(crate) fn asked<T, E: From<StoreError>>(
         &self,
         lane: Lane,
         budget: Option<Duration>,
         f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.takes(lane)?;
         self.faults.now.set(false);
-        let came_to = self.transact_in(Point::Write, budget, f);
+        let came_to = self.transact_in(Point::Write, lane, budget, f);
         if self.faults.now.take() {
-            let now = (self.faults.at.get(), self.machine.boot_ms());
-            let last = self.faults.last.replace(Some(now));
-            let again = |(at, when): (&str, u64)| at == now.0 && now.1 - when < PANIC_MS;
-            self.faults.ended.set(last.is_some_and(again));
+            let now = self.machine.boot_ms();
+            let mut last = self.faults.last.borrow_mut();
+            last.retain(|_, when| now - *when < PANIC_MS);
+            if last.insert(self.faults.at.get(), now).is_some() {
+                self.ended.store(true, Ordering::SeqCst);
+            }
         }
         came_to
     }
 
-    /// Runs `f` as one transaction. It stays if `f` answers `Ok` in time.
+    /// Runs `f` as one transaction of Arca's own, or of a consumer. It stays
+    /// if `f` answers `Ok` in time.
     pub(crate) fn transact<T, E: From<StoreError>>(
         &self,
-        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.transact_at(Point::Write, f)
-    }
-
-    /// The same, of Arca's own.
-    pub(crate) fn transact_at<T, E: From<StoreError>>(
-        &self,
         at: Point,
+        lane: Lane,
         f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.transact_in(at, None, f)
+        self.transact_in(at, lane, None, f)
     }
 
     fn transact_in<T, E: From<StoreError>>(
         &self,
         at: Point,
+        lane: Lane,
         budget: Option<Duration>,
         f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
     ) -> Result<T, E> {
-        // A home whose transactions have all the time there is gives it to
-        // each.
-        let budget = self.budget.map(|usual| budget.unwrap_or(usual));
+        let budget = budget.or(self.budget);
         let (mut f, mut came_to) = (Some(f), None);
-        self.write(at, budget, &mut |tx| {
+        self.write((at, lane), budget, &mut |tx| {
             came_to = f.take().map(|f| f(tx));
             matches!(came_to, Some(Ok(_)))
         })?;
@@ -302,15 +292,18 @@ impl Engine {
     /// Runs `work` as one transaction, which stays if it answers so.
     fn write(
         &self,
-        at: Point,
+        (at, lane): (Point, Lane),
         budget: Option<Duration>,
         work: &mut dyn FnMut(&WriteTx<'_>) -> bool,
     ) -> Result<(), StoreError> {
+        self.takes(lane)?;
         self.begin("BEGIN IMMEDIATE")?;
         let tx = WriteTx::begin(self);
         let worked = || {
             let keep = work(&tx);
-            if keep && let Err(why) = self.referred_to(&tx.published()) {
+            // The disk may have filled up since it began.
+            let settled = || self.settled(&tx.claimed()).and_then(|()| self.takes(lane));
+            if keep && let Err(why) = settled() {
                 self.broken.replace(Some(why));
             }
             // What it did between two statements took time as well, whatever
@@ -339,6 +332,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Runs `change` while no other opening can take the home, if it is this
+    /// one's. It is of the folder and not of the rows.
+    pub(crate) fn fenced(
+        &self,
+        change: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<(), StoreError> {
+        self.begin("BEGIN IMMEDIATE")?;
+        let changed = change();
+        self.rollback();
+        changed.map_err(|_| StoreError::Unavailable)
+    }
+
     /// Runs `work` on one snapshot.
     fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
@@ -361,6 +366,8 @@ impl Engine {
         let done = catch_unwind(AssertUnwindSafe(work));
         self.db.limit(None);
         self.faults.now.set(done.is_err());
+        // Whatever it comes to is not this opening's to say any more.
+        self.owns()?;
         match (done, self.broken.take()) {
             (Err(_), _) => Err(StoreError::Internal),
             (Ok(_), Some(why)) => Err(why),
@@ -374,14 +381,12 @@ impl Engine {
     fn begin(&self, how: &str) -> Result<(), StoreError> {
         self.broken.take();
         self.rollback();
-        if self.faults.ended.get() {
-            return Err(StoreError::NotOwner);
-        }
         let begun = self.db.run(how, []);
         begun.map_err(|why| failed("begin", &why))?;
         let held = read_lease(&self.db).map(|lease| {
-            let now = self.machine.boot_ms();
-            lease.is_some_and(|lease| lease.held_by(self.claim, now))
+            let lease = lease.filter(|lease| lease.is_of(self.claim));
+            self.until.set(lease.map_or(0, |lease| lease.until()));
+            self.owns().is_ok()
         });
         let refused = match held {
             Ok(true) => return Ok(()),
@@ -392,7 +397,20 @@ impl Engine {
         Err(refused)
     }
 
+    /// Fails once the time has come to take the home for lost, by the lease
+    /// that the open transaction began under. Nobody else can take it before
+    /// that ends, and what ends later than that is not kept all the same.
+    fn owns(&self) -> Result<(), StoreError> {
+        let ended = self.ended.load(Ordering::SeqCst);
+        if ended || self.machine.boot_ms() >= self.until.get() {
+            Err(StoreError::NotOwner)
+        } else {
+            Ok(())
+        }
+    }
+
     fn commit(&self, at: Point) -> Result<(), StoreError> {
+        self.owns()?;
         let committed = self.db.commit(at);
         self.wrote.set(true);
         committed.map_err(|why| failed("commit", &why))
@@ -591,9 +609,6 @@ impl Engine {
     /// Holds the home from `asked` on, if it is still this opening's, and
     /// says until when.
     pub(crate) fn renew(&self, asked: u64) -> Result<u64, StoreError> {
-        if let Some(folder) = &self.folder {
-            folder.hold();
-        }
         self.lease(|lease, here| {
             let here = Here {
                 boot_ms: asked,

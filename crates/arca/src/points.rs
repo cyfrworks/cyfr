@@ -20,11 +20,17 @@ macro_rules! points {
 }
 
 points! {
+    /// A folder of the home is made.
+    FolderMade,
+    /// The home's lock or its file is made, empty.
+    FileMade,
+    /// The home's lock is put in the place of one whose holder lost it.
+    LockTaken,
     /// The commit by which an opening gets the home.
     Take,
     /// A commit of an opening that has it: a migration, an index.
     Prepare,
-    /// What a dead opening was still writing is cleared away.
+    /// What another opening was still writing is cleared away.
     Clear,
     /// The reserve is written beside its place.
     ReserveWritten,
@@ -34,6 +40,8 @@ points! {
     ReserveFreed,
     /// The commit of what a domain wrote.
     Write,
+    /// The commit that holds room on the disk for what was charged.
+    Charge,
     /// The commit that renews the lease or lets it go.
     Lease,
     /// The journal is folded into the file.
@@ -52,6 +60,8 @@ points! {
     ObjectGone,
     /// The commit that deletes the rows of blobs that are gone.
     Collect,
+    /// The folder of a scope that holds nothing is deleted.
+    FolderGone,
 }
 
 impl Point {

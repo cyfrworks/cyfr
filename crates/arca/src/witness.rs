@@ -114,7 +114,7 @@
 //! }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0521
 //! # use arca::{SeatCheck, Lane, Store, StoreError};
 //! async fn cached(store: &Store, seated: for<'x> fn(&arca::WriteTx<'x>) -> SeatCheck<'x>) {
 //!     let mut kept = None;

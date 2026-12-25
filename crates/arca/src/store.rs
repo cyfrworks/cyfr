@@ -27,7 +27,7 @@ use crate::holding;
 use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::queue::{Queue, Refused};
-use crate::reserve::{Marks, Reserve};
+use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
 use crate::witness::SecurityCap;
@@ -192,6 +192,26 @@ impl Workers {
         }
     }
 
+    /// The same for a thread that waits for the answer.
+    fn ask_now<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        reads: bool,
+        work: impl FnOnce(&Engine) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let (to, answer) = mpsc::channel();
+        let job = move |engine: &Engine| drop(to.send(work(engine)));
+        self.ask(lane, reads, Box::new(job))?;
+        answer.recv().unwrap_or(Err(StoreError::NotOwner))
+    }
+
+    /// Changes the home's folder, if the home is this opening's still, and
+    /// says whether it did.
+    pub(crate) fn fenced(&self, change: Change) -> bool {
+        let fenced = |engine: &Engine| engine.fenced(change);
+        self.ask_now(Lane::Control, false, fenced).is_ok()
+    }
+
     fn handle(&self, job: Handling) -> Result<(), StoreError> {
         match self {
             Self::Threads { handling, .. } => {
@@ -235,7 +255,7 @@ pub(crate) struct Inner {
     pub(crate) heads: Arc<Heads>,
     pub(crate) depot: Arc<Depot>,
     pub(crate) reserve: Arc<Reserve>,
-    pub(crate) workers: Workers,
+    pub(crate) workers: Arc<Workers>,
     pub(crate) alarms: Alarms,
     /// Ends once every connection is closed.
     pub(crate) closed: watch::Receiver<()>,
@@ -286,7 +306,7 @@ impl Machine for ThisMachine {
     }
 }
 
-fn random() -> [u8; 10] {
+fn random(_: Generation) -> [u8; 10] {
     let mut bytes = [0; 10];
     rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())
         .expect("the kernel gives ten bytes once it has started");
@@ -392,16 +412,13 @@ impl Store {
         answer.await.unwrap_or(Err(StoreError::NotOwner.into()))
     }
 
-    /// The same for a thread of Arca's own, which waits for the answer.
+    /// `ask` for a thread of Arca's own, which waits for the answer.
     pub(crate) fn ask_now<T: Send + 'static>(
         &self,
         reads: bool,
         work: impl FnOnce(&Engine) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
-        let (to, answer) = mpsc::channel();
-        let job = move |engine: &Engine| drop(to.send(work(engine)));
-        self.0.workers.ask(Lane::Normal, reads, Box::new(job))?;
-        answer.recv().unwrap_or(Err(StoreError::NotOwner))
+        self.0.workers.ask_now(Lane::Normal, reads, work)
     }
 
     /// Has `work` done by a thread that may wait for the disk. It is done

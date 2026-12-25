@@ -11,8 +11,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::os::unix::process::ExitStatusExt as _;
-use std::process::{Command, Output};
+use std::process::{Command, ExitStatus};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use arca::testkit::{MARK, Point, look_at_disk};
 use arca::{BlobRef, Delivery, FileStanding, HolderId, Quota, ReserveState};
@@ -43,13 +44,37 @@ fn bytes(number: i64) -> Vec<u8> {
     format!("the bytes of {}", number % 4).into_bytes()
 }
 
-/// Where the process says what it was told is done.
+/// Where the process says what it was told is done, and what went wrong.
 fn told(folder: &Path) -> std::path::PathBuf {
     folder.with_extension("told")
 }
 
-fn athanor(number: i64) -> HolderId {
-    HolderId(format!("note-{number}"))
+fn wrong(folder: &Path) -> std::path::PathBuf {
+    folder.with_extension("wrong")
+}
+
+/// A home of such a process, and what it said. Both are gone with this,
+/// however the test ends.
+struct Case(Folder);
+
+impl std::ops::Deref for Case {
+    type Target = Folder;
+
+    fn deref(&self) -> &Folder {
+        &self.0
+    }
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        for said in [told(&self.0), wrong(&self.0)] {
+            let _ = std::fs::remove_file(said);
+        }
+    }
+}
+
+fn name(number: i64) -> String {
+    format!("note-{number}")
 }
 
 /// The other process. It does nothing where nobody started it as one.
@@ -89,11 +114,12 @@ async fn the_process_that_is_ended() {
         let done = store.write(Lane::Normal, move |tx| {
             let grant = testkit::athanor(tx, mine);
             let rows = tx.athanor(&grant);
-            let blob = rows.publish_blob(staged, athanor(number), charge)?;
+            let blob = rows.publish_blob(staged, HolderId(name(number)), charge)?;
             let row = [
                 ("seq", Value::Integer(number)),
                 ("body", Value::Text("kept")),
                 ("body_blob", Value::Text(&blob.digest.to_string())),
+                ("holder", Value::Text(&name(number))),
             ];
             rows.run(ATTACH, row)?;
             // Its consumer keeps a note of its own of it.
@@ -111,13 +137,18 @@ async fn the_process_that_is_ended() {
                 let grant = testkit::athanor(tx, mine);
                 let rows = tx.athanor(&grant);
                 rows.run(DROP, seq(before))?;
-                rows.release_blob(athanor(before))
+                rows.release_blob(HolderId(name(before)))
             });
             done.await.unwrap();
             say(format!("dropped {before}"));
         }
         store.collect().await.unwrap();
     }
+    // Another scope has a blob for a while.
+    let charge = blobs.charge(other(), 5).await.unwrap();
+    let staged = blobs.stage(ScopeId::Athanor(other()), &charge, b"brief".to_vec());
+    drop(staged.await.unwrap());
+    store.collect().await.unwrap();
     // The disk fills and is freed, and the journal grows long.
     for free in [0, 4 * MARK] {
         clock.leave_free(free);
@@ -136,20 +167,48 @@ async fn the_process_that_is_ended() {
         tx.shared(&seat).run(WITHDRAW_ALL, ()).map(drop)
     });
     long.await.unwrap();
-    opening.lease.release().await.unwrap();
+    // The journal is folded once that has answered, before the last of these.
+    for _ in 0..3 {
+        let next = store.write(Lane::Normal, |_| Ok::<_, StoreError>(()));
+        next.await.unwrap();
+    }
+    // It stops answering, and another takes the home while it is alive.
+    clock.pass_ms(15_000);
+    let next = testkit::opening_in(folder, None, DOMAINS, &clock).unwrap();
+    say(format!("opened {}", next.store.generation().get()));
+    next.lease.release().await.unwrap();
+    drop(opening);
     say("closed".to_owned());
 }
 
-/// Runs that process on `folder`.
-fn run(folder: &Path, ends: Option<(usize, bool, u32)>) -> Output {
+/// How long that process has, which is many times what it needs.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Runs that process on `folder` to its end, which comes by itself.
+fn run(folder: &Path, ends: Option<(usize, bool, u32)>) -> ExitStatus {
     let ends = ends.map(|(point, after, passes)| format!("{point} {} {passes}", u8::from(after)));
-    Command::new(std::env::current_exe().unwrap())
+    let wrong = std::fs::File::create(wrong(folder)).unwrap();
+    let mut process = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "crash::the_process_that_is_ended", "--nocapture"])
         .env(FOLDER, folder)
         // One number is no place, and ends nothing.
         .env(ENDS, ends.unwrap_or_else(|| "0".to_owned()))
-        .output()
-        .unwrap()
+        .stdout(std::process::Stdio::null())
+        .stderr(wrong)
+        .spawn()
+        .unwrap();
+    let began = Instant::now();
+    loop {
+        if let Some(ended) = process.try_wait().unwrap() {
+            return ended;
+        }
+        if began.elapsed() > PATIENCE {
+            let _ = process.kill();
+            let _ = process.wait();
+            panic!("{} does not end", folder.display());
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// What it said, by the word before each number.
@@ -165,6 +224,14 @@ fn said(folder: &Path) -> BTreeMap<String, BTreeSet<i64>> {
         }
     }
     said
+}
+
+fn kept_as(number: i64) -> BlobRef {
+    BlobRef {
+        scope: athanor_scope(),
+        digest: Digest::of(&bytes(number)),
+        size: bytes(number).len() as u64,
+    }
 }
 
 /// Opens the home that `how` it ended, and holds it to what was said of it.
@@ -185,6 +252,16 @@ async fn whole(folder: &Folder, how: &str) {
     assert_eq!(opening.store.reserve(), ReserveState::Ok, "{how}");
     let store = &opening.store;
     let blobs = store.blobs(Arc::new(Unlimited));
+
+    // Whatever it was at, what it staged is a blob or is none, and no broken
+    // one: before the collector came as well.
+    for number in 0..4 {
+        let blob = kept_as(number);
+        match blobs.read(&blob).await {
+            Ok(read) => assert_eq!(read, bytes(number), "{how}"),
+            Err(why) => assert_eq!(why.class, prima::Class::NotFound, "{how}: {why:?}"),
+        }
+    }
 
     // Everything it was told is done is done, and of the one thing it was at
     // either all or nothing.
@@ -222,17 +299,18 @@ async fn whole(folder: &Folder, how: &str) {
         .unwrap_or_else(|why| panic!("{how}: {why}"));
     let mut files = BTreeSet::new();
     for number in &there {
-        let blob = BlobRef {
-            scope: athanor_scope(),
-            digest: Digest::of(&bytes(*number)),
-            size: bytes(*number).len() as u64,
-        };
+        let blob = kept_as(*number);
         assert_eq!(blobs.read(&blob).await.unwrap(), bytes(*number), "{how}");
         files.insert(format!("{}/{}", blob.scope, blob.digest.hex()));
     }
     let left: BTreeSet<_> = blobs::files_of(folder).into_iter().collect();
     assert_eq!(left, files, "{how}");
-    assert!(!folder.join("reserve.part").exists(), "{how}");
+    let left = std::fs::read_dir(&**folder).unwrap();
+    let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
+    assert!(
+        !left.into_iter().any(|name| name.contains(".part")),
+        "{how}"
+    );
     opening.lease.release().await.unwrap();
     let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
     let one = |sql: &str| {
@@ -273,11 +351,18 @@ fn a_home_is_whole_wherever_its_process_ends() {
             }
         }
     }
-    // One that was there is the same for all of them.
-    let served = Folder::new();
-    let first = run(&served, None);
-    let why = String::from_utf8_lossy(&first.stderr);
-    assert!(first.status.success(), "{why}");
+    let why = |case: &Case| std::fs::read_to_string(wrong(case)).unwrap_or_default();
+    // One that was there is the same for all of them. What others were making
+    // when they ended is in it, each thing there is.
+    let served = Case(Folder::new());
+    assert!(run(&served, None).success(), "{}", why(&served));
+    for half in [
+        "reserve.part.act_gone",
+        "lock.part",
+        "blobs/staging/act_gone.1",
+    ] {
+        std::fs::write(served.join(half), "half").unwrap();
+    }
     let reached = std::sync::Mutex::new(BTreeSet::new());
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -291,32 +376,26 @@ fn a_home_is_whole_wherever_its_process_ends() {
                         "{when} {:?}, past {passes}, there already: {again}",
                         Point::ALL[point]
                     );
-                    let folder = Folder::new();
+                    let folder = Case(Folder::new());
                     if again {
                         copy(&served, &folder);
                         std::fs::copy(told(&served), told(&folder)).unwrap();
                     }
                     let ended = run(&folder, Some((point, after, passes)));
                     // It was killed there, or did not come there so often.
-                    match ended.status.signal() {
+                    match ended.signal() {
                         Some(9) => {
                             reached.lock().unwrap().insert((point, after));
                         }
-                        _ => assert!(
-                            ended.status.success(),
-                            "{how}: {}",
-                            String::from_utf8_lossy(&ended.stderr)
-                        ),
+                        _ => assert!(ended.success(), "{how}: {}", why(&folder)),
                     }
                     let runtime = tokio::runtime::Builder::new_current_thread();
                     let runtime = { runtime }.enable_all().build().unwrap();
                     runtime.block_on(whole(&folder, &how));
-                    std::fs::remove_file(told(&folder)).unwrap_or_default();
                 }
             });
         }
     });
-    std::fs::remove_file(told(&served)).unwrap();
     let reached = reached.into_inner().unwrap();
     for (point, name) in Point::ALL.iter().enumerate() {
         for after in [false, true] {
@@ -348,16 +427,28 @@ fn nothing_changes_the_folder_but_at_a_point() {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
+            let text = text.split("\n#[cfg(test)]").next().unwrap_or_default();
+            let text = text.split("\n#[cfg(all(test").next().unwrap_or_default();
             for word in [
                 "\"COMMIT\"",
                 "wal_checkpoint",
                 "fs::write",
-                "fs::rename",
-                "fs::remove_file",
+                "rename",
+                "remove_file",
+                "remove_dir",
+                "create_dir",
+                "DirBuilder::new",
+                "hard_link",
+                "symlink(",
+                "fs::copy",
+                "set_permissions",
                 "fallocate(",
                 "OpenOptions::new",
                 "File::create",
-                ".set_len(",
+                "set_len",
+                "unlink",
+                "ftruncate",
+                "rustix::fs::",
             ] {
                 found.extend(text.matches(word).map(|_| (name.clone(), word)));
             }
@@ -367,14 +458,17 @@ fn nothing_changes_the_folder_but_at_a_point() {
     let expected = [
         ("db.rs", "\"COMMIT\""),
         ("db.rs", "wal_checkpoint"),
-        // The one that a home's lock and file are made by, empty.
+        ("disk.rs", "DirBuilder::new"),
+        // One makes a file empty, and one writes a whole one.
         ("disk.rs", "OpenOptions::new"),
         ("disk.rs", "OpenOptions::new"),
         ("disk.rs", "fallocate("),
-        // What a file that could not be put in its place leaves.
-        ("disk.rs", "fs::remove_file"),
-        ("disk.rs", "fs::remove_file"),
-        ("disk.rs", "fs::rename"),
+        ("disk.rs", "remove_dir"),
+        ("disk.rs", "remove_file"),
+        ("disk.rs", "rename"),
+        // It names two of these, and asks how much of the disk is free.
+        ("disk.rs", "rustix::fs::"),
+        ("store.rs", "rustix::fs::"),
     ];
     assert_eq!(found, expected.map(|(file, word)| (file.to_owned(), word)));
 }

@@ -56,21 +56,20 @@ impl Objects {
         let staging = blobs.join(STAGING);
         disk::folder(&blobs)?;
         disk::folder(&staging)?;
-        for left in std::fs::read_dir(&staging)? {
-            disk::delete(&left?.path(), Point::Clear)?;
-        }
+        disk::clear(&staging, "")?;
         Ok(Self::Folder(blobs))
     }
 
     /// Keeps `bytes` as `object`. Those that are there already are not
-    /// written again. `staging` is a name no other has.
+    /// written again, once they are found to be the same: a disk may have
+    /// changed them. `staging` is a name no other has.
     pub(crate) fn put(&self, object: &Object, staging: &str, bytes: &[u8]) -> io::Result<()> {
         match self {
             Self::Folder(blobs) => {
                 let place = place(blobs, object);
                 let scope = place.parent().unwrap_or(blobs);
-                let length = bytes.len() as u64;
-                if place.metadata().is_ok_and(|found| found.len() == length) {
+                let same = std::fs::read(&place).is_ok_and(|found| found == bytes);
+                if same {
                     // Whoever wrote it may not have come to this yet.
                     return disk::settle(scope);
                 }
@@ -112,6 +111,19 @@ impl Objects {
         }
     }
 
+    /// Every folder of the home's `blobs`, that one first.
+    pub(crate) fn folders(blobs: &Path) -> io::Result<Vec<PathBuf>> {
+        if !disk::is_there(blobs)? {
+            return Ok(Vec::new());
+        }
+        // Whatever else is there is not the home's: a disk has places of its
+        // own.
+        let own = |name: &String| name == STAGING || ScopeId::parse(name).is_ok();
+        let within = names(blobs)?.into_iter().filter(own);
+        let within = within.map(|name| blobs.join(name));
+        Ok([blobs.to_owned()].into_iter().chain(within).collect())
+    }
+
     /// Every scope there is a place for.
     pub(crate) fn scopes(&self) -> io::Result<Vec<ScopeId>> {
         let mut names = match self {
@@ -149,7 +161,7 @@ impl Objects {
     pub(crate) fn close(&self, scope: ScopeId) {
         match self {
             Self::Folder(blobs) => {
-                let _ = std::fs::remove_dir(blobs.join(scope.to_string()));
+                let _ = disk::delete_empty(&blobs.join(scope.to_string()));
             }
             #[cfg(feature = "testkit")]
             Self::Memory(_) => {}
