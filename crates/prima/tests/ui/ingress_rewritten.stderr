@@ -1,0 +1,5 @@
+error[E0616]: field `ingress` of struct `AcceptedIngress` is private
+  --> tests/ui/ingress_rewritten.rs:10:14
+   |
+10 |     accepted.ingress = Ingress::Loopback;
+   |              ^^^^^^^ private field

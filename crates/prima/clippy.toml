@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# Prima does no I/O: no file, no socket, no environment, no clock and no
+# thread of its own. A function that needs the time or randomness takes it
+# as an argument. What it may depend on is the workspace check's to hold
+# (`workspace-check deps`); what of the standard library it may not touch
+# is listed here, with the workspace's own rule on threads (`/clippy.toml`),
+# which this file stands in place of.
+#
+# `testkit`, which reads the vector files for tests and is in no release
+# build, says so where it reads one.
+
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "Prima starts no work" },
+    { path = "std::fs::canonicalize", reason = "Prima reads and writes no file" },
+    { path = "std::fs::copy", reason = "Prima reads and writes no file" },
+    { path = "std::fs::create_dir", reason = "Prima reads and writes no file" },
+    { path = "std::fs::create_dir_all", reason = "Prima reads and writes no file" },
+    { path = "std::fs::exists", reason = "Prima reads and writes no file" },
+    { path = "std::fs::hard_link", reason = "Prima reads and writes no file" },
+    { path = "std::fs::metadata", reason = "Prima reads and writes no file" },
+    { path = "std::fs::read", reason = "Prima reads and writes no file" },
+    { path = "std::fs::read_dir", reason = "Prima reads and writes no file" },
+    { path = "std::fs::read_link", reason = "Prima reads and writes no file" },
+    { path = "std::fs::read_to_string", reason = "Prima reads and writes no file" },
+    { path = "std::fs::remove_dir", reason = "Prima reads and writes no file" },
+    { path = "std::fs::remove_dir_all", reason = "Prima reads and writes no file" },
+    { path = "std::fs::remove_file", reason = "Prima reads and writes no file" },
+    { path = "std::fs::rename", reason = "Prima reads and writes no file" },
+    { path = "std::fs::set_permissions", reason = "Prima reads and writes no file" },
+    { path = "std::fs::symlink_metadata", reason = "Prima reads and writes no file" },
+    { path = "std::fs::write", reason = "Prima reads and writes no file" },
+    { path = "std::env::args", reason = "Prima reads nothing of its process" },
+    { path = "std::env::args_os", reason = "Prima reads nothing of its process" },
+    { path = "std::env::current_dir", reason = "Prima reads nothing of its process" },
+    { path = "std::env::current_exe", reason = "Prima reads nothing of its process" },
+    { path = "std::env::remove_var", reason = "Prima reads nothing of its process" },
+    { path = "std::env::set_current_dir", reason = "Prima reads nothing of its process" },
+    { path = "std::env::set_var", reason = "Prima reads nothing of its process" },
+    { path = "std::env::temp_dir", reason = "Prima reads nothing of its process" },
+    { path = "std::env::var", reason = "Prima reads nothing of its process" },
+    { path = "std::env::var_os", reason = "Prima reads nothing of its process" },
+    { path = "std::env::vars", reason = "Prima reads nothing of its process" },
+    { path = "std::env::vars_os", reason = "Prima reads nothing of its process" },
+]
+
+disallowed-types = [
+    { path = "std::fs::DirBuilder", reason = "Prima reads and writes no file" },
+    { path = "std::fs::File", reason = "Prima reads and writes no file" },
+    { path = "std::fs::OpenOptions", reason = "Prima reads and writes no file" },
+    { path = "std::net::TcpListener", reason = "Prima opens no socket" },
+    { path = "std::net::TcpStream", reason = "Prima opens no socket" },
+    { path = "std::net::UdpSocket", reason = "Prima opens no socket" },
+    { path = "std::time::Instant", reason = "Prima reads no clock: the time is an argument" },
+    { path = "std::time::SystemTime", reason = "Prima reads no clock: the time is an argument" },
+]

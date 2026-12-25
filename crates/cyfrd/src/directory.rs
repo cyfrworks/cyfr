@@ -169,6 +169,10 @@ impl DirectoryTransport for PinnedDirectory {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
 mod tests {
     use rustls::ServerConfig;
     use rustls::pki_types::PrivateKeyDer;

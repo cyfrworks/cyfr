@@ -5,16 +5,8 @@
 //!
 //! An id is a prefix that names its kind and a UUIDv7: `ath_0190…`. It is
 //! printable, sorts by when it was made, and is read from text by `parse`
-//! alone. Two ids of different kinds never compare or convert:
-//!
-//! ```compile_fail,E0308
-//! fn same(a: prima::AthanorId, b: prima::SharedThreadId) -> bool { a == b }
-//! ```
-//!
-//! ```compile_fail,E0308
-//! fn enter(athanor: prima::AthanorId) {}
-//! fn seat(thread: prima::SharedThreadId) { enter(thread) }
-//! ```
+//! alone. Two ids of different kinds never compare or convert: the
+//! compile-fail suite holds the compiler to it.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -143,6 +135,10 @@ ids! {
     Activation = "act";
     /// One declared restore.
     RestoreId = "rst";
+    /// One offer of files to a person seated in the same shared thread.
+    OfferId = "ofr";
+    /// One thing a person shares, and with whom.
+    ShareId = "shr";
 }
 
 /// A thread a call names: the caller's own, or one they sit in.

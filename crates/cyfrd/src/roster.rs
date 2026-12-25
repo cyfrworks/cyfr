@@ -274,6 +274,10 @@ impl Roster {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
 mod tests {
     use aqua::ops::{
         MessageHandlers, MessageSend, ThreadEvents, ThreadHandlers, ThreadStop, ThreadStopAnswer,

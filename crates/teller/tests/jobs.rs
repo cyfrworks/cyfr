@@ -4,6 +4,11 @@
 //! Whole jobs: a home at one end of a real socket and, where one is asked,
 //! an upstream of the test's own at the end of a real TLS connection.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 mod support;
 
 use std::net::SocketAddr;

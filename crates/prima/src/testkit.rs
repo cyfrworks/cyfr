@@ -30,6 +30,10 @@ fn at_root(folder: &str) -> PathBuf {
 /// read.
 const READER_STACK_BYTES: usize = 64 * 1024 * 1024;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads the vector files every implementation is held to: no release build has this"
+)]
 fn text_of(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
 }

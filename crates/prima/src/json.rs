@@ -981,7 +981,7 @@ impl Serialize for Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{case_bytes, vectors};
+    use crate::testkit::{case_bytes, integer, vectors};
 
     /// Whether `value` is what `expected` spells: an integer digit for
     /// digit, whatever its length, and a float bit for bit. It is read a
@@ -1086,6 +1086,29 @@ mod tests {
         // Past a double's range, on the way in as well.
         assert!(serde_json::from_str::<Float>("1e999").is_err());
         assert_eq!(read(b"1e999"), Err(Unreadable::Number));
+    }
+
+    #[test]
+    fn wire_json_sections() {
+        let vectors = vectors("wire_json");
+        // `base64url` and `base64` are `b64`'s to read.
+        vectors.assert_sections(
+            &[
+                "version",
+                "max_integer_chars",
+                "base64url",
+                "base64",
+                "reads",
+                "refused",
+                "writes",
+            ],
+            &[],
+        );
+        assert_eq!(integer(vectors.section("version")), 1);
+        assert_eq!(
+            integer(vectors.section("max_integer_chars")),
+            MAX_INTEGER_CHARS as u64
+        );
     }
 
     #[test]

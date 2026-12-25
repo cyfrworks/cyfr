@@ -4,6 +4,11 @@
 //! Arca as a domain uses it: everything here is what another crate can
 //! reach.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 #[path = "arca/opening.rs"]
 mod opening;
 #[path = "arca/outbox.rs"]

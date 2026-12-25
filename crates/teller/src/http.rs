@@ -23,6 +23,10 @@ use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc};
+#[expect(
+    clippy::disallowed_types,
+    reason = "the teller is a process of its own, under no home's scope: a set ends its tasks when it is dropped"
+)]
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 
@@ -222,6 +226,10 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
             .await
             .map_err(|_| TellerRefusal::ConnectFailed)?;
         // Dropped with this future, which ends the connection.
+        #[expect(
+            clippy::disallowed_types,
+            reason = "the connection's one task, which ends with the request it carries"
+        )]
         let mut driver = JoinSet::new();
         driver.spawn(connection);
         (self.admitted)()?;

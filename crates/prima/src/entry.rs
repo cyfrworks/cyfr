@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! How an entry is named: `kind:namespace.name[:version]`.
+//! How an entry is named, `kind:namespace.name[:version]`, and which of
+//! two versions of one is the later.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::net::IpAddr;
 
@@ -94,6 +96,70 @@ fn is_version(text: &str) -> bool {
         && build.is_none_or(|build| build.split('.').all(word))
 }
 
+/// One part of a version's numbers or of its pre-release, by Semantic
+/// Versioning's order: a number is below a word, numbers go by their value
+/// and words by their bytes. A number has no leading zero, so the longer
+/// one is the greater: none is ever read into an integer.
+fn compare_parts(a: &str, b: &str) -> Ordering {
+    let is_number = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    match (is_number(a), is_number(b)) {
+        (true, true) => a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => a.cmp(b),
+    }
+}
+
+/// A version's numbers and its pre-release, without its build: a build
+/// orders nothing.
+fn precedence(version: &str) -> (&str, Option<&str>) {
+    let ordered = version
+        .split_once('+')
+        .map_or(version, |(ordered, _)| ordered);
+    match ordered.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (ordered, None),
+    }
+}
+
+/// Which of two versions of one entry is the later, by Semantic
+/// Versioning's precedence. Text that is no version is below every
+/// version, and two such texts go by their bytes: every reader of a list
+/// of versions puts it in the one order.
+pub fn compare_versions(a: &str, b: &str) -> Ordering {
+    match (is_version(a), is_version(b)) {
+        (true, false) => return Ordering::Greater,
+        (false, true) => return Ordering::Less,
+        (false, false) => return a.cmp(b),
+        (true, true) => {}
+    }
+    let ((core_a, pre_a), (core_b, pre_b)) = (precedence(a), precedence(b));
+    let by_parts = |a: &str, b: &str| {
+        let (mut a, mut b) = (a.split('.'), b.split('.'));
+        loop {
+            match (a.next(), b.next()) {
+                (Some(a), Some(b)) => {
+                    let order = compare_parts(a, b);
+                    if order.is_ne() {
+                        return order;
+                    }
+                }
+                // The one with more parts is the later.
+                (Some(_), None) => return Ordering::Greater,
+                (None, Some(_)) => return Ordering::Less,
+                (None, None) => return Ordering::Equal,
+            }
+        }
+    };
+    by_parts(core_a, core_b).then_with(|| match (pre_a, pre_b) {
+        (None, None) => Ordering::Equal,
+        // A release is later than any pre-release of it.
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(a), Some(b)) => by_parts(a, b),
+    })
+}
+
 impl EntryRef {
     pub fn parse(text: &str) -> Result<Self, InvalidEntryRef> {
         if text.len() > MAX_REF_BYTES {
@@ -180,11 +246,11 @@ mod tests {
     fn entry_refs() {
         let vectors = vectors("entry_refs");
         vectors.assert_sections(
-            &["cases"],
-            // A published version's order, and a page's public address.
+            &["cases", "version_ordering"],
+            // What the two sections say of themselves, and a page's public
+            // address.
             &[
                 "version_ordering_comment",
-                "version_ordering",
                 "tincture_urls_comment",
                 "tincture_urls",
             ],
@@ -201,5 +267,62 @@ mod tests {
             assert_eq!(read.version(), case["version"].as_str());
             assert_eq!(read.unversioned().version(), None);
         }
+    }
+
+    #[test]
+    fn entry_refs_version_ordering() {
+        for case in vectors("entry_refs").cases("version_ordering") {
+            let (a, b) = (text(&case["a"]), text(&case["b"]));
+            let expected = match text(&case["expect"]) {
+                "gt" => Ordering::Greater,
+                "lt" => Ordering::Less,
+                "eq" => Ordering::Equal,
+                other => panic!("no order: {other}"),
+            };
+            assert_eq!(compare_versions(a, b), expected, "{a} and {b}");
+            assert_eq!(compare_versions(b, a), expected.reverse(), "{b} and {a}");
+        }
+    }
+
+    #[test]
+    fn versions_go_by_semantic_versionings_precedence() {
+        // Semantic Versioning 2.0.0 §11.4's own list, the earliest first,
+        // and numbers no integer holds.
+        let ascending = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "1.0.9",
+            "1.0.10",
+            "1.2.0",
+            "1.10.0",
+            "2.0.0",
+            "99999999999999999999999999999999999999.0.0",
+            "100000000000000000000000000000000000000.0.0",
+        ];
+        for (at, earlier) in ascending.iter().enumerate() {
+            assert_eq!(compare_versions(earlier, earlier), Ordering::Equal);
+            for later in &ascending[at + 1..] {
+                assert_eq!(
+                    compare_versions(earlier, later),
+                    Ordering::Less,
+                    "{earlier} {later}"
+                );
+                assert_eq!(
+                    compare_versions(later, earlier),
+                    Ordering::Greater,
+                    "{later} {earlier}"
+                );
+            }
+        }
+        assert_eq!(
+            compare_versions("1.0.0-rc.1+a", "1.0.0-rc.1+b"),
+            Ordering::Equal
+        );
     }
 }

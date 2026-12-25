@@ -4,21 +4,8 @@
 //! Values that must not be printed, copied or kept.
 //!
 //! A `Secret` has none of the traits that would let one out by accident:
-//!
-//! ```compile_fail,E0277
-//! let secret = prima::Secret::new(vec![1u8]);
-//! println!("{secret:?}");
-//! ```
-//!
-//! ```compile_fail,E0599
-//! let secret = prima::Secret::new(vec![1u8]);
-//! let copy = secret.clone();
-//! ```
-//!
-//! ```compile_fail,E0369
-//! let (a, b) = (prima::Secret::new(vec![1u8]), prima::Secret::new(vec![1u8]));
-//! let same = a == b;
-//! ```
+//! it is not printed, copied, written to a wire or compared with `==`, and
+//! the compile-fail suite holds the compiler to each.
 
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
