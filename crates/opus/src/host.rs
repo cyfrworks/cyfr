@@ -50,8 +50,8 @@ const MAX_EVENTS: usize = 4_096;
 const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// What the teller answered a request it was handed, or none when nobody
-/// can say whether the request was sent: the teller said so itself, or said
-/// nothing within `within`.
+/// can say whether the request was sent: the teller said so itself, or ran
+/// out of time, or said nothing within `within`.
 async fn handed_over(
     send: impl Future<Output = Result<sanctum::Attached, Refusal>>,
     within: Duration,
@@ -59,7 +59,9 @@ async fn handed_over(
     match tokio::time::timeout(within, send).await {
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
-        Ok(Err(why)) if why.class == Class::Uncertain => None,
+        // The teller's own deadline spans the whole send: one it ran past may
+        // have reached the other side first.
+        Ok(Err(why)) if matches!(why.class, Class::Uncertain | Class::Timeout) => None,
         Ok(Err(why)) => Some(Err(NotSent {
             kind: "request_failed",
             message: why.message.into_owned(),
@@ -1102,6 +1104,9 @@ mod tests {
         // It says itself that it cannot tell.
         let unsure = Refusal::new(Class::Uncertain, Reason::new("send_uncertain"), "Perhaps.");
         assert!(handed_over(async { Err(unsure) }, within).await.is_none());
+        // Or that it ran out of time, with the request perhaps on its way.
+        let late = Refusal::new(Class::Timeout, Reason::new("send_timeout"), "Too long.");
+        assert!(handed_over(async { Err(late) }, within).await.is_none());
         // What it did not send is said to be not sent, and what it answered
         // is its answer.
         let refused = Refusal::new(Class::Unavailable, Reason::new("connect_failed"), "No.");
