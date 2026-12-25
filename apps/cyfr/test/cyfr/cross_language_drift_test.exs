@@ -417,7 +417,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/ref/ref_fixture_test.go", ~w(cases version_ordering)},
       {"apps/prima/test/prima/entry_ref_test.exs", ~w(cases)},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs", ~w(tincture_urls)},
-      {"apps/prima/test/prima/tincture_wire_test.exs", ~w(tincture_urls)}
+      {"apps/prima/test/prima/tincture_wire_test.exs", ~w(tincture_urls)},
+      {"contracts/gen/src/written.rs", ~w(cases)}
     ],
     "confirmation.json" => [
       {"apps/codex/cmd/consent_error_test.go", ~w(ref signal)},
@@ -472,7 +473,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/prism_web/controllers/device_unlock_controller_test.exs", ~w(exchange)},
       {"apps/prima/test/prima/device_cert_test.exs", ~w(keys proofs purpose_fields verify)},
       {"apps/prima/test/prima/device_unlock_test.exs",
-       ~w(protocol common_fields purpose_fields keys proofs verify exchange)}
+       ~w(protocol common_fields purpose_fields keys proofs verify exchange)},
+      {"web/prism/kernel/test/shell.test.ts", ~w(exchange)}
     ],
     "feed.json" => [
       {"apps/cyfr/test/opus/feeds_test.exs", ~w(bindings inputs outputs)},
@@ -702,13 +704,16 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "login_directory.json" => [
       {"apps/codex/internal/account/discover_test.go", ~w(path attribute pages)},
-      {"apps/cyfr/test/prism_web/live/login_directory_test.exs", ~w(path attribute rendered)}
+      {"apps/cyfr/test/prism_web/live/login_directory_test.exs", ~w(path attribute rendered)},
+      {"web/prism/kernel/test/login.test.ts", ~w(path attribute pages rendered)}
     ],
     "mcp_wire.json" => [
       {"apps/codex/internal/mcp/wire_vectors_test.go",
        ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors tool_errors protocol_errors)},
       {"apps/prima/test/prima/mcp/wire_vectors_test.exs",
-       ~w(protocol_version supported meta header_values header_refused named_subject error_codes consent_tags consent_errors tool_errors protocol_errors)}
+       ~w(protocol_version supported meta header_values header_refused named_subject error_codes consent_tags consent_errors tool_errors protocol_errors)},
+      {"contracts/gen/tests/contracts/conformance.rs",
+       ~w(meta tool_errors protocol_errors error_codes)}
     ],
     "model_chat.json" => [
       {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},
@@ -945,7 +950,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     case Path.extname(path) do
       ".go" -> [~r/json:"#{key}"/]
       ext when ext in [".py", ".sh"] -> [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
-      ".mjs" -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
+      ext when ext in [".mjs", ".ts"] -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
       ".rs" -> [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
       _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/, ~r/\bcases!\("#{key}",/]
     end
