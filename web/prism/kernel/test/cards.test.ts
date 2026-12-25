@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Card, GUARD_MS, SystemLayer, readCard } from "../src/cards.ts";
-import { Confirmations } from "../src/confirm.ts";
+import { Confirmations, elsewhere } from "../src/confirm.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
@@ -49,7 +49,11 @@ function layered() {
   const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign: (card) => confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? ""),
+    sign(card) {
+      if (!confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      return undefined;
+    },
     state: (open, waiting) => void states.push([open, waiting]),
     now: () => now,
   });
@@ -147,7 +151,7 @@ test("cards are asked one at a time in the stream's order, and one that ended is
   layer.take({ ...line, state: "withdrawn" });
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, fresh.title);
   assert.deepEqual(states.at(-1), [true, 0]);
-  for (const state of ["left", "settled", "expired"]) {
+  for (const state of ["settled", "expired", "withdrawn"]) {
     layer.take(fresh);
     layer.take({ ...fresh, state });
     assert.equal(dialog.open, false, state);
@@ -216,12 +220,65 @@ test("a change is signed on the account's pages, settled, and made again to the 
   later.say({ t: "ret", id: again.id, ok: { stored: { entry: "e", revision: 1 } } });
   assert.deepEqual(await done, { asked: { op: asked.op, args: asked.args, idem: asked.idem }, outcome: { ok: { stored: { entry: "e", revision: 1 } } } });
 
-  // It is made once: signed again, nothing waits for the card.
-  const twice = back.signed(CARD, 3, "c2lnbmVk");
-  const resettle = later.sent.at(-1) as Json;
-  later.say({ t: "ret", id: resettle.id, ok: {} });
-  assert.deepEqual(await twice, { outcome: { ok: {} } });
-  assert.equal(later.sent.filter(({ t }) => t === "call").length, 3);
+  // It is made once: signed again, nothing waits for the card, and nothing is sent.
+  assert.deepEqual(await back.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } });
+  assert.equal(later.sent.filter(({ t }) => t === "call").length, 2);
+});
+
+test("a card nobody was watching still waits, and is answered as an open one", async () => {
+  const { layer, dialog, button, home, states, wait } = layered();
+  layer.take({ ...line, state: "left" });
+  assert.equal(dialog.open, true);
+  assert.deepEqual(states.at(-1), [true, 0]);
+  wait(GUARD_MS);
+  button("Allow once").click();
+  const call = home.sent.at(-1) as Json;
+  assert.deepEqual(call.args, { card: line.card, revision: 1, verdict: "allow_once" });
+  home.say({ t: "ret", id: call.id, ok: {} });
+  await settle();
+  assert.equal(dialog.open, false);
+});
+
+test("a card that moved or was out of sight makes its approving answers wait anew", () => {
+  const { layer, button, home, wait } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  layer.take(line);
+  wait(GUARD_MS);
+  layer.rearm();
+  button("Allow once").click();
+  wait(GUARD_MS - 1);
+  button("Allow once").click();
+  assert.equal(asked(), 0);
+  wait(1);
+  button("Allow once").click();
+  assert.equal(asked(), 1);
+});
+
+test("a tab that did not ask for a change neither signs nor settles its card", async () => {
+  const { layer, dialog, button, home, store, left, confirmations, wait } = layered();
+  // The card of a change another tab asked for comes to every tab.
+  layer.take(fresh);
+  wait(GUARD_MS);
+  button("Sign").click();
+  assert.deepEqual(left, []);
+  assert.equal(dialog.querySelectorAll("p")[1]?.textContent, elsewhere().message);
+  assert.equal(store.getItem("cyfr.handoff"), null);
+
+  // Even handed a signature, it sends none: the card stays open for the tab that asked.
+  const calls = home.sent.length;
+  assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } });
+  assert.equal(home.sent.length, calls);
+
+  // It may still say no. And the tab that asked signs as before.
+  button("Cancel").click();
+  assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
+  const asking = confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await asking;
+  layer.take({ ...fresh, revision: 4 });
+  wait(GUARD_MS);
+  button("Sign").click();
+  assert.equal(left.length, 1);
 });
 
 test("a card that did not settle, or was cancelled, makes no call", async () => {

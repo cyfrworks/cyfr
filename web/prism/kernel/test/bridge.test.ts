@@ -106,7 +106,7 @@ test("a message that is none of the application's is dropped unread", async () =
 
 test("a tincture opens in a frame of the kernel's, at the page the home named", async () => {
   const { bridge, home, told, sent, stage } = bridged();
-  bridge.heard({ t: "open_frame", id: 3, entry: "t:local.weather-lookup" });
+  bridge.heard({ t: "open_frame", id: 3, entry: "t:local.weather-lookup", binding: "tincture" });
   assert.deepEqual(sent()[0]?.op, "frame.open");
   home.say({ t: "ret", id: 1, ok: { opened: { frame: FRAME, entry: "t:local.weather-lookup:0.5.0", path: `/_t/${FRAME}/index.html`, title: "Weather Lookup" } } });
   await settle();
@@ -115,11 +115,21 @@ test("a tincture opens in a frame of the kernel's, at the page the home named", 
   assert.deepEqual([frame?.getAttribute("sandbox"), frame?.getAttribute("allow"), frame?.getAttribute("src")], ["allow-scripts", "", `/_t/${FRAME}/index.html`]);
 
   // A page that is not that frame's own is not opened.
-  bridge.heard({ t: "open_frame", id: 4, entry: "t:local.weather-lookup" });
+  bridge.heard({ t: "open_frame", id: 4, entry: "t:local.weather-lookup", binding: "tincture" });
   home.say({ t: "ret", id: 2, ok: { opened: { frame: FRAME.replace("8798", "8799"), entry: "e", path: "/account/sign", title: "" } } });
   await settle();
   assert.equal((told.at(-1) as Json).refusal.class, "corrupt");
   assert.equal((stage as unknown as FakeElement).elements.length, 1);
+
+  // A frame is bound as the port's contract says. One bound to a thread is not opened by `frame.open`.
+  const asked = sent().length;
+  bridge.heard({ t: "open_frame", id: 5, entry: "t:local.canvas", binding: { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" } });
+  bridge.heard({ t: "open_frame", id: 6, entry: "t:local.canvas" });
+  bridge.heard({ t: "open_frame", id: 7, entry: "t:local.canvas", binding: { thread: "t", shared: "s" } });
+  bridge.heard({ t: "open_frame", id: 8, entry: "t:local.canvas", binding: "thread" });
+  await settle();
+  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]), [[5, "binding_not_offered"]]);
+  assert.equal(sent().length, asked);
 
   bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 10, y: 20, width: 300, height: 200 }, visible: true });
   bridge.heard({ t: "close_frame", frame_id: FRAME });

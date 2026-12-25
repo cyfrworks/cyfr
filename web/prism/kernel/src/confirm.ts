@@ -9,7 +9,7 @@
 // which card went to be signed. A secret is sealed before it is a call.
 
 import type { Card } from "./cards.ts";
-import { type Outcome, type Sync } from "./sync.ts";
+import { type Outcome, type Sync, refused } from "./sync.ts";
 
 /** The tab's own storage. */
 export interface Store {
@@ -28,8 +28,14 @@ export interface Asked {
 /** Why this page was left for the account's pages. */
 export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number };
 
+/** The operations the home answers once only (`replay: never`): never sent twice. */
+export const ONCE: ReadonlySet<string> = new Set(["channel.pair"]);
+
 const WAITING = "cyfr.waiting";
 const HANDOFF = "cyfr.handoff";
+
+/** Why a card is not signed from a tab that did not ask for its change. */
+export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 
 function held<Value>(store: Store, key: string): Value | undefined {
   try {
@@ -55,7 +61,7 @@ export class Confirmations {
 
   /** Makes a call. One answered with a card is kept until the card is settled. */
   async call(op: string, args: Record<string, unknown>, idem: string = crypto.randomUUID()): Promise<Outcome> {
-    const outcome = await this.#sync.call(op, args, idem);
+    const outcome = await this.#sync.call(op, args, idem, undefined, ONCE.has(op));
     if ("refusal" in outcome && outcome.refusal.class === "confirmation_required") {
       this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
     }
@@ -75,6 +81,11 @@ export class Confirmations {
     return handoff;
   }
 
+  /** Whether the call `card` was raised for is this tab's to make again. */
+  holds(card: string): boolean {
+    return card in this.#waiting();
+  }
+
   /** The person said no to `card`: its call is never made. */
   forget(card: string): void {
     const { [card]: _, ...rest } = this.#waiting();
@@ -83,14 +94,16 @@ export class Confirmations {
 
   /**
    * Settles the card the account's pages signed, and makes its call again.
-   * Resolves to the call and what it was answered, or to the refusal alone
-   * when the card did not settle or no call of this tab waited for it.
+   * A signature is used up by settling, so a card whose call this tab does
+   * not hold is not settled here: it stays open for the tab that does.
+   * Resolves to the call and what it was answered, or to the refusal alone.
    */
   async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; outcome: Outcome }> {
-    const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
     const asked = this.#waiting()[card];
-    if ("refusal" in settled || !asked) return { outcome: settled };
-    const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card);
+    if (!asked) return { outcome: { refusal: elsewhere() } };
+    const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
+    if ("refusal" in settled) return { outcome: settled };
+    const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
     this.forget(card);
     return { asked, outcome };
   }

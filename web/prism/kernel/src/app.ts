@@ -10,7 +10,7 @@ import { el } from "./dom.ts";
 import type { Filled, Forms } from "./forms.ts";
 import type { Frames } from "./frames.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
-import { type ToApp, type ToKernel, isObject, readToKernel } from "./wire/port.ts";
+import { type FrameBinding, type ToApp, type ToKernel, isObject, readToKernel } from "./wire/port.ts";
 
 const kept = () => refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.");
 
@@ -51,7 +51,7 @@ export class Bridge {
         return;
       }
       case "open_frame":
-        return this.#answer(message.id, this.#open(message.entry));
+        return this.#answer(message.id, this.#open(message.entry, message.binding));
       case "close_frame":
         return this.#frames.close(message.frame_id);
       case "place_frame":
@@ -90,7 +90,9 @@ export class Bridge {
   }
 
   /** Opens a tincture: the home makes its frame's row, and the kernel its frame. */
-  async #open(entry: string): Promise<Outcome> {
+  async #open(entry: string, binding: FrameBinding): Promise<Outcome> {
+    // `frame.open` opens a tincture on its own data, and nothing bound to a thread.
+    if (binding !== "tincture") return { refusal: refused("unavailable", "binding_not_offered", "That cannot be opened here yet.") };
     const outcome = await this.#sync.call("frame.open", { entry }, crypto.randomUUID());
     if ("refusal" in outcome) return outcome;
     const opened = isObject(outcome.ok) && isObject(outcome.ok.opened) ? outcome.ok.opened : {};
@@ -108,12 +110,19 @@ export class Bridge {
 }
 
 /** The application's frame: sandboxed, with no permission and one port. */
-export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void): { frame: HTMLIFrameElement; tell(message: ToApp): void } {
+export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void): { tell(message: ToApp): void; unmount(): void } {
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", class: "app", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
   // An opaque origin has no name to post to. The port goes to the first page the frame loads.
   frame.addEventListener("load", () => frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), { once: true });
   stage.prepend(frame);
-  return { frame, tell: (message) => port.postMessage(message) };
+  return {
+    tell: (message) => port.postMessage(message),
+    // Its port first, then its page.
+    unmount() {
+      port.close();
+      frame.remove();
+    },
+  };
 }

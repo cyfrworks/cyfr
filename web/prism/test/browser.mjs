@@ -87,8 +87,13 @@ export async function browser() {
   await attached(page);
   await send("Page.enable", {}, page);
 
-  async function run(sessionId, contextId, expression) {
-    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, sessionId);
+  /** Calls `fn` with `args` in a page's own script context. Its source is sent as it is written, and its arguments as values. */
+  async function run(sessionId, executionContextId, fn, args = []) {
+    const { result, exceptionDetails } = await send(
+      "Runtime.callFunctionOn",
+      { functionDeclaration: fn.toString(), executionContextId, arguments: args.map((value) => ({ value })), awaitPromise: true, returnByValue: true },
+      sessionId,
+    );
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
@@ -97,7 +102,7 @@ export async function browser() {
   async function frame(where) {
     for (const [sessionId, held] of contexts) {
       for (const contextId of held.keys()) {
-        const href = await run(sessionId, contextId, "location.href").catch(() => undefined);
+        const href = await run(sessionId, contextId, () => location.href).catch(() => undefined);
         if (href && where.test(href)) return { sessionId, contextId };
       }
     }
@@ -107,17 +112,18 @@ export async function browser() {
   return {
     troubles,
     goto: (url) => send("Page.navigate", { url }, page),
-    reload: () => send("Page.reload", {}, page),
-    /** Evaluates `expression` in the page at an address matching `where`, once there is one. */
-    async evaluate(where, expression) {
+    /** Makes the page's window `width` by `height`. */
+    resize: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, page),
+    /** Calls `fn(...args)` in the page at an address matching `where`, once there is one. */
+    async call(where, fn, ...args) {
       const { sessionId, contextId } = await until(`a page at ${where}`, () => frame(where));
-      return run(sessionId, contextId, expression);
+      return run(sessionId, contextId, fn, args);
     },
-    /** Waits until `expression` is truthy in the page at an address matching `where`. */
-    waitFor(where, expression, what = expression) {
+    /** Waits until `fn(...args)` is truthy in the page at an address matching `where`. */
+    waitFor(where, what, fn, ...args) {
       return until(`${what} at ${where}`, async () => {
         const found = await frame(where);
-        return found ? run(found.sessionId, found.contextId, expression).catch(() => false) : false;
+        return found ? run(found.sessionId, found.contextId, fn, args).catch(() => false) : false;
       });
     },
     /** The page as it is drawn now, as PNG bytes. */
@@ -134,6 +140,14 @@ export async function browser() {
   };
 }
 
-/** A script that clicks the first `selector` whose text is `text`, and says whether it found one. */
-export const click = (selector, text) =>
-  `(() => { const found = [...document.querySelectorAll(${JSON.stringify(selector)})].find((made) => made.textContent.trim() === ${JSON.stringify(text)}); found?.click(); return Boolean(found); })()`;
+/** In a page: clicks the first `selector` whose text is `text`, and says whether it found one. */
+export function click(selector, text) {
+  const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
+  found?.click();
+  return Boolean(found);
+}
+
+/** In a page: whether an element matching `selector` has exactly the text `text`. */
+export function says(selector, text) {
+  return document.querySelector(selector)?.textContent === text;
+}

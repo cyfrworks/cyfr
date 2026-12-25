@@ -72,12 +72,12 @@ test("the application is told that a card is open, and of its frames, and asks f
   kernel.heard("nothing");
   assert.deepEqual(told, [{ open: true, waiting: 2 }, { t: "frame_verb", frame_id: "frm_1", verb: "ready", args: {} }]);
 
-  const opened = kernel.openFrame("t:local.weather-lookup");
+  const opened = kernel.openFrame("t:local.weather-lookup", "tincture");
   const form = kernel.form("secret_form");
   kernel.placeFrame("frm_1", { x: 1, y: 2, width: 3, height: 4 }, true);
   kernel.closeFrame("frm_1");
   assert.deepEqual(posted, [
-    { t: "open_frame", id: 1, entry: "t:local.weather-lookup" },
+    { t: "open_frame", id: 1, entry: "t:local.weather-lookup", binding: "tincture" },
     { t: "host", id: 2, act: "secret_form" },
     { t: "place_frame", frame_id: "frm_1", rect: { x: 1, y: 2, width: 3, height: 4 }, visible: true },
     { t: "close_frame", frame_id: "frm_1" },

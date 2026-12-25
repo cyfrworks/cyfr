@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
-import { type Credential, newEntry, readIntake, sealedPut } from "../src/intake.ts";
+import { type Credential, destinationOf, newEntry, readIntake, sealedPut } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
@@ -82,6 +82,26 @@ test("a secret is sealed to the teller under the binding the call's own argument
   assert.deepEqual(await opened(key, { ...args, name: "Other" }), { value: SECRET });
 });
 
+test("a destination is held in the home's one form of it before it is shown, sealed or sent", async () => {
+  // crates/prima/src/dest.rs, `PathPrefix::parse`: a path loses the slash it ends in, and `/` stays.
+  assert.deepEqual(destinationOf("API.OpenAI.com", "/v1/ / /v1 /a/b/", "post, get").paths, ["/v1", "/", "/v1", "/a/b"]);
+  assert.deepEqual(destinationOf(" Api.Example.COM,b.example ", "", "post get"), {
+    hosts: ["api.example.com", "b.example"],
+    scheme: "https",
+    port: 443,
+    methods: ["POST", "GET"],
+    paths: [],
+  });
+
+  // Typed as `/v1/`, the secret opens under the binding the home rebuilds, which says `/v1`.
+  const { key, intake } = await teller();
+  const destination = destinationOf("api.openai.com", "/v1/", "POST");
+  const args = await sealedPut(intake, { ...typed, destination }, SECRET);
+  assert.deepEqual(args.destination.paths, ["/v1"]);
+  assert.deepEqual(await opened(key, { ...args, destination: { ...args.destination, paths: ["/v1"] } }), { value: SECRET });
+  await assert.rejects(opened(key, { ...args, destination: { ...args.destination, paths: ["/v1/"] } }));
+});
+
 test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {
   fakeDocument();
   const { key, intake } = await teller();
@@ -99,7 +119,8 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   name!.value = " OpenAI ";
   secret!.value = SECRET;
   hosts!.value = "API.OpenAI.com, api.example.com";
-  paths!.value = "/v1";
+  paths!.value = "/v1/";
+  methods!.value = "post";
   dialog.querySelectorAll("form")[0]?.dispatch("submit");
 
   const asked = home.sent.at(-1) as Json;
@@ -112,6 +133,8 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   assert.deepEqual(put.args.destination, { hosts: ["api.openai.com", "api.example.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] });
   assert.deepEqual([put.args.name, put.args.kind, put.args.disclosable, put.args.revision], ["OpenAI", "api_key", false, 1]);
   assert.deepEqual(await opened(key, put.args), { value: SECRET });
+  // The form shows the destination as it was bound, not as it was typed.
+  assert.deepEqual([hosts?.value, paths?.value, methods?.value], ["api.openai.com, api.example.com", "/v1", "POST"]);
   // The secret is in nothing the kernel sent or kept, and no longer in the form.
   assert.equal(JSON.stringify(home.sockets).includes(SECRET), false);
   assert.equal(secret?.value, "");
@@ -159,4 +182,16 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("p")[0]?.children, ["PAIR-4729"]);
   forms.done(undefined, { refusal: { class: "forbidden", reason: "signature_invalid", message: "That signature is not for this card.", stage: "handler" } });
   assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That was not done");
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
+
+  // A pairing whose answer was lost is not sent again: its person may start another.
+  const lost = { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } } as const;
+  forms.done({ op: "vault.put", args: {}, idem: "k" }, lost);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
+  const calls = home.sent.length;
+  forms.done({ op: "channel.pair", args: {}, idem: "k" }, lost);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
+  dialog.querySelectorAll("button")[1]?.click();
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
+  assert.equal(home.sent.length, calls);
 });

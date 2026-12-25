@@ -14,6 +14,8 @@ import { type Rect, type ToApp, isFrameId, readFromFrame, readToFrame } from "./
 interface Open {
   frame: HTMLIFrameElement;
   port: MessagePort;
+  /** The calls it made that the home has not answered. */
+  asked: Set<number>;
 }
 
 export interface Carrier {
@@ -43,7 +45,7 @@ export class Frames {
     port.onmessage = (event) => this.#heard(frameId, event.data);
     // The port goes to the first page the frame loads, and to no later one.
     frame.addEventListener("load", () => frame.contentWindow?.postMessage({ cyfr: "port", frame: frameId }, "*", [theirs]), { once: true });
-    this.#open.set(frameId, { frame, port });
+    this.#open.set(frameId, { frame, port, asked: new Set() });
     this.#stage.append(frame);
     return true;
   }
@@ -71,8 +73,8 @@ export class Frames {
     this.#carrier.tell({ t: "frame_verb", frame_id: frameId, verb: "close", args: {} });
   }
 
-  closeAll(): void {
-    for (const frameId of [...this.#open.keys()]) this.close(frameId);
+  closeAll(byHome = false): void {
+    for (const frameId of [...this.#open.keys()]) this.close(frameId, byHome);
   }
 
   /** What the home says to a frame. */
@@ -81,7 +83,22 @@ export class Frames {
     if (!open) return;
     if (typeof msg === "object" && msg !== null && (msg as { t?: unknown }).t === "closed") return this.close(frameId, true);
     const read = readToFrame(msg);
-    if (read) open.port.postMessage(read);
+    if (!read) return;
+    if (read.t === "result") open.asked.delete(read.id);
+    open.port.postMessage(read);
+  }
+
+  /**
+   * The socket is gone. A frame outlasts it, as its row at the home does,
+   * but the answers to what it asked do not: each call the home has not
+   * answered is answered here, as one that may or may not have been done.
+   */
+  lost(): void {
+    const refusal = refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
+    for (const { port, asked } of this.#open.values()) {
+      for (const id of asked) port.postMessage({ t: "result", id, refusal });
+      asked.clear();
+    }
   }
 
   #heard(frameId: string, data: unknown): void {
@@ -90,7 +107,9 @@ export class Frames {
     if (message.t === "verb") {
       if (message.verb === "close") this.close(frameId);
       else this.#carrier.tell({ t: "frame_verb", frame_id: frameId, verb: message.verb, args: message.args });
-    } else if (!this.#carrier.send(frameId, message)) {
+    } else if (this.#carrier.send(frameId, message)) {
+      this.#open.get(frameId)?.asked.add(message.id);
+    } else {
       const refusal = refused("unavailable", "not_sent", "This could not be sent to your CYFR.");
       this.#open.get(frameId)?.port.postMessage({ t: "result", id: message.id, refusal });
     }

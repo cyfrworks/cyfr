@@ -54,6 +54,14 @@ export interface Listener {
   end(reason: string): void;
 }
 
+interface Asked {
+  call: Call;
+  done: (outcome: Outcome) => void;
+  /** The home answers it once: sent, it is never sent again. */
+  once: boolean;
+  sent: boolean;
+}
+
 interface Stream {
   stream: string;
   args: unknown;
@@ -87,7 +95,7 @@ export class Sync {
   #retry = FIRST_RETRY_MS;
   #silence: unknown;
   #again: unknown;
-  readonly #calls = new Map<number, { call: Call; done: (outcome: Outcome) => void }>();
+  readonly #calls = new Map<number, Asked>();
   readonly #streams = new Map<number, Stream>();
   readonly #dial: Dial;
   readonly #hooks: Hooks;
@@ -120,14 +128,20 @@ export class Sync {
     }
   }
 
-  call(op: string, args: object, idem: string, confirmation?: string): Promise<Outcome> {
+  /**
+   * Makes a call, and makes it again over a new socket until it is answered.
+   * One the home answers `once` only is sent a single time: when its answer
+   * is lost with the socket, it resolves as uncertain.
+   */
+  call(op: string, args: object, idem: string, confirmation?: string, once = false): Promise<Outcome> {
     const call: Call = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
     if (utf8(JSON.stringify(call)).length > FRAME_BYTES) {
       return Promise.resolve({ refusal: refused("invalid_argument", "too_large", "That is more than one request holds.") });
     }
     return new Promise((done) => {
-      this.#calls.set(call.id, { call, done });
-      if (this.#ready) this.#send(call);
+      const asked: Asked = { call, done, once, sent: false };
+      this.#calls.set(call.id, asked);
+      if (this.#ready) this.#ask(asked);
     });
   }
 
@@ -196,10 +210,20 @@ export class Sync {
 
   #lost(): void {
     this.#drop();
+    for (const [id, asked] of [...this.#calls]) {
+      if (!asked.once || !asked.sent) continue;
+      this.#calls.delete(id);
+      asked.done({ refusal: refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.") });
+    }
     this.#hooks.connected(false);
     if (this.#stopped) return;
     this.#again = this.#clock.after(this.#retry, () => this.#connect());
     this.#retry = Math.min(this.#retry * 2, LAST_RETRY_MS);
+  }
+
+  #ask(asked: Asked): void {
+    asked.sent = true;
+    this.#send(asked.call);
   }
 
   #send(frame: object): void {
@@ -235,7 +259,7 @@ export class Sync {
         this.#retry = FIRST_RETRY_MS;
         this.#hooks.connected(true);
         for (const [held, stream] of this.#streams) this.#subscribe(held, stream);
-        for (const { call } of this.#calls.values()) this.#send(call);
+        for (const asked of this.#calls.values()) this.#ask(asked);
         this.#hooks.ready({ activation, session_expires, app });
         return;
       }

@@ -14,13 +14,16 @@ export interface Rect {
   height: number;
 }
 
+/** What a frame's data is: the tincture's own, a thread of the person's, or a shared thread. */
+export type FrameBinding = "tincture" | { thread: string } | { shared: string };
+
 /** The application to the kernel. */
 export type ToKernel =
   | { t: "op"; id: number; op: string; args: object; idem: string }
   | { t: "sub"; id: number; stream: string; args: object; cursor?: string; credit: number }
   | { t: "unsub"; id: number }
   | { t: "credit"; id: number; n: number }
-  | { t: "open_frame"; id: number; entry: string }
+  | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
   | { t: "close_frame"; frame_id: string }
   | { t: "place_frame"; frame_id: string; rect: Rect; visible: boolean }
   | { t: "host"; id: number; act: "secret_form" | "pair_form" };
@@ -59,6 +62,12 @@ const reagent = /^r:[a-z0-9][a-z0-9._-]*:[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
 export const isFrameId = (value: unknown): value is string => typeof value === "string" && frameId.test(value);
 
+function isBinding(value: unknown): value is FrameBinding {
+  if (value === "tincture") return true;
+  const [member, ...rest] = isObject(value) ? Object.keys(value) : [];
+  return (member === "thread" || member === "shared") && rest.length === 0 && text((value as Held)[member], 200);
+}
+
 function isRect(value: unknown): value is Rect {
   return (
     isObject(value) &&
@@ -78,7 +87,7 @@ const fromApp: Record<string, (m: Held) => boolean> = {
     count(m.credit),
   unsub: (m) => only(m, "t", "id") && count(m.id),
   credit: (m) => only(m, "t", "id", "n") && count(m.id) && count(m.n),
-  open_frame: (m) => only(m, "t", "id", "entry") && count(m.id) && text(m.entry, 200),
+  open_frame: (m) => only(m, "t", "id", "entry", "binding") && count(m.id) && text(m.entry, 200) && isBinding(m.binding),
   close_frame: (m) => only(m, "t", "frame_id") && isFrameId(m.frame_id),
   place_frame: (m) =>
     only(m, "t", "frame_id", "rect", "visible") && isFrameId(m.frame_id) && isRect(m.rect) && typeof m.visible === "boolean",

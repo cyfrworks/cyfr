@@ -188,3 +188,36 @@ test("more than a frame holds is refused here, and nothing of it is sent", async
   assert.equal(home.sent.length, 1);
   await settle();
 });
+
+test("a call the home answers once is sent once: its answer lost with the socket, it is uncertain", async () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  const card = confirm.card;
+  const paired = sync.call("channel.pair", { platform: "telegram", bot: "e" }, "k1", card, true);
+  const stored = sync.call("vault.put", { entry: "e" }, "k2", card);
+  assert.equal(home.sent.filter(({ t }) => t === "call").length, 2);
+
+  // The socket drops before either is answered.
+  home.last.heard.close();
+  const outcome = (await paired) as Json;
+  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["uncertain", "answer_lost", "surface"]);
+
+  // One asked while there is no socket was never sent, so it is sent once there is one.
+  const queued = sync.call("channel.pair", { platform: "telegram", bot: "f" }, "k3", card, true);
+  clock.advance(250);
+  home.greet();
+  assert.deepEqual(
+    home.sent.filter(({ t }) => t === "call").map(({ op, idem }) => [op, idem]),
+    [["vault.put", "k2"], ["channel.pair", "k3"]],
+  );
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { unpaired: {} } });
+  home.say({ t: "ret", id: home.sent.at(-2)?.id, ok: { stored: {} } });
+  assert.deepEqual([await queued, await stored], [{ ok: { unpaired: {} } }, { ok: { stored: {} } }]);
+
+  // Nothing of the first pairing is ever sent again.
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.equal(home.sent.some(({ t }) => t === "call"), false);
+});

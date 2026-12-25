@@ -177,7 +177,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const journal: { seq: number; data: Json }[] = [];
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
-  const frames = new Map<string, Socket>();
+  // Frames are the session's, and outlast a socket.
+  const frames = new Set<string>();
+  const kinds = new Map<string, string>();
+  const used = new Set<string>();
   const thread = id("thr");
   let cardSeq = 0;
   let turn: { id: string; card?: string } | undefined;
@@ -233,10 +236,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function fresh(call: Json, title: string, sentence: string, facts: Json[]): Json | undefined {
     const asked = { op: call.op, args: canonical(call.args), idem: call.idem };
     const named = call.confirmation ? confirmations.get(call.confirmation) : undefined;
+    // A signature is used once: the call it was for is not answered twice.
+    if (used.has(call.confirmation)) return { refusal: refusal("conflict", "already_answered", "That was already answered.", "once") };
     if (named) {
       const same = named.op === asked.op && named.args === asked.args && named.idem === asked.idem;
       if (same && named.signed) {
         confirmations.delete(call.confirmation);
+        used.add(call.confirmation);
         return undefined;
       }
       return { refusal: refusal("forbidden", "confirmation_mismatch", "That is not what was signed.", "fresh") };
@@ -249,7 +255,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       expires_at: Date.now() + 300_000,
       protocol: "cyfr-sign-in/v1",
       purpose: "confirm",
-      return: `${origin}/`,
+      return: `${origin}/login`,
       subject: `sha256:${createHash("sha256").update(asked.args).digest("hex")}`,
     };
     confirmations.set(card, { ...asked, challenge, signed: false });
@@ -269,7 +275,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const fact = (label: string, value: unknown, untrusted = false) => ({ label, value: String(value), untrusted });
 
-  async function call(socket: Socket, frame: Json): Promise<Json> {
+  async function call(frame: Json): Promise<Json> {
     const { op, args } = frame;
     switch (op) {
       case "vault.intake":
@@ -296,9 +302,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
+        kinds.set(entry, kind);
         return { ok: { stored: { entry, revision } } };
       }
       case "channel.pair": {
+        // Only a stored chat credential is a bot.
+        if (kinds.get(args.bot) !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
         const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
           fact("Chat app", args.platform),
           fact("Bot", args.bot),
@@ -343,7 +352,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "frame.open": {
         if (!ENTRY.startsWith(args.entry)) return { refusal: refusal("not_found", "no_such_entry", "There is no such tincture.", "handler") };
         const frame = id("frm");
-        frames.set(frame, socket);
+        frames.add(frame);
         return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup" } } };
       }
       default:
@@ -373,7 +382,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   /** A frame's own message, judged by what its tincture declares. */
   async function fromFrame(socket: Socket, frameId: string, msg: Json): Promise<void> {
-    if (frames.get(frameId) !== socket) return;
+    if (!frames.has(frameId)) return;
     if (msg.t === "close") return void frames.delete(frameId);
     if (msg.t !== "invoke") return;
     const reply = (rest: Json) => socket.send({ t: "frame", frame_id: frameId, msg: { t: "result", id: msg.id, ...rest } });
@@ -438,7 +447,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           }
           return;
         case "call":
-          return void call(socket, frame).then((outcome) => socket.send({ t: "ret", id: frame.id, ...outcome }));
+          return void call(frame).then((outcome) => socket.send({ t: "ret", id: frame.id, ...outcome }));
         case "frame":
           return void fromFrame(socket, frame.frame_id, frame.msg);
       }
@@ -514,7 +523,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       if (signed === undefined) {
         const challenge = toBase64Url(randomBytes(32));
         challenges.add(challenge);
-        const asked = { audience: origin, challenge, expires_at: Date.now() + 300_000, protocol: "cyfr-sign-in/v1", purpose: "sign_in", return: `${origin}/` };
+        const asked = { audience: origin, challenge, expires_at: Date.now() + 300_000, protocol: "cyfr-sign-in/v1", purpose: "sign_in", return: `${origin}/login` };
         response.writeHead(200, { ...shared, "content-type": TYPES.json });
         return void response.end(JSON.stringify({ request: toBase64Url(utf8(canonical(asked))) }));
       }

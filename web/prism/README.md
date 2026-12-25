@@ -16,7 +16,7 @@ Run from `web/prism/`, after `npm ci`.
 
 | Command | Does |
 |---|---|
-| `npm run build` | Builds `dist/`, and fails over a budget: the kernel at 20 kB gzipped and 2,000 source lines, the SDK at 10 kB gzipped. |
+| `npm run build` | Builds `dist/`, and fails over a budget: the kernel under 20,000 bytes gzipped and at most 2,000 source lines, the SDK at most 10 kB gzipped. |
 | `npm run check` | `tsc --noEmit` over every package and test. |
 | `npm test` | Each package's tests, then the rings together against the stub home (`test/rings.test.ts`). Plain Node. |
 | `npm run proof` | The slice in this machine's Chrome against the stub home (`test/proof.mjs`). |
@@ -39,8 +39,10 @@ A frame's entry page is served with `<script src="/<manifest.sdk.script>"></scri
 
 Beyond `/sync` as `emissary.md` §4.2 frames it:
 
-- **Sign-in.** `POST /auth/sign-in` with `{}` answers `{"request": …}`, the `cyfr-sign-in/v1` request as its fragment; with `{"signed": …}`, the fragment the account's pages returned, it sets the session cookie. The request's `return` is the kernel document.
-- **A card to sign.** A `fresh_confirmation` card's `signing` is the `cyfr-sign-in/v1` confirm request as its fragment, whose `return` is the kernel document. The kernel opens `<account origin>/account/sign#<signing>`, and sends the fragment that comes back as `signed` in `system.settle`. It then makes the call the card was raised for again, with the same `idem` and `confirmation` naming the card.
-- **Cards.** A new subscription to `system.cards` is sent every open card.
+- **Sign-in.** `POST /auth/sign-in` with `{}` answers `{"request": …}`, the `cyfr-sign-in/v1` request as its fragment; with `{"signed": …}`, the fragment the account's pages returned, it sets the session cookie. The request's `return` is `/login`, which serves the kernel document.
+- **A card to sign.** A `fresh_confirmation` card's `signing` is the `cyfr-sign-in/v1` confirm request as its fragment, whose `return` is `/login`. The kernel opens `<account origin>/account/sign#<signing>`, and sends the fragment that comes back as `signed` in `system.settle`. It then makes the call the card was raised for again, with the same `idem` and `confirmation` naming the card. Only the tab that made the call signs and settles its card; any other says so and may still cancel it.
+- **Cards.** A new subscription to `system.cards` is sent every card that waits, `open` or `left`.
+- **A call answered once.** An operation the catalog marks `replay: never` (`channel.pair`) is sent a single time. When the socket is lost before its answer, the kernel says the outcome is uncertain and offers to start again, and never sends it twice. Every other call is made again over the new socket with the same `idem`.
+- **A destination.** Paths are sent as `prima::dest` holds them: without the slash they end in, unless the path is `/`.
 - **A secret.** The sealed plaintext is the canonical JSON of `{"value": "<secret>"}`.
-- **A frame's messages.** Inside `frame {frame_id, msg}`, the kernel sends `{t: "invoke", id, ref, fn, args}` and `{t: "close"}`, and takes `{t: "event", id, event}`, `{t: "result", id, ok}` or `{t: "result", id, refusal}`, and `{t: "closed"}`.
+- **A frame's messages.** Inside `frame {frame_id, msg}`, the kernel sends `{t: "invoke", id, ref, fn, args}` and `{t: "close"}`, and takes `{t: "event", id, event}`, `{t: "result", id, ok}` or `{t: "result", id, refusal}`, and `{t: "closed"}`. A frame outlasts the socket while `ready` names the same activation: the calls it made that were not answered are answered `uncertain` by the kernel, and it asks again over the new socket. Under another activation the kernel closes it.

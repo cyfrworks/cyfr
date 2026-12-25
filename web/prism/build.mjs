@@ -99,10 +99,10 @@ export async function build(out = at("dist/")) {
     app: { hash: appHash, root: `_app/${appHash}/`, files: Object.keys(appFiles) },
   };
   const over = [
-    [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes"],
+    [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
     [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source, lines"],
     [manifest.sdk.gzip_bytes, SDK_GZIP_BYTES, "the SDK's script, gzipped bytes"],
-  ].filter(([is, most]) => is > most);
+  ].filter(([is, most, , strictly]) => (strictly ? is >= most : is > most));
   if (over.length > 0) {
     throw new Error(over.map(([is, most, what]) => `over budget: ${what}: ${is} of ${most}`).join("\n"));
   }

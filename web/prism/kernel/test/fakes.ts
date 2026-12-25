@@ -55,9 +55,9 @@ export class FakeHome {
   }
 
   /** Opens the newest socket and greets it as a session's. */
-  greet(app = "app1"): void {
+  greet(app = "app1", activation = "act_1"): void {
     this.last.heard.open();
-    this.say({ t: "ready", activation: "act_1", session_expires: 1790000000000, app });
+    this.say({ t: "ready", activation, session_expires: 1790000000000, app });
   }
 }
 

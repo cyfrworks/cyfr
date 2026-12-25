@@ -42,20 +42,22 @@ const home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/e
 const page = await browser();
 const edits = [];
 try {
-  await page.goto(`${home.origin}/`);
-  await page.waitFor(/:\d+\/$/, `[...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden)`);
-  await page.evaluate(/:\d+\/$/, click("button", "Sign in"));
-  await page.waitFor(/account\/sign/, `document.getElementById("sign") !== null`);
-  await page.evaluate(/account\/sign/, `document.getElementById("sign").click()`);
-  await page.waitFor(/\/_app\//, `document.querySelector("h1")?.textContent === "Today"`);
+  const KERNEL = /:\d+\/(login)?$/;
+  const heading = (text) => document.querySelector("h1")?.textContent === text;
+  await page.goto(`${home.origin}/login`);
+  await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  await page.call(KERNEL, click, "button", "Sign in");
+  await page.waitFor(/account\/sign/, "the account's sign page", () => document.getElementById("sign") !== null);
+  await page.call(/account\/sign/, () => document.getElementById("sign").click());
+  await page.waitFor(/\/_app\//, "the application", heading, "Today");
   for (let run = 0; run < RUNS; run++) {
-    const heading = `Today ${run}`;
+    const edited = `Today ${run}`;
     edits.push(
       await timed(async () => {
-        await writeFile(source, original.replace('el("h1", {}, "Today")', `el("h1", {}, ${JSON.stringify(heading)})`));
+        await writeFile(source, original.replace('el("h1", {}, "Today")', `el("h1", {}, ${JSON.stringify(edited)})`));
         await build();
         await home.reload();
-        await page.waitFor(/\/_app\//, `document.querySelector("h1")?.textContent === ${JSON.stringify(heading)}`);
+        await page.waitFor(/\/_app\//, "the edited heading", heading, edited);
       }),
     );
   }

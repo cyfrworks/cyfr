@@ -8,7 +8,7 @@
 
 import type { Asked, Confirmations, Store } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
-import { type Credential, readIntake, sealedPut } from "./intake.ts";
+import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
 import { type Outcome, refused } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 
@@ -22,7 +22,6 @@ interface Entry {
 }
 
 const ENTRIES = "cyfr.entries";
-const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
 
 function field(label: string, control: HTMLElement): HTMLElement {
   return el("label", {}, el("span", {}, label), control);
@@ -43,6 +42,11 @@ export class Forms {
     this.#store = store;
     this.dialog.addEventListener("close", () => this.#closed({ state: "closed" }));
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
+  }
+
+  /** The session is over: whatever was being filled in is closed. */
+  clear(): void {
+    if (this.dialog.open) this.dialog.close();
   }
 
   /** Asks for a new secret, seals it and stores it. */
@@ -72,17 +76,12 @@ export class Forms {
         if ("refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
-        const typed: Credential = {
-          name: name.value.trim(),
-          kind: kind.value as Credential["kind"],
-          destination: {
-            hosts: list(hosts.value.toLowerCase()),
-            scheme: "https",
-            port: 443,
-            methods: list(methods.value.toUpperCase()),
-            paths: list(paths.value),
-          },
-        };
+        // What is sealed is what is shown: the form says the destination as it is bound.
+        const destination = destinationOf(hosts.value, paths.value, methods.value);
+        hosts.value = destination.hosts.join(", ");
+        paths.value = destination.paths.join(", ");
+        methods.value = destination.methods.join(", ");
+        const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination };
         const args = await sealedPut(intake, typed, secret.value);
         secret.value = "";
         const outcome = await this.#confirmations.call("vault.put", args);
@@ -107,7 +106,11 @@ export class Forms {
 
   /** Says what became of a call that was made again once its card was signed. */
   done(asked: Asked | undefined, outcome: Outcome): void {
-    if ("refusal" in outcome) return this.#say("That was not done", outcome.refusal.message);
+    if ("refusal" in outcome) {
+      // A pairing whose answer was lost is not asked for twice: its person starts one again.
+      const again = outcome.refusal.class === "uncertain" && asked?.op === "channel.pair";
+      return void this.#ask("That was not done", outcome.refusal.message, [], undefined, again ? () => void this.pair() : undefined);
+    }
     const answer = isObject(outcome.ok) ? outcome.ok : {};
     if (asked?.op === "vault.put") {
       this.#remember(asked.args);
@@ -134,11 +137,14 @@ export class Forms {
     void this.#ask(title, sentence, [], undefined);
   }
 
-  #ask(title: string, sentence: string, fields: HTMLElement[], submit: (() => Promise<Outcome>) | undefined): Promise<Filled> {
+  #ask(title: string, sentence: string, fields: HTMLElement[], submit: (() => Promise<Outcome>) | undefined, again?: () => void): Promise<Filled> {
     const status = el("p", { class: "status", role: "status" });
     const close = el("button", { type: "button", class: "safe" }, submit ? "Cancel" : "Close");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const form = el("form", { method: "dialog" }, ...fields, status, el("div", { class: "answers" }, close, ...(submit && fields.length > 0 ? [send] : [])));
+    const restart = el("button", { type: "button", class: "approve" }, "Start again");
+    if (again) restart.addEventListener("click", again);
+    const more = again ? [restart] : submit && fields.length > 0 ? [send] : [];
+    const form = el("form", { method: "dialog" }, ...fields, status, el("div", { class: "answers" }, close, ...more));
     close.addEventListener("click", () => this.dialog.close());
     form.addEventListener("submit", (event) => {
       event.preventDefault();

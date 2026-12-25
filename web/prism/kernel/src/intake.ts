@@ -35,6 +35,24 @@ export interface Credential {
   destination: Destination;
 }
 
+const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
+
+/**
+ * Where a secret may be sent, from what was typed, in the one form the home
+ * holds a destination in (`prima::dest`): hosts in lower case, methods in
+ * upper case, and a path without the slash it ends in, unless it is `/`.
+ * The form shows this, the seal is bound to it, and the call carries it.
+ */
+export function destinationOf(hosts: string, paths: string, methods: string): Destination {
+  return {
+    hosts: list(hosts.toLowerCase()),
+    scheme: "https",
+    port: 443,
+    methods: list(methods.toUpperCase()),
+    paths: list(paths).map((path) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path)),
+  };
+}
+
 /** `answer` as the intake it names, or nothing. */
 export function readIntake(answer: unknown): Intake | undefined {
   const intake = isObject(answer) ? answer.intake : undefined;

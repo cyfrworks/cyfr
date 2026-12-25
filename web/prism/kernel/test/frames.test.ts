@@ -156,3 +156,29 @@ test("a frame is placed where the application says, and never past the stage", (
   assert.equal(frame.hidden, true);
   port.close();
 });
+
+test("a frame outlasts the socket, and what it asked that was not answered is answered uncertain", async () => {
+  const { frames, stage, sent, load } = managed();
+  const { port, heard } = load();
+  const invoke = (id: number) => ({ t: "invoke", id, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {} });
+  port.postMessage(invoke(1));
+  port.postMessage(invoke(2));
+  await settle();
+  frames.deliver(FRAME, { t: "event", id: 2, event: {} });
+  frames.deliver(FRAME, { t: "result", id: 1, ok: 1 });
+
+  frames.lost();
+  frames.lost();
+  await settle();
+  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal?.class]), [
+    ["event", 2, undefined],
+    ["result", 1, undefined],
+    ["result", 2, "uncertain"],
+  ]);
+  // The frame is still open, and asks again over the socket that came back.
+  assert.equal(stage.elements.length, 1);
+  port.postMessage(invoke(3));
+  await settle();
+  assert.deepEqual(sent.at(-1), [FRAME, invoke(3)]);
+  port.close();
+});

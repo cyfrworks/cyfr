@@ -76,8 +76,8 @@ export function readCard(value: unknown): Card | undefined {
 export interface Answers {
   /** Sends the person's answer to the home. */
   settle(card: Card, verdict: Verdict): Promise<Outcome>;
-  /** Takes the person to sign `card` with their account's key. */
-  sign(card: Card): void;
+  /** Takes the person to sign `card` with their account's key, or says why it cannot be signed here. */
+  sign(card: Card): string | undefined;
   /** That a card is open and how many wait behind it. Never what one says. */
   state(open: boolean, waiting: number): void;
   now(): number;
@@ -106,9 +106,15 @@ export class SystemLayer {
   take(item: unknown): void {
     const card = readCard(item);
     if (!card) return;
-    if (card.state === "open") this.#waiting.set(card.card, card);
+    // A card nobody was watching (`left`) waits for its answer as an open one does.
+    if (card.state === "open" || card.state === "left") this.#waiting.set(card.card, card);
     else this.#waiting.delete(card.card);
     this.#draw();
+  }
+
+  /** The card moved or was out of sight: its approving answers wait anew. */
+  rearm(): void {
+    this.#armedAt = this.#answers.now() + GUARD_MS;
   }
 
   /** Puts an open card over whatever else the kernel opened since. */
@@ -116,6 +122,7 @@ export class SystemLayer {
     if (!this.dialog.open) return;
     this.dialog.close();
     this.dialog.showModal();
+    this.rearm();
   }
 
   /** The session is over: nothing is asked any more. */
@@ -162,7 +169,13 @@ export class SystemLayer {
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
     if (this.#busy || (!safe(verdict) && this.#answers.now() < this.#armedAt)) return;
     this.#busy = true;
-    if (verdict === "sign") return this.#answers.sign(card);
+    if (verdict === "sign") {
+      const why = this.#answers.sign(card);
+      if (why === undefined) return;
+      this.#busy = false;
+      status.textContent = why;
+      return;
+    }
     const outcome = await this.#answers.settle(card, verdict);
     if (this.#shown !== card) return;
     this.#busy = false;

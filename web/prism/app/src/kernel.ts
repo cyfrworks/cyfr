@@ -54,6 +54,9 @@ export interface Rect {
   height: number;
 }
 
+/** What a frame's data is: the tincture's own, a thread of the person's, or a shared thread. */
+export type FrameBinding = "tincture" | { thread: string } | { shared: string };
+
 /** A frame the kernel opened beside the application. */
 export interface Opened {
   frame_id: string;
@@ -113,9 +116,9 @@ export class Kernel {
     };
   }
 
-  /** Opens a tincture in a frame of the kernel's. */
-  openFrame(entry: string): Promise<Opened> {
-    return this.#ask({ t: "open_frame", entry }) as Promise<Opened>;
+  /** Opens an entry in a frame of the kernel's, on the data `binding` names. */
+  openFrame(entry: string, binding: FrameBinding): Promise<Opened> {
+    return this.#ask({ t: "open_frame", entry, binding }) as Promise<Opened>;
   }
 
   /** Says where a frame goes. Only its place is the application's to say. */

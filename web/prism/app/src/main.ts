@@ -96,7 +96,7 @@ function start(port: MessagePort): void {
     if (open) return;
     trouble.textContent = "";
     try {
-      open = await kernel.openFrame(TINCTURE);
+      open = await kernel.openFrame(TINCTURE, "tincture");
       slotTitle.textContent = open.title;
       pane.hidden = false;
       place();

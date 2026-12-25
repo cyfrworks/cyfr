@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { mayCall, mayRead } from "../src/allow.ts";
+import { ONCE } from "../src/confirm.ts";
 
 const catalog = new URL("../../../../contracts/catalog/", import.meta.url);
 
@@ -53,4 +54,16 @@ test("every generated list is read", () => {
     assert.ok(source.includes(`import * as ${family} from "./gen/allow/${file}";`), file);
     assert.match(source, new RegExp(`const families = \\[[^\\]]*\\b${family}\\b`), file);
   }
+});
+
+test("every operation the catalog says is never replayed is sent once by the kernel", () => {
+  for (const file of readdirSync(catalog)) {
+    let name: string | undefined;
+    for (const line of readFileSync(new URL(file, catalog), "utf8").split("\n")) {
+      name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
+      if (name && /^ {4}replay: never$/.test(line)) assert.ok(ONCE.has(name), name);
+    }
+  }
+  // A pairing's code is drawn once, whatever this checkout's catalog says of it yet.
+  assert.ok(ONCE.has("channel.pair"));
 });
