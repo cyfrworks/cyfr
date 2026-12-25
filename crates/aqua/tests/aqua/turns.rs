@@ -650,6 +650,39 @@ async fn a_step_two_carry_on_lands_once() {
 }
 
 #[tokio::test]
+async fn whoever_is_late_with_a_step_does_not_disturb_the_one_after_it() {
+    const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(Err(WHY))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let work = home.begun().unwrap();
+    let mut late = work(Token::default());
+    assert_eq!(until_it_waits(&mut late).await, None);
+    // Its page is refused. Before it can say so, another carries the turn on
+    // to the step after.
+    let ahead = Arc::new(Mutex::new(None));
+    let kept = ahead.clone();
+    let meanwhile: Meanwhile = Box::new(move || {
+        Box::pin(async move {
+            let mut other = work(Token::default());
+            assert_eq!(until_it_waits(&mut other).await, None);
+            *kept.lock().unwrap() = Some(other);
+        })
+    });
+    *home.owners.meanwhile.lock().unwrap() = Some(meanwhile);
+    home.answers(0, &reads_a_page()).await;
+    assert_eq!(until_it_waits(&mut late).await, Some(Exit::Done));
+    let mut ahead = ahead.lock().unwrap().take().unwrap();
+    home.answers(1, &says("Hello.")).await;
+    assert_eq!(until_it_waits(&mut ahead).await, Some(Exit::Done));
+    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+    assert_eq!(home.read(me(), thread).await, read);
+}
+
+#[tokio::test]
 async fn a_turn_told_to_leave_off_stays_as_it_is_in_its_rows() {
     let home = home(Scripted::default().then(Ok(RunState::Running)));
     let thread = home.say("k1", "Hi").await;
