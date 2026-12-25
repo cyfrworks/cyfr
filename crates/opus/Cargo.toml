@@ -21,7 +21,7 @@ ipnet.workspace = true
 prima.workspace = true
 sanctum.workspace = true
 serde.workspace = true
-tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "sync", "time"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }

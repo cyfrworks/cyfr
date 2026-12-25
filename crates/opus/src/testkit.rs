@@ -121,6 +121,7 @@ impl Scripted {
             function: args.function.clone(),
             state,
             read_scopes: ScopeSet::from_iter([scope]),
+            uncertain_posts: Vec::new(),
         };
         script.runs.insert(run, (scope, view));
         if let Some(key) = op.key() {

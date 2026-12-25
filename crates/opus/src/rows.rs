@@ -10,17 +10,25 @@
 //! read in is its own.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use arca::Store;
 
 use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value};
-use prima::{CardId, Generation, PersonId, RunId, ScopeId, ScopeSet};
+use prima::{CardId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
 use sanctum::CallKey;
 use tokio::sync::Notify;
 
 use crate::core::{Line, Url};
-use crate::runs::{RunEnd, RunEvent, RunState, RunView};
+use crate::runs::{RunEnd, RunEvent, RunState, RunView, UncertainPost};
+
+const EXPIRED: Refusal = Refusal::new(
+    Class::Timeout,
+    Reason::new("attempt_expired"),
+    "What ran this stopped answering.",
+);
 
 /// Who holds the run's one attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +64,15 @@ pub(crate) struct Run {
     pub(crate) holds_credential: bool,
     /// How its attempt closed, and what the close was answered.
     pub(crate) closed: Option<Closed>,
+    /// Until when a runner may still claim the attempt, and, once one has,
+    /// until when the attempt is its runner's without a renewal. Both are
+    /// the store's time, in Unix milliseconds.
+    pub(crate) claim_until: u64,
+    pub(crate) lease_until: u64,
+    /// The posts whose effect nobody knows, in the order they were learned.
+    pub(crate) uncertain: Vec<UncertainPost>,
+    /// Whether its worker service is still to be told to end it.
+    pub(crate) kill_owed: bool,
 }
 
 /// The close of a run's attempt, kept so that the same close asked again
@@ -79,6 +96,26 @@ impl Run {
         }
     }
 
+    /// Ends it when nobody holds its attempt any more at `now`: no runner
+    /// claimed it in time, or the one that did let its lease run out.
+    pub(crate) fn lapse(&mut self, now: u64) {
+        let until = match self.claim {
+            Claim::Assigned => self.claim_until,
+            Claim::Attached { .. } => self.lease_until,
+        };
+        if !self.ended() && now > until {
+            self.end(RunEnd::Failed(EXPIRED));
+            self.kill_owed = true;
+        }
+    }
+
+    /// Writes down a post whose effect nobody knows, once.
+    pub(crate) fn unsure(&mut self, post: UncertainPost) {
+        if !self.uncertain.contains(&post) {
+            self.uncertain.push(post);
+        }
+    }
+
     /// The card it waits at, if any of its calls waits at one.
     pub(crate) fn park(&mut self) {
         if self.ended() {
@@ -98,6 +135,7 @@ impl Run {
             function: self.function.clone(),
             state: self.state.clone(),
             read_scopes: ScopeSet::from_iter([self.scope]),
+            uncertain_posts: self.uncertain.clone(),
         }
     }
 }
@@ -112,6 +150,9 @@ struct Home {
 #[derive(Default)]
 pub(crate) struct Table {
     home: Mutex<Home>,
+    /// The store of this opening, whose time a run's deadlines are read
+    /// against. Opus sets it when it is made, before any run is.
+    clock: OnceLock<Store>,
     /// Rises whenever a run of this opening changes.
     pub(crate) wake: Notify,
 }
@@ -126,6 +167,29 @@ pub struct Rows(pub(crate) Arc<Table>);
 impl Table {
     fn home(&self) -> MutexGuard<'_, Home> {
         self.home.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads time from `store` from now on.
+    pub(crate) fn keep_time(&self, store: &Store) {
+        // The first store it is given is its opening's.
+        let _ = self.clock.set(store.clone());
+    }
+
+    /// The time, as a transaction opened now has it.
+    pub(crate) fn now(&self) -> u64 {
+        self.clock.get().map_or(0, |store| store.now().0)
+    }
+
+    /// The runs whose worker service is still to be told to end them, each
+    /// handed out once.
+    pub(crate) fn owed_kills(&self) -> Vec<RunId> {
+        let mut home = self.home();
+        let owed = home.runs.values_mut().filter(|run| run.kill_owed);
+        owed.map(|run| {
+            run.kill_owed = false;
+            run.id
+        })
+        .collect()
     }
 
     pub(crate) fn insert(&self, run: Run) {
@@ -144,10 +208,13 @@ impl Table {
         id: RunId,
         f: impl FnOnce(&mut Run) -> T,
     ) -> Option<T> {
+        let now = self.now();
         let (found, ended) = {
             let mut home = self.home();
             let run = home.runs.get_mut(&id).filter(|run| run.scope == scope)?;
             let was = run.ended();
+            // A run nobody holds any more is found ended.
+            run.lapse(now);
             (f(run), run.ended() != was)
         };
         if ended {

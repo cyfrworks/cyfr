@@ -34,7 +34,9 @@ use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
 use crate::locus::{now_ms, random, read_attempt_id};
 use crate::rows::{Claim, Closed, Run, Table};
-use crate::runs::{LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, RunEvent};
+use crate::runs::{
+    LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, RunEvent, UncertainPost,
+};
 use crate::tables::OpusTables;
 
 /// How long a pin is good for.
@@ -374,7 +376,7 @@ impl Opus {
                 Some(outcome) if outcome.attempt == attempt.attempt => {
                     let posted = json::write(&Value::Object(args.clone()));
                     let posted = Digest::of(posted.as_bytes());
-                    self.close(of, posted, outcome.end).await
+                    self.close(of, posted, outcome.end, outcome.uncertain).await
                 }
                 _ => unread(),
             },
@@ -435,9 +437,14 @@ impl Opus {
         }
         self.answered(move |tx| {
             let runner = of.runner.clone();
+            let lease_until = tx.now().0 + LEASE_MS;
             let claimed = of.live(tx, true, |run| match &run.claim {
                 Claim::Attached { .. } => {}
-                Claim::Assigned => run.claim = Claim::Attached { runner },
+                // From here it is its runner's, for as long as it renews.
+                Claim::Assigned => {
+                    run.claim = Claim::Attached { runner };
+                    run.lease_until = lease_until;
+                }
             });
             match claimed {
                 Ok(()) => Answer::Ok(object([])),
@@ -452,7 +459,9 @@ impl Opus {
     /// The attempts a runner still holds: its own until its lease's new
     /// end, and any other lost.
     fn renew(tx: &WriteTx<'_>, of: &Of, own: &str, attempts: &[String]) -> Answer {
-        if let Err(why) = of.live(tx, false, |_| ()) {
+        // The attempt is its runner's for one lease more from now.
+        let lease_until = tx.now().0 + LEASE_MS;
+        if let Err(why) = of.live(tx, false, |run| run.lease_until = lease_until) {
             return Answer::refused(why);
         }
         let lease = object([("lease_until", (now_ms() + LEASE_MS).into())]);
@@ -584,6 +593,9 @@ impl Opus {
             url.form()
         );
         let digest = Digest::of(bound.as_bytes());
+        if request.recheck {
+            return self.recheck_pin(of, ask_no, digest).await;
+        }
         let (sanctum, at, asked) = (self.sanctum.clone(), of.clone(), url.clone());
         let decided = self.write(move |tx| {
             let policy = at.live(tx, false, |run| {
@@ -621,41 +633,75 @@ impl Opus {
             Ok(Decided::Answered(answer)) => return answer,
             Err(_) => return Answer::refused("unavailable"),
         };
-        // The keeper asks again as it connects, and that spends the number.
-        let pin = match held.filter(|_| !request.recheck) {
-            Some(pin) => pin,
-            None => {
-                let judged = self.judged(&url).await;
-                let Some(address) = chosen(&judged) else {
-                    return Answer::refused(blocked(&judged));
-                };
-                let Ok(id) = random::<9>() else {
-                    return Answer::refused("unavailable");
-                };
-                Pin {
-                    id: format!("pin_{}", b64::encode_url(&id)),
-                    ask_no,
-                    scheme: url.scheme.to_owned(),
-                    host: url.host.clone(),
-                    address: SocketAddr::new(address, url.port),
-                    expires_at: now_ms() + PIN_MS,
-                }
-            }
+        // A retry after a lost answer is answered the pin it was given.
+        if let Some(pin) = held.filter(|pin| pin.expires_at > now_ms()) {
+            return Answer::Ok(pin.to_json());
+        }
+        let judged = self.judged(&url).await;
+        let Some(address) = chosen(&judged) else {
+            return Answer::refused(blocked(&judged));
         };
-        let spends = request.recheck;
+        let Ok(id) = random::<9>() else {
+            return Answer::refused("unavailable");
+        };
+        let pin = Pin {
+            id: format!("pin_{}", b64::encode_url(&id)),
+            ask_no,
+            scheme: url.scheme.to_owned(),
+            host: url.host.clone(),
+            address: SocketAddr::new(address, url.port),
+            expires_at: now_ms() + PIN_MS,
+        };
         self.answered(move |tx| {
-            let kept = pin.clone();
-            let written = of.live(tx, false, move |run| {
-                run.pins.insert(kept.id.clone(), url);
-                if let Some(line) = run.lines.get_mut(&ask_no) {
-                    line.state = match spends {
-                        true => Asked::Spent,
-                        false => Asked::Allowed(Some(kept)),
-                    };
-                }
+            let now = now_ms();
+            let kept = of.live(tx, false, move |run| {
+                let line = run.lines.get_mut(&ask_no)?;
+                // The first address a number was pinned to is its pin: a
+                // call that looked the host up beside it is answered that.
+                let pin = match &line.state {
+                    Asked::Allowed(Some(first)) if first.expires_at > now => first.clone(),
+                    Asked::Allowed(_) => pin,
+                    _ => return None,
+                };
+                line.state = Asked::Allowed(Some(pin.clone()));
+                run.pins.insert(pin.id.clone(), url);
+                Some(pin)
             });
-            match written {
-                Ok(()) => Answer::Ok(pin.to_json()),
+            match kept {
+                Ok(Some(pin)) => Answer::Ok(pin.to_json()),
+                // Spent or settled otherwise while the host was looked up.
+                Ok(None) => by_number("spent", ask_no),
+                Err(why) => Answer::refused(why),
+            }
+        })
+        .await
+    }
+
+    /// The keeper asks again about a pin as it connects. Nothing is looked
+    /// up: in one transaction the number is found allowed and holding a pin
+    /// for this very request, and is spent. It is answered that pin, once.
+    async fn recheck_pin(&self, of: Of, ask_no: u64, digest: Digest) -> Answer {
+        self.answered(move |tx| {
+            let now = now_ms();
+            let spent = of.live(tx, false, |run| {
+                let standing = core::standing(run.lines.get(&ask_no), digest);
+                let Standing::Allowed(Some(pin)) = standing else {
+                    return Err(standing);
+                };
+                if pin.expires_at <= now {
+                    return Err(Standing::Decide);
+                }
+                if let Some(line) = run.lines.get_mut(&ask_no) {
+                    line.state = Asked::Spent;
+                }
+                Ok(pin)
+            });
+            match spent {
+                Ok(Ok(pin)) => Answer::Ok(pin.to_json()),
+                Ok(Err(standing)) => standing_answer(&standing, ask_no)
+                    // No pin was approved for it, or the one that was has
+                    // run out: there is nothing to connect to.
+                    .unwrap_or_else(|| Answer::refused("denied")),
                 Err(why) => Answer::refused(why),
             }
         })
@@ -862,9 +908,23 @@ impl Opus {
                 sent,
                 until,
             },
-            // Nobody can say whether it was sent: the runner is told so, and
-            // never that it was not.
-            None => named(Answer::refused(LOST)),
+            // Nobody can say whether it was sent: the run keeps that, however
+            // it ends, and the runner is told so, and never that it was not.
+            None => {
+                let post = UncertainPost {
+                    op: "fetch".to_owned(),
+                    key: call_id.clone(),
+                };
+                let (table, scope, run) = (of.table.clone(), of.scope, of.run);
+                let kept = self.write(move |_tx| {
+                    table.of(scope, run, |run| run.unsure(post));
+                    Ok(())
+                });
+                match kept.await {
+                    Ok(()) => named(Answer::refused(LOST)),
+                    Err(_) => named(Answer::refused("unavailable")),
+                }
+            }
         }
     }
 
@@ -958,7 +1018,13 @@ impl Opus {
 
     /// Ends the run as its attempt closed. The same close posted again,
     /// when its answer was lost on the way, is answered as it was.
-    async fn close(&self, of: Of, posted: Digest, end: End) -> Answer {
+    async fn close(
+        &self,
+        of: Of,
+        posted: Digest,
+        end: End,
+        uncertain: Vec<prima::locus::host_api::Uncertain>,
+    ) -> Answer {
         self.answered(move |tx| {
             if let Some(answer) = of.closed_as(tx, posted) {
                 return answer;
@@ -985,6 +1051,14 @@ impl Opus {
                     }
                 };
                 run.end(end);
+                // What its runner could not vouch for stays beside what it
+                // returned, with what the home could not vouch for itself.
+                for post in uncertain {
+                    run.unsure(UncertainPost {
+                        op: post.op,
+                        key: post.key,
+                    });
+                }
                 run.closed = Some(Closed {
                     outcome: posted,
                     answer: answer.clone(),

@@ -102,6 +102,20 @@ pub struct RunView {
     pub state: RunState,
     /// Everything it drew on.
     pub read_scopes: ScopeSet,
+    /// The posts it made whose effect nobody knows. They stay with the run
+    /// however it ended: an outcome says what the function returned, and
+    /// not that everything it asked for is known to have happened or not.
+    pub uncertain_posts: Vec<UncertainPost>,
+}
+
+/// One post of a run whose effect is not known: the request may have gone
+/// out, and nobody asks again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UncertainPost {
+    /// What was posted: `fetch` for a request, or the host call's name.
+    pub op: String,
+    /// The post's own id: a request's call id or its pin's, a call's nonce.
+    pub key: String,
 }
 
 /// One thing a run said while it ran.
@@ -183,11 +197,13 @@ impl Runs<'_> {
                 let stopped = self.opus.rows.of(tx.scope(), id, |run| {
                     let live = !run.ended();
                     run.end(RunEnd::Stopped);
+                    // Its worker service is told once this has committed:
+                    // nothing leaves the home for a stop that did not.
+                    run.kill_owed |= live;
                     live
                 });
                 if stopped == Some(true) {
                     tx.signal(RUN_ENDED);
-                    self.opus.kill(id);
                 }
                 Ok(())
             }
@@ -263,6 +279,10 @@ impl Opus {
                 rates: BTreeMap::new(),
                 holds_credential: false,
                 closed: None,
+                claim_until: tx.now().0 + CLAIM_MS,
+                lease_until: 0,
+                uncertain: Vec::new(),
+                kill_owed: false,
             });
             athanor.signal(RUN_STARTED);
             Ok(Admission {
@@ -365,11 +385,29 @@ impl Opus {
         }
     }
 
-    /// Ends the run on its worker service, without waiting to hear of it.
-    fn kill(&self, id: RunId) {
-        let locus = self.locus.clone();
-        let execution = execution_id(self.sanctum.store().home(), id);
-        let killed = async move { drop(locus.kill(&execution).await) };
-        self.sanctum.tasks().effect("opus.kill", Box::pin(killed));
+    /// Tells the worker service to end each run that was ended here, every
+    /// time an end has committed and until `token` is cancelled.
+    pub(crate) fn kills(&self) -> prima::task::Work {
+        let (locus, rows) = (self.locus.clone(), self.rows.clone());
+        let store = self.sanctum.store().clone();
+        Box::new(move |token| {
+            let (locus, rows, home) = (locus.clone(), rows.clone(), store.home());
+            let mut ended = store.signal(RUN_ENDED);
+            Box::pin(async move {
+                loop {
+                    for run in rows.owed_kills() {
+                        drop(locus.kill(&execution_id(home, run)).await);
+                    }
+                    tokio::select! {
+                        () = token.cancelled() => return prima::task::Exit::Done,
+                        changed = ended.changed() => {
+                            if changed.is_err() {
+                                return prima::task::Exit::Done;
+                            }
+                        }
+                    }
+                }
+            })
+        })
     }
 }

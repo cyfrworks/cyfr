@@ -258,12 +258,12 @@ async fn the_web_reagent_s_request_waits_at_its_address_card_and_is_pinned_once_
     // The keeper asks once more as it connects, which spends the number.
     let recheck = format!(r#"{{"ask_no":1,"purpose":"fetch","recheck":true,"url":"{url}"}}"#);
     let rechecked = runner.call(Callback::EgressPin, &recheck).await.ok();
-    assert_eq!(rechecked.get("ip"), pinned.get("ip"));
-    assert_ne!(rechecked.get("id"), pinned.get("id"));
-    assert_eq!(
-        runner.call(Callback::EgressPin, &recheck).await.refused().0,
-        "spent"
-    );
+    // It is the pin that was approved, and its host was looked up once.
+    assert_eq!(rechecked, pinned);
+    assert_eq!(home.hosts.looked_up(), ["page.test"]);
+    let spent = runner.call(Callback::EgressPin, &recheck).await;
+    assert_eq!(spent.refused().0, "spent");
+    assert_eq!(home.hosts.looked_up(), ["page.test"]);
 
     // A redirect stays where its request went.
     let from = rechecked.get("id").unwrap().as_text().unwrap();
@@ -1140,4 +1140,211 @@ async fn a_call_whose_framing_says_two_things_is_refused_and_its_connection_ende
     let two = "POST /host/v1/nothing HTTP/1.1\r\ncontent-length: 0\r\n\r\n".repeat(2);
     let answered = raw(&home, &two).await;
     assert_eq!(answered.matches("HTTP/1.1 404 ").count(), 1);
+}
+
+#[tokio::test]
+async fn a_pin_is_connected_to_once_however_many_ask_again_at_once() {
+    let (home, mut worker) = home(vec![LineAnswer::Allow; 4], FakeCustody::default()).await;
+    let (_, started, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let url = "https://example.com/";
+    let recheck = |ask_no: u64, url: &str| {
+        format!(r#"{{"ask_no":{ask_no},"purpose":"fetch","recheck":true,"url":"{url}"}}"#)
+    };
+    // Asked again before any pin was approved, there is nothing to connect
+    // to, and nothing is looked up for it.
+    let early = runner.call(Callback::EgressPin, &recheck(1, url)).await;
+    assert_eq!(early.refused().0, "denied");
+    assert!(home.hosts.looked_up().is_empty());
+
+    let pinned = runner.call(Callback::EgressPin, &pin(1, url)).await.ok();
+    // Another request is not this number's.
+    let elsewhere = recheck(1, "https://example.com/other");
+    let other = runner.call(Callback::EgressPin, &elsewhere).await;
+    assert_eq!(other.refused().0, "call_mismatch");
+    // Two ask at once, each on a connection of its own.
+    let mut beside = Runner::of(&home.opus, &started, "run_one");
+    let asked = recheck(1, url);
+    let (one, other) = tokio::join!(
+        runner.call(Callback::EgressPin, &asked),
+        beside.call(Callback::EgressPin, &asked)
+    );
+    // Whichever came first.
+    let (connected, refused) = match one {
+        Reply::Ok(_) => (one, other),
+        _ => (other, one),
+    };
+    assert_eq!(connected.ok(), pinned);
+    assert_eq!(refused.refused().0, "spent");
+    assert_eq!(home.hosts.looked_up(), ["example.com"]);
+}
+
+#[tokio::test]
+async fn a_request_of_unknown_fate_stays_with_its_run_however_the_run_ends() {
+    let post = |op: &str, key: &str| opus::UncertainPost {
+        op: op.to_owned(),
+        key: key.to_owned(),
+    };
+    let unsure = |class| prima::Refusal::new(class, prima::Reason::new("send_unsure"), "Perhaps.");
+    let custody = FakeCustody::default()
+        .answers(Err(unsure(Class::Timeout)))
+        .answers(Err(unsure(Class::Uncertain)));
+    let (home, mut worker) = home(vec![LineAnswer::Allow; 2], custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+
+    // The teller ran out of time, and the function went on to return.
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let lost = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert_eq!(lost.refused().0, "lost");
+    assert_eq!(
+        home.run(run).await.unwrap().uncertain_posts,
+        [post("fetch", CALL_ONE)]
+    );
+    // Its runner could not vouch for a post of its own either.
+    let outcome = completed(&runner, 200).replace(
+        r#""uncertain":[]"#,
+        r#""uncertain":[{"key":"n_storage","op":"storage"}]"#,
+    );
+    let output = value(r#"{"ok":{"status":200}}"#);
+    assert_eq!(runner.call(Callback::Complete, &outcome).await.ok(), output);
+    let view = home.run(run).await.unwrap();
+    assert_eq!(view.state, RunState::Ended(RunEnd::Completed(output)));
+    assert_eq!(
+        view.uncertain_posts,
+        [post("fetch", CALL_ONE), post("storage", "n_storage")]
+    );
+
+    // The teller could not tell, and the function failed.
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let lost = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_TWO, ""))
+        .await;
+    assert_eq!(lost.refused().0, "lost");
+    let failed = format!(
+        r#"{{"outcome":{{"abandoned":false,"attempt":"{}","error":"boom","execution_id":"{}","fence":1,
+        "status":"failed","uncertain":[]}}}}"#,
+        runner.attempt.attempt, runner.attempt.execution_id
+    );
+    assert_eq!(
+        runner.call(Callback::Fail, &failed).await.ok(),
+        value(r#""boom""#)
+    );
+    let view = home.run(run).await.unwrap();
+    assert!(matches!(view.state, RunState::Ended(RunEnd::Failed(_))));
+    assert_eq!(view.uncertain_posts, [post("fetch", CALL_TWO)]);
+}
+
+/// How the run ended, when it ended because nobody held its attempt.
+async fn expired(home: &Home, run: prima::RunId) -> bool {
+    let state = home.run(run).await.unwrap().state;
+    matches!(state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "attempt_expired")
+}
+
+#[tokio::test]
+async fn an_attempt_no_runner_claims_in_time_is_nobody_s() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let run = home.start(HTTP, "api#fetch", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    home.clock.advance_ms(30_000);
+    assert!(home.holds(run).await);
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    home.clock.advance_ms(1);
+    // No caller is believed to be it, and it is no longer running.
+    assert!(!home.holds(run).await);
+    assert!(expired(&home, run).await);
+    let mut late = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(late.attach(&started).await.refused().0, "ended");
+}
+
+#[tokio::test]
+async fn an_attempt_is_its_runner_s_for_as_long_as_it_renews() {
+    let custody = FakeCustody::default().answers(Err(prima::Refusal::new(
+        Class::Timeout,
+        prima::Reason::new("send_timeout"),
+        "Too long.",
+    )));
+    let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let lost = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert_eq!(lost.refused().0, "lost");
+    // Attached, it is no longer held to the time it had to claim.
+    home.clock.advance_ms(170_000);
+    assert!(home.holds(run).await);
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, runner.attempt.attempt);
+    runner.call(Callback::Renew, &renew).await.ok();
+    // Past its first lease, and within the one it renewed.
+    home.clock.advance_ms(170_000);
+    assert!(home.holds(run).await);
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    let rate = r#"{"bucket":"b"}"#;
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.ok(),
+        value("true")
+    );
+
+    // It renews no more: at its lease's end it is nobody's.
+    home.clock.advance_ms(10_001);
+    assert!(!home.holds(run).await);
+    assert!(expired(&home, run).await);
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.refused().0,
+        "ended"
+    );
+    assert_eq!(
+        runner.call(Callback::Renew, &renew).await.refused().0,
+        "ended"
+    );
+    // What nobody could vouch for is still its.
+    let posts = home.run(run).await.unwrap().uncertain_posts;
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].key, CALL_ONE);
+}
+
+#[tokio::test]
+async fn the_worker_service_is_told_to_end_a_run_only_once_its_end_has_committed() {
+    use arca::Lane;
+    use sanctum::testing::athanor_of;
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    home.opus.start();
+    let (_cancel, kills) = home.tasks.take("opus.kills").expect("Opus tells of ends");
+    tokio::spawn(kills);
+    let (first, _, _) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let (second, _, _) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+
+    // A stop in a transaction that does not commit reaches nobody.
+    let (opus, me) = (home.opus.clone(), home.me);
+    let undone = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me));
+        opus.runs().end(&tx.athanor(&grant), first)?;
+        Err::<(), _>(prima::Refusal::new(
+            Class::Conflict,
+            prima::Reason::new("undone"),
+            "Not this time.",
+        ))
+    });
+    assert!(undone.await.is_err());
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(200), worker.killed.recv());
+    assert!(waited.await.is_err(), "nothing leaves the home for it");
+
+    // One that commits is told to the worker service.
+    home.stop(second).await;
+    let wait = std::time::Duration::from_secs(5);
+    let mut told = Vec::new();
+    while let Ok(Some(killed)) = tokio::time::timeout(wait, worker.killed.recv()).await {
+        told.push(killed);
+        if told
+            .iter()
+            .any(|killed| killed.ends_with(&second.to_string()))
+        {
+            break;
+        }
+    }
+    assert!(
+        told.iter()
+            .any(|killed| killed.ends_with(&second.to_string()))
+    );
 }

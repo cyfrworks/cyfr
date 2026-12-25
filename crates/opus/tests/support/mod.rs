@@ -103,6 +103,8 @@ pub struct Started {
 pub struct Worker {
     pub url: String,
     pub started: mpsc::UnboundedReceiver<Started>,
+    /// The id of each run it was told to end.
+    pub killed: mpsc::UnboundedReceiver<String>,
 }
 
 impl Worker {
@@ -110,13 +112,14 @@ impl Worker {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (starts, started) = mpsc::unbounded_channel();
+        let (kills, killed) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let mut stream = BufReader::new(stream);
                 let Some((first, headers, body)) = message(&mut stream).await else {
                     continue;
                 };
-                let answer = Self::answer(&first, &headers, &body, &starts);
+                let answer = Self::answer(&first, &headers, &body, &starts, &kills);
                 let answer = format!(
                     "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{answer}",
                     answer.len()
@@ -124,7 +127,11 @@ impl Worker {
                 let _ = stream.write_all(answer.as_bytes()).await;
             }
         });
-        Self { url, started }
+        Self {
+            url,
+            started,
+            killed,
+        }
     }
 
     fn answer(
@@ -132,6 +139,7 @@ impl Worker {
         headers: &[(String, String)],
         body: &[u8],
         starts: &mpsc::UnboundedSender<Started>,
+        kills: &mpsc::UnboundedSender<String>,
     ) -> String {
         let worker = root().worker_key(SERVICE).ok().unwrap();
         let header = &headers
@@ -175,6 +183,10 @@ impl Worker {
                 starts.send(started).ok();
                 envelope::write_ok(&Value::Bool(true))
             }
+            "kill" => {
+                kills.send(text("execution_id")).ok();
+                envelope::write_ok(&Value::Bool(true))
+            }
             _ => envelope::write_ok(&Value::Bool(true)),
         }
     }
@@ -207,6 +219,10 @@ pub struct Home {
     /// What the Gate of this opening is told of entries and of runs.
     pub facts: compendium::ports::Facts,
     pub fences: opus::ports::Fences,
+    /// The store's clock, which a test moves by hand.
+    pub clock: arca::testkit::Clock,
+    /// The work the home's parts started, which a test runs.
+    pub tasks: Arc<sanctum::testing::Inline>,
     pub me: PersonId,
 }
 
@@ -228,7 +244,11 @@ impl Home {
         let (entries, runs) = (compendium::Rows::default(), opus::Rows::default());
         let facts = compendium::ports::Facts::new(&entries);
         let fences = opus::ports::Fences::new(&runs);
+        let clock = arca::testkit::clock();
+        let tasks = Arc::new(sanctum::testing::Inline::default());
         let sanctum = Arc::new(AllowGate::lines(lines).sanctum(Parts {
+            clock: clock.clone(),
+            tasks: tasks.clone(),
             catalog: opus::ops::declare(Catalog::default()),
             custody: custody.custody(),
             entries: Arc::new(facts.clone()),
@@ -266,6 +286,8 @@ impl Home {
             hosts,
             facts,
             fences,
+            clock,
+            tasks,
             me,
         }
     }

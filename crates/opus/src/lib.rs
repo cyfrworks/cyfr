@@ -35,7 +35,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
 pub use rows::Rows;
-pub use runs::{RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs};
+pub use runs::{
+    RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs, UncertainPost,
+};
 
 /// Opus's tables, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>();
@@ -70,6 +72,7 @@ impl Opus {
         quota: Arc<dyn Quota>,
         rows: Rows,
     ) -> Self {
+        rows.0.keep_time(sanctum.store());
         Self {
             rows: rows.0,
             sanctum,
@@ -103,7 +106,11 @@ impl Opus {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts Opus's own consumers. It has none: whoever hears that a card
-    /// was settled tells its runs (`Runs::card_settled`).
-    pub fn start(&self) {}
+    /// Starts what Opus does by itself: telling the worker service to end
+    /// each run that was ended here, once that end has committed. It has no
+    /// consumer: whoever hears that a card was settled tells its runs
+    /// (`Runs::card_settled`).
+    pub fn start(&self) {
+        self.sanctum.tasks().run("opus.kills", self.kills());
+    }
 }
