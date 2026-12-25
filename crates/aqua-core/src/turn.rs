@@ -957,6 +957,7 @@ mod tests {
             ..idle()
         };
         let printed = format!("{secret:?} {:?}", secret.transcript);
-        assert!(!printed.contains("hunter2"), "{printed}");
+        // Nor is it here, when it is.
+        assert!(!printed.contains("hunter2"));
     }
 }
