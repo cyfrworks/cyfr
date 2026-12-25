@@ -68,7 +68,7 @@ impl Prepared {
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 egress: d.egress(),
             },
-            locus: d.locus.take().map(|locus| locus.endpoint),
+            locus: d.locus.take(),
         })
     }
 }

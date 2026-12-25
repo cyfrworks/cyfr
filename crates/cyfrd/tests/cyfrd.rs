@@ -262,8 +262,15 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
 fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     let place = Place::new();
     let told = teller(&place.at("run/teller.sock"));
-    let at = port();
-    let description = place.describes(at, &json!({ "status_fd": 5 }));
+    let (at, host) = (port(), port());
+    let locus = json!({
+        "worker": "http://127.0.0.1:1",
+        "service": "wrk_home",
+        "host_api": format!("http://127.0.0.1:{host}"),
+        "host_bind": format!("127.0.0.1:{host}"),
+        "secret": "07".repeat(32),
+    });
+    let description = place.describes(at, &json!({ "status_fd": 5, "locus": locus }));
     let started = Started::open(&place, &description);
     let here: SocketAddr = ([127, 0, 0, 1], at).into();
     let there = place.at("run/http.sock");
@@ -276,6 +283,9 @@ fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     assert_eq!(asks(local(), "home.example", "/nothing"), elsewhere);
     assert_eq!(asks(hosted(), "home.example", "/nothing"), no_page);
     assert_eq!(asks(hosted(), "localhost", "/nothing"), elsewhere);
+    // And to the runners of its Locus, who have no screen to ask for.
+    let runner = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], host))).unwrap();
+    assert_eq!(asks(runner, "127.0.0.1", "/"), no_page);
     let mode = std::fs::metadata(&there).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o660);
 

@@ -42,12 +42,6 @@ pub(crate) struct HomeSocket {
     pub(crate) hosts: Vec<String>,
 }
 
-/// The home's Locus, and where its runners call the home back.
-pub(crate) struct Locus {
-    pub(crate) endpoint: LocusEndpoint,
-    pub(crate) host_bind: SocketAddr,
-}
-
 /// One home's description. It is read once, whole, and nothing overrides a
 /// field of it.
 pub(crate) struct Description {
@@ -73,8 +67,10 @@ pub(crate) struct Description {
     pub(crate) private_hosts: Vec<String>,
     /// The descriptor its supervisor hears it on.
     pub(crate) status_fd: Option<u32>,
-    /// None for a home that runs nothing.
-    pub(crate) locus: Option<Locus>,
+    /// Where the home's Locus is. None for a home that runs nothing.
+    pub(crate) locus: Option<LocusEndpoint>,
+    /// Where the runners of that Locus call the home back.
+    pub(crate) host_bind: Option<SocketAddr>,
 }
 
 fn refused(why: impl Into<String>) -> Stop {
@@ -312,7 +308,8 @@ impl Description {
         let private_hosts = fields.may("private_hosts", HOSTS, private_hosts)?;
         let private_hosts = private_hosts.unwrap_or_default();
         let locus = fields.may("locus", "", Some)?;
-        let locus = locus.map(|locus| Locus::of(locus, &private_hosts));
+        let locus = locus.map(|locus| endpoint(locus, &private_hosts));
+        let (locus, host_bind) = locus.transpose()?.unzip();
         let status_fd = |value: Value| {
             let number = u32::try_from(value.as_integer()?).ok()?;
             // The first three are a process's own.
@@ -333,7 +330,8 @@ impl Description {
             telegram_api: fields.may("telegram_api", "is no address", text)?,
             private_hosts,
             status_fd: fields.may("status_fd", "is not a descriptor's number", status_fd)?,
-            locus: locus.transpose()?,
+            locus,
+            host_bind,
         };
         fields.end()?;
         Ok(description)
@@ -342,7 +340,7 @@ impl Description {
     /// Where the home's requests may go.
     pub(crate) fn egress(&self) -> EgressPolicy {
         match &self.locus {
-            Some(locus) => locus.endpoint.egress.clone(),
+            Some(locus) => locus.egress.clone(),
             None => EgressPolicy {
                 private_hosts: self.private_hosts.clone(),
                 own: Vec::new(),
@@ -368,50 +366,47 @@ impl Description {
     }
 }
 
-impl Locus {
-    fn of(value: Value, private_hosts: &[String]) -> Result<Self, Stop> {
-        const URL: &str = "is not an http address";
-        let mut fields = Fields::of("locus.", value)?;
-        let url = |value| {
-            let url = text(value)?;
-            envelope::base_url(&url)?
-                .starts_with("http://")
-                .then_some(url)
-        };
-        let secret = |value: Value| {
-            let secret = Secret::new(text(value)?);
-            decode_hex::<32>(secret.expose_secret()).map(Secret::new)
-        };
-        let worker = fields.need("worker", URL, url)?;
-        let service = fields.need("service", "is no name", text)?;
-        let host_api = fields.need("host_api", URL, url)?;
-        let host_bind = fields.need("host_bind", ADDRESS, socket_address)?;
-        let root = Root::new(fields.need("secret", "is not 32 bytes in hex", secret)?);
-        // Whoever reaches it is asked for its attempt's keys, and only the
-        // island's own network has a reason to reach it.
-        if !is_internal(host_bind.ip()) {
-            return Err(fields.wrong("host_bind", "is not an address of a network of its own"));
-        }
-        fields.end()?;
-        // What Locus and the home answer each other on is no run's to reach.
-        let authority = worker.trim_start_matches("http://").trim_end_matches('/');
-        let served = authority.parse::<SocketAddr>().map(|at| at.ip()).ok();
-        let own = [Some(host_bind.ip()), served].into_iter().flatten();
-        let egress = EgressPolicy {
-            private_hosts: private_hosts.to_vec(),
-            own: own.map(IpAddr::into).collect(),
-        };
-        Ok(Self {
-            endpoint: LocusEndpoint {
-                worker,
-                service,
-                host_api,
-                root,
-                egress,
-            },
-            host_bind,
-        })
+/// The home's Locus, and the address its runners call the home back at.
+fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, SocketAddr), Stop> {
+    const URL: &str = "is not an http address";
+    let mut fields = Fields::of("locus.", value)?;
+    let url = |value| {
+        let url = text(value)?;
+        envelope::base_url(&url)?
+            .starts_with("http://")
+            .then_some(url)
+    };
+    let secret = |value: Value| {
+        let secret = Secret::new(text(value)?);
+        decode_hex::<32>(secret.expose_secret()).map(Secret::new)
+    };
+    let worker = fields.need("worker", URL, url)?;
+    let service = fields.need("service", "is no name", text)?;
+    let host_api = fields.need("host_api", URL, url)?;
+    let host_bind = fields.need("host_bind", ADDRESS, socket_address)?;
+    let root = Root::new(fields.need("secret", "is not 32 bytes in hex", secret)?);
+    // Whoever reaches it is asked for its attempt's keys, and only the
+    // island's own network has a reason to reach it.
+    if !is_internal(host_bind.ip()) {
+        return Err(fields.wrong("host_bind", "is not an address of a network of its own"));
     }
+    fields.end()?;
+    // What Locus and the home answer each other on is no run's to reach.
+    let authority = worker.trim_start_matches("http://").trim_end_matches('/');
+    let served = authority.parse::<SocketAddr>().map(|at| at.ip()).ok();
+    let own = [Some(host_bind.ip()), served].into_iter().flatten();
+    let egress = EgressPolicy {
+        private_hosts: private_hosts.to_vec(),
+        own: own.map(IpAddr::into).collect(),
+    };
+    let endpoint = LocusEndpoint {
+        worker,
+        service,
+        host_api,
+        root,
+        egress,
+    };
+    Ok((endpoint, host_bind))
 }
 
 #[cfg(test)]
@@ -504,9 +499,8 @@ pub(crate) mod tests {
         assert_eq!(whole.egress().private_hosts, ["models.lan", "10.0.0.7"]);
         let own: Vec<_> = whole.egress().own.iter().map(ToString::to_string).collect();
         assert_eq!(own, ["127.0.0.1/32", "127.0.0.1/32"]);
-        let locus = whole.locus.unwrap();
-        assert_eq!(locus.host_bind.port(), 4001);
-        assert_eq!(locus.endpoint.service, "wrk_home");
+        assert_eq!(whole.host_bind.unwrap().port(), 4001);
+        assert_eq!(whole.locus.unwrap().service, "wrk_home");
     }
 
     #[test]

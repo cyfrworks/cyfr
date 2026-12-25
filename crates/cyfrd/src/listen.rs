@@ -80,8 +80,8 @@ impl Listeners {
         if let Some(HomeSocket { socket: path, .. }) = &description.home {
             bound.home = Some(socket(path)?);
         }
-        if let Some(locus) = &description.locus {
-            bound.host = Some(tcp(locus.host_bind).await?);
+        if let Some(bind) = description.host_bind {
+            bound.host = Some(tcp(bind).await?);
         }
         Ok(bound)
     }
