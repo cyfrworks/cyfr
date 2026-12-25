@@ -47,7 +47,7 @@ fn a_domain_comes_after_those_it_refers_to() {
 }
 
 /// Every way a home ends by itself, by the name `host_control.json` gives it.
-/// One that is an end of the process's own is in `tests/cyfrd/ends.rs`.
+/// One that ends cleanly is in `tests/cyfrd/ends.rs` with the others.
 fn stop(end: &str) -> Option<Stop> {
     let generation = |number| prima::Generation::new(number).unwrap();
     let migration = || ("sanctum".to_owned(), "0009_later".to_owned());
@@ -107,7 +107,8 @@ fn whoever_starts_it_is_told_whether_to_again() {
             None => clean.push((why, code)),
         }
     }
-    assert_eq!(clean, [("drained", 0), ("supervisor_gone", 0)]);
+    let ends = ["drained", "supervisor_gone", "stopped_before_open"];
+    assert_eq!(clean, ends.map(|end| (end, 0)));
     // Each code there is has an end, and says what is done after it.
     let exits = vectors.cases("exits").iter();
     let exits: Vec<_> = exits
@@ -122,6 +123,9 @@ fn whoever_starts_it_is_told_whether_to_again() {
     ];
     assert_eq!(exits, told);
     assert_eq!(codes, exits.iter().map(|(code, _)| *code).collect());
+    // Whatever else ends one is a fault to who started it.
+    let unlisted = vectors.section("exits_unlisted");
+    assert_eq!(*unlisted, json!({ "code": told[1].1, "signal": told[1].1 }));
 }
 
 #[test]

@@ -7,20 +7,24 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::convert::Infallible;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, IoSlice};
 use std::net::IpAddr;
-use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixListener as StdListener;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use emissary::AsyncConn;
 use prima::task::{BoxFuture, Exit, Tasks as _, Token};
 use prima::{AcceptedIngress, Ingress, Peer};
+use rustix::net::{SocketType, sockopt};
 use rustix::process::{PidfdFlags, PidfdGetfdFlags, geteuid, getpid, pidfd_getfd, pidfd_open};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, UnixListener};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::sleep;
 
 use crate::description::{At, Description, Limits};
@@ -32,6 +36,53 @@ const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 
 /// The bytes of one connection, whichever kind of socket it is of.
 pub(crate) type Connection = Box<dyn AsyncConn>;
+
+/// A connection that was let in, with its places. Whoever it is handed on to
+/// has them with it, and gives them back by closing it.
+struct Held {
+    connection: Connection,
+    _places: (OwnedSemaphorePermit, OneOf),
+}
+
+impl AsyncRead for Held {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.connection).poll_read(cx, into)
+    }
+}
+
+impl AsyncWrite for Held {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.connection).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.connection).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.connection).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.connection).poll_write_vectored(cx, bytes)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.connection.is_write_vectored()
+    }
+}
 
 /// A connection that was let in.
 pub(crate) enum LetIn {
@@ -66,11 +117,13 @@ enum Way {
     /// These alone may forward to the home.
     Proxy(Vec<IpAddr>),
     Tunnel,
-    Home,
+    /// The machine's own user, as which the daemon that starts homes runs,
+    /// and the home's, which this is.
+    Home(u32),
     Runners,
 }
 
-fn unbound(what: String) -> impl FnOnce(std::io::Error) -> Stop {
+fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
     move |why| Stop::Unavailable(format!("{what} cannot be listened at: {why}"))
 }
 
@@ -113,12 +166,56 @@ pub(crate) fn given(number: u32) -> Result<StdListener, Stop> {
         rustix::io::Errno::BADF => refused("was not handed over".to_owned()),
         why => refused(format!("cannot be copied (pidfd_getfd): {why}")),
     })?;
-    let listens = rustix::net::sockopt::socket_acceptconn(&copy).unwrap_or(false);
+    let streams = sockopt::socket_type(&copy) == Ok(SocketType::STREAM);
+    let listens = streams && sockopt::socket_acceptconn(&copy) == Ok(true);
     let listener = StdListener::from(copy);
     if !listens || listener.local_addr().is_err() {
-        return Err(refused("is no socket that is listened at".to_owned()));
+        let why = "is no Unix stream socket that is listened at";
+        return Err(refused(why.to_owned()));
     }
     Ok(listener)
+}
+
+/// Whether both name one place in one folder, however each spells the
+/// folder.
+fn is_one_place(one: &Path, other: &Path) -> bool {
+    let folder = |path: &Path| {
+        let about = std::fs::metadata(path.parent()?).ok()?;
+        Some((about.dev(), about.ino()))
+    };
+    let (its, others) = (folder(one), folder(other));
+    one == other || (one.file_name() == other.file_name() && its.is_some() && its == others)
+}
+
+/// Fails if two of the sockets `description` names are one, whichever was
+/// made already: a home that makes its own takes the place of what is there,
+/// which would be the teller's, or the one it was handed.
+pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
+    let mut places = vec![("teller".to_owned(), description.teller.clone())];
+    for listener in &description.listeners {
+        let member = listener.member();
+        let path = match &listener.at {
+            At::Address(_) => continue,
+            At::Socket(path) => path.clone(),
+            At::Given(number) => {
+                let handed = given(*number)?.local_addr().ok();
+                let bound = handed.as_ref().and_then(|at| at.as_pathname());
+                // One of no path has no place that another could take.
+                let Some(bound) = bound else { continue };
+                if !bound.is_absolute() {
+                    let why = "is of a socket whose path is not from the root";
+                    return Err(Stop::Refused(format!("the description: {member} {why}")));
+                }
+                bound.to_owned()
+            }
+        };
+        if let Some((other, _)) = places.iter().find(|(_, it)| is_one_place(it, &path)) {
+            let why = format!("the description: {member} is where {other} is");
+            return Err(Stop::Refused(why));
+        }
+        places.push((member, path));
+    }
+    Ok(())
 }
 
 fn adopted(number: u32) -> Result<UnixListener, Stop> {
@@ -143,7 +240,7 @@ impl On {
 
     /// The next connection, and who is at its other end as the kernel has
     /// it.
-    async fn next(&self) -> std::io::Result<(Connection, Peer)> {
+    async fn next(&self) -> io::Result<(Connection, Peer)> {
         match self {
             Self::Tcp(listener) => {
                 let (stream, peer) = listener.accept().await?;
@@ -167,7 +264,7 @@ impl Listeners {
                 Ingress::Loopback => Way::Loopback,
                 Ingress::Proxy => Way::Proxy(description.trusted_proxies.clone()),
                 Ingress::Tunnel => Way::Tunnel,
-                Ingress::HomeSocket => Way::Home,
+                Ingress::HomeSocket => Way::Home(geteuid().as_raw()),
             };
             let on = On::bind(&listener.at).await?;
             doors.push(Door { on, way });
@@ -216,7 +313,7 @@ impl Way {
             Self::Loopback => "loopback",
             Self::Proxy(_) => "proxy",
             Self::Tunnel => "tunnel",
-            Self::Home => "home",
+            Self::Home(_) => "home",
             Self::Runners => "host",
         }
     }
@@ -228,10 +325,8 @@ impl Way {
                 let peer = peer.ip().to_canonical();
                 trusted.iter().any(|it| it.to_canonical() == peer)
             }
-            // The daemon that starts homes as users of their own runs as the
-            // machine's.
-            (Self::Home, Peer::Process { uid }) => *uid == 0 || *uid == geteuid().as_raw(),
-            (Self::Proxy(_), Peer::Process { .. }) | (Self::Home, Peer::Address(_)) => false,
+            (Self::Home(own), Peer::Process { uid }) => *uid == 0 || uid == own,
+            (Self::Proxy(_), Peer::Process { .. }) | (Self::Home(_), Peer::Address(_)) => false,
             (Self::Loopback | Self::Tunnel | Self::Runners, _) => true,
         }
     }
@@ -242,7 +337,7 @@ impl Way {
             Self::Loopback => Ingress::Loopback,
             Self::Proxy(_) => Ingress::Proxy,
             Self::Tunnel => Ingress::Tunnel,
-            Self::Home => Ingress::HomeSocket,
+            Self::Home(_) => Ingress::HomeSocket,
             Self::Runners => return LetIn::Runner(connection),
         };
         LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection))
@@ -338,12 +433,12 @@ impl Accepts {
             let Some(one) = self.peers.one(Who::from(&peer)) else {
                 continue;
             };
-            let answered = (self.answers)(way.seals(peer, connection));
-            let work = async move {
-                answered.await;
-                drop((room, one));
-            };
-            self.connections.effect("connection", Box::pin(work));
+            let held = Box::new(Held {
+                connection,
+                _places: (room, one),
+            });
+            let answered = (self.answers)(way.seals(peer, held));
+            self.connections.effect("connection", answered);
         }
     }
 }

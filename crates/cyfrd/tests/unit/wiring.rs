@@ -67,7 +67,7 @@ async fn bytes_that_nobody_holds_go_when_the_home_starts_and_now_and_then_after(
 
     abandons(&store, "let go of since").await;
     tokio::time::sleep(COLLECT_EVERY / 2).await;
-    assert!(root.names().contains(&"domains.blobs".to_owned()));
+    assert!(root.names().contains(&"files.blobs".to_owned()));
     tokio::time::sleep(COLLECT_EVERY).await;
     assert_eq!(store.collect().await, Ok(0));
     let deadline = Instant::now() + Duration::from_secs(10);

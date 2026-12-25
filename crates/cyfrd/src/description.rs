@@ -22,6 +22,8 @@ use prima::locus::worker::Root;
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::secret::Secret;
 use prima::{HomeId, Ingress};
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject as _;
 
 use crate::opening::Stop;
 
@@ -215,11 +217,20 @@ fn texts(value: Value) -> Option<Vec<String>> {
     }
 }
 
-/// A path from the root, with no step back in it.
+/// A path from the root, with no step back in it and nothing that no path
+/// has.
 fn path(value: Value) -> Option<PathBuf> {
-    let path = PathBuf::from(text(value)?);
+    let path = PathBuf::from(text(value).filter(|it| !it.contains('\0'))?);
     let back = path.components().any(|it| it.as_os_str() == "..");
     (path.is_absolute() && !back).then_some(path)
+}
+
+/// The most bytes the path of a socket spans: the kernel keeps 108, the NUL
+/// at its end among them.
+pub(crate) const MAX_SOCKET_PATH_BYTES: usize = 107;
+
+fn socket_path(value: Value) -> Option<PathBuf> {
+    path(value).filter(|it| it.as_os_str().len() <= MAX_SOCKET_PATH_BYTES)
 }
 
 fn socket_address(value: Value) -> Option<SocketAddr> {
@@ -268,13 +279,24 @@ fn descriptor_number(value: Value) -> Option<u32> {
 }
 
 const HOSTS: &str = "is not a list of host names, each once";
+const HOST: &str = "is not a list of the one name the home has there";
 const PATH: &str = "is not a path from the root";
+const SOCKET: &str = "is not a path from the root, of 107 bytes at the most";
 const ADDRESS: &str = "is not an address and a port";
 const DESCRIPTOR: &str = "is not a descriptor's number";
 
+/// Certificates in PEM, one at least in each.
+fn roots(value: Value) -> Option<Vec<String>> {
+    let is_one = |pem: &String| {
+        let mut each = CertificateDer::pem_slice_iter(pem.as_bytes()).peekable();
+        each.peek().is_some() && each.all(|root| root.is_ok())
+    };
+    texts(value).filter(|roots| roots.iter().all(is_one))
+}
+
 /// Where the document is: a file, or a descriptor this process was started
-/// with.
-fn open(source: &str) -> Result<File, Stop> {
+/// with, which has its number.
+fn open(source: &str) -> Result<(File, Option<u32>), Stop> {
     let Some(number) = source.strip_prefix("fd:") else {
         let file = Path::new(source);
         let unread = |_| refused(format!("the description at {source} cannot be read"));
@@ -282,35 +304,59 @@ fn open(source: &str) -> Result<File, Stop> {
         if !about.is_file() {
             return Err(refused(format!("the description at {source} is no file")));
         }
-        return File::open(file).map_err(unread);
+        return File::open(file).map(|file| (file, None)).map_err(unread);
     };
     let number: u32 = number
         .parse()
         .map_err(|_| refused("--description is a path, or fd: and a number"))?;
-    descriptor(number, File::options().read(true))
+    Ok((descriptor(number, End::Read)?, Some(number)))
+}
+
+/// Which end of a pipe a descriptor is to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    Read,
+    Written,
 }
 
 /// The descriptor `number`, opened anew: safe code has no other way to one
 /// it was only handed, and none to close that one, which stays open for as
 /// long as the process does. A pipe is its maker's own, so whoever starts
 /// this as another user gives it to that user first.
-pub(crate) fn descriptor(number: u32, how: &std::fs::OpenOptions) -> Result<File, Stop> {
-    let opened = how.open(format!("/proc/self/fd/{number}"));
-    opened.map_err(|why| {
+///
+/// One of a pipe's other end, or of both, is refused: for as long as this
+/// process has it, the pipe never ends for whoever waits for that.
+pub(crate) fn descriptor(number: u32, end: End) -> Result<File, Stop> {
+    let at = format!("/proc/self/fd/{number}");
+    let unopened = |why: std::io::Error| {
         refused(match why.kind() {
             std::io::ErrorKind::PermissionDenied => {
                 format!("descriptor {number} belongs to another user than the home's")
             }
             _ => format!("descriptor {number} cannot be opened"),
         })
-    })
+    };
+    // What it is open for is what the link to it may be used for.
+    let open_for = std::fs::symlink_metadata(&at).map_err(unopened)?.mode() & 0o600;
+    let is_pipe = std::fs::metadata(&at).is_ok_and(|about| about.file_type().is_fifo());
+    let (used_for, said) = match end {
+        End::Read => (0o400, "read from"),
+        End::Written => (0o200, "written to"),
+    };
+    if is_pipe && open_for != used_for {
+        let why = format!("descriptor {number} is not the end of a pipe that is {said}");
+        return Err(refused(why));
+    }
+    let mut how = File::options();
+    how.read(end == End::Read).write(end == End::Written);
+    how.open(&at).map_err(unopened)
 }
 
 impl Description {
     /// The description `source` names: a path, or `fd:` and the number of a
     /// descriptor. It is read once.
     pub(crate) fn read(source: &str) -> Result<Self, Stop> {
-        let file = open(source)?;
+        let (file, number) = open(source)?;
         let about = file
             .metadata()
             .map_err(|_| refused("the description cannot be read"))?;
@@ -333,13 +379,14 @@ impl Description {
         if bytes.expose_secret().len() as u64 > MAX_BYTES {
             return Err(refused("the description is too large"));
         }
-        let description = Self::of(bytes.expose_secret())?;
+        let description = Self::of(bytes.expose_secret(), number)?;
         description.is_the_users_own()?;
         Ok(description)
     }
 
-    /// What the document `bytes` says, held to itself.
-    fn of(bytes: &[u8]) -> Result<Self, Stop> {
+    /// What the document `bytes` says, held to itself and to the number of
+    /// the descriptor it came by, if it came by one.
+    fn of(bytes: &[u8], by: Option<u32>) -> Result<Self, Stop> {
         // A member that is there twice does not read either.
         let document =
             json::read(bytes).map_err(|_| refused("the description is no JSON document"))?;
@@ -349,7 +396,7 @@ impl Description {
         let home_id = |value| HomeId::parse(&text(value)?).ok();
         let home_id = fields.need("home_id", "is not a home's id", home_id)?;
         let folder = fields.need("folder", PATH, path)?;
-        let teller = fields.need("teller", PATH, path)?;
+        let teller = fields.need("teller", SOCKET, socket_path)?;
         let directory = |value| Address::parse(&text(value)?);
         let directory = fields.need("directory", "is not an http or https address", directory)?;
 
@@ -382,6 +429,7 @@ impl Description {
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
         let mut places = vec![("teller".to_owned(), At::Socket(teller.clone()))];
+        places.extend(by.map(|number| ("--description".to_owned(), At::Given(number))));
         places.extend(listeners.iter().map(|it| (it.member(), it.at.clone())));
         places.extend(host_bind.map(|bind| ("locus.host_bind".to_owned(), At::Address(bind))));
         places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
@@ -392,7 +440,7 @@ impl Description {
             teller,
             directory,
             directory_roots: fields
-                .may("directory_roots", "is not a list of certificates", texts)?
+                .may("directory_roots", "is not a list of certificates", roots)?
                 .unwrap_or_default(),
             listeners,
             trusted_proxies: trusted.unwrap_or_default(),
@@ -450,7 +498,7 @@ impl Listener {
     }
 
     /// The member that says where it is.
-    fn member(&self) -> String {
+    pub(crate) fn member(&self) -> String {
         let at = match self.at {
             At::Address(_) => "bind",
             At::Socket(_) => "socket",
@@ -487,10 +535,10 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
                 }
                 At::Address(bind)
             }
-            Ingress::Tunnel => At::Socket(fields.need("socket", PATH, path)?),
+            Ingress::Tunnel => At::Socket(fields.need("socket", SOCKET, socket_path)?),
             Ingress::HomeSocket => {
                 let given = fields.may("fd", DESCRIPTOR, descriptor_number)?;
-                match (fields.may("socket", PATH, path)?, given) {
+                match (fields.may("socket", SOCKET, socket_path)?, given) {
                     (Some(path), None) => At::Socket(path),
                     (None, Some(number)) => At::Given(number),
                     (Some(_), Some(_)) => return Err(fields.wrong("fd", "is beside a socket")),
@@ -500,7 +548,14 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
                 }
             }
         };
-        let hosts = fields.need("hosts", HOSTS, hosts)?;
+        let hosts = match ingress {
+            // Whoever is at the other end has one name for each home.
+            Ingress::HomeSocket => {
+                let one = |value| hosts(value).filter(|hosts| hosts.len() == 1);
+                fields.need("hosts", HOST, one)?
+            }
+            _ => fields.need("hosts", HOSTS, hosts)?,
+        };
         fields.end()?;
         let served = all.iter().flat_map(|other| &other.hosts);
         if let Some(host) = served.into_iter().find(|host| hosts.contains(host)) {

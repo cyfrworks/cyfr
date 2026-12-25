@@ -89,4 +89,14 @@ async fn a_home_nobody_supervises_misses_nobody() {
     let file = File::open("/proc/self/exe").unwrap();
     let refused = Status::open(Some(file.as_raw_fd().unsigned_abs()));
     assert!(matches!(refused, Err(Stop::Refused(_))));
+    // Nor is one that the home would itself be the reader of.
+    let (read, _write) = std::io::pipe().unwrap();
+    let refused = Status::open(Some(read.as_raw_fd().unsigned_abs()));
+    let Err(Stop::Refused(why)) = refused else {
+        panic!("it is read by whoever writes to it")
+    };
+    assert!(
+        why.ends_with("is not the end of a pipe that is written to"),
+        "{why}"
+    );
 }

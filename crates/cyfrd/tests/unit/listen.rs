@@ -10,6 +10,7 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use prima::testkit::{integer, own_vectors};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpSocket, TcpStream, UnixStream};
@@ -54,8 +55,13 @@ impl Drop for Place {
 /// runner.
 type Came = Option<(Ingress, Peer)>;
 
-/// Listeners at work, which answer everyone with one byte and then wait for
-/// theirs.
+/// Answers with one byte, and then waits for theirs.
+async fn greets(mut connection: Connection) {
+    let _ = connection.write_all(b"!").await;
+    let _ = connection.read_u8().await;
+}
+
+/// Listeners at work, which greet everyone.
 struct Open {
     root: Scope,
     at: Vec<Option<SocketAddr>>,
@@ -64,6 +70,14 @@ struct Open {
 
 impl Open {
     async fn new(more: &Value) -> Self {
+        Self::by(more, |connection| Box::pin(greets(connection))).await
+    }
+
+    /// The same, with what `answers` does with each connection.
+    async fn by(
+        more: &Value,
+        answers: impl Fn(Connection) -> BoxFuture<'static, ()> + Send + Sync + 'static,
+    ) -> Self {
         let mut whole = least();
         for (name, value) in more.as_object().unwrap() {
             whole[name] = value.clone();
@@ -79,7 +93,7 @@ impl Open {
         let root = Scope::root(Handle::current());
         let (comes, came) = mpsc::unbounded_channel();
         let answers: Answers = Arc::new(move |asked| {
-            let (who, mut connection) = match asked {
+            let (who, connection) = match asked {
                 LetIn::Asker(sealed) => {
                     let who = (sealed.ingress(), *sealed.peer());
                     (Some(who), sealed.into_connection())
@@ -87,10 +101,7 @@ impl Open {
                 LetIn::Runner(connection) => (None, connection),
             };
             comes.send(who).unwrap();
-            Box::pin(async move {
-                let _ = connection.write_all(b"!").await;
-                let _ = connection.read_u8().await;
-            })
+            answers(connection)
         });
         let connections = root.child("domains", Policy::Never);
         let accepts = root.child("listeners", Policy::Never);
@@ -196,16 +207,19 @@ async fn nobody_but_a_trusted_proxy_comes_by_the_proxys_listener() {
 fn who_may_come_by_each_listener_is_the_kernels_to_say() {
     let at = |text: &str| Peer::Address(format!("{text}:9").parse().unwrap());
     let user = |uid| Peer::Process { uid };
-    let own = geteuid().as_raw();
+    let vectors = own_vectors("host_control");
+    for case in vectors.cases("home_socket") {
+        let [home, uid] = ["home", "uid"].map(|name| integer(&case[name]).try_into().unwrap());
+        let let_in = Way::Home(home).lets_in(&user(uid));
+        assert_eq!(let_in, case["let_in"] == true, "{}", case["why"]);
+    }
+    let own = 10_001;
     let proxy = Way::Proxy(vec![
         "10.0.0.3".parse().unwrap(),
         "fd00::3".parse().unwrap(),
     ]);
     for (way, peer, may) in [
-        (&Way::Home, user(0), true),
-        (&Way::Home, user(own), true),
-        (&Way::Home, user(own + 1), false),
-        (&Way::Home, at("127.0.0.1"), false),
+        (&Way::Home(own), at("127.0.0.1"), false),
         (&Way::Tunnel, user(own + 1), true),
         (&Way::Loopback, at("127.0.0.1"), true),
         (&proxy, at("10.0.0.3"), true),
@@ -266,6 +280,60 @@ async fn a_listener_has_room_for_so_many_and_the_rest_wait() {
     assert!(TcpStream::connect(at).await.is_err());
 }
 
+/// Whoever answers may hand a connection on and be done, as Emissary is with
+/// a request that becomes a WebSocket. It has its places for as long as it is
+/// open, whoever has it.
+#[tokio::test]
+async fn a_connection_that_is_handed_on_takes_its_places_with_it() {
+    for (connections, waits) in [(1, true), (2, false)] {
+        let (hands, mut handed) = mpsc::unbounded_channel();
+        let limits = json!({ "connections": connections, "peer_connections": 1 });
+        let mut open = Open::by(&json!({ "limits": limits }), move |mut connection| {
+            let hands = hands.clone();
+            Box::pin(async move {
+                let _ = connection.write_all(b"!").await;
+                hands.send(connection).unwrap();
+            })
+        })
+        .await;
+        let at = open.port(0);
+        let mut first = from("127.0.0.1", at).await;
+        assert!(is_in(&mut first).await);
+        let held = timeout(WITHIN, handed.recv()).await.unwrap().unwrap();
+        // Nothing of its answer is left.
+        let until = Instant::now() + WITHIN;
+        while open
+            .root
+            .names()
+            .iter()
+            .any(|name| name.contains("connection"))
+        {
+            assert!(Instant::now() < until);
+            sleep(Duration::from_millis(1)).await;
+        }
+        open.came().await;
+        let mut second = from("127.0.0.1", at).await;
+        if waits {
+            assert!(timeout(NOTHING, second.read_u8()).await.is_err());
+        } else {
+            assert!(!is_in(&mut second).await);
+            // Another peer has the listener's second place.
+            let mut other = from("127.0.0.2", at).await;
+            assert!(is_in(&mut other).await);
+            drop(timeout(WITHIN, handed.recv()).await.unwrap());
+            open.came().await;
+        }
+        assert!(open.came.try_recv().is_err());
+        // It is closed here, by whoever it was handed to.
+        drop(held);
+        assert!(first.read_u8().await.is_err());
+        if !waits {
+            second = from("127.0.0.1", at).await;
+        }
+        assert!(is_in(&mut second).await);
+    }
+}
+
 #[tokio::test]
 async fn a_descriptor_that_nobody_listens_at_is_no_listener() {
     let refused = |number: i32| {
@@ -276,7 +344,7 @@ async fn a_descriptor_that_nobody_listens_at_is_no_listener() {
         }
     };
     assert!(refused(9_999).ends_with("descriptor 9999 was not handed over"));
-    let no_listener = "is no socket that is listened at";
+    let no_listener = "is no Unix stream socket that is listened at";
     let file = std::fs::File::open("/proc/self/exe").unwrap();
     assert!(refused(file.as_raw_fd()).ends_with(no_listener));
     // One of a connection, and one that is no Unix socket.
@@ -284,6 +352,19 @@ async fn a_descriptor_that_nobody_listens_at_is_no_listener() {
     assert!(refused(one.as_raw_fd()).ends_with(no_listener));
     let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     assert!(refused(tcp.as_raw_fd()).ends_with(no_listener));
+    // One that is listened at, for whole messages and not for a stream.
+    use rustix::net::{AddressFamily, SocketAddrUnix, bind, listen, socket};
+    let place = Place::new();
+    let made = |kind, name| {
+        let made = socket(AddressFamily::UNIX, kind, None).unwrap();
+        bind(&made, &SocketAddrUnix::new(place.at(name)).unwrap()).unwrap();
+        listen(&made, 1).unwrap();
+        made
+    };
+    let messages = made(SocketType::SEQPACKET, "messages.sock");
+    assert!(refused(messages.as_raw_fd()).ends_with(no_listener));
+    let stream = made(SocketType::STREAM, "stream.sock");
+    assert!(given(stream.as_raw_fd().unsigned_abs()).is_ok());
 }
 
 #[tokio::test]

@@ -18,14 +18,14 @@ pub(crate) fn code(end: &str) -> i32 {
 }
 
 /// A home that was open once, and closed.
-fn closed() -> (Place, Arc<Mutex<Vec<Opening>>>) {
+fn closed() -> (Place, Teller) {
     let place = Place::new();
-    let told = teller(&place.at("run/teller.sock"));
+    let teller = teller(&place.at("run/teller.sock"));
     let description = place.describes(port(), &json!({ "status_fd": 5 }));
     let started = Started::open(&place, &description);
     started.tells(Signal::TERM);
     assert_eq!(started.ended().0, code("drained"));
-    (place, told)
+    (place, teller)
 }
 
 /// How the home of `place` ends when it is started again.
@@ -49,15 +49,11 @@ fn a_home_whose_restore_is_not_declared_opens_no_file_and_asks_no_teller() {
     let description = place.describes(port(), &json!({ "status_fd": 5 }));
     let starts = |value: Option<&str>| {
         Started::with(&place, |pipe| {
-            let mut starts = Command::new("sh");
-            starts
-                .args(["-c", "exec \"$0\" serve --description \"$1\" 5>\"$2\""])
-                .arg(env!("CARGO_BIN_EXE_cyfrd"))
-                .args([&description, pipe])
+            let mut serves = serves(&description, pipe);
+            serves
                 .env_remove(text(&bar["name"]))
-                .envs(value.map(|value| (text(&bar["name"]), value)))
-                .stdin(Stdio::null());
-            starts
+                .envs(value.map(|value| (text(&bar["name"]), value)));
+            serves
         })
     };
     for case in bar["cases"].as_array().unwrap() {
@@ -76,7 +72,7 @@ fn a_home_whose_restore_is_not_declared_opens_no_file_and_asks_no_teller() {
     // One that is there and says nothing bars nothing.
     drop(nobody);
     std::fs::remove_file(&teller_at).unwrap();
-    let _told = teller(&teller_at);
+    let _teller = teller(&teller_at);
     for case in bar["cases"].as_array().unwrap() {
         if case["barred"] == true {
             continue;
@@ -89,7 +85,7 @@ fn a_home_whose_restore_is_not_declared_opens_no_file_and_asks_no_teller() {
 
 #[test]
 fn a_file_this_release_cannot_open_is_left_for_somebody_to_look_at() {
-    let (place, _told) = closed();
+    let (place, _teller) = closed();
     let home = place.at("home");
     let shut = |mode| {
         let file = std::fs::Permissions::from_mode(mode);
@@ -132,8 +128,8 @@ fn a_file_this_release_cannot_open_is_left_for_somebody_to_look_at() {
 
 #[test]
 fn a_file_older_than_one_that_was_served_is_not_opened() {
-    let (place, told) = closed();
-    told.lock().unwrap().push(Opening {
+    let (place, teller) = closed();
+    teller.openings.lock().unwrap().push(Opening {
         activation: Activation::mint(1, [1; 10]),
         generation: Generation::new(9).unwrap(),
     });
@@ -144,7 +140,7 @@ fn a_file_older_than_one_that_was_served_is_not_opened() {
 
 #[test]
 fn a_file_that_is_no_homes_is_a_fault() {
-    let (place, _told) = closed();
+    let (place, _teller) = closed();
     let file = place.at("home/home.db");
     // Every page of it but what says that it is one of SQLite's.
     let mut bytes = std::fs::read(&file).unwrap();
@@ -154,27 +150,132 @@ fn a_file_that_is_no_homes_is_a_fault() {
     assert_eq!(ended, code("corrupt"), "{said}");
 }
 
-/// One that is not there, and one that takes a greeting and says nothing.
-/// Each is waited for as long, so both at once.
+/// A row that no release wrote, found by whoever collects what nobody holds.
+/// The home is open by then, and does not go on.
 #[test]
-fn a_teller_that_does_not_answer_is_asked_again_by_starting_again() {
-    let (absent, silent) = (Place::new(), Place::new());
-    let _teller = UnixListener::bind(silent.at("run/teller.sock")).unwrap();
+fn a_home_that_finds_its_file_corrupt_ends_as_a_fault() {
+    let (place, _teller) = closed();
+    let row = "INSERT INTO blobs (scope_id, digest, held_by, charged_to, size, state, staged_by, \
+               at) VALUES ('nobody', 'nothing', 'none', 'nobody', 1, 'dropping', 'none', 0)";
+    arca::testkit::by_hand(&place.at("home"), row);
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let started = Started::open(&place, &description);
     let began = Instant::now();
-    let started = [&absent, &silent].map(|place| {
+    assert_eq!(started.line(), None, "it does not say that it closed");
+    let (ended, said) = started.ended();
+    assert_eq!(ended, code("corrupt"), "{said}");
+    assert!(said.contains("file_corrupt"), "{said}");
+    // Looking again would find the same.
+    let within = began.elapsed();
+    assert!(within < Duration::from_secs(5), "{within:?}");
+}
+
+/// One that is never there, one that takes a greeting and says nothing, one
+/// that comes late and does the same, and one that comes late and is silent
+/// once it is told which opening this is. Each is waited for as long, so all
+/// at once.
+#[test]
+fn a_teller_that_does_not_answer_is_waited_for_so_long_and_no_longer() {
+    let places = ["absent", "silent", "late", "held"].map(|_| Place::new());
+    let [_absent, silent, late, held] = places.each_ref().map(|it| it.at("run/teller.sock"));
+    let _silent = UnixListener::bind(silent).unwrap();
+    let began = Instant::now();
+    let started = places.each_ref().map(|place| {
         let description = place.describes(port(), &json!({ "status_fd": 5 }));
         Started::new(place, &description)
     });
-    let mut ends = ["teller_absent", "teller_silent"].into_iter();
-    for started in started {
+    thread::sleep(Duration::from_secs(4));
+    let _late = UnixListener::bind(late).unwrap();
+    let held = Teller::new(&held, true);
+    let ends = [
+        "teller_absent",
+        "teller_silent",
+        "teller_silent",
+        "teller_silent",
+    ];
+    for (started, end) in started.into_iter().zip(ends) {
         assert_eq!(started.line(), None);
         let (ended, said) = started.ended();
-        assert_eq!(ended, code(ends.next().unwrap()), "{said}");
+        assert_eq!(ended, code(end), "{said}");
         assert!(said.contains("teller does not answer"), "{said}");
     }
     let waited = began.elapsed();
     assert!(waited > Duration::from_secs(9), "{waited:?}");
-    for place in [&absent, &silent] {
-        assert_eq!(files(&place.at("home")), 0);
+    assert!(waited < Duration::from_secs(13), "{waited:?}");
+    // The last was asked for its floor, and then told of the opening.
+    held.kept.try_recv().unwrap();
+    let homes = places.each_ref().map(|place| files(&place.at("home")) > 0);
+    assert_eq!(homes, [false, false, false, true]);
+}
+
+/// The supervisor goes, or says stop, while the teller has yet to answer the
+/// home that has its file.
+#[test]
+fn a_home_that_is_stopped_as_it_opens_ends_at_once_having_said_nothing() {
+    let place = Place::new();
+    let teller_at = place.at("run/teller.sock");
+    let teller = Teller::new(&teller_at, true);
+    for is_told in [false, true] {
+        let description = place.describes(port(), &json!({ "status_fd": 5 }));
+        let (started, read) = Started::unheard(&place, |pipe| serves(&description, pipe));
+        teller.kept.recv_timeout(WITHIN).unwrap();
+        let began = Instant::now();
+        let heard = if is_told {
+            started.tells(Signal::TERM);
+            Some(read)
+        } else {
+            drop(read);
+            None
+        };
+        let (ended, said) = started.ended();
+        assert_eq!((ended, &*said), (code("stopped_before_open"), ""));
+        let within = began.elapsed();
+        assert!(within < Duration::from_secs(5), "{within:?}");
+        // Nobody writes to it any more, and nobody has.
+        let mut lines = String::new();
+        heard.map(|mut read| read.read_to_string(&mut lines).unwrap());
+        assert_eq!(lines, "");
     }
+    // It let go of its file, and the next opening goes on from there.
+    drop(teller);
+    std::fs::remove_file(&teller_at).unwrap();
+    let _teller = self::teller(&teller_at);
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
+    let exit = json!({ "t": "exit", "generation": 3 });
+    assert_eq!(started.line(), Some(exit));
+}
+
+/// What `exits_unlisted` is of: whoever is killed says nothing and leaves no
+/// code, and the home opens again when it is asked for.
+#[test]
+fn a_home_that_is_killed_leaves_no_code_and_opens_again() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let mut started = Started::open(&place, &description);
+    started.tells(Signal::KILL);
+    assert_eq!(started.line(), None);
+    assert_eq!(started.process.wait().unwrap().code(), None);
+    let vectors = own_vectors("host_control");
+    let unlisted = vectors.section("exits_unlisted");
+    assert_eq!(
+        *unlisted,
+        json!({ "code": "back_off", "signal": "back_off" })
+    );
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    drop(Started::open(&place, &description));
+}
+
+/// Each test here holds an end to what it is said to say.
+#[test]
+fn a_home_that_was_drained_is_the_only_one_that_says_exit() {
+    let vectors = own_vectors("host_control");
+    let ends = vectors.cases("ends").iter();
+    let says: Vec<_> = ends.filter(|end| end["exit_line"] == true).collect();
+    assert_eq!(
+        says,
+        [&json!({ "why": "drained", "code": 0, "exit_line": true })]
+    );
 }

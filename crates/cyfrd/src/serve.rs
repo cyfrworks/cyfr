@@ -81,6 +81,12 @@ impl<T: Send + 'static> There<T> {
         let ended = (&mut self.0).await;
         ended.map_err(|_| Stop::Faulted("the home panicked as it opened or closed".to_owned()))
     }
+
+    /// Cuts it off where it is, and waits until nothing of it is left.
+    async fn cut(mut self) {
+        self.0.abort();
+        let _ = (&mut self.0).await;
+    }
 }
 
 /// Renews the lease for as long as it can be, and answers that it cannot.
@@ -142,24 +148,30 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
     };
     let (activation, generation) = (opened.activation(), opened.generation());
 
-    // The lease is renewed from here on, whatever the home is at.
+    // The lease is renewed from here on, whatever the home is at. One that is
+    // told to stop before it is open has said nothing, and says nothing.
     let opening = opening::home(opened, description, prepared, root.clone());
     let mut opening = There::begin(work, opening);
-    let home = tokio::select! {
-        home = opening.ended() => home.and_then(|home| home),
+    let opened = tokio::select! {
+        opened = opening.ended() => opened.and_then(|home| home).map(Some),
         lost = renews(&mut lease) => return Err(lost),
         stalled = stalls(work, &root) => return Err(stalled),
+        () = told.stopped() => Ok(None),
+        () = status.reader_gone() => Ok(None),
     };
-    let home = match home {
-        Ok(home) => home,
-        Err(why) => {
+    let home = match opened {
+        Ok(Some(home)) => home,
+        unopened => {
+            if unopened.is_ok() {
+                opening.cut().await;
+            }
             // Let go of, so that the next opening need not wait.
             let closing = root.clone();
             let deadline = Instant::now() + SETTLE_WITHIN;
             let closes = async move { closing.close(deadline).await };
             There::begin(work, closes).ended().await?;
             let _ = lease.release().await;
-            return Err(why);
+            return unopened.map(drop);
         }
     };
     status.ready(activation);

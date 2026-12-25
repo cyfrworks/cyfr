@@ -15,14 +15,14 @@ use compendium::{Compendium, Shipped};
 use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{LocusClient, LocusEndpoint, Opus};
-use prima::Refusal;
 use prima::chat::ChatBridge;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
+use prima::{Reason, Refusal};
 use sanctum::{Custody, Foundation, Ports, Sanctum};
 use tokio::time::{Instant, sleep};
 
 use crate::capture::CaptureBridge;
-use crate::description::{At, Blobs, Description};
+use crate::description::{Blobs, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::generated::roster::catalog;
@@ -57,11 +57,7 @@ impl Prepared {
                 return Err(wrong("blobs", &why));
             }
         }
-        for listener in &d.listeners {
-            if let At::Given(number) = listener.at {
-                listen::given(number)?;
-            }
-        }
+        listen::apart(d)?;
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
         let shipped = d.seed.as_deref().map(Shipped::all).transpose();
         let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
@@ -107,6 +103,9 @@ struct Scopes {
     roster: Scope,
     /// What the domains do by themselves, and whatever a call began.
     domains: Scope,
+    /// Whatever looks after the home's own files. What is wrong with those
+    /// comes right by no second look.
+    files: Scope,
     /// The gateway: a chat that cannot be carried ends nothing else.
     chat: Scope,
     /// Whoever accepts connections.
@@ -124,6 +123,7 @@ impl Scopes {
         Self {
             roster: root.child("roster", Policy::Never),
             domains: root.child("domains", policy),
+            files: root.child("files", Policy::Never),
             chat: root.child("chat", Policy::Always),
             listeners: root.child("listeners", policy),
         }
@@ -209,9 +209,12 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
 /// How often the bytes that nobody holds are looked for.
 const COLLECT_EVERY: Duration = Duration::from_secs(10 * 60);
 
+const CORRUPT: Reason = Reason::new("file_corrupt");
+
 /// Deletes the bytes of blobs that nobody holds: at once what the last
-/// opening left, and what is let go of since every now and then. Whatever
-/// is in its way is no fault of the home's, and may be gone the next time.
+/// opening left, and what is let go of since every now and then. A disk that
+/// is in its way may not be the next time. A file that no release wrote is a
+/// fault, and no home goes on with one.
 async fn collects(store: &Store, token: &Token) -> Exit {
     loop {
         let collected = tokio::select! {
@@ -221,6 +224,7 @@ async fn collects(store: &Store, token: &Token) -> Exit {
         match collected {
             Ok(_) => {}
             Err(StoreError::NotOwner) => return Exit::Done,
+            Err(StoreError::Corrupt { .. }) => return Exit::Fault(CORRUPT),
             Err(why) => eprintln!("cyfrd: bytes that nobody holds are still there: {why}"),
         }
         tokio::select! {
@@ -253,7 +257,7 @@ impl Home {
             let store = store.clone();
             Box::pin(async move { collects(&store, &token).await })
         };
-        self.scopes.domains.run("blobs", Box::new(collects));
+        self.scopes.files.run("blobs", Box::new(collects));
         let emissary = self.emissary.clone();
         let carries = move |token: Token| -> BoxFuture<'static, Exit> {
             let emissary = emissary.clone();

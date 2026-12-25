@@ -27,11 +27,11 @@ pub(crate) fn least() -> Value {
 
 /// The description `told` is, wherever its folder may be.
 pub(crate) fn described(told: &Value) -> Result<Description, Stop> {
-    Description::of(told.to_string().as_bytes())
+    Description::of(told.to_string().as_bytes(), None)
 }
 
-fn why(told: &Value) -> String {
-    match described(told) {
+fn why(told: &Value, by: Option<u32>) -> String {
+    match Description::of(told.to_string().as_bytes(), by) {
         Err(Stop::Refused(why)) => why,
         other => panic!("{told}: {:?}", other.map(drop)),
     }
@@ -118,12 +118,13 @@ fn written(description: &Description, told: &Value) -> Value {
     }
     if let Some(locus) = &description.locus {
         // Its secret is kept as what derives its keys, and nothing says it.
-        let secret = &told["locus"]["secret"];
-        let root = Root::new(Secret::new(decode_hex(text_of(secret)).unwrap()));
+        let hex = told["locus"]["secret"].as_str();
+        let root = decode_hex(hex.expect("a text")).expect("32 bytes in hex");
+        let root = Root::new(Secret::new(root));
         assert!(locus.root.assign_key().eq_ct(&root.assign_key()));
         whole["locus"] = json!({
             "worker": locus.worker, "service": locus.service, "host_api": locus.host_api,
-            "host_bind": description.host_bind.unwrap().to_string(), "secret": secret,
+            "host_bind": description.host_bind.unwrap().to_string(), "secret": hex,
         });
     }
     whole
@@ -144,6 +145,8 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "descriptors",
         "ends",
         "exits",
+        "exits_unlisted",
+        "home_socket",
         "lines",
         "lines_refused",
         "restore_bar",
@@ -152,6 +155,9 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
     assert_eq!(*vectors.section("version"), json!(VERSION));
     let bounds = vectors.section("bounds");
     assert_eq!(bounds["description_bytes"], json!(MAX_BYTES));
+    let longest = &bounds["socket_path_bytes"];
+    assert_eq!(*longest, json!(MAX_SOCKET_PATH_BYTES));
+    assert!(SOCKET.contains(&format!("{longest} bytes")));
     let usual = Limits::default();
     assert_eq!(bounds["connections"], json!(usual.connections));
     assert_eq!(bounds["peer_connections"], json!(usual.of_a_peer));
@@ -186,7 +192,8 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
 
     for case in vectors.cases("descriptions_refused") {
         let told = &case["description"];
-        let why = why(told);
+        let by = case["came_by"].as_u64();
+        let why = why(told, by.map(|number| number.try_into().unwrap()));
         let named = format!("the description: {} ", text_of(&case["names"]));
         assert!(why.starts_with(&named), "{}: {why}", case["why"]);
         // It says what is wrong, and repeats no secret.
@@ -201,7 +208,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         }
     }
     for case in vectors.cases("descriptions_unread") {
-        let read = Description::of(text_of(&case["text"]).as_bytes());
+        let read = Description::of(text_of(&case["text"]).as_bytes(), None);
         assert!(matches!(read, Err(Stop::Refused(_))), "{}", case["why"]);
     }
 }
@@ -344,6 +351,16 @@ fn a_description_is_read_from_a_descriptor_it_was_handed() {
     assert!(Description::read(&source).is_err());
     let file = File::open(&path).unwrap();
     assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_ok());
+    // The end that is written to would keep it waiting for itself.
+    let (_read, write) = std::io::pipe().unwrap();
+    let why = match descriptor(write.as_raw_fd().unsigned_abs(), End::Read) {
+        Err(Stop::Refused(why)) => why,
+        other => panic!("{:?}", other.map(drop)),
+    };
+    assert!(
+        why.ends_with("is not the end of a pipe that is read from"),
+        "{why}"
+    );
     // A file is held to its mode however it is handed over.
     let file = File::open(scratch.describes(0o600)).unwrap();
     assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_err());

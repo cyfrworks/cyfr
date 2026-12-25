@@ -16,7 +16,7 @@ use serde::Serialize;
 use tokio::io::Interest;
 use tokio::net::unix::pipe::Sender;
 
-use crate::description::descriptor;
+use crate::description::{End, descriptor};
 use crate::opening::Stop;
 
 /// The pipe, to write to, and the same one to be told by that its reader is
@@ -56,7 +56,7 @@ impl Status {
         let Some(number) = number else {
             return Ok(Self(None));
         };
-        let opened = descriptor(number, File::options().write(true))?;
+        let opened = descriptor(number, End::Written)?;
         let no_pipe = |_| Stop::Refused(format!("the description: status_fd {number} is no pipe"));
         let told = opened.try_clone().map_err(no_pipe)?;
         // From here on neither waits for the reader.
