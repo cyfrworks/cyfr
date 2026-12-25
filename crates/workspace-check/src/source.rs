@@ -22,6 +22,8 @@ pub struct Source {
     /// From the workspace's root.
     pub path: String,
     pub words: BTreeSet<String>,
+    /// The macros it runs, by the last name of each: `println`.
+    pub macros: BTreeSet<String>,
     /// Each two names that stand beside each other in a path: `A::b`.
     pub pairs: BTreeSet<String>,
     /// Its lines, without those of its tests.
@@ -65,6 +67,7 @@ pub fn of(root: &Path, roots: &BTreeSet<String>) -> Result<Vec<Source>, String> 
         read.push(Source {
             path,
             words: reader.words,
+            macros: reader.macros,
             pairs: reader.pairs,
             lines: lines(&text),
         });
@@ -135,6 +138,7 @@ struct Reader {
     /// The places each module's file may be at.
     modules: Vec<Vec<String>>,
     words: BTreeSet<String>,
+    macros: BTreeSet<String>,
     pairs: BTreeSet<String>,
 }
 
@@ -157,6 +161,14 @@ impl Reader {
         let letter = |it: char| it.is_alphanumeric() || it == '_';
         let words = text.split(|it| !letter(it)).filter(|it| !it.is_empty());
         self.words.extend(words.map(str::to_owned));
+        for (at, _) in text.match_indices('!') {
+            // `a != b` runs nothing.
+            let before = text[..at].trim_end();
+            let name = before.rsplit(|it| !letter(it)).next().unwrap_or_default();
+            if !name.is_empty() && !text[at + 1..].starts_with('=') {
+                self.macros.insert(name.to_owned());
+            }
+        }
         let closed: String = text.split_whitespace().collect();
         let mut names = closed.split("::").peekable();
         while let Some(before) = names.next() {
@@ -294,6 +306,8 @@ impl<'a> Visit<'a> for Reader {
     }
 
     fn visit_macro(&mut self, item: &'a Macro) {
+        let name = item.path.segments.last();
+        self.macros.extend(name.map(|it| it.ident.to_string()));
         self.tokens(&item.tokens.to_string());
         visit::visit_macro(self, item);
     }
@@ -385,6 +399,29 @@ mod tests {
             ("local-test", "fn f() { #[cfg(test)]\nlet x = spawn(); }"),
         ] {
             assert!(!one(name, text).words.contains("spawn"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_macro_is_known_wherever_it_is_run() {
+        for (name, text) in [
+            ("statement", "fn f() { println!(); }"),
+            ("path", "fn f() { std::println!(\"x\"); }"),
+            ("argument", "fn f() { g(println!()) }"),
+            (
+                "within",
+                "fn f() { select! { _ = x => { println!(\"x\") } } }",
+            ),
+            ("item", "println! {}"),
+        ] {
+            assert!(one(name, text).macros.contains("println"), "{text}");
+        }
+        for (name, text) in [
+            ("function", "fn println() { println() }"),
+            ("unequal", "fn f() { assert!(println != 1) }"),
+            ("test", "#[cfg(test)]\nfn f() { println!() }"),
+        ] {
+            assert!(!one(name, text).macros.contains("println"), "{text}");
         }
     }
 

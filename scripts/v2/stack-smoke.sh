@@ -16,8 +16,9 @@
 # It takes about 75 seconds of a built image: 60 of them the teller is idle,
 # which is how long it waits before it ends, and that it is there again, cold,
 # is what is proved last. The stack is a copy of what deploy/v2/files lists,
-# with a name, a network and ports of its own. It, its volumes, its folders
-# and the image it built are removed however it ends.
+# with a name, a network and ports of its own. It, its volumes, its folders,
+# the image it built and each it had to fetch are removed however it ends. An
+# image that was there stays.
 #
 # Exit 0 when all held, 1 at the first that did not, 64 on usage.
 set -euo pipefail
@@ -39,7 +40,13 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 name=cyfr-v2-smoke-$$
 tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
 tree=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
-built=''
+built='' fetched=()
+# borrow IMAGE: has it here, and removed at the end when it was not.
+borrow() {
+  docker image inspect "$1" >/dev/null 2>&1 && return
+  fetched+=("$1")
+  docker pull --quiet "$1" >/dev/null
+}
 compose() { docker compose --project-name "$name" --project-directory "$tree/deploy/v2" "$@"; }
 cleanup() {
   status=$?
@@ -54,7 +61,8 @@ cleanup() {
   # What the home's users made is theirs to remove, or root's.
   docker run --rm --network none --volume "$tree:/tree" "$tools" rm -rf /tree/deploy >/dev/null 2>&1 || true
   rm -rf "$tree"
-  [ -z "$built" ] || docker image rm "$built" >/dev/null 2>&1 || true
+  # One that another container has by now is refused, and stays.
+  for made in $built "${fetched[@]}"; do docker image rm "$made" >/dev/null 2>&1 || true; done
   exit "$status"
 }
 trap cleanup EXIT
@@ -74,6 +82,7 @@ until_so() {
   done
 }
 
+borrow "$tools"
 if [ -z "$image" ]; then
   built=$name image=$name
   docker build --quiet --tag "$image" --file "$root/Dockerfile.cyfrd" "$root" >/dev/null
@@ -93,6 +102,7 @@ host=home.localhost
 export CYFR_NET=172.16.$((RANDOM % 200 + 20))
 "$tree/deploy/v2/prepare.sh" --image "$image" --host "$host" >/dev/null
 export CYFR_HTTP_PORT=127.0.0.1:0 CYFR_HTTPS_PORT=127.0.0.1:0
+borrow "$(compose --profile domain config --images caddy | grep '^caddy')"
 compose --profile domain up --detach --quiet-pull cyfrd teller caddy >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the stack does not start'; }
 container() { compose ps --all --quiet "$1"; }
 declare -A id
@@ -161,6 +171,7 @@ ok "a teller that is the home's own user is refused, exit 78"
 if $browsers; then
   playwright=$(sed -n 's/^PLAYWRIGHT_IMAGE="\(.*\)"$/\1/p' "$root/tests/browser/harness.sh")
   [ -n "$playwright" ] || fail "tests/browser/harness.sh names no Playwright image"
+  borrow "$playwright"
   mkdir "$tree/browsers"
   cp "$root/tests/browser/package.json" "$root/tests/browser/package-lock.json" "$root/scripts/v2/browsers.mjs" "$tree/browsers/"
   in_playwright() { docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env npm_config_update_notifier=false --volume "$tree/browsers:/browsers" --workdir /browsers "$@"; }
@@ -193,7 +204,8 @@ if [ -n "$locus" ]; then
   answered=$(from_space 10011 "$api")
   grep -q 'HTTP/1.1 [1-5]' <<<"$answered" || fail "the home does not answer the runtime: $answered"
   for refused in "0 $api" "10011 $CYFR_NET.2:4000" "10011 $CYFR_NET.130:4300"; do
-    answered=$(from_space ${refused})
+    read -r uid address <<<"$refused"
+    answered=$(from_space "$uid" "$address")
     grep -q "can't connect\|timed out" <<<"$answered" || fail "user ${refused/ / reaches }: $answered"
   done
   ok 'the carried Locus and its guard are healthy, and the runtime reaches the home where it calls it and nowhere else'

@@ -63,9 +63,11 @@ const RULES: &[Rule] = &[
 ];
 
 /// Crates of rules alone, which are tested with nothing under them: no
-/// clock, no file, no socket and no environment (VERIFICATION §4.1).
+/// clock, no file, no socket, no environment and nothing they print
+/// (VERIFICATION §4.1).
 const PURE: [&str; 2] = ["prima", "aqua-core"];
-const IMPURE: [&str; 11] = [
+const PRINTS: [&str; 5] = ["dbg", "eprint", "eprintln", "print", "println"];
+const IMPURE: [&str; 14] = [
     "SystemTime",
     "Instant",
     "File",
@@ -77,6 +79,9 @@ const IMPURE: [&str; 11] = [
     "std::env",
     "std::fs",
     "std::process",
+    "io::stderr",
+    "io::stdin",
+    "io::stdout",
 ];
 
 fn says(source: &Source, word: &str) -> bool {
@@ -108,6 +113,10 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
                 let said = IMPURE.iter().filter(|word| says(&source, word));
                 broken.extend(said.map(|word| {
                     format!("{path} names {word}, and {} has rules alone", member.name)
+                }));
+                let run = PRINTS.iter().filter(|name| source.macros.contains(**name));
+                broken.extend(run.map(|name| {
+                    format!("{path} runs {name}!, and {} has rules alone", member.name)
                 }));
             }
         }
@@ -207,6 +216,29 @@ mod tests {
                 );
             }
             assert!(of("aqua", "turn.rs", text).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_crate_of_rules_prints_nothing() {
+        for name in PURE {
+            for print in PRINTS {
+                let text = format!("fn f() {{ {print}!(\"x\"); }}");
+                assert_eq!(
+                    of(name, "turn.rs", &text),
+                    [format!(
+                        "crates/{name}/src/turn.rs runs {print}!, and {name} has rules alone"
+                    )]
+                );
+                assert!(of("cyfrd", "turn.rs", &text).is_empty());
+                let test = format!("#[cfg(test)]\nmod tests {{ {text} }}");
+                assert!(of(name, "turn.rs", &test).is_empty());
+            }
+            let text = "fn f() { writeln!(std::io::stdout(), \"x\"); }";
+            assert_eq!(of(name, "turn.rs", text).len(), 1);
+            // What is written into a text goes nowhere.
+            let text = "fn f() { write!(out, \"x\"); format!(\"x\"); }";
+            assert!(of(name, "turn.rs", text).is_empty());
         }
     }
 }

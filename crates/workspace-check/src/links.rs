@@ -29,6 +29,11 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
                 broken.push(format!("{path} links to {link}, {why}"));
             }
         }
+        for name in undefined(&text) {
+            broken.push(format!(
+                "{path} links by [{name}], which it does not define"
+            ));
+        }
     }
     Ok(broken)
 }
@@ -64,19 +69,85 @@ fn prose(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Where each link of `text` leads, in the form `[words](target)`.
+/// `line` with an `x` for each byte of the code in it.
+fn without_code(line: &str) -> String {
+    let parts = line.split('`').enumerate();
+    let parts = parts.map(|(at, part)| match at % 2 {
+        0 => part.to_owned(),
+        _ => "x".repeat(part.len()),
+    });
+    parts.collect::<Vec<_>>().join("`")
+}
+
+/// The target `text` begins with: to its closing bracket when it has some,
+/// and otherwise to a space or to what closes the link.
+fn target(text: &str) -> &str {
+    if let Some(rest) = text.strip_prefix('<') {
+        return rest.split('>').next().unwrap_or(rest);
+    }
+    text.split([')', ' ', '\t']).next().unwrap_or(text)
+}
+
+/// A name as links and definitions are matched by it.
+fn named(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// A line's own definition, `[name]: target`, which no footnote is.
+fn definition(line: &str) -> Option<(String, &str)> {
+    let start = line.trim_start();
+    let bare = without_code(start);
+    if line.len() - start.len() > 3 || !bare.starts_with('[') || bare.starts_with("[^") {
+        return None;
+    }
+    let end = bare.find("]:")?;
+    let target = target(start[end + 2..].trim_start());
+    (!target.is_empty()).then(|| (named(&start[1..end]), target))
+}
+
+/// Where each link of `text` leads: `[words](target)`, and the target of
+/// each `[name]: target`, which is where every `[words][name]`, `[name][]`
+/// and `[name]` leads.
 fn links(text: &str) -> Vec<String> {
     let mut links = Vec::new();
     for line in prose(text) {
-        // What is between backquotes is code.
-        let said: String = line.split('`').step_by(2).collect::<Vec<_>>().join("_");
-        for (at, _) in said.match_indices("](") {
-            let rest = &said[at + 2..];
-            let end = rest.find([')', ' ']).unwrap_or(rest.len());
-            links.push(rest[..end].to_owned());
+        if let Some((_, target)) = definition(line) {
+            links.push(target.to_owned());
+            continue;
+        }
+        for (at, _) in without_code(line).match_indices("](") {
+            links.push(target(&line[at + 2..]).to_owned());
         }
     }
     links
+}
+
+/// The names `text` links by, in `[words][name]` and `[name][]`, and nowhere
+/// defines. `[name]` alone is a link only when it is defined, and words in
+/// brackets otherwise.
+fn undefined(text: &str) -> Vec<String> {
+    let defined: BTreeSet<String> = prose(text)
+        .filter_map(|line| Some(definition(line)?.0))
+        .collect();
+    let mut undefined = Vec::new();
+    for line in prose(text).filter(|line| definition(line).is_none()) {
+        let bare = without_code(line);
+        for (at, _) in bare.match_indices("][") {
+            let Some(end) = bare[at + 2..].find(']') else {
+                continue;
+            };
+            let words = bare[..at].rfind('[').map(|from| &line[from + 1..at]);
+            let name = match &line[at + 2..at + 2 + end] {
+                "" => words.unwrap_or_default(),
+                name => name,
+            };
+            if !defined.contains(&named(name)) {
+                undefined.push(name.to_owned());
+            }
+        }
+    }
+    undefined
 }
 
 /// Why the `link` of the document at `path`, whose text is `text`, is broken.
@@ -152,6 +223,14 @@ mod tests {
             "[a](https://example.org/x#y)",
             "`[a](gone)`",
             "```\n[a](gone)\n```",
+            "[a][L], [l][] and [l]\n\n[l]: src/lib.rs",
+            "[a][the  Kernel]\n\n  [The kernel]: <../../web/prism/README.md#prism> \"Prism\"",
+            "[`a`][]\n\n[`a`]: src/lib.rs",
+            "[a]: https://example.org/x",
+            "- [ ] to do, and [these words]",
+            "Said[^1].\n\n[^1]: gone",
+            "`[a][gone]`",
+            "```\n[a][gone]\n[b]: gone\n```",
         ] {
             assert_eq!(of(text), [] as [String; 0], "{text}");
         }
@@ -179,6 +258,32 @@ mod tests {
                 of(&format!("See [`this`]({link}).")),
                 [format!("crates/arca/README.md links to {link}, {why}")]
             );
+        }
+    }
+
+    #[test]
+    fn a_link_by_a_name_is_followed_too() {
+        for (text, link) in [
+            ("[a][b]\n\n[b]: gone.md", "gone.md"),
+            ("[b][]\n\n[b]: gone.md \"A title\"", "gone.md"),
+            ("[b]\n\n[b]: <gone away.md>", "gone away.md"),
+            ("[`b`]\n\n   [`b`]:   gone.md", "gone.md"),
+            ("[a](<gone away.md>)", "gone away.md"),
+        ] {
+            let said = format!("crates/arca/README.md links to {link}, which is not there");
+            assert_eq!(of(text), [said], "{text}");
+        }
+        assert_eq!(
+            of("[a][b]\n\n[b]: #gone"),
+            ["crates/arca/README.md links to #gone, a heading it does not have"]
+        );
+        for (text, name) in [
+            ("See [a][gone].", "gone"),
+            ("See [Gone][].", "Gone"),
+            ("See [a][`gone`].\n\n[other]: src/lib.rs", "`gone`"),
+        ] {
+            let said = format!("crates/arca/README.md links by [{name}], which it does not define");
+            assert_eq!(of(text), [said], "{text}");
         }
     }
 

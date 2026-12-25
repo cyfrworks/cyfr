@@ -80,12 +80,13 @@ class Main(unittest.TestCase):
     def passes(self, sha):
         self.runs[sha] = ["success"]
 
-    def revert(self, red, *more):
-        """The exit, what was said, and what main holds then."""
+    def revert(self, red, *more, before=None):
+        """The exit and what was said, `red` having been pushed on top of `before`, or alone."""
+        before = before or subprocess.run(["git", "rev-parse", f"{red}^"], cwd=self.work, env=self.env, capture_output=True, text=True).stdout.strip()
         clone = Path(tempfile.mkdtemp(dir=self.folder)) / "clone"
         self.git("clone", "--quiet", str(self.folder / "origin"), str(clone), at=self.folder)
         (self.folder / "world").write_text(json.dumps({"runs": self.runs}))
-        done = subprocess.run([sys.executable, "-I", str(HERE / "revert.py"), "--red", red, *more], cwd=clone, env=self.env, capture_output=True, text=True)
+        done = subprocess.run([sys.executable, "-I", str(HERE / "revert.py"), "--red", red, "--before", before, *more], cwd=clone, env=self.env, capture_output=True, text=True)
         self.assertNotIn("Traceback", done.stderr)
         return done.returncode, done.stdout + done.stderr
 
@@ -99,10 +100,10 @@ class Main(unittest.TestCase):
     def wrote(self):
         return [json.loads(line) for line in (self.folder / "wrote").read_text().splitlines()]
 
-    def is_left(self, red, why):
-        before = self.tip()
-        code, said = self.revert(red, "--push")
-        self.assertEqual((code, self.tip()), (3, before), said)
+    def is_left(self, red, why, before=None):
+        tip = self.tip()
+        code, said = self.revert(red, "--push", before=before)
+        self.assertEqual((code, self.tip()), (3, tip), said)
         self.assertIn(why, said)
         [(where, _, body)] = self.wrote()
         self.assertEqual(where, "repos/o/r/issues/12/comments")
@@ -182,7 +183,18 @@ class LeftAlone(Main):
         self.is_left(red, "has reverted it already")
         (self.folder / "wrote").write_text("")
         self.runs[red] = ["success"]
+        self.git("fetch", "--quiet", "origin")
         self.is_left(self.tip(), "a revert this made")
+
+    def test_the_last_of_several_merges_in_one_push(self):
+        # The one between has a green run of its own, by hand or by an
+        # earlier push of the same commit, and that says nothing of this push.
+        self.merge({"crates/aqua/a.rs": "one\n"})
+        last = self.merge({"crates/aqua/b.rs": "two\n"}, "failure")
+        self.is_left(last, "it did not come alone", before=self.first)
+        (self.folder / "wrote").write_text("")
+        # Nor does a branch that was made or put elsewhere by the push.
+        self.is_left(last, "it did not come alone", before="0" * 40)
 
     def test_one_that_main_was_built_on_since(self):
         red = self.merge({"crates/aqua/a.rs": "a\nbroken\nc\n"}, "failure")
@@ -199,8 +211,9 @@ class LeftAlone(Main):
 
 class Fails(Main):
     def test_usage(self):
-        for args in (["main"], ["abc", "--push"], ["0" * 40, "--force"]):
-            self.assertEqual(self.revert(*args)[0], 64, args)
+        sha = "0" * 40
+        for red, before, more in (("main", sha, []), ("abc", sha, ["--push"]), (sha, "main", []), (sha, sha, ["--force"])):
+            self.assertEqual(self.revert(red, *more, before=before)[0], 64, (red, before, more))
 
     def test_a_github_that_does_not_answer_reverts_nothing(self):
         red = self.merge({"crates/aqua/a.rs": "broken\n"}, "failure")
@@ -208,6 +221,34 @@ class Fails(Main):
         (self.folder / "bin/gh").write_text("#!/bin/sh\nexit 1\n")
         self.assertEqual(self.revert(red, "--push")[0], 1)
         self.assertEqual(self.tip(), before)
+
+
+class Step(unittest.TestCase):
+    """What v2-full.yml makes of how a script of its own ended."""
+
+    def ends(self, job, code):
+        """The step of `job` that runs a script here, whose Python ends with `code`."""
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed")
+        jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/v2-full.yml").read_text())["jobs"]
+        [script] = [step["run"] for step in jobs[job]["steps"] if "scripts/v2/" in step.get("run", "")]
+        with tempfile.TemporaryDirectory() as folder:
+            stub = Path(folder, "python3")
+            stub.write_text(f"#!/bin/sh\necho said\nexit {code}\n")
+            stub.chmod(0o755)
+            env = {"PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_STEP_SUMMARY": f"{folder}/summary", "GITHUB_SHA": "a", "BEFORE": "b"}
+            # As GitHub runs a step that names no shell.
+            done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual((done.stdout, Path(folder, "summary").read_text()), ("said\n", "said\n"))
+            return done.returncode
+
+    def test_a_revert_that_failed_is_a_failure_and_one_that_left_it_alone_is_not(self):
+        self.assertEqual([self.ends("revert", code) for code in (0, 3, 1, 64)], [0, 0, 1, 64])
+
+    def test_a_budget_that_was_not_measured_is_a_failure(self):
+        self.assertEqual([self.ends("budget", code) for code in (0, 1)], [0, 1])
 
 
 if __name__ == "__main__":

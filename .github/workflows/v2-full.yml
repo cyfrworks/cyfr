@@ -154,15 +154,19 @@ jobs:
       - name: Check whether it can be taken back, and do
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          set -euo pipefail
           status=0
-          python3 -I scripts/v2/revert.py --red "$GITHUB_SHA" --push | tee -a "$GITHUB_STEP_SUMMARY" || status=${PIPESTATUS[0]}
-          [ "$status" = 0 ] || [ "$status" = 3 ]
+          said="$(python3 -I scripts/v2/revert.py --red "$GITHUB_SHA" --before "$BEFORE" --push)" || status=$?
+          printf '%s\n' "$said" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$status" = 3 ] || exit "$status"
 
+  # Any of its settings asks for it, and it refuses to begin without them all.
   tryout:
     name: The try-out home
     needs: verdict
-    if: ${{ needs.verdict.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CYFR_V2_TRYOUT_HOST != '' }}
+    if: ${{ needs.verdict.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.CYFR_V2_TRYOUT_HOST != '' || vars.CYFR_V2_TRYOUT_FOLDER != '' || vars.CYFR_V2_TRYOUT_HOST_KEYS != '') }}
     permissions:
       contents: read
       packages: write
@@ -188,4 +192,6 @@ jobs:
       - name: Check the last twenty merges
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/v2/measure/budget-track.py --file-issue | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -euo pipefail
+          python3 -I scripts/v2/measure/budget-track.py --file-issue | tee -a "$GITHUB_STEP_SUMMARY"

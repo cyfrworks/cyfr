@@ -16,7 +16,8 @@ name: V2 try-out
 #               CYFR_V2_TRYOUT_FOLDER      the home's folder there
 #               CYFR_V2_TRYOUT_HOST_KEYS   the host's keys, as known_hosts has
 #   secret      CYFR_V2_TRYOUT_KEY         the key that opens it
-# and scripts/v2/tryout.sh says what makes that folder a try-out home.
+# and scripts/v2/tryout.sh says what makes that folder a try-out home. With
+# some of them and not all it fails before anything is built.
 
 on:
   workflow_call:
@@ -35,6 +36,9 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/cyfrworks/cyfr-v2-tryout
+  TRYOUT_HOST: ${{ vars.CYFR_V2_TRYOUT_HOST }}
+  TRYOUT_FOLDER: ${{ vars.CYFR_V2_TRYOUT_FOLDER }}
+  TRYOUT_HOST_KEYS: ${{ vars.CYFR_V2_TRYOUT_HOST_KEYS }}
 
 jobs:
   deploy:
@@ -48,6 +52,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Check that all its settings are there
+        env:
+          TRYOUT_KEY: ${{ secrets.key }}
+        run: scripts/v2/tryout.sh --check
 
       # A later merge brings this one with it, by its own run.
       - name: Check that main has not moved on
@@ -85,16 +94,5 @@ jobs:
         if: steps.main.outputs.still == 'true'
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
-          KEY: ${{ secrets.key }}
-          HOST_KEYS: ${{ vars.CYFR_V2_TRYOUT_HOST_KEYS }}
-          TRYOUT_HOST: ${{ vars.CYFR_V2_TRYOUT_HOST }}
-          TRYOUT_FOLDER: ${{ vars.CYFR_V2_TRYOUT_FOLDER }}
-          TRYOUT_KEY: ${{ runner.temp }}/tryout-key
-          TRYOUT_HOST_KEYS: ${{ runner.temp }}/tryout-host-keys
-        run: |
-          set -euo pipefail
-          umask 077
-          trap 'rm -f "$TRYOUT_KEY"' EXIT
-          printf '%s\n' "$KEY" >"$TRYOUT_KEY"
-          printf '%s\n' "$HOST_KEYS" >"$TRYOUT_HOST_KEYS"
-          scripts/v2/tryout.sh "$DIGEST"
+          TRYOUT_KEY: ${{ secrets.key }}
+        run: scripts/v2/tryout.sh "$DIGEST"

@@ -4,6 +4,7 @@
 #
 # Has the try-out home run an image that main made:
 #   scripts/v2/tryout.sh IMAGE
+#   scripts/v2/tryout.sh --check
 #
 # IMAGE is ghcr.io/cyfrworks/cyfr-v2-tryout by its digest, and no other: a
 # release's image has another name, is signed and is `cyfr update`'s to
@@ -11,9 +12,13 @@
 #
 #   TRYOUT_HOST        user@host, by SSH
 #   TRYOUT_FOLDER      the folder on it, a path from its root
-#   TRYOUT_KEY         the file of the key that opens it
-#   TRYOUT_HOST_KEYS   the file of the host's own keys, as known_hosts has
-#                      them. No other host is believed
+#   TRYOUT_KEY         the private key that opens it, whole, with no passphrase
+#   TRYOUT_HOST_KEYS   the host's own keys, as known_hosts has them. No other
+#                      host is believed
+#
+# --check holds those four to what they have to be and asks nobody anything,
+# so that no image is built or pushed for a home that cannot be reached. The
+# key is in a file of this script's own for as long as it runs.
 #
 # A person makes the folder a try-out home once: the files deploy/v2/files
 # lists, deploy/v2/prepare.sh run there, and an empty file
@@ -23,26 +28,34 @@
 # home's own .env and starts what that file's COMPOSE_PROFILES asks for. The
 # home's folders, its description and its keys are left as they are.
 #
-# Exit 0 once cyfrd runs the image and has stayed up for ten seconds, 64 on
-# usage, and whatever failed otherwise.
+# Exit 0 once cyfrd runs the image and has stayed up for ten seconds, or the
+# settings are whole, 64 on usage or for one that is not, and whatever failed
+# otherwise.
 set -euo pipefail
 
 refuse() { echo "$1" >&2; exit 64; }
-[ "$#" = 1 ] || refuse "usage: $0 IMAGE"
+[ "$#" = 1 ] || refuse "usage: $0 IMAGE | --check"
 image=$1
-[[ $image =~ ^ghcr\.io/cyfrworks/cyfr-v2-tryout@sha256:[0-9a-f]{64}$ ]] || refuse "$image is no try-out image by its digest"
+[ "$image" = --check ] || [[ $image =~ ^ghcr\.io/cyfrworks/cyfr-v2-tryout@sha256:[0-9a-f]{64}$ ]] || refuse "$image is no try-out image by its digest"
 [[ ${TRYOUT_HOST:-} =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || refuse 'TRYOUT_HOST is no user@host'
 [[ ${TRYOUT_FOLDER:-} =~ ^(/[A-Za-z0-9._-]+)+$ && ! $TRYOUT_FOLDER =~ (^|/)\.\.?(/|$) ]] || refuse 'TRYOUT_FOLDER is no path from the root'
-[ -s "${TRYOUT_KEY:-}" ] || refuse 'TRYOUT_KEY names no key'
-[ -s "${TRYOUT_HOST_KEYS:-}" ] || refuse "TRYOUT_HOST_KEYS names no host's keys"
+keys=$(mktemp -d)
+trap 'rm -rf "$keys"' EXIT
+(umask 077 && printf '%s\n' "${TRYOUT_KEY:-}" >"$keys/key" && printf '%s\n' "${TRYOUT_HOST_KEYS:-}" >"$keys/hosts")
+ssh-keygen -y -P '' -f "$keys/key" >/dev/null 2>&1 </dev/null || refuse 'TRYOUT_KEY is no private key without a passphrase'
+ssh-keygen -F "${TRYOUT_HOST#*@}" -f "$keys/hosts" >/dev/null 2>&1 || refuse 'TRYOUT_HOST_KEYS has no key of TRYOUT_HOST'
+if [ "$image" = --check ]; then
+  echo 'the settings of the try-out home are whole'
+  exit 0
+fi
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 mapfile -t files < <(grep -v '^#' "$root/deploy/v2/files" | sed '/^$/d')
 [ "${#files[@]}" -gt 0 ] || refuse 'deploy/v2/files lists nothing'
 
 there() {
-  ssh -i "$TRYOUT_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
-    -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$TRYOUT_HOST_KEYS" -- "$TRYOUT_HOST" "$1"
+  ssh -i "$keys/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+    -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$keys/hosts" -- "$TRYOUT_HOST" "$1"
 }
 # Everything put into a command below is held to a pattern above, none of
 # which has a character a shell reads.

@@ -33,14 +33,16 @@ esac
 STUB
 printf '#!/bin/sh\n' >"$S/bin/sleep"
 chmod +x "$S"/bin/*
-echo key >"$S/key"
-echo keys >"$S/host-keys"
-export TRYOUT_HOST=cyfr@tryout.invalid TRYOUT_KEY=$S/key TRYOUT_HOST_KEYS=$S/host-keys TRYOUT_FOLDER=$S/home
+ssh-keygen -q -t ed25519 -N '' -C test -f "$S/key"
+ssh-keygen -q -t ed25519 -N secret -C test -f "$S/shut"
+TRYOUT_KEY=$(cat "$S/key")
+TRYOUT_HOST_KEYS="tryout.invalid $(cut -d' ' -f1,2 "$S/key.pub")"
+export TRYOUT_HOST=cyfr@tryout.invalid TRYOUT_KEY TRYOUT_HOST_KEYS TRYOUT_FOLDER=$S/home
 
 old=ghcr.io/cyfrworks/cyfr-v2-tryout@sha256:$(printf '0%.0s' {1..64})
 new=ghcr.io/cyfrworks/cyfr-v2-tryout@sha256:$(printf 'a%.0s' {1..64})
 home() {
-  rm -rf "$S/home"
+  rm -rf "${S:?}/home"
   mkdir -p "$S/home/deploy/v2/data/home"
   touch "$S/home/cyfr-v2-tryout"
   echo mine >"$S/home/deploy/v2/data/home/home.json"
@@ -70,7 +72,7 @@ while IFS= read -r file; do
 done <"$root/deploy/v2/files"
 [ "$(grep '^docker' "$CALLS" | head -n 1)" = "docker pull --quiet $new" ] || fail "$(cat "$CALLS")"
 grep -q '^docker compose --project-directory deploy/v2 up --detach' "$CALLS" || fail "$(cat "$CALLS")"
-[ "$(grep -c '^ssh ' "$CALLS")" = "$(grep -c -- "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=$S/host-keys -- cyfr@tryout.invalid" "$CALLS")" ] ||
+[ "$(grep -c '^ssh ' "$CALLS")" = "$(grep -c -- "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=[^ ]*/hosts -- cyfr@tryout.invalid" "$CALLS")" ] ||
   fail "a host nobody vouched for: $(cat "$CALLS")"
 
 begin 'an installation that is no try-out home is left as it is'
@@ -100,8 +102,22 @@ deploys 64
 TRYOUT_HOST='-oProxyCommand=id' deploys 64 "$new"
 TRYOUT_FOLDER='/srv/$(id)' deploys 64 "$new"
 TRYOUT_FOLDER=/srv/../etc deploys 64 "$new"
-TRYOUT_KEY=$S/none deploys 64 "$new"
-TRYOUT_HOST_KEYS='' deploys 64 "$new"
 untouched || fail 'it was changed'
+
+begin 'settings that are not whole are refused, before an image and before a home is asked'
+deploys 0 --check
+[ ! -s "$CALLS" ] || fail "the check asked: $(cat "$CALLS")"
+for asked in --check "$new"; do
+  for wrong in TRYOUT_HOST= TRYOUT_FOLDER= TRYOUT_KEY= TRYOUT_KEY=$'\n' 'TRYOUT_KEY= ' TRYOUT_KEY=key "TRYOUT_KEY=$(cat "$S/shut")" \
+    TRYOUT_HOST_KEYS= TRYOUT_HOST_KEYS=$'\n' "TRYOUT_HOST_KEYS=other.invalid ${TRYOUT_HOST_KEYS#* }"; do
+    (export "${wrong?}"; deploys 64 "$asked") || fail "${wrong%%=*} was taken: ${wrong#*=}"
+    [ ! -s "$CALLS" ] || fail "$wrong: $(cat "$CALLS")"
+  done
+done
+untouched || fail 'it was changed'
+
+begin 'the workflow asks for its settings before it builds, and builds before it pushes'
+order=$(grep -oE 'tryout\.sh --check|docker build|stack-smoke\.sh|docker push|tryout\.sh "\$DIGEST"' "$root/.github/workflows/v2-tryout.yml" | paste -sd ,)
+[ "$order" = 'tryout.sh --check,docker build,stack-smoke.sh,docker push,tryout.sh "$DIGEST"' ] || fail "$order"
 
 echo 'every case passed'

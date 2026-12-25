@@ -33,8 +33,7 @@ from measure import CI_BUDGET, CI_WORKFLOW, Arguments, Unmeasured, count, gh, in
 REPOSITORY = f"repos/{os.environ.get('GITHUB_REPOSITORY') or '{owner}/{repo}'}"
 TITLE = "V2 fast product takes longer than its budget"
 MERGES = 20
-# They are looked for among main's last 100 closed pull requests, and their
-# runs among the workflow's last 300 that passed.
+# Their runs are among the workflow's last 300 that passed.
 PAGES, PER_PAGE = 3, 100
 
 
@@ -48,11 +47,25 @@ def write(*args):
         raise Unmeasured(f"gh api {args[0]}: {done.stderr.strip()}")
 
 
-def merged():
-    """main's merged pull requests, the last merged first."""
-    pulls = ask(f"pulls?state=closed&base=main&sort=updated&direction=desc&per_page={PER_PAGE}")
-    pulls = [pull for pull in pulls if pull["merged_at"]]
-    return sorted(pulls, key=lambda pull: instant(pull["merged_at"]), reverse=True)
+def merged(runs, most):
+    """The last `most` merges to main that have one of `runs`, the last merged
+    first. GitHub lists closed pull requests by when each was last touched,
+    which is never before it was merged, nor before the run it was merged on
+    began: a page that ends before those can be the last one read."""
+    if not runs:
+        return []
+    oldest = min(instant(run["created_at"]) for run in runs.values())
+    found, page = {}, 0
+    while True:
+        page += 1
+        pulls = ask(f"pulls?state=closed&base=main&sort=updated&direction=desc&per_page={PER_PAGE}&page={page}")
+        found |= {pull["number"]: pull for pull in pulls if pull["merged_at"] and pull["head"]["sha"] in runs}
+        last = sorted(found.values(), key=lambda pull: instant(pull["merged_at"]), reverse=True)[:most]
+        if len(pulls) < PER_PAGE:
+            return last
+        until = max(oldest, instant(last[-1]["merged_at"])) if len(last) == most else oldest
+        if instant(pulls[-1]["updated_at"]) < until:
+            return last
 
 
 def passed():
@@ -80,7 +93,7 @@ def took(run, jobs):
 def measured(most):
     """`(pull request, seconds)` of the last `most` merges that have a run."""
     runs = passed()
-    found = [(pull["number"], runs[pull["head"]["sha"]]) for pull in merged() if pull["head"]["sha"] in runs][:most]
+    found = [(pull["number"], runs[pull["head"]["sha"]]) for pull in merged(runs, most)]
     with ThreadPoolExecutor(8) as pool:
         jobs = list(pool.map(lambda one: ask(f"actions/runs/{one[1]['id']}/jobs?per_page=100")["jobs"], found))
     return [(number, took(run, ran)) for (number, run), ran in zip(found, jobs)]

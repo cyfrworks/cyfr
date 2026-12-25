@@ -3,18 +3,21 @@
 # Copyright 2026 CYFR Works Inc.
 """Take a merge back that turned main red, when that is safe to do alone.
 
-    python3 -I scripts/v2/revert.py --red SHA [--push]
+    python3 -I scripts/v2/revert.py --red SHA --before SHA [--push]
 
 v2-full.yml runs it when a run of its own on main fails, and only where the
 repository's variable CYFR_V2_AUTO_REVERT is `true`. SHA is the commit that
 run was of. It is reverted only when all of this holds, and otherwise it is
 left alone for a person:
 
+  it came to main alone: --before is where main was before the push that
+  brought it, and is the commit before it. Of several merges in one push any
+  may be to blame, whatever is known of those between;
   it is on main's own line, and is no revert this made and none that main has
   reverted since;
   v2-full.yml passed the commit before it, so that it is this one that turned
-  main red. One whose run has not ended yet, or that has none because it came
-  in the same push, says nothing, and nobody is blamed;
+  main red. One whose run has not ended yet, or that has none, says nothing,
+  and nobody is blamed;
   every file it changed is V2's alone (OURS). The released product's files
   are on the same main, and so are those both are built from: a change with
   one of them is not taken back here, and neither is a workflow's, which the
@@ -79,8 +82,8 @@ def standing(commit):
     return last and last["conclusion"]
 
 
-def judge(red):
-    """Fails with why `red` is to be left alone, when it is."""
+def judge(red, pushed_on):
+    """Fails with why `red`, pushed on top of `pushed_on`, is to be left alone, when it is."""
     line = git("rev-list", "--first-parent", f"origin/{MAIN}").split()
     if red not in line:
         raise LeftAlone(f"it is not on {MAIN}'s own line")
@@ -93,6 +96,8 @@ def judge(red):
     before = line[line.index(red) + 1 :][:1]
     if not before:
         raise LeftAlone("there is no commit before it")
+    if before[0] != pushed_on:
+        raise LeftAlone(f"it did not come alone: {MAIN} was at {pushed_on[:10]} before that push, and the commit before it is {before[0][:10]}")
     passed = standing(before[0])
     if passed != "success":
         raise LeftAlone(f"{WORKFLOW} did not pass {before[0][:10]}, the commit before it ({passed or 'no run that ended'}), "
@@ -125,7 +130,7 @@ def revert(red, before):
     return git("rev-parse", "HEAD")
 
 
-def push(red, before):
+def push(red, before, pushed_on):
     for _ in range(TRIES):
         made = revert(red, before)
         done = git("push", "origin", f"{made}:refs/heads/{MAIN}", check=False)
@@ -135,7 +140,7 @@ def push(red, before):
         git("fetch", "--quiet", "origin", MAIN)
         if git("rev-parse", f"origin/{MAIN}") == was:
             raise Failed(f"git push: {done.stderr.strip()}")
-        judge(red)
+        judge(red, pushed_on)
     raise Failed(f"{MAIN} moved each of the {TRIES} times it was tried")
 
 
@@ -150,6 +155,7 @@ def tell(red, said):
 def main():
     parser = argparse.ArgumentParser(prog="revert.py", exit_on_error=False)
     parser.add_argument("--red", required=True)
+    parser.add_argument("--before", required=True)
     parser.add_argument("--push", action="store_true")
     try:
         args, more = parser.parse_known_args()
@@ -157,18 +163,18 @@ def main():
         more = [str(why)]
     except SystemExit:
         more = ["--red"]
-    if more or not re.fullmatch(r"[0-9a-f]{40}", args.red) or not os.environ.get("GITHUB_REPOSITORY"):
-        print("usage: GITHUB_REPOSITORY=OWNER/NAME revert.py --red SHA [--push]", file=sys.stderr)
+    if more or not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (args.red, args.before)) or not os.environ.get("GITHUB_REPOSITORY"):
+        print("usage: GITHUB_REPOSITORY=OWNER/NAME revert.py --red SHA --before SHA [--push]", file=sys.stderr)
         return 64
     red = args.red
     try:
         git("fetch", "--quiet", "origin", MAIN)
         try:
-            before = judge(red)
+            before = judge(red, args.before)
             if not args.push:
                 print(f"{red} would be reverted by {revert(red, before)}, which is not pushed")
                 return 0
-            made = push(red, before)
+            made = push(red, before, args.before)
         except LeftAlone as why:
             print(f"{red} is left alone: {why}")
             if args.push:

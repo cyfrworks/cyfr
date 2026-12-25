@@ -27,7 +27,7 @@ class GitHub:
         self.pulls, self.runs, self.jobs, self.issues, self.wrote = [], [], {}, list(issues), []
         for number, seconds in enumerate(took, 1):
             merged = None if seconds == "closed" else at(number * 60)
-            self.pulls.append({"number": number, "merged_at": merged, "head": {"sha": f"sha{number}"}})
+            self.pulls.append({"number": number, "merged_at": merged, "updated_at": at(number * 60), "head": {"sha": f"sha{number}"}})
             if isinstance(seconds, (int, float)):
                 self.run(f"sha{number}", seconds)
 
@@ -43,7 +43,9 @@ class GitHub:
 
     def ask(self, path):
         if path.startswith("pulls?"):
-            return self.pulls
+            self.pages = int(path.rsplit("page=", 1)[1])
+            touched = sorted(self.pulls, key=lambda pull: pull["updated_at"], reverse=True)
+            return touched[(self.pages - 1) * 100 : self.pages * 100]
         if path.startswith("issues?"):
             return self.issues
         if path.startswith("actions/workflows/v2-fast-product.yml/runs?"):
@@ -94,6 +96,28 @@ class Median(unittest.TestCase):
         code, said = github.says("--file-issue")
         self.assertEqual((code, github.wrote), (0, []))
         self.assertIn("19 merges of 20: too few to judge", said)
+
+    def test_a_page_of_pull_requests_nobody_merged_hides_no_merge(self):
+        github = GitHub([310] * 20 + ["closed"] * 100)
+        self.assertIn("the median of the last 20 merges is 310s: over", github.says()[1])
+        self.assertEqual(github.pages, 2)
+
+    def test_an_old_merge_somebody_wrote_on_since_hides_no_later_one(self):
+        github = GitHub([900] * 20 + [100] * 20 + ["closed"] * 80)
+        for pull in github.pulls[:20]:
+            pull["updated_at"] = at(80_000)
+        self.assertIn("is 100s: within", github.says()[1])
+
+    def test_no_page_is_asked_for_that_can_hold_none(self):
+        github = GitHub([100] * 250)
+        self.assertIn("is 100s: within", github.says()[1])
+        self.assertEqual(github.pages, 1)
+        # Too few, and the rest are from before the workflow's first run.
+        github = GitHub([None] * 250 + [100] * 5)
+        for run in github.runs:
+            run["created_at"] = at(250 * 60)
+        self.assertIn("5 merges of 20", github.says()[1])
+        self.assertEqual(github.pages, 1)
 
     def test_a_run_is_its_last_and_a_rerun_its_last_attempt(self):
         github = GitHub([900])
