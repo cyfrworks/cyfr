@@ -97,8 +97,14 @@ fn assignment(key: &Key, another: &Key, text: &str) {
         }
     }
     if let Ok(signed) = read.sign(key) {
-        assert!(Assignment::read(&signed).is_ok_and(|again| again == read));
-        assert!(Assignment::verify(&signed, key, read.claim_by).is_ok_and(|again| again == read));
+        // What is signed is the assignment's canonical bytes, which spell a
+        // number one way: a `0.0` that was read is signed as `0`. So the
+        // token is held to the token it reads back and signs again to, not
+        // to the assignment it was made from.
+        let verified = Assignment::verify(&signed, key, read.claim_by);
+        let again = verified.expect("what the key signed verifies under it");
+        assert!(Assignment::read(&signed).is_ok_and(|unverified| unverified == again));
+        assert!(again.sign(key).is_ok_and(|resigned| resigned == signed));
         assert!(Assignment::verify(&signed, another, read.claim_by) == Err(TokenRefusal::BadMac));
     }
 }

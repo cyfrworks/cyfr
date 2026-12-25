@@ -26,19 +26,18 @@ fuzz_target!(|bytes: &[u8]| {
     let (key, another) = (Secret::new(*key), Secret::new(key.map(|byte| !byte)));
     let fields = [Field::Text("attempt"), Field::Integer(1)];
 
-    if let Ok(text) = std::str::from_utf8(rest) {
-        if let Ok(opened) = open(&key, LABEL, &fields, text) {
-            assert!(open(&another, LABEL, &fields, text).is_err());
-            assert!(open(&key, "cyfr-fuzz/v2", &fields, text).is_err());
-            // Sealed again under the nonce it came with, it is the same
-            // bytes.
-            let carried = b64::decode_url_carried(text).expect("what opens is base64");
-            let its_iv = carried
-                .first_chunk::<IV_BYTES>()
-                .expect("and begins with its nonce");
-            let again = seal(&key, LABEL, &fields, &opened, its_iv).expect("the fields are values");
-            assert_eq!(b64::decode_url(&again), Some(carried));
-        }
+    if let Ok(text) = std::str::from_utf8(rest)
+        && let Ok(opened) = open(&key, LABEL, &fields, text)
+    {
+        assert!(open(&another, LABEL, &fields, text).is_err());
+        assert!(open(&key, "cyfr-fuzz/v2", &fields, text).is_err());
+        // Sealed again under the nonce it came with, it is the same bytes.
+        let carried = b64::decode_url_carried(text).expect("what opens is base64");
+        let its_iv = carried
+            .first_chunk::<IV_BYTES>()
+            .expect("and begins with its nonce");
+        let again = seal(&key, LABEL, &fields, &opened, its_iv).expect("the fields are values");
+        assert_eq!(b64::decode_url(&again), Some(carried));
     }
 
     let sealed = seal(&key, LABEL, &fields, rest, iv).expect("the fields are values");
