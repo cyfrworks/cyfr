@@ -14,12 +14,13 @@ holds each rule to a case, and runs this on the checkout itself.
 2. Required: a checked file carries exactly one header in its first five
    lines, before any line that is neither blank, a shebang, an XML
    declaration, a doctype nor begun by an opener or closer; its id is
-   FSL-1.1-Apache-2.0 under apps/enterprise/ and Apache-2.0 elsewhere.
-3. Forbidden, on any line of any tracked text file: outside apps/enterprise/
-   a header whose id holds FSL; inside it a header of any other id. A file
+   FSL-1.1-Apache-2.0 in the FSL zones, which are apps/enterprise/ and
+   enterprise/ (ZONES), and Apache-2.0 elsewhere.
+3. Forbidden, on any line of any tracked text file: outside the zones a
+   header whose id holds FSL; inside them a header of any other id. A file
    that must show such a line is in EXAMPLES, which is exact.
 4. Checked: every file of CHECKED_TYPES, but under the paths NOT_CHECKED
-   names, which is exact; under apps/enterprise/ every one.
+   names, which is exact; in the zones every one.
 5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
    least one line, every such line to Apache-2.0, and one of them after the
    last line beginning with FROM. A line sets it when it is no comment
@@ -46,7 +47,7 @@ import re
 import subprocess
 import sys
 
-ZONE = "apps/enterprise/"
+ZONES = ("apps/enterprise/", "enterprise/")
 FSL = "FSL-1.1-Apache-2.0"
 APACHE = "Apache-2.0"
 
@@ -126,7 +127,7 @@ def check_files(root, not_checked, examples):
         lines = lines_of(root, path)
         if lines is None:
             continue
-        zone = path.startswith(ZONE)
+        zone = path.startswith(ZONES)
         want = FSL if zone else APACHE
         if path.endswith(CHECKED_TYPES):
             skip = None if zone else next((p for p in not_checked if path == p or (p.endswith("/") and path.startswith(p))), None)
@@ -143,9 +144,9 @@ def check_files(root, not_checked, examples):
             if path in examples:
                 shown.add(path)
             elif zone:
-                errors.append((path, f"a header other than {FSL} in the FSL zone, line {n}: {id_}"))
+                errors.append((path, f"a header other than {FSL} in an FSL zone, line {n}: {id_}"))
             else:
-                errors.append((path, f"an FSL header outside the FSL zone ({ZONE}), line {n}: {id_}"))
+                errors.append((path, f"an FSL header outside the FSL zones ({', '.join(ZONES)}), line {n}: {id_}"))
     for p in sorted(set(not_checked) - unheaded):
         errors.append((p, f"a NOT_CHECKED entry is no longer needed, every checked file under it carries its header ({not_checked[p]})"))
     for p in sorted(set(examples) - shown):

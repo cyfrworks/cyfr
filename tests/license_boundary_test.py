@@ -33,8 +33,8 @@ OLD_LABEL = f'LABEL {KEY}="Apache-2.0 AND FSL-1.1-Apache-2.0"'
 
 # The reasons, each a phrase only its rule's message holds.
 REQUIRED = "a checked file must carry exactly one header"
-OUTSIDE = "an FSL header outside the FSL zone"
-INSIDE = "a header other than FSL-1.1-Apache-2.0 in the FSL zone"
+OUTSIDE = "an FSL header outside the FSL zones"
+INSIDE = "a header other than FSL-1.1-Apache-2.0 in an FSL zone"
 NOT_CHECKED_STALE = "a NOT_CHECKED entry is no longer needed"
 EXAMPLE_STALE = "an EXAMPLES entry is no longer needed"
 LABEL_VALUE = f"sets {KEY} to other than"
@@ -45,7 +45,7 @@ LABEL_SELECTOR = "the release selector"
 REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM,
            LABEL_FAIR, LABEL_SELECTOR]
 
-# A checkout that passes: checked files outside the zone, one in it, both
+# A checkout that passes: checked files outside the zones, one in each, both
 # images, and a prose mention.
 BASE = {
     "apps/sanctum/lib/sanctum.ex": f"# {APACHE}\n# {COPY}\n\ndefmodule Sanctum do\nend\n",
@@ -58,6 +58,8 @@ BASE = {
     "apps/locus/a.css": f"/*\n * {APACHE}\n */\n",
     "README.md": f"# CYFR\n\nA header reads `{FSL}` in the zone.\n",
     "apps/enterprise/lib/enterprise.ex": f"# {FSL}\n# {COPY}\n\ndefmodule Enterprise do\nend\n",
+    "enterprise/cmd/cyfr-hostd/main.go": f"// {FSL}\n// {COPY}\n\npackage main\n",
+    "enterprise/go.mod": f"// {FSL}\n// {COPY}\n\nmodule example.com/enterprise\n",
     "Dockerfile": f"FROM hexpm/elixir AS builder\nRUN true\n\nFROM debian AS runner\nLABEL org.opencontainers.image.source=\"s\"\n{LABEL}\n",
     "Dockerfile.locus": f"FROM debian\n{LABEL}\n",
 }
@@ -137,6 +139,36 @@ CASES = [
      [("apps/locus/line4.css", OUTSIDE)]),
     ("a Markdown block quotation of the FSL identifier is no header",
      {"quoted.md": f"> {FSL}\n"}, {}, {}, []),
+    # The hosting daemon's module, a zone of its own beside apps/enterprise/:
+    # each rule there, and what only looks like it.
+    ("an Apache header on a Go file of the daemon's",
+     {"enterprise/internal/a.go": f"// {APACHE}\n// {COPY}\n\npackage a\n"}, {}, {},
+     [("enterprise/internal/a.go", REQUIRED), ("enterprise/internal/a.go", INSIDE)]),
+    ("a Go file of the daemon's with no header",
+     {"enterprise/bench/a_test.go": "package bench\n"}, {}, {},
+     [("enterprise/bench/a_test.go", REQUIRED)]),
+    ("a Go file of the daemon's with both headers",
+     {"enterprise/a.go": f"// {FSL}\n// {APACHE}\n\npackage a\n"}, {}, {},
+     [("enterprise/a.go", REQUIRED), ("enterprise/a.go", INSIDE)]),
+    ("an Apache header on an unchecked type of the daemon's",
+     {"enterprise/go.mod": f"// {APACHE}\n\nmodule example.com/enterprise\n"}, {}, {},
+     [("enterprise/go.mod", INSIDE)]),
+    ("a file of each checked type of the daemon's with the FSL header",
+     {"enterprise/a.go": f"// {FSL}\npackage a\n", "enterprise/a.js": f"/* {FSL} */\n",
+      "enterprise/a.py": f"#!/usr/bin/env python3\n# {FSL}\n", "enterprise/a.mjs": f"// {FSL}\n",
+      "enterprise/a.wit": f"// {FSL}\n", "enterprise/a.exs": f"# {FSL}\n", "enterprise/a.ex": f"# {FSL}\n"},
+     {}, {}, []),
+    ("a NOT_CHECKED path in the daemon's zone excuses nothing",
+     {"enterprise/a.go": "package a\n"}, {"enterprise/": "no reason"}, {},
+     [("enterprise/a.go", REQUIRED), ("enterprise/", NOT_CHECKED_STALE)]),
+    ("FSL headers in folders that only look like a zone",
+     {"scripts/enterprise/a.sh": f"# {FSL}\n", "enterprises/a.sh": f"# {FSL}\n", "apps/enterprise.sh": f"# {FSL}\n",
+      "crates/enterprise/a.rs": f"// {FSL}\n"}, {}, {},
+     [("scripts/enterprise/a.sh", OUTSIDE), ("enterprises/a.sh", OUTSIDE), ("apps/enterprise.sh", OUTSIDE),
+      ("crates/enterprise/a.rs", OUTSIDE)]),
+    ("the daemon's own file moved to an Apache folder, header and all",
+     {"apps/codex/moved.go": f"// {FSL}\n// {COPY}\n\npackage moved\n"}, {}, {},
+     [("apps/codex/moved.go", REQUIRED), ("apps/codex/moved.go", OUTSIDE)]),
     # What the rule implies besides.
     ("an FSL header in a Markdown file's HTML comment, outside the zone",
      {"docs.md": f"<!-- {FSL} -->\n# Guests\n"}, {}, {},
