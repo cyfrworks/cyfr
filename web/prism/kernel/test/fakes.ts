@@ -114,6 +114,8 @@ export class FakeElement {
   children: (FakeElement | string)[] = [];
   parent: FakeElement | undefined;
   open = false;
+  /** How often it was opened as a modal. */
+  shows = 0;
   disabled = false;
   clientWidth = 0;
   clientHeight = 0;
@@ -217,6 +219,7 @@ export class FakeElement {
   }
 
   showModal(): void {
+    this.shows++;
     this.open = true;
   }
 
@@ -229,7 +232,13 @@ export class FakeElement {
 export class FakeDocument {
   activeElement: FakeElement | undefined;
   readonly body = new FakeElement(this, "body");
-  createElement = (tag: string) => new FakeElement(this, tag);
+  /** Every element ever made, mounted or not. */
+  readonly made: FakeElement[] = [];
+  createElement = (tag: string) => {
+    const element = new FakeElement(this, tag);
+    this.made.push(element);
+    return element;
+  };
 }
 
 /** Makes `document` a fake one, and resolves to it. */

@@ -42,7 +42,9 @@ async function document_(with_: { store?: FakeStore; fragment?: string } = {}) {
   const reading = (stream: string) => home.sent.find((frame) => frame.t === "sub" && frame.stream === stream)?.id as number;
   /** Ends the session, and with it every port the kernel holds. */
   const end = () => home.say({ t: "revoke", reason: "done" });
-  return { home, clock, store, left, doors, stage, form, system, status, signIn, frames, reading, end };
+  /** The page of every frame the kernel ever made, mounted or not: what it would have fetched. */
+  const fetched = () => document.made.filter(({ tagName }) => tagName === "iframe").map((frame) => frame.getAttribute("src"));
+  return { home, clock, store, left, doors, stage, form, system, status, signIn, frames, fetched, reading, end };
 }
 
 /** Opens Weather Lookup as the application would, and loads its page. */
@@ -181,4 +183,44 @@ test("a sign-in's return is exchanged at the door before the socket opens", asyn
   assert.deepEqual(kernel.doors, [{ signed: "c2lnbmVk" }]);
   assert.equal(store.getItem("cyfr.handoff"), null);
   assert.equal(kernel.home.sockets.length, 1);
+});
+
+test("a revoke with a card open and a newer application waiting never makes a frame, at any point", async () => {
+  const kernel = await document_();
+  kernel.home.greet("app1");
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  // A newer bundle is named while the card is open: it waits for the card to close.
+  kernel.home.last.heard.close();
+  kernel.clock.advance(250);
+  kernel.home.greet("app2");
+  assert.deepEqual(kernel.fetched(), ["/_app/app1/index.html"]);
+  assert.equal(kernel.system.open, true);
+
+  // The revoke ends the card stream, which closes the card, which is when the waiting bundle would load.
+  kernel.home.say({ t: "revoke", reason: "signed_out" });
+  await settle();
+  kernel.clock.advance(60_000);
+  await settle();
+  assert.deepEqual(kernel.fetched(), ["/_app/app1/index.html"]);
+  assert.deepEqual([kernel.frames(), kernel.system.open, kernel.form.open, kernel.signIn.hidden], [[], false, false, false]);
+});
+
+test("a revoke while a signed card is being settled opens nothing over sign-in afterwards", async () => {
+  const store = new FakeStore();
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "channel.pair", args: { platform: "telegram", bot: "e" }, idem: "k1" } }));
+  store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
+  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  kernel.home.greet();
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  await settle();
+  assert.equal(kernel.home.sent.at(-1)?.op, "system.settle");
+  const shows = [kernel.form.shows, kernel.system.shows];
+
+  // The settlement is cut off by the revoke: its end is the last session's, and says nothing in this one.
+  kernel.home.say({ t: "revoke", reason: "signed_out" });
+  await settle();
+  await settle();
+  assert.deepEqual([kernel.form.shows, kernel.system.shows], shows);
+  assert.deepEqual([kernel.form.open, kernel.system.open, kernel.frames(), kernel.signIn.hidden], [false, false, [], false]);
+  assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
 });

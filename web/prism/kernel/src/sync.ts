@@ -296,9 +296,13 @@ export class Sync {
         return;
       case "revoke": {
         const reason = typeof frame.reason === "string" ? frame.reason : "revoked";
-        this.stop(reason);
+        // The session is over before anything that ends with it is told so:
+        // what hears a stream or a call end finds no session to act in.
+        this.#stopped = true;
+        this.#drop();
         this.#hooks.connected(false);
         this.#hooks.revoke(reason);
+        this.stop(reason);
         return;
       }
     }

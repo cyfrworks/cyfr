@@ -39,6 +39,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation: string | undefined;
+  /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
+  let session = 0;
+  let live = false;
   let signed = "";
 
   const sync = new Sync(
@@ -46,7 +49,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     {
       ready,
       revoke() {
-        // Nothing of the session is left to load before the layer is told it is over.
+        // The session is over first: nothing it began may load a frame or open a form from here on.
+        live = false;
+        session++;
         wanted = undefined;
         unload();
         forms.clear();
@@ -84,6 +89,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   });
 
   function ready(told: Ready): void {
+    live = true;
     signIn.hidden = true;
     // Another activation is another run of the home: the frames of the last one have no row in it.
     if (activation !== undefined && activation !== told.activation) frames.closeAll(true);
@@ -93,8 +99,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     load();
     if (handoff?.kind === "confirm") {
       const { card, revision } = handoff;
+      const began = session;
       handoff = undefined;
       void confirmations.signed(card, revision, signed).then(({ asked, outcome }) => {
+        if (began !== session) return;
         forms.done(asked, outcome);
         layer.raise();
       });
@@ -116,7 +124,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Loads the application the home names, unless a card is open over the one shown. */
   function load(): void {
-    if (!wanted || wanted === shown?.hash || layer.open) return;
+    if (!live || !wanted || wanted === shown?.hash || layer.open) return;
     unload();
     const bridge = new Bridge(sync, frames, forms, (message) => shown?.tell(message));
     shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
