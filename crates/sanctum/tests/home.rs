@@ -1963,3 +1963,94 @@ async fn a_card_that_waits_out_its_time_ends_for_whoever_watches_and_whoever_ask
         ]
     );
 }
+
+/// What a reader is told of one change: its place, its card, the state it
+/// shows, what may be answered, and whether there is anything to sign.
+type Told = (u64, CardId, CardState, Vec<Verdict>, bool);
+
+fn told(event: Option<Option<Event<Card>>>) -> Told {
+    let event = event
+        .expect("a change is ready")
+        .expect("the stream goes on");
+    let Card {
+        card,
+        state,
+        verdicts,
+        signing,
+        ..
+    } = event.data;
+    (event.seq.0, card, state, verdicts, signing.is_some())
+}
+
+/// Two confirmations that wait, and the cards of whoever watches them, with
+/// the first already read.
+async fn two_waiting(home: &Home, me: &Caller) -> (CardId, CardId, Source<Event<Card>>) {
+    let first = asked(home.put(me, raw(a_key("One", "api_key", KEY, 1))).await);
+    let second = asked(home.put(me, raw(a_key("Two", "api_key", KEY, 1))).await);
+    let mut shown = home.cards(me).await;
+    let may = vec![Verdict::Cancel, Verdict::Sign];
+    assert_eq!(
+        told(ready(shown.next())),
+        (1, first, CardState::Open, may, true)
+    );
+    (first, second, shown)
+}
+
+#[tokio::test]
+async fn a_card_whose_time_ran_out_before_it_was_handed_over_offers_nothing() {
+    let home = home();
+    let me = home.alice().await;
+    let (first, second, mut shown) = two_waiting(&home, &me).await;
+
+    // Both run out of time between one reading and the next.
+    home.clock.advance_ms(5 * MINUTE_MS);
+    assert!(home.rows.emitted().is_empty());
+    // The second is told in its place, as it was, with nothing to answer
+    // and nothing to sign. Both ends were kept and owed before it was.
+    assert_eq!(
+        told(ready(shown.next())),
+        (2, second, CardState::Open, Vec::new(), false)
+    );
+    assert_eq!(
+        home.rows.emitted(),
+        ["sanctum.card.settled", "sanctum.card.settled"]
+    );
+    // Each end follows as a change of its own, in the order they were made.
+    assert_eq!(
+        told(ready(shown.next())),
+        (3, first, CardState::Expired, Vec::new(), false)
+    );
+    assert_eq!(
+        told(ready(shown.next())),
+        (4, second, CardState::Expired, Vec::new(), false)
+    );
+    assert!(ready(shown.next()).is_none());
+    assert_eq!(home.rows.emitted().len(), 2);
+}
+
+#[tokio::test]
+async fn a_card_that_was_answered_before_it_was_handed_over_offers_nothing() {
+    let home = home();
+    let me = home.alice().await;
+    let (first, second, mut shown) = two_waiting(&home, &me).await;
+
+    // The second is cancelled between one reading and the next.
+    answer(home.says(&me, second, "cancel").await);
+    assert_eq!(
+        told(ready(shown.next())),
+        (2, second, CardState::Open, Vec::new(), false)
+    );
+    assert_eq!(
+        told(ready(shown.next())),
+        (3, second, CardState::Settled, Vec::new(), false)
+    );
+    assert!(ready(shown.next()).is_none());
+    // The first still waits, and whoever comes now is shown it alone.
+    let waiting = home.waiting(&me).await;
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        (waiting[0].card, waiting[0].verdicts.as_slice()),
+        (first, [Verdict::Cancel, Verdict::Sign].as_slice())
+    );
+    assert!(waiting[0].signing.is_some());
+}

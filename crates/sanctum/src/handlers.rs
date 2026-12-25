@@ -221,32 +221,40 @@ impl ChannelHandlers for Sanctum {
 struct Deck {
     core: Arc<Core>,
     grant: Arc<Grant<SystemCards>>,
-    /// The place of the last change that was read. None before the first
-    /// reading of one who asked from no place.
+    /// The place of the last change that was listed. None before the first
+    /// listing for one who asked from no place.
     after: Option<u64>,
-    read: VecDeque<Event<Card>>,
+    /// The changes that were listed and are still to be shown. Each is
+    /// shown as its card is when it is handed over, and not as it was when
+    /// it was listed.
+    listed: VecDeque<CardEvent>,
     changed: watch::Receiver<u64>,
     /// When the next card that waits will have waited its time out.
     next_expiry: Option<u64>,
 }
 
-/// What one reading of the cards found.
-enum Turn {
+/// What one look at the cards found.
+enum Look {
     /// A card has waited past its time, and the rows do not say so yet.
     Late(AthanorId),
-    Read {
-        events: Vec<Event<Card>>,
+    Listed {
+        changes: Vec<CardEvent>,
         through: u64,
         next_expiry: Option<u64>,
     },
+    /// One change, as its card is now. None for a card that is gone.
+    Shown(Option<Event<Card>>),
 }
 
-/// The most changes one reading takes: as far back as the stream is read.
+/// The most changes one listing takes: as far back as the stream is read.
 const PAGE: usize = 500;
 
 impl Deck {
-    /// One reading, on one snapshot, if the right to read still stands.
-    async fn look(&self) -> Result<Turn, Refusal> {
+    /// One look, on one snapshot, if the right to read still stands: at
+    /// `change` as its card is now, or at what changed since the last
+    /// listing. Nothing is listed or shown while a card that waits has
+    /// waited past its time.
+    async fn look(&self, change: Option<CardEvent>) -> Result<Look, Refusal> {
         let (core, grant, after) = (self.core.clone(), self.grant.clone(), self.after);
         let read = self.core.store.read(move |tx| {
             let scope = arca::ScopedRead::scope(&grant.read(tx)?);
@@ -256,35 +264,34 @@ impl Deck {
             let (rows, now) = (core.rows(tx), tx.now().0);
             let (late, next_expiry) = deck::times(&*rows, athanor, now)?;
             if late {
-                return Ok(Turn::Late(athanor));
+                return Ok(Look::Late(athanor));
             }
-            let surface = Surface::of(&*rows, grant.via())?;
+            if let Some(change) = change {
+                let surface = Surface::of(&*rows, grant.via())?;
+                let Some(card) = rows.card(change.card)? else {
+                    return Ok(Look::Shown(None));
+                };
+                return Ok(Look::Shown(Some(Event {
+                    seq: Seq(change.seq),
+                    data: deck::item(&card, &change, surface)?,
+                })));
+            }
             let last = rows.last_card_seq()?;
-            let changes = match after {
+            let changes: Vec<_> = match after {
                 None => {
                     let waiting = rows.cards_waiting(athanor)?;
                     waiting.iter().map(CardEvent::of).collect()
                 }
                 Some(after) => rows.card_events_after(athanor, after)?,
             };
-            let mut events = Vec::with_capacity(changes.len());
-            for change in &changes {
-                let Some(card) = rows.card(change.card)? else {
-                    continue;
-                };
-                events.push(Event {
-                    seq: Seq(change.seq),
-                    data: deck::item(&card, change, surface)?,
-                });
-            }
             // A full page is read on from its end, and anything less from
             // the last change there is.
             let through = match (after, changes.last()) {
                 (Some(_), Some(change)) if changes.len() >= PAGE => change.seq,
                 _ => last,
             };
-            Ok(Turn::Read {
-                events,
+            Ok(Look::Listed {
+                changes,
                 through,
                 next_expiry,
             })
@@ -292,14 +299,14 @@ impl Deck {
         read.await
     }
 
-    /// Every change since the last reading, as the reader's surface is
-    /// shown them. A card that has waited past its time is ended first, so
-    /// that none is shown waiting that does not. None once the right to
-    /// read is gone.
-    async fn turn(&mut self) -> Option<()> {
+    /// The same look, once every card that has waited past its time has
+    /// been ended: the rows say so, whoever asked is owed their reaction,
+    /// and the end is a change of its own, listed in its place. None once
+    /// the right to read is gone.
+    async fn look_in_time(&self, change: Option<&CardEvent>) -> Option<Look> {
         loop {
-            match self.look().await.ok()? {
-                Turn::Late(athanor) => {
+            match self.look(change.cloned()).await.ok()? {
+                Look::Late(athanor) => {
                     let core = self.core.clone();
                     let swept = self
                         .core
@@ -307,16 +314,7 @@ impl Deck {
                         .write(Lane::Normal, move |tx| deck::sweep(&core, tx, athanor));
                     swept.await.ok()?;
                 }
-                Turn::Read {
-                    events,
-                    through,
-                    next_expiry,
-                } => {
-                    self.read.extend(events);
-                    self.after = Some(through);
-                    self.next_expiry = next_expiry;
-                    return Some(());
-                }
+                found => return Some(found),
             }
         }
     }
@@ -345,14 +343,35 @@ impl Items<Event<Card>> for Deck {
     fn next(&mut self) -> BoxFuture<'_, Option<Event<Card>>> {
         Box::pin(async move {
             loop {
-                if let Some(event) = self.read.pop_front() {
-                    return Some(event);
+                // What was listed is shown one change at a time, each as its
+                // card is at that moment: a card that was answered or ran
+                // out of time since it was listed is shown as it was then,
+                // with nothing left to answer.
+                if let Some(change) = self.listed.front() {
+                    let Look::Shown(shown) = self.look_in_time(Some(change)).await? else {
+                        return None;
+                    };
+                    self.listed.pop_front();
+                    match shown {
+                        Some(event) => return Some(event),
+                        None => continue,
+                    }
                 }
                 // Marked as seen before the rows are read: a change that
-                // commits meanwhile is read on the next turn.
+                // commits meanwhile is listed on the next turn.
                 self.changed.borrow_and_update();
-                self.turn().await?;
-                if self.read.is_empty() {
+                let Look::Listed {
+                    changes,
+                    through,
+                    next_expiry,
+                } = self.look_in_time(None).await?
+                else {
+                    return None;
+                };
+                self.listed.extend(changes);
+                self.after = Some(through);
+                self.next_expiry = next_expiry;
+                if self.listed.is_empty() {
                     self.wait().await?;
                 }
             }
@@ -455,7 +474,7 @@ impl SystemHandlers for Sanctum {
             core: self.core.clone(),
             grant: Arc::new(grant),
             after: after.map(|after| after.0),
-            read: VecDeque::new(),
+            listed: VecDeque::new(),
             changed: self.core.store.signal(deck::CARDS),
             next_expiry: None,
         };
