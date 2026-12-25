@@ -458,7 +458,7 @@ impl Domain for Low {
     const MIGRATIONS: &'static [Migration] = &[Migration {
         name: "0001_low",
         sql: "CREATE TABLE low_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
-              secret TEXT NOT NULL, PRIMARY KEY (scope_id, n)) STRICT; \
+              hidden TEXT NOT NULL, PRIMARY KEY (scope_id, n)) STRICT; \
               CREATE TABLE low_kept (scope_id TEXT NOT NULL PRIMARY KEY, n INTEGER) STRICT; \
               CREATE TABLE low_home (n INTEGER NOT NULL PRIMARY KEY) STRICT; \
               CREATE TABLE low_locks (n INTEGER NOT NULL PRIMARY KEY) STRICT",
@@ -487,7 +487,7 @@ impl Domain for Low {
 }
 
 arca::statements! { Low;
-    LAY = insert low_rows (n, secret);
+    LAY = insert low_rows (n, hidden);
 }
 
 enum High {}
@@ -498,7 +498,7 @@ impl Domain for High {
     const MIGRATIONS: &'static [Migration] = &[Migration {
         name: "0001_high",
         sql: "CREATE TABLE high_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
-              secret TEXT, PRIMARY KEY (scope_id, n), \
+              hidden TEXT, PRIMARY KEY (scope_id, n), \
               FOREIGN KEY (scope_id, n) REFERENCES low_rows (scope_id, n)) STRICT",
     }];
     const TABLES: &'static [Table] = &[table("high_rows", TableScope::Either)];
@@ -529,7 +529,7 @@ async fn a_key_the_domain_below_exports_is_read_in_its_own_scope() {
         let (grant, others) = (testkit::athanor(tx, athanor), testkit::athanor(tx, other()));
         let seat = testkit::seated(tx, thread, person);
         let (mine, theirs, ours) = (tx.athanor(&grant), tx.athanor(&others), tx.shared(&seat));
-        let row = |n| [("n", Value::Integer(n)), ("secret", Value::Text("s"))];
+        let row = |n| [("n", Value::Integer(n)), ("hidden", Value::Text("s"))];
         for n in [1, 2] {
             mine.run(LAY, row(n))?;
         }
@@ -576,20 +576,20 @@ fn nothing_else_of_a_domain_below_is_read() {
     };
     for sql in [
         // The column it does not export, however it is come by.
-        "SELECT l.secret FROM own_low_rows l",
-        "SELECT l.SECRET FROM Own_Low_Rows l",
+        "SELECT l.hidden FROM own_low_rows l",
+        "SELECT l.HIDDEN FROM Own_Low_Rows l",
         "SELECT * FROM own_low_rows",
         "SELECT l.* FROM own_low_rows l",
-        "SELECT l.n FROM own_low_rows l WHERE l.secret = 's'",
-        "SELECT l.n FROM own_low_rows l ORDER BY l.secret",
-        "SELECT count(l.secret) FROM own_low_rows l",
-        "SELECT h.n FROM own_high_rows h WHERE (SELECT l.secret FROM own_low_rows l) = 's'",
-        "WITH a AS (SELECT secret AS n FROM own_low_rows) SELECT a.n FROM a",
+        "SELECT l.n FROM own_low_rows l WHERE l.hidden = 's'",
+        "SELECT l.n FROM own_low_rows l ORDER BY l.hidden",
+        "SELECT count(l.hidden) FROM own_low_rows l",
+        "SELECT h.n FROM own_high_rows h WHERE (SELECT l.hidden FROM own_low_rows l) = 's'",
+        "WITH a AS (SELECT hidden AS n FROM own_low_rows) SELECT a.n FROM a",
         "WITH a (n) AS (SELECT * FROM own_low_kept) SELECT n FROM a",
         "SELECT x.n FROM (SELECT * FROM own_low_rows) x",
         "SELECT h.n FROM own_high_rows h WHERE (h.scope_id, h.n, 's') IN own_low_rows",
         // SQLite says nothing of what these match.
-        "SELECT h.n FROM own_high_rows h JOIN own_low_rows l USING (n, secret)",
+        "SELECT h.n FROM own_high_rows h JOIN own_low_rows l USING (n, hidden)",
         "SELECT count(*) FROM own_high_rows NATURAL JOIN own_low_rows",
         // A table that exports nothing, and tables of no tenant.
         "SELECT k.n FROM own_low_kept k",
@@ -621,8 +621,8 @@ fn nothing_else_of_a_domain_below_is_read() {
         with(Shape::Delete { table, condition }, &["low_"])
     };
     assert_eq!(deletes("n IN (SELECT l.n FROM own_low_rows l)"), None);
-    let secret = "n IN (SELECT l.n FROM own_low_rows l WHERE l.secret = 's')";
-    refused(deletes(secret), secret);
+    let unlent = "n IN (SELECT l.n FROM own_low_rows l WHERE l.hidden = 's')";
+    refused(deletes(unlent), unlent);
     let table = "low_rows";
     let condition = "n = 1";
     let theirs = with(Shape::Delete { table, condition }, &["low_"]);

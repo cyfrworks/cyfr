@@ -385,8 +385,17 @@ impl Engine {
     fn begin(&self, how: &str) -> Result<(), StoreError> {
         self.broken.take();
         self.rollback();
-        let begun = self.db.run(how, []);
-        begun.map_err(|why| failed("begin", &why))?;
+        if let Err(why) = self.db.run(how, []) {
+            // Whoever keeps it from beginning may be the one that has the home
+            // now. Its rows say so, and are read whoever writes.
+            let lost = self.db.run("BEGIN DEFERRED", []).is_ok() && self.is_lost();
+            self.rollback();
+            return Err(if lost {
+                StoreError::NotOwner
+            } else {
+                failed("begin", &why)
+            });
+        }
         let held = read_lease(&self.db).map(|lease| {
             let lease = lease.filter(|lease| lease.is_of(self.claim));
             self.until.set(lease.map_or(0, |lease| lease.until()));
@@ -399,6 +408,17 @@ impl Engine {
         };
         self.rollback();
         Err(refused)
+    }
+
+    /// Whether the rows say that the home is this opening's no more, or its
+    /// time is up. What cannot be read says neither.
+    fn is_lost(&self) -> bool {
+        let ended = self.ended.load(Ordering::SeqCst);
+        ended
+            || read_lease(&self.db).is_ok_and(|lease| {
+                let now = self.machine.boot_ms();
+                !lease.is_some_and(|lease| lease.held_by(self.claim, now))
+            })
     }
 
     /// Fails once the time has come to take the home for lost, by the lease

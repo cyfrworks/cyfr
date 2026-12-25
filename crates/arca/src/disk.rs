@@ -4,12 +4,14 @@
 //! The files of a home's folder. Each is for its user alone, and each change
 //! of one is a `Point`.
 
-use std::fs::{DirBuilder, File, Metadata, OpenOptions, Permissions};
+use std::fs::{DirBuilder, File, Metadata, OpenOptions, Permissions, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{FallocateFlags, fallocate};
 use rustix::io::Errno;
@@ -21,9 +23,9 @@ use crate::points::Point;
 pub(crate) fn folder(folder: &Path) -> io::Result<()> {
     if !is_there(folder)? {
         let made = Point::FolderMade.passing(|| {
-            DirBuilder::new().mode(0o700).create(folder)?;
+            DirBuilder::new().mode(FOLDER).create(folder)?;
             // Whatever the process was started with takes away.
-            std::fs::set_permissions(folder, Permissions::from_mode(0o700))
+            std::fs::set_permissions(folder, Permissions::from_mode(FOLDER))
         });
         match made {
             Err(why) if why.kind() == ErrorKind::AlreadyExists => {}
@@ -45,11 +47,20 @@ pub(crate) fn is_there(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// What a folder of a home may be used for, and by whom: its user alone.
+const FOLDER: u32 = 0o700;
+/// And a file, which nobody runs.
+const FILE: u32 = 0o600;
+
+/// Whether `found` is this user's, and for them alone as it should be.
+fn is_own(found: &Metadata, mode: u32) -> bool {
+    found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o777 == mode
+}
+
 /// Whether `folder` is one, this user's, and shut to every other.
 pub(crate) fn is_private(folder: &Path) -> io::Result<bool> {
     let found = folder.metadata()?;
-    let own = found.uid() == rustix::process::geteuid().as_raw();
-    Ok(found.is_dir() && own && found.mode() & 0o077 == 0)
+    Ok(found.is_dir() && is_own(&found, FOLDER))
 }
 
 /// Whether each of `names` in `folder` that is there is a file of this user's
@@ -58,13 +69,12 @@ pub(crate) fn are_private(
     folder: &Path,
     names: impl IntoIterator<Item: AsRef<Path>>,
 ) -> io::Result<bool> {
-    let user = rustix::process::geteuid().as_raw();
     for name in names {
         match folder.join(name).metadata() {
             Err(why) if why.kind() == ErrorKind::NotFound => {}
             Err(why) => return Err(why),
             Ok(found) => {
-                if !found.is_file() || found.uid() != user || found.mode() & 0o077 != 0 {
+                if !found.is_file() || !is_own(&found, FILE) {
                     return Ok(false);
                 }
             }
@@ -76,13 +86,13 @@ pub(crate) fn are_private(
 /// Shuts a file that is being made to every other user, whatever the process
 /// was started with leaves open.
 fn shut(file: &File) -> io::Result<()> {
-    file.set_permissions(Permissions::from_mode(0o600))
+    file.set_permissions(Permissions::from_mode(FILE))
 }
 
 /// The file at `path`, made empty if it is not there.
 pub(crate) fn file(path: &Path) -> io::Result<File> {
     let mut open = OpenOptions::new();
-    let open = open.read(true).write(true).mode(0o600);
+    let open = open.read(true).write(true).mode(FILE);
     match open.open(path) {
         Err(why) if why.kind() == ErrorKind::NotFound => Point::FileMade.passing(|| {
             let file = open.create(true).open(path)?;
@@ -137,9 +147,46 @@ impl Lock {
         delete(&part, Point::Clear)?;
         let own = file(&part)?;
         own.try_lock().map_err(io::Error::from)?;
-        name(&part, &self.path, Point::LockTaken)?;
+        let named = alone(folder, || name(&part, &self.path, Point::LockTaken))?;
+        // Someone who had the lock is at what comes with it still.
+        named.ok_or(ErrorKind::WouldBlock)?;
         (self.file, self.held) = (own, true);
         Ok(())
+    }
+
+    /// Makes `change` if this holds the folder, and says whether it does. No
+    /// other puts its own lock in the place of this one before it is made.
+    pub(crate) fn while_held(&self, change: impl FnOnce() -> io::Result<()>) -> io::Result<bool> {
+        let folder = self.path.parent().unwrap_or(&self.path);
+        let made = alone(folder, || {
+            let holds = self.holds();
+            if holds {
+                change()?;
+            }
+            Ok(holds)
+        });
+        Ok(made?.unwrap_or(false))
+    }
+}
+
+/// How long whoever is at the lock of a folder is waited for. What they do
+/// takes no time, unless their process sleeps.
+const PATIENCE: Duration = Duration::from_millis(250);
+
+/// Runs `work` while nobody else runs any on `folder`, which its own handle
+/// says, whichever file is its lock. None if someone does for too long.
+fn alone<T>(folder: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
+    let handle = File::open(folder)?;
+    let until = Instant::now() + PATIENCE;
+    loop {
+        match handle.try_lock() {
+            Ok(()) => return work().map(Some),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(why)) => return Err(why),
+        }
     }
 }
 
@@ -184,7 +231,7 @@ pub(crate) fn write(content: &Content<'_>, at: &Path, point: Point) -> io::Resul
 
 fn write_whole(content: &Content<'_>, at: &Path) -> io::Result<()> {
     let mut open = OpenOptions::new();
-    let open = open.write(true).create(true).truncate(true).mode(0o600);
+    let open = open.write(true).create(true).truncate(true).mode(FILE);
     let mut file = open.open(at)?;
     shut(&file)?;
     match content {
@@ -288,5 +335,41 @@ mod tests {
         // The one that has it lets go of it as it goes.
         drop(second);
         assert!(Lock::of(&home.0).unwrap().holds());
+    }
+
+    /// Whichever comes first is through before the other begins.
+    #[test]
+    fn a_lock_is_not_replaced_while_its_holder_is_at_the_folder() {
+        let name = format!("arca-alone-{}", std::process::id());
+        let home = Home(std::env::temp_dir().join(name));
+        folder(&home.0).unwrap();
+        let first = Lock::of(&home.0).unwrap();
+        let mut second = Lock::of(&home.0).unwrap();
+        let mut refused = None;
+        let changed = first.while_held(|| {
+            refused = second.replace().err().map(|why| why.kind());
+            assert!(first.holds());
+            Ok(())
+        });
+        assert!(changed.unwrap());
+        assert_eq!(refused, Some(ErrorKind::WouldBlock));
+        // It is waited for a while, and not refused at once.
+        let (began, begun) = std::sync::mpsc::channel();
+        let replaced = thread::scope(|scope| {
+            let replaces = scope.spawn(move || {
+                begun.recv().unwrap();
+                second.replace()
+            });
+            let slow = first.while_held(|| {
+                began.send(()).unwrap();
+                thread::sleep(Duration::from_millis(20));
+                Ok(())
+            });
+            assert!(slow.unwrap());
+            replaces.join().unwrap()
+        });
+        replaced.unwrap();
+        let after = first.while_held(|| panic!("it is another's folder"));
+        assert!(!after.unwrap());
     }
 }

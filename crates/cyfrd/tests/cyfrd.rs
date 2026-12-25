@@ -115,10 +115,23 @@ fn teller(at: &Path) -> Arc<Mutex<Vec<Opening>>> {
     told
 }
 
-/// A port nobody listens at just now.
+/// A port that is a test's own. The machine gives out none of these by
+/// itself, to whoever listens at any or connects from any: one of those may be
+/// somebody else's again before the home listens at it.
 fn port() -> u16 {
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
-    free.local_addr().unwrap().port()
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    const FIRST: usize = 10_000;
+    // The machine's own begin at 32768.
+    const MANY: usize = 20_000;
+    // Another process of tests begins somewhere else.
+    let begin = std::process::id() as usize * 101;
+    loop {
+        let nth = MADE.fetch_add(1, Ordering::Relaxed);
+        let port = u16::try_from(FIRST + (begin + nth) % MANY).unwrap();
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// A home that was started, and what it says over its status pipe.
@@ -167,7 +180,10 @@ impl Started {
     /// Started, and open: it lets people in.
     fn open(place: &Place, description: &Path) -> Self {
         let started = Self::new(place, description);
-        let ready = started.line().expect("it opens");
+        let Some(ready) = started.line() else {
+            let (code, said) = started.ended();
+            panic!("it ends with {code} and does not open: {said}");
+        };
         assert_eq!(ready["t"], "ready");
         assert!(ready["activation"].as_str().unwrap().starts_with("act_"));
         started

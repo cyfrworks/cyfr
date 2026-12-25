@@ -97,6 +97,8 @@ impl Terms<'_> {
         match why.kind() {
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => self.full(),
             ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => OpenError::Denied,
+            // Whoever is at the folder's lock may have the home.
+            ErrorKind::WouldBlock => OpenError::Held,
             _ => OpenError::Failed(StoreError::Unavailable),
         }
     }
@@ -217,6 +219,8 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     let objects = objects.ok_or(OpenError::Failed(StoreError::Internal))?;
     let activation = taken.claim.activation;
     let reserve = Reserve::of(place, activation, terms.machine.clone(), terms.marks);
+    // A reserve that cannot be made leaves the home depleted. Whether it is
+    // this opening's still is asked after, whatever came of this.
     reserve.look(&|change| {
         let changed = |_: &Db| Ok(change().map_err(unwritable)?);
         held(&db, terms, taken.claim, changed).is_ok()
@@ -226,20 +230,29 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
         _lock: lock,
         journal,
     };
-    let until = believed(&db, terms)?;
-    Ok(start(db, readers, folder, parts, taken, until, terms)?)
+    let until = believed(&db, taken.claim, terms)?;
+    let opening = start(db, readers, folder, parts, taken, until, terms)?;
+    Ok(in_time(opening, terms)?)
 }
 
-/// Lets go of the reserve in `place` before the home is taken, if what is
-/// kept there is the last holder's, and says whether it is. It is while this
-/// opening holds the lock that has the name now: one that did may have been
-/// too slow, and another has the home and what it keeps.
-fn eased(place: &Path, terms: &Terms<'_>, lock: &Lock) -> std::io::Result<bool> {
-    if !lock.holds() {
-        return Ok(false);
+/// The opening, unless the time to take the home for lost has come before
+/// anyone got it. It lets go of all it has as it goes.
+fn in_time(opening: Opening, terms: &Terms<'_>) -> Result<Opening, OpenError> {
+    if terms.machine.boot_ms() < opening.lease.until {
+        Ok(opening)
+    } else {
+        Err(OpenError::Held)
     }
-    reserve::ease(place, &*terms.machine, terms.marks)?;
-    Ok(true)
+}
+
+/// Lets go of the reserve in `place` before the home is taken, if the disk
+/// needs it and what is kept there is the last holder's, and says whether it
+/// did. It is for as long as this opening holds the lock that has the name:
+/// one that was too slow finds another's there, and that one has the home and
+/// what it keeps. Nobody takes the lock's place while it is let go of.
+fn eased(place: &Path, terms: &Terms<'_>, lock: &Lock) -> std::io::Result<bool> {
+    let low = reserve::is_low(place, &*terms.machine, terms.marks);
+    Ok(low && lock.while_held(|| reserve::free(place))?)
 }
 
 /// What every connection of an opening shares.
@@ -299,11 +312,12 @@ impl Parts {
 }
 
 /// When this opening takes the home for lost, by the lease as it is in the
-/// file: what came after it was written took time already.
-fn believed(db: &Db, terms: &Terms<'_>) -> Result<u64, OpenError> {
-    let lease = read_lease(db).and_then(|lease| read_back(lease.ok_or(())));
-    let until = lease.map(|lease| lease.until());
-    until.map_err(terms.stopped("leases"))
+/// file: what came after it was written took time already. The home may be
+/// another's by now.
+fn believed(db: &Db, claim: Claim, terms: &Terms<'_>) -> Result<u64, OpenError> {
+    let lease = read_lease(db).map_err(terms.stopped("leases"))?;
+    let own = lease.filter(|lease| lease.is_of(claim));
+    own.map(|lease| lease.until()).ok_or(OpenError::Held)
 }
 
 /// Opens a home that is of this process alone, and gone with it. Whoever
@@ -320,13 +334,14 @@ pub(crate) fn memory(terms: &Terms<'_>) -> Result<Opening, Fault> {
         heads: engine.heads.clone(),
         ended: engine.ended.clone(),
     };
-    let until = believed(&engine.db, terms)?;
+    let until = believed(&engine.db, taken.claim, terms)?;
     let (closing, closed) = watch::channel(());
     let workers = Arc::new(Workers::Asker(Mutex::new(Some(Box::new(Whole {
         engine,
         _closing: closing,
     })))));
-    Ok(given(&parts, workers, closed, taken, until, terms))
+    let opening = given(&parts, workers, closed, taken, until, terms);
+    Ok(in_time(opening, terms)?)
 }
 
 /// The connection of such a home. `rules` are statements run before its
@@ -558,16 +573,19 @@ fn held(
     db.run("BEGIN IMMEDIATE", []).map_err(stopped("begin"))?;
     let done = lease().map_err(stopped("leases")).map_err(Fault::Home);
     let done = done.and_then(|lease| {
+        // Each look at the clock is held to the lease as it was found: what is
+        // renewed is so from a time at which it was held.
         let in_time = || {
-            let held = lease.held_by(claim, terms.machine.boot_ms());
-            held.then_some(()).ok_or(OpenError::Held)
+            let now = here(&*terms.machine, false);
+            let held = lease.held_by(claim, now.boot_ms);
+            held.then_some(now).ok_or(OpenError::Held)
         };
         in_time()?;
         step(db)?;
-        in_time()?;
-        let lease = ending(lease.renewed(&here(&*terms.machine, false)));
-        let written = lease.and_then(|lease| write_lease(db, &lease));
+        let renewed = ending(lease.renewed(&in_time()?));
+        let written = renewed.and_then(|lease| write_lease(db, &lease));
         written.map_err(stopped("leases"))?;
+        in_time()?;
         db.commit(Point::Prepare).map_err(stopped("commit"))?;
         Ok(())
     });
@@ -690,9 +708,17 @@ mod tests {
 
     use super::*;
     use crate::store::WallTime;
+    use crate::testkit::{self, Clock};
 
-    /// A folder of a test's own, gone with this.
+    /// A folder of a test's own, gone with this. It is not there yet.
     struct Gone(std::path::PathBuf);
+
+    impl Gone {
+        fn new(name: &str) -> Self {
+            let name = format!("arca-{name}-{}", std::process::id());
+            Self(std::env::temp_dir().join(name))
+        }
+    }
 
     impl Drop for Gone {
         fn drop(&mut self) {
@@ -769,8 +795,8 @@ mod tests {
             (lease::LEASE_MS - lease::MARGIN_MS, false),
             (lease::LEASE_MS + 1, false),
         ] {
-            let clock = crate::testkit::clock();
-            let engine = crate::testkit::bench(&clock, &[]);
+            let clock = testkit::clock();
+            let engine = testkit::bench(&clock, &[]);
             let terms = Terms {
                 home: HomeId::mint([0; 10]),
                 floor: None,
@@ -803,47 +829,202 @@ mod tests {
         }
     }
 
-    /// One that was too slow finds another's lock in the place of its own.
-    #[test]
-    fn what_another_opening_keeps_is_not_let_go_of_before_the_home_is_taken() {
-        let clock = crate::testkit::clock();
-        clock.leave_free(0);
-        let place = std::env::temp_dir().join(format!("arca-eased-{}", std::process::id()));
-        let gone = Gone(place.clone());
-        let terms = Terms {
+    /// A machine that sleeps for longer than a lease at one look at its clock:
+    /// the one after this many others.
+    struct Sleeps {
+        clock: Clock,
+        looks: AtomicU64,
+        at: u64,
+    }
+
+    impl Sleeps {
+        fn new(clock: &Clock, at: u64) -> Arc<Self> {
+            Arc::new(Self {
+                clock: clock.clone(),
+                looks: AtomicU64::new(0),
+                at,
+            })
+        }
+
+        /// Whether it was looked at so often.
+        fn slept(&self) -> bool {
+            self.looks.load(Ordering::SeqCst) > self.at
+        }
+    }
+
+    impl Machine for Sleeps {
+        fn wall(&self) -> WallTime {
+            self.clock.wall()
+        }
+
+        fn boot_ms(&self) -> u64 {
+            if self.looks.fetch_add(1, Ordering::SeqCst) == self.at {
+                self.clock.pass_ms(lease::LEASE_MS + 1);
+            }
+            self.clock.boot_ms()
+        }
+
+        fn boot_id(&self) -> &str {
+            self.clock.boot_id()
+        }
+
+        fn free(&self, folder: &Path) -> std::io::Result<u64> {
+            self.clock.free(folder)
+        }
+    }
+
+    /// The home of these tests, on `machine`.
+    fn on(machine: Arc<dyn Machine>) -> Terms<'static> {
+        Terms {
             home: HomeId::mint([0; 10]),
             floor: None,
             domains: &[],
-            machine: Arc::new(clock),
+            machine,
             budget: None,
-            random: |_| [0; 10],
+            random: |generation| [generation.get() as u8; 10],
             marks: Marks {
-                mark: 1,
-                reserve: 1,
+                mark: 4_096,
+                reserve: 4_096,
             },
-        };
-        disk::folder(&place).unwrap();
-        let kept = place.join("reserve");
-        std::fs::write(&kept, "k").unwrap();
-        let slow = Lock::of(&place).unwrap();
+        }
+    }
+
+    /// Wherever in a step the time runs out, between any two looks at it.
+    #[test]
+    fn a_lease_is_renewed_from_a_time_at_which_it_was_held_and_from_no_other() {
+        let mut undone = 0;
+        for at in 0.. {
+            let clock = testkit::clock();
+            let engine = testkit::bench(&clock, &[]);
+            let machine = Sleeps::new(&clock, at);
+            let before = read_lease(&engine.db).unwrap().unwrap();
+            let done = held(&engine.db, &on(machine.clone()), engine.claim, |db| {
+                let step = "UPDATE server_meta SET last_close = 7";
+                db.run(step, []).unwrap();
+                Ok(())
+            });
+            let after = read_lease(&engine.db).unwrap().unwrap();
+            if !machine.slept() {
+                done.unwrap();
+                assert_eq!(after.fence, before.fence + 1);
+                break;
+            }
+            undone += 1;
+            assert!(matches!(done, Err(Fault::Home(OpenError::Held))), "at {at}");
+            assert_eq!(after, before, "at {at}");
+        }
+        // Before the step, after it, and before it is kept.
+        assert_eq!(undone, 3);
+    }
+
+    /// The same of an opening as a whole: what it answers with is had still.
+    #[tokio::test]
+    async fn no_opening_is_given_out_that_lost_the_home_as_it_began() {
+        let (mut lost, mut looks) = (0, 0);
+        for at in 0.. {
+            let clock = testkit::clock();
+            let gone = Gone::new(&format!("slept-{at}"));
+            let machine = Sleeps::new(&clock, at);
+            let opened = folder(&gone.0, &on(machine.clone())).map_err(OpenError::from);
+            if !machine.slept() {
+                // It is through with fewer looks than that.
+                opened.unwrap();
+                break;
+            }
+            match opened {
+                Ok(opening) => {
+                    assert!(clock.boot_ms() < opening.lease.until, "at {at}");
+                    let read = opening.store.read(|_| Ok::<_, StoreError>(()));
+                    assert_eq!(read.await, Ok(()), "at {at}");
+                    opening.lease.release().await.unwrap();
+                }
+                Err(why) => {
+                    assert_eq!(why, OpenError::Held, "at {at}");
+                    lost += 1;
+                }
+            }
+            looks += 1;
+            // Whoever comes next has it, whatever is left of this one.
+            clock.pass_ms(lease::LEASE_MS);
+            let next = folder(&gone.0, &on(Arc::new(clock)));
+            next.map_err(OpenError::from).unwrap();
+        }
+        // It is had once it is taken, and looked at many times after.
+        assert!(lost > 5 && looks > lost, "{lost} of {looks}");
+    }
+
+    /// A machine on which another opens the home while one asks how much of
+    /// the disk is free, which is nothing.
+    struct Overtaken {
+        clock: Clock,
+        place: std::path::PathBuf,
+        next: Mutex<Option<Opening>>,
+    }
+
+    impl Machine for Overtaken {
+        fn wall(&self) -> WallTime {
+            self.clock.wall()
+        }
+
+        fn boot_ms(&self) -> u64 {
+            self.clock.boot_ms()
+        }
+
+        fn boot_id(&self) -> &str {
+            self.clock.boot_id()
+        }
+
+        fn free(&self, _folder: &Path) -> std::io::Result<u64> {
+            let next = folder(&self.place, &on(Arc::new(self.clock.clone())));
+            let next = next.map_err(OpenError::from).unwrap();
+            *self.next.lock().unwrap() = Some(next);
+            Ok(0)
+        }
+    }
+
+    /// One that was too slow finds another's lock in the place of its own, and
+    /// lets go of nothing that one keeps, however late it learns of it.
+    #[tokio::test]
+    async fn what_the_next_opening_keeps_is_not_let_go_of_by_one_it_overtook() {
+        let clock = testkit::clock();
+        let gone = Gone::new("eased");
+        let place = &gone.0;
+        let last = folder(place, &on(Arc::new(clock.clone())));
+        // It ends without a word, and its lease runs out.
+        let store = last.map_err(OpenError::from).unwrap().store;
+        let closed = store.0.closed.clone();
+        drop(store);
+        let mut closed = closed;
+        while closed.changed().await.is_ok() {}
+        clock.pass_ms(lease::LEASE_MS);
+        let slow = Lock::of(place).unwrap();
         assert!(slow.holds());
-        let mut other = Lock::of(&place).unwrap();
-        other.replace().unwrap();
-        assert!(!eased(&place, &terms, &slow).unwrap());
-        assert!(kept.exists());
-        // The control: whoever has it.
-        assert!(eased(&place, &terms, &other).unwrap());
-        assert!(!kept.exists());
-        drop(gone);
+        let kept = place.join("reserve");
+        let machine = Arc::new(Overtaken {
+            clock: clock.clone(),
+            place: place.clone(),
+            next: Mutex::default(),
+        });
+        assert!(!eased(place, &on(machine.clone()), &slow).unwrap());
+        let next = machine.next.lock().unwrap().take().unwrap();
+        assert!(kept.exists() && !slow.holds());
+        assert_eq!(next.store.reserve(), crate::ReserveState::Ok);
+        next.lease.release().await.unwrap();
+        // The controls: whoever has the lock, on a disk that needs it.
+        let own = Lock::of(place).unwrap();
+        let terms = on(Arc::new(clock.clone()));
+        assert!(!eased(place, &terms, &own).unwrap() && kept.exists());
+        clock.leave_free(0);
+        assert!(eased(place, &terms, &own).unwrap() && !kept.exists());
     }
 
     /// A newer release opens the home after this one looked at the file and
     /// before it takes it.
     #[tokio::test]
     async fn what_migrations_a_file_had_is_read_again_as_it_is_taken() {
-        let machine = crate::testkit::clock();
-        let place = std::env::temp_dir().join(format!("arca-taken-{}", std::process::id()));
-        let gone = Gone(place.clone());
+        let machine = testkit::clock();
+        let gone = Gone::new("taken");
+        let place = gone.0.clone();
         let terms = Terms {
             home: HomeId::mint([0; 10]),
             floor: None,
@@ -879,7 +1060,7 @@ mod tests {
             let path = place.join("home.db");
             let names = Arc::new(Names::of(&[]));
             fit(&path, Site::Snapshot(&path), &names, &terms, lock.holds()).ok();
-            crate::testkit::by_hand(&place, sql);
+            testkit::by_hand(&place, sql);
             let db = Db::open(Site::File(&path), names).unwrap();
             let before = read_lease(&db).unwrap();
             let taken = take(&db, &terms, Some((&place, &mut lock)));

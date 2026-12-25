@@ -107,9 +107,20 @@ pub(crate) struct Reserve {
 /// has no room without it. Whoever calls it is taking the home, and holds
 /// off every other that would.
 pub(crate) fn ease(folder: &Path, machine: &dyn Machine, marks: Marks) -> io::Result<()> {
-    if machine.free(folder).is_ok_and(|free| free >= marks.mark) {
-        return Ok(());
+    if is_low(folder, machine, marks) {
+        free(folder)?;
     }
+    Ok(())
+}
+
+/// Whether the disk has no room without the reserve. One that does not say
+/// has none.
+pub(crate) fn is_low(folder: &Path, machine: &dyn Machine, marks: Marks) -> bool {
+    machine.free(folder).map_or(true, |free| free < marks.mark)
+}
+
+/// Lets go of the reserve in `folder`.
+pub(crate) fn free(folder: &Path) -> io::Result<()> {
     disk::delete(&folder.join(FILE), Point::ReserveFreed)
 }
 

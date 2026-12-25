@@ -361,6 +361,29 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
     assert_eq!(renewed, Err(LeaseLost));
 }
 
+/// Whoever writes just now keeps every other from beginning. One that lost the
+/// home is told that, and one that has it that it could not be written.
+#[tokio::test]
+async fn one_that_lost_the_home_is_told_so_though_the_file_is_busy() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let stale = open(&folder, None, &clock).unwrap();
+    note(&stale.store, 1).await.unwrap();
+    let in_the_way = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    let busy = |then: &str| in_the_way.execute_batch(then).unwrap();
+    busy("BEGIN IMMEDIATE");
+    assert_eq!(note(&stale.store, 2).await, Err(StoreError::Unavailable));
+    // Its time is up, and nobody has the home yet.
+    clock.pass_ms(LEASE_MS);
+    assert_eq!(note(&stale.store, 2).await, Err(StoreError::NotOwner));
+    busy("ROLLBACK");
+    let next = open(&folder, None, &clock).unwrap();
+    busy("BEGIN IMMEDIATE");
+    assert_eq!(note(&stale.store, 2).await, Err(StoreError::NotOwner));
+    assert_eq!(note(&next.store, 2).await, Err(StoreError::Unavailable));
+    busy("ROLLBACK");
+    note(&next.store, 2).await.unwrap();
+}
+
 /// The lock is the last holder's from the commit that gave it the home, so
 /// that a third takes no living one for dead: neither before that one renews
 /// for the first time nor after, and whether the stale one is gone or not.
@@ -689,7 +712,7 @@ async fn a_home_is_shut_to_every_other_user() {
         assert_eq!(mode(&folder.join(file)), 0o600, "{file}");
     }
     opening.lease.release().await.unwrap();
-    for shared in [0o750, 0o705, 0o701] {
+    for shared in [0o750, 0o705, 0o701, 0o500] {
         std::fs::set_permissions(&*folder, Permissions::from_mode(shared)).unwrap();
         let refused = open(&folder, None, &clock).err();
         assert_eq!(refused, Some(OpenError::Exposed));
@@ -716,9 +739,9 @@ async fn a_home_is_shut_to_every_other_user() {
 }
 
 /// Each file there is, one after the other: also those SQLite makes, and the
-/// blobs.
+/// blobs. Nor is any of them a program.
 #[tokio::test]
-async fn a_home_with_a_file_another_user_may_read_is_not_opened() {
+async fn a_home_with_a_file_that_is_not_for_its_user_alone_is_not_opened() {
     let (folder, copy, clock) = (Folder::new(), Folder::new(), testkit::clock());
     let opening = open(&folder, None, &clock).unwrap();
     note(&opening.store, 1).await.unwrap();
@@ -735,7 +758,7 @@ async fn a_home_with_a_file_another_user_may_read_is_not_opened() {
     let mode = |path: &Path| path.metadata().unwrap().mode() & 0o777;
     let names = ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"].map(Path::new);
     for name in names.into_iter().chain([&*blob]) {
-        for shared in [0o644, 0o604, 0o620] {
+        for shared in [0o644, 0o604, 0o620, 0o700, 0o400] {
             let at = copy.join(name);
             std::fs::set_permissions(&at, Permissions::from_mode(shared)).unwrap();
             let before = files(&copy);
@@ -796,16 +819,15 @@ async fn a_reader_that_ends_after_its_home_was_let_go_has_read_nothing() {
 #[tokio::test]
 async fn a_home_whose_files_the_machine_keeps_from_it_is_denied() {
     let (folder, clock) = (Folder::new(), testkit::clock());
-    let first = open(&folder, None, &clock).unwrap();
-    first.lease.release().await.unwrap();
-    for (path, mode) in [("lock", 0o600), ("home.db", 0o600), ("", 0o700)] {
-        let path = folder.join(path);
-        std::fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
-        let refused = open(&folder, None, &clock).err();
-        std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
-        assert_eq!(refused, Some(OpenError::Denied), "{}", path.display());
-    }
-    assert!(open(&folder, None, &clock).is_ok());
+    // The folder it would be made in is not to be written.
+    made(&folder);
+    let home = folder.join("home");
+    let opens = || testkit::opening_in(&home, None, DOMAINS, &clock);
+    std::fs::set_permissions(&*folder, Permissions::from_mode(0o500)).unwrap();
+    let refused = opens().err();
+    std::fs::set_permissions(&*folder, Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(refused, Some(OpenError::Denied));
+    assert!(opens().is_ok());
 }
 
 #[tokio::test]

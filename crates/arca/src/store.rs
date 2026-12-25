@@ -75,8 +75,8 @@ pub enum OpenError {
     /// The folder is another home's. Nothing was written.
     AnotherHome,
     /// The folder, or a folder or a file of the home in it, is another user's
-    /// or is not shut to every other. Whoever set the home up says whose it
-    /// is.
+    /// or is not for its user alone: a folder is `0700` and a file `0600`.
+    /// Whoever set the home up says whose it is.
     Exposed,
     /// The machine does not let this user open or write a file of the home.
     Denied,
