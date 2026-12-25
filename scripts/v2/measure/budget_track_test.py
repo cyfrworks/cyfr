@@ -20,27 +20,42 @@ def at(seconds):
     return f"2026-12-26T{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}Z"
 
 
+def merged_at(number):
+    """When the pull request `number` was merged: a minute after the one before."""
+    return 10_000 + number * 60
+
+
 class GitHub:
     """main's merges, each with what its pull request's runs took."""
 
     def __init__(self, took, issues=()):
         self.pulls, self.runs, self.jobs, self.issues, self.wrote = [], [], {}, list(issues), []
-        self.since = at(0)
+        self.since, self.before = at(0), {}
         for number, seconds in enumerate(took, 1):
-            merged = None if seconds == "closed" else at(number * 60)
-            self.pulls.append({"number": number, "merged_at": merged, "updated_at": at(number * 60), "head": {"sha": f"sha{number}"}})
+            merged = None if seconds == "closed" else at(merged_at(number))
+            self.pulls.append({"number": number, "merged_at": merged, "updated_at": at(merged_at(number)), "head": {"sha": f"sha{number}"}})
             if isinstance(seconds, (int, float)):
                 self.run(f"sha{number}", seconds)
 
-    def run(self, sha, seconds, attempt=1, created=0):
+    def run(self, sha, seconds, created=0, conclusion="success"):
         run = len(self.runs) + 1
-        self.runs.append({"id": run, "run_number": run, "head_sha": sha, "run_attempt": attempt,
-                          "created_at": at(created), "run_started_at": at(1000)})
-        began = created if attempt == 1 else 1000
-        self.jobs[run] = [{"completed_at": at(began + seconds), "conclusion": "success"},
-                          {"completed_at": at(began + 5), "conclusion": "success"},
-                          {"completed_at": at(9000), "conclusion": "skipped"},
-                          {"completed_at": None, "conclusion": None}]
+        self.runs.append({"id": run, "run_number": run, "head_sha": sha, "run_attempt": 1, "conclusion": conclusion,
+                          "created_at": at(created), "run_started_at": at(created)})
+        self.jobs[run, 1] = self.ended(created, seconds)
+
+    def again(self, run, seconds, began, conclusion="success"):
+        """The run is run again, by its number, and is its last attempt from then on."""
+        was = self.runs[run - 1]
+        self.before[run, was["run_attempt"]] = was
+        self.runs[run - 1] = {**was, "run_attempt": was["run_attempt"] + 1, "run_started_at": at(began), "conclusion": conclusion}
+        self.jobs[run, was["run_attempt"] + 1] = self.ended(began, seconds)
+
+    @staticmethod
+    def ended(began, seconds):
+        return [{"completed_at": at(began + seconds), "conclusion": "success"},
+                {"completed_at": at(began + min(5, seconds)), "conclusion": "success"},
+                {"completed_at": at(80_000), "conclusion": "skipped"},
+                {"completed_at": None, "conclusion": None}]
 
     def ask(self, path):
         if path.startswith("pulls?"):
@@ -54,7 +69,10 @@ class GitHub:
         if path.startswith("actions/workflows/v2-fast-product.yml/runs?"):
             sha = path.split("head_sha=")[1].split("&")[0]
             return {"workflow_runs": [run for run in self.runs if run["head_sha"] == sha]}
-        return {"jobs": self.jobs[int(path.split("/")[2])]}
+        run, *attempt = [int(part) for part in path.split("?")[0].split("/") if part.isdigit()]
+        if not path.split("?")[0].endswith("/jobs"):
+            return self.before[run, attempt[0]]
+        return {"jobs": self.jobs[run, attempt[0] if attempt else self.runs[run - 1]["run_attempt"]]}
 
     def says(self, *args):
         """What the script prints, asked with `args`, and its exit."""
@@ -129,7 +147,7 @@ class Median(unittest.TestCase):
         self.assertEqual(github.pages, 1)
         # Too few, and the rest are from before the workflow's first run.
         github = GitHub([None] * 250 + [100] * 5)
-        github.since = at(250 * 60)
+        github.since = at(merged_at(250))
         self.assertIn("5 merges of 20", github.says()[1])
         self.assertEqual(github.pages, 1)
 
@@ -137,8 +155,35 @@ class Median(unittest.TestCase):
         github = GitHub([900])
         github.run("sha1", 200)
         self.assertIn("  200s  #1", github.says("--merges", "1")[1])
-        github.run("sha1", 40, attempt=2)
+        github.again(2, 40, began=1000)
         self.assertIn("   40s  #1", github.says("--merges", "1")[1])
+
+    def test_what_ended_after_the_merge_held_nobody_up_whenever_it_began(self):
+        merge = merged_at(1)
+        # One passed in a minute, and a later one began before the merge and
+        # took ten minutes, most of them after it.
+        github = GitHub([None])
+        github.run("sha1", 60, created=merge - 300)
+        github.run("sha1", 630, created=merge - 100)
+        self.assertIn("   60s  #1", github.says("--merges", "1")[1])
+        # The same of another attempt of the one run, whether it passed or not.
+        for conclusion in ("success", "failure", None):
+            github = GitHub([None])
+            github.run("sha1", 60, created=merge - 300)
+            github.again(1, 630, began=merge - 100, conclusion=conclusion)
+            self.assertIn("   60s  #1", github.says("--merges", "1")[1], conclusion)
+        # A run that ends as the merge is made was waited for, and one that
+        # ends a second after was not.
+        for late, said in ((0, "  100s  #1"), (1, "0 merges of 1")):
+            github = GitHub([None])
+            github.run("sha1", 100, created=merge - 100 + late)
+            self.assertIn(said, github.says("--merges", "1")[1])
+
+    def test_a_run_that_did_not_pass_is_none(self):
+        github = GitHub([200])
+        github.run("sha1", 40, conclusion="failure")
+        github.run("sha1", 40, conclusion="cancelled")
+        self.assertIn("  200s  #1", github.says("--merges", "1")[1])
 
 
 class Issue(unittest.TestCase):
@@ -168,7 +213,7 @@ class Unmeasured(unittest.TestCase):
 
     def test_a_run_with_no_job_that_ended_is_a_failure(self):
         github = GitHub([100] * 20)
-        github.jobs[4] = []
+        github.jobs[4, 1] = []
         self.assertEqual(github.says()[0], 1)
 
     def test_usage(self):
