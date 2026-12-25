@@ -5,6 +5,7 @@
 //! Locus behind them.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, ScopedRead, Store};
@@ -15,8 +16,9 @@ use sanctum::testing::{NoQuota, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
+use crate::ports::Names;
 use crate::runs::{Engine, RunEnd, RunState, RunView};
-use crate::{LocusClient, Opus, PackMount, PackSource};
+use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
 
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,5 +171,46 @@ impl PackSource for NoPacks {
         _grant: &arca::AthanorGrant<'x>,
     ) -> Result<Vec<PackMount>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+/// The hosts a test's runs may name, each with the addresses it is at. Any
+/// other name has none.
+#[derive(Clone, Default)]
+pub struct Hosts(BTreeMap<String, Vec<IpAddr>>);
+
+impl Hosts {
+    pub fn at(mut self, host: &str, address: IpAddr) -> Self {
+        self.0.entry(host.to_owned()).or_default().push(address);
+        self
+    }
+
+    /// An Opus on the Locus at `endpoint`, which finds hosts here and
+    /// nowhere else.
+    pub fn opus(
+        self,
+        sanctum: Arc<Sanctum>,
+        compendium: Arc<Compendium>,
+        endpoint: LocusEndpoint,
+    ) -> Opus {
+        let locus = Arc::new(LocusClient::new(Some(endpoint)));
+        let built = Opus::new(
+            sanctum,
+            compendium,
+            locus,
+            Arc::new(NoPacks),
+            Arc::new(NoQuota),
+        );
+        Opus {
+            names: Arc::new(self),
+            ..built
+        }
+    }
+}
+
+impl Names for Hosts {
+    fn lookup<'a>(&'a self, host: &'a str) -> prima::task::BoxFuture<'a, Vec<IpAddr>> {
+        let found = self.0.get(host).cloned().unwrap_or_default();
+        Box::pin(async { found })
     }
 }

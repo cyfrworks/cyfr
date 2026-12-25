@@ -10,10 +10,10 @@
 
 use prima::dest::HostPattern;
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::json::{self, Members, Value};
 use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::teller::{Placement, Template};
-use prima::entry::EntryKind;
 use prima::{Class, EntryRef, Reason, Refusal, jcs};
 
 use crate::entries::Need;
@@ -126,14 +126,19 @@ fn texts(value: &Value, most: usize) -> Result<Vec<String>, Refusal> {
 }
 
 fn count(value: &Value, ceiling: u64) -> Result<u64, Refusal> {
-    let count = value.as_integer().filter(|count| *count > 0).ok_or(INVALID)?;
+    let count = value
+        .as_integer()
+        .filter(|count| *count > 0)
+        .ok_or(INVALID)?;
     (count <= ceiling).then_some(count).ok_or(PAST_CEILING)
 }
 
 /// A duration of at least a millisecond and at most `ceiling_ms`.
 fn duration(value: &Value, ceiling_ms: i64) -> Result<String, Refusal> {
     let written = text(value, MAX_NAME_BYTES)?;
-    let ms = parse_duration(written).filter(|ms| *ms > 0).ok_or(INVALID)?;
+    let ms = parse_duration(written)
+        .filter(|ms| *ms > 0)
+        .ok_or(INVALID)?;
     (ms <= ceiling_ms)
         .then(|| written.to_owned())
         .ok_or(PAST_CEILING)
@@ -180,7 +185,12 @@ fn egress(value: &Value) -> Result<Egress, Refusal> {
     };
     reading.done()?;
     let known = |scheme: &String| scheme == "https" || scheme == "http";
-    egress.schemes.iter().all(known).then_some(egress).ok_or(INVALID)
+    egress
+        .schemes
+        .iter()
+        .all(known)
+        .then_some(egress)
+        .ok_or(INVALID)
 }
 
 /// A need's name: a lowercase letter, then up to 31 of `a-z0-9_-`.
@@ -248,7 +258,10 @@ fn need(name: &str, value: &Value) -> Result<Need, Refusal> {
 fn needs(value: &Value) -> Result<Vec<Need>, Refusal> {
     let members = value.as_object().filter(|needs| needs.len() <= MAX_NEEDS);
     let members = members.ok_or(INVALID)?;
-    members.iter().map(|(name, value)| need(name, value)).collect()
+    members
+        .iter()
+        .map(|(name, value)| need(name, value))
+        .collect()
 }
 
 /// `dependencies.static`: reagents, each at a version.
@@ -416,7 +429,10 @@ mod tests {
             read("r:local.a:1.0.0", &format!("{SMALL}}}")).unwrap(),
             read("r:local.a:1.0.0", spaced).unwrap(),
         );
-        assert_eq!(one.canonical, r#"{"name":"a","publisher":"local","version":"1.0.0"}"#);
+        assert_eq!(
+            one.canonical,
+            r#"{"name":"a","publisher":"local","version":"1.0.0"}"#
+        );
         assert_eq!(one.digest, other.digest);
         assert_eq!(one.digest, Digest::of(one.canonical.as_bytes()));
         // Bound to no node's limits, it is held to the least.

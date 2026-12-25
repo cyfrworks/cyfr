@@ -1,9 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The home's Locus, and the only code that speaks to it.
+//! The home's Locus, and the only code that speaks to it: what the home
+//! asks of its worker service, and how its runners' calls are read and
+//! answered.
 
-use prima::locus::worker::Root;
+pub(crate) mod host;
+pub(crate) mod http;
+
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ipnet::IpNet;
+use prima::locus::envelope::{self, AUTH_HEADER, MAX_BODY_BYTES};
+use prima::locus::worker::{
+    Callback, Dispatch, DispatchKind, Dispatched, Reported, Root, Start, kill_body,
+    read_dispatched, read_reported, status_body,
+};
+use prima::{Class, HomeId, Reason, Refusal, RunId, b64};
+
+/// What the operator says of where a run's requests may go.
+#[derive(Debug, Clone, Default)]
+pub struct EgressPolicy {
+    /// The hosts whose private addresses a request may reach. A person's
+    /// answer adds none.
+    pub private_hosts: Vec<String>,
+    /// The networks this home's own services answer on, which no request
+    /// reaches.
+    pub own: Vec<IpNet>,
+}
 
 /// Where a home's Locus answers, and the secret it knows the home by.
 pub struct LocusEndpoint {
@@ -14,16 +39,175 @@ pub struct LocusEndpoint {
     /// The base URL its runners call this home back at.
     pub host_api: String,
     pub root: Root,
+    pub egress: EgressPolicy,
 }
 
 /// The one client of a home's Locus. A home may have none: it opens, and
 /// refuses to run anything.
 pub struct LocusClient {
     endpoint: Option<LocusEndpoint>,
+    /// The worker service's own start, as it last said.
+    boot: Mutex<Option<String>>,
+}
+
+pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("locus_unavailable"),
+    "Nothing can run just now.",
+);
+const NO_ENTROPY: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("no_entropy"),
+    "Something went wrong.",
+);
+
+/// Unix milliseconds by the machine's clock, which both ends of a Locus
+/// wire hold a header's time to.
+pub(crate) fn now_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as u64)
+}
+
+/// Bytes nobody can guess: an IV, a nonce, the random part of an id.
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], Refusal> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).map_err(|_| NO_ENTROPY)?;
+    Ok(bytes)
+}
+
+/// A run's id as the wire writes it under this home.
+pub(crate) fn execution_id(home: HomeId, run: RunId) -> String {
+    format!("{home}/{run}")
+}
+
+/// The id of a run's attempt at `fence`.
+pub(crate) fn attempt_id(home: HomeId, run: RunId, fence: u64) -> String {
+    format!("{home}/{run}.{fence}")
+}
+
+/// The run and the fence an attempt's id names, if it is this home's.
+pub(crate) fn read_attempt_id(home: HomeId, wire: &str) -> Option<(RunId, u64)> {
+    let (of, local) = prima::locus::instance::decode(wire).ok()?;
+    let (run, fence) = local.rsplit_once('.')?;
+    let fence = fence.parse().ok().filter(|fence| *fence > 0)?;
+    (of == home).then_some((RunId::parse(run).ok()?, fence))
 }
 
 impl LocusClient {
     pub fn new(endpoint: Option<LocusEndpoint>) -> Self {
-        Self { endpoint }
+        Self {
+            endpoint,
+            boot: Mutex::new(None),
+        }
+    }
+
+    /// The home's Locus, or the refusal of a home that has none.
+    pub(crate) fn endpoint(&self) -> Result<&LocusEndpoint, Refusal> {
+        self.endpoint.as_ref().ok_or(UNAVAILABLE)
+    }
+
+    /// Posts `body` as `callback`, signed with the service's dispatch key.
+    async fn ask(&self, callback: Callback, boot: &str, body: &str) -> Option<(u16, Vec<u8>)> {
+        let endpoint = self.endpoint.as_ref()?;
+        // Its listener is reached in the clear, on the island's own network.
+        let base = envelope::base_url(&endpoint.worker)?;
+        let authority = base.strip_prefix("http://")?;
+        let dispatch = Dispatch {
+            service: endpoint.service.clone(),
+            boot: boot.to_owned(),
+            ts: now_ms(),
+            nonce: b64::encode_url(&random::<18>().ok()?),
+        };
+        let key = endpoint.root.worker_key(&endpoint.service).ok()?.dispatch();
+        let header = dispatch.sign(DispatchKind::Request, &key, body.as_bytes());
+        let headers = [
+            (AUTH_HEADER, header.ok()?.as_str().to_owned()),
+            ("content-type", "application/json".to_owned()),
+        ];
+        let headers = headers
+            .each_ref()
+            .map(|(name, value)| (*name, value.as_str()));
+        let within = Duration::from_millis(callback.timeout_ms());
+        let posted = http::post(
+            authority,
+            callback.route(),
+            &headers,
+            body.as_bytes(),
+            MAX_BODY_BYTES,
+            within,
+        );
+        posted.await.ok()
+    }
+
+    /// What the worker service holds.
+    pub(crate) async fn status(&self) -> Reported {
+        // A status names no boot of the service: it is how one is learned.
+        match self
+            .ask(Callback::Status, "boot_unknown", &status_body())
+            .await
+        {
+            Some((status, body)) => read_reported(status, &body),
+            None => Reported::Lost,
+        }
+    }
+
+    /// The service's own start, which an assignment is addressed to.
+    pub(crate) async fn boot(&self) -> Result<String, Refusal> {
+        let Reported::Status(status) = self.status().await else {
+            return Err(UNAVAILABLE);
+        };
+        let mut boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
+        *boot = Some(status.boot.clone());
+        Ok(status.boot)
+    }
+
+    /// Starts an attempt on the service whose start is `boot`.
+    pub(crate) async fn start(&self, boot: &str, start: &Start) -> Dispatched {
+        match self.ask(Callback::Start, boot, &start.body()).await {
+            Some((status, body)) => read_dispatched(status, &body),
+            None => Dispatched::Lost,
+        }
+    }
+
+    /// Ends a run on the service, whatever its runner is doing.
+    pub(crate) async fn kill(&self, execution_id: &str) -> Dispatched {
+        let boot = {
+            let boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
+            boot.clone()
+        };
+        let Some(boot) = boot else {
+            return Dispatched::Lost;
+        };
+        match self
+            .ask(Callback::Kill, &boot, &kill_body(execution_id))
+            .await
+        {
+            Some((status, body)) => read_dispatched(status, &body),
+            None => Dispatched::Lost,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_attempt_s_id_names_its_run_and_its_fence_under_its_home() {
+        let (home, other) = (HomeId::mint([1; 10]), HomeId::mint([2; 10]));
+        let run = RunId::mint(1, [3; 10]);
+        let wire = attempt_id(home, run, 2);
+        assert_eq!(read_attempt_id(home, &wire), Some((run, 2)));
+        assert_eq!(read_attempt_id(other, &wire), None);
+        for unread in [
+            execution_id(home, run),
+            format!("{home}/{run}.0"),
+            format!("{run}.1"),
+        ] {
+            assert_eq!(read_attempt_id(home, &unread), None, "{unread}");
+        }
+        // What the wire signs is a value it carries.
+        assert!(prima::mac::is_value(&wire));
+        assert!(prima::locus::instance::decode(&execution_id(home, run)).is_ok());
     }
 }

@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use arca::{BlobRef, ScopedRead};
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::locus::authority::{Egress, Limits};
 use prima::teller::Placement;
-use prima::entry::EntryKind;
 use prima::{EntryRef, Refusal};
 
 use crate::frames::FramePolicy;

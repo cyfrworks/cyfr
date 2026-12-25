@@ -190,7 +190,8 @@ async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone
             .entries()
             .frame_policy(rows, &entry("t:local.weather-lookup"))?;
         let facts = Facts.frame(rows, &entry(WEATHER))?;
-        let manifests = [WEATHER, HTTP, "t:local.gone"].map(|named| Facts.manifest(rows, &entry(named)));
+        let manifests =
+            [WEATHER, HTTP, "t:local.gone"].map(|named| Facts.manifest(rows, &entry(named)));
         // A reagent has no frame.
         assert_eq!(Facts.frame(rows, &entry(HTTP))?, None);
         Ok((policy, facts, manifests))
@@ -204,7 +205,12 @@ async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone
 
     // What it invokes is within its policy, and nothing else is.
     assert!(policy.may_invoke(&entry(HTTP)));
-    for undeclared in [OPENAI, "r:local.http:2.0.5", "r:local.http", "r:local.files:1.0.3"] {
+    for undeclared in [
+        OPENAI,
+        "r:local.http:2.0.5",
+        "r:local.http",
+        "r:local.files:1.0.3",
+    ] {
         assert!(!policy.may_invoke(&entry(undeclared)), "{undeclared}");
     }
     let facts = facts.unwrap();
@@ -248,11 +254,19 @@ async fn a_frame_is_served_the_files_of_its_version_and_nothing_else() {
     ] {
         let file = frames.serve(&open, path).unwrap();
         assert_eq!(file.content_type, content_type);
-        assert_eq!(file.bytes, shipped_file(&format!("t/weather-lookup/0.5.0/{path}")));
+        assert_eq!(
+            file.bytes,
+            shipped_file(&format!("t/weather-lookup/0.5.0/{path}"))
+        );
         assert_eq!(file.policy.sandbox(), "allow-scripts");
     }
     // Its manifest is no page, and no path leaves its root.
-    for path in ["cyfr-manifest.json", "../../r/http/2.0.4/reagent.wasm", "", "/index.html"] {
+    for path in [
+        "cyfr-manifest.json",
+        "../../r/http/2.0.4/reagent.wasm",
+        "",
+        "/index.html",
+    ] {
         let refused = frames.serve(&open, path).map(drop).unwrap_err();
         assert_eq!(refused.class, Class::NotFound, "{path}");
     }
@@ -280,7 +294,10 @@ async fn a_stored_version_never_changes_in_any_athanor() {
     const COMPONENT: &[u8] = b"\0asm\x0d\0\x01\0 one";
     let home = Home::new();
     let named = entry("r:local.fixed:1.0.0");
-    let first = home.compendium.seed().read(&folder("fixed", COMPONENT), &named);
+    let first = home
+        .compendium
+        .seed()
+        .read(&folder("fixed", COMPONENT), &named);
     let first = first.unwrap();
     assert_eq!(home.fill(athanor(7), vec![first.clone()]).await, Ok(1));
     // The same bytes again, here or in another athanor, are the same version.

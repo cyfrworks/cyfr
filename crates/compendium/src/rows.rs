@@ -132,7 +132,11 @@ pub(crate) fn reagent(scope: ScopeId, digest: Digest) -> Option<Arc<[u8]>> {
 /// Writes down the frame a keyed call opened.
 pub(crate) fn opened(scope: ScopeId, key: CallKey, entry: EntryRef, frame: FrameId) {
     let mut home = home();
-    let athanor = home.get_or_insert_default().athanors.entry(scope).or_default();
+    let athanor = home
+        .get_or_insert_default()
+        .athanors
+        .entry(scope)
+        .or_default();
     athanor.opened.insert((key, entry), frame);
 }
 

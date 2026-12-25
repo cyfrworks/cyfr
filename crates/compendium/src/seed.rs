@@ -88,7 +88,9 @@ fn file(path: &Path, most: u64) -> Result<Vec<u8>, Refusal> {
     }
     let bytes = std::fs::read(path).map_err(|_| MISSING)?;
     // It may have grown since it was measured.
-    (bytes.len() as u64 <= most).then_some(bytes).ok_or(TOO_LARGE)
+    (bytes.len() as u64 <= most)
+        .then_some(bytes)
+        .ok_or(TOO_LARGE)
 }
 
 /// Every file below `folder` that a frame may be served, by its path.
@@ -118,7 +120,13 @@ fn served(
                 return Err(TOO_LARGE);
             }
             let bytes = file(&item.path(), MAX_FILE_BYTES)?.into();
-            files.insert(path, Stored { content_type, bytes });
+            files.insert(
+                path,
+                Stored {
+                    content_type,
+                    bytes,
+                },
+            );
         }
     }
     Ok(())
@@ -150,7 +158,10 @@ impl Seed {
             .join(kind)
             .join(entry.name())
             .join(version);
-        let manifest = file(&folder.join("cyfr-manifest.json"), MAX_MANIFEST_BYTES as u64)?;
+        let manifest = file(
+            &folder.join("cyfr-manifest.json"),
+            MAX_MANIFEST_BYTES as u64,
+        )?;
         let manifest = Manifest::read(entry, &manifest)?;
         let stored = match entry.kind {
             EntryKind::Reagent => {

@@ -4,15 +4,36 @@
 //! What Opus answers for the crates below it, and what it asks of the one
 //! above.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
+use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx, ScopedRead};
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 use prima::task::BoxFuture;
 use prima::{Generation, Refusal, RunId};
 use sanctum::{ToolFacts, ToolProxy};
 
 use crate::locus::LocusClient;
+use crate::rows;
+
+/// Where a host's name is looked up before a request is pinned to one of
+/// its addresses.
+pub(crate) trait Names: Send + Sync {
+    /// Every address of `host`, or none when it has none.
+    fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Vec<IpAddr>>;
+}
+
+/// The machine's own resolver.
+pub(crate) struct SystemNames;
+
+impl Names for SystemNames {
+    fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Vec<IpAddr>> {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((host, 0)).await;
+            found.map_or_else(|_| Vec::new(), |found| found.map(|at| at.ip()).collect())
+        })
+    }
+}
 
 /// Files a program session sees and cannot change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +66,10 @@ impl Fences {
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        todo!()
+        let open = rows::of(rows.scope(), run, |run| {
+            !run.ended() && run.fence == attempt
+        });
+        Ok(open == Some(true))
     }
 }
 
@@ -59,12 +83,17 @@ impl ToolProxy for ToolTable {
         server: &str,
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
-        todo!()
+        // No outside server is connected in this release, so none offers
+        // `tool`.
+        let _ = (rows, server, tool);
+        Ok(None)
     }
 }
 
-/// Runs Compendium's build orders on Locus.
+/// Runs Compendium's build orders on Locus. This release speaks its
+/// runtime role alone, so every order is refused as one nothing builds.
 pub struct BuildClient {
+    #[expect(dead_code, reason = "the builds role is not spoken to in this release")]
     locus: Arc<LocusClient>,
 }
 
@@ -75,11 +104,11 @@ impl BuildClient {
 }
 
 impl BuildRunner for BuildClient {
-    fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
-        todo!()
+    fn run(&self, _order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
+        Box::pin(async { Err(BuildRefusal::Unavailable) })
     }
 
     fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        todo!()
+        Box::pin(async { Err(BuildRefusal::Unavailable) })
     }
 }

@@ -16,10 +16,12 @@ testkit = ["compendium/testkit", "sanctum/testkit"]
 [dependencies]
 arca.workspace = true
 compendium.workspace = true
+getrandom.workspace = true
+ipnet.workspace = true
 prima.workspace = true
 sanctum.workspace = true
 serde.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }
@@ -27,4 +29,4 @@ opus = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
 serde_json.workspace = true
 static_assertions.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread"] }
