@@ -4,13 +4,26 @@
 //! How one domain hears of another's commit: a record it must act on, or a
 //! signal to look again.
 
+use std::collections::HashMap;
+use std::future::poll_fn;
 use std::marker::PhantomData;
+use std::pin::pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
+use std::task::Poll;
+use std::time::Duration;
 
+use prima::task::{BoxFuture, Token};
 use prima::{Refusal, Revision, ScopeId, Seq};
+use rusqlite::params;
+use tokio::sync::watch;
 
+use crate::db::defect;
 use crate::domain::{Domain, DomainSpec};
+use crate::engine::{read_back, unsigned};
 use crate::error::StoreError;
-use crate::store::WallTime;
+use crate::schema::millis;
+use crate::store::{Lane, Store, WallTime};
 use crate::tx::WriteTx;
 use crate::witness::Brand;
 
@@ -74,7 +87,33 @@ pub struct Delivered<'x> {
 }
 
 impl<'x> Delivered<'x> {
-    /// The row `seq` of the outbox, as `tx` read it.
+    /// The first record `consumer` has not passed, as `tx` reads it.
+    fn next(tx: &WriteTx<'x>, consumer: &ConsumerSpec) -> Result<Option<Self>, StoreError> {
+        let engine = tx.engine();
+        let Some(owed) = engine.plans.consumer(consumer) else {
+            let why = "no domain of this home declares it";
+            return Err(defect(consumer.name, why));
+        };
+        engine.own("outbox", |db| {
+            db.row(&owed.next, [consumer.name], |row| {
+                let scope: Option<String> = row.get(1)?;
+                let scope = scope.map(|scope| ScopeId::parse(&scope)).transpose();
+                Ok(Self {
+                    seq: Seq(unsigned(row, 0)?),
+                    scope: read_back(scope)?,
+                    kind: row.get(2)?,
+                    source_id: row.get(3)?,
+                    source_revision: Revision(unsigned(row, 4)?),
+                    payload: read_back(serde_json::from_str(&row.get::<_, String>(5)?))?,
+                    at: WallTime(unsigned(row, 6)?),
+                    _brand: PhantomData,
+                })
+            })
+        })
+    }
+
+    /// A record of no row, for a consumer's own test.
+    #[cfg(feature = "testkit")]
     pub(crate) fn of(
         tx: &WriteTx<'x>,
         seq: Seq,
@@ -139,7 +178,21 @@ impl<'x> Delivered<'x> {
         tx: &WriteTx<'x>,
         consumer: &ConsumerSpec,
     ) -> Result<bool, StoreError> {
-        todo!()
+        let engine = tx.engine();
+        let others = engine.plans.consumers().filter(|owed| {
+            let hears = |kind: &RecordKind| kind.name() == self.kind;
+            owed.spec.name != consumer.name && owed.spec.subscribes.iter().any(hears)
+        });
+        for owed in others {
+            let through = engine.own("outbox", |db| {
+                let at = params![owed.spec.name, millis(self.seq.0)];
+                db.row(&owed.through, at, |row| row.get::<_, bool>(0))
+            })?;
+            if through != Some(true) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -204,6 +257,163 @@ pub enum Delivery {
     Failed(Seq, u32),
     /// It failed `MAX_FAILURES` times. The record is kept for a person.
     Parked(Seq),
+}
+
+/// How long a consumer waits after it failed `times` in a row.
+fn backoff(times: u32) -> Duration {
+    const FIRST: Duration = Duration::from_millis(100);
+    const LONGEST: Duration = Duration::from_secs(30);
+    FIRST.saturating_mul(1 << times.min(16)).min(LONGEST)
+}
+
+/// Why a delivery was undone.
+enum Undone {
+    /// The consumer refused the record.
+    Refused,
+    Failed(StoreError),
+}
+
+impl From<StoreError> for Undone {
+    fn from(why: StoreError) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl Store {
+    /// Hands `consumer` the next record it has not passed, in a transaction
+    /// that commits its reaction and its cursor together. One it fails at is
+    /// owed again, and after `MAX_FAILURES` in a row it is parked and passed.
+    pub async fn deliver<C: Consumer>(&self, consumer: &Arc<C>) -> Result<Delivery, StoreError> {
+        let spec = C::SPEC;
+        // The record at hand, for one that ends in a panic. None has place 0.
+        let at_hand = Arc::new(AtomicU64::new(0));
+        let (consumer, handed) = (consumer.clone(), at_hand.clone());
+        let delivered = self.write(Lane::Normal, move |tx| {
+            let Some(record) = Delivered::next(tx, &spec)? else {
+                return Ok(Delivery::Idle);
+            };
+            let seq = record.seq;
+            handed.store(seq.0, Ordering::Relaxed);
+            match consumer.react(tx, &record).map_err(|_| Undone::Refused)? {
+                Reaction::Again => Ok(Delivery::Again(seq)),
+                Reaction::Done => {
+                    pass(tx, &spec, seq)?;
+                    Ok(Delivery::Passed(seq))
+                }
+            }
+        });
+        let undone = match delivered.await {
+            Ok(delivery) => {
+                self.failures().remove(spec.name);
+                return Ok(delivery);
+            }
+            Err(undone) => undone,
+        };
+        match (undone, Seq(at_hand.load(Ordering::Relaxed))) {
+            // The home's trouble, and not the record's.
+            (Undone::Failed(why @ (StoreError::NotOwner | StoreError::Unavailable)), _)
+            | (Undone::Failed(why), Seq(0)) => Err(why),
+            (Undone::Failed(_) | Undone::Refused, seq) => self.failed(spec, seq).await,
+        }
+    }
+
+    fn failures(&self) -> MutexGuard<'_, HashMap<&'static str, u32>> {
+        // Nothing panics while it holds this lock.
+        let failures = self.inner().failures.lock();
+        failures.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts that `spec` failed at `seq`, and parks it at the last time. It
+    /// is given no other record before it is through with this one, which
+    /// ends the count.
+    async fn failed(&self, spec: ConsumerSpec, seq: Seq) -> Result<Delivery, StoreError> {
+        let times = {
+            let mut failures = self.failures();
+            let times = failures.entry(spec.name).or_insert(0);
+            *times += 1;
+            *times
+        };
+        if times < MAX_FAILURES {
+            return Ok(Delivery::Failed(seq, times));
+        }
+        let parked = self.write(Lane::Normal, move |tx| {
+            let owed = tx.engine().plans.consumer(&spec);
+            let owed = owed.ok_or(StoreError::Internal)?;
+            let row = params![spec.name, millis(seq.0), millis(tx.now().0)];
+            tx.engine().own(spec.parked, |db| db.run(&owed.park, row))?;
+            pass(tx, &spec, seq)
+        });
+        parked.await?;
+        self.failures().remove(spec.name);
+        Ok(Delivery::Parked(seq))
+    }
+
+    /// Delivers every record `consumer` is owed, in their order, as they
+    /// come, until `token` is cancelled. A failure is tried again later and
+    /// later.
+    pub async fn consume<C: Consumer>(&self, consumer: Arc<C>, token: Token) {
+        let heads = C::SPEC.subscribes.iter().map(|kind| Head::of(*kind));
+        let mut heads: Vec<_> = heads.map(|head| self.signal(head)).collect();
+        let mut troubled = 0;
+        while !token.is_cancelled() {
+            let wait = match self.deliver(&consumer).await {
+                Ok(Delivery::Passed(_) | Delivery::Again(_) | Delivery::Parked(_)) => {
+                    troubled = 0;
+                    continue;
+                }
+                Ok(Delivery::Idle) => {
+                    troubled = 0;
+                    any_changed(&mut heads)
+                }
+                Ok(Delivery::Failed(_, times)) => Box::pin(self.later(backoff(times))),
+                Err(StoreError::NotOwner) => return,
+                Err(_) => {
+                    troubled += 1;
+                    Box::pin(self.later(backoff(troubled)))
+                }
+            };
+            unless(&token, wait).await;
+        }
+    }
+}
+
+/// Moves `consumer`'s cursor to `seq`.
+fn pass(tx: &WriteTx<'_>, consumer: &ConsumerSpec, seq: Seq) -> Result<(), StoreError> {
+    let engine = tx.engine();
+    let owed = engine.plans.consumer(consumer);
+    let owed = owed.ok_or(StoreError::Internal)?;
+    let place = params![consumer.name, millis(seq.0)];
+    engine.own(consumer.cursors, |db| db.run(&owed.pass, place))?;
+    Ok(())
+}
+
+/// Ready once any of `heads` rose since this last answered for it. One that
+/// rose while the outbox was read is ready at once.
+fn any_changed(heads: &mut [watch::Receiver<u64>]) -> BoxFuture<'_, ()> {
+    let waits = heads.iter_mut().map(|head| Box::pin(head.changed()));
+    let mut waits: Vec<_> = waits.collect();
+    Box::pin(poll_fn(move |cx| {
+        let mut ready = waits.iter_mut().map(|wait| wait.as_mut().poll(cx));
+        if ready.any(|it| it.is_ready()) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }))
+}
+
+/// Waits for `wait`, and no longer than until `token` is cancelled.
+async fn unless(token: &Token, mut wait: BoxFuture<'_, ()>) {
+    let mut cancelled = pin!(token.cancelled());
+    poll_fn(|cx| {
+        let cancelled = cancelled.as_mut().poll(cx).is_ready();
+        if cancelled || wait.as_mut().poll(cx).is_ready() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 /// Every record nobody consumes and every subscription to one nobody emits,

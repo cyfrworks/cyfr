@@ -54,6 +54,8 @@ opus = { path = "crates/opus" }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prettyplease = "0.3.0"
 prima = { path = "crates/prima" }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "functions", "hooks"] }
+rustix = { version = "1.1.7", default-features = false, features = ["process", "rand", "std", "time"] }
 sanctum = { path = "crates/sanctum" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }

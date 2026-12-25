@@ -78,6 +78,10 @@ pub enum Shape {
     /// Reads tenants' tables as `own_<table>` alone, and the domain's own
     /// `Home` tables by their names.
     Query { sql: &'static str },
+    /// Finds the rows of a table by the words an index has of them, best
+    /// first, and answers with every column of each. `words` is a parameter
+    /// whose value is an FTS5 expression: what a person typed is quoted by
+    /// whoever binds it. `from` is `own_<table>` and the name it is given.
     Search {
         index: &'static str,
         words: &'static str,

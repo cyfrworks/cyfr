@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A connection that belongs to an opening. Every transaction of it begins
+//! by reading that the opening still holds the home.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs::File;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use prima::{Activation, Generation, HomeId, PersonId, ScopeId, Seq};
+use rusqlite::types::ValueRef;
+use rusqlite::{ffi, params};
+use tokio::sync::watch;
+
+use crate::db::{Db, defect, failed};
+use crate::domain::{Statement, TableScope};
+use crate::error::StoreError;
+use crate::event::{Head, OutboxRecord};
+use crate::guard::{Mode, Reach};
+use crate::lease::{Claim, Here, Lease};
+use crate::plan::{Plan, Plans};
+use crate::schema::{RELEASE, millis};
+use crate::store::{OpeningId, WallTime};
+use crate::tx::{Changed, Params, Purged, ReadTx, Row, Value, WriteTx};
+
+/// Where an opening reads the time, and which start of the machine it is.
+pub(crate) trait Times: Send + Sync {
+    fn wall(&self) -> WallTime;
+    /// Milliseconds since the machine started, asleep or not.
+    fn boot_ms(&self) -> u64;
+    fn boot_id(&self) -> &str;
+}
+
+/// The counters whoever reads on watches.
+#[derive(Default)]
+pub(crate) struct Heads(Mutex<HashMap<Head, watch::Sender<u64>>>);
+
+impl Heads {
+    pub(crate) fn of(&self, head: Head) -> watch::Sender<u64> {
+        let mut heads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let sender = heads.entry(head).or_insert_with(|| watch::Sender::new(0));
+        sender.clone()
+    }
+}
+
+/// The lock on the home's folder. It is let go of when its file closes,
+/// however the process ends.
+pub(crate) struct FolderLock {
+    pub(crate) file: File,
+    pub(crate) held: bool,
+}
+
+/// Whose rows a transaction is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    Athanor(ScopeId),
+    Shared(ScopeId, PersonId),
+    /// The home's own, of one domain.
+    Home,
+    Security,
+}
+
+impl Place {
+    fn scope(self) -> Option<ScopeId> {
+        match self {
+            Self::Athanor(scope) | Self::Shared(scope, _) => Some(scope),
+            Self::Home | Self::Security => None,
+        }
+    }
+
+    /// Whether a statement of this reach is run here. One domain's own rows
+    /// of the home are beside whichever others it is at.
+    pub(crate) fn admits(self, reach: Reach) -> bool {
+        let own = match self {
+            Self::Athanor(scope) | Self::Shared(scope, _) => Reach::by(scope),
+            Self::Home => Reach::default(),
+            Self::Security => Reach::of(TableScope::Security),
+        };
+        own.and(Reach::of(TableScope::Home)).covers(reach)
+    }
+}
+
+pub(crate) struct Engine {
+    pub(crate) db: Db,
+    pub(crate) plans: Arc<Plans>,
+    pub(crate) opening: OpeningId,
+    pub(crate) claim: Claim,
+    pub(crate) times: Arc<dyn Times>,
+    pub(crate) heads: Arc<Heads>,
+    /// How long a transaction may run.
+    pub(crate) budget: Option<Duration>,
+    /// The writer's alone, unless its rows are of this process.
+    pub(crate) lock: Option<RefCell<FolderLock>>,
+    /// Why the transaction that is open can come to nothing any more.
+    pub(crate) broken: RefCell<Option<StoreError>>,
+}
+
+pub(crate) fn here(times: &dyn Times, locked: bool) -> Here {
+    Here {
+        boot_id: times.boot_id().to_owned(),
+        boot_ms: times.boot_ms(),
+        wall_ms: times.wall().0,
+        locked,
+    }
+}
+
+/// What was read back of a row, which every release writes so that it can
+/// be.
+pub(crate) fn read_back<T, E>(read: Result<T, E>) -> rusqlite::Result<T> {
+    let corrupt = ffi::Error::new(ffi::SQLITE_CORRUPT);
+    read.map_err(|_| rusqlite::Error::SqliteFailure(corrupt, None))
+}
+
+pub(crate) fn unsigned(row: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<u64> {
+    read_back(u64::try_from(row.get::<_, i64>(at)?))
+}
+
+pub(crate) fn read_lease(db: &Db) -> rusqlite::Result<Option<Lease>> {
+    db.row(
+        "SELECT activation, generation, fence, boot_id, expires_boot_ms, expires_wall_ms \
+         FROM leases WHERE id = 1",
+        [],
+        |row| {
+            let holder: Option<String> = row.get(0)?;
+            let holder = holder.map(|text| Activation::parse(&text)).transpose();
+            let generation = Generation::new(unsigned(row, 1)?).ok_or(());
+            Ok(Lease {
+                holder: read_back(holder)?,
+                generation: read_back(generation)?,
+                fence: unsigned(row, 2)?,
+                boot_id: row.get(3)?,
+                expires_boot_ms: unsigned(row, 4)?,
+                expires_wall_ms: unsigned(row, 5)?,
+            })
+        },
+    )
+}
+
+pub(crate) fn write_lease(db: &Db, lease: &Lease) -> rusqlite::Result<()> {
+    db.run(
+        "INSERT INTO leases (id, activation, generation, fence, boot_id, \
+         expires_boot_ms, expires_wall_ms, release) VALUES (1, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT (id) DO UPDATE SET activation = excluded.activation, \
+         generation = excluded.generation, fence = excluded.fence, \
+         boot_id = excluded.boot_id, expires_boot_ms = excluded.expires_boot_ms, \
+         expires_wall_ms = excluded.expires_wall_ms, release = excluded.release",
+        params![
+            lease.holder.map(|holder| holder.to_string()),
+            millis(lease.generation.get()),
+            millis(lease.fence),
+            lease.boot_id,
+            millis(lease.expires_boot_ms),
+            millis(lease.expires_wall_ms),
+            RELEASE,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn read_home(db: &Db) -> rusqlite::Result<Option<HomeId>> {
+    db.row("SELECT home_id FROM server_meta WHERE id = 1", [], |row| {
+        read_back(HomeId::parse(&row.get::<_, String>(0)?))
+    })
+}
+
+impl Engine {
+    /// Runs `work` as one transaction, which stays if it answers so.
+    pub(crate) fn write(
+        &self,
+        work: &mut dyn FnMut(&WriteTx<'_>) -> bool,
+    ) -> Result<(), StoreError> {
+        self.begin("BEGIN IMMEDIATE")?;
+        let tx = WriteTx::begin(self);
+        let kept = self.guarded(|| work(&tx)).and_then(|keep| {
+            if keep {
+                self.commit()?;
+            }
+            Ok(keep)
+        });
+        self.rollback();
+        if kept? {
+            for head in tx.into_raised() {
+                self.heads.of(head).send_modify(|count| *count += 1);
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs `work` on one snapshot.
+    pub(crate) fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
+        self.begin("BEGIN DEFERRED")?;
+        let read = self.guarded(|| work(&ReadTx::begin(self)));
+        self.rollback();
+        read
+    }
+
+    /// Runs what a domain wrote, for as long as a transaction may. One that
+    /// panicked or was stopped comes to nothing, whatever it says.
+    fn guarded<T>(&self, work: impl FnOnce() -> T) -> Result<T, StoreError> {
+        self.db.limit(self.budget);
+        // What a panic left half done is rolled back, and nothing it had is
+        // used after it.
+        let done = catch_unwind(AssertUnwindSafe(work));
+        self.db.limit(None);
+        match (done, self.broken.take()) {
+            (Err(_), _) => Err(StoreError::Internal),
+            (Ok(_), Some(why)) => Err(why),
+            (Ok(done), None) => Ok(done),
+        }
+    }
+
+    /// Opens a transaction in which the home is this opening's. What it
+    /// reads next is of the same moment, and for one that writes no other
+    /// can take the home before it ends.
+    fn begin(&self, how: &str) -> Result<(), StoreError> {
+        self.broken.take();
+        self.rollback();
+        let begun = self.db.run(how, []);
+        begun.map_err(|why| failed("begin", &why))?;
+        let held = read_lease(&self.db).map(|lease| {
+            let now = self.times.boot_ms();
+            lease.is_some_and(|lease| lease.held_by(self.claim, now))
+        });
+        let refused = match held {
+            Ok(true) => return Ok(()),
+            Ok(false) => StoreError::NotOwner,
+            Err(why) => failed("leases", &why),
+        };
+        self.rollback();
+        Err(refused)
+    }
+
+    fn commit(&self) -> Result<(), StoreError> {
+        let committed = self.db.run("COMMIT", []);
+        committed.map(drop).map_err(|why| failed("commit", &why))
+    }
+
+    /// Undoes what is open, if anything still is: a commit that worked ended
+    /// it, and so does SQLite by itself after some failures.
+    fn rollback(&self) {
+        // Where this fails, the next transaction does not begin.
+        if self.db.in_transaction() {
+            let _ = self.db.run("ROLLBACK", []);
+        }
+    }
+
+    /// `why` the statement failed. Once SQLite has ended the transaction,
+    /// what follows would run in none, so nothing does.
+    fn broke(&self, statement: &'static str, why: &rusqlite::Error) -> StoreError {
+        let why = failed(statement, why);
+        if why == StoreError::Timeout || !self.db.in_transaction() {
+            self.broken.replace(Some(why.clone()));
+        }
+        why
+    }
+
+    /// One of Arca's own statements, inside a transaction.
+    pub(crate) fn own<T>(
+        &self,
+        statement: &'static str,
+        run: impl FnOnce(&Db) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        if let Some(why) = self.broken.borrow().clone() {
+            return Err(why);
+        }
+        run(&self.db).map_err(|why| self.broke(statement, &why))
+    }
+
+    /// Runs `statement` of `domain` at `place`, and hands `each` every row.
+    /// It says how many rows it changed.
+    pub(crate) fn declared(
+        &self,
+        domain: &'static str,
+        statement: &Statement,
+        place: Place,
+        params: &dyn Params,
+        each: &mut dyn FnMut(&Row<'_>) -> Result<(), StoreError>,
+    ) -> Result<Changed, StoreError> {
+        let Some(plan) = self.plans.of(domain, statement) else {
+            return Err(defect(
+                statement.name,
+                "this home was opened without its domain",
+            ));
+        };
+        self.run(plan, place, params, each)
+    }
+
+    pub(crate) fn run(
+        &self,
+        plan: &Plan,
+        place: Place,
+        params: &dyn Params,
+        each: &mut dyn FnMut(&Row<'_>) -> Result<(), StoreError>,
+    ) -> Result<Changed, StoreError> {
+        let name = plan.statement.name;
+        if let Some(why) = self.broken.borrow().clone() {
+            return Err(why);
+        }
+        if !place.admits(plan.reach) {
+            let why = format!("it reaches {:?} and is run at {place:?}", plan.reach);
+            return Err(defect(name, &why));
+        }
+        let bound = bind(plan, place, params)?;
+        let scope = place.scope().map(|scope| scope.to_string());
+        let mut stopped = None;
+        let ran = self.db.under(plan.mode.clone(), scope.as_deref(), |conn| {
+            let mut prepared = conn.prepare_cached(&plan.sql)?;
+            for (at, value) in (1..).zip(&bound) {
+                prepared.raw_bind_parameter(at, value)?;
+            }
+            if plan.columns.is_empty() {
+                return prepared.raw_execute();
+            }
+            let mut rows = prepared.raw_query();
+            while let Some(row) = rows.next()? {
+                let mut columns = Vec::with_capacity(plan.columns.len());
+                for (at, column) in plan.columns.iter().enumerate() {
+                    let value = value(row.get_ref(at)?);
+                    let Some(value) = value else {
+                        stopped = Some(defect(name, &format!("{column} is no value")));
+                        return Ok(0);
+                    };
+                    columns.push((column.as_str(), value));
+                }
+                if let Err(why) = each(&Row::of(&columns)) {
+                    stopped = Some(why);
+                    return Ok(0);
+                }
+            }
+            Ok(0)
+        });
+        match (ran, stopped) {
+            (Err(why), _) => Err(self.broke(name, &why)),
+            (Ok(_), Some(why)) => Err(why),
+            (Ok(changed), None) => Ok(Changed(changed as u64)),
+        }
+    }
+
+    pub(crate) fn emit(
+        &self,
+        scope: Option<ScopeId>,
+        record: &OutboxRecord,
+        now: WallTime,
+    ) -> Result<Seq, StoreError> {
+        let kind = record.kind.name();
+        if !self.plans.emits.contains(&kind) {
+            return Err(defect(kind, "no domain of this home emits it"));
+        }
+        self.own("outbox", |db| {
+            db.run(
+                "INSERT INTO outbox (scope_id, kind, source_id, source_revision, payload, at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                params![
+                    scope.map(|scope| scope.to_string()),
+                    kind,
+                    record.source_id,
+                    millis(record.source_revision.0),
+                    record.payload.to_string(),
+                    millis(now.0),
+                ],
+            )?;
+            Ok(Seq(db.last_rowid().unsigned_abs()))
+        })
+    }
+
+    /// Deletes up to `limit` of the rows `scope` has in `domain`'s tables.
+    pub(crate) fn purge(
+        &self,
+        domain: &'static str,
+        scope: ScopeId,
+        limit: u32,
+    ) -> Result<Purged, StoreError> {
+        let Some(purges) = self.plans.purge(domain) else {
+            return Err(defect(domain, "this home was opened without it"));
+        };
+        let theirs = purges
+            .iter()
+            .filter(|purge| Reach::by(scope).covers(Reach::of(purge.table.scope)));
+        let whose = scope.to_string();
+        let mut left = i64::from(limit);
+        for purge in theirs {
+            // A row others of its table refer to goes in a later round.
+            loop {
+                if left == 0 {
+                    return Ok(Purged::More);
+                }
+                if let Some(why) = self.broken.borrow().clone() {
+                    return Err(why);
+                }
+                let mode = Mode::Change(domain);
+                let gone = self.db.under(mode, Some(&whose), |conn| {
+                    conn.prepare_cached(&purge.sql)?.execute([left])
+                });
+                let gone = gone.map_err(|why| self.broke(purge.table.name, &why))?;
+                if gone == 0 {
+                    break;
+                }
+                left -= i64::try_from(gone).unwrap_or(left);
+            }
+        }
+        Ok(Purged::Done)
+    }
+
+    /// Holds the home from `asked` on, if it is still this opening's.
+    pub(crate) fn renew(&self, asked: u64) -> Result<(), StoreError> {
+        if let Some(lock) = &self.lock {
+            lock.borrow_mut().hold();
+        }
+        self.lease(|lease, here| {
+            let here = Here {
+                boot_ms: asked,
+                ..here
+            };
+            lease.renewed(&here)
+        })
+    }
+
+    /// Lets the home go. Whoever opens it next need not wait.
+    pub(crate) fn release(&self) -> Result<(), StoreError> {
+        self.lease(|lease, _| lease.released())
+    }
+
+    fn lease(&self, next: impl FnOnce(&Lease, Here) -> Lease) -> Result<(), StoreError> {
+        self.begin("BEGIN IMMEDIATE")?;
+        let here = here(&*self.times, false);
+        let now = millis(here.wall_ms);
+        let written = read_lease(&self.db).and_then(|lease| {
+            // `begin` read that there is one.
+            let lease = next(&read_back(lease.ok_or(()))?, here);
+            write_lease(&self.db, &lease)?;
+            if lease.holder.is_none() {
+                self.db
+                    .run("UPDATE server_meta SET last_close = ? WHERE id = 1", [now])?;
+            }
+            Ok(())
+        });
+        let ended = written.map_err(|why| failed("leases", &why));
+        let ended = ended.and_then(|()| self.commit());
+        if ended.is_err() {
+            self.rollback();
+        }
+        ended
+    }
+}
+
+impl FolderLock {
+    /// Holds the folder if nobody else does. An opening that took the home
+    /// from one that stopped answering gets it once that one is gone.
+    pub(crate) fn hold(&mut self) -> bool {
+        self.held = self.held || self.file.try_lock().is_ok();
+        self.held
+    }
+}
+
+/// Every value `plan` takes, by its place. Each is given once, by its name,
+/// and none that the statement does not take.
+fn bind(plan: &Plan, place: Place, params: &dyn Params) -> Result<Vec<Bound>, StoreError> {
+    const SEAT: &str = "seat";
+    let name = plan.statement.name;
+    let mut bound: Vec<Option<Bound>> = vec![None; plan.params.len()];
+    let mut wrong = None;
+    params.each(&mut |param, value| {
+        let at = plan.params.iter().position(|it| it == param);
+        match at {
+            Some(at) if param != SEAT && bound[at].is_none() => bound[at] = Some(owned(value)),
+            _ => wrong = Some(param),
+        }
+    });
+    if let Some(param) = wrong {
+        return Err(defect(
+            name,
+            &format!(":{param} is not for its caller to bind"),
+        ));
+    }
+    if let Some(at) = plan.params.iter().position(|it| it == SEAT)
+        && let Place::Shared(_, person) = place
+    {
+        bound[at] = Some(rusqlite::types::Value::Text(person.to_string()));
+    }
+    let unbound = bound.iter().position(Option::is_none);
+    if let Some(at) = unbound {
+        return Err(defect(name, &format!(":{} is not bound", plan.params[at])));
+    }
+    Ok(bound.into_iter().flatten().collect())
+}
+
+type Bound = rusqlite::types::Value;
+
+fn owned(value: Value<'_>) -> Bound {
+    match value {
+        Value::Null => Bound::Null,
+        Value::Integer(number) => Bound::Integer(number),
+        Value::Text(text) => Bound::Text(text.to_owned()),
+        Value::Blob(bytes) => Bound::Blob(bytes.to_owned()),
+    }
+}
+
+/// A column as a domain reads it. A real number is none a domain keeps.
+fn value(column: ValueRef<'_>) -> Option<Value<'_>> {
+    match column {
+        ValueRef::Null => Some(Value::Null),
+        ValueRef::Integer(number) => Some(Value::Integer(number)),
+        ValueRef::Real(_) => None,
+        ValueRef::Text(text) => std::str::from_utf8(text).ok().map(Value::Text),
+        ValueRef::Blob(bytes) => Some(Value::Blob(bytes)),
+    }
+}
