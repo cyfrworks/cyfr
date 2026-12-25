@@ -21,9 +21,9 @@ use serde::de::DeserializeOwned;
 use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, AthanorRow, CardKind, CardRow, CardState, ChannelRow, DecisionRow, EntryRow,
-    FrameRow, Keeps, Kept, PendingCode, PersonRow, Rows, RowsMut, SessionRow, StandingRow,
-    StandingState,
+    AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, ChannelRow, DecisionRow,
+    EntryRow, FrameRow, Keeps, Kept, PendingCode, PersonRow, Rows, RowsMut, SessionRow,
+    StandingRow, StandingState,
 };
 
 /// Marks a statement as Sanctum's.
@@ -41,6 +41,7 @@ arca::domain! {
         sanctum_vault_entries: Security,
         sanctum_vault_envelopes: Security,
         sanctum_cards: Security,
+        sanctum_card_events: Security,
         sanctum_answers: Security,
         sanctum_frames: Security,
         sanctum_decisions: Security,
@@ -82,10 +83,11 @@ arca::statements! { SanctumTables;
     ADD_ENVELOPE = insert sanctum_vault_envelopes (entry_id, revision, athanor_id, sealed);
 
     CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE card_id = :card_id";
-    CARDS_AFTER = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND seq > :seq ORDER BY seq LIMIT 500";
     CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
     CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
-    LAST_CARD_SEQ = query "SELECT coalesce(max(seq), 0) AS seq FROM sanctum_cards";
+    CARD_EVENTS_AFTER = query "SELECT seq, athanor_id, card_id, revision, state, verdict, deadline FROM sanctum_card_events WHERE athanor_id = :athanor_id AND seq > :seq ORDER BY seq LIMIT 500";
+    LAST_CARD_SEQ = query "SELECT coalesce(max(seq), 0) AS seq FROM sanctum_card_events";
+    ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
     ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, revision, state, verdict, deadline, seq);
     SET_CARD = update sanctum_cards set "entry = :entry, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
 
@@ -552,6 +554,24 @@ fn card(row: &CardRow) -> Binds {
     ])
 }
 
+impl Record for CardEvent {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_card_events",
+        };
+        Ok(Self {
+            seq: read.number("seq")?,
+            athanor: read.parsed("athanor_id", AthanorId::parse)?,
+            card: read.parsed("card_id", CardId::parse)?,
+            revision: read.number("revision")?,
+            state: read.parsed("state", card_state_of)?,
+            verdict: read.maybe_parsed("verdict", from_word::<Verdict>)?,
+            deadline: read.maybe_number("deadline")?,
+        })
+    }
+}
+
 impl Record for AnswerRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -758,9 +778,9 @@ impl Rows for Stored<'_, '_> {
         self.one(CARD, Binds(vec![("card_id", text(id))]))
     }
 
-    fn cards_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardRow>> {
+    fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>> {
         let binds = Binds(vec![("athanor_id", text(athanor)), ("seq", number(seq))]);
-        self.many(CARDS_AFTER, binds)
+        self.many(CARD_EVENTS_AFTER, binds)
     }
 
     fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>> {
@@ -834,7 +854,7 @@ reads! {
     entries(athanor: AthanorId) -> Vec<EntryRow>;
     envelope(entry: EntryId, revision: u64) -> Option<Envelope>;
     card(id: CardId) -> Option<CardRow>;
-    cards_after(athanor: AthanorId, seq: u64) -> Vec<CardRow>;
+    card_events_after(athanor: AthanorId, seq: u64) -> Vec<CardEvent>;
     cards_waiting(athanor: AthanorId) -> Vec<CardRow>;
     card_asked(athanor: AthanorId, asker: &str, number: u64) -> Option<CardRow>;
     last_card_seq() -> u64;
@@ -971,6 +991,19 @@ impl RowsMut for Written<'_, '_> {
             "card_id", "entry", "revision", "state", "verdict", "deadline", "seq",
         ];
         self.run(SET_CARD, card(row).only(&names))
+    }
+
+    fn add_card_event(&self, event: &CardEvent) -> Kept<()> {
+        let binds = Binds(vec![
+            ("seq", number(event.seq)),
+            ("athanor_id", text(event.athanor)),
+            ("card_id", text(event.card)),
+            ("revision", number(event.revision)),
+            ("state", text(card_state_word(event.state))),
+            ("verdict", maybe(event.verdict.as_ref().map(word), text)),
+            ("deadline", maybe(event.deadline, number)),
+        ]);
+        self.run(ADD_CARD_EVENT, binds)
     }
 
     fn put_answer(&self, row: &AnswerRow) -> Kept<()> {

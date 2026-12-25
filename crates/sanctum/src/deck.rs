@@ -29,7 +29,8 @@ use crate::live::whose;
 use crate::ops::system::{self, Verdict};
 use crate::people::RETURN_PATH;
 use crate::rows::{
-    AnswerRow, CardKind, CardRow, CardState, EntryRow, Kept, Rows, RowsMut, StandingState,
+    AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, Rows, RowsMut,
+    StandingState,
 };
 
 /// Rises with every change to any card: whoever shows cards looks again.
@@ -181,13 +182,34 @@ const fn words(fresh: Fresh) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// What a signed record's own word for its change says of it.
-fn sentence_of(action: &str) -> Option<&'static str> {
-    [Fresh::CredentialEntry, Fresh::ChannelPairing]
+/// What a chat app is called to a person, by the word a call names it with.
+fn platform_name(word: &str) -> Option<&'static str> {
+    match word {
+        "telegram" => Some("Telegram"),
+        _ => None,
+    }
+}
+
+/// What a signed record's own word for its change says of it. A pairing
+/// also says, by the chat app's own name, that the app reads what passes
+/// through it.
+fn sentence_of(record: &Record) -> Option<String> {
+    let (_, _, sentence) = [Fresh::CredentialEntry, Fresh::ChannelPairing]
         .into_iter()
         .map(words)
-        .find(|(word, ..)| *word == action)
-        .map(|(_, _, sentence)| sentence)
+        .find(|(word, ..)| *word == record.action)?;
+    let (pairing, ..) = words(Fresh::ChannelPairing);
+    if record.action != pairing {
+        return Some(sentence.to_owned());
+    }
+    let app = match record.preview.details.get("platform") {
+        Some(Detail::Text(word)) => platform_name(word),
+        Some(Detail::List(_)) | None => None,
+    };
+    let app = app.unwrap_or("The chat app");
+    Some(format!(
+        "{sentence} {app} can read every message you and your Aqua send there."
+    ))
 }
 
 fn waits(row: &CardRow) -> bool {
@@ -199,11 +221,23 @@ fn lapsed(row: &CardRow, now: u64) -> bool {
     row.deadline.is_some_and(|deadline| now >= deadline)
 }
 
-/// Keeps a change to `row`, at the next place among all of them.
+/// Keeps a new card, and its raising as the first change to it.
+fn raise(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
+    row.seq = rows.last_card_seq()? + 1;
+    rows.add_card(row)?;
+    rows.add_card_event(&CardEvent::of(row))?;
+    rows.signal(CARDS);
+    Ok(())
+}
+
+/// Keeps a change to `row`, at the next place among all of them. What it
+/// was before stays where it was: whoever reads on from an earlier place
+/// is told each change in its order.
 fn keep(rows: &dyn RowsMut, row: &mut CardRow) -> Kept<()> {
     row.revision += 1;
     row.seq = rows.last_card_seq()? + 1;
     rows.set_card(row)?;
+    rows.add_card_event(&CardEvent::of(row))?;
     rows.signal(CARDS);
     Ok(())
 }
@@ -283,11 +317,49 @@ fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
     facts
 }
 
-/// `row` as `surface` is shown it at `now`.
-pub(crate) fn item(row: &CardRow, surface: Surface, now: u64) -> Result<system::Card, Refusal> {
-    let waiting = waits(row) && !lapsed(row, now);
+/// Ends every card of `athanor` that has waited past its time, as a change
+/// like any other: whoever asked is owed their reaction, and whoever shows
+/// cards is told.
+pub(crate) fn sweep(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> Result<(), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    for row in rows.cards_waiting(athanor)? {
+        current(&*rows, row, now)?;
+    }
+    Ok(())
+}
+
+/// What `athanor`'s cards that wait say of time at `now`: whether any has
+/// waited past its own, and when the next one will have.
+pub(crate) fn times(
+    rows: &dyn Rows,
+    athanor: AthanorId,
+    now: u64,
+) -> Result<(bool, Option<u64>), Refusal> {
+    let waiting = rows.cards_waiting(athanor)?;
+    let late = waiting.iter().any(|row| lapsed(row, now));
+    let next = waiting.iter().filter_map(|row| row.deadline).min();
+    Ok((late, next))
+}
+
+/// The card of `event` as `surface` is shown that change. What may be
+/// answered is said of a card's last change alone: an earlier one is what
+/// was, and nobody answers it. Whoever shows a card read, on the same
+/// snapshot, that none that waits has waited past its time (`times`).
+pub(crate) fn item(
+    card: &CardRow,
+    event: &CardEvent,
+    surface: Surface,
+) -> Result<system::Card, Refusal> {
+    let row = &CardRow {
+        revision: event.revision,
+        state: event.state,
+        verdict: event.verdict,
+        deadline: event.deadline,
+        seq: event.seq,
+        ..card.clone()
+    };
+    let waiting = event.seq == card.seq && waits(row);
     let state = match row.state {
-        CardState::Open | CardState::Left if !waiting => system::CardState::Expired,
         CardState::Open => system::CardState::Open,
         CardState::Left => system::CardState::Left,
         CardState::Settled | CardState::Spent => system::CardState::Settled,
@@ -328,7 +400,7 @@ pub(crate) fn item(row: &CardRow, surface: Surface, now: u64) -> Result<system::
             (
                 system::CardKind::FreshConfirmation,
                 title,
-                sentence_of(&record.action).map(str::to_owned),
+                sentence_of(&record),
                 confirmation_facts(&record.preview),
                 signs.then(|| fragment(&request.to_json())),
             )
@@ -450,7 +522,7 @@ pub(crate) fn fresh(
         let too_long = prima::confirm::Unconfirmable::TooLong(None);
         return Err(unshowable(&too_long).into());
     }
-    let row = CardRow {
+    let mut row = CardRow {
         id: card,
         athanor: found.athanor,
         kind: CardKind::Fresh,
@@ -465,10 +537,9 @@ pub(crate) fn fresh(
         state: CardState::Open,
         verdict: None,
         deadline: Some(deadline),
-        seq: rows.last_card_seq().map_err(read)? + 1,
+        seq: 0,
     };
-    rows.add_card(&row).map_err(read)?;
-    rows.signal(CARDS);
+    raise(&*rows, &mut row).map_err(read)?;
     Err(GateRejection::confirm(card))
 }
 
@@ -657,7 +728,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         Ok(shown) => shown,
         Err(why) => return Ok(Checked::Refused(why)),
     };
-    let row = CardRow {
+    let mut row = CardRow {
         id: CardId::mint(now, entropy::bytes()?),
         athanor: found.athanor,
         kind: CardKind::Line,
@@ -672,18 +743,44 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         state: CardState::Open,
         verdict: None,
         deadline: None,
-        seq: rows.last_card_seq()? + 1,
+        seq: 0,
     };
-    rows.add_card(&row)?;
-    rows.signal(CARDS);
+    raise(&*rows, &mut row)?;
     Ok(Checked::Asked(row.id))
 }
 
 /// One answer to one card, as `system.settle` was called with it.
+#[derive(Clone, Copy)]
 pub(crate) struct Settlement {
     pub(crate) card: CardId,
     pub(crate) revision: u64,
     pub(crate) verdict: Verdict,
+}
+
+const fn verdict_word(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Deny => "deny",
+        Verdict::AllowOnce => "allow_once",
+        Verdict::AllowAlways => "allow_always",
+        Verdict::Cancel => "cancel",
+        Verdict::Sign => "sign",
+    }
+}
+
+/// What a card that waits no more answers whoever answers it again: what
+/// became of it, by the verdict it was given.
+fn answered(row: &CardRow) -> Refusal {
+    let message = match (row.state, row.verdict) {
+        (CardState::Settled | CardState::Spent, Some(verdict)) => {
+            format!("This card was already answered: {}.", verdict_word(verdict)).into()
+        }
+        (CardState::Withdrawn, _) => "This card was withdrawn.".into(),
+        (CardState::Expired, _) => "This card has expired.".into(),
+        (CardState::Open | CardState::Left | CardState::Settled | CardState::Spent, _) => {
+            SETTLED.message
+        }
+    };
+    Refusal { message, ..SETTLED }
 }
 
 /// The card `athanor`'s person is about to answer: theirs, waiting, and the
@@ -696,8 +793,14 @@ pub(crate) fn waiting(
 ) -> Result<CardRow, Refusal> {
     let row = rows.card(settlement.card)?;
     let row = row.filter(|row| row.athanor == athanor).ok_or(NOT_FOUND)?;
-    if !waits(&row) || lapsed(&row, now) {
-        return Err(SETTLED);
+    if !waits(&row) {
+        return Err(answered(&row));
+    }
+    if lapsed(&row, now) {
+        return Err(answered(&CardRow {
+            state: CardState::Expired,
+            ..row
+        }));
     }
     if row.revision != settlement.revision {
         return Err(CHANGED);
@@ -706,18 +809,27 @@ pub(crate) fn waiting(
 }
 
 /// Settles a card with a verdict its surface may give. The first answer
-/// wins. A signature was verified by whoever calls this with `Sign`.
+/// wins, and a later one is told what that was. A card that has waited past
+/// its time expires here, in a write that is kept though the answer is
+/// refused. A signature was verified by whoever calls this with `Sign`.
 pub(crate) fn settle(
     core: &Core,
     tx: &WriteTx<'_>,
     found: &Found,
     settlement: &Settlement,
-) -> Result<u64, Refusal> {
+) -> Result<Result<u64, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    let mut row = waiting(&*rows, found.athanor, settlement, now)?;
+    let own = |row: &CardRow| row.athanor == found.athanor;
+    if let Some(row) = rows.card(settlement.card)?.filter(own) {
+        current(&*rows, row, now)?;
+    }
+    let mut row = match waiting(&*rows, found.athanor, settlement, now) {
+        Ok(row) => row,
+        Err(why) => return Ok(Err(why)),
+    };
     let surface = Surface::of(&*rows, found.via)?;
     if !verdicts(row.kind, surface).contains(&settlement.verdict) {
-        return Err(NOT_HERE);
+        return Ok(Err(NOT_HERE));
     }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
@@ -725,7 +837,7 @@ pub(crate) fn settle(
         Verdict::Sign => row.deadline = Some(now + USE_MS),
         Verdict::AllowAlways => {
             let (Some(caller), Some(line)) = (row.manifest, row.line.clone()) else {
-                return Err(NOT_HERE);
+                return Ok(Err(NOT_HERE));
             };
             rows.put_answer(&AnswerRow {
                 athanor: row.athanor,
@@ -739,7 +851,7 @@ pub(crate) fn settle(
         Verdict::Deny | Verdict::AllowOnce | Verdict::Cancel => {}
     }
     close(&*rows, &mut row)?;
-    Ok(row.revision)
+    Ok(Ok(row.revision))
 }
 
 /// Ends every card `asker` raised that still waits.

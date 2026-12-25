@@ -143,7 +143,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn of(met: &Met<'_>, class: CallerClass, scope: ScopeClass, kernel_only: bool) -> Self {
+    fn of(met: &Met, class: CallerClass, scope: ScopeClass, kernel_only: bool) -> Self {
         Self {
             caller: met.caller.clone(),
             class,
@@ -252,7 +252,7 @@ impl Asked {
 }
 
 /// A decision's row, before it has a place.
-fn row(met: &Met<'_>) -> DecisionRow {
+fn row(met: &Met) -> DecisionRow {
     let (named, stream) = match &met.named {
         Named::Operation(name) => (name.to_string(), false),
         Named::Stream(name) => (name.to_string(), true),
@@ -271,7 +271,7 @@ fn row(met: &Met<'_>) -> DecisionRow {
         scope,
         digest: met.digest,
         bytes: met.bytes as u64,
-        idem: met.idem.map(str::to_owned),
+        idem: met.idem.clone(),
         keyed: false,
         admitted: false,
         refusal: None,
@@ -351,25 +351,25 @@ fn record(
 }
 
 impl Judge for Live {
-    fn admit<'a>(
-        &'a self,
-        core: &'a Arc<Core>,
+    fn admit(
+        &self,
+        core: &Core,
+        tx: &ReadTx<'_>,
         decl: &'static OpDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>> {
+        met: &Met,
+    ) -> Result<Found, Refusal> {
         let mut asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
         let of_an_entry = |resource: &prima::op::Resource| resource.kind == "entry";
         asked.invokes =
             decl.effect == Effect::Execute && decl.resource.as_ref().is_some_and(of_an_entry);
-        let held = core.clone();
-        Box::pin(core.store.read(move |tx| asked.found(&held, tx)))
+        asked.found(core, tx)
     }
 
     fn fresh<'a>(
         &'a self,
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
-        met: &'a Met<'a>,
+        met: &'a Met,
         found: &'a Found,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
@@ -393,24 +393,22 @@ impl Judge for Live {
         })
     }
 
-    fn open<'a>(
-        &'a self,
-        core: &'a Arc<Core>,
+    fn open(
+        &self,
+        core: &Core,
+        tx: &ReadTx<'_>,
         decl: &'static StreamDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
+        met: &Met,
+    ) -> Result<(Found, Token), Refusal> {
         let asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
-        let held = core.clone();
-        Box::pin(async move {
-            let found = core.store.read(move |tx| asked.found(&held, tx)).await?;
-            Ok((found, core.rights.of(found.person, found.via)))
-        })
+        let found = asked.found(core, tx)?;
+        Ok((found, core.rights.of(found.person, found.via)))
     }
 
     fn record<'a>(
         &'a self,
         core: &'a Arc<Core>,
-        met: &'a Met<'a>,
+        met: &'a Met,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let refused = match decided {
@@ -418,7 +416,13 @@ impl Judge for Live {
             Decided::Refused(why) => Some(why.refusal().clone()),
         };
         let (held, row, flags) = (core.clone(), row(met), (met.once, met.recorded));
+        // A read that is not recorded and holds no key writes nothing, and
+        // waits for no writer.
+        let unwritten = refused.is_none() && !met.recorded && !met.once;
         Box::pin(async move {
+            if unwritten {
+                return Ok(Recorded::First(None));
+            }
             let asked_again = refused.clone();
             let written = core
                 .store

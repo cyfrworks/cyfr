@@ -4,6 +4,7 @@
 //! The teller's client at a socket, against a teller that holds no key and
 //! answers what each test says, frame by frame.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -434,6 +435,110 @@ async fn a_frame_out_of_its_place_ends_the_connection() {
         let refused = sanctum.custody().send(allowed, request(Vec::new())).await;
         assert_eq!(named(&refused.map(drop).unwrap_err()), BROKEN);
     }
+    served.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_request_and_its_response_cross_at_once_past_the_credit_of_both() {
+    let (teller, path) = Teller::bind();
+    let body = patterned(3 * MAX_IN_FLIGHT_BYTES + 17);
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        connection.job().await;
+        connection.write_frame(head().into()).await;
+        // The other side of the request says back what it is sent as it
+        // is sent it. A piece of the request is taken, and acknowledged,
+        // only once it has gone back: neither body moves unless the other
+        // does.
+        let mut held = VecDeque::new();
+        let mut whole = false;
+        loop {
+            while let Some(chunk) = held.pop_front() {
+                if connection.exchange.room(End::Teller) < Vec::len(&chunk) {
+                    held.push_front(chunk);
+                    break;
+                }
+                let ack = connection.owed.take(chunk.len());
+                connection.write_frame(Frame::Data(chunk)).await;
+                if let Some(ack) = ack {
+                    connection.write_frame(ack.into()).await;
+                }
+            }
+            if whole && held.is_empty() {
+                connection.write_frame(Flow::End.into()).await;
+                break;
+            }
+            match connection.read_frame().await.expect("the home hung up") {
+                Frame::Data(bytes) => held.push_back(bytes),
+                Frame::Control(control) => match *control {
+                    Control::Flow(Flow::End) => whole = true,
+                    Control::Flow(Flow::Ack { .. }) => {}
+                    other => panic!("{other:?}"),
+                },
+            }
+        }
+    });
+
+    let (sanctum, allowed) = allowed(&path).await;
+    let sent = sanctum.custody().send(allowed, request(body.clone()));
+    let mut sent = sent.await.unwrap();
+    let mut back = Vec::new();
+    while let Some(chunk) = sent.body.next().await {
+        back.extend(chunk.unwrap());
+    }
+    assert!(back == body, "what came back is what went out");
+    served.await.unwrap();
+}
+
+/// How long a job may go on with nothing crossing the socket.
+const QUIET_FOR: Duration = Duration::from_secs(10);
+
+#[tokio::test(start_paused = true)]
+async fn a_teller_that_falls_silent_is_waited_for_only_so_long() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        // It takes each job, and says nothing more for as long as anyone
+        // is there: a greeting, a request, and a response it breaks off.
+        let mut greeted = teller.accept().await;
+        greeted.job().await;
+        assert!(greeted.read_frame().await.is_none());
+        let mut asked = teller.accept().await;
+        asked.job().await;
+        while asked.read_frame().await.is_some() {}
+        let mut begun = teller.accept().await;
+        begun.job().await;
+        begun.write_frame(head().into()).await;
+        begun.write_frame(Frame::Data(b"some".to_vec())).await;
+        while begun.read_frame().await.is_some() {}
+    });
+
+    let began = Instant::now();
+    let silent = Custody::new(&path).hello(HomeId::mint([0; 10]), None).await;
+    assert_eq!(named(&silent.unwrap_err()), GONE);
+    assert!(began.elapsed() >= QUIET_FOR && began.elapsed() < 2 * QUIET_FOR);
+
+    // A request is given the time its other side may take, and then what
+    // became of it is not known.
+    let limit = QUIET_FOR + Duration::from_millis(1_000);
+    let (sanctum, allowed) = self::allowed(&path).await;
+    let began = Instant::now();
+    let silent = sanctum.custody().send(allowed, request(patterned(9)));
+    assert_eq!(named(&silent.await.map(drop).unwrap_err()), UNCERTAIN);
+    assert!(began.elapsed() >= limit && began.elapsed() < 2 * limit);
+
+    let (sanctum, allowed) = self::allowed(&path).await;
+    let mut begun = sanctum
+        .custody()
+        .send(allowed, request(patterned(9)))
+        .await
+        .unwrap();
+    assert_eq!(begun.body.next().await, Some(Ok(b"some".to_vec())));
+    let began = Instant::now();
+    let broken = begun.body.next().await.unwrap().unwrap_err();
+    assert_eq!(named(&broken), UNCERTAIN);
+    assert!(began.elapsed() >= limit && began.elapsed() < 2 * limit);
+    assert_eq!(begun.body.next().await, None);
+    drop(begun);
     served.await.unwrap();
 }
 

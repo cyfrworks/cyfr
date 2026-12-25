@@ -11,8 +11,9 @@ use prima::chat::Platform;
 use prima::identity::grammar::Home;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Sealed};
-use prima::{Class, Reason, Refusal, Seq};
+use prima::{AthanorId, Class, Reason, Refusal, Seq};
 use tokio::sync::watch;
+use tokio::time::{Duration, timeout};
 
 use crate::channels;
 use crate::deck::{self, Settlement, Surface};
@@ -22,7 +23,7 @@ use crate::ops::{
     SystemSettleAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultPut, VaultPutAnswer,
 };
 use crate::people::signed_by;
-use crate::rows::{CardKind, CardState, EntryRow};
+use crate::rows::{CardEvent, CardKind, CardState, EntryRow};
 use crate::source::Items;
 use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 
@@ -216,7 +217,7 @@ impl ChannelHandlers for Sanctum {
 }
 
 /// The cards of one person, as one surface reads them: those that wait,
-/// and every change to any after.
+/// and every change to any after, each in its order.
 struct Deck {
     core: Arc<Core>,
     grant: Arc<Grant<SystemCards>>,
@@ -225,56 +226,120 @@ struct Deck {
     after: Option<u64>,
     read: VecDeque<Event<Card>>,
     changed: watch::Receiver<u64>,
+    /// When the next card that waits will have waited its time out.
+    next_expiry: Option<u64>,
 }
 
+/// What one reading of the cards found.
+enum Turn {
+    /// A card has waited past its time, and the rows do not say so yet.
+    Late(AthanorId),
+    Read {
+        events: Vec<Event<Card>>,
+        through: u64,
+        next_expiry: Option<u64>,
+    },
+}
+
+/// The most changes one reading takes: as far back as the stream is read.
+const PAGE: usize = 500;
+
 impl Deck {
-    /// Every card that changed since the last reading, as the reader's
-    /// surface is shown them. None once the right to read them is gone.
-    async fn turn(&mut self) -> Option<()> {
+    /// One reading, on one snapshot, if the right to read still stands.
+    async fn look(&self) -> Result<Turn, Refusal> {
         let (core, grant, after) = (self.core.clone(), self.grant.clone(), self.after);
         let read = self.core.store.read(move |tx| {
-            // Whether the right still stands, before anything is shown.
             let scope = arca::ScopedRead::scope(&grant.read(tx)?);
             let prima::ScopeId::Athanor(athanor) = scope else {
-                return Err(deck_gone());
+                return Err(NO_ATHANOR);
             };
             let (rows, now) = (core.rows(tx), tx.now().0);
+            let (late, next_expiry) = deck::times(&*rows, athanor, now)?;
+            if late {
+                return Ok(Turn::Late(athanor));
+            }
             let surface = Surface::of(&*rows, grant.via())?;
             let last = rows.last_card_seq()?;
-            let changed = match after {
-                None => rows.cards_waiting(athanor)?,
-                Some(after) => rows.cards_after(athanor, after)?,
+            let changes = match after {
+                None => {
+                    let waiting = rows.cards_waiting(athanor)?;
+                    waiting.iter().map(CardEvent::of).collect()
+                }
+                Some(after) => rows.card_events_after(athanor, after)?,
             };
-            let events = changed.iter().map(|row| {
-                let data = deck::item(row, surface, now)?;
-                Ok(Event {
-                    seq: Seq(row.seq),
-                    data,
-                })
-            });
-            let events = events.collect::<Result<Vec<_>, Refusal>>()?;
+            let mut events = Vec::with_capacity(changes.len());
+            for change in &changes {
+                let Some(card) = rows.card(change.card)? else {
+                    continue;
+                };
+                events.push(Event {
+                    seq: Seq(change.seq),
+                    data: deck::item(&card, change, surface)?,
+                });
+            }
             // A full page is read on from its end, and anything less from
             // the last change there is.
-            let through = match (after, changed.last()) {
-                (Some(_), Some(row)) if changed.len() >= 500 => row.seq,
+            let through = match (after, changes.last()) {
+                (Some(_), Some(change)) if changes.len() >= PAGE => change.seq,
                 _ => last,
             };
-            Ok((events, through))
+            Ok(Turn::Read {
+                events,
+                through,
+                next_expiry,
+            })
         });
-        let (events, through) = read.await.ok()?;
-        self.read.extend(events);
-        self.after = Some(through);
-        Some(())
+        read.await
+    }
+
+    /// Every change since the last reading, as the reader's surface is
+    /// shown them. A card that has waited past its time is ended first, so
+    /// that none is shown waiting that does not. None once the right to
+    /// read is gone.
+    async fn turn(&mut self) -> Option<()> {
+        loop {
+            match self.look().await.ok()? {
+                Turn::Late(athanor) => {
+                    let core = self.core.clone();
+                    let swept = self
+                        .core
+                        .store
+                        .write(Lane::Normal, move |tx| deck::sweep(&core, tx, athanor));
+                    swept.await.ok()?;
+                }
+                Turn::Read {
+                    events,
+                    through,
+                    next_expiry,
+                } => {
+                    self.read.extend(events);
+                    self.after = Some(through);
+                    self.next_expiry = next_expiry;
+                    return Some(());
+                }
+            }
+        }
+    }
+
+    /// Waits until a card changes, or until the next one that waits has
+    /// waited its time out. None once nothing will change any more.
+    async fn wait(&mut self) -> Option<()> {
+        let Some(at) = self.next_expiry else {
+            return self.changed.changed().await.ok();
+        };
+        let left = at.saturating_sub(self.core.store.now().0);
+        match timeout(Duration::from_millis(left), self.changed.changed()).await {
+            Ok(changed) => changed.ok(),
+            Err(_) => Some(()),
+        }
     }
 }
 
-fn deck_gone() -> Refusal {
-    Refusal::new(
-        Class::Internal,
-        Reason::new("cards_without_athanor"),
-        "Something went wrong.",
-    )
-}
+const NO_ATHANOR: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("cards_without_athanor"),
+    "Something went wrong.",
+);
 
 impl Items<Event<Card>> for Deck {
     fn next(&mut self) -> BoxFuture<'_, Option<Event<Card>>> {
@@ -288,7 +353,7 @@ impl Items<Event<Card>> for Deck {
                 self.changed.borrow_and_update();
                 self.turn().await?;
                 if self.read.is_empty() {
-                    self.changed.changed().await.ok()?;
+                    self.wait().await?;
                 }
             }
         })
@@ -314,22 +379,34 @@ impl SystemHandlers for Sanctum {
                 let session = call.session().map(|session| session.id());
                 let session = session.ok_or(NO_SESSION)?;
                 let looked = self.core.store.read({
-                    let (core, settlement) = (core.clone(), Settlement { ..settlement });
+                    let core = core.clone();
                     move |tx| {
                         let rows = core.rows(tx);
-                        let row = deck::waiting(&*rows, found.athanor, &settlement, tx.now().0)?;
+                        let row = deck::waiting(&*rows, found.athanor, &settlement, tx.now().0);
                         let address = rows.session(session)?.map(|row| row.address);
                         let home = address.as_deref().and_then(Home::parse);
                         Ok::<_, Refusal>((row, home.ok_or(NO_SESSION)?))
                     }
                 });
-                let (row, home) = looked.await?;
+                let (row, home) = match looked.await? {
+                    (Ok(row), home) => (row, home),
+                    // Nothing is verified for a card that waits no more. One
+                    // whose time is up ends here, and the answer is refused.
+                    (Err(why), _) => {
+                        let core = core.clone();
+                        let swept = self.core.store.write(Lane::Normal, move |tx| {
+                            deck::sweep(&core, tx, found.athanor)
+                        });
+                        swept.await?;
+                        return Err(why);
+                    }
+                };
                 if row.kind != CardKind::Fresh {
                     return Err(UNSIGNED);
                 }
-                let (request, _) = deck::signing(&row)?;
                 // The account's own key signed the very record the card
                 // holds, at the address the card was raised at.
+                let (request, _) = deck::signing(&row)?;
                 signed_by(&core, found.person, &home, &request, &signed).await?;
             }
             let (card, verdict) = (settlement.card, settlement.verdict);
@@ -339,7 +416,7 @@ impl SystemHandlers for Sanctum {
             });
             Ok(SystemSettleAnswer::Settled {
                 card,
-                revision: settled.await?,
+                revision: settled.await??,
                 verdict,
             })
         })
@@ -380,6 +457,7 @@ impl SystemHandlers for Sanctum {
             after: after.map(|after| after.0),
             read: VecDeque::new(),
             changed: self.core.store.signal(deck::CARDS),
+            next_expiry: None,
         };
         Box::pin(async move { Ok(Source::new(deck)) })
     }

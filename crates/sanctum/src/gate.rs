@@ -322,8 +322,9 @@ pub(crate) enum Named {
 /// A call or a subscription as the Gate met it: what is decided on, and
 /// what is written down of it. It holds the digest of what was asked and
 /// never its text.
-pub(crate) struct Met<'a> {
-    pub(crate) caller: &'a Caller,
+#[derive(Clone)]
+pub(crate) struct Met {
+    pub(crate) caller: Caller,
     pub(crate) named: Named,
     /// None until its arguments have been read.
     pub(crate) reach: Option<Reach>,
@@ -332,7 +333,7 @@ pub(crate) struct Met<'a> {
     /// Of the arguments' canonical form: the same call is one of the same
     /// name and digest.
     pub(crate) digest: Digest,
-    pub(crate) idem: Option<&'a str>,
+    pub(crate) idem: Option<String>,
     /// Whether its key is one call's: not for a call that may be made again
     /// as often as anyone likes.
     pub(crate) once: bool,
@@ -356,23 +357,23 @@ fn digest(args: &RawValue) -> Digest {
     canonical.unwrap_or_else(|| Digest::of(text))
 }
 
-impl<'a> Met<'a> {
-    fn call(caller: &'a Caller, name: OpName, raw: &'a RawCall) -> Self {
+impl Met {
+    fn call(caller: &Caller, name: OpName, raw: &RawCall) -> Self {
         Self {
-            idem: raw.idem.as_deref(),
+            idem: raw.idem.clone(),
             confirmation: raw.confirmation,
             frame: raw.frame,
             ..Self::of(caller, Named::Operation(name), &raw.args)
         }
     }
 
-    fn subscription(caller: &'a Caller, name: StreamName, subject: &'a RawSubject) -> Self {
+    fn subscription(caller: &Caller, name: StreamName, subject: &RawSubject) -> Self {
         Self::of(caller, Named::Stream(name), &subject.0)
     }
 
-    fn of(caller: &'a Caller, named: Named, args: &RawValue) -> Self {
+    fn of(caller: &Caller, named: Named, args: &RawValue) -> Self {
         Self {
-            caller,
+            caller: caller.clone(),
             named,
             reach: None,
             bytes: args.get().len(),
@@ -583,14 +584,16 @@ impl CallKey {
 /// that names nothing, one that does not read, one refused by a row, one
 /// admitted and one repeated alike.
 pub(crate) trait Judge: Send + Sync {
-    /// Who, whose, where, may and room. The Gate itself holds what is found
-    /// to the caller's session and to the fence of its attempt or step.
-    fn admit<'a>(
-        &'a self,
-        core: &'a Arc<Core>,
+    /// Who, whose, where, may and room, as `tx` has them. The Gate holds
+    /// what is found to the caller's session and to the fence of its
+    /// attempt or step on that same snapshot.
+    fn admit(
+        &self,
+        core: &Core,
+        tx: &ReadTx<'_>,
         decl: &'static OpDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>>;
+        met: &Met,
+    ) -> Result<Found, Refusal>;
 
     /// Fresh, asked of a change its person signs for. One without a
     /// signature is answered with the card that asks for it, which shows
@@ -604,19 +607,20 @@ pub(crate) trait Judge: Send + Sync {
         &'a self,
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
-        met: &'a Met<'a>,
+        met: &'a Met,
         found: &'a Found,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
     /// The same steps for a stream of `met`'s reach, and what is cancelled
     /// when a row it stood on changes.
-    fn open<'a>(
-        &'a self,
-        core: &'a Arc<Core>,
+    fn open(
+        &self,
+        core: &Core,
+        tx: &ReadTx<'_>,
         decl: &'static StreamDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>>;
+        met: &Met,
+    ) -> Result<(Found, Token), Refusal>;
 
     /// Once and recorded, in one write. The key of a call that is made
     /// `once` is its person's, and an admitted call holds it. One refused
@@ -633,7 +637,7 @@ pub(crate) trait Judge: Send + Sync {
     fn record<'a>(
         &'a self,
         core: &'a Arc<Core>,
-        met: &'a Met<'a>,
+        met: &'a Met,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>>;
 
@@ -720,6 +724,19 @@ impl Core {
         let standing = self.judge.seated(&*self.rows(tx), person, thread)?;
         drop(own);
         Ok(SeatCheck::mint(&self.cap, tx, thread, person, standing))
+    }
+
+    /// What `caller`'s right stands on, which is so in `tx`: the rows that
+    /// were found there, the session it calls in and the attempt or the
+    /// step it is.
+    fn stands(&self, tx: &ReadTx<'_>, caller: &Caller, found: Found) -> Result<Basis, Refusal> {
+        let basis = Basis {
+            found,
+            session: caller.session().cloned(),
+            execution: caller.execution(),
+        };
+        self.enter(tx, &basis).map(drop)?;
+        Ok(basis)
     }
 
     /// What an attempt or a step that goes on by itself stands on in `tx`:
@@ -857,9 +874,9 @@ impl Gate {
         let recorded = judge
             .record(&self.core, &met, Decided::Admitted(&basis.found))
             .await?;
-        let key = met.idem.map(|key| CallKey {
+        let key = met.idem.clone().map(|key| CallKey {
             person: basis.found.person,
-            key: key.to_owned(),
+            key,
         });
         let core = self.core.clone();
         Ok(match (recorded, key) {
@@ -892,18 +909,23 @@ impl Gate {
     /// Every step before a call is written down.
     async fn decide<O: Operation>(
         &self,
-        met: &mut Met<'_>,
+        met: &mut Met,
         raw: &RawCall,
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
-        known(self.catalog.holds::<O>(), O::DECL.planes, met.caller)?;
+        known(self.catalog.holds::<O>(), O::DECL.planes, &met.caller)?;
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);
         met.resource = resource(O::DECL, &raw.args);
-        let judge = &self.core.judge;
-        let found = judge.admit(&self.core, O::DECL, met).await?;
+        // Every step that reads the home's rows reads one snapshot of them.
+        let (core, asked) = (self.core.clone(), met.clone());
+        let found = self.core.store.read(move |tx| {
+            let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
+            core.stands(tx, &asked.caller, found)
+        });
+        let basis = found.await?;
         let actor = met.caller.actor().ok_or(NOBODY)?;
-        let basis = self.stands(met.caller, found).await?;
+        let judge = &self.core.judge;
         if O::DECL.fresh.is_some() {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
@@ -914,27 +936,11 @@ impl Gate {
         Ok((args, reach, basis, actor))
     }
 
-    /// What `caller`'s right stands on, which is so now.
-    async fn stands(&self, caller: &Caller, found: Found) -> Result<Basis, Refusal> {
-        let basis = Basis {
-            found,
-            session: caller.session().cloned(),
-            execution: caller.execution(),
-        };
-        let (core, held) = (self.core.clone(), basis.clone());
-        let entered = self
-            .core
-            .store
-            .read(move |tx| core.enter(tx, &held).map(drop));
-        entered.await?;
-        Ok(basis)
-    }
-
     /// Writes a refusal down and answers it, whichever step made it. One
     /// that cannot be written stands all the same.
     async fn refuse_recorded<T>(
         &self,
-        met: &Met<'_>,
+        met: &Met,
         decided: Result<T, GateRejection>,
     ) -> Result<T, GateRejection> {
         if let Err(why) = &decided {
@@ -1018,16 +1024,23 @@ impl Gate {
 
     async fn decide_stream<S: Stream>(
         &self,
-        met: &mut Met<'_>,
+        met: &mut Met,
         subject: &RawSubject,
     ) -> Result<(S::Subject, Basis, Token, Reach), Refusal> {
-        known(self.catalog.holds_stream::<S>(), S::DECL.planes, met.caller)?;
+        known(
+            self.catalog.holds_stream::<S>(),
+            S::DECL.planes,
+            &met.caller,
+        )?;
         let subject: S::Subject = shaped(&subject.0)?;
         let reach = Reach::of(S::DECL.scope, S::thread(&subject))?;
         met.reach = Some(reach);
-        let judge = &self.core.judge;
-        let (found, revoked) = judge.open(&self.core, S::DECL, met).await?;
-        let basis = self.stands(met.caller, found).await?;
+        let (core, asked) = (self.core.clone(), met.clone());
+        let found = self.core.store.read(move |tx| {
+            let (found, revoked) = core.judge.open(&core, tx, S::DECL, &asked)?;
+            Ok::<_, Refusal>((core.stands(tx, &asked.caller, found)?, revoked))
+        });
+        let (basis, revoked) = found.await?;
         Ok((subject, basis, revoked, reach))
     }
 

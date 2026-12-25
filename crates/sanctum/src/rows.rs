@@ -161,8 +161,36 @@ pub(crate) struct CardRow {
     pub(crate) state: CardState,
     pub(crate) verdict: Option<Verdict>,
     pub(crate) deadline: Option<u64>,
+    /// The place of its last change among every change to any card.
+    pub(crate) seq: u64,
+}
+
+/// One change to one card: what was so of it from then until its next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CardEvent {
     /// Its place among every change to any card.
     pub(crate) seq: u64,
+    pub(crate) athanor: AthanorId,
+    pub(crate) card: CardId,
+    pub(crate) revision: u64,
+    pub(crate) state: CardState,
+    pub(crate) verdict: Option<Verdict>,
+    pub(crate) deadline: Option<u64>,
+}
+
+impl CardEvent {
+    /// The change that left `row` as it is.
+    pub(crate) fn of(row: &CardRow) -> Self {
+        Self {
+            seq: row.seq,
+            athanor: row.athanor,
+            card: row.id,
+            revision: row.revision,
+            state: row.state,
+            verdict: row.verdict,
+            deadline: row.deadline,
+        }
+    }
 }
 
 /// A standing answer to one kind of line by one caller.
@@ -239,8 +267,9 @@ pub(crate) trait Rows {
     fn entries(&self, athanor: AthanorId) -> Kept<Vec<EntryRow>>;
     fn envelope(&self, entry: EntryId, revision: u64) -> Kept<Option<Envelope>>;
     fn card(&self, id: CardId) -> Kept<Option<CardRow>>;
-    /// An athanor's cards that changed after `seq`, in that order.
-    fn cards_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardRow>>;
+    /// The changes to an athanor's cards after `seq`, in their order: 500
+    /// at most, which is how far back the stream of them is read.
+    fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>>;
     /// An athanor's cards that wait, in the order they last changed.
     fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>>;
     /// The card `asker` raised for its call `number`.
@@ -277,6 +306,8 @@ pub(crate) trait RowsMut: Rows {
     ) -> Kept<()>;
     fn add_card(&self, row: &CardRow) -> Kept<()>;
     fn set_card(&self, row: &CardRow) -> Kept<()>;
+    /// Keeps one change to a card, at its place.
+    fn add_card_event(&self, event: &CardEvent) -> Kept<()>;
     /// Keeps `row` in the place of any answer to the same line by the same
     /// caller.
     fn put_answer(&self, row: &AnswerRow) -> Kept<()>;

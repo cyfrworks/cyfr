@@ -359,9 +359,16 @@ impl Home {
 
     /// The cards `caller` is shown, from no place.
     async fn cards(&self, caller: &Caller) -> Source<Event<Card>> {
+        self.cards_after(caller, None).await
+    }
+
+    /// The changes to `caller`'s cards after `place`, or those that wait
+    /// when it names none.
+    async fn cards_after(&self, caller: &Caller, place: Option<u64>) -> Source<Event<Card>> {
         let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
         let grant = self.sanctum.gate().open::<SystemCards>(caller, subject);
-        SystemHandlers::cards(&*self.sanctum, grant.await.unwrap(), None)
+        let after = place.map(prima::Seq);
+        SystemHandlers::cards(&*self.sanctum, grant.await.unwrap(), after)
             .await
             .unwrap()
     }
@@ -479,6 +486,8 @@ async fn the_first_account_to_sign_in_is_the_homes_and_has_one_athanor() {
         };
         let _ = home.teller.clone().answers(Ok(hello));
         let (owner, gate) = (home.sanctum.clone(), home.sanctum.gate());
+        // A read that is not recorded waits for no writer and writes nothing.
+        let written = (home.rows.writes(), home.rows.decisions().len());
         let intake = gate.answer::<VaultIntake>(
             caller,
             raw(json!({})),
@@ -487,6 +496,7 @@ async fn the_first_account_to_sign_in_is_the_homes_and_has_one_athanor() {
         );
         let intake = answer(intake.await);
         assert_eq!(intake["intake"]["kid"], "intake-1");
+        assert_eq!((home.rows.writes(), home.rows.decisions().len()), written);
         athanors.push(intake["intake"]["athanor"].clone());
     }
     assert_eq!(athanors[0], athanors[1]);
@@ -832,13 +842,36 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
     assert_ne!(second, cancelled);
 
     // A card nobody signed in time has expired.
-    let revision = home.card(&me, second).await.revision;
-    home.clock.advance_ms(5 * MINUTE_MS);
-    let late = json!({ "card": second, "revision": revision, "verdict": "cancel" });
-    assert_eq!(
-        why(home.settle(&me, raw(late)).await),
-        at(Class::Conflict, "card_settled", Stage::Handler)
-    );
+    // An answer that comes too late is refused, whichever it is, and is
+    // told that the card expired. The card's end is kept and owed all the
+    // same, once.
+    assert_eq!(home.rows.emitted().len(), 1, "only the cancelled one");
+    let mut late = second;
+    for (signs, ended) in [(true, 2), (false, 3)] {
+        let shown = home.card(&me, late).await;
+        let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+        home.clock.advance_ms(5 * MINUTE_MS);
+        let answer = if signs {
+            json!({
+                "card": late, "revision": shown.revision, "verdict": "sign", "signed": signed,
+            })
+        } else {
+            json!({ "card": late, "revision": shown.revision, "verdict": "cancel" })
+        };
+        for _ in 0..2 {
+            let too_late = home.settle(&me, raw(answer.clone())).await.unwrap_err();
+            let too_late = too_late.refusal();
+            assert_eq!(
+                (too_late.class, too_late.reason.as_str()),
+                (Class::Conflict, "card_settled")
+            );
+            assert!(too_late.message.contains("expired"), "{too_late}");
+            assert_eq!(home.rows.emitted().len(), ended);
+        }
+        late = asked(home.put(&me, raw(args.clone())).await);
+        assert_ne!(late, second);
+    }
+    answer(home.says(&me, late, "cancel").await);
     let third = asked(home.put(&me, raw(args.clone())).await);
     assert!(![cancelled, second].contains(&third));
     assert_eq!(home.waiting(&me).await.len(), 1);
@@ -863,6 +896,19 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
 
     // There is no pairing through a bot that is not in the vault.
     let card = asked(home.pair(&me, raw(a_pairing())).await);
+    // What is signed for says, by the chat app's own name, who else reads
+    // what is said there.
+    let shown = home.card(&me, card).await;
+    assert_eq!(shown.title, "Pair a chat");
+    let sentence = shown.sentence.unwrap();
+    assert!(
+        sentence.contains("can talk to your Aqua as you"),
+        "{sentence}"
+    );
+    assert!(
+        sentence.contains("Telegram can read every message you and your Aqua send there"),
+        "{sentence}"
+    );
     answer(home.signs(&me, &alice(), card).await);
     let no_bot = why(home.pair(&me, with(card, a_pairing())).await);
     assert_eq!(no_bot, at(Class::NotFound, "bot_not_found", Stage::Handler));
@@ -1066,6 +1112,15 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
     let settled = home.says(&me, card, "allow_once");
     assert_eq!(answer(settled.await)["settled"]["verdict"], "allow_once");
     assert_eq!(home.rows.emitted(), ["sanctum.card.settled"]);
+    // The first answer wins, and a later one is told what it was.
+    let later = json!({ "card": card, "revision": 1, "verdict": "deny" });
+    let later = home.settle(&me, raw(later)).await.unwrap_err();
+    let later = later.refusal();
+    assert_eq!(
+        (later.class, later.reason.as_str()),
+        (Class::Conflict, "card_settled")
+    );
+    assert!(later.message.contains("allow_once"), "{later}");
     // Allowed, once.
     assert!(matches!(home.checks(line(1)).await, Checked::Allowed(_)));
     assert_eq!(refused(home.checks(line(1)).await), "line_denied");
@@ -1787,4 +1842,124 @@ async fn a_log_that_lost_entries_or_goes_another_way_is_not_believed() {
     // The log it read, and the same log grown, are believed.
     home.directory.serve(&alice.identifier, alice.log.clone());
     assert!(home.signs_in(&alice).await.is_ok());
+}
+
+/// How often whoever waits on a future was woken.
+#[derive(Default)]
+struct Woken(std::sync::atomic::AtomicUsize);
+
+impl std::task::Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[tokio::test]
+async fn every_change_to_a_card_is_read_in_its_order_from_any_earlier_place() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let first = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let second = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    answer(home.says(&me, first, "allow_once").await);
+    answer(home.says(&me, second, "cancel").await);
+    assert!(matches!(
+        home.checks(http(run, person, 1, "the reagent")).await,
+        Checked::Allowed(_)
+    ));
+
+    let read = |place: u64| {
+        let home = &home;
+        let me = &me;
+        async move {
+            let mut cards = home.cards_after(me, Some(place)).await;
+            let mut changes = Vec::new();
+            while let Some(Some(event)) = ready(cards.next()) {
+                let Card {
+                    card,
+                    revision,
+                    state,
+                    verdict,
+                    ..
+                } = event.data.clone();
+                assert!(event.data.verdicts.is_empty() && event.data.signing.is_none());
+                changes.push((event.seq.0, card, revision, state, verdict));
+            }
+            changes
+        }
+    };
+    // Each card was raised, then answered, and one was used: five changes,
+    // none of them in the place of another.
+    let all = [
+        (1, first, 0, CardState::Open, None),
+        (2, second, 0, CardState::Open, None),
+        (3, first, 1, CardState::Settled, Some(Verdict::AllowOnce)),
+        (4, second, 1, CardState::Settled, Some(Verdict::Cancel)),
+        (5, first, 2, CardState::Settled, Some(Verdict::AllowOnce)),
+    ];
+    assert_eq!(read(0).await, all);
+    assert_eq!(read(2).await, all[2..]);
+    assert_eq!(read(5).await, []);
+    // Nothing waits any more for one who asks from no place.
+    assert!(home.waiting(&me).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_card_that_waits_out_its_time_ends_for_whoever_watches_and_whoever_asked() {
+    let home = home();
+    let me = home.alice().await;
+    let mut shown = home.cards(&me).await;
+    let card = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let raised = ready(shown.next()).unwrap().unwrap();
+    assert_eq!(
+        (raised.data.card, raised.data.state),
+        (card, CardState::Open)
+    );
+
+    // Whoever watches waits, and is woken when the card's time is up.
+    let woken = Arc::new(Woken::default());
+    let waker = Waker::from(woken.clone());
+    {
+        let mut next = pin!(shown.next());
+        assert!(
+            next.as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        home.clock.advance_ms(5 * MINUTE_MS);
+        tokio::time::advance(std::time::Duration::from_millis(5 * MINUTE_MS)).await;
+        assert_eq!(woken.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let Poll::Ready(Some(expired)) = next.as_mut().poll(&mut Context::from_waker(&waker))
+        else {
+            panic!("the card's end is told");
+        };
+        assert_eq!(
+            (expired.data.card, expired.data.state, expired.seq.0),
+            (card, CardState::Expired, raised.seq.0 + 1)
+        );
+        assert!(expired.data.verdicts.is_empty() && expired.data.signing.is_none());
+    }
+    // Whoever asked is owed the end, once.
+    assert_eq!(home.rows.emitted(), ["sanctum.card.settled"]);
+    assert!(ready(shown.next()).is_none());
+    assert_eq!(home.rows.emitted().len(), 1);
+
+    // A card nobody watched is not shown waiting to whoever comes after
+    // its time: it ends as they look.
+    let unwatched = asked(home.put(&me, raw(a_key("Other", "api_key", KEY, 1))).await);
+    home.clock.advance_ms(5 * MINUTE_MS);
+    assert!(home.waiting(&me).await.is_empty());
+    assert_eq!(home.rows.emitted().len(), 2);
+    let mut history = home.cards_after(&me, Some(raised.seq.0 + 1)).await;
+    let mut states = Vec::new();
+    while let Some(Some(event)) = ready(history.next()) {
+        states.push((event.data.card, event.data.state));
+    }
+    assert_eq!(
+        states,
+        [
+            (unwatched, CardState::Open),
+            (unwatched, CardState::Expired)
+        ]
+    );
 }

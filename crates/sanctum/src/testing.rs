@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::testkit::{Clock, clock, opening};
-use arca::{AthanorRead, DomainSpec, Quota, ScopedRead, StandingRev, WallTime, WriteTx};
+use arca::{AthanorRead, DomainSpec, Quota, ReadTx, ScopedRead, StandingRev, WallTime, WriteTx};
 use prima::confirm::Preview;
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -303,7 +303,7 @@ impl Signatures {
         &self,
         person: PersonId,
         decl: &'static OpDecl,
-        met: &Met<'_>,
+        met: &Met,
         asked: Arguments<'_>,
     ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
@@ -393,7 +393,7 @@ impl Decisions {
     fn record(
         &self,
         core: &Core,
-        met: &Met<'_>,
+        met: &Met,
         decided: &Decided<'_>,
     ) -> Result<Recorded, GateRejection> {
         let mut rows = lock(&self.0);
@@ -401,7 +401,7 @@ impl Decisions {
             person: met.caller.person(),
             named: met.named.clone(),
             digest: met.digest,
-            idem: met.idem.map(str::to_owned),
+            idem: met.idem.clone(),
             admitted: false,
             ended: None,
         };
@@ -473,13 +473,13 @@ impl Allow {
     }
 
     /// The steps before a signature is asked for.
-    fn found(&self, met: &Met<'_>) -> Result<Found, Refusal> {
+    fn found(&self, met: &Met) -> Result<Found, Refusal> {
         let known = met
             .caller
             .person()
             .filter(|person| self.people.all().any(|it| it == *person));
         let person = known.ok_or(NOBODY)?;
-        let via = match met.caller {
+        let via = match &met.caller {
             Caller::Standing(caller) => Some(caller.standing),
             Caller::Anonymous(_) | Caller::Person(_) | Caller::Run(_) | Caller::Turn(_) => None,
         };
@@ -519,21 +519,21 @@ const NOT_SIGNED: Refusal = Refusal::new(
 );
 
 impl Judge for Allow {
-    fn admit<'a>(
-        &'a self,
-        _core: &'a Arc<Core>,
+    fn admit(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static OpDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>> {
-        let found = self.found(met);
-        Box::pin(async { found })
+        met: &Met,
+    ) -> Result<Found, Refusal> {
+        self.found(met)
     }
 
     fn fresh<'a>(
         &'a self,
         _core: &'a Arc<Core>,
         decl: &'static OpDecl,
-        met: &'a Met<'a>,
+        met: &'a Met,
         found: &'a Found,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
@@ -544,26 +544,25 @@ impl Judge for Allow {
         Box::pin(async { signed })
     }
 
-    fn open<'a>(
-        &'a self,
-        _core: &'a Arc<Core>,
+    fn open(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
+        met: &Met,
+    ) -> Result<(Found, Token), Refusal> {
         let thread = match met.reach {
             Some(Reach::Shared(thread)) => Some(thread),
             Some(Reach::Own | Reach::Unscoped) | None => None,
         };
-        let opened = self
-            .found(met)
-            .map(|found| (found, self.rights.opened(found.person, thread)));
-        Box::pin(async { opened })
+        self.found(met)
+            .map(|found| (found, self.rights.opened(found.person, thread)))
     }
 
     fn record<'a>(
         &'a self,
         core: &'a Arc<Core>,
-        met: &'a Met<'a>,
+        met: &'a Met,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met, &decided);
@@ -681,39 +680,41 @@ struct Refuse {
 }
 
 impl Judge for Refuse {
-    fn admit<'a>(
-        &'a self,
-        _core: &'a Arc<Core>,
+    fn admit(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static OpDecl,
-        _met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>> {
-        Box::pin(async { Err(self.why.clone()) })
+        _met: &Met,
+    ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
     }
 
     fn fresh<'a>(
         &'a self,
         _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
-        _met: &'a Met<'a>,
+        _met: &'a Met,
         _found: &'a Found,
         _asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         Box::pin(async { Err(self.why.clone().into()) })
     }
 
-    fn open<'a>(
-        &'a self,
-        _core: &'a Arc<Core>,
+    fn open(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
-        _met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
-        Box::pin(async { Err(self.why.clone()) })
+        _met: &Met,
+    ) -> Result<(Found, Token), Refusal> {
+        Err(self.why.clone())
     }
 
     fn record<'a>(
         &'a self,
         core: &'a Arc<Core>,
-        met: &'a Met<'a>,
+        met: &'a Met,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met, &decided);

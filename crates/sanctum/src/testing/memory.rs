@@ -18,8 +18,8 @@ use prima::teller::Envelope;
 use prima::{AthanorId, CardId, EntryId, FrameId, PersonId, SessionId, StandingId};
 
 use crate::rows::{
-    AnswerRow, AthanorRow, CardRow, CardState, ChannelRow, DecisionRow, EntryRow, FrameRow, Keeps,
-    Kept, PersonRow, Rows, RowsMut, SessionRow, StandingRow,
+    AnswerRow, AthanorRow, CardEvent, CardRow, CardState, ChannelRow, DecisionRow, EntryRow,
+    FrameRow, Keeps, Kept, PersonRow, Rows, RowsMut, SessionRow, StandingRow,
 };
 
 #[derive(Default)]
@@ -32,10 +32,13 @@ struct Tables {
     entries: BTreeMap<EntryId, EntryRow>,
     envelopes: BTreeMap<(EntryId, u64), Envelope>,
     cards: BTreeMap<CardId, CardRow>,
+    card_events: BTreeMap<u64, CardEvent>,
     answers: Vec<AnswerRow>,
     frames: BTreeMap<FrameId, FrameRow>,
     decisions: BTreeMap<u64, DecisionRow>,
     emitted: Vec<(AthanorId, OutboxRecord)>,
+    /// How often the rows were opened to be written.
+    written: u64,
 }
 
 /// A home's rows, kept in memory. Clones are the same rows.
@@ -45,6 +48,11 @@ pub struct Memory(Arc<Mutex<Tables>>);
 impl Memory {
     fn tables(&self) -> MutexGuard<'_, Tables> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many times a transaction has opened the rows to write them.
+    pub fn writes(&self) -> u64 {
+        self.tables().written
     }
 
     /// The kind of every record owed so far, in order.
@@ -245,13 +253,11 @@ impl Rows for Memory {
         Ok(self.tables().cards.get(&id).cloned())
     }
 
-    fn cards_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardRow>> {
+    fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>> {
         let tables = self.tables();
-        let after = |row: &&CardRow| row.athanor == athanor && row.seq > seq;
-        let mut cards: Vec<_> = tables.cards.values().filter(after).cloned().collect();
-        cards.sort_by_key(|row| row.seq);
-        cards.truncate(500);
-        Ok(cards)
+        let after = tables.card_events.range(seq + 1..).map(|(_, event)| event);
+        let own = after.filter(|event| event.athanor == athanor);
+        Ok(own.take(500).cloned().collect())
     }
 
     fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>> {
@@ -274,7 +280,7 @@ impl Rows for Memory {
 
     fn last_card_seq(&self) -> Kept<u64> {
         let tables = self.tables();
-        Ok(tables.cards.values().map(|row| row.seq).max().unwrap_or(0))
+        Ok(tables.card_events.keys().next_back().copied().unwrap_or(0))
     }
 
     fn answer(&self, athanor: AthanorId, caller: &Digest, line: &str) -> Kept<Option<AnswerRow>> {
@@ -338,7 +344,7 @@ reads! {
     entries(athanor: AthanorId) -> Vec<EntryRow>;
     envelope(entry: EntryId, revision: u64) -> Option<Envelope>;
     card(id: CardId) -> Option<CardRow>;
-    cards_after(athanor: AthanorId, seq: u64) -> Vec<CardRow>;
+    card_events_after(athanor: AthanorId, seq: u64) -> Vec<CardEvent>;
     cards_waiting(athanor: AthanorId) -> Vec<CardRow>;
     card_asked(athanor: AthanorId, asker: &str, number: u64) -> Option<CardRow>;
     last_card_seq() -> u64;
@@ -460,6 +466,14 @@ impl RowsMut for Writing<'_, '_> {
         set(&mut self.rows.tables().cards, row.id, row, "SET_CARD")
     }
 
+    fn add_card_event(&self, event: &CardEvent) -> Kept<()> {
+        let mut tables = self.rows.tables();
+        if !tables.cards.contains_key(&event.card) {
+            return Err(missing("ADD_CARD_EVENT"));
+        }
+        add(&mut tables.card_events, event.seq, event, "ADD_CARD_EVENT")
+    }
+
     fn put_answer(&self, row: &AnswerRow) -> Kept<()> {
         let mut tables = self.rows.tables();
         let same = |it: &AnswerRow| {
@@ -520,6 +534,7 @@ impl Keeps for Memory {
     }
 
     fn writing<'t, 'x: 't>(&'t self, rows: SecurityTx<'t, 'x>) -> Box<dyn RowsMut + 't> {
+        self.tables().written += 1;
         Box::new(Writing {
             rows: self.clone(),
             tx: rows,

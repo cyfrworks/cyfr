@@ -2,7 +2,8 @@
 -- Copyright 2026 CYFR Works Inc.
 
 -- Who the home knows, whose each athanor is, and what stands on them:
--- sessions, standings, channels, credentials, cards, frames and decisions.
+-- sessions, standings, channels, credentials, cards and their journal,
+-- frames and decisions.
 -- Every table is Sanctum's alone.
 
 CREATE TABLE sanctum_people (
@@ -99,6 +100,20 @@ CREATE TABLE sanctum_cards (
 CREATE INDEX sanctum_cards_by_athanor ON sanctum_cards (athanor_id, seq);
 CREATE UNIQUE INDEX sanctum_cards_by_call ON sanctum_cards (athanor_id, asker, number)
     WHERE number IS NOT NULL;
+
+-- Every change to a card, in order: what `system.cards` is read from.
+CREATE TABLE sanctum_card_events (
+    seq INTEGER PRIMARY KEY,
+    athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
+    card_id TEXT NOT NULL REFERENCES sanctum_cards (card_id),
+    revision INTEGER NOT NULL,
+    state TEXT NOT NULL
+        CHECK (state IN ('open', 'left', 'settled', 'spent', 'expired', 'withdrawn')),
+    verdict TEXT,
+    deadline INTEGER
+) STRICT;
+
+CREATE INDEX sanctum_card_events_by_athanor ON sanctum_card_events (athanor_id, seq);
 
 CREATE TABLE sanctum_answers (
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
