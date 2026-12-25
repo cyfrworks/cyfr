@@ -24,6 +24,7 @@ use prima::locus::worker::{AttemptKeys, Dispatch, DispatchKind};
 use prima::mac::WINDOW_MS;
 use sanctum::Attached;
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::time::Instant;
 
 use crate::Opus;
 use crate::locus::http::{self, Broken, Chunked, Head};
@@ -55,6 +56,8 @@ pub(crate) enum Answer {
     Frames {
         call_id: String,
         sent: Result<Attached, NotSent>,
+        /// When the response's body is waited for no longer.
+        until: Instant,
     },
 }
 
@@ -114,6 +117,9 @@ const JSON: &str = "application/json";
 const HEAD_WITHIN: Duration = Duration::from_secs(10);
 const BODY_WITHIN: Duration = Duration::from_secs(30);
 const WRITE_WITHIN: Duration = Duration::from_secs(30);
+/// How long a call may take to be decided: what the keeper waits for its
+/// answer (`host_api.json`'s `timeouts_ms`).
+const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// `io`, or `Broken` when it is not done in time.
 async fn within<T>(
@@ -236,15 +242,25 @@ where
                 callback,
                 args,
             };
-            opus.host_call(call).await
+            // The keeper waits this long for an answer and no longer, so
+            // nothing a call waits for, a lookup among them, is waited for
+            // past it.
+            let answered = tokio::time::timeout(CALL_WITHIN, opus.host_call(call));
+            answered
+                .await
+                .unwrap_or_else(|_| Answer::refused("unavailable"))
         }
         Err(why) => Answer::refused(why.name()),
     };
     let plain = match answer {
         Answer::Ok(value) => write_ok(&value),
         Answer::Refused { error, fields } => write_error(error, &fields),
-        Answer::Frames { call_id, sent } => {
-            return frames(write, &keys, &call_id, sent).await;
+        Answer::Frames {
+            call_id,
+            sent,
+            until,
+        } => {
+            return frames(write, &keys, &call_id, sent, until).await;
         }
     };
     let seal = |plain: &str| {
@@ -272,6 +288,7 @@ async fn frames<W: AsyncWrite + Unpin>(
     keys: &AttemptKeys,
     call_id: &str,
     sent: Result<Attached, NotSent>,
+    until: Instant,
 ) -> Result<(), Broken> {
     let mut frames = Frames::new(&keys.seal, call_id);
     let mut out = within(WRITE_WITHIN, Chunked::begin(to, FRAMES_CONTENT_TYPE)).await?;
@@ -305,7 +322,17 @@ async fn frames<W: AsyncWrite + Unpin>(
             };
             within(WRITE_WITHIN, out.piece(&sealed(head)?)).await?;
             let mut last = Frame::End;
-            while let Some(piece) = response.body.next().await {
+            loop {
+                let next = tokio::time::timeout_at(until, response.body.next());
+                let piece = match next.await {
+                    Ok(Some(piece)) => piece,
+                    Ok(None) => break,
+                    // A response that stalls is ended here, and said so.
+                    Err(_) => {
+                        last = error("timeout", "The other side took too long.");
+                        break;
+                    }
+                };
                 match piece {
                     Ok(bytes) => {
                         for chunk in bytes.chunks(MAX_CHUNK_BYTES) {
@@ -343,5 +370,68 @@ mod tests {
         assert!(fresh("other", 1_001));
         assert!(!fresh("one", 1_001 + 2 * WINDOW_MS));
         assert!(fresh("one", 1_002 + 4 * WINDOW_MS));
+    }
+
+    /// A body that gives one piece and then never another.
+    struct Stalls(Option<Vec<u8>>);
+
+    impl sanctum::Items<Result<Vec<u8>, prima::Refusal>> for Stalls {
+        fn next(&mut self) -> prima::task::BoxFuture<'_, Option<Result<Vec<u8>, prima::Refusal>>> {
+            let piece = self.0.take();
+            Box::pin(async move {
+                match piece {
+                    Some(piece) => Some(Ok(piece)),
+                    None => std::future::pending().await,
+                }
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_response_that_stalls_is_ended_as_a_timeout_at_its_deadline() {
+        let keys = AttemptKeys {
+            call: prima::Secret::new(random().unwrap()),
+            seal: prima::Secret::new(random().unwrap()),
+        };
+        let call_id = prima::b64::encode_url(&random::<16>().unwrap());
+        let response = Attached {
+            status: 200,
+            headers: Vec::new(),
+            body: sanctum::Source::new(Stalls(Some(b"half".to_vec()))),
+        };
+        let began = Instant::now();
+        let until = began + Duration::from_secs(180);
+        let mut written = Vec::new();
+        let done = frames(&mut written, &keys, &call_id, Ok(response), until).await;
+        assert_eq!(done, Ok(()));
+        assert_eq!(began.elapsed().as_secs(), 180);
+
+        // What was written is a head, the piece that came, and the error
+        // that says the rest did not.
+        let (_, mut chunks) =
+            written.split_at(written.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4);
+        let mut reader = Frames::new(&keys.seal, &call_id);
+        let mut read = Vec::new();
+        loop {
+            let end = chunks.windows(2).position(|w| w == b"\r\n").unwrap();
+            let size =
+                usize::from_str_radix(std::str::from_utf8(&chunks[..end]).unwrap(), 16).unwrap();
+            if size == 0 {
+                break;
+            }
+            let frame = &chunks[end + 2..end + 2 + size];
+            read.push(reader.read(&frame[4..]).unwrap());
+            chunks = &chunks[end + 2 + size + 2..];
+        }
+        let [
+            Frame::Head { status: 200, .. },
+            Frame::Chunk(piece),
+            Frame::Error { kind, .. },
+        ] = read.as_slice()
+        else {
+            panic!("a head, a chunk and an error: {} frames", read.len())
+        };
+        assert_eq!((piece.as_slice(), kind.as_str()), (&b"half"[..], "timeout"));
+        assert!(reader.done());
     }
 }

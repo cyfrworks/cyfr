@@ -451,7 +451,7 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
         .call(Callback::AttachedFetch, &models(1, CALL_TWO, ""))
         .await;
     let Reply::Frames(frames) = answered else {
-        panic!("answered {answered:?}")
+        panic!("answered {}", answered.kind())
     };
     let head = Frame::Head {
         status: 200,
@@ -527,10 +527,10 @@ async fn a_request_the_teller_does_not_send_is_answered_as_one_error_frame() {
         .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
         .await;
     let Reply::Frames(frames) = answered else {
-        panic!("answered {answered:?}")
+        panic!("answered {}", answered.kind())
     };
     let [Frame::Error { kind, .. }] = frames.as_slice() else {
-        panic!("one error frame: {frames:?}")
+        panic!("one error frame, of {}", frames.len())
     };
     assert_eq!(kind, "request_failed");
 }
@@ -671,7 +671,18 @@ async fn a_run_is_its_own_opening_s_and_no_other_opening_reaches_it() {
     let second = beside(&mut worker, lines(), FakeCustody::default()).await;
     let (run, started, mut runner) = attached(&first, &mut worker, HTTP, "api#fetch").await;
     assert_eq!(second.run(run).await, None);
+
+    // Each opening's Gate is told of its own runs and entries, and of no
+    // other's, although every scope id is the same in both.
     assert!(first.holds(run).await);
+    assert!(!second.holds(run).await);
+    first.holds_also("only-first").await;
+    assert!(first.knows("r:local.only-first").await);
+    assert!(!second.knows("r:local.only-first").await);
+    assert!(first.knows("r:local.http").await && second.knows("r:local.http").await);
+    // And so is whoever starts a run there.
+    let elsewhere = second.start_keyed(None, "r:local.only-first", "api#fetch", json!({}));
+    assert_eq!(elsewhere.await.unwrap_err().class(), Class::NotFound);
 
     // A call that arrives at an opening that did not start the run finds
     // no attempt there, whatever its keys: it claims nothing, reads nothing
@@ -813,6 +824,72 @@ async fn nothing_is_looked_up_for_a_credential_before_its_person_allows_it() {
     assert!(home.custody.asked().is_empty());
 }
 
+#[tokio::test]
+async fn a_credential_is_not_handed_over_for_a_run_that_ended_while_its_host_was_looked_up() {
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let custody = FakeCustody::default().answers(Ok(head));
+    let mut worker = Worker::serve().await;
+    // The lookup waits until the test lets it go.
+    let hosts = Hosts::default()
+        .at("api.openai.com", public())
+        .holding("api.openai.com");
+    let lines = vec![LineAnswer::Allow];
+    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let request = models(1, CALL_ONE, "");
+    let stopped_meanwhile = async {
+        // Allowed, and its host being looked up.
+        while home.hosts.looked_up().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        home.stop(run).await;
+        home.hosts.release("api.openai.com");
+    };
+    let (answered, ()) = tokio::join!(
+        runner.call(Callback::AttachedFetch, &request),
+        stopped_meanwhile
+    );
+    let (error, fields) = answered.refused();
+    assert_eq!(error, "ended");
+    assert!(fields.contains(CALL_ONE));
+    // The teller was asked nothing: the key went nowhere.
+    assert!(home.custody.asked().is_empty());
+    assert_eq!(
+        home.run(run).await.unwrap().state,
+        RunState::Ended(RunEnd::Stopped)
+    );
+}
+
+#[tokio::test]
+async fn a_call_whose_lookup_never_answers_is_answered_at_its_deadline() {
+    let mut worker = Worker::serve().await;
+    let hosts = Hosts::default()
+        .at("api.openai.com", public())
+        .at("example.com", public())
+        .holding("api.openai.com")
+        .holding("example.com");
+    let lines = vec![LineAnswer::Allow; 2];
+    let custody = FakeCustody::default();
+    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    // From here on nothing waits on a socket, and the clock is the test's.
+    tokio::time::pause();
+    let began = tokio::time::Instant::now();
+    let answered = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert_eq!(answered.refused().0, "unavailable");
+    assert_eq!(began.elapsed().as_secs(), 30);
+    assert!(home.custody.asked().is_empty());
+    // The run goes on: the call was given up, and nothing else.
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+}
+
 fn call_id(number: u8) -> String {
     prima::b64::encode_url(&[number; 16])
 }
@@ -922,7 +999,7 @@ async fn a_credential_goes_to_a_private_address_only_of_a_host_the_operator_list
     let sent = runner
         .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
         .await;
-    assert!(matches!(sent, Reply::Frames(_)), "{sent:?}");
+    assert!(matches!(sent, Reply::Frames(_)), "answered {}", sent.kind());
     let asked: [(Job, Vec<u8>); 1] = home.custody.asked().try_into().ok().unwrap();
     let [(Job::Send { address, .. }, _)] = asked else {
         panic!("one request is sent")

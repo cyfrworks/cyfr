@@ -4,15 +4,13 @@
 //! The runs of a home, each with the one attempt it has open.
 //!
 //! They are kept in the memory of the process that opened the home, one
-//! table for each opening of a store: an opening begins with none, and a
+//! table for each opening: an opening begins with none, and a
 //! run ends with the opening that started it. A run is found by its id
 //! only in its own opening's table, and there only where the scope it is
 //! read in is its own.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use arca::{Head, Store};
 
 use compendium::Runnable;
 use prima::digest::Digest;
@@ -118,55 +116,12 @@ pub(crate) struct Table {
     pub(crate) wake: Notify,
 }
 
-/// One opening that is still held, and its table.
-struct Opened {
-    /// Whether a store is this opening's.
-    is: Box<dyn Fn(&Store) -> bool + Send>,
-    /// Whether anything still holds the opening.
-    held: Box<dyn Fn() -> bool + Send>,
-    table: Arc<Table>,
-}
-
-static OPENED: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
-
-/// A head nothing raises: each opening of a store has one of its own, which
-/// tells that opening from every other, whatever ids two of them share.
-const OPENING: Head = Head::new("opus.rows");
-
-fn opened_tables() -> MutexGuard<'static, Vec<Opened>> {
-    let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
-    opened.retain(|opening| (opening.held)());
-    opened
-}
-
-/// The table of the opening `store` is of.
-pub(crate) fn of(store: &Store) -> Arc<Table> {
-    let mut opened = opened_tables();
-    if let Some(found) = opened.iter().find(|opening| (opening.is)(store)) {
-        return found.table.clone();
-    }
-    let (mine, watched) = (store.signal(OPENING), store.signal(OPENING));
-    let table = Arc::new(Table::default());
-    opened.push(Opened {
-        is: Box::new(move |other| other.signal(OPENING).same_channel(&mine)),
-        // Its head is gone with the store.
-        held: Box::new(move || watched.has_changed().is_ok()),
-        table: table.clone(),
-    });
-    table
-}
-
-/// The table of the open store that started `run`, for a reader handed an
-/// athanor's rows and nothing that names their opening. A run's id is
-/// drawn at random, so it is in one opening's table or in none.
-pub(crate) fn owning(run: RunId) -> Option<Arc<Table>> {
-    let opened = opened_tables();
-    let owns = |opening: &&Opened| opening.table.home().runs.contains_key(&run);
-    opened
-        .iter()
-        .find(owns)
-        .map(|opening| opening.table.clone())
-}
+/// The runs of one opening, for whoever makes the parts that share them: a
+/// home makes one, and hands it to Opus and to what answers the Gate for it.
+/// Two that were made apart share nothing, whatever ids their openings
+/// share.
+#[derive(Clone, Default)]
+pub struct Rows(pub(crate) Arc<Table>);
 
 impl Table {
     fn home(&self) -> MutexGuard<'_, Home> {

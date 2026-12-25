@@ -153,6 +153,7 @@ impl Scripted {
             locus,
             Arc::new(NoPacks),
             Arc::new(NoQuota),
+            crate::Rows::default(),
         );
         Opus {
             engine: Engine::Scripted(self.clone()),
@@ -181,6 +182,8 @@ impl PackSource for NoPacks {
 pub struct Hosts {
     at: BTreeMap<String, Vec<IpAddr>>,
     looked_up: Arc<Mutex<Vec<String>>>,
+    /// The hosts whose lookup waits to be let go, each with what lets it.
+    held: BTreeMap<String, Arc<tokio::sync::Semaphore>>,
 }
 
 impl Hosts {
@@ -189,19 +192,35 @@ impl Hosts {
         self
     }
 
+    /// A lookup of `host` waits until `release` lets it go, as a resolver
+    /// that is slow to answer makes it wait.
+    pub fn holding(mut self, host: &str) -> Self {
+        let held = Arc::new(tokio::sync::Semaphore::new(0));
+        self.held.insert(host.to_owned(), held);
+        self
+    }
+
+    /// Lets one lookup of `host` that waits, or the next one, go on.
+    pub fn release(&self, host: &str) {
+        if let Some(held) = self.held.get(host) {
+            held.add_permits(1);
+        }
+    }
+
     /// Every name looked up so far, in order.
     pub fn looked_up(&self) -> Vec<String> {
         let looked_up = self.looked_up.lock();
         looked_up.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// An Opus on the Locus at `endpoint`, which finds hosts here and
-    /// nowhere else.
+    /// An Opus on the Locus at `endpoint`, over the runs `rows`, which
+    /// finds hosts here and nowhere else.
     pub fn opus(
         self,
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
         endpoint: LocusEndpoint,
+        rows: crate::Rows,
     ) -> Opus {
         let locus = Arc::new(LocusClient::new(Some(endpoint)));
         let built = Opus::new(
@@ -210,6 +229,7 @@ impl Hosts {
             locus,
             Arc::new(NoPacks),
             Arc::new(NoQuota),
+            rows,
         );
         Opus {
             names: Arc::new(self),
@@ -225,6 +245,15 @@ impl Names for Hosts {
             .unwrap_or_else(PoisonError::into_inner)
             .push(host.to_owned());
         let found = self.at.get(host).cloned().unwrap_or_default();
-        Box::pin(async { found })
+        let held = self.held.get(host).cloned();
+        Box::pin(async move {
+            if let Some(held) = held {
+                // Never closed: it is let go, or waits.
+                if let Ok(let_go) = held.acquire().await {
+                    let_go.forget();
+                }
+            }
+            found
+        })
     }
 }

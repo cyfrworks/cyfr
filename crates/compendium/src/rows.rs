@@ -4,14 +4,12 @@
 //! The versions a home holds and which of them each athanor runs.
 //!
 //! They are kept in the memory of the process that opened the home, one
-//! table for each opening of a store, and every opening fills its own
-//! again. A reader names the scope it reads through the witness it was
-//! handed, and no opening reads another's table.
+//! table for each opening, and every opening fills its own again. A reader
+//! names the scope it reads through the witness it was handed, and holds
+//! the table of its own opening and no other's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use arca::{Head, Store};
 
 use prima::digest::Digest;
 use prima::{Class, EntryRef, FrameId, Reason, Refusal, ScopeId};
@@ -58,12 +56,6 @@ struct Athanor {
     opened: BTreeMap<(CallKey, EntryRef), FrameId>,
 }
 
-const TWO_OPENINGS: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("scope_in_two_openings"),
-    "Something went wrong.",
-);
-
 #[derive(Default)]
 struct Home {
     /// Every version of the home, whichever athanor stored it first.
@@ -75,58 +67,12 @@ struct Home {
 #[derive(Default)]
 pub(crate) struct Table(Mutex<Home>);
 
-/// One opening that is still held, and its table.
-struct Opened {
-    /// Whether a store is this opening's.
-    is: Box<dyn Fn(&Store) -> bool + Send>,
-    /// Whether anything still holds the opening.
-    held: Box<dyn Fn() -> bool + Send>,
-    table: Arc<Table>,
-}
-
-static OPENED: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
-
-/// A head nothing raises: each opening of a store has one of its own, which
-/// tells that opening from every other, whatever ids two of them share.
-const OPENING: Head = Head::new("compendium.rows");
-
-fn opened_tables() -> MutexGuard<'static, Vec<Opened>> {
-    let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
-    opened.retain(|opening| (opening.held)());
-    opened
-}
-
-/// The table of the opening `store` is of.
-pub(crate) fn of(store: &Store) -> Arc<Table> {
-    let mut opened = opened_tables();
-    if let Some(found) = opened.iter().find(|opening| (opening.is)(store)) {
-        return found.table.clone();
-    }
-    let (mine, watched) = (store.signal(OPENING), store.signal(OPENING));
-    let table = Arc::new(Table::default());
-    opened.push(Opened {
-        is: Box::new(move |other| other.signal(OPENING).same_channel(&mine)),
-        // Its head is gone with the store.
-        held: Box::new(move || watched.has_changed().is_ok()),
-        table: table.clone(),
-    });
-    table
-}
-
-/// The table of the one open store that holds rows of `scope`, for a reader
-/// handed those rows and nothing that names their opening. A process serves
-/// one opening, and a scope that two hold at once is answered for neither.
-pub(crate) fn holding(scope: ScopeId) -> Result<Option<Arc<Table>>, Refusal> {
-    let opened = opened_tables();
-    let mut holding = opened
-        .iter()
-        .filter(|opening| opening.table.home().athanors.contains_key(&scope));
-    let found = holding.next().map(|opening| opening.table.clone());
-    match holding.next() {
-        None => Ok(found),
-        Some(_) => Err(TWO_OPENINGS),
-    }
-}
+/// The rows of one opening, for whoever makes the parts that share them: a
+/// home makes one, and hands it to Compendium and to what answers the Gate
+/// for it. Two that were made apart share nothing, whatever ids their
+/// openings share.
+#[derive(Clone, Default)]
+pub struct Rows(pub(crate) Arc<Table>);
 
 fn same(one: &Version, other: &Version) -> bool {
     one.manifest.digest == other.manifest.digest && one.artifact == other.artifact

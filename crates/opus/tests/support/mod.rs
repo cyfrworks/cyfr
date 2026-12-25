@@ -180,13 +180,33 @@ impl Worker {
     }
 }
 
+/// A run's fence as the Gate asks for it: this opening's own.
+struct RunFences(opus::ports::Fences);
+
+impl sanctum::ExecutionFences for RunFences {
+    fn holds(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<bool, Refusal> {
+        match execution {
+            sanctum::Execution::Run { run, attempt } => self.0.holds(rows, run, attempt),
+            sanctum::Execution::Turn { .. } => Ok(false),
+        }
+    }
+}
+
 /// A home whose first person holds the shipped entries.
 pub struct Home {
     pub sanctum: Arc<Sanctum>,
+    pub compendium: Arc<Compendium>,
     pub opus: Arc<Opus>,
     pub custody: FakeCustody,
     /// Where its hosts are, and what it looked up.
     pub hosts: Hosts,
+    /// What the Gate of this opening is told of entries and of runs.
+    pub facts: compendium::ports::Facts,
+    pub fences: opus::ports::Fences,
     pub me: PersonId,
 }
 
@@ -203,13 +223,21 @@ impl Home {
         egress: EgressPolicy,
         custody: FakeCustody,
     ) -> Self {
+        // The rows of this opening, shared with what answers its Gate, as
+        // a home wires them.
+        let (entries, runs) = (compendium::Rows::default(), opus::Rows::default());
+        let facts = compendium::ports::Facts::new(&entries);
+        let fences = opus::ports::Fences::new(&runs);
         let sanctum = Arc::new(AllowGate::lines(lines).sanctum(Parts {
             catalog: opus::ops::declare(Catalog::default()),
             custody: custody.custody(),
+            entries: Arc::new(facts.clone()),
+            fences: Arc::new(RunFences(fences.clone())),
             ..Parts::default()
         }));
         let builds = Arc::new(FakeBuilds::default());
-        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota)));
+        let quota = Arc::new(NoQuota);
+        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota, entries));
         let me = sanctum::testing::people().seated[0];
         let filling = compendium.clone();
         let filled = sanctum.store().write(Lane::Normal, move |tx| {
@@ -226,12 +254,18 @@ impl Home {
             root: root(),
             egress,
         };
-        let opus = Arc::new(hosts.clone().opus(sanctum.clone(), compendium, endpoint));
+        let opus = hosts
+            .clone()
+            .opus(sanctum.clone(), compendium.clone(), endpoint, runs);
+        let opus = Arc::new(opus);
         Self {
             sanctum,
+            compendium,
             opus,
             custody,
             hosts,
+            facts,
+            fences,
             me,
         }
     }
@@ -305,15 +339,58 @@ impl Home {
         settled.await.unwrap();
     }
 
-    /// Whether the Gate would believe a caller that says it is `run`'s
-    /// first attempt.
+    /// Whether the Gate of this opening would believe a caller that says
+    /// it is `run`'s first attempt.
     pub async fn holds(&self, run: RunId) -> bool {
-        let me = self.me;
+        let (me, fences) = (self.me, self.fences.clone());
         let read = self.sanctum.store().read(move |tx| {
             let grant = arca::testkit::athanor(tx, athanor_of(me));
-            opus::ports::Fences.holds(&tx.athanor(&grant), run, prima::Generation::FIRST)
+            fences.holds(&tx.athanor(&grant), run, prima::Generation::FIRST)
         });
         read.await.unwrap()
+    }
+
+    /// Whether the Gate of this opening is told of `entry` in its first
+    /// person's athanor.
+    pub async fn knows(&self, entry: &str) -> bool {
+        use sanctum::EntryFacts;
+        let (me, facts) = (self.me, self.facts.clone());
+        let entry = prima::EntryRef::parse(entry).unwrap();
+        let read = self.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            facts.manifest(&tx.athanor(&grant), &entry)
+        });
+        read.await.unwrap().is_some()
+    }
+
+    /// Stores a reagent of this opening's own, `r:local.<name>:1.0.0`, in
+    /// its first person's athanor.
+    pub async fn holds_also(&self, name: &str) {
+        let root = std::env::temp_dir().join(format!("cyfr-opus-{}-{name}", std::process::id()));
+        let version = root.join("entries/local/r").join(name).join("1.0.0");
+        std::fs::create_dir_all(&version).unwrap();
+        let manifest = format!(r#"{{"name":"{name}","publisher":"local","version":"1.0.0"}}"#);
+        std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
+        std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+        let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
+        let (me, filling) = (self.me, self.compendium.clone());
+        let filled = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let shipped = filling.seed().read(&root, &entry)?;
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            filling.seed().fill(&tx.athanor(&grant), &[shipped])?;
+            Ok::<_, Refusal>(())
+        });
+        filled.await.unwrap();
+    }
+
+    /// Its person stops the run.
+    pub async fn stop(&self, run: RunId) {
+        let (me, opus) = (self.me, self.opus.clone());
+        let stopped = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            opus.runs().end(&tx.athanor(&grant), run)
+        });
+        stopped.await.unwrap();
     }
 }
 
@@ -328,10 +405,20 @@ pub enum Reply {
 }
 
 impl Reply {
+    /// Which answer it is, and nothing of what it carries.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Plain(..) => "a refusal in the clear",
+            Self::Ok(_) => "ok",
+            Self::Refused(..) => "a refusal",
+            Self::Frames(_) => "frames",
+        }
+    }
+
     pub fn ok(self) -> Value {
         match self {
             Self::Ok(value) => value,
-            other => panic!("answered {other:?}"),
+            other => panic!("answered {}", other.kind()),
         }
     }
 
@@ -339,7 +426,7 @@ impl Reply {
     pub fn refused(self) -> (String, String) {
         match self {
             Self::Refused(error, fields) => (error, json::write(&Value::Object(fields))),
-            other => panic!("answered {other:?}"),
+            other => panic!("answered {}", other.kind()),
         }
     }
 }

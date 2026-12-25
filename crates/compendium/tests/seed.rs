@@ -42,14 +42,19 @@ fn athanor(number: u8) -> AthanorId {
 struct Home {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
+    /// What the Gate of this opening is told.
+    facts: Facts,
 }
 
 impl Home {
     fn new() -> Self {
         let sanctum = Arc::new(AllowGate::default().sanctum(Parts::default()));
         let builds = Arc::new(FakeBuilds::default());
-        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota));
+        let rows = compendium::Rows::default();
+        let facts = Facts::new(&rows);
+        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), rows);
         Self {
+            facts,
             sanctum,
             compendium: Arc::new(compendium),
         }
@@ -185,15 +190,16 @@ async fn both_reagents_are_runnable_and_a_tincture_is_not() {
 async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone() {
     let athanor = athanor(5);
     let home = Home::filled(athanor).await;
-    let read = home.read(athanor, |compendium, rows| {
+    let told = home.facts.clone();
+    let read = home.read(athanor, move |compendium, rows| {
         let policy = compendium
             .entries()
             .frame_policy(rows, &entry("t:local.weather-lookup"))?;
-        let facts = Facts.frame(rows, &entry(WEATHER))?;
+        let facts = told.frame(rows, &entry(WEATHER))?;
         let manifests =
-            [WEATHER, HTTP, "t:local.gone"].map(|named| Facts.manifest(rows, &entry(named)));
+            [WEATHER, HTTP, "t:local.gone"].map(|named| told.manifest(rows, &entry(named)));
         // A reagent has no frame.
-        assert_eq!(Facts.frame(rows, &entry(HTTP))?, None);
+        assert_eq!(told.frame(rows, &entry(HTTP))?, None);
         Ok((policy, facts, manifests))
     });
     let (policy, facts, manifests) = read.await.unwrap();
@@ -249,7 +255,10 @@ async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone
 #[tokio::test]
 async fn a_frame_is_served_the_files_of_its_version_and_nothing_else() {
     let home = Home::filled(athanor(6)).await;
-    let manifest = home.read(athanor(6), |_, rows| Facts.manifest(rows, &entry(WEATHER)));
+    let told = home.facts.clone();
+    let manifest = home.read(athanor(6), move |_, rows| {
+        told.manifest(rows, &entry(WEATHER))
+    });
     let open = FrameContext {
         frame: FrameId::mint(1, [8; 10]),
         session: SessionId::mint(1, [8; 10]),
@@ -423,4 +432,22 @@ async fn a_fill_never_changes_the_version_an_athanor_runs() {
             .entry)
     });
     assert_eq!(fresh.await, Ok(entry("r:local.kept:1.1.0")));
+}
+
+#[tokio::test]
+async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
+    // Two openings whose athanors share an id.
+    let (first, second) = (Home::filled(athanor(13)).await, Home::new());
+    async fn told(home: &Home) -> Result<(bool, bool, bool), Refusal> {
+        let facts = home.facts.clone();
+        let read = home.read(athanor(13), move |compendium, rows| {
+            let manifest = facts.manifest(rows, &entry(HTTP))?;
+            let frame = facts.frame(rows, &entry(WEATHER))?;
+            let runnable = compendium.entries().runnable(rows, &entry(HTTP)).is_ok();
+            Ok((manifest.is_some(), frame.is_some(), runnable))
+        });
+        read.await
+    }
+    assert_eq!(told(&first).await, Ok((true, true, true)));
+    assert_eq!(told(&second).await, Ok((false, false, false)));
 }

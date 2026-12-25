@@ -775,6 +775,8 @@ impl Opus {
             ));
         };
         let timeout = prima::locus::authority::parse_duration(&limits.timeout);
+        let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
+        let timeout_ms = timeout.unwrap_or(30_000);
         let attach = Attach {
             head: RequestHead {
                 method: request.method,
@@ -786,18 +788,32 @@ impl Opus {
             limits: SendLimits {
                 request_bytes: limits.max_request_size,
                 response_bytes: limits.max_response_size,
-                timeout_ms: timeout
-                    .and_then(|ms| u64::try_from(ms).ok())
-                    .unwrap_or(30_000),
+                timeout_ms,
             },
             body: request.body,
         };
+        // The lookup took its time, and the run may have ended in it: the
+        // credential is handed over only for an attempt that is still the
+        // one open, as a transaction of this opening finds it now.
+        let at = of.clone();
+        let still = self.read(move |tx| Ok(at.live(tx, false, |_| ())));
+        match still.await {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => return named(Answer::refused(why)),
+            Err(_) => return named(Answer::refused("unavailable")),
+        }
         let sent = self.sanctum.custody().send(allowed, attach).await;
         let sent = sent.map_err(|why| NotSent {
             kind: "request_failed",
             message: why.message.into_owned(),
         });
-        Answer::Frames { call_id, sent }
+        // Its body is read no longer than the request may take.
+        let until = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+        Answer::Frames {
+            call_id,
+            sent,
+            until,
+        }
     }
 
     /// Waits for the person's answer to the call under a number, as long

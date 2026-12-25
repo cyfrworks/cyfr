@@ -34,6 +34,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
+pub use rows::Rows;
 pub use runs::{RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs};
 
 /// Opus's tables, for `Store::open`.
@@ -67,10 +68,10 @@ impl Opus {
         locus: Arc<LocusClient>,
         packs: Arc<dyn PackSource>,
         quota: Arc<dyn Quota>,
+        rows: Rows,
     ) -> Self {
-        let rows = rows::of(sanctum.store());
         Self {
-            rows,
+            rows: rows.0,
             sanctum,
             compendium,
             locus,

@@ -14,7 +14,7 @@ use prima::{Generation, Refusal, RunId};
 use sanctum::{ToolFacts, ToolProxy};
 
 use crate::locus::LocusClient;
-use crate::rows;
+use crate::rows::{Rows, Run};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -54,12 +54,19 @@ pub trait PackSource: Send + Sync {
     ) -> Result<Vec<PackMount>, Refusal>;
 }
 
-/// Which attempt of each run is open, by Opus's own rows. It holds nothing:
-/// handed an athanor's rows and nothing that names their opening, it finds
-/// a run in the table of the open store that started it.
-pub struct Fences;
+/// Which attempt of each run is open, by the rows of one opening: the one
+/// it was made with, and never another's.
+#[derive(Clone)]
+pub struct Fences {
+    rows: Rows,
+}
 
 impl Fences {
+    /// The fences of the opening whose runs are `rows`.
+    pub fn new(rows: &Rows) -> Self {
+        Self { rows: rows.clone() }
+    }
+
     /// Whether `run` is one of `rows` and `attempt` is the one it has open:
     /// not one that ended, was taken over, or never was.
     pub fn holds(
@@ -68,10 +75,8 @@ impl Fences {
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        let table = rows::owning(run);
-        let open = |run: &mut rows::Run| !run.ended() && run.fence == attempt;
-        let open = table.and_then(|table| table.of(rows.scope(), run, open));
-        Ok(open == Some(true))
+        let open = |run: &mut Run| !run.ended() && run.fence == attempt;
+        Ok(self.rows.0.of(rows.scope(), run, open) == Some(true))
     }
 }
 
