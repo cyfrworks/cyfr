@@ -45,6 +45,88 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(measure.percentile([7], 0.95), 7)
 
 
+class Verdict(unittest.TestCase):
+    def test_k1_is_judged_by_its_tests_alone(self):
+        slow_build = [measure.buckets(compile=9, infra_boot=3, test_exec=0.9)] * 3
+        self.assertEqual(measure.verdict("k1", 1, slow_build), "within")
+        self.assertEqual(measure.verdict("k1", 1, [measure.buckets(test_exec=1.0)]), "over")
+
+    def test_every_fast_run_has_to_be_within_k5(self):
+        within = [measure.buckets(compile=60)] * 4
+        self.assertEqual(measure.verdict("k5", 300, [*within, measure.buckets(compile=299)]), "within")
+        self.assertEqual(measure.verdict("k5", 300, [*within, measure.buckets(compile=300)]), "over")
+        self.assertEqual(measure.verdict("k5", 300, within), "4 runs of 5")
+
+    def test_any_other_is_judged_by_its_median_and_the_rule_by_its_own_edit(self):
+        runs = [measure.buckets(compile=seconds) for seconds in (1, 9, 100)]
+        self.assertEqual(measure.verdict("k2", 10, runs), "within")
+        self.assertEqual(measure.verdict("k2", 9, runs), "over")
+        self.assertEqual(measure.verdict("k2", 10, runs, synthetic=True), "not the rule's edit")
+
+
+class Edits(unittest.TestCase):
+    """The one-line edits, in a repository with a stand-in contracts-gen."""
+
+    THREAD = "contracts/catalog/thread.yaml"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.put(".gitignore", "/target/\n")
+        self.put(self.THREAD, "operations:\n  thread.stop:\n    summary: Stop.\n    words: { title: Stop }\n")
+        self.put(measure.RULE, "fn rule() {}\n\n#[cfg(test)]\nmod tests {}\n")
+        self.put("target/debug/contracts-gen", "#!/bin/sh\necho $1 >>target/calls\n"
+                 "cp contracts/catalog/thread.yaml generated\necho '30 fragments, 6 changed'\n")
+        (self.root / "target/debug/contracts-gen").chmod(0o755)
+        for command in (["init", "-q"], ["add", "-A"],
+                        ["-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-qm", "x"]):
+            subprocess.run(["git", *command], cwd=self.root, check=True)
+
+    def put(self, path, text):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text)
+
+    def text(self, path):
+        return (self.root / path).read_text()
+
+    def calls(self):
+        return self.text("target/calls").split()
+
+    def test_an_edit_of_the_catalog_is_generated_whether_it_is_given_or_not(self):
+        tree = measure.Worktree(self.root)
+        tree.edit(self.THREAD)
+        self.assertIn("summary: Stop. 1\n", self.text(self.THREAD))
+        self.assertEqual((self.calls(), self.text("generated")), (["write"], self.text(self.THREAD)))
+        given = measure.Worktree(self.root, [(self.THREAD, "title: Stop", "title: Stop it")])
+        given.edit(self.THREAD)
+        self.assertIn("title: Stop it", self.text("generated"))
+        self.assertEqual(self.calls(), ["write"] * 2)
+
+    def test_an_edit_that_generates_nothing_is_not_measured(self):
+        self.put("target/debug/contracts-gen", "#!/bin/sh\necho '30 fragments, 0 changed'\n")
+        with self.assertRaises(measure.Unmeasured):
+            measure.Worktree(self.root).edit(self.THREAD)
+
+    def test_a_given_edit_is_a_change_each_time_and_is_taken_back(self):
+        tree = measure.Worktree(self.root, [(measure.RULE, "fn rule() {}", "fn rule() { stop() }")])
+        for expected in ("fn rule() { stop() }", "fn rule() {}"):
+            tree.edit(measure.RULE)
+            self.assertIn(expected, self.text(measure.RULE))
+            self.assertNotEqual(tree.run("git", "status", "--porcelain")[0], "")
+            tree.commit()
+        tree.edit(measure.RULE)
+        tree.restore()
+        self.assertEqual(tree.run("git", "rev-parse", "HEAD")[0].strip(), tree.head)
+        self.assertNotIn("stop()", self.text(measure.RULE))
+        with self.assertRaises(measure.Unmeasured):
+            measure.Worktree(self.root, [(measure.RULE, "not there", "x")]).edit(measure.RULE)
+
+    def test_an_item_goes_above_a_files_tests(self):
+        measure.Worktree(self.root).edit(measure.RULE)
+        self.assertEqual(self.text(measure.RULE), "fn rule() {}\n\n#[used]\nstatic MEASURED: u32 = 1;\n\n#[cfg(test)]\nmod tests {}\n")
+
+
 class Cargo(unittest.TestCase):
     def test_a_test_run_is_split_and_adds_up(self):
         run = measure.cargo_test(TESTS, 70.0, 2.0, True)
@@ -99,7 +181,7 @@ def step(name, start, end, conclusion="success"):
 
 
 class GitHub(unittest.TestCase):
-    ended = {"id": 1, "name": "V2 fast product", "status": "completed", "created_at": "2026-12-25T10:00:00Z"}
+    ended = {"id": 1, "name": "V2 fast product", "status": "completed", "conclusion": "success", "created_at": "2026-12-25T10:00:00Z"}
 
     def jobs(self):
         steps = [step("Set up job", 10, 12), step("Run actions/checkout@v7", 12, 20), step("Compile the tests", 20, 80),
@@ -114,9 +196,21 @@ class GitHub(unittest.TestCase):
         self.assertEqual(run, {"compile": 47.5, "link": 12.5, "test_exec": 10.0, "infra_boot": 11.0, "ci_overhead": 11.0})
         self.assertEqual(whole(run), 92)
 
+    def test_the_jobs_the_last_one_waited_for_are_part_of_it(self):
+        lane = [step("Compile contracts-gen", 5, 25), step("Check the lane", 25, 26)]
+        aside = [step("Test Prism", 28, 60)]
+        crates = [step("Set up job", 30, 40), step("Test them", 40, 70)]
+        jobs = [{"id": 1, **step("lane", 5, 27), "steps": lane}, {"id": 2, **step("prism", 28, 60), "steps": aside},
+                {"id": 3, **step("crates", 30, 71), "steps": crates}]
+        run = measure.ci_run(self.ended, jobs, lambda job: {1: 4.0}[job["id"]])
+        self.assertEqual(run, {"compile": 16.0, "link": 4.0, "test_exec": 31.0, "infra_boot": 10.0, "ci_overhead": 10.0})
+        self.assertEqual(whole(run), 71)
+
     def test_what_has_not_ended_or_has_no_bucket_is_not_measured(self):
         with self.assertRaises(measure.Unmeasured):
             measure.ci_run({**self.ended, "status": "in_progress"}, self.jobs(), lambda _: 0)
+        with self.assertRaises(measure.Unmeasured):
+            measure.ci_run({**self.ended, "conclusion": "failure"}, self.jobs(), lambda _: 0)
         jobs = self.jobs()
         jobs[0]["steps"].append(step("Something", 91, 92))
         with self.assertRaises(measure.Unmeasured):
@@ -171,13 +265,20 @@ class Home(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             asleep = Path(folder) / "asleep"
             args = {"url": f"http://127.0.0.1:{server.server_port}/", "host": None, "unix": None,
-                    "before": f"echo x >>{asleep}", "runs": 3}
-            self.assertIn("k8  3 wakes", self.say(measure.wake_command, **args))
+                    "sleep": f"echo x >>{asleep}", "runs": 3}
+            self.assertIn("k8  3 cold wakes", self.say(measure.wake_command, **args))
             self.assertEqual(asleep.read_text(), "x\n" * 3)
-            # A front door that says the home is not there.
-            status = 502
-            with self.assertRaises(measure.Unmeasured):
-                self.say(measure.wake_command, **args)
+            # A front door that says the home is not there, a page that is
+            # not, and one that is elsewhere.
+            for status in (502, 404, 302):
+                with self.assertRaises(measure.Unmeasured):
+                    self.say(measure.wake_command, **args)
+            status = 200
+            with self.assertRaisesRegex(measure.Unmeasured, "not put to sleep"):
+                self.say(measure.wake_command, **{**args, "sleep": "exit 3"})
+        # A wake with no word of how the home sleeps is refused.
+        ran = subprocess.run([sys.executable, "-I", HERE / "measure.py", "wake", "--url", "http://x/"], capture_output=True)
+        self.assertEqual(ran.returncode, 64)
 
     def test_a_bundle_is_weighed_gzipped(self):
         with tempfile.TemporaryDirectory() as folder:

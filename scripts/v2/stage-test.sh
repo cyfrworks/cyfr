@@ -57,6 +57,15 @@ if grep -v '^#' "$root/scripts/v2/stages.tsv" | grep -E "$elixir"; then fail 'it
 # The control: the pattern finds what V1's table is full of.
 [ "$(grep -v '^#' "$root/scripts/stages.tsv" | grep -cE "$elixir")" -gt 5 ] || fail "the pattern finds none in V1's"
 
+begin 'a handoff of the paths it is given judges those and no other'
+# The files are this checkout's own, so its own programs say what they are,
+# and nothing differs from HEAD where it is clean.
+got=0
+STAGE_BASE=HEAD "$root/scripts/v2/stage.sh" -l "$S/readme" handoff -- README.md >"$S/out" 2>"$S/err" || got=$?
+[ "$got" = 0 ] || fail "exit $got: $(cat "$S/out" "$S/err" "$S/readme/lane.log")"
+grep -qx 'fast      README.md: prose' "$S/readme/lane.log" && [ "$(tail -n 1 "$S/readme/lane.log")" = fast ] ||
+  fail "the lane: $(cat "$S/readme/lane.log")"
+
 # --- a toy repository ------------------------------------------------------
 
 repo=$S/repo
@@ -78,7 +87,7 @@ case $1 in
   build)
     mkdir -p target/debug
     printf '#!/usr/bin/env bash\necho "contracts-gen $*" >>"$CALLS"\n' >target/debug/contracts-gen
-    printf '#!/usr/bin/env bash\necho "workspace-check $1" >>"$CALLS"\nprintf "changed=aqua\\npackages=aqua cyfrd\\nsuites=\\n"\n' >target/debug/workspace-check
+    printf '#!/usr/bin/env bash\necho "workspace-check $*" >>"$CALLS"\nprintf "changed=aqua\\npackages=aqua cyfrd\\nsuites=\\n"\n' >target/debug/workspace-check
     chmod +x target/debug/* ;;
   "${FAKE_RED:-}") echo 'the red one'; exit 7 ;;
   "${FAKE_EDITS:-}") echo more >>crates/aqua/lib.rs ;;
@@ -89,7 +98,7 @@ chmod +x "$repo/scripts/heavy-check.sh" "$S/bin/cargo"
 printf '%s\t' handoff format - 60 crates >"$repo/scripts/v2/stages.tsv"
 {
   echo 'cargo fmt'
-  printf 'handoff\tlane\t-\t60\talways\t"$STAGE_TOOLS/workspace-check" lane\n'
+  printf 'handoff\tlane\t-\t60\talways\t"$STAGE_TOOLS/workspace-check" lane --files-from "$STAGE_LOGDIR/paths"\n'
   printf 'handoff\tclippy\tcargo\t60\tcrates\tcargo clippy $STAGE_PACKAGES\n'
   printf 'handoff\ttests\tcargo\t60\tcrates\tcargo test $STAGE_CHANGED\n'
   printf 'handoff\tprism\tnode\t60\tprism-app\tfalse\n'
@@ -118,6 +127,9 @@ stage 0 handoff
 grep -qx 'cargo build --quiet --locked -p contracts-gen -p workspace-check' "$CALLS" || fail "$(cat "$CALLS")"
 grep -qx 'cargo clippy -p aqua -p cyfrd' "$CALLS" || fail "$(cat "$CALLS")"
 grep -qx 'cargo test -p aqua' "$CALLS" || fail "$(cat "$CALLS")"
+grep -qx "workspace-check affected --base $(git -C "$repo" rev-parse HEAD) --files-from $S/logs/paths" "$CALLS" &&
+  grep -qx "workspace-check lane --files-from $S/logs/paths" "$CALLS" || fail "$(cat "$CALLS")"
+[ "$(tr '\0' '|' <"$S/logs/paths")" = 'crates/aqua/lib.rs|' ] || fail "the change is $(tr '\0' '|' <"$S/logs/paths")"
 [ "$(grep -c ticket "$CALLS")" = 2 ] || fail "not one ticket for the build and one for Cargo's rows: $(cat "$CALLS")"
 if grep -E '^(mix|elixir|iex)' "$CALLS"; then fail 'it called Elixir'; fi
 grep -q "handoff passed, commit $(git -C "$repo" rev-parse HEAD), .* uncommitted," "$S/err" || fail "$(cat "$S/err")"
@@ -163,6 +175,10 @@ begin 'usage, a held quarter, a missing base and a table that is not one are ref
 stage 64
 stage 64 nightly
 stage 64 handoff --
+git -C "$repo" checkout -q -- .
+stage 1 save
+grep -q 'nothing differs from' "$S/err" || fail "$(cat "$S/err")"
+echo edit >>"$repo/crates/aqua/lib.rs"
 HEAVY_CHECK_HELD=1 stage 64 handoff
 got=0
 PATH="$S/bin:$PATH" STAGE_BASE=no-such "$repo/scripts/v2/stage.sh" -l "$S/logs" save >"$S/out" 2>&1 || got=$?

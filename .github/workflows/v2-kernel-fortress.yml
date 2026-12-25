@@ -6,41 +6,22 @@ name: V2 kernel fortress
 # What a change that could mint authority has to pass besides
 # v2-fast-product.yml: the whole workspace, a release's own build of it, and
 # each carried part whose own files, vectors or world of reagents changed.
-# `workspace-check lane` says whether a change is one, and the label
-# `fortress` makes it one. No label makes it less.
+#
+# No path is filtered here. `workspace-check lane` says whether a change is
+# one, any path it does not know makes it one, and so does the label
+# `fortress`. No label makes it less.
 
 on:
   push:
     branches: [main]
-    paths: &v2
-      - '.github/workflows/v2-*.yml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'contracts/**'
-      - 'crates/**'
-      - 'deploy/v2/**'
-      - 'enterprise/**'
-      - 'seed/**'
-      - 'web/**'
-      - 'wit/**'
-      - 'tests/fixtures/**'
-      - 'apps/codex/**'
-      - 'apps/locus/**'
-      - 'scripts/v2/**'
-      - 'scripts/heavy-check.sh'
-      - 'scripts/lib/**'
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
-    paths: *v2
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
-# A label is a group of its own, so that another one, which runs nothing,
-# ends no run.
 concurrency:
-  group: v2-fortress-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name }}
+  group: v2-fortress-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -51,19 +32,17 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  lane:
+  classify:
     name: The lane
-    if: github.event.action != 'labeled' || github.event.label.name == 'fortress'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       lane: ${{ steps.change.outputs.lane }}
       suites: ${{ steps.change.outputs.suites }}
-    # The linker is the one main's cache was built with (v2-fast-product.yml):
-    # with another, Cargo builds everything again.
+    # The linker main's cache was built with (v2-fast-product.yml): with
+    # another, Cargo builds everything again.
     env: &linker
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
-      CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,6 +58,7 @@ jobs:
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
+      # What main last built of this lockfile with this release of Rust.
       - &cargo-cache
         name: Set out Cargo's cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -87,30 +67,33 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: v2-cargo-${{ runner.os }}-
+          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
 
       - name: Compile contracts-gen and workspace-check
-        run: |
-          mkdir -p target
-          rm -f "$CYFR_LINK_LOG"
-          cargo build --locked -p contracts-gen -p workspace-check
+        run: cargo build --locked -p contracts-gen -p workspace-check
 
+      # Beside the checkout: a file in it would be part of the change.
       - name: Check the lane and what the change needs
         id: change
         env:
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'fortress') }}
         run: |
           set -euo pipefail
-          lane="$(target/debug/workspace-check lane --base "$BASE" --contracts-gen target/debug/contracts-gen)"
-          [ "$LABELLED" != true ] || lane=fortress
+          reasons="$RUNNER_TEMP/reasons"
+          lane="$(target/debug/workspace-check lane --base "$BASE" --contracts-gen target/debug/contracts-gen 2>"$reasons")" || { cat "$reasons" >&2; exit 1; }
+          if [ "$LABELLED" = true ]; then
+            lane=fortress
+            echo 'fortress  the label: fortress' >>"$reasons"
+          fi
           affected="$(target/debug/workspace-check affected --base "$BASE")"
-          { echo "lane=$lane"; sed -n '/^suites=/p' <<<"$affected"; } | tee -a "$GITHUB_OUTPUT"
+          { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
 
   workspace:
     name: The whole workspace
-    needs: lane
-    if: needs.lane.outputs.lane == 'fortress'
+    needs: classify
+    if: needs.classify.outputs.lane == 'fortress'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env: *linker
@@ -120,10 +103,7 @@ jobs:
       - *cargo-cache
 
       - name: Lint every crate
-        run: |
-          mkdir -p target
-          rm -f "$CYFR_LINK_LOG"
-          cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Compile every test
         run: cargo test --locked --workspace --no-run
@@ -134,25 +114,13 @@ jobs:
       - name: Compile what a release has
         run: cargo check --locked --release -p cyfrd -p teller
 
-      # The guard each crate carries, which workspace-check finds in its
-      # source, does refuse a release that has the test doubles.
-      - name: Check that a release with the test doubles does not build
-        run: |
-          set -euo pipefail
-          if cargo check --locked --release -p cyfrd --features testkit >refused 2>&1; then
-            echo "::error::a release built with the test doubles"
-            exit 1
-          fi
-          grep "a release build must not enable it" refused || { cat refused; exit 1; }
-
-      - name: Check how long the links took
-        if: always()
-        run: python3 -I scripts/v2/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check that no crate builds for a release with its test doubles
+        run: scripts/v2/release-guards.sh
 
   keeper:
     name: Carried, the keeper
-    needs: lane
-    if: contains(needs.lane.outputs.suites, 'keeper')
+    needs: classify
+    if: contains(needs.classify.outputs.suites, 'keeper')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -180,8 +148,8 @@ jobs:
 
   runner:
     name: Carried, the runner
-    needs: lane
-    if: contains(needs.lane.outputs.suites, 'runner')
+    needs: classify
+    if: contains(needs.classify.outputs.suites, 'runner')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -203,9 +171,9 @@ jobs:
 
   codex:
     name: Carried, the command line
-    needs: lane
+    needs: classify
     # The table alone is v2-fast-product.yml's.
-    if: contains(needs.lane.outputs.suites, 'codex')
+    if: contains(needs.classify.outputs.suites, 'codex')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

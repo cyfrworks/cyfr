@@ -94,11 +94,12 @@ impl Repository {
         this.write("Cargo.toml", "[workspace]\nmembers = [\"crates/aqua\"]\n");
         this.write(
             "crates/aqua/Cargo.toml",
-            "[package]\nname = \"aqua\"\n[dependencies]\nprima = \"1\"\n",
+            "[package]\nname = \"aqua\"\n[dependencies]\nprima = \"1\"\n\
+             [target.'cfg(windows)'.dependencies]\nrand = \"2\"\n",
         );
         this.write(
             "crates/aqua/src/lib.rs",
-            "//! Aqua.\nfn seats(_: SeatCheck) {}\n",
+            "//! Aqua.\n\nfn seats(_: SeatCheck) {}\n\nfn other() {}\n",
         );
         this.write("contracts/catalog/message.yaml", MESSAGE);
         this.generate();
@@ -268,7 +269,16 @@ fn an_edit_of_aqua_is_fast_until_it_reaches_for_more() {
     let lib = "crates/aqua/src/lib.rs";
     let manifest = "crates/aqua/Cargo.toml";
     for (name, path, from, to, expected) in [
-        ("edit", lib, "fn seats", "fn all_seats", "fast\n"),
+        ("edit", lib, "fn other", "fn another", "fast\n"),
+        ("less", lib, "fn seats(_: SeatCheck) {}", "", "fast\n"),
+        // As many uses as before, and one of them new.
+        (
+            "swap",
+            lib,
+            "fn seats(_: SeatCheck) {}\n\nfn other() {}",
+            "\nfn other(_: SeatCheck) {}",
+            "fortress\n",
+        ),
         (
             "seat",
             lib,
@@ -311,6 +321,21 @@ fn an_edit_of_aqua_is_fast_until_it_reaches_for_more() {
             "{ version = \"1\", features = [\"x\"] }",
             "fortress\n",
         ),
+        // One it had, for a platform it was not for, and then for all.
+        (
+            "platform",
+            manifest,
+            "cfg(windows)",
+            "cfg(unix)",
+            "fortress\n",
+        ),
+        (
+            "every platform",
+            manifest,
+            "prima = \"1\"",
+            "prima = \"1\"\nrand = \"2\"",
+            "fortress\n",
+        ),
         ("fewer", manifest, "prima = \"1\"", "", "fast\n"),
     ] {
         let repository = Repository::new(name);
@@ -346,6 +371,13 @@ fn files_can_be_named_and_nothing_is_no_change() {
         stdout(&lane(&["--base", "main", "--files", catalog])),
         "fast\n"
     );
+    // Beside the repository: in it, the list would be a changed file.
+    let listed = repository.0.with_extension("paths");
+    std::fs::write(&listed, format!("{catalog}\0seed/aqua/a b.md\0")).unwrap();
+    let named = listed.to_str().unwrap();
+    let from = lane(&["--base", "main", "--files-from", named]);
+    assert_eq!(stdout(&from), "fast\n", "{}", stderr(&from));
+    assert!(stderr(&from).contains("seed/aqua/a b.md: a fast path"));
     // Nothing says what the catalog was.
     assert_eq!(stdout(&lane(&["--files", catalog])), "fortress\n");
     assert_eq!(stdout(&lane(&["--files", "seed/aqua/aqua.md"])), "fast\n");
@@ -360,4 +392,7 @@ fn files_can_be_named_and_nothing_is_no_change() {
         assert_eq!(stdout(&ran), "");
     }
     assert_eq!(lane(&[]).status.code(), Some(64));
+    let both = lane(&["--files-from", named, "--files", catalog]);
+    assert_eq!(both.status.code(), Some(64));
+    std::fs::remove_file(&listed).unwrap();
 }

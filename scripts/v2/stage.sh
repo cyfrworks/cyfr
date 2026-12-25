@@ -36,7 +36,7 @@
 # Exits 0 when every row that ran passed, 1 when one did not or the programs
 # did not build, 64 on usage or inside a heavy-check, 65 for a table that
 # cannot be read, 69 without a base, and 130, 143 and 129 on INT, TERM and
-# HUP once every row has stopped. It needs Bash 5.1 or later.
+# HUP once every row has stopped. A change of nothing is 1. It needs Bash 5.1 or later.
 set -uo pipefail
 
 finished=false
@@ -128,17 +128,18 @@ if [ ! -x "$tools/contracts-gen" ] || [ ! -x "$tools/workspace-check" ] || [ ! -
   printf 'tools\t%s\t%s\n' "$began" "$EPOCHREALTIME" >>"$logdir/times.tsv"
 fi
 
-change=(--base "$base")
-[ "${#paths[@]}" = 0 ] || change+=(--files "${paths[@]}")
-affected=$("$tools/workspace-check" affected "${change[@]}") || exit 1
-declare -A of=()
-while IFS='=' read -r name value; do of[$name]=$value; done <<<"$affected"
+# The one change set: what selects the rows is what the lane is of.
 if [ "${#paths[@]}" = 0 ]; then
   mapfile -d '' -t paths < <(
     git diff --name-only --no-renames -z "$base" --
     git ls-files --others --exclude-standard -z
   )
 fi
+[ "${#paths[@]}" -gt 0 ] || refuse 1 "nothing differs from $base"
+printf '%s\0' "${paths[@]}" >"$logdir/paths"
+affected=$("$tools/workspace-check" affected --base "$base" --files-from "$logdir/paths") || exit 1
+declare -A of=()
+while IFS='=' read -r name value; do of[$name]=$value; done <<<"$affected"
 as_options() { local name; for name in $1; do printf -- '-p %s ' "$name"; done; }
 export STAGE_BASE=$base STAGE_LOGDIR=$logdir STAGE_TOOLS=$tools STAGE_SUITES=${of[suites]}
 STAGE_CHANGED=$(as_options "${of[changed]}") STAGE_PACKAGES=$(as_options "${of[packages]}")

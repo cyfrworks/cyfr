@@ -15,7 +15,7 @@ use std::process::Command;
 
 use serde_yaml_ng::Value;
 
-use crate::changes::Changes;
+use crate::changes::{Changes, names};
 use crate::manifest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,10 +77,9 @@ const FAST: [&str; 7] = [
 const CATALOG: &str = "contracts/catalog/";
 const CONTRACTS: &str = "contracts/";
 
-/// Where the command line's table is generated while V1's own is beside
-/// it, and where once it is not.
-const COEXISTING: &str = "apps/codex/internal/ops/v2/";
-const ALONE: &str = "apps/codex/internal/ops/";
+/// Where the command line's table is generated: the one folder
+/// `contracts-gen check` reads for it, beside V1's own table.
+const TABLE: &str = "apps/codex/internal/ops/v2/";
 
 /// The types that authority is made of (VERIFICATION §6.3).
 const GUARDED: [&str; 3] = ["expose_secret", "SeatCheck", "CardKind"];
@@ -92,8 +91,6 @@ type Families = BTreeMap<String, BTreeSet<String>>;
 /// What is known of the tree a path is in.
 struct Tree {
     families: Families,
-    /// Whether V1's command line is still there, and V2's table beside it.
-    coexists: bool,
 }
 
 /// A generated file: the family it is of, and the crate it is in when it is
@@ -106,13 +103,12 @@ struct Fragment<'a> {
 impl Tree {
     /// `path` as one of the generator's seven outputs. A file in one of
     /// their folders that the generator would not write there is none.
-    fn fragment<'a>(&self, path: &'a str) -> Option<Fragment<'a>> {
-        let table = if self.coexists { COEXISTING } else { ALONE };
+    fn fragment<'a>(path: &'a str) -> Option<Fragment<'a>> {
         let shared = [
             ("crates/cyfrd/src/gen/roster/", ".rs"),
             ("web/prism/app/src/gen/", ".ts"),
             ("web/prism/kernel/src/gen/allow/", ".ts"),
-            (table, "_gen.go"),
+            (TABLE, "_gen.go"),
             ("contracts/generated/mcp/", ".json"),
             ("contracts/generated/conformance/", ".json"),
         ];
@@ -140,7 +136,7 @@ impl Tree {
 
     /// The lane of `path` for where it is.
     fn place(&self, path: &str) -> (Lane, String) {
-        if let Some(Fragment { family, owner }) = self.fragment(path) {
+        if let Some(Fragment { family, owner }) = Self::fragment(path) {
             let (lane, why) = self.family(family);
             return match owner {
                 Some(folder) if !self.belongs(family, folder) => (
@@ -213,17 +209,16 @@ pub fn judge(
     generator.run(&["check"])?;
     let tree = Tree {
         families: families(root, changes)?,
-        coexists: root.join(COEXISTING).is_dir(),
     };
     let mut verdict = Verdict::default();
     for path in &changes.paths {
         let (lane, why) = tree.place(path);
         verdict.add(path, lane, why);
-        if lane == Lane::Fast && tree.fragment(path).is_none() {
+        if lane == Lane::Fast && Tree::fragment(path).is_none() {
             by_content(changes, path, &mut verdict)?;
         }
     }
-    let contracts = |path: &String| path.starts_with(CONTRACTS) || tree.fragment(path).is_some();
+    let contracts = |path: &String| path.starts_with(CONTRACTS) || Tree::fragment(path).is_some();
     match &changes.base {
         Some(base) => authority(&generator.run(&["diff", base])?, &mut verdict)?,
         None if changes.paths.iter().any(contracts) => verdict.add(
@@ -261,36 +256,25 @@ fn by_content(changes: &Changes, path: &str, verdict: &mut Verdict) -> Result<()
     let Some(now) = changes.now(path)? else {
         return Ok(());
     };
-    let then = changes.then(path)?.unwrap_or_default();
     if is_manifest {
-        let (then, now) = (
-            manifest::parsed(path, &then)?,
-            manifest::parsed(path, &now)?,
-        );
+        let then = manifest::parsed(path, &changes.then(path)?.unwrap_or_default())?;
+        let now = manifest::parsed(path, &now)?;
         let before = manifest::declared(&then);
-        for (kind, name, given) in manifest::declared(&now) {
-            if !before.contains(&(kind, name, given)) {
-                verdict.add(path, Lane::Fortress, format!("{name} is a new dependency"));
+        for declared in manifest::declared(&now) {
+            if !before.contains(&declared) {
+                let why = format!("{} is a new dependency", declared.name);
+                verdict.add(path, Lane::Fortress, why);
             }
         }
         return Ok(());
     }
+    let added = changes.added(path)?;
     for name in GUARDED {
-        if uses(&now, name) > uses(&then, name) {
+        if added.iter().any(|line| names(line, name)) {
             verdict.add(path, Lane::Fortress, format!("a new use of {name}"));
         }
     }
     Ok(())
-}
-
-/// How many times `text` has `name` as a whole word.
-fn uses(text: &str, name: &str) -> usize {
-    let word = |byte: Option<char>| byte.is_some_and(|it| it.is_alphanumeric() || it == '_');
-    text.match_indices(name)
-        .filter(|(at, _)| {
-            !word(text[..*at].chars().next_back()) && !word(text[at + name.len()..].chars().next())
-        })
-        .count()
 }
 
 fn families(root: &Path, changes: &Changes) -> Result<Families, String> {
@@ -364,7 +348,7 @@ impl Generator<'_> {
 mod tests {
     use super::*;
 
-    fn tree(coexists: bool) -> Tree {
+    fn tree() -> Tree {
         let of = |family: &str, owners: &[&str]| {
             let owners = owners.iter().map(|it| (*it).to_owned()).collect();
             (family.to_owned(), owners)
@@ -378,17 +362,16 @@ mod tests {
                 of("note", &["aqua", "sanctum"]),
             ]
             .into(),
-            coexists,
         }
     }
 
-    fn seven(owner: &str, family: &str, table: &str) -> [String; 7] {
+    fn seven(owner: &str, family: &str) -> [String; 7] {
         [
             format!("crates/{owner}/src/gen/{family}.rs"),
             format!("crates/cyfrd/src/gen/roster/{family}.rs"),
             format!("web/prism/app/src/gen/{family}.ts"),
             format!("web/prism/kernel/src/gen/allow/{family}.ts"),
-            format!("{table}{family}_gen.go"),
+            format!("apps/codex/internal/ops/v2/{family}_gen.go"),
             format!("contracts/generated/mcp/{family}.json"),
             format!("contracts/generated/conformance/{family}.json"),
         ]
@@ -396,39 +379,19 @@ mod tests {
 
     #[test]
     fn a_fragment_has_its_familys_lane_in_all_seven_places() {
-        for (coexists, table) in [
-            (true, "apps/codex/internal/ops/v2/"),
-            (false, "apps/codex/internal/ops/"),
+        for (owner, family, lane) in [
+            ("aqua", "message", Lane::Fast),
+            ("aqua-memory", "memory", Lane::Fast),
+            ("sanctum", "vault", Lane::Fortress),
+            ("aqua", "note", Lane::Fortress),
+            ("aqua", "stranger", Lane::Fortress),
         ] {
-            let tree = tree(coexists);
-            for (owner, family, lane) in [
-                ("aqua", "message", Lane::Fast),
-                ("aqua-memory", "memory", Lane::Fast),
-                ("sanctum", "vault", Lane::Fortress),
-                ("aqua", "note", Lane::Fortress),
-                ("aqua", "stranger", Lane::Fortress),
-            ] {
-                for path in seven(owner, family, table) {
-                    assert_eq!(tree.place(&path).0, lane, "{path}");
-                }
-                assert_eq!(
-                    tree.place(&format!("contracts/catalog/{family}.yaml")).0,
-                    lane
-                );
+            for path in seven(owner, family) {
+                assert_eq!(tree().place(&path).0, lane, "{path}");
             }
+            let catalog = format!("contracts/catalog/{family}.yaml");
+            assert_eq!(tree().place(&catalog).0, lane);
         }
-    }
-
-    /// `contracts-gen check` reads the one folder the table is written to,
-    /// so a file in the other is nobody's word but its author's.
-    #[test]
-    fn the_command_lines_table_is_generated_in_one_place_at_a_time() {
-        let (before, after) = (
-            "apps/codex/internal/ops/v2/message_gen.go",
-            "apps/codex/internal/ops/message_gen.go",
-        );
-        assert_eq!(tree(true).place(after).0, Lane::Fortress);
-        assert_eq!(tree(false).place(before).0, Lane::Fortress);
     }
 
     #[test]
@@ -444,10 +407,12 @@ mod tests {
             "web/prism/kernel/src/gen/allow/Message.ts",
             "web/prism/kernel/src/gen/allow/message.js",
             "apps/codex/internal/ops/v2/ops.go",
+            // V1's folder, which the generator neither writes nor checks.
             "apps/codex/internal/ops/catalog_gen.go",
+            "apps/codex/internal/ops/message_gen.go",
             "contracts/generated/other/message.json",
         ] {
-            assert_eq!(tree(true).place(path).0, Lane::Fortress, "{path}");
+            assert_eq!(tree().place(path).0, Lane::Fortress, "{path}");
         }
     }
 
@@ -481,7 +446,7 @@ mod tests {
             ("apps/locus/keeper/main.go", Lane::Fortress),
             ("somewhere/new", Lane::Fortress),
         ] {
-            assert_eq!(tree(true).place(path).0, lane, "{path}");
+            assert_eq!(tree().place(path).0, lane, "{path}");
         }
     }
 
@@ -509,11 +474,5 @@ mod tests {
         );
         assert_eq!(of("authority  changed  x\nother      changed  x\n"), Ok(2));
         assert!(of("perhaps    changed  x\n").is_err());
-    }
-
-    #[test]
-    fn a_use_is_a_whole_word() {
-        let text = "SeatCheck, my_SeatCheck SeatChecks (SeatCheck)";
-        assert_eq!(uses(text, "SeatCheck"), 2);
     }
 }

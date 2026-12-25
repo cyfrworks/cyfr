@@ -73,6 +73,36 @@ impl Changes {
         git(&self.root, &["show", &format!("{base}:{path}")]).map(Some)
     }
 
+    /// The lines of `path` the change adds: all of them, when the file is
+    /// new or there is nothing to compare it with.
+    pub fn added(&self, path: &str) -> Result<Vec<String>, String> {
+        let lines = |text: &str| text.lines().map(str::to_owned).collect();
+        let then = match &self.base {
+            Some(base) if !self.listed_then(path)?.is_empty() => base,
+            _ => return Ok(self.now(path)?.as_deref().map(lines).unwrap_or_default()),
+        };
+        let differ = [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--text",
+            "--unified=0",
+            then,
+            "--",
+            path,
+        ];
+        let said = git(&self.root, &differ)?;
+        // What comes before the first hunk names the file.
+        Ok(said
+            .lines()
+            .skip_while(|line| !line.starts_with("@@"))
+            .filter_map(|line| line.strip_prefix('+'))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// The files at or under `path` before the change.
     pub fn listed_then(&self, path: &str) -> Result<Vec<String>, String> {
         let Some(base) = &self.base else {
@@ -91,6 +121,14 @@ impl Changes {
         let listed = git(&self.root, &list)?;
         Ok(listed.split_terminator('\0').map(str::to_owned).collect())
     }
+}
+
+/// Whether `text` has `name` as a whole word.
+pub fn names(text: &str, name: &str) -> bool {
+    let word = |byte: Option<char>| byte.is_some_and(|it| it.is_alphanumeric() || it == '_');
+    text.match_indices(name).any(|(at, _)| {
+        !word(text[..at].chars().next_back()) && !word(text[at + name.len()..].chars().next())
+    })
 }
 
 /// The commit a branch left `revision` at.
@@ -123,4 +161,19 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 
 fn text(of: &str, bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("{of}: not UTF-8"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_a_whole_word() {
+        for text in ["SeatCheck", "x(SeatCheck)", "SeatChecks, SeatCheck,"] {
+            assert!(names(text, "SeatCheck"), "{text}");
+        }
+        for text in ["", "my_SeatCheck", "SeatChecks", "seatcheck"] {
+            assert!(!names(text, "SeatCheck"), "{text}");
+        }
+    }
 }

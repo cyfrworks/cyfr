@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""The scorecard's numbers (docs/plans/v2/plan/IMPLEMENTATION-PLAN.md §3.1).
+"""The numbers of the scorecard's rows K1 to K9.
 
     python3 -I scripts/v2/measure/measure.py time K... [-n RUNS] [--cold]
-        [--edit FILE FROM TO] [--json FILE]
+        [--edit FILE FROM TO]... [--json FILE]
     python3 -I scripts/v2/measure/measure.py ci (--sha SHA | --run ID)... [--json FILE]
     python3 -I scripts/v2/measure/measure.py links LOG
     python3 -I scripts/v2/measure/measure.py rss (PID | --match NAME)...
-    python3 -I scripts/v2/measure/measure.py wake --url URL [--host HOST] [--unix SOCKET]
-        [--before COMMAND] [-n RUNS]
+    python3 -I scripts/v2/measure/measure.py wake --url URL --sleep COMMAND [--host HOST]
+        [--unix SOCKET] [-n RUNS]
     python3 -I scripts/v2/measure/measure.py bundle FILE...
 
 time measures k1, k2, k3, k4 and k6 on this host, RUNS times each (10), and
@@ -24,21 +24,29 @@ says the median run's seconds in five buckets that add up to its whole:
 
 It measures HEAD, in a worktree of its own that it removes, so no file of
 this checkout is edited or built. Before each run it makes a one-line edit
-in that worktree: an item added to the measured file, another each time,
-or with --edit FILE's text FROM becomes TO and back again, which takes the
-place of the edit of the crate FILE is in. One run that is not counted comes
-first. With --cold there is no edit, and every run starts with nothing
-built. k1, k2, k3 and k6 take one quarter of the machine together
-(scripts/heavy-check.sh), and k4 is a stage, which queues for its own.
+in that worktree, commits it, and has the generator write what an edit of
+the catalog changes. An operation's summary is reworded, and a crate's file is
+given one more item. A budget that is for an edit of the stop-versus-reply
+rule is not met by that: for it, --edit names FILE and has its text FROM
+become TO and back again, in place of the edit of the crate, or of the
+catalog's file, that FILE is. One run that is not counted comes first. With
+--cold there is no edit, and every run starts with nothing built. k1, k2, k3
+and k6 take one quarter of the machine together (scripts/heavy-check.sh), and
+k4 is a stage, which queues for its own.
 
-ci is k5: the buckets of a run on GitHub, by its last job to end and what
-its steps are called (STEPS), and beside it every other workflow that ran for
-the same commit. It asks GitHub with gh. links is what a job says of its own
+A verdict stands beside each: k1's budget is for test_exec alone, k5's for
+every run of five or more, and any other's for the median run.
+
+ci is k5: the buckets of each run of v2-fast-product.yml on GitHub, by its
+last job to end, the jobs it waited for and what their steps are called (STEPS), and beside it every
+other workflow that ran for the same commit. A fast run that failed is not
+measured around: it is an error. It asks GitHub with gh. links is what a job says of its own
 linker for it: `link_seconds=`, from the log linker.sh kept.
 
 rss is k7, each process's private memory; wake is k8, the time from a
-request to the first line of its answer, after COMMAND has put the home to
-sleep, 100 times; bundle is k9, the files' size gzipped.
+request to the first line of its answer, 100 times, each after COMMAND has
+put the home to sleep. COMMAND ends with 0 once the home is closed, and any
+answer that is not a 2xx is an error; bundle is k9, the files' size gzipped.
 
 Exit 0 when every number was measured, whether or not it is within its
 budget, which is said beside it; 1 when one could not be; 64 on usage.
@@ -52,6 +60,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BUCKETS = ("compile", "link", "test_exec", "infra_boot", "ci_overhead")
 
+CATALOG = "contracts/catalog/"
 RULE = "crates/aqua-core/src/turn.rs"
 # Each measurement: its budget in seconds, and what it runs.
 TIMED = {
@@ -65,6 +74,8 @@ TIMED = {
                  ("message.send, handoff", "stage", None, "contracts/catalog/message.yaml")]),
     "k6": (60, [("a line of opus, its tests", "test", "opus", "crates/opus/src/lib.rs")]),
 }
+# The workflow that is k5, and how many consecutive runs of it are asked.
+CI_WORKFLOW, CI_RUNS = "v2-fast-product.yml", 5
 CI_BUDGET, RSS_BUDGET, WAKE_BUDGET, BUNDLE_BUDGET = 300, 25_000_000, 0.150, 20_000
 
 # The first word of a step's name in the v2 workflows, and its bucket. What
@@ -100,6 +111,24 @@ def median_run(runs):
 def percentile(values, share):
     """The smallest value that `share` of them do not exceed."""
     return sorted(values)[max(0, math.ceil(share * len(values)) - 1)]
+
+
+def verdict(metric, budget, runs, synthetic=False):
+    """Whether `runs` are what the scorecard's row for `metric` asks."""
+    whole = [sum(run.values()) for run in runs]
+    if metric == "k1":
+        seconds = median_run(runs)["test_exec"]
+    elif metric == "k5":
+        seconds = max(whole)
+    else:
+        seconds = statistics.median(whole)
+    if seconds >= budget:
+        return "over"
+    if synthetic:
+        return "not the rule's edit"
+    if metric == "k5" and len(runs) < CI_RUNS:
+        return f"{len(runs)} runs of {CI_RUNS}"
+    return "within"
 
 
 def buckets(**seconds):
@@ -152,13 +181,15 @@ def stage(rows, wall, links, tests):
 class Worktree:
     """HEAD, in a folder of its own."""
 
-    def __init__(self, folder, edit=None):
+    def __init__(self, folder, given=()):
         self.folder = Path(folder)
-        # The edit --edit gives, and the crate whose own it takes the place of.
-        self.given = edit
+        # The edits --edit gives, by the crate or the file whose own each
+        # takes the place of.
+        self.given = {self.place(path): (path, before, after) for path, before, after in given}
         self.made = 0
         self.edits = {}
         host = re.search(r"^host: (.*)$", self.run("rustc", "-vV")[0], re.M)[1]
+        self.head = self.run("git", "rev-parse", "HEAD")[0].strip()
         self.links = self.folder / "target" / "links.log"
         self.env = {**os.environ, "CYFR_LINK_LOG": str(self.links),
                     f"CARGO_TARGET_{host.upper().replace('-', '_')}_LINKER": str(HERE / "linker.sh")}
@@ -179,28 +210,40 @@ class Worktree:
         self.links.unlink(missing_ok=True)
         return seconds
 
+    @staticmethod
+    def place(path):
+        return path.split("/src/")[0]
+
     def edit(self, path):
         """One more one-line edit of `path`, and of what is generated from it."""
         self.made += 1
+        path, before, after = self.given.get(self.place(path), (path, None, None))
         at = self.folder / path
         original = self.edits.setdefault(path, at.read_text())
-        if self.given and path.split("/src/")[0] == self.given[0].split("/src/")[0]:
-            path, before, after = self.given
-            at = self.folder / path
-            text = self.edits.setdefault(path, at.read_text())
-            if text.count(before) != 1:
-                raise Unmeasured(f"{path} holds {before!r} {text.count(before)} times, not once")
-            at.write_text(text.replace(before, after) if self.made % 2 else text)
-        elif path.endswith(".yaml"):
+        if before is not None:
+            if original.count(before) != 1:
+                raise Unmeasured(f"{path} holds {before!r} {original.count(before)} times, not once")
+            at.write_text(original.replace(before, after) if self.made % 2 else original)
+        elif path.startswith(CATALOG):
             at.write_text(re.sub(r"^(    summary: .*)$", rf"\1 {self.made}", original, count=1, flags=re.M))
-            self.run(self.folder / "target/debug/contracts-gen", "write")
         else:
             # Above the file's tests, where Clippy wants an item to be.
             code, tests, rest = original.partition("#[cfg(test)]\nmod tests")
             at.write_text(f"{code}#[used]\nstatic MEASURED: u32 = {self.made};\n\n{tests}{rest}".rstrip("\n") + "\n")
 
+        if path.startswith(CATALOG):
+            said, _ = self.run(self.folder / "target/debug/contracts-gen", "write")
+            if re.search(r", 0 changed$", said, re.M):
+                raise Unmeasured(f"the edit of {path} changes nothing that is generated")
+
+    def commit(self):
+        """So that the next edit, which may take this one back, is a change."""
+        self.run("git", "add", "--all")
+        self.run("git", "-c", "user.name=measure", "-c", "user.email=measure@invalid", "commit", "--quiet",
+                 "--no-verify", "--message=measured")
+
     def restore(self):
-        self.run("git", "checkout", "--quiet", "--", ".")
+        self.run("git", "reset", "--quiet", "--hard", self.head)
         self.edits.clear()
 
 
@@ -254,10 +297,10 @@ def measured(tree, metric, runs, cold):
     for title, how, package, path in measures:
         run = {"test": run_test if path or cold else run_rules, "build": run_build, "stage": run_stage}[how]
         kept = []
-        if how == "stage":
-            # A handoff of no change is refused, and the generator writes the
-            # edit's fragments: with nothing built, a new file is the change.
-            tree.run("cargo", "build", "--quiet", "--locked", "--package", "contracts-gen")
+        if path and path.startswith(CATALOG):
+            # It writes the edit's fragments, and is built on a quarter as
+            # everything is: inside of one, the script runs in place.
+            tree.run("scripts/heavy-check.sh", "--", "cargo", "build", "--quiet", "--locked", "--package", "contracts-gen")
         for number in range(runs + 1):
             if cold:
                 if number == 0:
@@ -265,16 +308,20 @@ def measured(tree, metric, runs, cold):
                 shutil.rmtree(tree.folder / "target", ignore_errors=True)
                 (tree.folder / "target").mkdir()
                 if how == "stage":
+                    # A handoff of no change is refused.
                     (tree.folder / "crates/aqua-core/README.md").write_text(f"{number}\n")
             elif path:
                 tree.edit(path)
             tree.linked()
             timed = run(tree, package, path)
+            if how == "stage":
+                tree.commit()
             if number:
                 kept.append(timed)
             print(f"{metric} {title}: run {number} of {runs}: {sum(timed.values()):.2f}s", file=sys.stderr)
         tree.restore()
-        yield {"metric": metric, "title": title, "budget": TIMED[metric][0], "cold": cold, "runs": kept}
+        yield {"metric": metric, "title": title, "budget": TIMED[metric][0], "cold": cold, "runs": kept,
+               "synthetic": path == RULE and tree.place(RULE) not in tree.given}
 
 
 def time_here(args):
@@ -300,7 +347,7 @@ def time_command(args):
         if quartered:
             command = [sys.executable, "-I", __file__, "time", *quartered, "-n", str(args.runs),
                        "--worktree", str(args.worktree), "--json", str(folder / "found.json")]
-            command += ["--cold"] * args.cold + (["--edit", *args.edit] if args.edit else [])
+            command += ["--cold"] * args.cold + [word for edit in args.edit for word in ("--edit", *edit)]
             held = [] if os.environ.get("HEAVY_CHECK_HELD") else [str(ROOT / "scripts/heavy-check.sh"), "-t", "7200", "--"]
             if subprocess.run([*held, *command], stdout=sys.stderr).returncode:
                 raise Unmeasured("the measurement above did not end")
@@ -333,17 +380,29 @@ def ci_run(run, jobs, links):
     ran = [job for job in jobs if job["conclusion"] not in (None, "skipped")]
     if not ran or run["status"] != "completed":
         raise Unmeasured(f"run {run['id']} of {run['name']} has not ended")
+    if run["conclusion"] != "success":
+        raise Unmeasured(f"run {run['id']} of {run['name']} ended in {run['conclusion']}")
     last = max(ran, key=lambda job: instant(job["completed_at"]))
+    # Back from there, the last job that had ended when each one began.
+    chain, before = [], [last]
+    while before:
+        chain.append(max(before, key=lambda job: instant(job["completed_at"])))
+        began = instant(chain[-1]["started_at"])
+        before = [job for job in ran if job not in chain and instant(job["completed_at"]) <= began]
     timed = buckets()
-    for step in last["steps"]:
-        if step["conclusion"] == "skipped" or not step["completed_at"]:
-            continue
-        word = step["name"].split()[0]
-        if word not in STEPS:
-            raise Unmeasured(f"no bucket is given for the step {step['name']!r}")
-        timed[STEPS[word]] += instant(step["completed_at"]) - instant(step["started_at"])
-    timed["link"] = min(links(last), timed["compile"])
-    timed["compile"] -= timed["link"]
+    for job in chain:
+        of_job = buckets()
+        for step in job["steps"]:
+            if step["conclusion"] == "skipped" or not step["completed_at"]:
+                continue
+            word = step["name"].split()[0]
+            if word not in STEPS:
+                raise Unmeasured(f"no bucket is given for the step {step['name']!r}")
+            of_job[STEPS[word]] += instant(step["completed_at"]) - instant(step["started_at"])
+        if of_job["compile"]:
+            of_job["link"] = min(links(job), of_job["compile"])
+            of_job["compile"] -= of_job["link"]
+        timed = {bucket: timed[bucket] + of_job[bucket] for bucket in BUCKETS}
     whole = instant(last["completed_at"]) - instant(run["created_at"])
     timed["ci_overhead"] = max(0.0, whole - sum(timed.values()))
     return timed
@@ -351,26 +410,29 @@ def ci_run(run, jobs, links):
 
 def ci_command(args):
     def links(job):
-        found = re.findall(r"link_seconds=([\d.]+)", gh(f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs"))
-        return float(found[-1]) if found else 0.0
+        ran = subprocess.run(["gh", "run", "view", "--job", str(job["id"]), "--log"], capture_output=True, text=True, cwd=ROOT)
+        found = re.findall(r"link_seconds=([\d.]+)", ran.stdout)
+        if ran.returncode or not found:
+            raise Unmeasured(f"the job {job['id']} does not say how long its links took: {ran.stderr.strip()}")
+        return float(found[-1])
 
     runs = [json.loads(gh(f"repos/{{owner}}/{{repo}}/actions/runs/{run}")) for run in args.run]
     for sha in args.sha:
         runs += json.loads(gh(f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100"))["workflow_runs"]
-    found = {}
+    fast = []
     print("the runs:")
     for run in runs:
         jobs = json.loads(gh(f"repos/{{owner}}/{{repo}}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
         ended = [instant(job["completed_at"]) for job in jobs if job["completed_at"]]
         whole = max(ended) - instant(run["created_at"]) if ended else 0.0
         print(f"  {whole:7.0f}s  {run['conclusion'] or run['status']:<10}  {run['name']}  {run['head_sha'][:10]}  {run['event']}")
-        if run["path"].split("/")[-1].startswith("v2-") and run["conclusion"] == "success":
-            entry = {"metric": "k5", "title": run["name"], "budget": CI_BUDGET, "cold": False, "runs": []}
-            found.setdefault(run["name"], entry)["runs"].append(ci_run(run, jobs, links))
-    if not found:
-        raise Unmeasured("none of them is a green run of a v2 workflow")
+        # One a newer push replaced has no end to measure.
+        if run["path"].split("/")[-1] == CI_WORKFLOW and run["conclusion"] != "cancelled":
+            fast.append(ci_run(run, jobs, links))
+    if not fast:
+        raise Unmeasured(f"none of them is a run of {CI_WORKFLOW}")
     print()
-    say(list(found.values()), args.json)
+    say([{"metric": "k5", "title": "the fast lane", "budget": CI_BUDGET, "cold": False, "runs": fast}], args.json)
 
 
 def links_command(args):
@@ -434,19 +496,21 @@ def answered(args):
     finally:
         took = time.perf_counter() - began
         home.close()
-    if status >= 500:
-        raise Unmeasured(f"{args.url} answered {status}: that is not the home")
+    if not 200 <= status < 300:
+        raise Unmeasured(f"{args.url} answered {status}, which is not the home's own answer")
     return took
 
 
 def wake_command(args):
     took = []
     for _ in range(args.runs):
-        if args.before:
-            subprocess.run(["bash", "-c", args.before], check=True, stdout=subprocess.DEVNULL)
+        slept = subprocess.run(["bash", "-c", args.sleep], capture_output=True, text=True)
+        if slept.returncode:
+            raise Unmeasured(f"the home was not put to sleep: exit {slept.returncode}: {slept.stderr.strip()}")
         took.append(answered(args))
-    print(f"k8  {len(took)} wakes: p50 {percentile(took, 0.5) * 1000:.1f} ms, "
-          f"p95 {percentile(took, 0.95) * 1000:.1f} ms of {WAKE_BUDGET * 1000:.0f}")
+    late = percentile(took, 0.95)
+    print(f"k8  {len(took)} cold wakes: p50 {percentile(took, 0.5) * 1000:.1f} ms, p95 {late * 1000:.1f} ms "
+          f"of {WAKE_BUDGET * 1000:.0f}: {'within' if late < WAKE_BUDGET else 'over'}")
 
 
 def bundle_command(args):
@@ -462,10 +526,10 @@ def say(found, path):
         run = median_run(entry["runs"])
         whole = [sum(run.values()) for run in entry["runs"]]
         middle = sum(run.values())
-        over = "" if middle < entry["budget"] else "  over"
+        entry["verdict"] = verdict(entry["metric"], entry["budget"], entry["runs"], entry.get("synthetic", False))
         print(f"{entry['metric']:<4}{entry['title']:<36}{middle:>7.2f}s{entry['budget']:>7}s  "
               + "".join(f"{run[bucket]:>11.2f}s" for bucket in BUCKETS)
-              + f"{min(whole):>8.2f}-{max(whole):.2f}s{over}")
+              + f"{min(whole):>8.2f}-{max(whole):.2f}s  {entry['verdict']}")
         entry["median"] = run
     if path:
         Path(path).write_text(json.dumps(found, indent=2) + "\n")
@@ -491,7 +555,7 @@ def main():
     timed.add_argument("metrics", nargs="+", choices=sorted(TIMED))
     timed.add_argument("-n", dest="runs", type=count, default=10)
     timed.add_argument("--cold", action="store_true")
-    timed.add_argument("--edit", nargs=3, metavar=("FILE", "FROM", "TO"))
+    timed.add_argument("--edit", nargs=3, action="append", default=[], metavar=("FILE", "FROM", "TO"))
     timed.add_argument("--json")
     timed.add_argument("--worktree", help=argparse.SUPPRESS)
     timed.set_defaults(handler=time_command)
@@ -511,7 +575,7 @@ def main():
     wake.add_argument("--url", required=True)
     wake.add_argument("--host")
     wake.add_argument("--unix")
-    wake.add_argument("--before")
+    wake.add_argument("--sleep", required=True, metavar="COMMAND")
     wake.add_argument("-n", dest="runs", type=count, default=100)
     wake.set_defaults(handler=wake_command)
     bundle = commands.add_parser("bundle")

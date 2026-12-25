@@ -105,7 +105,10 @@ impl Member {
             .ok_or_else(|| format!("{at}: no package name"))?
             .to_owned();
         let mut dependencies = Vec::new();
-        for (kind, name, given) in declared(&manifest) {
+        for Declared {
+            kind, name, given, ..
+        } in declared(&manifest)
+        {
             dependencies.push(
                 Dependency::read(kind, name, given, &folder, shared)
                     .map_err(|why| format!("{at}: {name}: {why}"))?,
@@ -129,23 +132,38 @@ impl Member {
     }
 }
 
-/// Every dependency a manifest declares, for one platform or for all.
-pub fn declared(manifest: &Table) -> Vec<(Kind, &String, &Value)> {
+/// A dependency as a manifest declares it.
+#[derive(Debug, PartialEq)]
+pub struct Declared<'a> {
+    pub kind: Kind,
+    /// The platform it is for, or none when it is for all.
+    pub platform: Option<&'a str>,
+    pub name: &'a str,
+    pub given: &'a Value,
+}
+
+pub fn declared(manifest: &Table) -> Vec<Declared<'_>> {
     let platforms = manifest
         .get("target")
         .and_then(Value::as_table)
         .into_iter()
-        .flat_map(|targets| targets.values().filter_map(Value::as_table));
-    std::iter::once(manifest)
+        .flatten()
+        .filter_map(|(platform, holder)| Some((Some(platform.as_str()), holder.as_table()?)));
+    std::iter::once((None, manifest))
         .chain(platforms)
-        .flat_map(|holder| {
+        .flat_map(|(platform, holder)| {
             TABLES.into_iter().flat_map(move |(table, kind)| {
                 holder
                     .get(table)
                     .and_then(Value::as_table)
                     .into_iter()
                     .flatten()
-                    .map(move |(name, given)| (kind, name, given))
+                    .map(move |(name, given)| Declared {
+                        kind,
+                        platform,
+                        name,
+                        given,
+                    })
             })
         })
         .collect()
@@ -182,7 +200,7 @@ impl Dependency {
 }
 
 /// `path` from `folder`, both from the workspace's root, with no `..` left.
-fn joined(folder: &str, path: &str) -> Result<String, String> {
+pub fn joined(folder: &str, path: &str) -> Result<String, String> {
     let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
     for part in path.split('/') {
         match part {

@@ -29,17 +29,19 @@ usage: workspace-check <check>
   deps
       fail if a crate depends on what it may not, does not forbid unsafe
       code, or lets a release build have its test doubles
-  lane (--base <git-ref> | --files <path>... | both) [--contracts-gen <path>]
+  lane <change> [--contracts-gen <path>]
       print `fast` or `fortress`, the lane a change runs in, and on stderr
       why; fail if a generated file is not what the catalog says
-  affected (--base <git-ref> | --files <path>... | both)
+  affected <change>
       print `changed=`, the changed crates, `packages=`, those and their
       direct dependents, and `suites=`, the checks outside the workspace
       that the change needs
 
-A change is every file that differs between the working tree and the commit
-the branch left <git-ref> at. --files, the last option, names its paths
-instead. Without --base, whatever has to be compared counts as new.";
+A <change> is --base <git-ref>: every file that differs between the working
+tree and the commit the branch left <git-ref> at. Its paths are named instead
+by --files <path>..., the last option, or by --files-from <file>, which holds
+each path ended by a NUL. Named without --base, whatever has to be compared
+counts as new.";
 
 /// The command line does not name a check.
 const EXIT_USAGE: u8 = 64;
@@ -49,6 +51,7 @@ const EXIT_USAGE: u8 = 64;
 struct Options {
     base: Option<String>,
     files: Option<Vec<String>>,
+    files_from: Option<PathBuf>,
     contracts_gen: Option<PathBuf>,
 }
 
@@ -61,14 +64,27 @@ impl Options {
                 "--base" => options.base = Some(args.next()?.clone()),
                 "--contracts-gen" => options.contracts_gen = Some(args.next()?.into()),
                 "--files" => options.files = Some(args.by_ref().cloned().collect()),
+                "--files-from" => options.files_from = Some(args.next()?.into()),
                 _ => return None,
             }
         }
-        (options.base.is_some() || options.files.is_some()).then_some(options)
+        let named =
+            usize::from(options.files.is_some()) + usize::from(options.files_from.is_some());
+        (named < 2 && (options.base.is_some() || named == 1)).then_some(options)
     }
 
     fn changes(&self, root: &Path) -> Result<Changes, String> {
-        Changes::read(root, self.base.as_deref(), self.files.as_deref())
+        let listed = self
+            .files_from
+            .as_ref()
+            .map(|from| {
+                let text = std::fs::read_to_string(from)
+                    .map_err(|why| format!("{}: {why}", from.display()))?;
+                Ok::<Vec<String>, String>(text.split_terminator('\0').map(str::to_owned).collect())
+            })
+            .transpose()?;
+        let files = self.files.as_ref().or(listed.as_ref());
+        Changes::read(root, self.base.as_deref(), files.map(Vec::as_slice))
     }
 }
 

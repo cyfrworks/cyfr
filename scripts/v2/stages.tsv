@@ -18,6 +18,8 @@
 #            crosses folders)
 #   command  the rest of the line, run as `bash -c` from the root, with
 #            STAGE_BASE       the commit the change is from
+#            STAGE_LOGDIR     the logs' folder, whose `paths` holds the
+#                             changed files, each ended by a NUL
 #            STAGE_CHANGED    the changed crates, as Cargo's `-p` options
 #            STAGE_PACKAGES   those and their direct dependents, the same way
 #            STAGE_SUITES     the suites the change needs, by name
@@ -32,7 +34,7 @@ save	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh $STAGE_
 handoff	format	-	120	crates	cargo fmt --all -- --check
 handoff	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
 handoff	deps	-	60	always	"$STAGE_TOOLS/workspace-check" deps
-handoff	lane	-	60	always	"$STAGE_TOOLS/workspace-check" lane --contracts-gen "$STAGE_TOOLS/contracts-gen" --base "$STAGE_BASE"
+handoff	lane	-	60	always	"$STAGE_TOOLS/workspace-check" lane --contracts-gen "$STAGE_TOOLS/contracts-gen" --base "$STAGE_BASE" --files-from "$STAGE_LOGDIR/paths"
 handoff	licence	-	120	always	python3 -I scripts/ci/license-boundary.py
 handoff	vocabulary	-	300	scripts/v2/*,.github/workflows/v2-*,seed/*	scripts/ci/vocabulary.sh
 handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"

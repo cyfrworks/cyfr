@@ -31,17 +31,27 @@ const READ_BY: [(&str, &[&str]); 4] = [
     ("seed/", &["aqua", "compendium", "opus"]),
 ];
 
+/// What every reader of a vector is tested against again, in each language:
+/// the vectors, the admission table, the reagents' world and Prima, whose
+/// codecs are the other side of them (VERIFICATION §6.2).
+const WIRES: [&str; 5] = [
+    "contracts/admission.json",
+    "contracts/vectors/",
+    "crates/prima/",
+    "tests/fixtures/",
+    "wit/",
+];
+
 /// The suites that run a part of Prism, V2's table of the command line and
-/// each carried part. A vector or the reagents' world is read by them all.
-#[rustfmt::skip]
-const SUITES: [(&str, &[&str]); 7] = [
-    ("prism-kernel", &["web/prism/kernel/", "contracts/vectors/"]),
-    ("prism-app", &["web/prism/app/"]),
-    ("prism-sdk", &["web/prism/sdk/"]),
-    ("cli-table", &["apps/codex/internal/ops/"]),
-    ("keeper", &["apps/locus/keeper/", "contracts/vectors/", "tests/fixtures/", "wit/"]),
-    ("runner", &["apps/locus/runner/", "contracts/vectors/", "tests/fixtures/", "wit/", "rust-toolchain.toml"]),
-    ("codex", &["apps/codex/", "contracts/vectors/", "tests/fixtures/", "wit/"]),
+/// each carried part: whether it reads the wires, and its own files.
+const SUITES: [(&str, bool, &[&str]); 7] = [
+    ("prism-kernel", true, &["web/prism/kernel/"]),
+    ("prism-app", false, &["web/prism/app/"]),
+    ("prism-sdk", false, &["web/prism/sdk/"]),
+    ("cli-table", false, &["apps/codex/internal/ops/"]),
+    ("keeper", true, &["apps/locus/"]),
+    ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
+    ("codex", true, &["apps/codex/"]),
 ];
 
 /// The table alone is checked by its own suite.
@@ -110,14 +120,16 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
         .is_some_and(|rest| !rest.contains('/'));
     SUITES
         .into_iter()
-        .filter(move |(name, places)| {
+        .filter(move |(name, reads_wires, places)| {
             if path.starts_with(TABLE) {
                 return *name == "cli-table";
             }
+            let is_in = |places: &[&str]| places.iter().any(|place| path.starts_with(place));
             (shared && name.starts_with("prism-"))
-                || places.iter().any(|place| path.starts_with(place))
+                || (*reads_wires && is_in(&WIRES))
+                || is_in(places)
         })
-        .map(|(name, _)| name)
+        .map(|(name, ..)| name)
 }
 
 #[cfg(test)]
@@ -160,6 +172,7 @@ mod tests {
         [(); 3].map(|()| values.next().unwrap())
     }
 
+    const WIRED: &str = "codex keeper prism-kernel runner";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum";
 
     #[test]
@@ -196,13 +209,17 @@ mod tests {
             ("apps/codex/internal/ops/v2/message_gen.go", "cli-table"),
             ("apps/codex/cmd/up.go", "codex"),
             ("apps/codex/internal/ops/field.go", "cli-table codex"),
-            ("apps/locus/keeper/main.go", "keeper"),
-            ("apps/locus/runner/src/main.rs", "runner"),
-            ("wit/host.wit", "codex keeper runner"),
-            (
-                "contracts/vectors/x.json",
-                "codex keeper prism-kernel runner",
-            ),
+            ("apps/locus/keeper/main.go", "keeper runner"),
+            ("apps/locus/runner/src/main.rs", "keeper runner"),
+            ("apps/locus/health.sh", "keeper runner"),
+            ("wit/host.wit", WIRED),
+            ("tests/fixtures/worker_api.json", WIRED),
+            ("contracts/admission.json", WIRED),
+            ("crates/prima/src/json.rs", WIRED),
+            // An operation's own files are no wire.
+            ("contracts/generated/mcp/message.json", ""),
+            ("crates/primary/src/lib.rs", ""),
+            ("contracts/vectors/x.json", WIRED),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
             ("web/prism/package.json", "prism-app prism-kernel prism-sdk"),
         ] {
