@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
+import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
 import { type Json, settle, wired } from "./fakes.ts";
 
 const confirm = {
@@ -58,7 +58,7 @@ test("a stream is sent against its credit, and lane 0 needs none", () => {
   sync.start();
   home.greet();
   sync.sub("system.cards", {}, { ev: (_seq, data) => cards.push(data), end: (reason) => ended.push(reason) });
-  const thread = sync.sub("thread.events", { thread: "t" }, { ev: (seq, data) => events.push([seq, data]), end: (reason) => ended.push(reason) }, 2);
+  const thread = sync.sub("thread.events", { thread: "t" }, { ev: (seq, data) => events.push([seq, data]), end: (reason) => ended.push(reason) }, 2) as number;
   assert.deepEqual(home.sent.slice(1), [
     { t: "sub", id: 1, stream: "system.cards", args: {} },
     { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, credit: 2 },
@@ -98,21 +98,160 @@ test("a lost socket is opened again, later each time, and asks again as it asked
   clock.advance(1);
   assert.equal(home.sockets.length, 3);
 
+  // Lane 0 is asked for first, then what was called, then the streams that are sent against credit.
   home.greet("app2");
   assert.deepEqual(home.sent, [
     { t: "hello", v: 1, resume: "act_1" },
     { t: "sub", id: 1, stream: "system.cards", args: {}, cursor: 5 },
-    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, cursor: 8, credit: 3 },
     { t: "call", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" },
+    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, cursor: 8, credit: 3 },
   ]);
   assert.equal(told.ready.at(-1)?.app, "app2");
   home.say({ t: "ret", id: 3, ok: 1 });
   assert.deepEqual(await answer, { ok: 1 });
 
-  // Once it answered, the next loss waits the first wait again.
+  // A home that greets and hangs up is no home that came back: the wait goes on doubling, to its most.
+  for (const wait of [1000, 2000, 4000, 8000, 8000]) {
+    home.last.heard.close();
+    clock.advance(wait - 1);
+    assert.equal(home.last.closed, true, `not before ${wait} ms`);
+    clock.advance(1);
+    home.greet();
+  }
+  assert.equal(home.sockets.length, 8);
+
+  // Only a socket that held for the silence bound makes the next loss wait the first wait again.
+  clock.advance(SILENCE_MS - 1);
+  home.say({ t: "ping" });
+  clock.advance(1);
   home.last.heard.close();
   clock.advance(250);
-  assert.equal(home.sockets.length, 4);
+  assert.equal(home.sockets.length, 9);
+});
+
+test("what no frame holds is refused before it is kept, so nothing of it is ever sent or sent again", async () => {
+  const { sync, home, clock, told } = wired();
+  sync.start();
+  home.greet();
+  const cyclic: Json = {};
+  cyclic.self = cyclic;
+  const ended: string[] = [];
+  const on = { ev() {}, end: (reason: string) => void ended.push(reason) };
+  for (const args of [{ n: 10n }, cyclic, { half: "\ud83d" }, { ["\udc00"]: 1 }, { big: "x".repeat(FRAME_BYTES) }]) {
+    const outcome = (await sync.call("message.send", args, "k1")) as Json;
+    assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "unsendable", "surface"]);
+    assert.equal(sync.sub("thread.events", args, on, 4), undefined);
+    assert.equal(sync.frame("frm_1", args), false);
+  }
+  const half = (await sync.call("message.send", {}, "k\ud83d")) as Json;
+  assert.equal(half.refusal.reason, "unsendable");
+  // A cursor near the frame's edge is counted at its longest, so no later place makes the stream too large to ask for again.
+  const edge = { pad: "x".repeat(FRAME_BYTES - 85) };
+  assert.equal(sync.sub("thread.events", edge, on, 4, 1), undefined);
+  assert.equal(home.sent.length, 1);
+
+  // What is text of a whole pair, or only looks like an escape, is sent as it is.
+  assert.equal(typeof sync.sub("thread.events", { ok: "\ud83d\ude00", looks: "\\ud83d", more: "\\\\ud83d" }, on, 4), "number");
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet("app2");
+  assert.deepEqual(home.sent.map(({ t }) => t), ["hello", "sub"]);
+  assert.equal(told.ready.at(-1)?.app, "app2");
+  assert.deepEqual(ended, []);
+});
+
+test("credit is counted as the home counts it, and never past that", () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  const id = sync.sub("thread.events", { thread: "t" }, { ev() {}, end() {} }, CREDIT - 1) as number;
+  sync.credit(id, 5);
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.equal(home.sent.at(-1)?.credit, CREDIT);
+});
+
+test("an answer that says both what was done and why not says nothing, and what the home leaves out is not made up", async () => {
+  const { sync, home, clock, told } = wired();
+  const heard: unknown[] = [];
+  sync.start();
+  home.greet();
+  const both = sync.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: 1, ok: { stored: {} }, refusal: confirm });
+  const outcome = (await both) as Json;
+  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.card], ["corrupt", "unreadable_answer", undefined]);
+
+  const id = sync.sub("thread.events", { thread: "t" }, { ev: (seq, data) => heard.push([seq, data]), end() {} }, 4);
+  home.say({ t: "ev", id, seq: 1 });
+  home.say({ t: "ev", id, seq: 2, data: null });
+  // A place is a number or its digits, as far as 64 bits count: what is neither is no item, and moves no cursor.
+  for (const seq of ["18446744073709551616", "012", "last", "", -1, 1.5, 2 ** 53, null]) home.say({ t: "ev", id, seq, data: "none" });
+  home.say({ t: "ev", id, seq: "18446744073709551615", data: "last" });
+  home.say({ t: "frame", frame_id: "frm_1" });
+  home.say({ t: "frame", frame_id: "frm_1", msg: null });
+  assert.deepEqual([heard, told.frames], [[[2, null], ["18446744073709551615", "last"]], [["frm_1", null]]]);
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.equal(home.sent.at(-1)?.cursor, "18446744073709551615");
+});
+
+test("the cards are asked for before every other stream, whenever each was opened", () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  sync.sub("thread.events", { thread: "t" }, { ev() {}, end() {} }, 4);
+  sync.sub("memory.list", {}, { ev() {}, end() {} }, 0);
+  sync.sub("system.cards", {}, { ev() {}, end() {} });
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.deepEqual(home.sent.slice(1).map(({ stream, credit }) => [stream, credit]), [["system.cards", undefined], ["thread.events", 4], ["memory.list", 0]]);
+});
+
+test("what the home sends past a stream's credit ends the stream as a gap, and lane 0 is never out of credit", () => {
+  const { sync, home } = wired();
+  const heard: unknown[] = [];
+  sync.start();
+  home.greet();
+  const cards = sync.sub("system.cards", {}, { ev: (seq) => heard.push(["card", seq]), end: (reason) => heard.push(reason) });
+  const thread = sync.sub("thread.events", { thread: "t" }, { ev: (seq) => heard.push(["said", seq]), end: (reason) => heard.push(reason) }, 1) as number;
+  for (const seq of [1, 2, 3]) home.say({ t: "ev", id: cards, seq, data: {} });
+  home.say({ t: "ev", id: thread, seq: 1, data: {} });
+
+  // More credit is more to send: the stream goes on from where it was.
+  sync.credit(thread, 1);
+  home.say({ t: "ev", id: thread, seq: 2, data: {} });
+  home.say({ t: "ev", id: thread, seq: 3, data: {} });
+  home.say({ t: "ev", id: thread, seq: 4, data: {} });
+  assert.deepEqual(heard, [["card", 1], ["card", 2], ["card", 3], ["said", 1], ["said", 2], "gap"]);
+  assert.deepEqual(home.sent.slice(-2), [{ t: "credit", id: thread, n: 1 }, { t: "unsub", id: thread }]);
+});
+
+test("a wait is between half of itself and all of it, and never past eight seconds", () => {
+  for (const [random, waits] of [[0, [125, 250, 500, 1000, 2000, 4000, 4000]], [0.5, [187.5, 375]], [1, [250, 500, 1000, 2000, 4000, 8000, 8000]]] as const) {
+    const { sync, home, clock } = wired(() => random);
+    sync.start();
+    for (const [at, wait] of waits.entries()) {
+      home.last.heard.close();
+      clock.advance(wait - 0.5);
+      assert.equal(home.sockets.length, at + 1, `${random}: not before ${wait} ms`);
+      clock.advance(0.5);
+      assert.equal(home.sockets.length, at + 2, `${random}: at ${wait} ms`);
+    }
+  }
+});
+
+test("a socket that never opens is given up as a silent one is", () => {
+  const { sync, home, clock, told } = wired();
+  sync.start();
+  clock.advance(SILENCE_MS - 1);
+  assert.deepEqual([home.sockets.length, home.last.closed], [1, false]);
+  clock.advance(1);
+  assert.deepEqual([home.last.closed, told.connected], [true, [false]]);
+  clock.advance(250);
+  assert.equal(home.sockets.length, 2);
 });
 
 test("a socket that says nothing for ten seconds is taken for gone", () => {
@@ -149,6 +288,10 @@ test("a revoke ends every stream and call, and opens nothing again", async () =>
   clock.advance(60_000);
   assert.equal(home.sockets.length, 1);
 
+  // What is asked of a session that is over is answered at once, and waits for no socket.
+  const late = (await sync.call("message.send", { body: "hi" }, "k2")) as Json;
+  assert.deepEqual([late.refusal.class, late.refusal.reason], ["unauthenticated", "no_session"]);
+
   // Signed in again, it starts afresh.
   sync.start();
   home.last.heard.open();
@@ -161,7 +304,7 @@ test("a stream the home ends is over, and a frame's message goes to its frame", 
   const ended: string[] = [];
   sync.start();
   home.greet();
-  const id = sync.sub("thread.events", { thread: "t" }, { ev() {}, end: (reason) => ended.push(reason) }, 1);
+  const id = sync.sub("thread.events", { thread: "t" }, { ev() {}, end: (reason) => ended.push(reason) }, 1) as number;
   home.say({ t: "end", id, reason: "gap" });
   home.say({ t: "ev", id, seq: 1, data: {} });
   sync.unsub(id);
@@ -183,7 +326,7 @@ test("more than a frame holds is refused here, and nothing of it is sent", async
   home.greet();
   const big = "x".repeat(FRAME_BYTES);
   const outcome = (await sync.call("message.send", { body: big }, "k1")) as Json;
-  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "too_large", "surface"]);
+  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "unsendable", "surface"]);
   assert.equal(sync.frame("frm_1", { big }), false);
   assert.equal(home.sent.length, 1);
   await settle();
@@ -217,7 +360,7 @@ test("a call the home answers once is sent once: its answer lost with the socket
 
   // Nothing of the first pairing is ever sent again.
   home.last.heard.close();
-  clock.advance(250);
+  clock.advance(500);
   home.greet();
   assert.equal(home.sent.some(({ t }) => t === "call"), false);
 });

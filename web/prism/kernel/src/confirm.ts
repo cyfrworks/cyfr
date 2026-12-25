@@ -12,24 +12,32 @@ import type { Card } from "./cards.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
 
 /** The tab's own storage. */
-export interface Store {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
+export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
 
 /** A call the kernel makes for itself. */
-export interface Asked {
-  op: string;
-  args: Record<string, unknown>;
-  idem: string;
-}
+export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
 /** Why this page was left for the account's pages. */
-export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number };
+export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number; framed?: boolean };
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.pair"]);
+
+/**
+ * The origin of the account's pages a kernel document names as its directory,
+ * or "" when it names none the CYFR app would take either: an `https` address
+ * written the one way, with no credentials, query or fragment, and no slash
+ * at its end. Only a kernel document that is itself served over plain `http`
+ * at `127.0.0.1`, a home tried on one machine, may name plain `http` there:
+ * `kernel` is the origin of the kernel document.
+ */
+export function pagesOf(directory: string, kernel: string): string {
+  const url = URL.canParse(directory) ? new URL(directory) : undefined;
+  const local = (origin: string) => /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin);
+  const safe = url?.protocol === "https:" || (url !== undefined && local(kernel) && local(url.origin));
+  const plain = url && !url.username && !url.password && !url.search && !url.hash && !/[#?/]$/.test(directory);
+  return safe && plain && (url.pathname === "/" ? url.origin : url.href) === directory ? url.origin : "";
+}
 
 const WAITING = "cyfr.waiting";
 const HANDOFF = "cyfr.handoff";
@@ -53,10 +61,7 @@ export class Confirmations {
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
-    this.#sync = sync;
-    this.#store = store;
-    this.#pages = pages;
-    this.#leave = leave;
+    [this.#sync, this.#store, this.#pages, this.#leave] = [sync, store, pages, leave];
   }
 
   /** Makes a call. One answered with a card is kept until the card is settled. */
@@ -86,6 +91,11 @@ export class Confirmations {
     return card in this.#waiting();
   }
 
+  /** The session is over: no call it held is made in another. */
+  clear(): void {
+    this.#store.removeItem(WAITING);
+  }
+
   /** The person said no to `card`: its call is never made. */
   forget(card: string): void {
     const { [card]: _, ...rest } = this.#waiting();
@@ -96,13 +106,15 @@ export class Confirmations {
    * Settles the card the account's pages signed, and makes its call again.
    * A signature is used up by settling, so a card whose call this tab does
    * not hold is not settled here: it stays open for the tab that does.
-   * Resolves to the call and what it was answered, or to the refusal alone.
+   * A card an app's request raised (`framed`) has no call here: the home
+   * holds it, and makes it once the card is settled. Resolves to the call
+   * and what it was answered, or to the settlement's answer alone.
    */
-  async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; outcome: Outcome }> {
+  async signed(card: string, revision: number, signed: string, framed = false): Promise<{ asked?: Asked; outcome: Outcome }> {
     const asked = this.#waiting()[card];
-    if (!asked) return { outcome: { refusal: elsewhere() } };
+    if (!asked && !framed) return { outcome: { refusal: elsewhere() } };
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
-    if ("refusal" in settled) return { outcome: settled };
+    if ("refusal" in settled || !asked) return { outcome: settled };
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
     this.forget(card);
     return { asked, outcome };

@@ -4,40 +4,126 @@
 //! The listeners. Each connection is sealed with the one that accepted it,
 //! here and nowhere else, so that nothing it says changes where it came in.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::convert::Infallible;
-use std::net::SocketAddr;
-use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+use std::io::{self, ErrorKind, IoSlice};
+use std::net::IpAddr;
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
+use std::os::unix::net::UnixListener as StdListener;
 use std::path::Path;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use emissary::Emissary;
-use opus::Opus;
+use emissary::AsyncConn;
 use prima::task::{BoxFuture, Exit, Tasks as _, Token};
 use prima::{AcceptedIngress, Ingress, Peer};
+use rustix::net::{SocketType, sockopt};
+use rustix::process::{PidfdFlags, PidfdGetfdFlags, geteuid, getpid, pidfd_getfd, pidfd_open};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, UnixListener};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::sleep;
 
-use crate::description::{Description, HomeSocket, Loopback};
+use crate::description::{At, Description, Limits};
 use crate::opening::Stop;
 use crate::scope::Scope;
 
-/// The most connections of one listener at once. The rest wait to be
-/// accepted.
-const MAX_CONNECTIONS: usize = 1_024;
 /// How long to wait after a connection could not be accepted.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 
-/// Every listener of a home, bound, with nobody let in yet.
-pub(crate) struct Listeners {
-    loopback: Option<TcpListener>,
-    home: Option<UnixListener>,
-    /// Where the runners of this home's Locus call it back.
-    host: Option<TcpListener>,
+/// The bytes of one connection, whichever kind of socket it is of.
+pub(crate) type Connection = Box<dyn AsyncConn>;
+
+/// A connection that was let in, with its places. Whoever it is handed on to
+/// has them with it, and gives them back by closing it.
+struct Held {
+    connection: Connection,
+    _places: (OwnedSemaphorePermit, OneOf),
 }
 
-fn unbound(what: String) -> impl FnOnce(std::io::Error) -> Stop {
+impl AsyncRead for Held {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.connection).poll_read(cx, into)
+    }
+}
+
+impl AsyncWrite for Held {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.connection).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.connection).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.connection).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.connection).poll_write_vectored(cx, bytes)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.connection.is_write_vectored()
+    }
+}
+
+/// A connection that was let in.
+pub(crate) enum LetIn {
+    /// By a listener of the home's.
+    Asker(AcceptedIngress<Connection>),
+    /// Where the runners of the home's Locus call it back.
+    Runner(Connection),
+}
+
+/// What answers each connection.
+pub(crate) type Answers = Arc<dyn Fn(LetIn) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// Every listener of a home, bound, with nobody let in yet.
+pub(crate) struct Listeners {
+    doors: Vec<Door>,
+    limits: Limits,
+}
+
+/// One listener, and who may come by it.
+struct Door {
+    on: On,
+    way: Way,
+}
+
+enum On {
+    Tcp(TcpListener),
+    Unix(UnixListener),
+}
+
+enum Way {
+    Loopback,
+    /// These alone may forward to the home.
+    Proxy(Vec<IpAddr>),
+    Tunnel,
+    /// The machine's own user, as which the daemon that starts homes runs,
+    /// and the home's, which this is.
+    Home(u32),
+    Runners,
+}
+
+fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
     move |why| Stop::Unavailable(format!("{what} cannot be listened at: {why}"))
 }
 
@@ -53,66 +139,165 @@ fn socket(path: &Path) -> Result<UnixListener, Stop> {
             let why = format!("the description: {} is no socket", named());
             return Err(Stop::Refused(why));
         }
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+        Err(why) if why.kind() == ErrorKind::NotFound => {}
         Err(why) => return Err(unbound(named())(why)),
     }
     let listener = UnixListener::bind(path).map_err(unbound(named()))?;
-    // Its user and its group, which is the daemon's way in.
+    // Its user and its group, which is the way in of whoever is at the
+    // other end.
     let shut = std::fs::Permissions::from_mode(0o660);
     std::fs::set_permissions(path, shut).map_err(unbound(named()))?;
     Ok(listener)
 }
 
-async fn tcp(at: SocketAddr) -> Result<TcpListener, Stop> {
-    TcpListener::bind(at).await.map_err(unbound(at.to_string()))
+/// The socket that whoever started this process listens at for it, by the
+/// number of its descriptor. A socket is no file that could be opened anew,
+/// as a pipe is, so the process has the kernel copy its own descriptor.
+pub(crate) fn given(number: u32) -> Result<StdListener, Stop> {
+    let refused =
+        |why: String| Stop::Refused(format!("the description: descriptor {number} {why}"));
+    let copied = i32::try_from(number)
+        .map_err(|_| rustix::io::Errno::BADF)
+        .and_then(|number| {
+            let own = pidfd_open(getpid(), PidfdFlags::empty())?;
+            pidfd_getfd(own, number, PidfdGetfdFlags::empty())
+        });
+    let copy = copied.map_err(|why| match why {
+        rustix::io::Errno::BADF => refused("was not handed over".to_owned()),
+        why => refused(format!("cannot be copied (pidfd_getfd): {why}")),
+    })?;
+    let streams = sockopt::socket_type(&copy) == Ok(SocketType::STREAM);
+    let listens = streams && sockopt::socket_acceptconn(&copy) == Ok(true);
+    let listener = StdListener::from(copy);
+    if !listens || listener.local_addr().is_err() {
+        let why = "is no Unix stream socket that is listened at";
+        return Err(refused(why.to_owned()));
+    }
+    Ok(listener)
+}
+
+/// Whether both name one place in one folder, however each spells the
+/// folder.
+fn is_one_place(one: &Path, other: &Path) -> bool {
+    let folder = |path: &Path| {
+        let about = std::fs::metadata(path.parent()?).ok()?;
+        Some((about.dev(), about.ino()))
+    };
+    let (its, others) = (folder(one), folder(other));
+    one == other || (one.file_name() == other.file_name() && its.is_some() && its == others)
+}
+
+/// Fails if two of the sockets `description` names are one, whichever was
+/// made already: a home that makes its own takes the place of what is there,
+/// which would be the teller's, or the one it was handed.
+pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
+    let mut places = vec![("teller".to_owned(), description.teller.clone())];
+    for listener in &description.listeners {
+        let member = listener.member();
+        let path = match &listener.at {
+            At::Address(_) => continue,
+            At::Socket(path) => path.clone(),
+            At::Given(number) => {
+                let handed = given(*number)?.local_addr().ok();
+                let bound = handed.as_ref().and_then(|at| at.as_pathname());
+                // One in no folder is anybody's to connect to.
+                let Some(bound) = bound.filter(|at| at.is_absolute()) else {
+                    let why = "is of a socket that has no path from the root";
+                    return Err(Stop::Refused(format!("the description: {member} {why}")));
+                };
+                bound.to_owned()
+            }
+        };
+        if let Some((other, _)) = places.iter().find(|(_, it)| is_one_place(it, &path)) {
+            let why = format!("the description: {member} is where {other} is");
+            return Err(Stop::Refused(why));
+        }
+        places.push((member, path));
+    }
+    Ok(())
+}
+
+fn adopted(number: u32) -> Result<UnixListener, Stop> {
+    let listener = given(number)?;
+    let adopted = listener.set_nonblocking(true);
+    adopted
+        .and_then(|()| UnixListener::from_std(listener))
+        .map_err(unbound(format!("descriptor {number}")))
+}
+
+impl On {
+    async fn bind(at: &At) -> Result<Self, Stop> {
+        Ok(match at {
+            At::Address(at) => {
+                let bound = TcpListener::bind(at).await;
+                Self::Tcp(bound.map_err(unbound(at.to_string()))?)
+            }
+            At::Socket(path) => Self::Unix(socket(path)?),
+            At::Given(number) => Self::Unix(adopted(*number)?),
+        })
+    }
+
+    /// The next connection, and who is at its other end as the kernel has
+    /// it.
+    async fn next(&self) -> io::Result<(Connection, Peer)> {
+        match self {
+            Self::Tcp(listener) => {
+                let (stream, peer) = listener.accept().await?;
+                let _ = stream.set_nodelay(true);
+                Ok((Box::new(stream), Peer::Address(peer)))
+            }
+            Self::Unix(listener) => {
+                let (stream, _) = listener.accept().await?;
+                let uid = stream.peer_cred()?.uid();
+                Ok((Box::new(stream), Peer::Process { uid }))
+            }
+        }
+    }
 }
 
 impl Listeners {
     pub(crate) async fn bind(description: &Description) -> Result<Self, Stop> {
-        let mut bound = Self {
-            loopback: None,
-            home: None,
-            host: None,
-        };
-        if let Some(Loopback { bind, .. }) = &description.loopback {
-            bound.loopback = Some(tcp(*bind).await?);
-        }
-        if let Some(HomeSocket { socket: path, .. }) = &description.home {
-            bound.home = Some(socket(path)?);
+        let mut doors = Vec::new();
+        for listener in &description.listeners {
+            let way = match listener.ingress {
+                Ingress::Loopback => Way::Loopback,
+                Ingress::Proxy => Way::Proxy(description.trusted_proxies.clone()),
+                Ingress::Tunnel => Way::Tunnel,
+                Ingress::HomeSocket => Way::Home(geteuid().as_raw()),
+            };
+            let on = On::bind(&listener.at).await?;
+            doors.push(Door { on, way });
         }
         if let Some(bind) = description.host_bind {
-            bound.host = Some(tcp(bind).await?);
+            let (on, way) = (On::bind(&At::Address(bind)).await?, Way::Runners);
+            doors.push(Door { on, way });
         }
-        Ok(bound)
+        let limits = description.limits;
+        Ok(Self { doors, limits })
     }
 
     /// Lets people in, and the runners of the home's Locus: each listener is
-    /// one task of `scope`, and each connection one of `connections`.
-    pub(crate) fn serve(
-        self,
-        scope: &Scope,
-        connections: &Scope,
-        emissary: &Arc<Emissary>,
-        opus: &Arc<Opus>,
-    ) {
-        let answers = |on| Answers {
-            on,
-            emissary: emissary.clone(),
-            opus: opus.clone(),
-            connections: connections.clone(),
-            room: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
-        };
-        let loopback = self.loopback.map(|it| ("loopback", On::Loopback(it)));
-        let home = self.home.map(|it| ("home", On::Home(it)));
-        let host = self.host.map(|it| ("host", On::Host(it)));
-        for (name, on) in [loopback, home, host].into_iter().flatten() {
-            let answers = Arc::new(answers(on));
+    /// one task of `scope`, and each connection one of `connections`, that
+    /// `answers` answers.
+    pub(crate) fn serve(self, scope: &Scope, connections: &Scope, answers: &Answers) {
+        for door in self.doors {
+            let name = door.way.name();
+            let accepts = Arc::new(Accepts {
+                door,
+                room: Arc::new(Semaphore::new(self.limits.connections)),
+                peers: Arc::new(Peers {
+                    most: self.limits.of_a_peer,
+                    open: Mutex::default(),
+                }),
+                connections: connections.clone(),
+                answers: answers.clone(),
+            });
             let work = move |token: Token| -> BoxFuture<'static, Exit> {
-                let answers = answers.clone();
+                let accepts = accepts.clone();
                 Box::pin(async move {
                     tokio::select! {
                         () = token.cancelled() => Exit::Done,
-                        never = answers.accept() => match never {},
+                        never = accepts.each() => match never {},
                     }
                 })
             };
@@ -121,77 +306,142 @@ impl Listeners {
     }
 }
 
-enum On {
-    Loopback(TcpListener),
-    Home(UnixListener),
-    Host(TcpListener),
+impl Way {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Loopback => "loopback",
+            Self::Proxy(_) => "proxy",
+            Self::Tunnel => "tunnel",
+            Self::Home(_) => "home",
+            Self::Runners => "host",
+        }
+    }
+
+    /// Whether `peer` may come this way, whatever it says.
+    fn lets_in(&self, peer: &Peer) -> bool {
+        match (self, peer) {
+            (Self::Proxy(trusted), Peer::Address(peer)) => {
+                let peer = peer.ip().to_canonical();
+                trusted.iter().any(|it| it.to_canonical() == peer)
+            }
+            (Self::Home(own), Peer::Process { uid }) => *uid == 0 || uid == own,
+            (Self::Proxy(_), Peer::Process { .. }) | (Self::Home(_), Peer::Address(_)) => false,
+            (Self::Loopback | Self::Tunnel | Self::Runners, _) => true,
+        }
+    }
+
+    /// `connection` as what this listener let in.
+    fn seals(&self, peer: Peer, connection: Connection) -> LetIn {
+        let ingress = match self {
+            Self::Loopback => Ingress::Loopback,
+            Self::Proxy(_) => Ingress::Proxy,
+            Self::Tunnel => Ingress::Tunnel,
+            Self::Home(_) => Ingress::HomeSocket,
+            Self::Runners => return LetIn::Runner(connection),
+        };
+        LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection))
+    }
 }
 
-/// One listener, and what answers whoever comes by it.
-struct Answers {
-    on: On,
-    emissary: Arc<Emissary>,
-    opus: Arc<Opus>,
-    connections: Scope,
+/// Who a peer is, whichever port it comes from.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Who {
+    Address(IpAddr),
+    User(u32),
+}
+
+impl From<&Peer> for Who {
+    fn from(peer: &Peer) -> Self {
+        match peer {
+            Peer::Address(at) => Self::Address(at.ip().to_canonical()),
+            Peer::Process { uid } => Self::User(*uid),
+        }
+    }
+}
+
+/// How many connections each peer has at one listener.
+struct Peers {
+    most: usize,
+    open: Mutex<BTreeMap<Who, usize>>,
+}
+
+/// One connection of a peer's, while it is open.
+struct OneOf(Arc<Peers>, Who);
+
+impl Peers {
+    fn open(&self) -> MutexGuard<'_, BTreeMap<Who, usize>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One more of `who`'s, or none once it has as many as it may.
+    fn one(self: &Arc<Self>, who: Who) -> Option<OneOf> {
+        let mut open = self.open();
+        let count = open.entry(who).or_default();
+        if *count >= self.most {
+            return None;
+        }
+        *count += 1;
+        Some(OneOf(self.clone(), who))
+    }
+}
+
+impl Drop for OneOf {
+    fn drop(&mut self) {
+        if let Entry::Occupied(mut count) = self.0.open().entry(self.1) {
+            *count.get_mut() -= 1;
+            if *count.get() == 0 {
+                count.remove();
+            }
+        }
+    }
+}
+
+/// One listener at work.
+struct Accepts {
+    door: Door,
     room: Arc<Semaphore>,
+    peers: Arc<Peers>,
+    connections: Scope,
+    answers: Answers,
 }
 
-impl Answers {
+impl Accepts {
     /// Accepts one connection after another, for as long as it is asked to.
-    async fn accept(&self) -> Infallible {
+    /// Past the listener's room the rest wait to be accepted, and past a
+    /// peer's its next is closed: whoever is behind it waits for nobody.
+    async fn each(&self) -> Infallible {
+        let mut said = false;
         loop {
             let Ok(room) = self.room.clone().acquire_owned().await else {
                 // Nobody closes it.
                 std::future::pending::<()>().await;
                 continue;
             };
-            match self.one().await {
-                Ok(Some(answers)) => {
-                    let work = async move {
-                        answers.await;
-                        drop(room);
-                    };
-                    self.connections.effect("connection", Box::pin(work));
+            let Ok((connection, peer)) = self.door.on.next().await else {
+                sleep(ACCEPT_AGAIN).await;
+                continue;
+            };
+            let way = &self.door.way;
+            if !way.lets_in(&peer) {
+                // Once, so that whoever keeps asking fills no log.
+                if !std::mem::replace(&mut said, true) {
+                    eprintln!("cyfrd: somebody asked at {} who may not", way.name());
                 }
-                Ok(None) => {}
-                Err(_) => sleep(ACCEPT_AGAIN).await,
+                continue;
             }
+            let Some(one) = self.peers.one(Who::from(&peer)) else {
+                continue;
+            };
+            let held = Box::new(Held {
+                connection,
+                _places: (room, one),
+            });
+            let answered = (self.answers)(way.seals(peer, held));
+            self.connections.effect("connection", answered);
         }
     }
-
-    /// The next connection, and what answers it. None for one that is not
-    /// let in.
-    async fn one(&self) -> std::io::Result<Option<BoxFuture<'static, ()>>> {
-        let emissary = self.emissary.clone();
-        Ok(match &self.on {
-            On::Loopback(listener) => {
-                let (stream, peer) = listener.accept().await?;
-                let _ = stream.set_nodelay(true);
-                let peer = Peer::Address(peer);
-                let sealed = AcceptedIngress::seal(Ingress::Loopback, peer, stream);
-                Some(Box::pin(async move { emissary.serve(sealed).await }))
-            }
-            On::Home(listener) => {
-                let (stream, _) = listener.accept().await?;
-                // The daemon that starts homes as users of their own runs as
-                // the machine's. Whoever else can reach the socket is not it.
-                let uid = stream.peer_cred()?.uid();
-                if uid != 0 && uid != rustix::process::geteuid().as_raw() {
-                    eprintln!(
-                        "cyfrd: whoever asked at the home's socket is not the hosting daemon"
-                    );
-                    return Ok(None);
-                }
-                let peer = Peer::Process { uid };
-                let sealed = AcceptedIngress::seal(Ingress::HomeSocket, peer, stream);
-                Some(Box::pin(async move { emissary.serve(sealed).await }))
-            }
-            On::Host(listener) => {
-                let (stream, _) = listener.accept().await?;
-                let _ = stream.set_nodelay(true);
-                let opus = self.opus.clone();
-                Some(Box::pin(async move { opus.serve_host(stream).await }))
-            }
-        })
-    }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/listen.rs"]
+mod tests;

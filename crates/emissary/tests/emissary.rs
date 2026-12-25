@@ -5,6 +5,11 @@
 //! what a kernel's socket carries, what an open frame may ask, and what goes
 //! through a paired chat.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 #[path = "emissary/chat.rs"]
 mod chat;
 #[path = "emissary/frames.rs"]

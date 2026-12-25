@@ -4,6 +4,11 @@
 //! The teller's client at a socket, against a teller that holds no key and
 //! answers what each test says, frame by frame.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

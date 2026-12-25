@@ -28,6 +28,44 @@ export async function until(what, check, most = WAIT_MS) {
   }
 }
 
+/** Resolves to what `waited` does, unless that takes more than `most` ms: then it rejects, naming `what` never came. */
+export function within(waited, what, most = WAIT_MS) {
+  let late;
+  const never = new Promise((_, reject) => (late = setTimeout(() => reject(new Error(`never: ${what}`)), most)));
+  return Promise.race([waited, never]).finally(() => clearTimeout(late));
+}
+
+/** What ends each browser that is open, so that a proof cut short leaves none. */
+const open = new Set();
+
+/**
+ * Runs a proof: `run(keep)` to its end, to what it throws, to `deadline` ms or
+ * to a signal, whichever comes first. Then everything it gave to `keep` is
+ * closed, last first, and every browser ended, and the process exits saying
+ * how it went. Nothing a proof started outlasts it.
+ */
+export async function proof(run, deadline = 180_000) {
+  const kept = [];
+  let ending;
+  const end = (status) =>
+    (ending ??= (async () => {
+      for (const held of kept.reverse()) await within(held.close(), "its end", 10_000).catch(() => {});
+      await Promise.all([...open].map((ends) => ends().catch(() => {})));
+      process.exit(status);
+    })());
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => void end(130));
+  const late = setTimeout(() => {
+    console.error(`\nFAILED: not done after ${deadline} ms`);
+    void end(1);
+  }, deadline);
+  const failed = await run((held) => (kept.push(held), held)).then(
+    () => false,
+    (why) => (console.error(why), true),
+  );
+  clearTimeout(late);
+  await end(failed ? 1 : 0);
+}
+
 /** Opens a browser with one page, started with `flags` beside its own. One that does not open leaves nothing behind. */
 export async function browser({ flags = [] } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
@@ -43,12 +81,14 @@ export async function browser({ flags = [] } = {}) {
   }).finally(() => (over = true));
   /** Ends the browser, whether or not it ends when it is asked to, and drops its profile. */
   async function ends() {
+    open.delete(ends);
     chrome.kill();
     const stays = setTimeout(() => chrome.kill("SIGKILL"), 5_000);
     await exited;
     clearTimeout(stays);
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+  open.add(ends);
   try {
     return await Promise.race([opened(profile, () => over, ends), fails]);
   } catch (why) {
@@ -134,11 +174,13 @@ async function opened(profile, isOver, ends) {
 
   /** Calls `fn` with `args` in a page's own script context. Its source is sent as it is written, and its arguments as values. */
   async function run(sessionId, executionContextId, fn, args = []) {
-    const { result, exceptionDetails } = await send(
+    const called = send(
       "Runtime.callFunctionOn",
       { functionDeclaration: fn.toString(), executionContextId, arguments: args.map((value) => ({ value })), awaitPromise: true, returnByValue: true },
       sessionId,
     );
+    // What is called in a page may wait for what never comes there.
+    const { result, exceptionDetails } = await within(called, "the answer of what was called in a page");
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }

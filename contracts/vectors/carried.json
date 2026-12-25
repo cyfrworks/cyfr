@@ -1,0 +1,74 @@
+{
+  "comment": "The vectors this workspace holds to and has no copy of: every JSON file of folder, which other programs read where it is. contracts/gen (tests/contracts/carried.rs) holds this list to the folder and to the sources. files are each file by its name without .json, with the parts of the workspace that read it: no part that does not, and none that does is left out, so that whoever moves a file knows everyone who has to follow. awaited_by are the parts that are to be held to a group's files and may begin to read one. A part that has begun is passed while it is only here, and is written beside the file by whoever next changes this list: from then on it is missed when it is gone. Nothing here depends on the hosting application, and what it reads is its own to say. redrawn are those whose wire this workspace has a shape of its own for, which none of it takes on: no file of theirs is brought along. beside are what is in folder and is no vector.",
+  "folder": "tests/fixtures",
+  "groups": [
+    {"pins": "What the control plane and Locus say to each other", "awaited_by": ["crates/opus", "crates/prima"], "files": {
+      "authority_wire": ["crates/compendium", "crates/prima"],
+      "guest_error": ["crates/prima"],
+      "host_api": ["crates/opus", "crates/prima"],
+      "instance_wire": ["crates/prima"],
+      "keeper_protocol": ["crates/prima"],
+      "locus_pool": ["crates/prima"],
+      "locus_roles": [],
+      "locus_settings": [],
+      "locus_test_control": [],
+      "runner_control": [],
+      "runner_relay": [],
+      "wire_json": ["crates/prima"],
+      "worker_api": ["crates/prima"],
+      "worker_auth": ["crates/prima"]
+    }},
+    {"pins": "Builds, programs and their drivers", "awaited_by": ["crates/opus", "crates/prima"], "files": {
+      "brain_wire": [],
+      "browser_frames": [],
+      "locus_backends": [],
+      "locus_builds": [],
+      "program_logins": []
+    }},
+    {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima", "web/prism/sdk"], "files": {
+      "canvas_shape": [],
+      "cards_stream": [],
+      "entry_refs": ["contracts/gen", "crates/prima"],
+      "feed": [],
+      "json_form": ["crates/prima"],
+      "layout": [],
+      "model_chat": ["crates/aqua-core", "crates/prima"],
+      "prose_links": [],
+      "reagent_features": [],
+      "tincture_wire": []
+    }},
+    {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
+      "addresses": [],
+      "app_sign_in": [],
+      "confirm_words": [],
+      "confirmation": ["crates/prima"],
+      "confirmation_pending": [],
+      "device": [],
+      "device_cert": [],
+      "device_unlock": [],
+      "directory_wire": ["crates/sanctum", "scripts/v2"],
+      "identity": ["crates/prima"],
+      "invitation_qr": [],
+      "login_directory": [],
+      "recovery_code": [],
+      "registry_wire": [],
+      "sign_in": ["crates/prima"]
+    }},
+    {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
+      "access": [],
+      "desktop-process": [],
+      "link": [],
+      "link_code": [],
+      "release_manifest": [],
+      "restore_barrier": []
+    }},
+    {"pins": "What an agent speaks", "awaited_by": ["crates/emissary", "crates/prima"], "files": {
+      "mcp_wire": ["contracts/gen", "crates/prima"]
+    }},
+    {"pins": "What the command line is generated from", "awaited_by": [], "files": {
+      "operation_contract": []
+    }}
+  ],
+  "redrawn": ["cards_stream", "login_directory", "operation_contract", "tincture_wire"],
+  "beside": ["residue-canary.go"]
+}

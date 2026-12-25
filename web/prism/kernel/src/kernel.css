@@ -29,7 +29,11 @@ h2 { margin: 0 0 8px; font-size: 1.15rem; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0; }
 dt { color: var(--quiet); }
 dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-dd.untrusted { font-family: ui-monospace, monospace; border-left: 3px solid var(--line); padding-left: 8px; }
+.untrusted { font-family: ui-monospace, monospace; border-left: 3px solid var(--line); padding-left: 8px; }
+pre { margin: 12px 0; max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.from { margin: 0 0 4px; color: var(--quiet); font-family: ui-monospace, monospace; }
+code { overflow-wrap: anywhere; }
+dialog.secret { border: 2px solid var(--accent); }
 label { display: grid; gap: 2px; margin: 8px 0; }
 label span { color: var(--quiet); }
 input, select, button { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }

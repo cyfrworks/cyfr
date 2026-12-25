@@ -7,7 +7,15 @@
 //! Every call's arguments are on lines of their own and no line holds a
 //! comment after code, so what is written is what gofmt writes.
 
+use serde_json::json;
+
 use crate::model::{Family, Operation, Type, pascal};
+
+/// `text` as a string of Go's. JSON spells one with none but Go's own
+/// escapes.
+fn quoted(text: &str) -> String {
+    json!(text).to_string()
+}
 
 pub fn fragment(family: &Family) -> String {
     let operations: Vec<&Operation> = family.operations.iter().filter(|op| op.cli).collect();
@@ -23,8 +31,9 @@ pub fn fragment(family: &Family) -> String {
     for op in &operations {
         let name = pascal(&op.name);
         out += &format!(
-            "\n// {name}: {}\nconst {name} = {:?}\n",
-            op.summary, op.name
+            "\n// {name}: {}\nconst {name} = {}\n",
+            op.summary,
+            quoted(&op.name)
         );
     }
     out += "\nfunc init() {\n";
@@ -42,11 +51,12 @@ fn call(family: &Family, op: &Operation) -> String {
     };
     let words = &op.words;
     let mut out = format!(
-        "\tadd(\n\t\t{}, {:?}, {:?}, {:?}, {confirm:?},\n",
+        "\tadd(\n\t\t{}, {}, {}, {}, {},\n",
         pascal(&op.name),
-        words.title,
-        op.summary,
-        op.replay,
+        quoted(&words.title),
+        quoted(&op.summary),
+        quoted(&op.replay),
+        quoted(confirm),
     );
     for field in &op.args.fields {
         let label = words
@@ -63,12 +73,17 @@ fn call(family: &Family, op: &Operation) -> String {
             Type::Ref(_) => unreachable!("a resolved type is no reference"),
         };
         let choices = match family.resolved(&field.kind) {
-            Type::Enum(values) => values.iter().map(|value| format!(", {value:?}")).collect(),
+            Type::Enum(values) => {
+                let values = values.iter();
+                values.map(|value| format!(", {}", quoted(value))).collect()
+            }
             _ => String::new(),
         };
         out += &format!(
-            "\t\targument({:?}, {kind:?}, {}, {label:?}{choices}),\n",
-            field.name, field.required
+            "\t\targument({}, {kind:?}, {}, {}{choices}),\n",
+            quoted(&field.name),
+            field.required,
+            quoted(label)
         );
     }
     out + "\t)\n"

@@ -14,7 +14,6 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use opus::{EgressPolicy, LocusEndpoint};
-use prima::HomeId;
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
@@ -22,25 +21,91 @@ use prima::locus::envelope;
 use prima::locus::worker::Root;
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::secret::Secret;
+use prima::{HomeId, Ingress};
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject as _;
 
 use crate::opening::Stop;
 
 /// The one version of the document there is.
-const VERSION: u64 = 1;
-const MAX_BYTES: u64 = 256 * 1024;
+pub(crate) const VERSION: u64 = 1;
+pub(crate) const MAX_BYTES: u64 = 256 * 1024;
 
-/// The names a listener answers to, and where it listens.
+/// Where a listener listens.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Loopback {
-    pub(crate) bind: SocketAddr,
+pub(crate) enum At {
+    Address(SocketAddr),
+    /// A socket that the home makes there.
+    Socket(PathBuf),
+    /// A socket that whoever started the home made, and listens at for it:
+    /// the number of the descriptor it was handed over as.
+    Given(u32),
+}
+
+/// One way in, and the names the home answers to on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listener {
+    pub(crate) ingress: Ingress,
+    pub(crate) at: At,
     pub(crate) hosts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HomeSocket {
-    pub(crate) socket: PathBuf,
-    pub(crate) hosts: Vec<String>,
+/// Where the bytes of a home's blobs are.
+pub(crate) enum Blobs {
+    Folder(PathBuf),
+    Bucket(
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "this release opens no home whose blobs are in one"
+            )
+        )]
+        Bucket,
+    ),
 }
+
+/// A bucket of an object store, and the machine's key to it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "this release opens no home whose blobs are in one"
+    )
+)]
+pub(crate) struct Bucket {
+    pub(crate) name: String,
+    pub(crate) region: String,
+    /// None for the region's own at AWS.
+    pub(crate) endpoint: Option<Home>,
+    /// What every object's name begins with.
+    pub(crate) prefix: Option<String>,
+    /// Whether the bucket is in the path of a request and not in its host.
+    pub(crate) path_style: bool,
+    pub(crate) access_key_id: String,
+    pub(crate) secret_access_key: Secret<String>,
+}
+
+/// How much there may be at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Limits {
+    /// The most connections of one listener.
+    pub(crate) connections: usize,
+    /// The most of them that are one peer's.
+    pub(crate) of_a_peer: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            connections: 1_024,
+            of_a_peer: 512,
+        }
+    }
+}
+
+/// The most either may be said to be.
+const MAX_CONNECTIONS: usize = 65_536;
 
 /// One home's description. It is read once, whole, and nothing overrides a
 /// field of it.
@@ -55,8 +120,13 @@ pub(crate) struct Description {
     /// Who may vouch for that address beside the public authorities, each as
     /// PEM.
     pub(crate) directory_roots: Vec<String>,
-    pub(crate) loopback: Option<Loopback>,
-    pub(crate) home: Option<HomeSocket>,
+    /// One at least, and none twice.
+    pub(crate) listeners: Vec<Listener>,
+    /// Who the proxy's listener lets in. Empty for a home that has none.
+    pub(crate) trusted_proxies: Vec<IpAddr>,
+    /// None for the home's own folder.
+    pub(crate) blobs: Option<Blobs>,
+    pub(crate) limits: Limits,
     /// The folder of the screen's files. None for a home that shows none.
     pub(crate) prism: Option<PathBuf>,
     /// The release's seed folder. None for a home whose athanors begin empty.
@@ -147,11 +217,20 @@ fn texts(value: Value) -> Option<Vec<String>> {
     }
 }
 
-/// A path from the root, with no step back in it.
+/// A path from the root, with no step back in it and nothing that no path
+/// has.
 fn path(value: Value) -> Option<PathBuf> {
-    let path = PathBuf::from(text(value)?);
+    let path = PathBuf::from(text(value).filter(|it| !it.contains('\0'))?);
     let back = path.components().any(|it| it.as_os_str() == "..");
     (path.is_absolute() && !back).then_some(path)
+}
+
+/// The most bytes the path of a socket spans: the kernel keeps 108, the NUL
+/// at its end among them.
+pub(crate) const MAX_SOCKET_PATH_BYTES: usize = 107;
+
+fn socket_path(value: Value) -> Option<PathBuf> {
+    path(value).filter(|it| it.as_os_str().len() <= MAX_SOCKET_PATH_BYTES)
 }
 
 fn socket_address(value: Value) -> Option<SocketAddr> {
@@ -183,13 +262,41 @@ fn hosts(value: Value) -> Option<Vec<String>> {
     (held && hosts.iter().all(|host| is_host(host))).then_some(hosts)
 }
 
+/// One address at least, each of a machine on a network of its own and none
+/// twice. A proxy that is on none reaches the home by no such network.
+fn proxies(value: Value) -> Option<Vec<IpAddr>> {
+    let one = |text: String| text.parse().ok().filter(|it: &IpAddr| is_internal(*it));
+    let proxies: Option<Vec<IpAddr>> = texts(value)?.into_iter().map(one).collect();
+    let proxies = proxies?;
+    let each: BTreeSet<_> = proxies.iter().map(IpAddr::to_canonical).collect();
+    (!proxies.is_empty() && each.len() == proxies.len()).then_some(proxies)
+}
+
+/// The number of a descriptor. The first three are a process's own.
+fn descriptor_number(value: Value) -> Option<u32> {
+    let number = u32::try_from(value.as_integer()?).ok()?;
+    (number > 2 && i32::try_from(number).is_ok()).then_some(number)
+}
+
 const HOSTS: &str = "is not a list of host names, each once";
+const HOST: &str = "is not a list of the one name the home has there";
 const PATH: &str = "is not a path from the root";
+const SOCKET: &str = "is not a path from the root, of 107 bytes at the most";
 const ADDRESS: &str = "is not an address and a port";
+const DESCRIPTOR: &str = "is not a descriptor's number";
+
+/// Certificates in PEM, one at least in each.
+fn roots(value: Value) -> Option<Vec<String>> {
+    let is_one = |pem: &String| {
+        let mut each = CertificateDer::pem_slice_iter(pem.as_bytes()).peekable();
+        each.peek().is_some() && each.all(|root| root.is_ok())
+    };
+    texts(value).filter(|roots| roots.iter().all(is_one))
+}
 
 /// Where the document is: a file, or a descriptor this process was started
-/// with.
-fn open(source: &str) -> Result<File, Stop> {
+/// with, which has its number.
+fn open(source: &str) -> Result<(File, Option<u32>), Stop> {
     let Some(number) = source.strip_prefix("fd:") else {
         let file = Path::new(source);
         let unread = |_| refused(format!("the description at {source} cannot be read"));
@@ -197,35 +304,92 @@ fn open(source: &str) -> Result<File, Stop> {
         if !about.is_file() {
             return Err(refused(format!("the description at {source} is no file")));
         }
-        return File::open(file).map_err(unread);
+        return File::open(file).map(|file| (file, None)).map_err(unread);
     };
     let number: u32 = number
         .parse()
         .map_err(|_| refused("--description is a path, or fd: and a number"))?;
-    descriptor(number, File::options().read(true))
+    // Read to its end, a pipe this process could write to would have none.
+    is_alone(number, End::Read)?;
+    Ok((descriptor(number, End::Read)?, Some(number)))
+}
+
+/// Which end of a pipe a descriptor is to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    Read,
+    Written,
+}
+
+/// Fails if another descriptor of this process is the other end of the pipe
+/// that `number` is the end `end` of, whatever it was handed over for. A
+/// second one of the same end does no harm.
+pub(crate) fn is_alone(number: u32, end: End) -> Result<(), Stop> {
+    let all = Path::new("/proc/self/fd");
+    let pipe = |at: &Path| {
+        let about = std::fs::metadata(at).ok()?;
+        let is_pipe = about.file_type().is_fifo();
+        is_pipe.then(|| (about.dev(), about.ino()))
+    };
+    let its = all.join(number.to_string());
+    let Some(own) = pipe(&its) else {
+        return Ok(());
+    };
+    let other = match end {
+        End::Read => 0o200,
+        End::Written => 0o400,
+    };
+    let unlisted = |_| refused("the descriptors this was started with cannot be looked at");
+    for one in std::fs::read_dir(all).map_err(unlisted)? {
+        let at = one.map_err(unlisted)?.path();
+        let open_for = std::fs::symlink_metadata(&at).map_or(0, |about| about.mode());
+        if at != its && open_for & other != 0 && pipe(&at) == Some(own) {
+            let name = at.file_name().unwrap_or_default().display();
+            let why = format!("descriptor {number} is of a pipe whose other end is {name}");
+            return Err(refused(why));
+        }
+    }
+    Ok(())
 }
 
 /// The descriptor `number`, opened anew: safe code has no other way to one
 /// it was only handed, and none to close that one, which stays open for as
 /// long as the process does. A pipe is its maker's own, so whoever starts
 /// this as another user gives it to that user first.
-pub(crate) fn descriptor(number: u32, how: &std::fs::OpenOptions) -> Result<File, Stop> {
-    let opened = how.open(format!("/proc/self/fd/{number}"));
-    opened.map_err(|why| {
+///
+/// One of a pipe's other end, or of both, is refused: for as long as this
+/// process has it, the pipe never ends for whoever waits for that.
+pub(crate) fn descriptor(number: u32, end: End) -> Result<File, Stop> {
+    let at = format!("/proc/self/fd/{number}");
+    let unopened = |why: std::io::Error| {
         refused(match why.kind() {
             std::io::ErrorKind::PermissionDenied => {
                 format!("descriptor {number} belongs to another user than the home's")
             }
             _ => format!("descriptor {number} cannot be opened"),
         })
-    })
+    };
+    // What it is open for is what the link to it may be used for.
+    let open_for = std::fs::symlink_metadata(&at).map_err(unopened)?.mode() & 0o600;
+    let is_pipe = std::fs::metadata(&at).is_ok_and(|about| about.file_type().is_fifo());
+    let (used_for, said) = match end {
+        End::Read => (0o400, "read from"),
+        End::Written => (0o200, "written to"),
+    };
+    if is_pipe && open_for != used_for {
+        let why = format!("descriptor {number} is not the end of a pipe that is {said}");
+        return Err(refused(why));
+    }
+    let mut how = File::options();
+    how.read(end == End::Read).write(end == End::Written);
+    how.open(&at).map_err(unopened)
 }
 
 impl Description {
     /// The description `source` names: a path, or `fd:` and the number of a
     /// descriptor. It is read once.
     pub(crate) fn read(source: &str) -> Result<Self, Stop> {
-        let file = open(source)?;
+        let (file, number) = open(source)?;
         let about = file
             .metadata()
             .map_err(|_| refused("the description cannot be read"))?;
@@ -248,13 +412,14 @@ impl Description {
         if bytes.expose_secret().len() as u64 > MAX_BYTES {
             return Err(refused("the description is too large"));
         }
-        let description = Self::of(bytes.expose_secret())?;
+        let description = Self::of(bytes.expose_secret(), number)?;
         description.is_the_users_own()?;
         Ok(description)
     }
 
-    /// What the document `bytes` says, held to itself.
-    fn of(bytes: &[u8]) -> Result<Self, Stop> {
+    /// What the document `bytes` says, held to itself and to the number of
+    /// the descriptor it came by, if it came by one.
+    fn of(bytes: &[u8], by: Option<u32>) -> Result<Self, Stop> {
         // A member that is there twice does not read either.
         let document =
             json::read(bytes).map_err(|_| refused("the description is no JSON document"))?;
@@ -264,44 +429,22 @@ impl Description {
         let home_id = |value| HomeId::parse(&text(value)?).ok();
         let home_id = fields.need("home_id", "is not a home's id", home_id)?;
         let folder = fields.need("folder", PATH, path)?;
-        let teller = fields.need("teller", PATH, path)?;
+        let teller = fields.need("teller", SOCKET, socket_path)?;
         let directory = |value| Address::parse(&text(value)?);
         let directory = fields.need("directory", "is not an http or https address", directory)?;
 
-        let listeners = fields.need("listeners", "is no object", Some)?;
-        let mut listeners = Fields::of("listeners.", listeners)?;
-        let loopback = listeners.may("loopback", "", Some)?.map(|value| {
-            let mut fields = Fields::of("listeners.loopback.", value)?;
-            let loopback = Loopback {
-                bind: fields.need("bind", ADDRESS, socket_address)?,
-                hosts: fields.need("hosts", HOSTS, hosts)?,
-            };
-            if !loopback.bind.ip().is_loopback() {
-                return Err(fields.wrong("bind", "is not an address of this machine alone"));
+        let listeners = listeners(fields.need("listeners", "", Some)?)?;
+        let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
+        let trusted = "is not a list of addresses of a network of its own, each once";
+        let trusted = fields.may("trusted_proxies", trusted, proxies)?;
+        match (listeners.iter().any(is_proxy), &trusted) {
+            (true, None) => {
+                let why = "is missing: a proxy is listened for, and none is trusted";
+                return Err(fields.wrong("trusted_proxies", why));
             }
-            fields.end().map(|()| loopback)
-        });
-        let loopback = loopback.transpose()?;
-        let home = listeners.may("home", "", Some)?.map(|value| {
-            let mut fields = Fields::of("listeners.home.", value)?;
-            let home = HomeSocket {
-                socket: fields.need("socket", PATH, path)?,
-                hosts: fields.need("hosts", HOSTS, hosts)?,
-            };
-            fields.end().map(|()| home)
-        });
-        let home = home.transpose()?;
-        listeners.end()?;
-        match (&loopback, &home) {
-            (None, None) => {
-                return Err(refused("the description: listeners has none of them"));
-            }
-            (Some(loopback), Some(home)) => {
-                let twice = loopback.hosts.iter().find(|host| home.hosts.contains(host));
-                if let Some(host) = twice {
-                    let why = format!("the description: {host} is served by two listeners");
-                    return Err(refused(why));
-                }
+            (false, Some(_)) => {
+                let why = "is for a proxy, and none is listened for";
+                return Err(fields.wrong("trusted_proxies", why));
             }
             _ => {}
         }
@@ -315,26 +458,32 @@ impl Description {
         let locus = fields.may("locus", "", Some)?;
         let locus = locus.map(|locus| endpoint(locus, &private_hosts));
         let (locus, host_bind) = locus.transpose()?.unzip();
-        let status_fd = |value: Value| {
-            let number = u32::try_from(value.as_integer()?).ok()?;
-            // The first three are a process's own.
-            (number > 2).then_some(number)
-        };
+        let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
+        let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
+        let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
+        let mut places = vec![("teller".to_owned(), At::Socket(teller.clone()))];
+        places.extend(by.map(|number| ("--description".to_owned(), At::Given(number))));
+        places.extend(listeners.iter().map(|it| (it.member(), it.at.clone())));
+        places.extend(host_bind.map(|bind| ("locus.host_bind".to_owned(), At::Address(bind))));
+        places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
+        apart(&places)?;
         let description = Self {
             home_id,
             folder,
             teller,
             directory,
             directory_roots: fields
-                .may("directory_roots", "is not a list of certificates", texts)?
+                .may("directory_roots", "is not a list of certificates", roots)?
                 .unwrap_or_default(),
-            loopback,
-            home,
+            listeners,
+            trusted_proxies: trusted.unwrap_or_default(),
+            blobs,
+            limits: limits.unwrap_or_default(),
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,
             telegram_api: fields.may("telegram_api", "is no address", text)?,
             private_hosts,
-            status_fd: fields.may("status_fd", "is not a descriptor's number", status_fd)?,
+            status_fd,
             locus,
             host_bind,
         };
@@ -369,6 +518,172 @@ impl Description {
         }
         Ok(())
     }
+}
+
+impl Listener {
+    fn name(&self) -> &'static str {
+        match self.ingress {
+            Ingress::Loopback => "loopback",
+            Ingress::Proxy => "proxy",
+            Ingress::Tunnel => "tunnel",
+            Ingress::HomeSocket => "home",
+        }
+    }
+
+    /// The member that says where it is.
+    pub(crate) fn member(&self) -> String {
+        let at = match self.at {
+            At::Address(_) => "bind",
+            At::Socket(_) => "socket",
+            At::Given(_) => "fd",
+        };
+        format!("listeners.{}.{at}", self.name())
+    }
+}
+
+/// Every listener there is, one at least.
+fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
+    let mut fields = Fields::of("listeners.", value)?;
+    let mut all: Vec<Listener> = Vec::new();
+    for (name, of, ingress) in [
+        ("loopback", "listeners.loopback.", Ingress::Loopback),
+        ("proxy", "listeners.proxy.", Ingress::Proxy),
+        ("tunnel", "listeners.tunnel.", Ingress::Tunnel),
+        ("home", "listeners.home.", Ingress::HomeSocket),
+    ] {
+        let Some(value) = fields.may(name, "", Some)? else {
+            continue;
+        };
+        let mut fields = Fields::of(of, value)?;
+        let at = match ingress {
+            Ingress::Loopback | Ingress::Proxy => {
+                let bind = fields.need("bind", ADDRESS, socket_address)?;
+                // What is said there is said in the clear.
+                if ingress == Ingress::Loopback && !bind.ip().is_loopback() {
+                    return Err(fields.wrong("bind", "is not an address of this machine alone"));
+                }
+                if !is_internal(bind.ip()) {
+                    let why = "is not an address of a network of its own";
+                    return Err(fields.wrong("bind", why));
+                }
+                At::Address(bind)
+            }
+            Ingress::Tunnel => At::Socket(fields.need("socket", SOCKET, socket_path)?),
+            Ingress::HomeSocket => {
+                let given = fields.may("fd", DESCRIPTOR, descriptor_number)?;
+                match (fields.may("socket", SOCKET, socket_path)?, given) {
+                    (Some(path), None) => At::Socket(path),
+                    (None, Some(number)) => At::Given(number),
+                    (Some(_), Some(_)) => return Err(fields.wrong("fd", "is beside a socket")),
+                    (None, None) => {
+                        return Err(fields.wrong("socket", "is missing, and so is fd"));
+                    }
+                }
+            }
+        };
+        let hosts = match ingress {
+            // Whoever is at the other end has one name for each home.
+            Ingress::HomeSocket => {
+                let one = |value| hosts(value).filter(|hosts| hosts.len() == 1);
+                fields.need("hosts", HOST, one)?
+            }
+            _ => fields.need("hosts", HOSTS, hosts)?,
+        };
+        fields.end()?;
+        let served = all.iter().flat_map(|other| &other.hosts);
+        if let Some(host) = served.into_iter().find(|host| hosts.contains(host)) {
+            let why = format!("the description: listeners has two that serve {host}");
+            return Err(refused(why));
+        }
+        all.push(Listener { ingress, at, hosts });
+    }
+    fields.end()?;
+    if all.is_empty() {
+        return Err(refused("the description: listeners has none of them"));
+    }
+    Ok(all)
+}
+
+/// Fails if two of `places`, each with the member that names it, are one.
+/// The later would find the earlier there, or take its place.
+fn apart(places: &[(String, At)]) -> Result<(), Stop> {
+    for (nth, (name, at)) in places.iter().enumerate() {
+        // Whichever port is free is another each time.
+        let any = matches!(at, At::Address(bind) if bind.port() == 0);
+        let same = places.iter().take(nth).find(|(_, other)| other == at);
+        if let Some((other, _)) = same.filter(|_| !any) {
+            return Err(refused(format!(
+                "the description: {name} is where {other} is"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn blobs(value: Value) -> Result<Blobs, Stop> {
+    let mut fields = Fields::of("blobs.", value)?;
+    let folder = fields.may("path", PATH, path)?;
+    let bucket = fields.may("s3", "", Some)?.map(bucket).transpose()?;
+    fields.end()?;
+    match (folder, bucket) {
+        (Some(folder), None) => Ok(Blobs::Folder(folder)),
+        (None, Some(bucket)) => Ok(Blobs::Bucket(bucket)),
+        (Some(_), Some(_)) => Err(refused("the description: blobs has two places")),
+        (None, None) => Err(refused("the description: blobs has no place")),
+    }
+}
+
+fn bucket(value: Value) -> Result<Bucket, Stop> {
+    let mut fields = Fields::of("blobs.s3.", value)?;
+    let name = |value| text(value).filter(|it| (3..=63).contains(&it.len()) && is_host(it));
+    let region = |value| text(value).filter(|it| !it.contains('.') && is_host(it));
+    let endpoint = |value| Home::parse(&text(value)?);
+    let prefix = |value| {
+        let is_part = |part: &str| !["", ".", ".."].contains(&part);
+        let held = |it: &String| it.split('/').all(is_part) && !it.contains(char::is_control);
+        text(value).filter(held)
+    };
+    let is_key = |it: &String| it.bytes().all(|b| b.is_ascii_graphic());
+    let secret = |value| {
+        let secret = Secret::new(text(value)?);
+        is_key(secret.expose_secret()).then_some(secret)
+    };
+    let bucket = Bucket {
+        name: fields.need("bucket", "is not a bucket's name", name)?,
+        region: fields.need("region", "is not a region's name", region)?,
+        endpoint: fields.may("endpoint", "is not an http or https origin", endpoint)?,
+        prefix: fields.may("prefix", "is not what a name begins with", prefix)?,
+        path_style: fields
+            .may("path_style", "is not true or false", |it| it.as_bool())?
+            .unwrap_or_default(),
+        access_key_id: fields.need("access_key_id", "is not a key's id", |value| {
+            text(value).filter(is_key)
+        })?,
+        secret_access_key: fields.need("secret_access_key", "is not a key", secret)?,
+    };
+    fields.end()?;
+    Ok(bucket)
+}
+
+fn limits(value: Value) -> Result<Limits, Stop> {
+    let mut fields = Fields::of("limits.", value)?;
+    let why = "is not a number from 1 to 65536";
+    let count = |value: Value| {
+        let count = usize::try_from(value.as_integer()?).ok();
+        count.filter(|count| (1..=MAX_CONNECTIONS).contains(count))
+    };
+    let usual = Limits::default();
+    let connections = fields.may("connections", why, count)?;
+    let connections = connections.unwrap_or(usual.connections);
+    let of_a_peer = fields.may("peer_connections", why, count)?;
+    if of_a_peer.is_some_and(|of_a_peer| of_a_peer > connections) {
+        return Err(fields.wrong("peer_connections", "is more than a listener has room for"));
+    }
+    fields.end()?;
+    Ok(Limits {
+        connections,
+        of_a_peer: of_a_peer.unwrap_or(usual.of_a_peer.min(connections)),
+    })
 }
 
 /// The home's Locus, and the address its runners call the home back at.
@@ -415,278 +730,5 @@ fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, So
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use std::io::Write as _;
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt};
-
-    use super::*;
-
-    const HOME: &str = "abcdefghijklmnop";
-
-    /// The least a home is told.
-    pub(crate) fn least() -> serde_json::Value {
-        serde_json::json!({
-            "version": 1,
-            "home_id": HOME,
-            "folder": "/nowhere/home",
-            "teller": "/nowhere/run/teller.sock",
-            "directory": "https://accounts.example",
-            "listeners": { "loopback": { "bind": "127.0.0.1:0", "hosts": ["localhost"] } },
-        })
-    }
-
-    /// The description `text` is, wherever its folder may be.
-    pub(crate) fn described(text: &serde_json::Value) -> Result<Description, Stop> {
-        Description::of(text.to_string().as_bytes())
-    }
-
-    /// `least` with `member`, by its dotted path, as `value`, or without it.
-    fn with(member: &str, value: Option<serde_json::Value>) -> serde_json::Value {
-        let mut whole = least();
-        let mut at = &mut whole;
-        let mut steps = member.split('.').peekable();
-        while let Some(step) = steps.next() {
-            if steps.peek().is_none() {
-                match value {
-                    Some(value) => at[step] = value,
-                    None => drop(at.as_object_mut().unwrap().remove(step)),
-                }
-                break;
-            }
-            at = &mut at[step];
-        }
-        whole
-    }
-
-    fn why(text: &serde_json::Value) -> String {
-        match described(text) {
-            Err(Stop::Refused(why)) => why,
-            other => panic!("{:?}", other.map(drop)),
-        }
-    }
-
-    fn locus() -> serde_json::Value {
-        serde_json::json!({
-            "worker": "http://127.0.0.1:4100", "service": "wrk_home",
-            "host_api": "http://127.0.0.1:4001", "host_bind": "127.0.0.1:4001",
-            "secret": "07".repeat(32),
-        })
-    }
-
-    #[test]
-    fn what_a_home_is_told_is_all_it_knows() {
-        let least = described(&least()).ok().unwrap();
-        assert_eq!(least.home_id.to_string(), HOME);
-        assert_eq!(least.directory.as_str(), "https://accounts.example");
-        assert!(least.home.is_none() && least.locus.is_none() && least.prism.is_none());
-        assert!(least.status_fd.is_none() && least.egress().private_hosts.is_empty());
-
-        let mut whole = with("directory", Some("http://127.0.0.1:4500/at".into()));
-        for (member, value) in [
-            ("directory_roots", serde_json::json!(["a certificate"])),
-            ("prism", "/opt/cyfr/prism".into()),
-            ("seed", "/opt/cyfr/seed".into()),
-            ("telegram_api", "https://bots.example/".into()),
-            (
-                "private_hosts",
-                serde_json::json!(["models.lan", "10.0.0.7"]),
-            ),
-            ("status_fd", 5.into()),
-            ("locus", locus()),
-        ] {
-            whole[member] = value;
-        }
-        whole["listeners"]["home"] =
-            serde_json::json!({ "socket": "/run/cyfr/http.sock", "hosts": ["home.example"] });
-        let whole = described(&whole).ok().unwrap();
-        assert_eq!(whole.status_fd, Some(5));
-        assert_eq!(whole.home.as_ref().unwrap().hosts, ["home.example"]);
-        assert_eq!(whole.egress().private_hosts, ["models.lan", "10.0.0.7"]);
-        let own: Vec<_> = whole.egress().own.iter().map(ToString::to_string).collect();
-        assert_eq!(own, ["127.0.0.1/32", "127.0.0.1/32"]);
-        assert_eq!(whole.host_bind.unwrap().port(), 4001);
-        assert_eq!(whole.locus.unwrap().service, "wrk_home");
-    }
-
-    #[test]
-    fn what_does_not_read_is_refused_by_name() {
-        use serde_json::Value::Null;
-        let long = |n: usize| serde_json::Value::from("x".repeat(n));
-        for (member, value) in [
-            ("version", Some(2.into())),
-            ("version", Some("1".into())),
-            ("home_id", Some("HOME".into())),
-            ("folder", Some("home".into())),
-            ("folder", Some("/var/../etc".into())),
-            ("teller", Some(Null)),
-            ("directory", Some("accounts.example".into())),
-            ("directory", Some("ftp://accounts.example".into())),
-            ("directory", Some("https://accounts.example/?a".into())),
-            ("listeners.loopback.bind", Some("0.0.0.0:4000".into())),
-            ("listeners.loopback.bind", Some("192.0.2.1:4000".into())),
-            ("listeners.loopback.bind", Some("localhost:4000".into())),
-            ("listeners.loopback.hosts", Some(serde_json::json!([]))),
-            (
-                "listeners.loopback.hosts",
-                Some(serde_json::json!(["localhost", "localhost"])),
-            ),
-            (
-                "listeners.loopback.hosts",
-                Some(serde_json::json!(["localhost:4000"])),
-            ),
-            (
-                "listeners.loopback.hosts",
-                Some(serde_json::json!(["LOCALHOST"])),
-            ),
-            ("directory_roots", Some("a certificate".into())),
-            ("prism", Some("dist".into())),
-            ("private_hosts", Some(serde_json::json!(["*.lan"]))),
-            ("status_fd", Some(1.into())),
-            ("status_fd", Some("5".into())),
-            // What the document does not have at all.
-            ("teller_dir", Some("/x".into())),
-            ("listeners.proxy", Some(serde_json::json!({}))),
-            ("listeners.loopback.tls", Some(true.into())),
-            // And what it cannot be without.
-            ("version", None),
-            ("home_id", None),
-            ("folder", None),
-            ("teller", None),
-            ("directory", None),
-            ("listeners", None),
-            ("listeners.loopback.bind", None),
-            ("listeners.loopback.hosts", None),
-        ] {
-            let why = why(&with(member, value));
-            assert!(
-                why.starts_with(&format!("the description: {member} ")),
-                "{why}"
-            );
-        }
-        for (member, value) in [
-            ("worker", Some("https://127.0.0.1:4100".into())),
-            ("worker", Some("127.0.0.1:4100".into())),
-            ("service", Some("".into())),
-            ("host_api", None),
-            ("host_bind", Some("0.0.0.0:4001".into())),
-            ("host_bind", Some("93.184.215.14:4001".into())),
-            ("secret", Some(long(64))),
-            ("secret", Some("07".into())),
-            ("secret", None),
-            ("key", Some("07".into())),
-        ] {
-            let mut locus = locus();
-            match value {
-                Some(value) => locus[member] = value,
-                None => drop(locus.as_object_mut().unwrap().remove(member)),
-            }
-            let why = why(&with("locus", Some(locus)));
-            assert!(
-                why.starts_with(&format!("the description: locus.{member} ")),
-                "{why}"
-            );
-            // It names what is wrong and repeats none of it.
-            assert!(!why.contains("07") && !why.contains("xx"), "{why}");
-        }
-        let none = with("listeners", Some(serde_json::json!({})));
-        assert_eq!(why(&none), "the description: listeners has none of them");
-        let mut twice = least();
-        twice["listeners"]["home"] =
-            serde_json::json!({ "socket": "/run/http.sock", "hosts": ["localhost"] });
-        assert_eq!(
-            why(&twice),
-            "the description: localhost is served by two listeners"
-        );
-        for text in ["", "[]", "{", r#"{"version":1,"version":1}"#] {
-            assert!(Description::of(text.as_bytes()).is_err(), "{text}");
-        }
-    }
-
-    /// A folder of a test's own, gone when this is.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let name = format!("cyfrd-description-{name}-{}", std::process::id());
-            let folder = std::env::temp_dir().join(name);
-            let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
-            made.unwrap();
-            Self(folder)
-        }
-
-        /// A description of a home in this folder's `home`, in a file.
-        fn describes(&self, mode: u32) -> String {
-            let mut whole = least();
-            whole["folder"] = self.0.join("home").to_str().into();
-            let path = self.0.join("home.json");
-            let _ = std::fs::remove_file(&path);
-            std::fs::write(&path, whole.to_string()).unwrap();
-            // Whatever this process's own mask is.
-            std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
-            path.to_str().unwrap().to_owned()
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn a_homes_folder_and_its_description_are_its_users_alone() {
-        let scratch = Scratch::new("folder");
-        let refused = |source: &str| match Description::read(source) {
-            Err(Stop::Refused(why)) => why,
-            other => panic!("{:?}", other.map(drop)),
-        };
-        let source = scratch.describes(0o400);
-        assert!(refused(&source).ends_with("folder is not there"));
-        let home = scratch.0.join("home");
-        std::fs::write(&home, "").unwrap();
-        assert!(refused(&source).ends_with("folder is no folder"));
-        std::fs::remove_file(&home).unwrap();
-        std::fs::create_dir(&home).unwrap();
-        for mode in [0o755, 0o750, 0o1700, 0o500] {
-            std::fs::set_permissions(&home, PermissionsExt::from_mode(mode)).unwrap();
-            assert!(refused(&source).contains("0700"), "{mode:o}");
-        }
-        std::fs::set_permissions(&home, PermissionsExt::from_mode(0o700)).unwrap();
-        assert!(Description::read(&source).is_ok());
-
-        for mode in [0o600, 0o440, 0o404, 0o500, 0o4400] {
-            assert!(
-                refused(&scratch.describes(mode)).contains("0400"),
-                "{mode:o}"
-            );
-        }
-        assert!(refused("/nowhere/home.json").contains("cannot be read"));
-        assert!(refused(scratch.0.to_str().unwrap()).contains("is no file"));
-        assert!(refused("fd:x").contains("a number"));
-        assert!(refused("fd:9999").contains("9999 cannot be opened"));
-    }
-
-    #[test]
-    fn a_description_is_read_from_a_descriptor_it_was_handed() {
-        use std::os::fd::AsRawFd as _;
-        let scratch = Scratch::new("descriptor");
-        let made = std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(scratch.0.join("home"));
-        made.unwrap();
-        let path = scratch.describes(0o400);
-        let (mut read, mut write) = std::io::pipe().unwrap();
-        write.write_all(&std::fs::read(&path).unwrap()).unwrap();
-        drop(write);
-        let source = format!("fd:{}", read.as_raw_fd());
-        assert!(Description::read(&source).is_ok());
-        // There is nothing more in it, for whoever still holds it.
-        assert_eq!(read.read(&mut [0; 1]).unwrap(), 0);
-        assert!(Description::read(&source).is_err());
-        let file = File::open(&path).unwrap();
-        assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_ok());
-        // A file is held to its mode however it is handed over.
-        let file = File::open(scratch.describes(0o600)).unwrap();
-        assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_err());
-    }
-}
+#[path = "../tests/unit/description.rs"]
+pub(crate) mod tests;

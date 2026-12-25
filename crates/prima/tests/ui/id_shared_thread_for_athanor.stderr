@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/id_shared_thread_for_athanor.rs:10:13
+   |
+10 |     entered(thread);
+   |     ------- ^^^^^^ expected `AthanorId`, found `SharedThreadId`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: function defined here
+  --> tests/ui/id_shared_thread_for_athanor.rs:6:4
+   |
+ 6 | fn entered(_athanor: prima::AthanorId) {}
+   |    ^^^^^^^ --------------------------

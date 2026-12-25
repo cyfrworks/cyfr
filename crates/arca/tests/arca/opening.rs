@@ -4,8 +4,7 @@
 //! Who gets a home, and what is written to it before they do.
 
 use std::collections::BTreeMap;
-use std::fs::Permissions;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 
 use arca::{FileStanding, LeaseLost, OpenError};
 use prima::{Generation, HomeId, RestoreId};
@@ -21,12 +20,13 @@ fn open(folder: &Folder, floor: Option<u64>, clock: &Clock) -> Result<Opening, O
     testkit::opening_in(folder, floor, DOMAINS, clock)
 }
 
-/// Every file of the home, but for what SQLite shares between connections.
-/// That one is not even looked at: closing it would let go of their locks.
+/// Every file of the home, but for what SQLite shares between connections,
+/// and none of its blobs. That one is not even looked at: closing it would
+/// let go of their locks.
 fn files(folder: &Folder) -> BTreeMap<String, Vec<u8>> {
     let files = std::fs::read_dir(&**folder).unwrap();
     let files = files.map(|file| file.unwrap());
-    let kept = files.filter(|file| file.file_name() != "home.db-shm");
+    let kept = files.filter(|file| file.file_name() != "home.db-shm" && file.path().is_file());
     kept.map(|file| {
         let name = file.file_name().into_string().unwrap();
         (name, std::fs::read(file.path()).unwrap())
@@ -87,7 +87,7 @@ async fn every_opening_goes_on_from_the_last() {
     assert_eq!(count(&first.store).await, Err(StoreError::NotOwner));
     // All it wrote is in the one file.
     let left: Vec<_> = files(&folder).into_keys().collect();
-    assert_eq!(left, ["home.db", "lock"]);
+    assert_eq!(left, ["home.db", "lock", "reserve"]);
 
     let second = open(&folder, Some(1), &clock).unwrap();
     assert_eq!(second.standing, FileStanding::Continued);
@@ -137,10 +137,9 @@ async fn a_refusal_leaves_the_journal_of_a_home_that_was_cut_off() {
     let (folder, copy, clock) = (Folder::new(), Folder::new(), testkit::clock());
     let first = open(&folder, None, &clock).unwrap();
     note(&first.store, 1).await.unwrap();
-    std::fs::create_dir(&*copy).unwrap();
-    std::fs::set_permissions(&*copy, Permissions::from_mode(0o700)).unwrap();
+    made(&copy);
     for (name, bytes) in files(&folder) {
-        std::fs::write(copy.join(name), bytes).unwrap();
+        written(&copy.join(name), bytes);
     }
     let before = files(&copy);
     assert!(!before["home.db-wal"].is_empty());
@@ -268,8 +267,9 @@ async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
     assert_eq!(renewed, Err(LeaseLost));
     drop(free);
-    // It had begun in time, and nobody else can have had the home since.
-    assert_eq!(stuck.await.unwrap(), Ok(()));
+    // It had begun in time and ends too late, though nobody else can have had
+    // the home since.
+    assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
     // The renewal that was still waiting renews nothing.
     assert_eq!(note(&opening.store, 1).await, Err(StoreError::NotOwner));
 }
@@ -325,7 +325,8 @@ async fn a_lost_lease_is_told_of_as_its_time_ends() {
         let renews = async { (opening.lease.renew().await, Instant::now()) };
         let ((renewed, at), over) = soon(async { tokio::join!(renews, ends) }).await;
         drop(free);
-        stuck.await.unwrap().unwrap();
+        // What it held up ends too late to be kept.
+        assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
         assert_eq!(renewed, Err(LeaseLost));
         told.push(at.duration_since(over));
         if told.iter().any(|late| *late < Duration::from_millis(120)) {
@@ -360,18 +361,119 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
     assert_eq!(renewed, Err(LeaseLost));
 }
 
-/// An opening that took the home without the lock gets it when it can, so
-/// that a third does not take a living one for dead.
+/// Whoever writes just now keeps every other from beginning. One that lost the
+/// home is told that, and one that has it that it could not be written.
 #[tokio::test]
-async fn one_that_took_over_holds_the_lock_once_the_stale_one_is_gone() {
+async fn one_that_lost_the_home_is_told_so_though_the_file_is_busy() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let stale = open(&folder, None, &clock).unwrap();
+    note(&stale.store, 1).await.unwrap();
+    let in_the_way = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    let busy = |then: &str| in_the_way.execute_batch(then).unwrap();
+    busy("BEGIN IMMEDIATE");
+    assert_eq!(note(&stale.store, 2).await, Err(StoreError::Unavailable));
+    // Its time is up, and nobody has the home yet.
+    clock.pass_ms(LEASE_MS);
+    assert_eq!(note(&stale.store, 2).await, Err(StoreError::NotOwner));
+    busy("ROLLBACK");
+    let next = open(&folder, None, &clock).unwrap();
+    busy("BEGIN IMMEDIATE");
+    assert_eq!(note(&stale.store, 2).await, Err(StoreError::NotOwner));
+    assert_eq!(note(&next.store, 2).await, Err(StoreError::Unavailable));
+    busy("ROLLBACK");
+    note(&next.store, 2).await.unwrap();
+}
+
+/// The lock is the last holder's from the commit that gave it the home, so
+/// that a third takes no living one for dead: neither before that one renews
+/// for the first time nor after, and whether the stale one is gone or not.
+#[tokio::test]
+async fn one_that_took_over_is_not_taken_for_dead_by_a_third() {
     let (folder, clock) = (Folder::new(), testkit::clock());
     let stale = open(&folder, None, &clock).unwrap();
     clock.pass_ms(LEASE_MS);
     let mut next = open(&folder, None, &clock).unwrap();
+    assert_eq!(next.store.generation().get(), 2);
+    // The stale one has the lock it had, which is the home's no more.
+    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
     assert_eq!(stale.lease.release().await, Err(LeaseLost));
-    next.lease.renew().await.unwrap();
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
     note(&next.store, 1).await.unwrap();
+    next.lease.renew().await.unwrap();
+    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
+    note(&next.store, 2).await.unwrap();
+    // It is let go of as its process ends, however long it had the home for:
+    // here, with every handle to it.
+    let Opening { store, lease, .. } = next;
+    drop((store, lease));
+    let third = soon(async {
+        loop {
+            match open(&folder, None, &clock) {
+                Ok(third) => break third,
+                Err(why) => assert_eq!(why, OpenError::Held),
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    let third = third.await;
+    assert_eq!(third.store.generation().get(), 3);
+    assert_eq!(count(&third.store).await, Ok(Some(Num(2))));
+    assert!(!folder.join("lock.part").exists());
+}
+
+/// What ends once the home is taken for lost is kept by nobody and told to
+/// nobody, though it began in time and whatever it says itself.
+#[tokio::test]
+async fn a_transaction_that_ends_after_its_lease_comes_to_nothing() {
+    const HEAD: Head = Head::new("note.late");
+    for (passes, kept) in [(HELD_MS - 1, true), (HELD_MS, false), (LEASE_MS + 1, false)] {
+        for on_disk in [true, false] {
+            let (folder, clock) = (Folder::new(), testkit::clock());
+            let store = if on_disk {
+                open(&folder, None, &clock).unwrap().store
+            } else {
+                testkit::opening_with_domains(&clock, DOMAINS).store
+            };
+            let lost = |kept| {
+                if kept {
+                    Ok(())
+                } else {
+                    Err(StoreError::NotOwner)
+                }
+            };
+            let told = std::sync::Arc::new(AtomicU64::new(0));
+            let heard = store.signal(HEAD);
+            let (tells, moves) = (told.clone(), clock.clone());
+            let written = store.write(Lane::Normal, move |tx| {
+                tx.after_commit(move || {
+                    tells.fetch_add(1, Ordering::SeqCst);
+                });
+                let grant = testkit::athanor(tx, ids().0);
+                tx.athanor(&grant).signal(HEAD);
+                add(&tx.athanor(&grant), 1, "late")?;
+                moves.pass_ms(passes);
+                Ok::<_, StoreError>(())
+            });
+            assert_eq!(written.await, lost(kept), "after {passes} ms");
+            let found = (told.load(Ordering::SeqCst), *heard.borrow());
+            assert_eq!(found, (u64::from(kept), u64::from(kept)));
+            if !on_disk {
+                continue;
+            }
+            // The next one finds nothing of it, and reads by the same rule.
+            clock.pass_ms(LEASE_MS);
+            let next = open(&folder, None, &clock).unwrap();
+            assert_eq!(count(&next.store).await, Ok(Some(Num(i64::from(kept)))));
+            let moves = clock.clone();
+            let read = next.store.read(move |tx| {
+                let grant = testkit::athanor(tx, ids().0);
+                let _: Option<Num> = tx.athanor(&grant).one(COUNT, ())?;
+                moves.pass_ms(passes);
+                Ok::<_, StoreError>(())
+            });
+            assert_eq!(read.await, lost(kept), "after {passes} ms");
+        }
+    }
 }
 
 #[tokio::test]
@@ -380,21 +482,25 @@ async fn a_file_with_a_migration_this_release_does_not_know_is_refused() {
     let first = open(&folder, None, &clock).unwrap();
     first.lease.release().await.unwrap();
     let whole = files(&folder);
-    let unknown = |domain: &str, name: &str| {
-        Some(OpenError::UnknownMigration {
-            domain: domain.to_owned(),
-            name: name.to_owned(),
-        })
+    let named = |domain: &str, name: &str| (domain.to_owned(), name.to_owned());
+    let unknown = |domain: &str, number: &str| {
+        let (domain, name) = named(domain, number);
+        Some(OpenError::UnknownMigration { domain, name })
+    };
+    let another = |domain: &str, number: &str| {
+        let (domain, name) = named(domain, number);
+        Some(OpenError::ChangedMigration { domain, name })
     };
     let added = "INSERT INTO migrations VALUES ('note_', 3, 'sha256:00', '9.9.9', 1)";
-    let changed = "UPDATE migrations SET digest = 'sha256:00' WHERE number = 2";
-    let gone = "UPDATE migrations SET domain = 'gone_' WHERE number = 2";
-    let own = "INSERT INTO migrations VALUES ('arca_', 2, 'sha256:00', '9.9.9', 1)";
+    let changed = "UPDATE migrations SET digest = 'sha256:00' \
+                   WHERE domain = 'note_' AND number = 2";
+    let gone = "UPDATE migrations SET domain = 'gone_' WHERE domain = 'note_' AND number = 2";
+    let own = "INSERT INTO migrations VALUES ('arca_', 9, 'sha256:00', '9.9.9', 1)";
     for (sql, refused) in [
         (added, unknown("note_", "0003")),
-        (changed, unknown("note_", "0002")),
+        (changed, another("note_", "0002")),
         (gone, unknown("gone_", "0002")),
-        (own, unknown("arca_", "0002")),
+        (own, unknown("arca_", "0009")),
     ] {
         std::fs::write(folder.join("home.db"), &whole["home.db"]).unwrap();
         testkit::by_hand(&folder, sql);
@@ -425,7 +531,7 @@ async fn an_older_file_is_brought_to_this_release() {
         &folder,
         &format!(
             "INSERT INTO sanctum_athanors VALUES ('{athanor}');
-             INSERT INTO note_items VALUES ('{athanor}', 1, NULL, 'an old kite', NULL);
+             INSERT INTO note_items VALUES ('{athanor}', 1, NULL, 'an old kite', NULL, NULL);
              INSERT INTO note_books VALUES ('{athanor}', 1, 'BOOK');"
         ),
     );
@@ -478,7 +584,6 @@ async fn a_migration_changes_a_table_that_has_an_index() {
         const AFTER: &'static [&'static str] = &[];
         const MIGRATIONS: &'static [Migration] = &[FIRST, SECOND];
         const TABLES: &'static [Table] = ROWS;
-        const BLOBS: &'static [(&'static str, &'static str)] = &[];
         const SEARCH: &'static [arca::SearchIndex] = &[arca::SearchIndex {
             name: "sheet_fts",
             table: "sheet_rows",
@@ -607,11 +712,220 @@ async fn a_home_is_shut_to_every_other_user() {
         assert_eq!(mode(&folder.join(file)), 0o600, "{file}");
     }
     opening.lease.release().await.unwrap();
-    for shared in [0o750, 0o705, 0o701] {
+    for shared in [0o750, 0o705, 0o701, 0o500, 0o2700, 0o1700] {
         std::fs::set_permissions(&*folder, Permissions::from_mode(shared)).unwrap();
         let refused = open(&folder, None, &clock).err();
-        assert_eq!(refused, Some(OpenError::Failed(StoreError::Unavailable)));
+        assert_eq!(refused, Some(OpenError::Exposed));
+        std::fs::set_permissions(&*folder, Permissions::from_mode(0o700)).unwrap();
+        // Nor is what holds its blobs, or anything where that should be.
+        let blobs = folder.join("blobs");
+        std::fs::set_permissions(&blobs, Permissions::from_mode(shared)).unwrap();
+        let before = files(&folder);
+        assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Exposed));
+        assert_eq!(files(&folder), before);
+        std::fs::set_permissions(&blobs, Permissions::from_mode(0o700)).unwrap();
+        // Nor anything in it that is the home's.
+        let scope = blobs.join(athanor_scope().to_string());
+        if !scope.exists() {
+            made(&scope);
+        }
+        for within in [blobs.join("staging"), scope] {
+            std::fs::set_permissions(&within, Permissions::from_mode(shared)).unwrap();
+            assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Exposed));
+            assert_eq!(files(&folder), before);
+            std::fs::set_permissions(&within, Permissions::from_mode(0o700)).unwrap();
+        }
     }
+}
+
+/// A folder whose group is handed on to what is made in it hands on that as
+/// well, and what is a home's has none of it.
+#[tokio::test]
+async fn a_home_takes_nothing_over_from_the_folder_it_is_made_in() {
+    let (around, clock) = (Folder::new(), testkit::clock());
+    made(&around);
+    std::fs::set_permissions(&*around, Permissions::from_mode(0o2700)).unwrap();
+    let mode = |path: &Path| path.metadata().unwrap().mode() & 0o7777;
+    // The control: this is what such a folder does.
+    let other = around.join("other");
+    std::fs::create_dir(&other).unwrap();
+    assert_eq!(mode(&other) & 0o2000, 0o2000);
+    let home = around.join("home");
+    for _ in 0..2 {
+        let opening = testkit::opening_in(&home, None, DOMAINS, &clock).unwrap();
+        for folder in [&home, &home.join("blobs"), &home.join("blobs/staging")] {
+            assert_eq!(mode(folder), 0o700, "{}", folder.display());
+        }
+        opening.lease.release().await.unwrap();
+    }
+}
+
+/// Each file there is, one after the other: also those SQLite makes, and the
+/// blobs. Nor is any of them a program.
+#[tokio::test]
+async fn a_home_with_a_file_that_is_not_for_its_user_alone_is_not_opened() {
+    let (folder, copy, clock) = (Folder::new(), Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    note(&opening.store, 1).await.unwrap();
+    // As one that was cut off leaves it, with its journal.
+    made(&copy);
+    made(&copy.join("blobs"));
+    let blob = Path::new("blobs").join(athanor_scope().to_string());
+    made(&copy.join(&blob));
+    let blob = blob.join("00".repeat(32));
+    written(&copy.join(&blob), "a blob");
+    for name in ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"] {
+        written(&copy.join(name), std::fs::read(folder.join(name)).unwrap());
+    }
+    let mode = |path: &Path| path.metadata().unwrap().mode() & 0o7777;
+    let names = ["home.db", "home.db-wal", "home.db-shm", "lock", "reserve"].map(Path::new);
+    for name in names.into_iter().chain([&*blob]) {
+        for shared in [0o644, 0o604, 0o620, 0o700, 0o400, 0o1600, 0o4600] {
+            let at = copy.join(name);
+            std::fs::set_permissions(&at, Permissions::from_mode(shared)).unwrap();
+            let before = files(&copy);
+            let refused = open(&copy, None, &clock).err();
+            assert_eq!(refused, Some(OpenError::Exposed), "{}", name.display());
+            assert_eq!((files(&copy), mode(&at)), (before, shared));
+            std::fs::set_permissions(&at, Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    // What was being made is cleared away, whoever could read it.
+    let half = copy.join("reserve.part.act_gone");
+    std::fs::write(&half, "half").unwrap();
+    std::fs::set_permissions(&half, Permissions::from_mode(0o644)).unwrap();
+    let whole = open(&copy, None, &clock).unwrap();
+    assert_eq!(count(&whole.store).await, Ok(Some(Num(1))));
+    assert!(!half.exists());
+}
+
+/// Whoever still reads as the home is let go of has read what is another's.
+#[tokio::test]
+async fn a_reader_that_ends_after_its_home_was_let_go_has_read_nothing() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    note(&opening.store, 1).await.unwrap();
+    let (began, reading) = tokio::sync::oneshot::channel();
+    let (free, held) = std::sync::mpsc::channel::<()>();
+    let reads = opening.store.clone();
+    let reader = tokio::spawn(async move {
+        let read = reads.read(move |tx| {
+            let found = notes(&tx.athanor(&testkit::athanor(tx, ids().0)))?;
+            began.send(()).unwrap();
+            let _ = held.recv();
+            Ok::<_, StoreError>(found)
+        });
+        read.await
+    });
+    reading.await.unwrap();
+    let releasing = tokio::spawn(opening.lease.release());
+    // It is let go of by the row, before every connection is closed.
+    let next = soon(async {
+        loop {
+            match open(&folder, None, &clock) {
+                Ok(next) => break next,
+                Err(why) => assert_eq!(why, OpenError::Held),
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    let next = next.await;
+    note(&next.store, 2).await.unwrap();
+    drop(free);
+    assert_eq!(reader.await.unwrap(), Err(StoreError::NotOwner));
+    assert_eq!(soon(releasing).await.unwrap(), Ok(()));
+    assert_eq!(count(&next.store).await, Ok(Some(Num(2))));
+}
+
+/// Someone has to change something first, and is told so.
+#[tokio::test]
+async fn a_home_whose_files_the_machine_keeps_from_it_is_denied() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    // The folder it would be made in is not to be written.
+    made(&folder);
+    let home = folder.join("home");
+    let opens = || testkit::opening_in(&home, None, DOMAINS, &clock);
+    std::fs::set_permissions(&*folder, Permissions::from_mode(0o500)).unwrap();
+    let refused = opens().err();
+    std::fs::set_permissions(&*folder, Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(refused, Some(OpenError::Denied));
+    assert!(opens().is_ok());
+}
+
+#[tokio::test]
+async fn a_restore_is_declared_until_the_commit_that_did_it() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = admitted(open(&folder, None, &clock).unwrap()).await;
+    first.lease.release().await.unwrap();
+    let [declared, other] = [4, 5].map(|n| RestoreId::mint(1, [n; 10]));
+    let declare = format!("UPDATE server_meta SET restore_marker = '{declared}'");
+    testkit::by_hand(&folder, &declare);
+    let meta = || {
+        let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+        let meta = "SELECT coalesce(restore_marker, ''), coalesce(last_restore_id, ''), \
+                    authority_rev FROM server_meta";
+        file.query_row(meta, [], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .unwrap()
+    };
+    // In a folder and in none.
+    let placed = open(&folder, None, &clock).unwrap();
+    let in_memory = home(&clock).await;
+    testkit::declare_restore(&in_memory.store, declared);
+    for (opening, on_disk) in [(placed, true), (in_memory, false)] {
+        let cap = std::sync::Arc::new(opening.cap);
+        let restores = |id: RestoreId, says: Result<(), StoreError>| {
+            let cap = cap.clone();
+            opening.store.write(Lane::Control, move |tx| {
+                let security = tx.security(&cap);
+                security.run(ADMIT, [("athanor_id", Value::Text("ath_new"))])?;
+                security.restored(id)?;
+                says
+            })
+        };
+        // Another is not the one that is declared.
+        let failed = Err(StoreError::Internal);
+        assert_eq!(restores(other, Ok(())).await, failed);
+        // Whatever comes to nothing leaves it declared, with all it did.
+        let undone = Err(StoreError::Unavailable);
+        assert_eq!(restores(declared, undone.clone()).await, undone);
+        assert_eq!(restores(declared, Ok(())).await, Ok(()));
+        // It is done once.
+        let again = opening.store.write(Lane::Control, move |tx| {
+            let rows = tx.security(&cap).read().one(ADMITTED, ())?;
+            assert_eq!(rows, Some(Num(3)));
+            tx.security(&cap).restored(declared)
+        });
+        assert_eq!(again.await, failed);
+        opening.lease.release().await.unwrap();
+        if on_disk {
+            assert_eq!(meta(), (String::new(), declared.to_string(), 1));
+        }
+    }
+    let next = open(&folder, None, &clock).unwrap();
+    assert_eq!(next.standing, FileStanding::Continued);
+}
+
+/// A file of the release before this one had no blobs.
+#[tokio::test]
+async fn a_file_from_before_an_arca_migration_is_brought_to_it() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = open(&folder, None, &clock).unwrap();
+    note(&first.store, 1).await.unwrap();
+    first.lease.release().await.unwrap();
+    testkit::by_hand(
+        &folder,
+        "DROP TABLE blobs; DROP TABLE storage_reserve;
+         DELETE FROM migrations WHERE domain = 'arca_' AND number = 2",
+    );
+    let next = open(&folder, None, &clock).unwrap();
+    assert_eq!(count(&next.store).await, Ok(Some(Num(1))));
+    assert_eq!(next.store.collect().await, Ok(0));
 }
 
 /// Where the home's folder really is, is for whoever set it up to say.

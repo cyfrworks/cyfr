@@ -5,6 +5,11 @@
 //! confirmed, which cards they answered, the chat they paired and the frame
 //! they opened.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};

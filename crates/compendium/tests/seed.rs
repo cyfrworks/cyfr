@@ -3,6 +3,11 @@
 
 //! The shipped seed entries, loaded as they are into an athanor.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;

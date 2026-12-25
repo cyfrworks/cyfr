@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::testkit::{bench, clock};
-use crate::{Migration, TableScope};
+use crate::{Export, Migration, TableScope};
 
 const fn table(name: &'static str, scope: TableScope) -> Table {
     Table { name, scope }
@@ -27,6 +27,10 @@ const PEOPLE: DomainSpec = DomainSpec {
         table("sanctum_athanors", TableScope::Security),
         table("sanctum_own", TableScope::Either),
     ],
+    exports: &[Export {
+        table: "sanctum_athanors",
+        key: &["athanor_id"],
+    }],
     blobs: &[],
     search: &[],
     statements: &[],
@@ -55,6 +59,7 @@ const NOTES: DomainSpec = DomainSpec {
         table: "note_items",
         column: "body",
     }],
+    exports: &[],
     ..PEOPLE
 };
 

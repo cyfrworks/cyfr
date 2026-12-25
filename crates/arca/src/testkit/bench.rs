@@ -41,9 +41,9 @@ enum Give {
     Same(Value<'static>),
 }
 
-/// Runs every statement of `spec` as `testkit::check` says, in homes on
-/// which `after` was run once they were open.
-pub(super) fn compare(spec: DomainSpec, after: &str) -> Result<(), String> {
+/// Runs every statement of `spec` as `testkit::check` says, in homes that have
+/// the domains `below` too, and on which `after` was run once they were open.
+pub(super) fn compare(below: &[DomainSpec], spec: DomainSpec, after: &str) -> Result<(), String> {
     let [mine, other] = [1, 2].map(|it| ScopeId::Athanor(AthanorId::mint(1, [it; 10])));
     let [thread, beside] = [3, 4].map(|it| ScopeId::Shared(SharedThreadId::mint(1, [it; 10])));
     let person = PersonId::mint(1, [5; 10]);
@@ -55,8 +55,8 @@ pub(super) fn compare(spec: DomainSpec, after: &str) -> Result<(), String> {
         (Place::Shared(thread, person), [thread, beside, mine, other]),
         (Place::Security, [mine, other, thread, beside]),
     ] {
-        let alone = Bench::of(spec, &scopes[..1])?;
-        let crowded = Bench::of(spec, &scopes)?;
+        let alone = Bench::of(below, spec, &scopes[..1])?;
+        let crowded = Bench::of(below, spec, &scopes)?;
         for bench in [&alone, &crowded] {
             bench.engine.db.batch(after).expect("a test's own SQL");
         }
@@ -133,17 +133,19 @@ impl Bench {
     /// The first of `scopes` is the one it is about. What the rows of other
     /// domains and a `CHECK` ask of a row is not known here, so neither is
     /// asked.
-    fn of(spec: DomainSpec, scopes: &[ScopeId]) -> Result<Self, String> {
+    fn of(below: &[DomainSpec], spec: DomainSpec, scopes: &[ScopeId]) -> Result<Self, String> {
+        let domains: Vec<_> = below.iter().copied().chain([spec]).collect();
+        let tables = domains.iter().flat_map(|domain| domain.tables);
         let terms = Terms {
             // SQLite looks at the time once in many steps, and a statement
             // of a few rows ends before it does.
             budget: Some(Duration::from_millis(200)),
-            ..terms(&clock(), None, std::slice::from_ref(&spec))
+            ..terms(&clock(), None, &domains)
         };
         let rules = "PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON";
         let (engine, _) = open::bench(&terms, rules).map_err(|fault| told(&fault))?;
         let mut kinds = HashMap::new();
-        for table in spec.tables {
+        for table in tables.clone() {
             let columns = schema::columns(&engine.db, table.name).expect("the table is there");
             kinds.extend(
                 columns
@@ -157,7 +159,7 @@ impl Bench {
             scope: scopes[0],
             kinds,
         };
-        for table in spec.tables {
+        for table in tables {
             match owner(table.scope) {
                 None => bench.fill(table, None),
                 Some(_) => scopes
@@ -333,6 +335,7 @@ mod tests {
             name: "try_rows",
             scope: TableScope::Either,
         }],
+        exports: &[],
         blobs: &[],
         search: &[],
         statements: &[query("ROWS", "SELECT t.seq FROM own_try_rows t")],
@@ -348,20 +351,20 @@ mod tests {
     /// So it is shown a view and a trigger that no home has.
     #[test]
     fn a_view_or_a_change_that_reaches_another_scope_is_found() {
-        assert_eq!(compare(SPEC, ""), Ok(()));
+        assert_eq!(compare(&[], SPEC, ""), Ok(()));
         let view = |rows: &str| {
             format!("DROP VIEW own_try_rows; CREATE TEMP VIEW own_try_rows AS SELECT {rows}")
         };
         let all = view("* FROM main.try_rows WHERE scope_id > ''");
         assert_eq!(
-            compare(SPEC, &all),
+            compare(&[], SPEC, &all),
             Err("ROWS shows another scope's rows".to_owned())
         );
         const COUNT: Statement = query("COUNT", "SELECT count(*) AS n FROM own_try_rows");
         let count = with(&[COUNT]);
-        assert_eq!(compare(count, ""), Ok(()));
+        assert_eq!(compare(&[], count, ""), Ok(()));
         assert_eq!(
-            compare(count, &all),
+            compare(&[], count, &all),
             Err("COUNT shows another scope's rows".to_owned())
         );
         let drop = with(&[Statement {
@@ -371,11 +374,11 @@ mod tests {
                 condition: "seq = :seq",
             },
         }]);
-        assert_eq!(compare(drop, ""), Ok(()));
+        assert_eq!(compare(&[], drop, ""), Ok(()));
         let spreads = "CREATE TEMP TRIGGER spreads AFTER DELETE ON main.try_rows \
                        BEGIN DELETE FROM try_rows WHERE seq = old.seq; END";
         assert_eq!(
-            compare(drop, spreads),
+            compare(&[], drop, spreads),
             Err("DROP changes another scope's rows".to_owned())
         );
     }
@@ -403,7 +406,7 @@ mod tests {
         let sql = "CREATE TABLE try_locks (id TEXT NOT NULL PRIMARY KEY, code BLOB NOT NULL, \
                    n INTEGER NOT NULL) STRICT";
         const LOCKS: &[Table] = &[table("try_locks", TableScope::Security)];
-        let run = |shape| compare(lone(sql, LOCKS, shape), "");
+        let run = |shape| compare(&[], lone(sql, LOCKS, shape), "");
         let find = |sql| run(Shape::Query { sql });
         assert_eq!(
             find("SELECT l.code FROM try_locks l WHERE l.id = :id"),
@@ -437,7 +440,7 @@ mod tests {
             table("try_ours", TableScope::Shared),
             table("try_locks", TableScope::Security),
         ];
-        let find = |query| compare(lone(sql, ALL, Shape::Query { sql: query }), "");
+        let find = |query| compare(&[], lone(sql, ALL, Shape::Query { sql: query }), "");
         assert_eq!(find("SELECT n FROM own_try_own"), Ok(()));
         assert_eq!(find("SELECT n FROM own_try_ours WHERE :seat <> ''"), Ok(()));
         for query in [
@@ -457,6 +460,9 @@ mod tests {
             statements: Box::leak(Box::new([query("ENDLESS", endless)])),
             ..SPEC
         };
-        assert_eq!(compare(spec, ""), Err("ENDLESS does not end".to_owned()));
+        assert_eq!(
+            compare(&[], spec, ""),
+            Err("ENDLESS does not end".to_owned())
+        );
     }
 }

@@ -20,5 +20,13 @@ const streams = new Set(families.flatMap((family) => family.streams));
 /** Whether a lower ring may call `name`. */
 export const mayCall = (name: string): boolean => operations.has(name);
 
+/**
+ * Whether a tincture's app may ask to do `name` as its person: the catalog's
+ * `requestable` operations, a list of its own and no part of what the
+ * application may call. The catalog marks none.
+ */
+const requestable: ReadonlySet<string> = new Set();
+export const mayRequest = (name: string): boolean => requestable.has(name);
+
 /** Whether a lower ring may read the stream `name`. */
 export const mayRead = (name: string): boolean => streams.has(name);

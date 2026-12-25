@@ -4,12 +4,19 @@
 //! `crates/<owner>/src/gen/<family>.rs`: what the owner answers with, and
 //! the trait it implements to answer.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::model::{Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::refuse::thread_type;
 
-/// Words Rust keeps for itself that a catalog may use as a name.
-const KEYWORDS: [&str; 12] = [
-    "as", "enum", "fn", "for", "gen", "in", "match", "move", "ref", "type", "use", "where",
+/// Words Rust keeps for itself that a catalog may use as a name. The four it
+/// lets nobody use, `self` among them, are refused by the catalog's schema.
+const KEYWORDS: [&str; 48] = [
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn",
+    "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let",
+    "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return",
+    "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use",
+    "virtual", "where", "while", "yield",
 ];
 
 pub fn ident(name: &str) -> String {
@@ -35,6 +42,8 @@ pub fn fragment(family: &Family) -> Result<String, String> {
     let mut writer = Writer {
         family,
         items: Vec::new(),
+        named: BTreeMap::new(),
+        problems: Vec::new(),
     };
     let mut names = Vec::new();
     for op in &family.operations {
@@ -53,6 +62,13 @@ pub fn fragment(family: &Family) -> Result<String, String> {
     writer.handlers();
     names.push(format!("{}Handlers", pascal(&family.name)));
     names.sort_unstable();
+    if !writer.problems.is_empty() {
+        return Err(format!(
+            "{}.yaml does not make Rust\n{}",
+            family.name,
+            writer.problems.join("\n")
+        ));
+    }
 
     let code = format!(
         "pub mod {module} {{\n{items}\n}}\npub use {module}::{{{names}}};\n",
@@ -97,6 +113,10 @@ impl Place<'_> {
 struct Writer<'a> {
     family: &'a Family,
     items: Vec<String>,
+    /// What each name is of: a type, or nothing for one the generated code
+    /// has of its own.
+    named: BTreeMap<String, Option<Type>>,
+    problems: Vec<String>,
 }
 
 /// The two traits are `object_only!`'s, over what these derive.
@@ -104,26 +124,72 @@ const DERIVES: &str = "#[derive(Clone, PartialEq, ::serde::Deserialize, ::serde:
                        #[serde(remote = \"Self\", deny_unknown_fields)]";
 
 impl Writer<'_> {
+    /// Takes `name` for `kind`, and whether it is to be written now: one that
+    /// is of the same type already is written once.
+    fn takes(&mut self, name: &str, kind: Option<&Type>) -> bool {
+        match self.named.insert(name.to_owned(), kind.cloned()) {
+            None => true,
+            Some(held) if held.is_some() && held.as_ref() == kind => false,
+            Some(_) => {
+                self.problems.push(format!("two types are both {name}"));
+                false
+            }
+        }
+    }
+
+    /// Notes each name that two of `words` are in Rust.
+    fn apart<'w>(&mut self, of: &str, words: impl Iterator<Item = &'w String>) {
+        let mut seen = BTreeSet::new();
+        for word in words {
+            let case = pascal(&word.to_ascii_lowercase());
+            if !seen.insert(case.clone()) {
+                self.problems.push(format!(
+                    "two words of {of} are both {case}, {word} one of them"
+                ));
+            }
+        }
+    }
+
+    /// Notes each method that two of the family's operations and streams are
+    /// answered by: a repeat is answered by one of its own.
+    fn apart_methods(&mut self) {
+        let operations = self.family.operations.iter().flat_map(|op| {
+            let action = halves(&op.name).1;
+            let repeat = op.is_keyed().then(|| format!("{action}_repeat"));
+            [Some(action.to_owned()), repeat]
+        });
+        let streams = self.family.streams.iter();
+        let streams = streams.map(|stream| Some(halves(&stream.name).1.to_owned()));
+        let mut seen = BTreeSet::new();
+        for method in operations.chain(streams).flatten() {
+            if !seen.insert(method.clone()) {
+                self.problems
+                    .push(format!("two handlers are both {method}"));
+            }
+        }
+    }
+
     /// The Rust type of `kind`. One written in place of a reference is
     /// named `name`, and declared.
     fn kind(&mut self, name: &str, kind: &Type) -> String {
         match kind {
+            // Prima's own type is itself wherever it is named: in place, by a
+            // reference, in a list or as an answer.
+            Type::Object(Object {
+                rust: Some(rust), ..
+            })
+            | Type::Text {
+                rust: Some(rust), ..
+            } => format!("::{rust}"),
             Type::Ref(def) => match self.family.def(def) {
-                Type::Object(Object {
-                    rust: Some(rust), ..
-                })
-                | Type::Text {
-                    rust: Some(rust), ..
-                } => format!("::{rust}"),
-                Type::Object(_) | Type::Enum(_) | Type::OneOf(_) => def.clone(),
+                Type::Object(Object { rust: None, .. }) | Type::Enum(_) | Type::OneOf(_) => {
+                    def.clone()
+                }
                 other => {
                     let other = other.clone();
                     self.kind(def, &other)
                 }
             },
-            Type::Text {
-                rust: Some(rust), ..
-            } => format!("::{rust}"),
             Type::Text { .. } => "String".to_owned(),
             Type::Integer { min, .. } if *min >= 0 => "u64".to_owned(),
             Type::Integer { .. } => "i64".to_owned(),
@@ -155,6 +221,9 @@ impl Writer<'_> {
     }
 
     fn declare(&mut self, name: &str, kind: &Type) {
+        if !self.takes(name, Some(kind)) {
+            return;
+        }
         match kind {
             Type::Object(object) => {
                 let fields = self.fields(name, object, "pub ");
@@ -165,6 +234,7 @@ impl Writer<'_> {
                 self.bounded(name, object);
             }
             Type::Enum(values) => {
+                self.apart(name, values.iter());
                 let cases: Vec<String> = values
                     .iter()
                     .map(|value| {
@@ -181,6 +251,7 @@ impl Writer<'_> {
                 self.reads(name, "name_only");
             }
             Type::OneOf(cases) => {
+                self.apart(name, cases.iter().map(|(case, _)| case));
                 let declared: Vec<String> = cases
                     .iter()
                     .map(|(case, kind)| {
@@ -315,6 +386,7 @@ impl Writer<'_> {
 
     fn operation(&mut self, op: &Operation) {
         let name = pascal(&op.name);
+        self.takes(&name, None);
         self.items
             .push(format!("/// {}\npub struct {name};", op.summary));
         self.declare(&format!("{name}Args"), &Type::Object(op.args.clone()));
@@ -400,6 +472,8 @@ impl Writer<'_> {
     }
 
     fn answer(&mut self, name: &str, op: &Operation) {
+        self.takes(&format!("{name}Answer"), None);
+        self.apart(&op.name, op.answers.iter().map(|(case, _)| case));
         let mut cases = Vec::new();
         for (case, kind) in &op.answers {
             let case_name = pascal(case);
@@ -423,6 +497,7 @@ impl Writer<'_> {
 
     fn stream(&mut self, stream: &Stream) {
         let name = pascal(&stream.name);
+        self.takes(&name, None);
         self.items
             .push(format!("/// {}\npub struct {name};", stream.summary));
         self.declare(
@@ -463,6 +538,8 @@ impl Writer<'_> {
 
     fn handlers(&mut self) {
         let family = &self.family.name;
+        self.takes(&format!("{}Handlers", pascal(family)), None);
+        self.apart_methods();
         let mut methods = Vec::new();
         for op in &self.family.operations {
             let name = pascal(&op.name);
@@ -482,7 +559,10 @@ impl Writer<'_> {
             }
         }
         for stream in &self.family.streams {
-            let (name, item) = (pascal(&stream.name), &stream.item);
+            let name = pascal(&stream.name);
+            // As the stream itself says it: a text or a list of its own has no
+            // type of that name.
+            let item = self.kind(&stream.item, &Type::Ref(stream.item.clone()));
             methods.push(format!(
                 "/// {}\nfn {}(&self, grant: ::sanctum::Grant<{name}>, after: Option<::prima::Seq>)\n\
                  -> ::prima::task::BoxFuture<'_, Result<::sanctum::Source<::sanctum::Event<{item}>>, ::prima::Refusal>>;",

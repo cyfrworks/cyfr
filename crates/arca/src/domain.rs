@@ -30,6 +30,23 @@ pub struct Table {
     pub scope: TableScope,
 }
 
+/// A key of a table that domains above may refer to and read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Export {
+    pub table: &'static str,
+    /// Its primary key, or another that no two rows share.
+    pub key: &'static [&'static str],
+}
+
+/// A table whose rows each keep a blob alive, and how each says which and
+/// whose: its digest, and the text of its `HolderId`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobColumn {
+    pub table: &'static str,
+    pub digest: &'static str,
+    pub holder: &'static str,
+}
+
 /// A full-text index over one column of a tenant's table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchIndex {
@@ -55,8 +72,14 @@ pub trait Domain: Send + Sync + 'static {
     const AFTER: &'static [&'static str];
     const MIGRATIONS: &'static [Migration];
     const TABLES: &'static [Table];
-    /// The columns that keep a blob alive, each a table and a column.
-    const BLOBS: &'static [(&'static str, &'static str)];
+    /// The keys a domain above may refer to with a foreign key and, of a
+    /// tenant's table, read through `own_<table>`. It is what this one holds
+    /// still for others: a key that is not here may change, and no other
+    /// column is another domain's to read.
+    const EXPORTS: &'static [Export] = &[];
+    /// The columns that keep a blob alive, each of a tenant's table. A blob is
+    /// kept for its holder while a row has both its digest and that holder.
+    const BLOBS: &'static [BlobColumn] = &[];
     const SEARCH: &'static [SearchIndex];
 }
 
@@ -152,7 +175,8 @@ pub struct DomainSpec {
     pub after: &'static [&'static str],
     pub migrations: &'static [Migration],
     pub tables: &'static [Table],
-    pub blobs: &'static [(&'static str, &'static str)],
+    pub exports: &'static [Export],
+    pub blobs: &'static [BlobColumn],
     pub search: &'static [SearchIndex],
     pub statements: &'static [Statement],
     /// The records its commits owe others.
@@ -167,6 +191,7 @@ impl DomainSpec {
             after: D::AFTER,
             migrations: D::MIGRATIONS,
             tables: D::TABLES,
+            exports: D::EXPORTS,
             blobs: D::BLOBS,
             search: D::SEARCH,
             statements: D::ALL,
@@ -196,7 +221,8 @@ impl DomainSpec {
 ///     AquaTables, prefix = "aqua_", after = ["sanctum_"];
 ///     migrations = "migrations/";
 ///     tables { aqua_messages: Either, aqua_threads: Athanor }
-///     blobs { aqua_messages.body_blob }
+///     exports { aqua_threads (athanor_id, thread_id) }
+///     blobs { aqua_messages.body_blob held_by message_id }
 ///     search { aqua_messages_fts = fts5 over aqua_messages (body) }
 /// }
 /// ```
@@ -206,7 +232,8 @@ macro_rules! domain {
         $domain:ident, prefix = $prefix:literal, after = [$($after:literal),* $(,)?];
         migrations = "migrations/";
         tables { $($table:ident: $scope:ident),* $(,)? }
-        $(blobs { $($blob_table:ident.$blob_column:ident),* $(,)? })?
+        $(exports { $($export:ident ($($key:ident),+ $(,)?)),* $(,)? })?
+        $(blobs { $($blob_table:ident.$digest:ident held_by $holder:ident),* $(,)? })?
         $(search { $($index:ident = fts5 over $over:ident ($column:ident)),* $(,)? })?
     ) => {
         impl $crate::Domain for $domain {
@@ -218,8 +245,15 @@ macro_rules! domain {
                 name: stringify!($table),
                 scope: $crate::TableScope::$scope,
             }),*];
-            const BLOBS: &'static [(&'static str, &'static str)] =
-                &[$($((stringify!($blob_table), stringify!($blob_column))),*)?];
+            const EXPORTS: &'static [$crate::Export] = &[$($($crate::Export {
+                table: stringify!($export),
+                key: &[$(stringify!($key)),+],
+            }),*)?];
+            const BLOBS: &'static [$crate::BlobColumn] = &[$($($crate::BlobColumn {
+                table: stringify!($blob_table),
+                digest: stringify!($digest),
+                holder: stringify!($holder),
+            }),*)?];
             const SEARCH: &'static [$crate::SearchIndex] = &[$($($crate::SearchIndex {
                 name: stringify!($index),
                 table: stringify!($over),

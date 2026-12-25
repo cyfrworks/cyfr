@@ -5,6 +5,11 @@
 //! a teller beside it that holds no key: what it is told by its exit, what it
 //! says over its status pipe, and what it leaves for the next opening.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt};
@@ -22,9 +27,23 @@ use prima::teller::{
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
+#[path = "cyfrd/ends.rs"]
+mod ends;
+#[path = "cyfrd/hosted.rs"]
+mod hosted;
+
 const HOME: &str = "abcdefghijklmnop";
 /// How long a test waits for anything.
 const WITHIN: Duration = Duration::from_secs(20);
+
+/// What `work` comes to, which may wait for a program that does not do what
+/// it is to: past `WITHIN` the test has failed, and waits no more.
+fn bounded<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (says, done) = mpsc::channel();
+    thread::spawn(move || drop(says.send(work())));
+    let done = done.recv_timeout(WITHIN);
+    done.unwrap_or_else(|why| panic!("{what}: {why}"))
+}
 
 /// One home's folders, gone when the test is.
 struct Place(PathBuf);
@@ -77,48 +96,129 @@ impl Drop for Place {
     }
 }
 
-/// A teller that greets whoever greets it, and does nothing else. It answers
-/// each opening it was told of, in order.
-fn teller(at: &Path) -> Arc<Mutex<Vec<Opening>>> {
-    let (listener, told) = (UnixListener::bind(at).unwrap(), Arc::default());
-    let openings: Arc<Mutex<Vec<Opening>>> = Arc::clone(&told);
-    thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
-            let mut head = [0; FRAME_HEAD_BYTES];
-            if stream.read_exact(&mut head).is_err() {
-                continue;
-            }
-            let (kind, length): (FrameKind, usize) = FrameKind::read(head).unwrap();
-            let mut payload = vec![0; length];
-            stream.read_exact(&mut payload).unwrap();
-            let Frame::Control(control) = Frame::read(kind, payload).unwrap() else {
-                panic!("a job is no data")
-            };
-            let Control::Job(Job::Hello { home, opening, .. }) = *control else {
-                panic!("nothing but a greeting is asked")
-            };
-            assert_eq!(home.to_string(), HOME);
+/// A teller that greets whoever greets it, and does nothing else. It is gone
+/// when the test is, with its thread and its socket.
+struct Teller {
+    /// Each opening it was told of, in order.
+    openings: Arc<Mutex<Vec<Opening>>>,
+    /// Heard once for each greeting it keeps waiting.
+    kept: mpsc::Receiver<()>,
+    listener: Arc<UnixListener>,
+    greets: Option<thread::JoinHandle<()>>,
+}
+
+/// One that answers every greeting.
+fn teller(at: &Path) -> Teller {
+    Teller::new(at, false)
+}
+
+impl Teller {
+    /// One that answers whoever only asks, and with `keeps` lets whoever says
+    /// which opening it is wait.
+    fn new(at: &Path, keeps: bool) -> Self {
+        let listener = Arc::new(UnixListener::bind(at).unwrap());
+        let (openings, (waits, kept)) = (Arc::default(), mpsc::channel());
+        let greets = {
+            let (listener, openings) = (listener.clone(), Arc::clone(&openings));
+            thread::spawn(move || greets(&listener, &openings, keeps.then_some(waits)))
+        };
+        Self {
+            openings,
+            kept,
+            listener,
+            greets: Some(greets),
+        }
+    }
+}
+
+impl Drop for Teller {
+    fn drop(&mut self) {
+        // Whoever waits for the next to come is told that nobody does.
+        rustix::net::shutdown(&*self.listener, rustix::net::Shutdown::Both).unwrap();
+        let greeted = self.greets.take().unwrap().join();
+        // What it was asked and is not to be fails the test, unless something
+        // has already.
+        if !thread::panicking() {
+            greeted.unwrap();
+        }
+    }
+}
+
+fn greets(
+    listener: &UnixListener,
+    openings: &Mutex<Vec<Opening>>,
+    keeps: Option<mpsc::Sender<()>>,
+) {
+    let mut kept = Vec::new();
+    while let Ok((mut stream, _)) = listener.accept() {
+        // A home that ends meanwhile is one that says no more.
+        stream.set_read_timeout(Some(WITHIN)).unwrap();
+        let mut head = [0; FRAME_HEAD_BYTES];
+        if stream.read_exact(&mut head).is_err() {
+            continue;
+        }
+        let (kind, length): (FrameKind, usize) = FrameKind::read(head).unwrap();
+        let mut payload = vec![0; length];
+        if stream.read_exact(&mut payload).is_err() {
+            continue;
+        }
+        let Frame::Control(control) = Frame::read(kind, payload).unwrap() else {
+            panic!("a job is no data")
+        };
+        let Control::Job(Job::Hello { home, opening, .. }) = *control else {
+            panic!("nothing but a greeting is asked")
+        };
+        assert_eq!(home.to_string(), HOME);
+        if let (Some(waits), Some(_)) = (&keeps, opening) {
+            kept.push(stream);
+            let _ = waits.send(());
+            continue;
+        }
+        let answer = {
             let mut openings = openings.lock().unwrap();
             openings.extend(opening);
-            let answer = Answer::Hello {
+            Answer::Hello {
                 v: VERSION.to_owned(),
                 floor: openings.last().map(|opening| opening.generation),
                 intake: IntakeKey {
                     kid: "k1".to_owned(),
                     public_key: "p".repeat(87),
                 },
-            };
-            let answer = Frame::from(answer).write().unwrap();
-            stream.write_all(&answer).unwrap();
-        }
-    });
-    told
+            }
+        };
+        let _ = stream.write_all(&Frame::from(answer).write().unwrap());
+    }
 }
 
-/// A port nobody listens at just now.
+/// A port that is a test's own. The machine gives out none of these by
+/// itself, to whoever listens at any or connects from any: one of those may be
+/// somebody else's again before the home listens at it.
 fn port() -> u16 {
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
-    free.local_addr().unwrap().port()
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    const FIRST: usize = 10_000;
+    // The machine's own begin at 32768.
+    const MANY: usize = 20_000;
+    // Another process of tests begins somewhere else.
+    let begin = std::process::id() as usize * 101;
+    loop {
+        let nth = MADE.fetch_add(1, Ordering::Relaxed);
+        let port = u16::try_from(FIRST + (begin + nth) % MANY).unwrap();
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
+/// What serves the home `description` describes, and says so over `pipe` as
+/// its descriptor 5. A shell hands the pipe on: nothing safe in Rust does.
+fn serves(description: &Path, pipe: &Path) -> Command {
+    let mut serves = Command::new("sh");
+    serves
+        .args(["-c", "exec \"$0\" serve --description \"$1\" 5>\"$2\""])
+        .arg(env!("CARGO_BIN_EXE_cyfrd"))
+        .args([description, pipe])
+        .stdin(Stdio::null());
+    serves
 }
 
 /// A home that was started, and what it says over its status pipe.
@@ -132,6 +232,28 @@ impl Started {
     /// Starts the home `description` describes, with its status on
     /// descriptor 5.
     fn new(place: &Place, description: &Path) -> Self {
+        Self::with(place, |pipe| serves(description, pipe))
+    }
+
+    /// Starts what `starts` says of the path of the status pipe.
+    fn with(place: &Place, starts: impl FnOnce(&Path) -> Command) -> Self {
+        let (mut started, read) = Self::unheard(place, starts);
+        let (says, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(read).lines() {
+                let line = serde_json::from_str(&line.unwrap()).unwrap();
+                if says.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        started.lines = lines;
+        started
+    }
+
+    /// The same, whose lines are for whoever has the end of the status pipe
+    /// that is a supervisor's.
+    fn unheard(place: &Place, starts: impl FnOnce(&Path) -> Command) -> (Self, std::fs::File) {
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let pipe = place.at(&format!("status-{}", MADE.fetch_add(1, Ordering::Relaxed)));
         let made = rustix::fs::mknodat(
@@ -142,35 +264,33 @@ impl Started {
             0,
         );
         made.unwrap();
-        // A shell hands the pipe on: nothing safe in Rust does.
-        let process = Command::new("sh")
-            .args(["-c", "exec \"$0\" serve --description \"$1\" 5>\"$2\""])
-            .arg(env!("CARGO_BIN_EXE_cyfrd"))
-            .args([description, &pipe])
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let (says, lines) = mpsc::channel();
-        let read = BufReader::new(std::fs::File::open(&pipe).unwrap());
-        thread::spawn(move || {
-            for line in read.lines() {
-                let line = serde_json::from_str(&line.unwrap()).unwrap();
-                if says.send(line).is_err() {
-                    break;
-                }
-            }
-        });
+        let started = Self::alone(&mut starts(&pipe));
+        // There is nothing to open before the other end is.
+        let opens = move || std::fs::File::open(&pipe).unwrap();
+        (started, bounded("it opens its status pipe", opens))
+    }
+
+    /// Whatever `starts` starts, which says nothing to anybody.
+    fn alone(starts: &mut Command) -> Self {
+        let process = starts.stderr(Stdio::piped()).spawn().unwrap();
+        let lines = mpsc::channel().1;
         Self { process, lines }
     }
 
     /// Started, and open: it lets people in.
     fn open(place: &Place, description: &Path) -> Self {
-        let started = Self::new(place, description);
-        let ready = started.line().expect("it opens");
+        Self::new(place, description).ready()
+    }
+
+    /// This one, once it says that it is open.
+    fn ready(self) -> Self {
+        let Some(ready) = self.line() else {
+            let (code, said) = self.ended();
+            panic!("it ends with {code} and does not open: {said}");
+        };
         assert_eq!(ready["t"], "ready");
         assert!(ready["activation"].as_str().unwrap().starts_with("act_"));
-        started
+        self
     }
 
     /// The next line, or none once it says nothing more.
@@ -213,21 +333,45 @@ impl Drop for Started {
 }
 
 /// The status line of the answer to `GET <path>` for `host`.
-fn asks(mut stream: impl std::io::Read + std::io::Write, host: &str, path: &str) -> String {
+fn asks<S>(mut stream: S, host: &str, path: &str) -> String
+where
+    S: std::io::Read + std::io::Write + Send + 'static,
+{
     let request = format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    answer.lines().next().unwrap_or_default().to_owned()
+    bounded("it answers", move || {
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer.lines().next().unwrap_or_default().to_owned()
+    })
 }
 
+/// How the program ends that is started with `arguments`, as it is to by
+/// itself.
 fn runs(arguments: &[&str]) -> (i32, String) {
-    let ran = Command::new(env!("CARGO_BIN_EXE_cyfrd"))
-        .args(arguments)
-        .output()
-        .unwrap();
-    let said = String::from_utf8(ran.stderr).unwrap();
-    (ran.status.code().unwrap(), said)
+    let mut runs = Command::new(env!("CARGO_BIN_EXE_cyfrd"));
+    Started::alone(runs.args(arguments)).ended()
+}
+
+#[test]
+fn a_teller_of_a_tests_leaves_no_thread_and_no_listener_behind() {
+    let place = Place::new();
+    for keeps in [false, true] {
+        let at = place.at("run/teller.sock");
+        let teller = Teller::new(&at, keeps);
+        // Its thread has the other one of each.
+        let (openings, listener) = (
+            Arc::downgrade(&teller.openings),
+            Arc::downgrade(&teller.listener),
+        );
+        // Somebody comes and says nothing, and it goes on to the next.
+        drop(UnixStream::connect(&at).unwrap());
+        drop(teller);
+        assert!(openings.upgrade().is_none() && listener.upgrade().is_none());
+        let refused = UnixStream::connect(&at).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+        std::fs::remove_file(&at).unwrap();
+    }
 }
 
 #[test]
@@ -261,7 +405,7 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
 #[test]
 fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     let place = Place::new();
-    let told = teller(&place.at("run/teller.sock"));
+    let teller = teller(&place.at("run/teller.sock"));
     let (at, host) = (port(), port());
     let locus = json!({
         "worker": "http://127.0.0.1:1",
@@ -302,7 +446,8 @@ fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
     assert_eq!((code, said.as_str()), (0, ""));
 
     let started = Started::open(&place, &description);
-    let generations: Vec<_> = told
+    let generations: Vec<_> = teller
+        .openings
         .lock()
         .unwrap()
         .iter()
@@ -316,7 +461,7 @@ fn a_home_opens_serves_and_closes_and_the_next_opening_goes_on() {
 #[test]
 fn a_home_that_cannot_be_reached_says_so_at_once_and_leaves_nothing_behind() {
     let place = Place::new();
-    let _told = teller(&place.at("run/teller.sock"));
+    let _teller = teller(&place.at("run/teller.sock"));
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at = taken.local_addr().unwrap().port();
     let description = place.describes(at, &json!({}));
@@ -339,25 +484,19 @@ fn a_home_that_cannot_be_reached_says_so_at_once_and_leaves_nothing_behind() {
 #[test]
 fn a_home_ends_with_whoever_supervises_it() {
     let place = Place::new();
-    let _told = teller(&place.at("run/teller.sock"));
+    let _teller = teller(&place.at("run/teller.sock"));
     let description = place.describes(port(), &json!({ "status_fd": 5 }));
     // The shell holds the only end there is to read.
     let script = "mkfifo \"$2\"; (head -n 1 <\"$2\" >/dev/null) & \
         exec \"$0\" serve --description \"$1\" 5>\"$2\"";
-    let process = Command::new("sh")
+    let mut starts = Command::new("sh");
+    starts
         .args(["-c", script])
         .arg(env!("CARGO_BIN_EXE_cyfrd"))
         .args([&description, &place.at("status")])
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdin(Stdio::null());
     // Once it has read that the home is open it reads no more, and is gone.
-    let started = Started {
-        process,
-        lines: mpsc::channel().1,
-    };
-    let (code, said) = started.ended();
+    let (code, said) = Started::alone(&mut starts).ended();
     assert_eq!((code, said.as_str()), (0, ""));
 }
 
@@ -379,7 +518,7 @@ fn a_teller_that_is_not_there_is_waited_for_until_somebody_says_stop() {
 #[test]
 fn a_home_that_lost_its_file_writes_nothing_and_ends() {
     let place = Place::new();
-    let _told = teller(&place.at("run/teller.sock"));
+    let _teller = teller(&place.at("run/teller.sock"));
     let description = place.describes(port(), &json!({ "status_fd": 5 }));
     let started = Started::open(&place, &description);
     // As if another machine had taken the home.

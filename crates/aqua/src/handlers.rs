@@ -124,6 +124,10 @@ impl ThreadHandlers for Aqua {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
 mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::Duration;

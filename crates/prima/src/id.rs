@@ -5,16 +5,8 @@
 //!
 //! An id is a prefix that names its kind and a UUIDv7: `ath_0190…`. It is
 //! printable, sorts by when it was made, and is read from text by `parse`
-//! alone. Two ids of different kinds never compare or convert:
-//!
-//! ```compile_fail,E0308
-//! fn same(a: prima::AthanorId, b: prima::SharedThreadId) -> bool { a == b }
-//! ```
-//!
-//! ```compile_fail,E0308
-//! fn enter(athanor: prima::AthanorId) {}
-//! fn seat(thread: prima::SharedThreadId) { enter(thread) }
-//! ```
+//! alone. Two ids of different kinds never compare or convert: the
+//! compile-fail suite holds the compiler to it.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -22,7 +14,7 @@ use std::num::NonZeroU64;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use uuid::{Builder, Uuid};
+use uuid::{Builder, Uuid, Variant};
 
 /// Text that is no id of the kind asked for. It names the kind, never the
 /// text.
@@ -37,7 +29,8 @@ impl fmt::Display for InvalidId {
 
 impl std::error::Error for InvalidId {}
 
-/// The UUIDv7 `text` spells after `prefix`: 36 characters, lowercase.
+/// The UUIDv7 `text` spells after `prefix`: 36 characters, lowercase, of
+/// RFC 9562's variant and version 7, which are the only ones `mint` writes.
 fn parse_uuid(prefix: &'static str, text: &str) -> Result<Uuid, InvalidId> {
     let invalid = InvalidId(prefix);
     let tail = text
@@ -48,7 +41,8 @@ fn parse_uuid(prefix: &'static str, text: &str) -> Result<Uuid, InvalidId> {
         return Err(invalid);
     }
     let uuid = Uuid::try_parse(tail).map_err(|_| invalid)?;
-    (uuid.get_version_num() == 7).then_some(uuid).ok_or(invalid)
+    let is_v7 = uuid.get_variant() == Variant::RFC4122 && uuid.get_version_num() == 7;
+    is_v7.then_some(uuid).ok_or(invalid)
 }
 
 macro_rules! text_serde {
@@ -143,6 +137,10 @@ ids! {
     Activation = "act";
     /// One declared restore.
     RestoreId = "rst";
+    /// One offer of files to a person seated in the same shared thread.
+    OfferId = "ofr";
+    /// One thing a person shares, and with whom.
+    ShareId = "shr";
 }
 
 /// A thread a call names: the caller's own, or one they sit in.
@@ -358,10 +356,53 @@ mod tests {
             format!("ath{UUID}"),
             // Version 4.
             "ath_01a09fee-045b-470b-b745-a62792bb8798".to_owned(),
+            // Version 7 of another variant than RFC 9562's: the reserved
+            // one of NCS, Microsoft's, and the one kept for the future.
+            "ath_01a09fee-045b-770b-0745-a62792bb8798".to_owned(),
+            "ath_01a09fee-045b-770b-7745-a62792bb8798".to_owned(),
+            "ath_01a09fee-045b-770b-c745-a62792bb8798".to_owned(),
+            "ath_01a09fee-045b-770b-f745-a62792bb8798".to_owned(),
             UUID.to_owned(),
             String::new(),
         ] {
             assert_eq!(AthanorId::parse(&other), Err(InvalidId("ath")), "{other}");
+        }
+    }
+
+    #[test]
+    fn every_kind_of_id_reads_rfc_9562s_variant_alone() {
+        macro_rules! held {
+            ($($id:ident),+) => {$(
+                for variant in "0123456789abcdef".chars() {
+                    let text = format!("{}_01a09fee-045b-770b-{variant}745-a62792bb8798", $id::PREFIX);
+                    let is_rfc = matches!(variant, '8' | '9' | 'a' | 'b');
+                    assert_eq!($id::parse(&text).is_ok(), is_rfc, "{text}");
+                }
+            )+};
+        }
+        held!(
+            PersonId,
+            AthanorId,
+            SharedThreadId,
+            ThreadId,
+            MessageId,
+            RunId,
+            TurnId,
+            EntryId,
+            CardId,
+            StandingId,
+            FrameId,
+            SessionId,
+            Activation,
+            RestoreId,
+            OfferId,
+            ShareId
+        );
+        // And what `mint` writes is of it, whatever was drawn.
+        for random in [[0; 10], [0xff; 10]] {
+            let minted = OfferId::mint(1, random).to_string();
+            assert!(matches!(minted.as_bytes()[23], b'8'..=b'b'), "{minted}");
+            assert_eq!(OfferId::parse(&minted).map(|id| id.to_string()), Ok(minted));
         }
     }
 

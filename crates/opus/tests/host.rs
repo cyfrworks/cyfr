@@ -4,6 +4,11 @@
 //! A run of each shipped reagent as its two ends of a Locus see it: the
 //! worker service the home starts it on, and the runner that calls back.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 mod support;
 
 use std::net::IpAddr;

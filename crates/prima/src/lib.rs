@@ -30,6 +30,7 @@ pub mod json;
 pub mod limits;
 pub mod locus;
 pub mod mac;
+pub mod mask;
 pub mod model;
 pub mod net;
 pub mod op;
@@ -45,8 +46,8 @@ pub use actor::Actor;
 pub use entry::EntryRef;
 pub use id::{
     Activation, AthanorId, CardId, EntryId, FrameId, Generation, HomeId, InvalidId, MessageId,
-    PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, SharedThreadId,
-    StandingId, ThreadId, ThreadRef, TurnId,
+    OfferId, PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, ShareId,
+    SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
 pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, Peer};
 pub use op::{Catalog, OpDecl, OpName, Operation, Plane, Stream, StreamDecl, StreamName};

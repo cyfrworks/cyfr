@@ -30,12 +30,20 @@ fn at_root(folder: &str) -> PathBuf {
 /// read.
 const READER_STACK_BYTES: usize = 64 * 1024 * 1024;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads the vector files every implementation is held to: no release build has this"
+)]
 fn text_of(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
 }
 
 /// The document `text` spells. It is never dropped: dropping one takes as
 /// much stack as reading it, on whichever thread did.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads the deepest vector on a thread with the stack for it, and waits for it: no release build has this"
+)]
 fn parse(text: &str) -> Result<&'static Value, serde_json::Error> {
     let read = || {
         let mut reader = serde_json::Deserializer::from_str(text);
