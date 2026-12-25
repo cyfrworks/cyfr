@@ -155,7 +155,7 @@ type fake struct {
 	exit    control.Exit
 	// away is a home that takes no connection.
 	away atomic.Bool
-	// dawdles has the node be long in looking once it has heard what there is.
+	// dawdles has the node be long in looking, once.
 	dawdles atomic.Bool
 	// peer is the home's end of its last connection.
 	peer atomic.Pointer[net.Conn]
@@ -168,7 +168,7 @@ func (p *fake) Unheard() error             { return p.unheard }
 
 // Ended is asked for each time the node looks at all there is of the home.
 func (p *fake) Ended() <-chan struct{} {
-	if len(p.lines) == 0 && p.dawdles.CompareAndSwap(true, false) {
+	if p.dawdles.CompareAndSwap(true, false) {
 		time.Sleep(2 * WakeWithin)
 	}
 	return p.ended
@@ -1422,8 +1422,15 @@ func TestAHomeHasNoMoreTimeThanItIsGiven(t *testing.T) {
 	// first then is anybody's guess, and makes no difference.
 	for range 20 {
 		on(t, kept, func(p *fake) {
-			p.opens()
+			p.lines <- control.Line{Kind: control.Ready, Activation: "act"}
+			// The node has heard that by now, and waits for what is next. That is
+			// any line, after which it is long in looking again.
+			time.Sleep(time.Millisecond)
 			p.dawdles.Store(true)
+			p.says(control.Busy)
+			// It is at that by now, and the answer is there when it is through.
+			time.Sleep(time.Millisecond)
+			close(p.answers)
 			p.dies()
 		})
 	}
