@@ -31,7 +31,12 @@ let home: StubHome;
 before(async () => {
   home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0"), signedIn: true });
 });
-after(() => home.close());
+/** What ends each page there was. One a failed test left open would dial its home for ever. */
+const ends: (() => void)[] = [];
+after(() => {
+  for (const end of ends) end();
+  return home.close();
+});
 
 /** A kernel document's parts over a real socket to the stub home, and an application on its port. */
 function rings(store = new FakeStore()) {
@@ -87,8 +92,10 @@ function rings(store = new FakeStore()) {
   };
   const end = () => {
     sync.stop("done");
+    frames.closeAll();
     kernelEnd.close();
   };
+  ends.push(end);
   return { sync, confirmations, forms, frames, layer, dialog, stage, left, sys, app, appEnd, verbs, store, answer, end };
 }
 
@@ -287,6 +294,8 @@ test("the seed tincture's call runs through its port, the kernel and the home's 
   await assert.rejects(lost, { code: "uncertain" });
   assert.equal(stage.elements.length, 1);
   await answer("Let Weather Lookup reach wttr.in?", "Deny");
+  // The socket is back once that is settled, and the next card is another.
+  await until(() => !dialog.open);
   const after = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
   await answer("Let Weather Lookup reach wttr.in?", "Allow once");
   assert.equal(((await after) as Json).ok.status, 200);

@@ -22,8 +22,9 @@ use prima::locus::host_api::{
 };
 use prima::locus::worker::{AttemptKeys, Dispatch, DispatchKind};
 use prima::mac::WINDOW_MS;
+use prima::task::Token;
 use sanctum::Attached;
-use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::time::Instant;
 
 use crate::Opus;
@@ -35,6 +36,8 @@ pub(crate) struct Call {
     pub(crate) fields: CallFields,
     pub(crate) callback: Callback,
     pub(crate) args: Members,
+    /// Cancelled once the runner that made it waits for no answer.
+    pub(crate) gone: Token,
 }
 
 /// Why an attached request was not sent, as its guest is told.
@@ -234,12 +237,24 @@ where
     };
     let answer = match read_call(callback, &plain) {
         Ok(args) => {
+            let (left, gone) = Token::new();
             let call = Call {
                 fields: fields.clone(),
                 callback,
                 args,
+                gone,
             };
-            opus.host_call(call).await
+            let mut answered = std::pin::pin!(opus.host_call(call));
+            tokio::select! {
+                answer = &mut answered => answer,
+                () = leaves(read) => {
+                    // What was asked for the runner is let go of, and the
+                    // call writes down what is to be known of that.
+                    left.cancel();
+                    answered.await;
+                    return Err(Broken);
+                }
+            }
         }
         Err(why) => Answer::refused(why.name()),
     };
@@ -251,7 +266,10 @@ where
             sent,
             until,
         } => {
-            return frames(write, &keys, &call_id, sent, until).await;
+            return tokio::select! {
+                told = frames(write, &keys, &call_id, sent, until) => told,
+                () = leaves(read) => Err(Broken),
+            };
         }
     };
     let seal = |plain: &str| {
@@ -267,6 +285,19 @@ where
     }
     let written = http::write_answer(write, 200, "text/plain", sealed.as_bytes());
     within(WRITE_WITHIN, written).await
+}
+
+/// Ready once whoever sent the call holds its connection no more. A runner
+/// that was ended, for a turn its person stopped or for any reason, waits
+/// for no answer: what it asked for is let go of there and then, however
+/// long the other side would have been silent.
+async fn leaves<R: AsyncBufRead + Unpin>(read: &mut R) {
+    while let Ok(more) = read.fill_buf().await
+        && !more.is_empty()
+    {
+        let unasked = more.len();
+        read.consume(unasked);
+    }
 }
 
 /// What a guest is told of a response that broke off.

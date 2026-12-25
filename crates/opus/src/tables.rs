@@ -18,6 +18,8 @@ arca::domain! {
         opus_pins: Athanor,
         opus_run_events: Athanor,
         opus_rates: Athanor,
+        opus_cursors: Home,
+        opus_parked: Home,
     }
 }
 
@@ -103,9 +105,15 @@ arca::statements! { OpusTables;
 #[cfg(test)]
 mod tests {
     use super::OpusTables;
+    use crate::runs::Settled;
 
     #[test]
     fn no_statement_can_tell_whether_anyone_else_is_in_the_home() {
         arca::testkit::check::<OpusTables>();
+    }
+
+    #[test]
+    fn the_consumer_keeps_its_place_in_the_homes_own_tables() {
+        arca::testkit::check_consumer::<Settled>();
     }
 }

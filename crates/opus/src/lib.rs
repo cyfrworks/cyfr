@@ -38,8 +38,9 @@ pub use runs::{
     RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs, UncertainPost,
 };
 
-/// Opus's tables, for `Store::open`.
-pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>();
+/// Opus's tables and its own consumer, for `Store::open`.
+pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>()
+    .consuming(&[<runs::Settled as arca::Consumer>::SPEC]);
 
 /// The entry a host call is answered under, which `serve_host` alone
 /// serves.
@@ -102,10 +103,11 @@ impl Opus {
     }
 
     /// Starts what Opus does by itself: ending each attempt nobody holds
-    /// any more, and telling the worker service to end each run that was
-    /// ended here, once that end has committed. It has no consumer: whoever
-    /// hears that a card was settled tells its runs (`Runs::card_settled`).
-    pub fn start(&self) {
+    /// any more, telling the worker service to end each run that was ended
+    /// here, once that end has committed, and telling the runs that wait at a
+    /// card what its person answered.
+    pub fn start(self: &Arc<Self>) {
         self.sanctum.tasks().run("opus.upkeep", self.upkeep());
+        self.sanctum.consumes(runs::Settled(self.clone()));
     }
 }

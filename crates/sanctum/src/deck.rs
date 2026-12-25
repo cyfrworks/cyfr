@@ -5,7 +5,9 @@
 //! with what, and what becomes of it.
 
 use arca::{Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, WriteTx};
+use prima::chat::Platform;
 use prima::confirm::{Detail, Preview, Record, Reference};
+use prima::dest::Target;
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
@@ -13,8 +15,8 @@ use prima::json;
 use prima::op::Fresh;
 use prima::teller::{Binding, CredentialKind};
 use prima::{
-    Actor, AthanorId, CardId, Class, GateRejection, OpDecl, Reason, Refusal, Revision, SessionId,
-    Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, GateRejection, OpDecl, Reason, Refusal, Revision,
+    SessionId, Stage, StandingId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,19 +42,24 @@ pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
 /// withdrawn. Whoever asked reads the card again and goes on, or ends.
 pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
 
+/// What a `CARD_SETTLED` record says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardSettled {
+    pub card: CardId,
+    /// Whether its person said yes. One that was denied, was cancelled,
+    /// expired or was withdrawn allows nothing.
+    pub allowed: bool,
+}
+
 /// What is owed a frame whose request its person answered: the call the
 /// card holds, made once. No card of this home holds one, since no frame
 /// asks its person for anything yet, so every record is passed.
 pub(crate) struct FrameCalls;
 
-impl FrameCalls {
-    pub(crate) const NAME: &'static str = "sanctum.frame_call";
-}
-
 impl Consumer for FrameCalls {
     type Domain = SanctumTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
-        name: Self::NAME,
+        name: "sanctum.frame_call",
         subscribes: &[CARD_SETTLED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
@@ -208,7 +215,7 @@ const fn words(fresh: Fresh) -> (&'static str, &'static str, &'static str) {
 /// What a chat app is called to a person, by the word a call names it with.
 fn platform_name(word: &str) -> Option<&'static str> {
     match word {
-        "telegram" => Some("Telegram"),
+        "telegram" => Some(Platform::Telegram.name()),
         _ => None,
     }
 }
@@ -269,11 +276,20 @@ fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// reaction to it.
 fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)?;
+    let answered = matches!(row.state, CardState::Settled | CardState::Spent);
+    let settled = CardSettled {
+        card: row.id,
+        allowed: answered
+            && matches!(
+                row.verdict,
+                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
+            ),
+    };
     let record = OutboxRecord {
         kind: CARD_SETTLED,
         source_id: row.id.to_string(),
         source_revision: Revision(row.revision),
-        payload: serde_json::json!({ "card": row.id }),
+        payload: serde_json::to_value(settled).map_err(|_| arca::StoreError::Internal)?,
     };
     rows.emit(row.athanor, record)
 }
@@ -601,19 +617,34 @@ pub(crate) fn confirmed(
 }
 
 /// What a standing answer to `kind` names, with the credential it would
-/// attach.
+/// attach: `shown`, where a card has asked about it already, and no other.
 fn named(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     kind: &LineKind,
+    shown: Option<EntryId>,
 ) -> Result<(String, Option<EntryRow>), Refusal> {
     match kind {
         LineKind::Http { host } => Ok((format!("http:{host}"), None)),
-        LineKind::Credential { need, destination } => {
+        LineKind::Credential {
+            need,
+            destination,
+            to,
+        } => {
+            // Its person may have bound it to less than the manifest asks
+            // for: it fits every request it covers, and no other.
+            let target = Target {
+                scheme: destination.scheme,
+                host: &to.host,
+                port: destination.port,
+                method: to.method,
+                path: &to.path,
+            };
             let fits = |entry: &EntryRow| {
                 entry.live
                     && entry.kind == CredentialKind::ApiKey
-                    && destination.is_within(&entry.destination)
+                    && shown.is_none_or(|shown| entry.id == shown)
+                    && entry.destination.covers(&target)
             };
             let entries: Vec<_> = rows.entries(athanor)?.into_iter().filter(fits).collect();
             let wanted = entries.iter().position(|entry| entry.name == *need);
@@ -691,7 +722,9 @@ fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
 }
 
 /// Decides one guarded call: by a standing answer, by what was answered to
-/// this very question, or by a card raised here.
+/// this very question, or by a card raised here. A call a card was raised for
+/// is decided of the credential that card showed: once it no longer covers
+/// the request the call is refused, whatever else would.
 pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let asker = match line.by {
@@ -709,7 +742,12 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         Ok(found) => found,
         Err(why) => return Ok(Checked::Refused(why)),
     };
-    let (named, entry) = match named(&rows, found.athanor, &line.kind) {
+    let asked = rows.card_asked(found.athanor, &asker, line.number)?;
+    if asked.as_ref().is_some_and(|row| row.digest != line.digest) {
+        return Ok(Checked::Refused(ANOTHER));
+    }
+    let of_card = asked.as_ref().and_then(|row| row.entry);
+    let (named, entry) = match named(&rows, found.athanor, &line.kind, of_card) {
         Ok(named) => named,
         Err(why) => return Ok(Checked::Refused(why)),
     };
@@ -725,10 +763,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
             Checked::Refused(DENIED)
         });
     }
-    if let Some(row) = rows.card_asked(found.athanor, &asker, line.number)? {
-        if row.digest != line.digest {
-            return Ok(Checked::Refused(ANOTHER));
-        }
+    if let Some(row) = asked {
         let mut row = current(&rows, row, now)?;
         let allowed = matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::AllowAlways));
         return Ok(match row.state {

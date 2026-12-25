@@ -61,13 +61,13 @@ impl AquaMemory {
     }
 
     /// Settles what the last opening left undone. It runs before the Gate
-    /// opens.
+    /// opens. Nothing is captured in this release, so nothing of it is left
+    /// halfway.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        todo!()
+        Box::pin(async { Ok(()) })
     }
 
-    /// Starts Memory's own consumers.
-    pub fn start(&self) {
-        todo!()
-    }
+    /// Starts Memory's own consumers. It has none: no record of this release
+    /// says that something was said.
+    pub fn start(&self) {}
 }

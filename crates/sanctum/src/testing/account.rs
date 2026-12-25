@@ -187,6 +187,8 @@ impl Account {
 pub struct Directory {
     logs: Mutex<BTreeMap<String, Vec<String>>>,
     down: AtomicBool,
+    /// The most entries of one page, or none for a page of them all.
+    page: Option<usize>,
 }
 
 impl Directory {
@@ -196,6 +198,14 @@ impl Directory {
             directory.serve(&account.identifier, account.log.clone());
         }
         directory
+    }
+
+    /// The same, answering a log `most` entries at a time.
+    pub fn in_pages_of(self, most: usize) -> Self {
+        Self {
+            page: Some(most),
+            ..self
+        }
     }
 
     /// Serves `log` as the whole log of `account` from here on.
@@ -226,10 +236,18 @@ impl DirectoryTransport for Directory {
         } else {
             let logs = self.logs.lock().unwrap();
             logs.get(account).ok_or(UNKNOWN).map(|log| {
-                let entries: Vec<_> = log.iter().skip(from as usize).cloned().collect();
+                let most = self.page.unwrap_or(usize::MAX);
+                let entries: Vec<_> = log.iter().skip(from as usize).take(most).cloned().collect();
                 let head = log.last().map(|last| hash_of(last).to_string());
+                // The place of the page's last entry, where there are more.
+                let through = from as usize + entries.len();
+                let next = if through < log.len() {
+                    (through - 1).to_string()
+                } else {
+                    "null".to_owned()
+                };
                 format!(
-                    r#"{{"identifier":"{account}","from":{from},"next":null,"head":"{}","length":{},"entries":[{}]}}"#,
+                    r#"{{"identifier":"{account}","from":{from},"next":{next},"head":"{}","length":{},"entries":[{}]}}"#,
                     head.unwrap_or_default(),
                     log.len(),
                     entries.join(",")

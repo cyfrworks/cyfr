@@ -1,0 +1,746 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A home as Emissary finds one: a Sanctum that decides by its own rows, the
+//! shipped entries, runs that go as a test says, and a thread with somebody
+//! else's Aqua in it. And whatever is outside, over connections in memory.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use arca::testkit::Clock;
+use arca::{Head, Lane, ScopedTx};
+use compendium::ops::{FrameHandlers, FrameOpen};
+use compendium::testkit::FakeBuilds;
+use compendium::{Compendium, Shipped};
+use emissary::testkit::{Folder, prism};
+use emissary::{Emissary, ShellBundle, Site};
+use opus::ops::{RunHandlers, RunStart};
+use opus::testkit::Scripted;
+use opus::{EgressPolicy, Opus, RUN_ENDED, RunEnd};
+use prima::chat::ChatBridge;
+use prima::op::{
+    Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass, StreamKind,
+};
+use prima::task::{BoxFuture, Tasks, Token, Work};
+use prima::{
+    AcceptedIngress, Catalog, Ingress, OpDecl, OpName, Operation, Plane, Refusal, RunId, Seq,
+    Stream, StreamDecl, StreamName, ThreadRef,
+};
+use sanctum::ops::{
+    ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
+    VaultIntake, VaultPut,
+};
+use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, NoQuota, Parts, alice};
+use sanctum::{
+    Admitted, Dispatch, Event, Grant, Handlers, Items, Outcome, Repeat, Sanctum, Source, Subscribe,
+    Subscription, unrepeatable,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+use tokio::sync::watch;
+use tokio::time::timeout;
+
+/// Where the test's home is reached, as its browser says it.
+pub const HOST: &str = "localhost:4000";
+pub const ORIGIN: &str = "http://localhost:4000";
+pub const ACCOUNTS: &str = "https://accounts.example";
+/// The one thread there is.
+pub const THREAD: &str = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+pub const WEATHER: &str = "t:local.weather-lookup:0.5.0";
+
+/// Starts work on the test's own runtime.
+pub struct Spawned;
+
+impl Tasks for Spawned {
+    fn effect(&self, _name: &'static str, work: BoxFuture<'static, ()>) {
+        tokio::spawn(work);
+    }
+
+    fn run(&self, _name: &'static str, work: Work) {
+        tokio::spawn(work(Token::default()));
+    }
+}
+
+/// `message.send`, `thread.stop` and `thread.events`, by the names Aqua
+/// declares them under. No type of Aqua's is here to be named.
+pub struct Send;
+pub struct Stop;
+pub struct Events;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendArgs {
+    pub body: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfThread {
+    pub thread: ThreadRef,
+}
+
+macro_rules! unbounded {
+    ($($args:ty),+) => {$(
+        impl Bounded for $args {
+            fn check(&self) -> Result<(), OutOfBounds> {
+                Ok(())
+            }
+        }
+    )+};
+}
+unbounded!(SendArgs, OfThread);
+
+const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
+    OpDecl {
+        name,
+        owner: "test",
+        effect: Effect::Write,
+        planes: &[Plane::External],
+        caller: CallerClass::Any,
+        scope,
+        kernel_only: false,
+        requestable: false,
+        fresh: None,
+        replay,
+        reduces_authority: Reduces::No,
+        recorded: true,
+        cli: false,
+        mcp: true,
+        resource: None,
+        labels: &[],
+    }
+}
+
+impl Operation for Send {
+    const NAME: OpName = OpName::declared("message.send");
+    const DECL: &'static OpDecl = &declared(Self::NAME, ScopeClass::Thread, Replay::Keyed);
+    type Args = SendArgs;
+    type Answer = Value;
+
+    fn thread(_args: &SendArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Stop {
+    const NAME: OpName = OpName::declared("thread.stop");
+    const DECL: &'static OpDecl = &declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+    type Args = OfThread;
+    type Answer = Value;
+
+    fn thread(_args: &OfThread) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Stream for Events {
+    const NAME: StreamName = StreamName::declared("thread.events");
+    const DECL: &'static StreamDecl = &StreamDecl {
+        name: Self::NAME,
+        owner: "test",
+        lane: prima::op::Lane::Interactive,
+        kind: StreamKind::Journal,
+        replay_items: 500,
+        planes: &[Plane::External],
+        caller: CallerClass::Any,
+        scope: ScopeClass::Thread,
+        kernel_only: false,
+    };
+    type Subject = OfThread;
+    type Item = Value;
+
+    fn thread(subject: &OfThread) -> Option<ThreadRef> {
+        Some(subject.thread)
+    }
+}
+
+/// What was said in the thread and by whom, each at its place from 1.
+pub struct Thread {
+    said: watch::Sender<Vec<Value>>,
+    /// How many calls said something, a repeat apart.
+    pub sent: Mutex<Vec<String>>,
+}
+
+impl Thread {
+    fn say(&self, item: Value) -> u64 {
+        self.said.send_modify(|said| said.push(item));
+        self.said.borrow().len() as u64
+    }
+
+    /// Its person's Aqua says `body`.
+    pub fn aqua_says(&self, body: &str) -> u64 {
+        self.say(json!({ "message": {
+            "at": 1, "author": { "aqua": "usr_1" }, "body": body, "id": "msg_2",
+        } }))
+    }
+
+    pub fn turn(&self, state: &str) -> u64 {
+        self.say(json!({ "turn": { "id": "turn_1", "state": state } }))
+    }
+}
+
+struct Reading {
+    said: watch::Receiver<Vec<Value>>,
+    grant: Grant<Events>,
+    after: usize,
+}
+
+impl Items<Event<Value>> for Reading {
+    fn next(&mut self) -> BoxFuture<'_, Option<Event<Value>>> {
+        Box::pin(async move {
+            loop {
+                if self.grant.revoked().is_cancelled() {
+                    return None;
+                }
+                let next = self.said.borrow_and_update().get(self.after).cloned();
+                if let Some(data) = next {
+                    self.after += 1;
+                    let seq = Seq(self.after as u64);
+                    return Some(Event { seq, data });
+                }
+                self.said.changed().await.ok()?;
+            }
+        })
+    }
+}
+
+/// Has each owner answer for its names, as `cyfrd`'s roster does.
+#[derive(Default)]
+struct Roster(OnceLock<Weak<Parted>>);
+
+/// The parts of the home that answer calls.
+struct Parted {
+    sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
+    opus: Arc<Opus>,
+    thread: Arc<Thread>,
+}
+
+type Answered<T> = BoxFuture<'static, Result<T, Refusal>>;
+
+impl Handlers for Roster {
+    fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
+        let of = self.0.get().and_then(Weak::upgrade).unwrap();
+        Box::pin(async move {
+            let Dispatch { caller, name, raw } = call;
+            let gate = of.sanctum.gate();
+            macro_rules! answers {
+                ($op:ty, $owner:expr, $by:path) => {{
+                    let owner = $owner.clone();
+                    let first = move |call: Admitted<$op>| -> Answered<_> {
+                        Box::pin(async move { $by(&*owner, call).await })
+                    };
+                    gate.answer::<$op>(&caller, raw, first, unrepeatable).await
+                }};
+            }
+            match name.as_str() {
+                "system.settle" => answers!(SystemSettle, of.sanctum, SystemHandlers::settle),
+                "vault.intake" => answers!(VaultIntake, of.sanctum, VaultHandlers::intake),
+                "vault.put" => answers!(VaultPut, of.sanctum, VaultHandlers::put),
+                "channel.pair" => answers!(ChannelPair, of.sanctum, ChannelHandlers::pair),
+                "frame.open" => answers!(FrameOpen, of.compendium, FrameHandlers::open),
+                "run.start" => answers!(RunStart, of.opus, RunHandlers::start),
+                "message.send" => {
+                    let (store, thread) = (of.sanctum.store().clone(), of.thread.clone());
+                    let first = move |call: Admitted<Send>| -> Answered<Value> {
+                        Box::pin(async move {
+                            let body = call.args().body.clone();
+                            let entered =
+                                store.write(Lane::Normal, move |tx| call.enter(tx).map(drop));
+                            entered.await?;
+                            thread.sent.lock().unwrap().push(body.clone());
+                            let seq = thread.say(json!({ "message": {
+                                "at": 1, "author": { "person": "usr_1" }, "body": body,
+                                "id": "msg_1",
+                            } }));
+                            Ok(json!({ "sent": {
+                                "message": "msg_1", "seq": seq, "thread": THREAD,
+                            } }))
+                        })
+                    };
+                    let again = |_: Repeat<Send>| -> Answered<Value> {
+                        Box::pin(async {
+                            Ok(json!({ "sent": {
+                                "message": "msg_1", "seq": 1, "thread": THREAD,
+                            } }))
+                        })
+                    };
+                    gate.answer::<Send>(&caller, raw, first, again).await
+                }
+                "thread.stop" => {
+                    let thread = of.thread.clone();
+                    let first = move |_: Admitted<Stop>| -> Answered<Value> {
+                        Box::pin(async move {
+                            let last = thread.said.borrow().last().cloned();
+                            let works = last.is_some_and(|it| it["turn"]["state"] == "working");
+                            Ok(if works {
+                                thread.turn("stopped");
+                                json!({ "stopped": { "turn": "turn_1" } })
+                            } else {
+                                json!({ "idle": {} })
+                            })
+                        })
+                    };
+                    gate.answer::<Stop>(&caller, raw, first, unrepeatable).await
+                }
+                other => panic!("no test calls {other}"),
+            }
+        })
+    }
+
+    fn subscribe(&self, asked: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
+        let of = self.0.get().and_then(Weak::upgrade).unwrap();
+        Box::pin(async move {
+            let gate = of.sanctum.gate();
+            match asked.name.as_str() {
+                "system.cards" => {
+                    let grant = gate
+                        .open::<SystemCards>(&asked.caller, asked.subject)
+                        .await?;
+                    let ends = grant.ends().clone();
+                    let items = SystemHandlers::cards(&*of.sanctum, grant, asked.after).await?;
+                    Ok(Subscription::new(
+                        SystemCards::DECL,
+                        items.into_json(),
+                        ends,
+                    ))
+                }
+                "thread.events" => {
+                    let grant = gate.open::<Events>(&asked.caller, asked.subject).await?;
+                    let ends = grant.ends().clone();
+                    let reading = Reading {
+                        said: of.thread.said.subscribe(),
+                        grant,
+                        after: asked.after.map_or(0, |after| after.0 as usize),
+                    };
+                    let items = Source::new(reading).into_json();
+                    Ok(Subscription::new(Events::DECL, items, ends))
+                }
+                other => panic!("no test reads {other}"),
+            }
+        })
+    }
+}
+
+pub struct House {
+    pub sanctum: Arc<Sanctum>,
+    pub compendium: Arc<Compendium>,
+    pub opus: Arc<Opus>,
+    pub runs: Scripted,
+    pub thread: Arc<Thread>,
+    pub custody: FakeCustody,
+    pub clock: Clock,
+    pub emissary: Arc<Emissary>,
+    _parted: Arc<Parted>,
+    _prism: Folder,
+}
+
+impl House {
+    pub fn new() -> Self {
+        Self::with(Scripted::default(), FakeCustody::default(), Vec::new())
+    }
+
+    /// One whose runs go as `runs` says, whose teller answers as `custody`
+    /// does, and that carries chats by `bridges`.
+    pub fn with(runs: Scripted, custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
+        let catalog = sanctum::ops::declare(Catalog::default());
+        let catalog = opus::ops::declare(compendium::ops::declare(catalog));
+        let parts = Parts {
+            clock: clock.clone(),
+            catalog: catalog
+                .with::<Send>()
+                .with::<Stop>()
+                .with_stream::<Events>(),
+            handlers: roster.clone(),
+            entries: Arc::new(compendium::ports::Facts),
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            custody: custody.custody(),
+            tasks: Arc::new(Spawned),
+            ..Parts::default()
+        };
+        let domains = [compendium::DOMAIN, opus::DOMAIN, emissary::DOMAIN];
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&domains)));
+        let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed");
+        let compendium = Arc::new(Compendium::new(
+            sanctum.clone(),
+            Arc::new(FakeBuilds::default()),
+            Arc::new(NoQuota),
+            Shipped::all(&seed).unwrap(),
+        ));
+        compendium.start();
+        let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
+        let thread = Arc::new(Thread {
+            said: watch::Sender::new(Vec::new()),
+            sent: Mutex::default(),
+        });
+        let parted = Arc::new(Parted {
+            sanctum: sanctum.clone(),
+            compendium: compendium.clone(),
+            opus: opus.clone(),
+            thread: thread.clone(),
+        });
+        roster.0.set(Arc::downgrade(&parted)).unwrap();
+        let prism = prism();
+        let site = Site {
+            hosts: vec![
+                (Ingress::Loopback, vec!["localhost".to_owned()]),
+                (Ingress::HomeSocket, vec!["home.example".to_owned()]),
+            ],
+            directory: ACCOUNTS.to_owned(),
+            shell: Some(ShellBundle::read(prism.path()).unwrap()),
+            egress: EgressPolicy::default(),
+        };
+        let emissary = Emissary::new(
+            sanctum.clone(),
+            compendium.clone(),
+            opus.clone(),
+            bridges,
+            Arc::new(Spawned),
+            site,
+        );
+        Self {
+            sanctum,
+            compendium,
+            opus,
+            runs,
+            thread,
+            custody,
+            clock,
+            emissary: Arc::new(emissary),
+            _parted: parted,
+            _prism: prism,
+        }
+    }
+
+    /// A new connection to the home, by `ingress`.
+    pub fn connects(&self, ingress: Ingress) -> DuplexStream {
+        let (ours, theirs) = duplex(64 * 1024);
+        let emissary = self.emissary.clone();
+        tokio::spawn(async move {
+            let peer = prima::Peer::Process { uid: 0 };
+            let accepted = AcceptedIngress::seal(ingress, peer, theirs);
+            emissary.serve(accepted).await;
+        });
+        ours
+    }
+
+    /// Asks `request` on a connection of its own.
+    pub async fn asks(&self, ingress: Ingress, request: Ask) -> Reply {
+        let mut connection = self.connects(ingress);
+        // A home that has refused it by its head reads no more of it.
+        let _ = connection.write_all(&request.close()).await;
+        let mut answer = Vec::new();
+        let read = connection.read_to_end(&mut answer);
+        timeout(WITHIN, read).await.expect("it answers").unwrap();
+        Reply::read(&answer)
+    }
+
+    /// The same from a page of the home's own, on this machine.
+    pub async fn page(&self, request: Ask) -> Reply {
+        self.asks(Ingress::Loopback, request.header("origin", ORIGIN))
+            .await
+    }
+
+    /// Signs `account` in as a browser does, and answers the cookie it keeps.
+    pub async fn signs_in(&self, account: &Account) -> String {
+        let asked = self.page(Ask::post("/auth/sign-in", &json!({}))).await;
+        assert_eq!(asked.status, 200, "{asked:?}");
+        let asked = asked.json()["request"].as_str().unwrap().to_owned();
+        let signed = json!({ "signed": account.passkey_signs(&asked) });
+        let answer = self.page(Ask::post("/auth/sign-in", &signed)).await;
+        assert_eq!((answer.status, answer.json()), (200, json!({})));
+        let cookie = answer.header("set-cookie").unwrap();
+        cookie.split(';').next().unwrap().to_owned()
+    }
+
+    /// Alice's browser, with her athanor filled.
+    pub async fn alice(&self) -> String {
+        let cookie = self.signs_in(&alice()).await;
+        let filled = async {
+            let args = json!({ "entry": WEATHER });
+            while self.calls(&cookie, "frame.open", &args).await.status != 200 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        timeout(WITHIN, filled).await.expect("it is filled");
+        cookie
+    }
+
+    /// One call by HTTP from the page `cookie` is of.
+    pub async fn calls(&self, cookie: &str, name: &str, args: &Value) -> Reply {
+        let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
+        self.page(ask.header("cookie", cookie)).await
+    }
+
+    /// `run` ends so, and whoever waits for it hears.
+    pub async fn ends(&self, run: RunId, end: RunEnd) {
+        self.runs.ends(run, end);
+        self.signals(RUN_ENDED).await;
+    }
+
+    pub async fn signals(&self, head: Head) {
+        let raised = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let nobodys = prima::AthanorId::mint(1, [9; 10]);
+            let grant = arca::testkit::athanor(tx, nobodys);
+            tx.athanor(&grant).signal(head);
+            Ok::<_, Refusal>(())
+        });
+        raised.await.unwrap();
+    }
+}
+
+/// How long a test waits for anything.
+pub const WITHIN: Duration = Duration::from_secs(20);
+
+/// One request, as a client writes it.
+#[derive(Clone)]
+pub struct Ask {
+    head: String,
+    host: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Ask {
+    fn new(verb: &str, path: &str) -> Self {
+        Self {
+            head: format!("{verb} {path} HTTP/1.1"),
+            host: HOST.to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+
+    pub fn get(path: &str) -> Self {
+        Self::new("GET", path)
+    }
+
+    pub fn verb(verb: &str, path: &str) -> Self {
+        Self::new(verb, path)
+    }
+
+    pub fn post(path: &str, body: &Value) -> Self {
+        Self::new("POST", path)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+    }
+
+    pub fn host(mut self, host: &str) -> Self {
+        self.host = host.to_owned();
+        self
+    }
+
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    pub fn body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = body.into();
+        self
+    }
+
+    /// Its head alone, up to the blank line.
+    pub fn head(&self) -> String {
+        let mut head = format!("{}\r\nhost: {}\r\n", self.head, self.host);
+        for (name, value) in &self.headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        if !self.body.is_empty() {
+            head.push_str(&format!("content-length: {}\r\n", self.body.len()));
+        }
+        head
+    }
+
+    fn close(&self) -> Vec<u8> {
+        let head = format!("{}connection: close\r\n\r\n", self.head());
+        [head.as_bytes(), &self.body].concat()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    /// An answer to a request that asked for the connection to be closed.
+    pub fn read(answer: &[u8]) -> Self {
+        let end = answer.windows(4).position(|at| at == b"\r\n\r\n");
+        let end = end.unwrap_or_else(|| panic!("{:?}", String::from_utf8_lossy(answer)));
+        let head = std::str::from_utf8(&answer[..end]).unwrap();
+        let mut lines = head.split("\r\n");
+        let status = lines.next().unwrap().split(' ').nth(1).unwrap();
+        let headers = lines.map(|line| line.split_once(':').unwrap());
+        Self {
+            status: status.parse().unwrap(),
+            headers: headers
+                .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
+                // When it was answered is of no test's concern.
+                .filter(|(name, _)| name != "date")
+                .collect(),
+            body: answer[end + 4..].to_vec(),
+        }
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let mut held = self.headers.iter().filter(|(given, _)| given == name);
+        let value = held.next().map(|(_, value)| value.as_str());
+        assert!(held.next().is_none(), "{name} is there twice");
+        value
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).unwrap()
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or_else(|_| panic!("{self:?}"))
+    }
+
+    /// The class and the reason of a refusal.
+    pub fn why(&self) -> (String, String) {
+        let why = self.json();
+        let of = |name: &str| why[name].as_str().unwrap().to_owned();
+        (of("class"), of("reason"))
+    }
+}
+
+/// A kernel at the other end of a socket.
+pub struct Kernel {
+    stream: DuplexStream,
+}
+
+/// What a kernel finds next.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Heard {
+    Said(Value),
+    /// The socket is closed, with this code if one was said.
+    Closed(Option<u16>),
+}
+
+impl Kernel {
+    pub fn asks() -> Ask {
+        Ask::get("/sync")
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+    }
+
+    /// Opens the socket `ask` asks for, if the home lets it.
+    pub async fn opens(house: &House, ingress: Ingress, ask: Ask) -> Result<Self, Reply> {
+        let mut stream = house.connects(ingress);
+        let head = format!("{}\r\n", ask.head());
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\n") {
+            let byte = timeout(WITHIN, stream.read_u8()).await.unwrap();
+            answer.push(byte.expect("a whole head"));
+        }
+        let mut reply = Reply::read(&answer);
+        if reply.status == 101 {
+            assert_eq!(
+                reply.header("sec-websocket-accept"),
+                Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+            );
+            return Ok(Self { stream });
+        }
+        let length = reply.header("content-length").unwrap().parse().unwrap();
+        reply.body = vec![0; length];
+        stream.read_exact(&mut reply.body).await.unwrap();
+        Err(reply)
+    }
+
+    /// The home's own page, signed in by `cookie`, once it was told so.
+    pub async fn ready(house: &House, cookie: &str) -> Self {
+        let ask = Self::asks()
+            .header("origin", ORIGIN)
+            .header("cookie", cookie);
+        let mut kernel = Self::opens(house, Ingress::Loopback, ask).await.unwrap();
+        kernel.says(&json!({ "t": "hello", "v": 1 })).await;
+        assert_eq!(kernel.hears().await["t"], "ready");
+        kernel
+    }
+
+    pub async fn says(&mut self, frame: &Value) {
+        self.writes(0x81, frame.to_string().as_bytes()).await;
+    }
+
+    /// One frame, masked as a client's is.
+    pub async fn writes(&mut self, first: u8, payload: &[u8]) {
+        let mask = [1, 2, 3, 4];
+        let mut frame = vec![first];
+        match payload.len() {
+            length @ 0..126 => frame.push(0x80 | length as u8),
+            length @ 126..=0xffff => {
+                frame.push(0x80 | 126);
+                frame.extend((length as u16).to_be_bytes());
+            }
+            length => {
+                frame.push(0x80 | 127);
+                frame.extend((length as u64).to_be_bytes());
+            }
+        }
+        frame.extend(mask);
+        let masked = payload.iter().zip(mask.iter().cycle());
+        frame.extend(masked.map(|(byte, mask)| byte ^ mask));
+        // A home that closed the socket takes no more of it.
+        let _ = self.stream.write_all(&frame).await;
+    }
+
+    /// What comes next, whatever it is.
+    pub async fn next(&mut self) -> Heard {
+        let next = async {
+            let Ok(first) = self.stream.read_u8().await else {
+                return Heard::Closed(None);
+            };
+            let length = match self.stream.read_u8().await.unwrap() {
+                126 => usize::from(self.stream.read_u16().await.unwrap()),
+                127 => self.stream.read_u64().await.unwrap() as usize,
+                length => usize::from(length),
+            };
+            let mut payload = vec![0; length];
+            self.stream.read_exact(&mut payload).await.unwrap();
+            match first {
+                0x81 => Heard::Said(serde_json::from_slice(&payload).unwrap()),
+                0x88 => Heard::Closed(Some(u16::from_be_bytes([payload[0], payload[1]]))),
+                0x8a => Heard::Said(json!({ "pong": String::from_utf8(payload).unwrap() })),
+                other => panic!("no frame of a home's: {other:#x}"),
+            }
+        };
+        timeout(WITHIN, next).await.expect("something comes")
+    }
+
+    /// The next thing said, a ping apart.
+    pub async fn hears(&mut self) -> Value {
+        loop {
+            match self.next().await {
+                Heard::Said(ping) if ping["t"] == "ping" => {}
+                Heard::Said(said) => return said,
+                closed @ Heard::Closed(_) => panic!("{closed:?}"),
+            }
+        }
+    }
+
+    /// That nothing is said for a little while.
+    pub async fn hears_nothing(&mut self) {
+        let next = timeout(Duration::from_millis(60), self.stream.read_u8());
+        assert!(next.await.is_err(), "something was said");
+    }
+
+    /// Makes a call and answers its `ret`.
+    pub async fn calls(&mut self, id: u64, op: &str, args: Value) -> Value {
+        let call = json!({ "t": "call", "id": id, "op": op, "args": args });
+        self.says(&call).await;
+        let ret = self.hears().await;
+        assert_eq!((&ret["t"], &ret["id"]), (&json!("ret"), &json!(id)));
+        ret
+    }
+}

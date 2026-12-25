@@ -5,16 +5,19 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use arca::{Lane, ScopedRead};
+use compendium::ops::{FrameHandlers, FrameOpen, FrameOpenArgs};
 use compendium::ports::Facts;
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use prima::digest::Digest;
+use prima::task::Exit;
 use prima::teller::Placement;
-use prima::{AthanorId, Class, EntryRef, FrameId, Refusal};
-use sanctum::testing::{AllowGate, NoQuota, Parts};
-use sanctum::{EntryFacts, Sanctum};
+use prima::{AthanorId, Class, EntryRef, FrameId, Ingress, Refusal};
+use sanctum::testing::{Account, AllowGate, Directory, Inline, LiveGate, NoQuota, Parts, alice};
+use sanctum::{Caller, EntryFacts, RawCall, Sanctum, SignInAnswer};
 
 const HTTP: &str = "r:local.http:2.0.4";
 const OPENAI: &str = "r:local.openai:2.0.3";
@@ -53,7 +56,7 @@ impl Home {
         let parts = parts.with_domains(&[compendium::DOMAIN]);
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let builds = Arc::new(FakeBuilds::default());
-        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota));
+        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
         Self {
             sanctum,
             compendium: Arc::new(compendium),
@@ -63,7 +66,7 @@ impl Home {
     /// Fills `athanor` with what the release ships.
     async fn filled(athanor: AthanorId) -> Self {
         let home = Self::new();
-        let shipped = home.compendium.seed().shipped(&seed()).unwrap();
+        let shipped = Shipped::all(&seed()).unwrap();
         assert_eq!(home.fill(athanor, shipped).await.unwrap(), 3);
         home
     }
@@ -276,10 +279,7 @@ async fn a_stored_version_never_changes_in_any_athanor() {
     const COMPONENT: &[u8] = b"\0asm\x0d\0\x01\0 one";
     let home = Home::new();
     let named = entry("r:local.fixed:1.0.0");
-    let first = home
-        .compendium
-        .seed()
-        .read(&folder("fixed", COMPONENT), &named);
+    let first = Shipped::read(&folder("fixed", COMPONENT), &named);
     let first = first.unwrap();
     assert_eq!(home.fill(athanor(7), vec![first.clone()]).await, Ok(1));
     // The same bytes again, here or in another athanor, are the same version.
@@ -287,7 +287,7 @@ async fn a_stored_version_never_changes_in_any_athanor() {
     assert_eq!(home.fill(athanor(8), vec![first]).await, Ok(1));
 
     let changed = release("second", "fixed", "1.0.0", b"\0asm\x0d\0\x01\0 two");
-    let changed = home.compendium.seed().read(&changed, &named).unwrap();
+    let changed = Shipped::read(&changed, &named).unwrap();
     for athanor in [athanor(7), athanor(9)] {
         let refused = home.fill(athanor, vec![changed.clone()]).await.unwrap_err();
         assert_eq!(refused.reason.as_str(), "version_immutable");
@@ -302,15 +302,13 @@ async fn a_stored_version_never_changes_in_any_athanor() {
 
 #[test]
 fn bytes_that_are_no_component_and_a_manifest_of_another_entry_are_not_read() {
-    let home = Home::new();
-    let seed = home.compendium.seed();
     let module = folder("module", b"\0asm\x01\0\0\0");
-    let refused = seed.read(&module, &entry("r:local.module:1.0.0")).map(drop);
+    let refused = Shipped::read(&module, &entry("r:local.module:1.0.0")).map(drop);
     assert_eq!(refused.unwrap_err().reason.as_str(), "reagent_invalid");
     // The folder of one version read as another's.
-    let refused = seed.read(&module, &entry("r:local.module:1.0.1")).map(drop);
+    let refused = Shipped::read(&module, &entry("r:local.module:1.0.1")).map(drop);
     assert_eq!(refused.unwrap_err().class, Class::Corrupt);
-    let refused = seed.read(&seed_root_of_none(), &entry(HTTP)).map(drop);
+    let refused = Shipped::read(&seed_root_of_none(), &entry(HTTP)).map(drop);
     assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
 }
 
@@ -321,18 +319,17 @@ fn seed_root_of_none() -> PathBuf {
 #[tokio::test]
 async fn two_copies_of_one_version_with_other_bytes_fill_nothing() {
     let home = Home::new();
-    let seed = home.compendium.seed();
     let named = entry("r:local.twice:1.0.0");
-    let one = seed.read(
+    let one = Shipped::read(
         &release("one", "twice", "1.0.0", b"\0asm\x0d\0\x01\0 one"),
         &named,
     );
-    let other = seed.read(
+    let other = Shipped::read(
         &release("other", "twice", "1.0.0", b"\0asm\x0d\0\x01\0 other"),
         &named,
     );
     let (one, other) = (one.unwrap(), other.unwrap());
-    let beside = seed.read(
+    let beside = Shipped::read(
         &folder("beside", b"\0asm\x0d\0\x01\0"),
         &entry("r:local.beside:1.0.0"),
     );
@@ -353,7 +350,6 @@ async fn two_copies_of_one_version_with_other_bytes_fill_nothing() {
 #[tokio::test]
 async fn a_fill_never_changes_the_version_an_athanor_runs() {
     let home = Home::new();
-    let seed = home.compendium.seed();
     let version = |version: &str| {
         let named = entry(&format!("r:local.kept:{version}"));
         let root = release(
@@ -362,7 +358,7 @@ async fn a_fill_never_changes_the_version_an_athanor_runs() {
             version,
             format!("\0asm\x0d\0\x01\0 {version}").as_bytes(),
         );
-        seed.read(&root, &named).unwrap()
+        Shipped::read(&root, &named).unwrap()
     };
     assert_eq!(home.fill(athanor(11), vec![version("1.0.0")]).await, Ok(1));
     // A later release ships a newer version: it is held, and offered.
@@ -408,7 +404,7 @@ async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
 #[tokio::test]
 async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let home = Home::new();
-    let shipped = home.compendium.seed().shipped(&seed()).unwrap();
+    let shipped = Shipped::all(&seed()).unwrap();
     let compendium = home.compendium.clone();
     let undone = home.sanctum.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor(14));
@@ -432,6 +428,81 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     });
     assert_eq!(left.await, Ok([true; 3]));
     // And the same fill, committed, is whole.
-    let shipped = home.compendium.seed().shipped(&seed()).unwrap();
+    let shipped = Shipped::all(&seed()).unwrap();
     assert_eq!(home.fill(athanor(14), shipped).await, Ok(3));
+}
+
+/// Signs `account` in at a home whose Gate decides by its own rows.
+async fn signs_in(sanctum: &Sanctum, account: &Account) -> Caller {
+    const ORIGIN: &str = "https://home.example";
+    let people = sanctum.people();
+    let asked = people.challenge(ORIGIN).await.unwrap();
+    let answer = SignInAnswer {
+        signed: account.passkey_signs(&asked.request),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::Loopback,
+    };
+    let session = people.sign_in(answer).await.unwrap();
+    let browser = people.session(&session.token, ORIGIN, Ingress::Loopback);
+    browser.await.unwrap().into()
+}
+
+#[tokio::test]
+async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
+    let tasks = Arc::new(Inline::default());
+    let parts = Parts {
+        entries: Arc::new(Facts),
+        directory: Arc::new(Directory::holding(&[&alice()])),
+        catalog: compendium::ops::declare(prima::Catalog::default()),
+        tasks: tasks.clone(),
+        ..Parts::default()
+    };
+    let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
+    let shipped = Shipped::all(&seed()).unwrap();
+    let builds = Arc::new(FakeBuilds::default());
+    let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), shipped);
+    let compendium = Arc::new(compendium);
+
+    let me = signs_in(&sanctum, &alice()).await;
+    // Whoever signed in opens a frame of the tincture, once they hold it.
+    let opens = async || {
+        let call = RawCall::of(&FrameOpenArgs {
+            entry: entry("t:local.weather-lookup"),
+        });
+        let call = call.unwrap();
+        let first = compendium.clone();
+        let opened = sanctum.gate().answer::<FrameOpen>(
+            &me,
+            call,
+            |call| Box::pin(async move { FrameHandlers::open(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        opened.await.map(|answer| answer.get().to_owned())
+    };
+    // The record is owed, and nobody has reacted to it yet.
+    assert!(opens().await.is_err());
+    compendium.start();
+    let (ends, fills) = tasks.take("compendium.fill").unwrap();
+    let fills = tokio::spawn(fills);
+    let opened = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(opened) = opens().await {
+                return opened;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let opened = opened.await.expect("it is filled");
+    assert!(opened.contains("t:local.weather-lookup:0.5.0"), "{opened}");
+    ends.cancel();
+    assert_eq!(fills.await.unwrap(), Exit::Done);
+
+    // A consumer that starts again goes on from its place, and one who
+    // signs in again makes no second athanor.
+    signs_in(&sanctum, &alice()).await;
+    compendium.start();
+    let (ends, fills) = tasks.take("compendium.fill").unwrap();
+    ends.cancel();
+    assert_eq!(fills.await, Exit::Done);
+    assert!(opens().await.is_ok());
 }

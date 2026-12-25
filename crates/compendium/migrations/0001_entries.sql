@@ -41,3 +41,17 @@ CREATE TABLE compendium_opened (
     frame_id   TEXT NOT NULL,
     PRIMARY KEY (athanor_id, call_key, entry)
 ) STRICT;
+
+-- Where Compendium's consumer of records stands, and what it gave up on. The
+-- store writes both.
+CREATE TABLE compendium_cursors (
+    consumer TEXT    NOT NULL PRIMARY KEY,
+    seq      INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE compendium_parked (
+    consumer TEXT    NOT NULL,
+    seq      INTEGER NOT NULL,
+    at       INTEGER NOT NULL,
+    PRIMARY KEY (consumer, seq)
+) STRICT;

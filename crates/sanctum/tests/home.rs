@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 
 use arca::testkit::{Clock, opening_in};
-use arca::{AthanorRead, Delivery, Head, Lane, ScopedRead};
+use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead};
 use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
@@ -25,11 +25,11 @@ use prima::teller::{
     Answer, Envelope, IntakeKey, Job, Placement, RequestHead, SendLimits, Template, VERSION,
 };
 use prima::{
-    Actor, CardId, Catalog, Class, EntryRef, FrameId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, Stream, ThreadRef,
-    TurnId,
+    Actor, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation, Ingress,
+    OpDecl, OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, Stream,
+    ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Fact, Line, LineKind};
+use sanctum::cards::{Checked, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
@@ -39,14 +39,17 @@ use sanctum::testing::{
     self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
 };
 use sanctum::{
-    Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, Foundation,
-    FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Pairing, RawCall, RawSubject,
-    RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe, Subscription,
-    TurnClaim,
+    Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
+    Foundation, FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Paired, RawCall,
+    RawSubject, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
+    Subscription, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+#[path = "home/heard.rs"]
+mod heard;
 
 /// Where the test's home is reached.
 const ORIGIN: &str = "https://home.example";
@@ -298,8 +301,14 @@ fn home_in_a_file() -> Home {
 }
 
 fn home_of(folder: Option<Folder>) -> Home {
+    home_with(folder, Directory::holding(&[&alice(), &bob()]), &[])
+}
+
+/// The same, reading its accounts from `directory` and with the tables of
+/// `domains` beside Sanctum's own.
+fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec]) -> Home {
     let (clock, open) = (arca::testkit::clock(), Open::default());
-    let directory = Arc::new(Directory::holding(&[&alice(), &bob()]));
+    let directory = Arc::new(directory);
     let (teller, by_name) = (FakeCustody::default(), Arc::new(ByName::default()));
     let catalog = sanctum::ops::declare(Catalog::default());
     let parts = Parts {
@@ -311,7 +320,8 @@ fn home_of(folder: Option<Folder>) -> Home {
         entries: Arc::new(Tinctures),
         fences: Arc::new(open.clone()),
         ..Parts::default()
-    };
+    }
+    .with_domains(domains);
     let (sanctum, file) = match folder {
         None => (LiveGate.sanctum(parts), None),
         Some(folder) => {
@@ -602,15 +612,34 @@ impl Home {
         )
     }
 
-    async fn redeems(&self, channel: StandingId, code: &str) -> Result<Caller, Refusal> {
-        let pairing = Pairing {
-            channel,
-            platform: Platform::Telegram,
-            chat: "chat-1",
-            user: "user-1",
-            code: Secret::new(code.to_owned()),
-        };
-        self.sanctum.channels().redeem(pairing).await
+    /// Somebody writes `code` to Alice's bot, in the chat the tests pair.
+    async fn redeems(&self, code: &str) -> Result<Caller, Refusal> {
+        self.redeems_in(&written("1"), code)
+            .await
+            .map(|it| it.caller)
+    }
+
+    async fn redeems_in(&self, written: &Written, code: &str) -> Result<Paired, Refusal> {
+        let code = Secret::new(code.to_owned());
+        self.sanctum.channels().redeem(written, code).await
+    }
+
+    /// The channels a bridge should be carrying, and whether each is paired.
+    async fn carried(&self) -> Vec<(StandingId, bool)> {
+        let live = self.sanctum.channels().live().await.unwrap();
+        live.iter()
+            .map(|it| (it.channel, it.paired.is_some()))
+            .collect()
+    }
+
+    /// Who wrote `written`: the channel they are paired by, and whether it is
+    /// what paired them.
+    async fn wrote(&self, written: &Written) -> Option<(Paired, bool)> {
+        match self.sanctum.channels().writer(written).await.unwrap() {
+            Writer::Theirs(paired) => Some((paired, false)),
+            Writer::TheirCode(paired) => Some((paired, true)),
+            Writer::Stranger => None,
+        }
     }
 
     /// What is decided of `line`, in a transaction of its own.
@@ -621,6 +650,17 @@ impl Home {
             .store()
             .write(Lane::Normal, move |tx| cards.check(tx, line));
         checked.await.unwrap()
+    }
+}
+
+/// What is written to Alice's bot in the chat the tests pair, as `message`.
+fn written(message: &str) -> Written {
+    Written {
+        platform: Platform::Telegram,
+        bot: EntryId::parse(BOT).unwrap(),
+        chat: "chat-1".to_owned(),
+        user: "user-1".to_owned(),
+        message: message.to_owned(),
     }
 }
 
@@ -1229,7 +1269,6 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
 async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
     let home = home();
     let me = home.alice().await;
-    let channels = home.sanctum.channels();
 
     // There is no pairing through a bot that is not in the vault.
     let card = asked(home.pair(&me, raw(a_pairing())).await);
@@ -1249,7 +1288,7 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
     answer(home.signs(&me, &alice(), card).await);
     let no_bot = why(home.pair(&me, with(card, a_pairing())).await);
     assert_eq!(no_bot, at(Class::NotFound, "bot_not_found", Stage::Handler));
-    assert_eq!(channels.live().await, Ok(Vec::new()));
+    assert_eq!(home.carried().await, []);
 
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
@@ -1287,43 +1326,54 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
     );
 
     // A bridge carries the channel while it waits, and nobody is known by it.
-    assert_eq!(
-        channels.live().await,
-        Ok(vec![(channel, Platform::Telegram)])
-    );
-    let unknown = channels.caller(channel, "chat-1", "user-1").await;
-    assert_eq!(unknown.map(drop).unwrap_err().class, Class::Unauthenticated);
-    assert!(home.redeems(channel, "WRONGCODE2").await.is_err());
-    let other = StandingId::mint(1, [9; 10]);
-    assert!(home.redeems(other, &code).await.is_err());
+    assert_eq!(home.carried().await, [(channel, false)]);
+    assert!(home.wrote(&written("1")).await.is_none());
+    assert!(home.redeems("WRONGCODE2").await.is_err());
+    let other = Written {
+        bot: EntryId::parse(KEY).unwrap(),
+        ..written("1")
+    };
+    assert!(home.redeems_in(&other, &code).await.is_err());
 
     let chat = home
-        .redeems(channel, &format!(" {} ", code.to_lowercase()))
+        .redeems(&format!(" {} ", code.to_lowercase()))
         .await
         .unwrap();
     assert_eq!(chat.person(), me.person());
     assert!(matches!(chat, Caller::Standing(_)));
+    assert_eq!(chat.standing(), Some(channel));
     // A code works once.
-    assert!(home.redeems(channel, &code).await.is_err());
-    let known = channels.caller(channel, "chat-1", "user-1").await.unwrap();
-    assert_eq!(known.person(), me.person());
-    for (chat, user) in [("chat-2", "user-1"), ("chat-1", "user-2")] {
-        assert!(channels.caller(channel, chat, user).await.is_err());
+    assert!(home.redeems(&code).await.is_err());
+    assert_eq!(home.carried().await, [(channel, true)]);
+    // The message that held it is known for what it was, however often it
+    // comes, and the next is its person's own.
+    for (message, was_it) in [("1", true), ("2", false), ("1", true)] {
+        let (paired, code) = home.wrote(&written(message)).await.unwrap();
+        assert_eq!((paired.channel, code), (channel, was_it), "{message}");
+        assert_eq!(paired.chat, "chat-1");
+        assert_eq!(paired.caller.person(), me.person());
     }
-    assert_eq!(
-        channels.live().await,
-        Ok(vec![(channel, Platform::Telegram)])
-    );
+    let elsewhere = Written {
+        chat: "chat-2".to_owned(),
+        ..written("2")
+    };
+    let another = Written {
+        user: "user-2".to_owned(),
+        ..written("2")
+    };
+    for unknown in [elsewhere, another, other] {
+        assert!(home.wrote(&unknown).await.is_none());
+    }
     // Its bot's token is attached for it, and for no channel that is none.
     assert!(home.sanctum.cards().channel(channel).await.is_ok());
-    assert!(home.sanctum.cards().channel(other).await.is_err());
+    let nothing = StandingId::mint(1, [9; 10]);
+    assert!(home.sanctum.cards().channel(nothing).await.is_err());
 }
 
 #[tokio::test]
 async fn a_new_code_ends_the_one_before_it_and_leaves_a_paired_chat_alone() {
     let home = home();
     let me = home.alice().await;
-    let channels = home.sanctum.channels();
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
 
@@ -1331,53 +1381,79 @@ async fn a_new_code_ends_the_one_before_it_and_leaves_a_paired_chat_alone() {
     let (second, second_code) = home.pairs(&me).await;
     assert_ne!(first, second);
     // One code is live at most: the earlier one pairs nothing any more.
-    assert_eq!(
-        channels.live().await,
-        Ok(vec![(second, Platform::Telegram)])
-    );
-    assert!(home.redeems(first, &first_code).await.is_err());
-    assert!(home.redeems(first, &second_code).await.is_err());
+    assert_eq!(home.carried().await, [(second, false)]);
+    assert!(home.redeems(&first_code).await.is_err());
     assert!(home.sanctum.cards().channel(first).await.is_err());
-    home.redeems(second, &second_code).await.unwrap();
+    home.redeems(&second_code).await.unwrap();
 
-    // A chat that is paired stays paired when another code is asked for.
-    let (third, _) = home.pairs(&me).await;
-    assert!(channels.caller(second, "chat-1", "user-1").await.is_ok());
-    let live = channels.live().await.unwrap();
-    let carried: BTreeSet<_> = live.iter().map(|(channel, _)| *channel).collect();
-    assert_eq!(carried, BTreeSet::from([second, third]));
+    // A chat that is paired stays paired when another code is asked for, and
+    // when another chat sends it: both are of the one bot.
+    let (third, third_code) = home.pairs(&me).await;
+    assert_eq!(
+        BTreeSet::from_iter(home.carried().await),
+        BTreeSet::from([(second, true), (third, false)])
+    );
+    let beside = Written {
+        chat: "chat-2".to_owned(),
+        user: "user-2".to_owned(),
+        ..written("7")
+    };
+    let paired = home.redeems_in(&beside, &third_code).await.unwrap();
+    assert_eq!(paired.channel, third);
+    for (from, channel) in [(written("8"), second), (beside, third)] {
+        let (paired, _) = home.wrote(&from).await.unwrap();
+        assert_eq!(paired.channel, channel);
+    }
+}
+
+#[tokio::test]
+async fn a_chat_that_is_paired_anew_is_carried_once() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (first, code) = home.pairs(&me).await;
+    home.redeems(&code).await.unwrap();
+    let (second, code) = home.pairs(&me).await;
+    // What its person writes there is no guess at the code that waits.
+    for _ in 0..6 {
+        assert!(home.redeems("TOMORROW").await.is_err());
+    }
+    let paired = home.redeems_in(&written("9"), &code).await.unwrap();
+    assert_eq!(paired.channel, second);
+    assert_eq!(home.carried().await, [(second, true)]);
+    assert!(home.sanctum.cards().channel(first).await.is_err());
+    // And the message that paired it is the last one that did.
+    assert!(!home.wrote(&written("1")).await.unwrap().1);
+    assert!(home.wrote(&written("9")).await.unwrap().1);
 }
 
 #[tokio::test]
 async fn a_code_ends_at_its_time_and_with_its_fifth_wrong_try() {
     let home = home();
     let me = home.alice().await;
-    let channels = home.sanctum.channels();
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
 
-    let (guessed, code) = home.pairs(&me).await;
+    let (_, code) = home.pairs(&me).await;
     for _ in 0..5 {
-        assert!(home.redeems(guessed, "AAAAAAAAAA").await.is_err());
+        assert!(home.redeems("AAAAAAAAAA").await.is_err());
     }
     // The right code comes too late.
-    assert!(home.redeems(guessed, &code).await.is_err());
-    assert_eq!(channels.live().await, Ok(Vec::new()));
+    assert!(home.redeems(&code).await.is_err());
+    assert_eq!(home.carried().await, []);
 
-    let (late, code) = home.pairs(&me).await;
+    let (_, code) = home.pairs(&me).await;
     home.clock.advance_ms(10 * MINUTE_MS);
-    assert!(home.redeems(late, &code).await.is_err());
-    assert_eq!(channels.live().await, Ok(Vec::new()));
+    assert!(home.redeems(&code).await.is_err());
+    assert_eq!(home.carried().await, []);
 
     // One that nobody tried ends at its time all the same, when a bridge
     // next asks what to carry.
     let (unsent, _) = home.pairs(&me).await;
-    assert_eq!(
-        channels.live().await,
-        Ok(vec![(unsent, Platform::Telegram)])
-    );
+    assert_eq!(home.carried().await, [(unsent, false)]);
     home.clock.advance_ms(10 * MINUTE_MS);
-    assert_eq!(channels.live().await, Ok(Vec::new()));
+    assert_eq!(home.carried().await, []);
     assert!(home.sanctum.cards().channel(unsent).await.is_err());
 }
 
@@ -1497,6 +1573,28 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
     );
 }
 
+/// One request to where the test's credentials go.
+fn to_example() -> Attach {
+    Attach {
+        head: RequestHead {
+            method: Method::Post,
+            url: "https://api.example.com/v1/chat".to_owned(),
+            headers: Vec::new(),
+        },
+        address: "203.0.113.7:443".parse().unwrap(),
+        placement: Placement::Header {
+            name: "authorization".to_owned(),
+            template: Template::parse("Bearer {}").unwrap(),
+        },
+        limits: SendLimits {
+            request_bytes: 1_024,
+            response_bytes: 1_024,
+            timeout_ms: 1_000,
+        },
+        body: b"{}".to_vec(),
+    }
+}
+
 #[tokio::test]
 async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
     let home = home();
@@ -1513,6 +1611,11 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: to(host),
+            to: To {
+                method: Method::Post,
+                host: host.to_owned(),
+                path: "/v1/chat".to_owned(),
+            },
         },
         ..http(run, person, number, "the reagent")
     };
@@ -1543,25 +1646,12 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
         headers: Vec::new(),
     };
     let _ = home.teller.clone().answers(Ok(head));
-    let request = Attach {
-        head: RequestHead {
-            method: Method::Post,
-            url: "https://api.example.com/v1/chat".to_owned(),
-            headers: Vec::new(),
-        },
-        address: "203.0.113.7:443".parse().unwrap(),
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template: Template::parse("Bearer {}").unwrap(),
-        },
-        limits: SendLimits {
-            request_bytes: 1_024,
-            response_bytes: 1_024,
-            timeout_ms: 1_000,
-        },
-        body: b"{}".to_vec(),
-    };
-    let sent = home.sanctum.custody().send(allowed, request).await.unwrap();
+    let sent = home
+        .sanctum
+        .custody()
+        .send(allowed, to_example())
+        .await
+        .unwrap();
     assert_eq!(sent.status, 200);
     let asked = home.teller.asked();
     let Some((
@@ -1584,13 +1674,127 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
 }
 
 #[tokio::test]
+async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    // The manifest reads and writes anywhere at the host.
+    let destination = Destination {
+        hosts: vec![HostPattern::parse("api.example.com").unwrap()],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Get, Method::Post],
+        paths: Vec::new(),
+    };
+    let line = |number, method, path: &str| Line {
+        kind: LineKind::Credential {
+            need: "openai".to_owned(),
+            destination: destination.clone(),
+            to: To {
+                method,
+                host: "api.example.com".to_owned(),
+                path: path.to_owned(),
+            },
+        },
+        ..http(run, person, number, "the reagent")
+    };
+    // Its person's key only writes, and only under one path.
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, key).await;
+
+    let card = asked_card(home.checks(line(1, Method::Post, "/v1/chat")).await);
+    answer(home.says(&me, card, "allow_always").await);
+    for (number, path) in [(1, "/v1/chat"), (2, "/v1/embeddings")] {
+        let checked = home.checks(line(number, Method::Post, path)).await;
+        assert!(matches!(checked, Checked::Allowed(_)), "{path}");
+    }
+    // What was always allowed is no more than the key covers.
+    for (number, method, path) in [(3, Method::Get, "/v1/chat"), (4, Method::Post, "/v2/chat")] {
+        assert_eq!(
+            refused(home.checks(line(number, method, path)).await),
+            "no_credential_fits"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_card_is_redeemed_with_the_credential_it_showed_and_no_other() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let line = |number| Line {
+        kind: LineKind::Credential {
+            need: "openai".to_owned(),
+            destination: Destination {
+                hosts: vec![HostPattern::parse("api.example.com").unwrap()],
+                scheme: Scheme::Https,
+                port: 443,
+                methods: vec![Method::Post],
+                paths: Vec::new(),
+            },
+            to: To {
+                method: Method::Post,
+                host: "api.example.com".to_owned(),
+                path: "/v1/chat".to_owned(),
+            },
+        },
+        ..http(run, person, number, "the reagent")
+    };
+    home.stores(&me, a_key("Work", "api_key", KEY, 1)).await;
+    let cards = [
+        asked_card(home.checks(line(1)).await),
+        asked_card(home.checks(line(2)).await),
+    ];
+    for card in cards {
+        let shown = home.card(&me, card).await;
+        let named = shown.facts.iter().rfind(|fact| fact.label == "Credential");
+        assert_eq!(named.map(|fact| fact.value.as_str()), Some("Work"));
+        answer(home.says(&me, card, "allow_once").await);
+    }
+
+    // Another that fits is stored before the first is used, under the very
+    // name the manifest asks by, which a new question would choose.
+    const OTHER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8797";
+    home.stores(&me, a_key("openai", "api_key", OTHER, 1)).await;
+    let Checked::Allowed(allowed) = home.checks(line(1)).await else {
+        panic!("it was allowed");
+    };
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let _ = home.teller.clone().answers(Ok(head));
+    home.sanctum
+        .custody()
+        .send(allowed, to_example())
+        .await
+        .unwrap();
+    let asked = home.teller.asked();
+    let Some((Job::Send { binding, .. }, _)) = asked.last() else {
+        panic!("a request was sent");
+    };
+    assert_eq!(binding.entry.to_string(), KEY);
+
+    // The one it showed goes there no more: what else would is not used.
+    let mut narrowed = a_key("Work", "api_key", KEY, 2);
+    narrowed["destination"]["paths"] = json!(["/v2"]);
+    home.stores(&me, narrowed).await;
+    assert_eq!(refused(home.checks(line(2)).await), "no_credential_fits");
+    let new = asked_card(home.checks(line(3)).await);
+    let shown = home.card(&me, new).await;
+    let named = shown.facts.iter().rfind(|fact| fact.label == "Credential");
+    assert_eq!(named.map(|fact| fact.value.as_str()), Some("openai"));
+}
+
+#[tokio::test]
 async fn a_paired_chat_is_held_to_its_ceiling() {
     let home = home();
     let me = home.alice().await;
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
-    let (channel, code) = home.pairs(&me).await;
-    let chat = home.redeems(channel, &code).await.unwrap();
+    let (_, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
 
     // It reads its person's cards and answers them, and asks nothing else.
     assert_eq!(
@@ -1689,17 +1893,21 @@ async fn a_frame_is_judged_by_its_own_row() {
         invoke(&framed, "r:local.http", Some(frame_id)).await,
         Ok(())
     );
-    let not_theirs = at(Class::Forbidden, "not_a_frames_to_ask", Stage::May);
-    let not_a_frames = Err(not_theirs.clone());
-    for entry in ["r:local.other:1.0.0", "r:local.http:9.9.9", "not an entry"] {
-        assert_eq!(invoke(&framed, entry, None).await, not_a_frames, "{entry}");
+    let undeclared = Err(at(Class::Forbidden, "undeclared", Stage::May));
+    for entry in ["r:local.other:1.0.0", "r:local.http:9.9.9"] {
+        assert_eq!(invoke(&framed, entry, None).await, undeclared, "{entry}");
     }
+    let not_theirs = at(Class::Forbidden, "not_a_frames_to_ask", Stage::May);
+    assert_eq!(
+        invoke(&framed, "not an entry", None).await,
+        Err(not_theirs.clone())
+    );
     // Its person asks for what they like. Their frame does not, whether the
     // caller or the call says it is one.
     assert_eq!(invoke(&me, "r:local.other:1.0.0", None).await, Ok(()));
     assert_eq!(
         invoke(&me, "r:local.other:1.0.0", Some(frame_id)).await,
-        not_a_frames
+        undeclared
     );
     assert_eq!(why(home.probe(&framed, raw(json!({}))).await), not_theirs);
     let put = home
@@ -1736,6 +1944,39 @@ async fn a_frame_is_judged_by_its_own_row() {
         (manifest(), FrameBinding::Tincture)
     );
 
+    // What it started is read from its person's rows, for its own session.
+    let rows_of = |session: &Session, frame| {
+        let (frames, session) = (home.sanctum.frames(), session.clone());
+        let read = home.sanctum.store().read(move |tx| {
+            let rows = frames.read(tx, &session, frame)?;
+            Ok::<_, Refusal>(rows.scope())
+        });
+        async move { read.await.map_err(|why| why.class) }
+    };
+    let own = rows_of(&session, frame_id).await;
+    assert!(matches!(own, Ok(prima::ScopeId::Athanor(_))));
+    let never = FrameId::mint(1, [1; 10]);
+    for (session, frame) in [(&other, frame_id), (&session, never)] {
+        assert_eq!(rows_of(session, frame).await, Err(Class::NotFound));
+    }
+
+    // Whoever waits for what a frame asked is told once it is closed, and by
+    // no close that did not happen.
+    let mut closed = home.sanctum.store().signal(FRAMES);
+    closed.borrow_and_update();
+    let closes = |session: &Session, frame| {
+        let (frames, session) = (home.sanctum.frames(), session.clone());
+        let revoke = move |tx: &arca::WriteTx<'_>| frames.revoke(tx, &session, frame);
+        home.sanctum.store().write(Lane::Normal, revoke)
+    };
+    let (second, _) = frame(&home, &me).await.unwrap();
+    assert!(closes(&other, second).await.is_err());
+    assert!(!closed.has_changed().unwrap());
+    closes(&session, second).await.unwrap();
+    assert!(closed.has_changed().unwrap());
+    assert_eq!(rows_of(&session, second).await, Err(Class::NotFound));
+    assert!(rows_of(&session, frame_id).await.is_ok());
+
     // A tincture that is not here, or not the version shown, opens nothing.
     let call = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
     let (frames_too, held) = (home.sanctum.frames(), session.clone());
@@ -1757,6 +1998,7 @@ async fn a_frame_is_judged_by_its_own_row() {
         .await
         .unwrap();
     assert!(entered(frame_id).await.is_err());
+    assert!(rows_of(&session, frame_id).await.is_err());
     assert!(frames.caller(&session, frame_id).await.is_err());
     assert!(invoke(&framed, REAGENT, None).await.is_err());
     assert_eq!(
@@ -2009,14 +2251,13 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
     let (waiting, _) = home.pairs(&me).await;
     assert_eq!(goes_on(&home, person, claim, Some(waiting)).await, ended);
     let (channel, code) = home.pairs(&me).await;
-    home.redeems(channel, &code).await.unwrap();
+    home.redeems(&code).await.unwrap();
     assert_eq!(goes_on(&home, person, claim, Some(channel)).await, Ok(()));
     let nothing = StandingId::mint(1, [9; 10]);
     assert_eq!(goes_on(&home, person, claim, Some(nothing)).await, ended);
 
     let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
-    let channels = home.sanctum.channels();
-    let chat = channels.caller(channel, "chat-1", "user-1").await.unwrap();
+    let (Paired { caller: chat, .. }, _) = home.wrote(&written("2")).await.unwrap();
     let opened = home.sanctum.gate().open::<SystemCards>(&chat, subject);
     let opened = opened.await.unwrap();
     assert!(!opened.revoked().is_cancelled());
@@ -2089,7 +2330,7 @@ async fn asks_while_its_chat_is_paired<O: Operation<Args = ProbeArgs, Answer = (
     // A chat that is not paired yet has started nothing.
     let gone = at(Class::Unauthenticated, "not_signed_in", Stage::Whose);
     assert_eq!(why(ask(&started).await), gone);
-    let chat = home.redeems(channel, &code).await.unwrap();
+    let chat = home.redeems(&code).await.unwrap();
     assert_eq!(
         why(ask(&chat).await),
         at(Class::Forbidden, "above_ceiling", Stage::May)
@@ -2133,11 +2374,21 @@ async fn whoever_waits_for_work_is_told_once_it_may_go_on_no_more() {
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
     let mut chats = Vec::new();
-    for _ in 0..3 {
+    for chat in ["chat-1", "chat-2", "chat-3"] {
         let (channel, code) = home.pairs(&me).await;
-        home.redeems(channel, &code).await.unwrap();
+        let from = Written {
+            chat: chat.to_owned(),
+            user: format!("user of {chat}"),
+            ..written("1")
+        };
+        home.redeems_in(&from, &code).await.unwrap();
         chats.push(channel);
     }
+    // Each is there to be ended by itself.
+    assert_eq!(
+        BTreeSet::from_iter(home.carried().await),
+        chats.iter().map(|channel| (*channel, true)).collect()
+    );
     let watch = |via| home.sanctum.watch_execution(person, via);
     let started_by = [None, Some(chats[0]), Some(chats[1]), Some(chats[2])];
     let watched = started_by.map(watch);
@@ -2185,7 +2436,7 @@ async fn whoever_waits_is_told_though_nobody_waits_for_the_change_itself() {
         home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
             .await;
         let (channel, code) = home.pairs(&me).await;
-        home.redeems(channel, &code).await.unwrap();
+        home.redeems(&code).await.unwrap();
         let run = RunId::mint(1, [1; 10]);
         home.open.runs.lock().unwrap().insert((run, 1));
         let claim = Execution::Run {
@@ -2358,6 +2609,19 @@ async fn a_log_that_lost_entries_or_goes_another_way_is_not_believed() {
     // The log it read, and the same log grown, are believed.
     home.directory.serve(&alice.identifier, alice.log.clone());
     assert!(home.signs_in(&alice).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_log_that_comes_in_pages_is_read_whole() {
+    let alice = alice();
+    for most in 1..=alice.log.len() {
+        let directory = Directory::holding(&[&alice]).in_pages_of(most);
+        let home = home_with(None, directory, &[]);
+        // From its first entry, and again from the last one the home read.
+        for _ in 0..2 {
+            assert!(home.signs_in(&alice).await.is_ok(), "{most} at a time");
+        }
+    }
 }
 
 /// How often whoever waits on a future was woken.

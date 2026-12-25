@@ -71,6 +71,7 @@ sanctum = { path = "crates/sanctum" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_yaml_ng = "0.10.0"
+sha1 = { version = "0.11.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
 static_assertions = "1.1.0"
 subtle = { version = "2.6.1", default-features = false }

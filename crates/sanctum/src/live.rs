@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{Access, AthanorGrant, Lane, ReadTx, StandingRev, WriteTx};
+use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
@@ -17,13 +17,14 @@ use prima::{
 
 use crate::Core;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
+use crate::channels::CHANNELS;
 use crate::deck;
 use crate::gate::{
     Admission, Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY,
     NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
 use crate::rows::{DecisionRow, StandingState};
-use crate::tables::Rows;
+use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
 
@@ -55,6 +56,13 @@ const NOT_A_FRAMES: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_a_frames_to_ask"),
     "A frame cannot do this.",
+)
+.at(Stage::May);
+
+const UNDECLARED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("undeclared"),
+    "This tincture does not name that reagent.",
 )
 .at(Stage::May);
 
@@ -109,6 +117,8 @@ impl Rights {
         tx: &WriteTx<'_>,
         ends: impl Fn(PersonId, Option<StandingId>) -> bool + Send + 'static,
     ) {
+        // A chat may be among what ended.
+        tx.home::<SanctumTables>().signal(CHANNELS);
         let rights = self.clone();
         tx.after_commit(move || {
             rights.held().retain(|(person, via), (canceller, _)| {
@@ -265,7 +275,12 @@ impl Asked {
         let (false, true, Some(Ok(asked))) = (self.kernel_only, self.invokes, asked) else {
             return Err(NOT_A_FRAMES);
         };
-        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
+        let basis = Basis {
+            found: *found,
+            session: Some(session.clone()),
+            execution: None,
+        };
+        let grant = core.enter(tx, &basis)?;
         // A page that was replaced is another page: its frames are over.
         let facts = core.entries.frame(&tx.athanor(&grant), &row.entry)?;
         let facts = facts.filter(|facts| facts.manifest == row.manifest);
@@ -276,7 +291,7 @@ impl Asked {
         if facts.invokes.iter().any(declared) {
             Ok(())
         } else {
-            Err(NOT_A_FRAMES)
+            Err(UNDECLARED)
         }
     }
 }

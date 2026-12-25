@@ -99,8 +99,8 @@ func listen(path string) net.Listener {
 }
 
 // given refuses a pipe or a socket beside descriptors 3 to 5, which would be
-// another home's, and a 4 that is not /dev/null. What else is open by now is
-// Go's own.
+// another home's, a 4 that is not /dev/null, and a pipe that is another
+// user's, which cyfrd could not open. What else is open by now is Go's own.
 func given() {
 	for fd := 6; fd < 256; fd++ {
 		to, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
@@ -111,6 +111,12 @@ func given() {
 	var stat, null syscall.Stat_t
 	if syscall.Fstat(4, &stat) != nil || syscall.Stat(os.DevNull, &null) != nil || stat.Rdev != null.Rdev || stat.Mode&syscall.S_IFMT != syscall.S_IFCHR {
 		exit(refused, "descriptor 4 is not", os.DevNull)
+	}
+	for _, fd := range []int{3, 5} {
+		var pipe syscall.Stat_t
+		if syscall.Fstat(fd, &pipe) != nil || pipe.Uid != uint32(os.Geteuid()) {
+			exit(refused, "descriptor", fd, "is another user's")
+		}
 	}
 }
 

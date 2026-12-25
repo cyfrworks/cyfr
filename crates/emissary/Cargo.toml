@@ -14,20 +14,22 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["prima/testkit", "sanctum/testkit"]
+testkit = ["compendium/testkit", "opus/testkit", "prima/testkit", "sanctum/testkit"]
 
 [dependencies]
 arca.workspace = true
 compendium.workspace = true
+hyper = { workspace = true, features = ["server"] }
 opus.workspace = true
 prima.workspace = true
 sanctum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+sha1.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "sync", "time"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }
 emissary = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }

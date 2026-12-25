@@ -67,6 +67,8 @@ pub enum FileStanding {
 pub enum OpenError {
     /// Another process holds it.
     Held,
+    /// The folder is another home's. Nothing was written.
+    AnotherHome,
     /// The file is older than one already served. Nothing was written.
     RolledBack {
         row: Generation,
@@ -234,15 +236,18 @@ fn random() -> [u8; 10] {
 }
 
 impl Store {
-    /// Opens the home in `folder`. `floor` is the highest generation known
+    /// Opens `home` in `folder`, made there if there is none. `floor` is the
+    /// highest generation known
     /// to have been served, and a file below it that declares no restore is
     /// refused before anything is written. `domains` are in layer order.
     pub async fn open(
         folder: &Path,
+        home: HomeId,
         floor: Option<Generation>,
         domains: &'static [DomainSpec],
     ) -> Result<Opening, OpenError> {
         let terms = Terms {
+            home,
             floor,
             domains,
             times: Arc::new(Machine::new()?),

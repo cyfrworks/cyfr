@@ -25,16 +25,17 @@ use prima::locus::host_api::{
     read_record_denial, read_renew, read_runner_exited, read_take_rate,
 };
 use prima::locus::worker::{Assignment, TokenRefusal};
-use prima::net::{self, Blocked, Reach, Verdict};
+use prima::net::{self, Blocked, Verdict};
 use prima::seal::sealed_len;
+use prima::task::Token;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Actor, Class, EntryRef, Generation, Reason, Refusal, RunId, ScopeId, b64};
-use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind};
+use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind, To};
 use sanctum::{Attach, Execution, Sanctum};
 
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
-use crate::locus::{now_ms, random, read_attempt_id};
+use crate::locus::{chosen, now_ms, random, read_attempt_id};
 use crate::runs::{EXPIRED, LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, UncertainPost};
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
@@ -53,12 +54,18 @@ const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// What the teller answered a request it was handed, or none when nobody
 /// can say whether the request was sent: the teller said so itself, or ran
-/// out of time, or said nothing within `within`.
+/// out of time, or said nothing within `within` or before whoever asked was
+/// `gone`. The request is let go of either way.
 async fn handed_over(
     send: impl Future<Output = Result<sanctum::Attached, Refusal>>,
     within: Duration,
+    gone: &Token,
 ) -> Option<Result<sanctum::Attached, NotSent>> {
-    match tokio::time::timeout(within, send).await {
+    let sent = tokio::select! {
+        sent = tokio::time::timeout(within, send) => sent,
+        () = gone.cancelled() => return None,
+    };
+    match sent {
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
         // The teller's own deadline spans the whole send: one it ran past may
@@ -324,21 +331,6 @@ fn closed_answer(end: &End, too_large: bool) -> Answer {
     }
 }
 
-/// The address a request is pinned to, among those `judged`: one that may
-/// be reached, and an IPv4 one where there is one, since the island's guard
-/// forwards nothing else from the role.
-fn chosen(judged: &[(IpAddr, Verdict)]) -> Option<IpAddr> {
-    let reached =
-        |(_, verdict): &&(IpAddr, Verdict)| matches!(verdict, Verdict::Public | Verdict::Private);
-    let mut reached = judged.iter().filter(reached).map(|(address, _)| *address);
-    let first = reached.next()?;
-    Some(if first.is_ipv4() {
-        first
-    } else {
-        reached.find(IpAddr::is_ipv4).unwrap_or(first)
-    })
-}
-
 /// Whether a reagent of `bytes` bytes reaches its runner: `fetch_artifact`
 /// answers it as base64 in one sealed answer, which the keeper reads to a
 /// bound.
@@ -526,7 +518,7 @@ impl Opus {
                 None => unread(),
             },
             Callback::AttachedFetch => match read_attached_fetch(args) {
-                Some(request) => self.attached_fetch(of, request).await,
+                Some(request) => self.attached_fetch(of, request, &call.gone).await,
                 None => unread(),
             },
             Callback::QuestionWait => self.question_wait(&of, args).await,
@@ -711,18 +703,11 @@ impl Opus {
         let Ok(endpoint) = self.locus.endpoint() else {
             return Vec::new();
         };
-        let policy = &endpoint.egress;
-        let listed = |host: &String| host.eq_ignore_ascii_case(url.name());
-        let reach = Reach {
-            own: &policy.own,
-            private_host: policy.private_hosts.iter().any(listed),
-        };
         let addresses = match url.literal() {
             Some(address) => vec![address],
             None => self.names.lookup(url.name()).await,
         };
-        let judge = |address: IpAddr| (address, net::judge(address, reach));
-        addresses.into_iter().map(judge).collect()
+        endpoint.egress.judge(url.name(), addresses)
     }
 
     /// May this URL be requested, and at which address?
@@ -853,8 +838,9 @@ impl Opus {
 
     /// A request whose credential the home attaches: decided, and then
     /// sent by the teller with the key in the place its manifest names.
-    /// Nothing is looked up before its person has allowed it.
-    async fn attached_fetch(&self, of: Of, request: AttachedRequest) -> Answer {
+    /// Nothing is looked up before its person has allowed it, and nothing is
+    /// sent for a runner that is `gone`.
+    async fn attached_fetch(&self, of: Of, request: AttachedRequest, gone: &Token) -> Answer {
         let call_id = request.call_id.clone();
         let named = |answer: Answer| answer.with("call_id", call_id.as_str().into());
         for (name, _) in &request.headers {
@@ -922,6 +908,11 @@ impl Opus {
             let kind = LineKind::Credential {
                 need: need.name.clone(),
                 destination,
+                to: To {
+                    method: verb,
+                    host: asked.name().to_owned(),
+                    path: asked.path().to_owned(),
+                },
             };
             let fact = |label: &str, value: &str, untrusted| Fact {
                 label: label.to_owned(),
@@ -1010,12 +1001,15 @@ impl Opus {
             Ok(Err(answer)) => return named(answer),
             Err(_) => return named(Answer::refused("unavailable")),
         };
+        if gone.is_cancelled() {
+            return named(Answer::refused(LOST));
+        }
         // From here the request may be on its way. It is waited for as long
         // as it may take, and its body is read no longer than that.
         let within = Duration::from_millis(timeout_ms);
         let until = tokio::time::Instant::now() + within;
         let send = self.sanctum.custody().send(allowed, attach);
-        match handed_over(send, within).await {
+        match handed_over(send, within, gone).await {
             Some(sent) => Answer::Frames {
                 call_id,
                 sent,
@@ -1241,20 +1235,39 @@ mod tests {
         let within = Duration::from_secs(180);
         let began = tokio::time::Instant::now();
         // The teller has the request, and its head never comes.
-        let stalled = std::future::pending::<Result<sanctum::Attached, Refusal>>();
-        assert!(handed_over(stalled, within).await.is_none());
+        let stalled = std::future::pending::<Result<sanctum::Attached, Refusal>>;
+        let (leaves, there) = Token::new();
+        assert!(handed_over(stalled(), within, &there).await.is_none());
         assert_eq!(began.elapsed(), within);
+        // Or whoever asked is gone first, and it is waited for no longer.
+        let (began, later) = (tokio::time::Instant::now(), Duration::from_secs(7));
+        let gone = async {
+            tokio::time::sleep(later).await;
+            leaves.cancel();
+        };
+        let (nothing, ()) = tokio::join!(handed_over(stalled(), within, &there), gone);
+        assert!(nothing.is_none());
+        assert_eq!(began.elapsed(), later);
+        let (_leaves, there) = Token::new();
 
         // It says itself that it cannot tell.
         let unsure = Refusal::new(Class::Uncertain, Reason::new("send_uncertain"), "Perhaps.");
-        assert!(handed_over(async { Err(unsure) }, within).await.is_none());
+        assert!(
+            handed_over(async { Err(unsure) }, within, &there)
+                .await
+                .is_none()
+        );
         // Or that it ran out of time, with the request perhaps on its way.
         let late = Refusal::new(Class::Timeout, Reason::new("send_timeout"), "Too long.");
-        assert!(handed_over(async { Err(late) }, within).await.is_none());
+        assert!(
+            handed_over(async { Err(late) }, within, &there)
+                .await
+                .is_none()
+        );
         // What it did not send is said to be not sent, and what it answered
         // is its answer.
         let refused = Refusal::new(Class::Unavailable, Reason::new("connect_failed"), "No.");
-        let not_sent = handed_over(async { Err(refused) }, within).await;
+        let not_sent = handed_over(async { Err(refused) }, within, &there).await;
         assert!(matches!(
             not_sent,
             Some(Err(NotSent {
@@ -1262,7 +1275,7 @@ mod tests {
                 ..
             }))
         ));
-        let answered = handed_over(async { Ok(response()) }, within).await;
+        let answered = handed_over(async { Ok(response()) }, within, &there).await;
         assert!(matches!(
             answered,
             Some(Ok(sanctum::Attached { status: 200, .. }))

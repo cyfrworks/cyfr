@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A surface over a scripted roster: every name it calls is answered with
-//! no domain behind it.
+//! Emissary over connections in memory: what each route answers and to whom,
+//! what a kernel's socket carries, what an open frame may ask, and what goes
+//! through a paired chat.
+
+#[path = "emissary/chat.rs"]
+mod chat;
+#[path = "emissary/frames.rs"]
+mod frames;
+#[path = "emissary/http.rs"]
+mod http;
+#[path = "emissary/support.rs"]
+mod support;
+#[path = "emissary/sync.rs"]
+mod sync;
 
 use std::sync::Arc;
 
-use emissary::sync::Ret;
-use emissary::testkit::ScriptedRoster;
+use ::emissary::sync::Ret;
+use ::emissary::testkit::ScriptedRoster;
 use prima::{CardId, GateRejection, OpName, Seq, Stream, StreamName};
 use sanctum::ops::SystemCards;
 use sanctum::testing::{AllowGate, Parts, people, person};
@@ -15,6 +27,8 @@ use sanctum::{RawCall, RawSubject};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
+/// A surface over a scripted roster: every name it calls is answered with no
+/// domain behind it.
 #[tokio::test]
 async fn a_scripted_roster_answers_by_name() {
     let card = CardId::mint(1, [1; 10]);

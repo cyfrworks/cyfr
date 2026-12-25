@@ -5,58 +5,131 @@
 //! and a part that lacks one it needs does not compile.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use aqua::Aqua;
 use aqua_memory::AquaMemory;
-use arca::LeaseKeeper;
-use compendium::Compendium;
-use emissary::Emissary;
+use bridge_telegram::Telegram;
+use compendium::{Compendium, Shipped};
+use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
-use opus::{LocusClient, Opus};
-use prima::Refusal;
+use opus::{LocusClient, LocusEndpoint, Opus};
 use prima::chat::ChatBridge;
-use prima::task::Tasks;
+use prima::task::{BoxFuture, Exit, Tasks, Token};
+use prima::{Ingress, Refusal};
 use sanctum::{Custody, Foundation, Ports, Sanctum};
+use tokio::time::Instant;
 
 use crate::capture::CaptureBridge;
 use crate::description::Description;
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::generated::roster::catalog;
+use crate::listen::Listeners;
 use crate::opening::Stop;
 use crate::roster::{Roster, mailbox};
+use crate::scope::{Policy, Scope};
+
+/// What a home is made with beside its rows, read before its file is
+/// touched: a description that names what is not there opens nothing.
+pub(crate) struct Prepared {
+    directory: PinnedDirectory,
+    shipped: Vec<Shipped>,
+    locus: Option<LocusEndpoint>,
+    /// One for each chat platform.
+    bridges: Vec<Box<dyn ChatBridge>>,
+    site: Site,
+}
+
+impl Prepared {
+    /// Reads what `d` names. Its Locus is taken out of it, with the secret
+    /// that is no one else's to hold.
+    pub(crate) fn of(d: &mut Description) -> Result<Self, Stop> {
+        let wrong = |name: &str, why: &dyn std::fmt::Display| {
+            Stop::Refused(format!("the description: {name}: {why}"))
+        };
+        let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
+        let shipped = d.seed.as_deref().map(Shipped::all).transpose();
+        let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
+        let telegram =
+            Telegram::new(telegram.to_owned()).map_err(|why| wrong("telegram_api", &why))?;
+        let loopback = d.loopback.iter().map(|it| (Ingress::Loopback, &it.hosts));
+        let hosted = d.home.iter().map(|it| (Ingress::HomeSocket, &it.hosts));
+        let hosts = loopback.chain(hosted);
+        Ok(Self {
+            directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
+            shipped: shipped
+                .map_err(|why| wrong("seed", &why))?
+                .unwrap_or_default(),
+            bridges: vec![Box::new(telegram)],
+            site: Site {
+                hosts: hosts.map(|(by, names)| (by, names.clone())).collect(),
+                directory: d.directory.as_str().to_owned(),
+                shell: shell.map_err(|why| wrong("prism", &why))?,
+                egress: d.egress(),
+            },
+            locus: d.locus.take(),
+        })
+    }
+}
 
 /// An open home, and a handle to each part of it. A part has work of its
 /// own whether or not an operation of its is ever called, so the roster's
 /// handles are no stand-in for these.
 pub(crate) struct Home {
-    pub(crate) sanctum: Arc<Sanctum>,
-    pub(crate) compendium: Arc<Compendium>,
-    /// Its host calls come in by a listener of their own
-    /// (`Opus::serve_host`), and not by Emissary.
-    pub(crate) opus: Arc<Opus>,
-    pub(crate) aqua: Arc<Aqua>,
-    pub(crate) aqua_memory: Arc<AquaMemory>,
-    pub(crate) roster: Roster,
-    pub(crate) emissary: Emissary,
-    pub(crate) lease: LeaseKeeper,
-    pub(crate) tasks: Arc<dyn Tasks>,
+    sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
+    opus: Arc<Opus>,
+    aqua: Arc<Aqua>,
+    aqua_memory: Arc<AquaMemory>,
+    emissary: Arc<Emissary>,
+    scopes: Scopes,
 }
 
-/// One for each chat platform.
-fn bridges() -> Vec<Box<dyn ChatBridge>> {
-    vec![Box::new(bridge_telegram::Telegram)]
+/// Where each kind of work goes on, in the order they are begun. They end in
+/// the reverse of it, and so a call is answered for as long as anything may
+/// make one.
+struct Scopes {
+    /// The roster, without which no call by name is answered. It is begun
+    /// once.
+    roster: Scope,
+    /// What the domains do by themselves, and whatever a call began.
+    domains: Scope,
+    /// The gateway: a chat that cannot be carried ends nothing else.
+    chat: Scope,
+    /// Whoever accepts connections.
+    listeners: Scope,
 }
 
-pub(crate) fn home(
-    base: Foundation,
-    lease: LeaseKeeper,
-    d: Description,
-    tasks: Arc<dyn Tasks>,
-) -> Home {
+impl Scopes {
+    fn new(root: &Scope) -> Self {
+        // What faults so often in so short a time does not come right by
+        // being begun again.
+        let policy = Policy::OnFault {
+            max: 10,
+            within: Duration::from_secs(60),
+        };
+        Self {
+            roster: root.child("roster", Policy::Never),
+            domains: root.child("domains", policy),
+            chat: root.child("chat", Policy::Always),
+            listeners: root.child("listeners", policy),
+        }
+    }
+}
+
+pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root: &Scope) -> Home {
+    let Prepared {
+        directory,
+        shipped,
+        locus,
+        bridges,
+        site,
+    } = prepared;
+    let scopes = Scopes::new(root);
+    let tasks: Arc<dyn Tasks> = Arc::new(scopes.domains.clone());
     let quota = base.quota();
-    let custody = Custody::new(&d.teller);
-    let locus = Arc::new(LocusClient::new(d.locus));
+    let locus = Arc::new(LocusClient::new(locus));
     let (sending, receiving) = mailbox();
 
     let sanctum = Arc::new(base.open(Ports {
@@ -65,12 +138,13 @@ pub(crate) fn home(
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
         handlers: Arc::new(sending),
-        directory: Arc::new(PinnedDirectory::new(&d.directory)),
+        directory: Arc::new(directory),
         custody,
         tasks: tasks.clone(),
     }));
     let builds = Arc::new(BuildClient::new(locus.clone()));
-    let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota.clone()));
+    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), shipped);
+    let compendium = Arc::new(compendium);
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
         sanctum.clone(),
@@ -93,30 +167,37 @@ pub(crate) fn home(
         quota,
     ));
     let roster = Roster::new(receiving, &sanctum, &compendium, &opus, &aqua, &aqua_memory);
-    let emissary = Emissary::new(
+    let calls = tasks.clone();
+    // It is there before the first part asks another by name.
+    scopes.roster.once("calls", |token| {
+        Box::pin(async move {
+            roster.run(calls, token).await;
+            Exit::Done
+        })
+    });
+    let emissary = Arc::new(Emissary::new(
         sanctum.clone(),
         compendium.clone(),
         opus.clone(),
-        bridges(),
-        tasks.clone(),
-    );
+        bridges,
+        tasks,
+        site,
+    ));
     Home {
         sanctum,
         compendium,
         opus,
         aqua,
         aqua_memory,
-        roster,
         emissary,
-        lease,
-        tasks,
+        scopes,
     }
 }
 
 impl Home {
     /// Settles what the last opening left undone, each part after those it
     /// asks. Nobody is let in before it ends.
-    async fn settle(&self) -> Result<(), Refusal> {
+    pub(crate) async fn settle(&self) -> Result<(), Refusal> {
         self.sanctum.settle().await?;
         self.compendium.settle().await?;
         self.opus.settle().await?;
@@ -125,17 +206,42 @@ impl Home {
     }
 
     /// Starts what each part does by itself, in the same order.
-    fn start(&self) {
+    pub(crate) fn start(&self) {
         self.sanctum.start();
         self.compendium.start();
         self.opus.start();
         self.aqua.start();
         self.aqua_memory.start();
+        let emissary = self.emissary.clone();
+        let carries = move |token: Token| -> BoxFuture<'static, Exit> {
+            let emissary = emissary.clone();
+            Box::pin(async move {
+                tokio::select! {
+                    () = emissary.run_chat() => {}
+                    // The home closes without having drained it: what it
+                    // carries ends here.
+                    () = token.cancelled() => emissary.drain(std::time::Instant::now()).await,
+                }
+                Exit::Done
+            })
+        };
+        self.scopes.chat.run("gateway", Box::new(carries));
     }
 
-    /// Lets people in, and serves them until it is told to stop.
-    pub(crate) async fn serve(self) -> Result<(), Stop> {
-        todo!()
+    /// Lets people in by `listeners`.
+    pub(crate) fn lets_in(&self, listeners: Listeners) {
+        let Scopes {
+            listeners: accepts,
+            domains,
+            ..
+        } = &self.scopes;
+        listeners.serve(accepts, domains, &self.emissary, &self.opus);
+    }
+
+    /// Takes nothing new, and lets what was asked be answered by `deadline`.
+    pub(crate) async fn drains(&self, deadline: Instant) {
+        self.scopes.listeners.close(deadline).await;
+        self.emissary.drain(deadline.into_std()).await;
     }
 }
 
@@ -143,44 +249,46 @@ impl Home {
 mod tests {
     use std::collections::BTreeSet;
 
-    use sanctum::testing::Inline;
+    use tokio::runtime::Handle;
 
     use super::*;
     use crate::conformance;
+    use crate::description::tests::{described, least};
 
-    fn opened() -> Home {
+    /// A home of the least description there is, over rows in memory.
+    fn opened() -> (Home, Scope) {
         let opening = arca::testkit::opening(&arca::testkit::clock());
-        let description = Description {
-            home_id: opening.store.home(),
-            folder: "/nowhere/home".into(),
-            teller: "/nowhere/run/teller.sock".into(),
-            directory: "https://directory.example".to_owned(),
-            locus: None,
-        };
+        let mut description = described(&least()).ok().unwrap();
+        let custody = Custody::new(&description.teller);
+        let prepared = Prepared::of(&mut description).ok().unwrap();
         let base = Foundation::new(opening.store, opening.cap);
-        home(
-            base,
-            opening.lease,
-            description,
-            Arc::new(Inline::default()),
-        )
+        let root = Scope::root(Handle::current());
+        (home(base, custody, prepared, &root), root)
     }
 
-    #[test]
-    fn a_part_nothing_calls_is_kept_by_the_home() {
-        let Home {
-            roster,
-            aqua_memory,
-            ..
-        } = opened();
+    #[tokio::test]
+    async fn a_part_nothing_calls_is_kept_by_the_home() {
+        let (home, root) = opened();
         // Memory answers no operation, so nobody else would.
-        drop(roster);
-        assert_eq!(Arc::strong_count(&aqua_memory), 1);
+        root.close(Instant::now() + Duration::from_secs(10)).await;
+        assert_eq!(Arc::strong_count(&home.aqua_memory), 1);
     }
 
-    #[test]
-    fn a_home_answers_every_name_of_the_catalog() {
-        let home = opened();
+    #[tokio::test]
+    async fn what_a_home_began_ends_with_its_scopes_though_nobody_drained_it() {
+        let (home, root) = opened();
+        home.start();
+        // Each part is at work before it is told to stop.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let began = Instant::now();
+        let dropped = root.close(began + Duration::from_secs(10)).await;
+        assert_eq!(dropped, Vec::<String>::new());
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_home_answers_every_name_of_the_catalog() {
+        let (home, _root) = opened();
         // The examples every surface is held to are the catalog, name for
         // name.
         let (operations, streams) = conformance::names();
@@ -190,8 +298,48 @@ mod tests {
         assert_eq!(BTreeSet::from_iter(known), operations);
         let known = catalog.streams().map(|decl| decl.name.to_string());
         assert_eq!(BTreeSet::from_iter(known), streams);
-        let (answered, opened) = home.roster.names();
+        let (_, receiving) = mailbox();
+        let Home {
+            sanctum,
+            compendium,
+            opus,
+            aqua,
+            aqua_memory,
+            ..
+        } = &home;
+        let roster = Roster::new(receiving, sanctum, compendium, opus, aqua, aqua_memory);
+        let (answered, opened) = roster.names();
         assert_eq!(BTreeSet::from_iter(answered), operations);
         assert_eq!(BTreeSet::from_iter(opened), streams);
+    }
+
+    #[tokio::test]
+    async fn what_a_description_names_and_is_not_there_opens_nothing() {
+        for (member, value) in [
+            ("prism", "/nowhere/prism"),
+            ("seed", "/nowhere/seed"),
+            ("telegram_api", "http://api.telegram.org/"),
+        ] {
+            let mut whole = least();
+            whole[member] = value.into();
+            let mut description = described(&whole).ok().unwrap();
+            let refused = Prepared::of(&mut description).map(drop);
+            let Err(Stop::Refused(why)) = refused else {
+                panic!("{member} is there")
+            };
+            assert!(
+                why.starts_with(&format!("the description: {member}: ")),
+                "{why}"
+            );
+        }
+        let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../seed");
+        let seed = std::fs::canonicalize(seed).unwrap();
+        let mut whole = least();
+        whole["seed"] = seed.to_str().into();
+        let mut description = described(&whole).ok().unwrap();
+        assert_eq!(
+            Prepared::of(&mut description).ok().unwrap().shipped.len(),
+            3
+        );
     }
 }

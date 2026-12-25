@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Tx, WallTime, WriteTx};
+use arca::{AthanorGrant, AthanorRead, Head, ReadTx, Tx, WallTime, WriteTx};
 use prima::digest::Digest;
 use prima::{
     Class, EntryRef, FrameId, PersonId, Reason, Refusal, SessionId, SharedThreadId, ThreadId,
@@ -14,10 +14,16 @@ use prima::{
 
 use crate::Core;
 use crate::entropy;
-use crate::gate::{Caller, NOWHERE, PersonCaller, Session};
+use crate::gate::{Basis, Caller, NOWHERE, PersonCaller, Session};
 use crate::live::whose;
 use crate::rows::FrameRow;
 use crate::tables::Rows;
+
+/// Rises when a kernel closes a frame: whoever waits for something the frame
+/// asked, over whichever socket, looks again whether it is open. One that
+/// ends with its session needs no telling, since every socket of that session
+/// ends too.
+pub const FRAMES: Head = Head::new("sanctum.frame.closed");
 
 /// How long a frame stays open without its kernel renewing it.
 const FRAME_MS: u64 = 12 * 60 * 60 * 1_000;
@@ -254,6 +260,30 @@ impl Frames {
         }))
     }
 
+    /// The rows of the athanor a frame of `session` is open in, if both go on
+    /// in `tx`: what became of a run its message started is read from them.
+    /// The frame's row says whose they are, and they are opened as a call its
+    /// person makes in that session opens them (`Core::enter`).
+    pub fn read<'t, 'x>(
+        &self,
+        tx: &'t ReadTx<'x>,
+        session: &Session,
+        frame: FrameId,
+    ) -> Result<AthanorRead<'t, 'x>, Refusal> {
+        let rows = self.core.rows(tx);
+        let row = open(&self.core, &rows, frame, tx.now().0)?;
+        if row.session != session.id() {
+            return Err(NO_FRAME);
+        }
+        let basis = Basis {
+            found: whose(&rows, row.person, None).map_err(|_| NO_FRAME)?,
+            session: Some(session.clone()),
+            execution: None,
+        };
+        let grant = self.core.enter(tx, &basis).map_err(|_| NO_FRAME)?;
+        Ok(tx.athanor(&grant))
+    }
+
     /// Ends a frame of `session`.
     pub fn revoke(
         &self,
@@ -267,6 +297,8 @@ impl Frames {
             return Err(NO_FRAME);
         };
         row.open = false;
-        Ok(rows.set_frame(&row)?)
+        rows.set_frame(&row)?;
+        rows.signal(FRAMES);
+        Ok(())
     }
 }

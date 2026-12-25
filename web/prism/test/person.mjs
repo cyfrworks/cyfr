@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What a person does in Prism, in a real browser: signs on the account's
+// pages, answers a card, stores a credential, says something and looks a
+// city up. A proof says which home it does them at by the address of that
+// home's kernel document.
+
+import assert from "node:assert/strict";
+
+import { click, says } from "./browser.mjs";
+
+export const ACCOUNT = /\/account\/sign/;
+export const APP = /\/_app\//;
+export const TINCTURE = /\/_t\//;
+export const CARD = "dialog.system[open] h2";
+export const FORM = "dialog.form[open] h2";
+export const GUARD_MS = 400;
+
+/** In the kernel: watches the open card for `ms`, frame by frame, and says how it stood. */
+async function watched(ms) {
+  const dialog = document.querySelector("dialog.system");
+  const place = () => JSON.stringify(dialog.getBoundingClientRect());
+  const first = place();
+  const seen = { frames: 0, moved: false, hidden: false };
+  const until = performance.now() + ms;
+  while (performance.now() < until) {
+    await new Promise(requestAnimationFrame);
+    seen.frames++;
+    seen.moved ||= place() !== first;
+    seen.hidden ||= !dialog.open || !dialog.matches(":modal") || document.visibilityState !== "visible" || !dialog.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  }
+  const { x, y, width, height } = dialog.getBoundingClientRect();
+  return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
+}
+
+/** Fills the kernel's secret form and submits it. */
+function fill(kind, name, secret, hosts) {
+  const [named, typed, to] = document.querySelectorAll("dialog.form input");
+  document.querySelector("dialog.form select").value = kind;
+  named.value = name;
+  typed.value = secret;
+  to.value = hosts;
+  document.querySelector("dialog.form form").requestSubmit();
+}
+
+/** In the application: says `text` in the thread. */
+export function say(text) {
+  document.querySelector("textarea").value = text;
+  document.querySelector("button.send").click();
+}
+
+/** In the tincture: looks `city` up. */
+export function lookUp(city) {
+  document.getElementById("weather-card").classList.add("hidden");
+  document.getElementById("city-input").value = city;
+  document.getElementById("search-btn").click();
+}
+
+/** What is done in `page` at the home whose kernel document's address matches `kernel`. */
+export function person(page, kernel) {
+  /** Signs on the account's page, and waits to be back at the home's kernel document. */
+  async function sign() {
+    await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
+    await page.call(ACCOUNT, () => document.getElementById("sign").click());
+    await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/login" && document.querySelector("iframe.app") !== null);
+  }
+
+  /**
+   * Answers the card titled `card` with the approving answer `label`: at once,
+   * which is not taken; then, the card having stood still and in sight for the
+   * whole of its guard, again, which is.
+   */
+  async function answer(card, label) {
+    await page.waitFor(kernel, `the card "${card}"`, says, CARD, card);
+    assert.equal(await page.call(kernel, () => document.activeElement?.className), "safe", "the safe answer has the focus");
+    assert.equal(await page.call(kernel, click, "dialog.system button", label), true);
+    const stood = await page.call(kernel, watched, GUARD_MS);
+    assert.ok(stood.frames >= 5, "the card was watched frame by frame");
+    assert.deepEqual({ ...stood, frames: 0 }, { frames: 0, moved: false, hidden: false, inView: true, top: true }, "the card stood still, in sight and on top for its guard");
+    assert.equal(await page.call(kernel, says, CARD, card), true, "an approving click inside the guard is not taken");
+    await page.call(kernel, click, "dialog.system button", label);
+  }
+
+  /** Stores a credential through the application's button, the kernel's form and a signature. */
+  async function store(kind, name, secret, hosts) {
+    await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+    await page.call(APP, click, "button", "Add a credential");
+    await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
+    await page.call(kernel, fill, kind, name, secret, hosts);
+    await answer("Store this credential", "Sign");
+    await sign();
+    await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
+    await page.call(kernel, click, "dialog.form button", "Close");
+  }
+
+  return { sign, answer, store };
+}

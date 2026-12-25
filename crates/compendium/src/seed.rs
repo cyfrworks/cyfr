@@ -12,16 +12,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use arca::AthanorTx;
+use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::{Class, EntryRef, Reason, Refusal};
+use sanctum::{ATHANOR_MADE, Entered};
 
+use crate::Compendium;
 use crate::entries::EntryView;
 use crate::entries::Shelf;
 use crate::frames::content_type;
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, is_page_path};
 use crate::rows::{self, Stored, Version};
+use crate::tables::CompendiumTables;
 
 /// The seed entries this release loads into an athanor.
 pub const SHIPPED: [&str; 3] = [
@@ -75,6 +78,67 @@ impl Shipped {
     /// Of its manifest.
     pub fn manifest(&self) -> Digest {
         self.0.manifest.digest
+    }
+
+    /// The version `entry` names, from the release's seed folder `root`,
+    /// under `entries/<namespace>/<kind>/<name>/<version>`.
+    pub fn read(root: &Path, entry: &EntryRef) -> Result<Self, Refusal> {
+        let version = entry.version().ok_or(MISSING)?;
+        let kind = entry.kind.letter().to_string();
+        let folder = root
+            .join("entries")
+            .join(entry.namespace())
+            .join(kind)
+            .join(entry.name())
+            .join(version);
+        let manifest = file(
+            &folder.join("cyfr-manifest.json"),
+            MAX_MANIFEST_BYTES as u64,
+        )?;
+        let manifest = Manifest::read(entry, &manifest)?;
+        let stored = match entry.kind {
+            EntryKind::Reagent => {
+                let bytes = file(&folder.join("reagent.wasm"), MAX_REAGENT_BYTES)?;
+                if !bytes.starts_with(&COMPONENT) {
+                    return Err(NOT_A_COMPONENT);
+                }
+                Version {
+                    manifest,
+                    artifact: Digest::of(&bytes),
+                    reagent: Some(bytes),
+                    files: BTreeMap::new(),
+                }
+            }
+            EntryKind::Tincture => {
+                let mut files = BTreeMap::new();
+                served(&folder, "", 0, &mut files)?;
+                files.remove("cyfr-manifest.json");
+                let size: u64 = files.values().map(|it| it.bytes.len() as u64).sum();
+                if size > MAX_TINCTURE_BYTES {
+                    return Err(TOO_LARGE);
+                }
+                let page = manifest.page.as_ref().map(|page| page.entry.as_str());
+                if !page.is_some_and(|page| files.contains_key(page)) {
+                    return Err(NO_PAGE);
+                }
+                Version {
+                    manifest,
+                    artifact: digest_of(&files),
+                    reagent: None,
+                    files,
+                }
+            }
+        };
+        Ok(Self(Arc::new(stored)))
+    }
+
+    /// Every entry this release loads, from its seed folder `root`.
+    pub fn all(root: &Path) -> Result<Vec<Self>, Refusal> {
+        let read = |named: &&str| {
+            let entry = EntryRef::parse(named).map_err(|_| MISSING)?;
+            Self::read(root, &entry)
+        };
+        SHIPPED.iter().map(read).collect()
     }
 }
 
@@ -148,67 +212,6 @@ pub struct Seed<'c> {
 }
 
 impl Seed<'_> {
-    /// The version `entry` names, from the release's seed folder `root`,
-    /// under `entries/<namespace>/<kind>/<name>/<version>`.
-    pub fn read(&self, root: &Path, entry: &EntryRef) -> Result<Shipped, Refusal> {
-        let version = entry.version().ok_or(MISSING)?;
-        let kind = entry.kind.letter().to_string();
-        let folder = root
-            .join("entries")
-            .join(entry.namespace())
-            .join(kind)
-            .join(entry.name())
-            .join(version);
-        let manifest = file(
-            &folder.join("cyfr-manifest.json"),
-            MAX_MANIFEST_BYTES as u64,
-        )?;
-        let manifest = Manifest::read(entry, &manifest)?;
-        let stored = match entry.kind {
-            EntryKind::Reagent => {
-                let bytes = file(&folder.join("reagent.wasm"), MAX_REAGENT_BYTES)?;
-                if !bytes.starts_with(&COMPONENT) {
-                    return Err(NOT_A_COMPONENT);
-                }
-                Version {
-                    manifest,
-                    artifact: Digest::of(&bytes),
-                    reagent: Some(bytes),
-                    files: BTreeMap::new(),
-                }
-            }
-            EntryKind::Tincture => {
-                let mut files = BTreeMap::new();
-                served(&folder, "", 0, &mut files)?;
-                files.remove("cyfr-manifest.json");
-                let size: u64 = files.values().map(|it| it.bytes.len() as u64).sum();
-                if size > MAX_TINCTURE_BYTES {
-                    return Err(TOO_LARGE);
-                }
-                let page = manifest.page.as_ref().map(|page| page.entry.as_str());
-                if !page.is_some_and(|page| files.contains_key(page)) {
-                    return Err(NO_PAGE);
-                }
-                Version {
-                    manifest,
-                    artifact: digest_of(&files),
-                    reagent: None,
-                    files,
-                }
-            }
-        };
-        Ok(Shipped(Arc::new(stored)))
-    }
-
-    /// Every entry this release loads, from its seed folder `root`.
-    pub fn shipped(&self, root: &Path) -> Result<Vec<Shipped>, Refusal> {
-        let read = |named: &&str| {
-            let entry = EntryRef::parse(named).map_err(|_| MISSING)?;
-            self.read(root, &entry)
-        };
-        SHIPPED.iter().map(read).collect()
-    }
-
     /// Stores each of `shipped` in the athanor of `tx`, and makes it the
     /// version that runs there where the athanor runs none of that entry:
     /// the version a person runs is never changed under them. A version
@@ -234,5 +237,28 @@ impl Seed<'_> {
         };
         let filled = versions.iter().map(view).collect();
         Ok(filled)
+    }
+}
+
+/// Fills each athanor with what the release ships, as it is made. The rows
+/// and this consumer's place are one commit.
+pub(crate) struct Fill(pub(crate) Arc<Compendium>);
+
+impl Consumer for Fill {
+    type Domain = CompendiumTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "compendium.fill",
+        subscribes: &[ATHANOR_MADE],
+        cursors: "compendium_cursors",
+        parked: "compendium_parked",
+    };
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let Self(compendium) = self;
+        if let Entered::Athanor(grant) = compendium.sanctum.reactions().enter(tx, record)? {
+            let athanor = tx.athanor(&grant);
+            compendium.seed().fill(&athanor, &compendium.shipped)?;
+        }
+        Ok(Reaction::Done)
     }
 }

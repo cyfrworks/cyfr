@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use arca::WriteTx;
 use prima::confirm::{Detail, Preview, Unconfirmable};
-use prima::dest::Destination;
+use prima::dest::{Destination, Method};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
@@ -33,8 +33,22 @@ pub enum LineKind {
     /// A request a credential is attached to, for the manifest's `need`.
     Credential {
         need: String,
+        /// Everywhere the manifest may send it, which is what a standing
+        /// answer is for.
         destination: Destination,
+        /// Where this request goes, which the credential has to cover.
+        to: To,
     },
+}
+
+/// Where one request goes, over its destination's scheme and port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct To {
+    pub method: Method,
+    /// Lowercase, without a trailing dot.
+    pub host: String,
+    /// Without its query.
+    pub path: String,
 }
 
 /// One guarded call, asked about once: the same number with the same digest

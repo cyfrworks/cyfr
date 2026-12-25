@@ -16,21 +16,17 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, says } from "./browser.mjs";
+import { APP, CARD, FORM, GUARD_MS, TINCTURE, lookUp, person, say } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SEED = at("../../../seed/entries/local/t/weather-lookup/0.5.0");
 const SECRET = "sk-test-not-a-real-key-4729";
 const TOKEN = "4729:test-not-a-real-bot-token";
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
-const ACCOUNT = /\/account\/sign/;
-const APP = /\/_app\//;
-const TINCTURE = /\/_t\//;
-const CARD = "dialog.system[open] h2";
-const FORM = "dialog.form[open] h2";
-const GUARD_MS = 400;
 
 const home = await stubHome({ dist: at("../dist"), tincture: SEED });
 const page = await browser();
+const { answer, sign, store } = person(page, KERNEL);
 const passed = [];
 const step = (what) => {
   passed.push(what);
@@ -45,81 +41,6 @@ const tried = (where, fn, ...args) =>
     () => "allowed",
     (why) => why.message.split(":")[0],
   );
-
-/** In the kernel: watches the open card for `ms`, frame by frame, and says how it stood. */
-async function watched(ms) {
-  const dialog = document.querySelector("dialog.system");
-  const place = () => JSON.stringify(dialog.getBoundingClientRect());
-  const first = place();
-  const seen = { frames: 0, moved: false, hidden: false };
-  const until = performance.now() + ms;
-  while (performance.now() < until) {
-    await new Promise(requestAnimationFrame);
-    seen.frames++;
-    seen.moved ||= place() !== first;
-    seen.hidden ||= !dialog.open || !dialog.matches(":modal") || document.visibilityState !== "visible" || !dialog.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-  }
-  const { x, y, width, height } = dialog.getBoundingClientRect();
-  return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
-}
-
-/** Signs on the account's page, and waits to be back at the home's kernel document. */
-async function sign() {
-  await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
-  await page.call(ACCOUNT, () => document.getElementById("sign").click());
-  await page.waitFor(KERNEL, "the application, back from signing", () => location.pathname === "/login" && document.querySelector("iframe.app") !== null);
-}
-
-/**
- * Answers the card titled `card` with the approving answer `label`: at once,
- * which is not taken; then, the card having stood still and in sight for the
- * whole of its guard, again, which is.
- */
-async function answer(card, label) {
-  await page.waitFor(KERNEL, `the card "${card}"`, says, CARD, card);
-  assert.equal(await page.call(KERNEL, () => document.activeElement?.className), "safe", "the safe answer has the focus");
-  assert.equal(await page.call(KERNEL, click, "dialog.system button", label), true);
-  const stood = await page.call(KERNEL, watched, GUARD_MS);
-  assert.ok(stood.frames >= 5, "the card was watched frame by frame");
-  assert.deepEqual({ ...stood, frames: 0 }, { frames: 0, moved: false, hidden: false, inView: true, top: true }, "the card stood still, in sight and on top for its guard");
-  assert.equal(await page.call(KERNEL, says, CARD, card), true, "an approving click inside the guard is not taken");
-  await page.call(KERNEL, click, "dialog.system button", label);
-}
-
-/** Fills the kernel's secret form and submits it. */
-function fill(kind, name, secret, hosts) {
-  const [named, typed, to] = document.querySelectorAll("dialog.form input");
-  document.querySelector("dialog.form select").value = kind;
-  named.value = name;
-  typed.value = secret;
-  to.value = hosts;
-  document.querySelector("dialog.form form").requestSubmit();
-}
-
-/** Stores a credential through the application's button, the kernel's form and a signature. */
-async function store(kind, name, secret, hosts) {
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
-  await page.call(APP, click, "button", "Add a credential");
-  await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
-  await page.call(KERNEL, fill, kind, name, secret, hosts);
-  await answer("Store this credential", "Sign");
-  await sign();
-  await page.waitFor(KERNEL, "the stored notice", says, FORM, "Stored");
-  await page.call(KERNEL, click, "dialog.form button", "Close");
-}
-
-/** In the application: says `text` in the thread. */
-function say(text) {
-  document.querySelector("textarea").value = text;
-  document.querySelector("button.send").click();
-}
-
-/** In the tincture: looks `city` up. */
-function lookUp(city) {
-  document.getElementById("weather-card").classList.add("hidden");
-  document.getElementById("city-input").value = city;
-  document.getElementById("search-btn").click();
-}
 
 try {
   // ── Ring 1: the kernel document ────────────────────────────

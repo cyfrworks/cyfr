@@ -575,6 +575,51 @@ async fn a_request_the_teller_does_not_send_is_answered_as_one_error_frame() {
 }
 
 #[tokio::test]
+async fn a_request_is_let_go_of_once_its_runner_is_gone_however_silent_the_other_side_is() {
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    // Before it has answered at all, and half way through what it answers.
+    for (begun, unsure) in [(None, true), (Some((head, vec![b"half".to_vec()])), false)] {
+        let (custody, let_go) = FakeCustody::default().stalls(begun);
+        let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+        let function = "model:chat/chat@1.0.0#models";
+        let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+        let asked = models(1, CALL_ONE, "");
+        let mut call = Box::pin(runner.call(Callback::AttachedFetch, &asked));
+        let waits = tokio::time::timeout(std::time::Duration::from_millis(100), &mut call);
+        assert!(waits.await.is_err(), "it is waited for");
+        assert_eq!(home.custody.asked().len(), 1);
+        assert!(!let_go.is_cancelled());
+
+        // Its turn is stopped: the service ends the runner, and with it its
+        // connections.
+        drop(call);
+        let let_go = tokio::time::timeout(std::time::Duration::from_secs(5), let_go.cancelled());
+        let_go.await.expect("nobody waits for it any more");
+        // Whether it was sent nobody knows, where nothing had come of it.
+        let posts = async || home.run(run).await.unwrap().uncertain_posts;
+        let expected = opus::UncertainPost {
+            op: "fetch".to_owned(),
+            key: CALL_ONE.to_owned(),
+        };
+        if unsure {
+            let kept = async {
+                while posts().await.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            let kept = tokio::time::timeout(std::time::Duration::from_secs(5), kept);
+            kept.await.expect("it is written down");
+            assert_eq!(posts().await, [expected]);
+        } else {
+            assert_eq!(posts().await, []);
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner() {
     let (home, mut worker) = home(vec![], FakeCustody::default()).await;
     let run = home.start(HTTP, "api#fetch", json!({})).await;
@@ -1622,4 +1667,72 @@ async fn an_attempt_past_its_time_opens_nothing_in_any_transaction_before_anythi
         "ended"
     );
     assert!(expired(&home, run).await);
+}
+
+/// `browser` answers `card` as a home's own screen does.
+async fn answers(home: &Home, browser: &sanctum::Caller, card: CardId, verdict: &str) {
+    use sanctum::ops::{SystemHandlers, SystemSettle};
+    let args = json!({ "card": card, "revision": 0, "verdict": verdict });
+    let call = sanctum::RawCall::new(serde_json::value::to_raw_value(&args).unwrap().into());
+    let sanctum = home.sanctum.clone();
+    let settled = home.sanctum.gate().answer::<SystemSettle>(
+        browser,
+        call,
+        |call| Box::pin(async move { SystemHandlers::settle(&*sanctum, call).await }),
+        sanctum::unrepeatable,
+    );
+    settled.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_answer_to_a_card_wakes_the_run_that_waits_there_and_no_other() {
+    for (verdict, allowed) in [("allow_once", true), ("deny", false)] {
+        let mut worker = Worker::serve().await;
+        let hosts = Hosts::default().at("wttr.in", public());
+        let (home, browser) = Home::open_live(&worker.url, NOWHERE, hosts, listed(&[])).await;
+        home.opus.start();
+        let (_ends, told) = home.tasks.take("opus.card").expect("Opus hears of cards");
+        tokio::spawn(told);
+
+        let asking = pin(1, "https://wttr.in/");
+        let mut waiting = Vec::new();
+        for runner in ["run_one", "run_two"] {
+            let run = home.start_as(&browser, None, HTTP, "api#fetch", json!({}));
+            let run = run.await.unwrap();
+            let started = worker.started.recv().await.unwrap();
+            let mut runner = Runner::of(&home.opus, &started, runner);
+            assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+            let asked = runner.call(Callback::EgressPin, &asking).await;
+            assert_eq!(asked.refused().0, "asked");
+            let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+                panic!("it waits at a card")
+            };
+            waiting.push((run, runner, card));
+        }
+        let (other, mut others, _) = waiting.pop().unwrap();
+        let (run, mut runner, card) = waiting.pop().unwrap();
+
+        // It waits as long as nobody answers, and is told as somebody does.
+        let long = r#"{"ask_no":1,"max_wait_ms":20000}"#;
+        let (waited, ()) = tokio::join!(
+            runner.call(Callback::QuestionWait, long),
+            answers(&home, &browser, card, verdict)
+        );
+        let answer = if allowed { "allowed" } else { "denied" };
+        assert_eq!(waited.ok(), value(&json!({ "answer": answer }).to_string()));
+        assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+        match runner.call(Callback::EgressPin, &asking).await {
+            Reply::Ok(pin) => assert!(allowed && pin.get("ip").is_some()),
+            refused => assert_eq!(
+                (allowed, refused.refused().0),
+                (false, "line_denied".into())
+            ),
+        }
+
+        let short = r#"{"ask_no":1,"max_wait_ms":20}"#;
+        let waited = others.call(Callback::QuestionWait, short).await.ok();
+        assert_eq!(waited, value(r#"{"pending":true}"#));
+        let state = home.run(other).await.unwrap().state;
+        assert!(matches!(state, RunState::Parked(_)));
+    }
 }

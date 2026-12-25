@@ -32,21 +32,6 @@ use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Wo
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
 
-const STOPPED: Refusal = Refusal::new(
-    Class::Cancelled,
-    Reason::new("run_stopped"),
-    "This was stopped before it was done.",
-);
-const LAPSED: Refusal = Refusal::new(
-    Class::Cancelled,
-    Reason::new("run_lapsed"),
-    "Nobody was there to allow this.",
-);
-const NOT_KNOWN: Refusal = Refusal::new(
-    Class::Uncertain,
-    Reason::new("run_uncertain"),
-    "It is not known what came of this.",
-);
 const NO_SUCH_TOOL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tool_not_found"),
@@ -410,11 +395,11 @@ fn arguments(call: &ToolCall) -> Result<RawCall, Refusal> {
 
 fn brain_said(came: Came) -> Vec<TurnEvent> {
     let why = match came {
-        Came::Ran(RunEnd::Completed(answer), _) => return heard(&json::write(&answer)),
-        Came::Ran(RunEnd::Failed(why), _) | Came::Refused(why) => why,
-        Came::Ran(RunEnd::Stopped, _) => STOPPED,
-        Came::Ran(RunEnd::Lapsed, _) => LAPSED,
-        Came::Ran(RunEnd::Uncertain, _) => NOT_KNOWN,
+        Came::Ran(end, _) => match end.returned() {
+            Ok(answer) => return heard(&json::write(&answer)),
+            Err(why) => why,
+        },
+        Came::Refused(why) => why,
         // A brain is called by a run, which is answered by its end.
         Came::Answered(_) => UNREADABLE,
     };
@@ -424,13 +409,7 @@ fn brain_said(came: Came) -> Vec<TurnEvent> {
 fn tool_said(call: &ToolCall, came: Came) -> TurnEvent {
     let (result, read) = match came {
         Came::Ran(end, read) => {
-            let result = match end {
-                RunEnd::Completed(answer) => ToolOutcome::of(answer),
-                RunEnd::Failed(why) => refused(why),
-                RunEnd::Stopped => ToolOutcome::Refused(STOPPED),
-                RunEnd::Lapsed => ToolOutcome::Refused(LAPSED),
-                RunEnd::Uncertain => ToolOutcome::Uncertain,
-            };
+            let result = end.returned().map_or_else(refused, ToolOutcome::of);
             (result, read)
         }
         Came::Answered(answer) => {

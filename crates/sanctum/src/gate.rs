@@ -1216,6 +1216,13 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.execution
     }
 
+    /// The standing the call was made by (`Caller::standing`): a chat's own,
+    /// or the one that started the attempt or the step that called. Whoever
+    /// starts something that goes on by itself keeps it beside the person.
+    pub fn standing(&self) -> Option<StandingId> {
+        self.admission.basis.found.via
+    }
+
     /// The session the call came in, for a person's who has one. A frame is
     /// opened in it.
     pub fn session(&self) -> Option<&Session> {
