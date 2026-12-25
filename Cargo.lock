@@ -1535,6 +1535,9 @@ name = "sanctum"
 version = "0.0.0"
 dependencies = [
  "arca",
+ "ed25519-dalek",
+ "getrandom 0.4.4",
+ "p256",
  "prima",
  "sanctum",
  "serde",

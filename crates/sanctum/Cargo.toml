@@ -18,12 +18,17 @@ testkit = ["arca/testkit"]
 
 [dependencies]
 arca.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+p256.workspace = true
 prima.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }
+prima = { workspace = true, features = ["testkit"] }
 sanctum = { workspace = true, features = ["testkit"] }
 static_assertions.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util"] }
