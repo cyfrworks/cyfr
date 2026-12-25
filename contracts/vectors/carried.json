@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors this workspace holds to and has no copy of: every JSON file of folder, which other programs read where it is. contracts/gen (tests/contracts/carried.rs) holds this list to the folder and to the sources. files are each file by its name without .json, with the parts of the workspace that read it: no part that does not, and none that does is left out, so that whoever moves a file knows everyone who has to follow. awaited_by are the parts that are to be held to a group's files and may begin to read one. A part that has begun is passed while it is only here, and is written beside the file by whoever next changes this list: from then on it is missed when it is gone. redrawn are those whose wire this workspace has a shape of its own for, which none of it takes on: no file of theirs is brought along. beside are what is in folder and is no vector.",
+  "comment": "The vectors this workspace holds to and has no copy of: every JSON file of folder, which other programs read where it is. contracts/gen (tests/contracts/carried.rs) holds this list to the folder and to the sources. files are each file by its name without .json, with the parts of the workspace that read it: no part that does not, and none that does is left out, so that whoever moves a file knows everyone who has to follow. awaited_by are the parts that are to be held to a group's files and may begin to read one. A part that has begun is passed while it is only here, and is written beside the file by whoever next changes this list: from then on it is missed when it is gone. Nothing here depends on the hosting application, and what it reads is its own to say. redrawn are those whose wire this workspace has a shape of its own for, which none of it takes on: no file of theirs is brought along. beside are what is in folder and is no vector.",
   "folder": "tests/fixtures",
   "groups": [
     {"pins": "What the control plane and Locus say to each other", "awaited_by": ["crates/opus", "crates/prima"], "files": {
@@ -54,7 +54,7 @@
       "registry_wire": [],
       "sign_in": ["crates/prima"]
     }},
-    {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima", "enterprise"], "files": {
+    {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
       "access": [],
       "desktop-process": [],
       "link": [],

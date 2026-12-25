@@ -107,7 +107,6 @@ fn part_of(path: &str) -> Option<&str> {
         ("contracts/gen/", 2),
         ("web/prism/", 3),
         ("scripts/v2/", 2),
-        ("enterprise/", 1),
     ];
     let (_, words) = parts.iter().find(|(folder, _)| path.starts_with(folder))?;
     let end = path.match_indices('/').nth(words - 1)?.0;
@@ -163,13 +162,7 @@ fn sources(folder: &Path, into: &mut Vec<String>) {
 /// The carried vectors each part of the workspace reads, as its sources say.
 fn readers() -> BTreeMap<String, BTreeSet<String>> {
     let mut paths = Vec::new();
-    for folder in [
-        "crates",
-        "contracts/gen",
-        "web/prism",
-        "scripts/v2",
-        "enterprise",
-    ] {
+    for folder in ["crates", "contracts/gen", "web/prism", "scripts/v2"] {
         sources(Path::new(folder), &mut paths);
     }
     let mut readers = BTreeMap::<String, BTreeSet<String>>::new();
@@ -187,9 +180,6 @@ fn readers() -> BTreeMap<String, BTreeSet<String>> {
     readers
 }
 
-/// A part that is planned and has no folder yet.
-const PLANNED: [&str; 1] = ["enterprise"];
-
 /// Where the list and the sources say different things of who reads what:
 /// a part that reads a file and is not named, one that is named and does
 /// not, and one that is awaited and is no part of the workspace.
@@ -198,7 +188,7 @@ fn astray(carried: &Carried, readers: &BTreeMap<String, BTreeSet<String>>) -> Ve
     let nobody = BTreeSet::new();
     for group in &carried.groups {
         for part in &group.awaited_by {
-            if !root().join(part).is_dir() && !PLANNED.contains(&&**part) {
+            if !root().join(part).is_dir() {
                 astray.push(format!(
                     "{part} is awaited, and is no part of the workspace"
                 ));
