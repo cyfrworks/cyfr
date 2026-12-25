@@ -103,7 +103,7 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
 /// Takes connections until it is told to stop, or until no job was under
 /// way for a while. A teller that has read no key has nothing to forget and
 /// waits as long as it takes.
-async fn accept(config: &Config, teller: Teller) -> Result<(), Stop> {
+pub(crate) async fn accept(config: &Config, teller: Teller) -> Result<(), Stop> {
     let teller = Arc::new(teller);
     let mut stop =
         signal(SignalKind::terminate()).map_err(Stop::failed("listening for SIGTERM"))?;
@@ -139,97 +139,13 @@ async fn accept(config: &Config, teller: Teller) -> Result<(), Stop> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use prima::teller::{Control, FRAME_HEAD_BYTES, Frame, Job, VERSION};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-
     use super::*;
-    use crate::testing::{Scratch, home};
-
-    /// A probe's answer, or none from a teller that hung up.
-    async fn probe(socket: &Path) -> Option<Vec<u8>> {
-        let mut stream = UnixStream::connect(socket).await.unwrap();
-        let job = Job::Hello {
-            v: VERSION.to_owned(),
-            home: home(),
-            opening: None,
-        };
-        let frame = Frame::from(job).write().unwrap();
-        let _ = stream.write_all(&frame).await;
-        let mut answer = Vec::new();
-        let _ = stream.read_to_end(&mut answer).await;
-        (!answer.is_empty()).then_some(answer)
-    }
-
-    fn started(scratch: &Scratch, home_uid: u32) -> (PathBuf, impl Future<Output = ()>) {
-        let config = Config {
-            dir: scratch.path().to_owned(),
-            socket: scratch.path().join("teller.sock"),
-            home_uid,
-            idle: Duration::from_millis(200),
-        };
-        let folder = scratch.folder();
-        let policy = Policy::load(&folder).unwrap();
-        let socket = config.socket.clone();
-        let serving = async move {
-            accept(&config, Teller::new(folder, policy)).await.unwrap();
-        };
-        (socket, serving)
-    }
-
-    fn own() -> u32 {
-        rustix::process::getuid().as_raw()
-    }
+    use crate::testing;
 
     #[test]
     fn the_homes_own_user_is_refused() {
-        assert_eq!(own_user(own()), Err(Refused::SameUser(own())));
-        assert_eq!(own_user(own() + 1), Ok(own()));
-    }
-
-    #[tokio::test]
-    async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
-        let scratch = Scratch::new();
-        let (socket, serving) = started(&scratch, own());
-        tokio::pin!(serving);
-        let cold = Duration::from_millis(600);
-        assert!(timeout(cold, &mut serving).await.is_err(), "cold, it waits");
-        assert!(!scratch.path().join("keyring.json").exists());
-
-        let (answer, ()) = tokio::join!(probe(&socket), &mut serving);
-        let answer = answer.unwrap();
-        assert!(matches!(
-            Control::decode(&answer[FRAME_HEAD_BYTES..]),
-            Ok(Control::Answer(_))
-        ));
-        assert!(scratch.path().join("keyring.json").exists());
-        assert!(!socket.exists());
-    }
-
-    #[tokio::test]
-    async fn another_user_is_hung_up_on_before_it_is_heard() {
-        let scratch = Scratch::new();
-        let (socket, serving) = started(&scratch, own() + 1);
-        tokio::select! {
-            () = serving => panic!("it was cold"),
-            answer = async {
-                sleep(Duration::from_millis(50)).await;
-                probe(&socket).await
-            } => assert_eq!(answer, None),
-        }
-        assert!(!scratch.path().join("keyring.json").exists());
-    }
-
-    #[tokio::test]
-    async fn a_socket_left_behind_is_replaced_and_nothing_else_is() {
-        let scratch = Scratch::new();
-        let path = scratch.path().join("teller.sock");
-        drop(listen(&path).unwrap());
-        assert!(path.exists());
-        listen(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        std::fs::write(&path, "a file").unwrap();
-        assert!(matches!(listen(&path), Err(Stop::Refused(Refused::Socket))));
+        let own = testing::own_user();
+        assert_eq!(own_user(own), Err(Refused::SameUser(own)));
+        assert_eq!(own_user(own + 1), Ok(own));
     }
 }

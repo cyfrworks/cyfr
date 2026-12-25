@@ -4,6 +4,8 @@
 //! Whole jobs: a home at one end of a real socket and, where one is asked,
 //! an upstream of the test's own at the end of a real TLS connection.
 
+mod support;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,11 +21,8 @@ use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
-use crate::policy::Policy;
-use crate::teller::Teller;
-use crate::testing::{
-    Authority, Scratch, binding, bot, home, opening, path, seal_as_a_browser, send_job,
-};
+use support::{Authority, Scratch, binding, bot, home, opening, path, seal_as_a_browser, send_job};
+use teller::testkit::Handed;
 
 const KEY: &str = "sk-canary/0123+456789";
 const TOKEN: &str = "123456:AA-canary_token";
@@ -137,24 +136,16 @@ impl Client {
 /// A teller of the test's own, which trusts one authority.
 struct Rig {
     scratch: Scratch,
-    teller: Arc<Teller>,
+    teller: Handed,
 }
 
 impl Rig {
     fn new(upstream: Option<SocketAddr>, trusts: &Authority) -> Self {
         let scratch = Scratch::new();
-        let folder = scratch.folder();
         let policy = serde_json::json!({ "certificate_roots": [trusts.pem()] });
-        folder
-            .replace("policy.json", policy.to_string().as_bytes(), 0o600)
-            .unwrap();
-        let policy = Policy::load(&folder).unwrap();
-        let mut teller = Teller::new(folder, policy);
-        teller.upstream = upstream;
-        Self {
-            scratch,
-            teller: Arc::new(teller),
-        }
+        std::fs::write(scratch.path().join("policy.json"), policy.to_string()).unwrap();
+        let teller = Handed::open(scratch.path(), upstream).unwrap();
+        Self { scratch, teller }
     }
 
     fn connect(&self) -> Client {
@@ -811,41 +802,4 @@ fn a_frame_this_wire_has_no_place_for_ends_the_connection() {
         }
         assert!(!rig.teller.is_warm(), "no key was read for any of them");
     });
-}
-
-/// Written by another implementation than this one.
-#[test]
-fn the_vectors_open() {
-    use crate::{envelope, intake, keyring::Keyring};
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/vectors/teller_intake.json"
-    );
-    let vectors: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let scratch = Scratch::new();
-    let folder = scratch.folder();
-    let text = vectors["keyring"].to_string();
-    folder
-        .replace("keyring.json", text.as_bytes(), 0o400)
-        .unwrap();
-    let keyring = Keyring::load(&folder, false).unwrap();
-    assert_eq!(
-        serde_json::to_value(keyring.intake().public()).unwrap(),
-        vectors["intake"]
-    );
-    for case in prima::testkit::cases(&vectors["cases"]) {
-        let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
-        assert_eq!(binding.canonical().unwrap(), case["aad"], "{}", case["why"]);
-        let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
-        let envelope: Envelope = serde_json::from_value(case["envelope"].clone()).unwrap();
-        for opened in [
-            intake::open(keyring.intake(), &binding, &sealed).unwrap(),
-            envelope::open(&keyring, &binding, &envelope).unwrap(),
-        ] {
-            let text = std::str::from_utf8(opened.expose_secret()).unwrap();
-            assert_eq!(text, case["document"], "{}", case["why"]);
-            assert!(intake::credential(binding.kind, &opened).is_some());
-        }
-    }
 }

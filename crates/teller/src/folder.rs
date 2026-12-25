@@ -20,6 +20,9 @@ use crate::{Refused, Stop};
 /// More than any file here holds.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
+/// The one mode the folder has.
+const MODE: u32 = 0o700;
+
 const READ: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -27,8 +30,8 @@ const READ: OFlags = OFlags::RDONLY
 pub(crate) struct Folder(OwnedFd);
 
 impl Folder {
-    /// The folder at `path`, which must be the user `own`'s and nobody
-    /// else's to read.
+    /// The folder at `path`, which must be the user `own`'s, whole, and
+    /// nobody else's to read: 0700 and no other mode.
     pub(crate) fn open(path: &Path, own: u32) -> Result<Self, Stop> {
         let folder = rustix::fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())
             .map_err(|why| Refused::Folder(format!("cannot be opened: {why}")))?;
@@ -36,10 +39,9 @@ impl Folder {
         if stat.st_uid != own {
             return Err(Refused::Folder("is another user's".to_owned()).into());
         }
-        if stat.st_mode & 0o077 != 0 {
-            return Err(
-                Refused::Folder("is open to other users: it must be 0700".to_owned()).into(),
-            );
+        let mode = stat.st_mode & 0o7777;
+        if mode != MODE {
+            return Err(Refused::Folder(format!("is {mode:04o}: it must be 0700")).into());
         }
         rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive)
             .map_err(Stop::failed("another teller holds --dir"))?;
@@ -90,20 +92,16 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
-    use crate::testing::Scratch;
-
-    fn own() -> u32 {
-        rustix::process::getuid().as_raw()
-    }
+    use crate::testing::{Scratch, own_user};
 
     #[test]
-    fn a_folder_anybody_else_may_read_is_refused() {
+    fn a_folder_of_any_mode_but_its_own_is_refused() {
         let scratch = Scratch::new();
-        for mode in [0o750, 0o701, 0o704, 0o770, 0o777] {
+        for mode in [0o500, 0o600, 0o750, 0o701, 0o704, 0o777, 0o1700, 0o2700] {
             std::fs::set_permissions(scratch.path(), Permissions::from_mode(mode)).unwrap();
             assert!(
                 matches!(
-                    Folder::open(scratch.path(), own()),
+                    Folder::open(scratch.path(), own_user()),
                     Err(Stop::Refused(Refused::Folder(_)))
                 ),
                 "{mode:o}"
@@ -111,14 +109,14 @@ mod tests {
         }
         std::fs::set_permissions(scratch.path(), Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(
-            Folder::open(scratch.path(), own() + 1),
+            Folder::open(scratch.path(), own_user() + 1),
             Err(Stop::Refused(Refused::Folder(_)))
         ));
         assert!(matches!(
-            Folder::open(&scratch.path().join("none"), own()),
+            Folder::open(&scratch.path().join("none"), own_user()),
             Err(Stop::Refused(Refused::Folder(_)))
         ));
-        assert!(Folder::open(scratch.path(), own()).is_ok());
+        assert!(Folder::open(scratch.path(), own_user()).is_ok());
     }
 
     #[test]
@@ -126,7 +124,7 @@ mod tests {
         let scratch = Scratch::new();
         let held = scratch.folder();
         assert!(matches!(
-            Folder::open(scratch.path(), own()),
+            Folder::open(scratch.path(), own_user()),
             Err(Stop::Failed(_))
         ));
         drop(held);

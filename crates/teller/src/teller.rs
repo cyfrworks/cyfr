@@ -44,10 +44,8 @@ pub(crate) struct Teller {
     folder: Folder,
     policy: Policy,
     warm: Mutex<Option<Warm>>,
-    /// Where a test's upstream is, in the place of the address a job pinned
-    /// and only after that one was judged: a test's own is one that is
-    /// never dialed.
-    #[cfg(test)]
+    /// Where a test's upstream is (`testkit::Handed::open`).
+    #[cfg(feature = "testkit")]
     pub(crate) upstream: Option<SocketAddr>,
 }
 
@@ -100,7 +98,7 @@ impl Teller {
             folder,
             policy,
             warm: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(feature = "testkit")]
             upstream: None,
         }
     }
@@ -200,7 +198,7 @@ impl Teller {
             job.address,
             &job.placement,
         )?;
-        #[cfg(test)]
+        #[cfg(feature = "testkit")]
         let ready = Ready {
             address: self.upstream.unwrap_or(ready.address),
             ..ready

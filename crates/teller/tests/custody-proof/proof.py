@@ -16,11 +16,16 @@ certificates. Then:
    on.
 2. A key and a bot token go from the browser into the teller's keeping and
    out to the upstream, one in a header and one in the path, while the home
-   carries every message and the teller ends when it is idle, is started
-   cold again and still refuses an older opening.
-3. Neither secret is anywhere in the home's memory or in what the home, the
-   teller or the upstream wrote. The same search finds it in the browser's
-   memory, so it would have found it in the home's.
+   carries every message. Idle, the teller exits 0; started again, it is
+   cold and still refuses an older opening.
+3. Neither secret is anywhere in the home's memory or in what any part
+   wrote, in any form `inventory` lists. All of that memory was read, and
+   each part's log was collected and holds what that part had to say. The
+   same search finds the secrets in the browser's memory, so it would have
+   found them in the home's.
+
+What it holds these to is itself held to made-up cases first: a search that
+read a part of the memory is no search of it.
 
 It ends with the teller's start time and memory, cold and warm, the medians
 of N starts (10). It needs Docker, openssl and a C compiler, takes about
@@ -33,12 +38,14 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -46,6 +53,8 @@ IMAGE = "node:22-slim"
 HOME, TELLER, STRANGER, BROWSER, UPSTREAM = 10001, 10002, 10003, 10004, 10005
 PORT = 443
 HOSTS = ["api.openai.com", "api.telegram.org"]
+# What the upstream repeats, as the home is told it.
+MASKED = "you sent [REDACTED], or [REDACTED]."
 BASE = {
     "home": "abcdefghijklmnop",
     "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
@@ -110,6 +119,45 @@ def certificates(folder):
     return (folder / "root.crt").read_text()
 
 
+def inventory(texts):
+    """Every form a secret could be held or written in, each by its name:
+    what both the memory and the logs are searched for."""
+    forms = {}
+    for name, text in texts.items():
+        raw = text.encode()
+        percent = urllib.parse.quote(text, safe="")
+        forms |= {
+            f"{name} as it is": raw,
+            f"{name} in UTF-16": text.encode("utf-16-le"),
+            f"{name} in hex": raw.hex().encode(),
+            f"{name} in upper-case hex": raw.hex().upper().encode(),
+            f"{name} percent encoded": percent.encode(),
+            f"{name} percent encoded in lower case": re.sub("%..", lambda found: found[0].lower(), percent).encode(),
+        }
+        # Base64 of a text that has the secret in it depends on how many
+        # bytes come before: these are the characters that are its own.
+        for before in range(3):
+            encoded = base64.b64encode(bytes(before) + raw).rstrip(b"=")
+            whole = encoded[[0, 2, 3][before] : len(encoded) - ((before + len(raw)) % 3 != 0)]
+            forms[f"{name} in base64 after {before}"] = whole
+            forms[f"{name} in URL base64 after {before}"] = whole.replace(b"+", b"-").replace(b"/", b"_")
+    return forms
+
+
+def held_in(written, forms):
+    return [name for name, form in forms.items() if form in written]
+
+
+def is_whole(seen):
+    """Whether a search of a process's memory read all of it."""
+    return seen["mapped"] > 0 and seen["read"] == seen["mapped"] and seen["unread"] == []
+
+
+def has(line, marker):
+    """Whether a line of a log says all that `marker` does."""
+    return all(name in line and line[name] == value for name, value in marker.items())
+
+
 class Lines:
     """A container spoken with a line of JSON at a time."""
 
@@ -120,6 +168,9 @@ class Lines:
     def ask(self, what):
         self.process.stdin.write(json.dumps(what) + "\n")
         self.process.stdin.flush()
+        return self.next()
+
+    def next(self):
         line = self.process.stdout.readline()
         self.heard.append(line)
         return json.loads(line or "{}")
@@ -166,15 +217,44 @@ class Proof:
         return Lines(*self.container(role, f"{user}:{HOME}", *options), IMAGE, "/bin/cyfr/home", "/run/cyfr/teller.sock")
 
     def logs(self, role):
-        done = run("docker", "logs", f"{self.name}-{role}", check=False)
+        """All a part wrote. One that cannot be collected ends the proof."""
+        done = subprocess.run(["docker", "logs", f"{self.name}-{role}"], capture_output=True)
+        if done.returncode != 0:
+            sys.exit(f"the {role}'s log was not collected: exit {done.returncode}\n{done.stderr.decode()}")
         return done.stdout + done.stderr
 
-    def found_in(self, role, texts):
-        """What of `texts` the first process of a container holds."""
+    def written(self, role, markers):
+        """All a part wrote, once it holds a line for each of `markers`."""
+        missing = markers
+        for _ in range(100):
+            log = self.logs(role)
+            lines = [json.loads(line) for line in log.splitlines()]
+            missing = [marker for marker in markers if not any(has(line, marker) for line in lines)]
+            if not missing:
+                break
+            time.sleep(0.05)
+        proved(f"the {role}'s log was collected and says what it did, in {len(lines)} lines", not missing, missing)
+        return log
+
+    def found_in(self, role, forms):
+        """What of `forms` the first process of a container holds."""
         look = ["docker", "exec", "-i", "--user", "0", "--privileged", f"{self.name}-{role}", "node", "/proof/scan.mjs", "1"]
-        seen = json.loads(run(*look, input=json.dumps(texts)).stdout)
-        proved(f"all of the {role}'s memory was read: {seen['read'] >> 20} MiB", seen["read"] > 0 and not seen["unread"], seen)
+        seen = json.loads(run(*look, input=wanted(forms)).stdout)
+        proved(f"all {seen['mapped']} bytes of the {role}'s memory were read", is_whole(seen), seen)
         return seen["found"]
+
+    def can_fail(self, forms):
+        """Holds the two searches to cases that are made up."""
+        check = ["docker", "run", "--rm", "-i", *self.mounts, IMAGE, "node", "/proof/scan-check.mjs"]
+        seen = json.loads(run(*check, input=wanted(forms)).stdout)
+        short = seen["short"]
+        proved("a search that read 32 bytes of 4096 is not taken for a whole one", (short["read"], short["mapped"]) == (32, 4096)
+               and not is_whole(short), short)
+        proved("nor is one that failed half way", not is_whole(seen["failing"]), seen["failing"])
+        pieces = seen["pieces"]
+        proved("one that came in pieces is, and finds every form", is_whole(pieces) and pieces["found"] == sorted(forms), pieces)
+        lost = [name for name, form in forms.items() if name not in held_in(b"a log " + form + b" goes on", forms)]
+        proved("the search of a log finds every form", not lost, lost)
 
     def prepare(self, authority):
         run("docker", "network", "create", "--internal", "--label", f"cyfr-custody={self.name}", f"{self.name}-net")
@@ -190,7 +270,7 @@ class Proof:
         options += ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0"]
         run(*self.container("upstream", UPSTREAM, *options), IMAGE, "node", "/proof/upstream.mjs", "/certificates", PORT)
         for _ in range(100):
-            if "listening" in self.logs("upstream"):
+            if b"listening" in self.logs("upstream"):
                 break
             time.sleep(0.05)
         address = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
@@ -199,9 +279,10 @@ class Proof:
     def refuses_to_start(self):
         done = run(*self.teller("as-home", "--rm", user=HOME), check=False)
         proved("as the home's own user it does not start: exit 78", done.returncode == 78, done)
-        self.as_root("chmod", "0750", "/teller")
-        done = run(*self.teller("shared", "--rm"), check=False)
-        proved("on a folder its group may read it does not start: exit 78", done.returncode == 78, done)
+        for mode in ("0750", "0500"):
+            self.as_root("chmod", mode, "/teller")
+            done = run(*self.teller("wrong-mode", "--rm"), check=False)
+            proved(f"on a folder that is {mode} it does not start: exit 78", done.returncode == 78, done)
         self.as_root("chmod", "0700", "/teller")
         done = run(*self.teller("not-its-own", "--rm", user=STRANGER), check=False)
         proved("on another user's folder it does not start: exit 78", done.returncode == 78, done)
@@ -233,31 +314,31 @@ def said(heard):
     return heard.get("answer") or {"answer": None, "ended": heard.get("ended")}
 
 
+def wanted(forms):
+    """`forms` as the search of a memory reads them."""
+    return json.dumps({name: form.hex() for name, form in forms.items()})
+
+
 def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def forms(text):
-    raw = text.encode()
-    encoded = [base64.b64encode(raw), base64.urlsafe_b64encode(raw)]
-    return [text, raw.hex(), raw.hex().upper(), *(each.decode().rstrip("=") for each in encoded)]
 
 
 def prove(proof, runs):
     key = f"sk-proj-{secrets.token_urlsafe(36)}"
     token = f"{secrets.randbelow(10**10):010}:AA{secrets.token_urlsafe(25)}"
     proof.prepare(certificates(proof.scratch / "certificates"))
+    forms = inventory({"key": key, "token": token})
+    proof.can_fail(forms)
     proof.refuses_to_start()
 
     address = proof.upstream()
-    run(*proof.teller("teller", "-d", "--restart", "always", idle=2))
+    run(*proof.teller("teller", "-d", idle=3))
     stranger = proof.home("stranger", user=STRANGER)
     heard = stranger.ask(hello())
-    refused = json.dumps({"job": None, "outcome": "not_the_home", "uid": STRANGER}, separators=(",", ":"))
-    held = heard["answer"] is None and heard["ended"] != "whole" and refused in proof.logs("teller")
-    proved("a third user at its socket is hung up on, for being that user", held, heard)
+    proved("a third user at its socket is hung up on", heard["answer"] is None and heard["ended"] != "whole", heard)
 
     home, browser = proof.home("home"), Lines(*proof.container("browser", BROWSER, "-i", "--network", "none"), IMAGE, "node", "/proof/browser.mjs")
+    proved("the browser is ready", browser.next() == {"ready": True})
     heard = said(home.ask(hello()))
     proved("a probe is answered, with no floor yet", heard["answer"] == "hello" and heard["floor"] is None, heard)
     heard = said(home.ask(hello(7)))
@@ -287,9 +368,9 @@ def prove(proof, runs):
         heard = home.ask(job)
         answered = said(heard)["answer"] == "head" and heard["answer"]["status"] == 200
         proved(f"the request with the {name} is answered", answered and heard["ended"] == "whole", heard)
-        proved(f"the {name} is masked wherever the answer had it", heard["body"] == "you sent [REDACTED], or [REDACTED]."
+        proved(f"the {name} is masked wherever the answer had it", heard["body"] == MASKED
                and ["x-seen", "it was [REDACTED]"] in heard["answer"]["headers"], heard)
-    seen = [json.loads(line) for line in proof.logs("upstream").splitlines()][1:]
+    seen = [json.loads(line) for line in proof.written("upstream", [{"host": host} for host in HOSTS]).splitlines()][1:]
     proved("the upstream got the key in its header", seen[0]["host"] == HOSTS[0]
            and seen[0]["authorization"] == digest(f"Bearer {key}") and seen[0]["path"] == digest("/v1/chat/completions")
            and seen[0]["body"] == openai["body"], seen)
@@ -301,26 +382,41 @@ def prove(proof, runs):
     heard = said(home.ask(elsewhere))
     proved("the key goes to no other host", heard == {"answer": "refused", "why": "destination_mismatch"}, heard)
 
-    state = ["docker", "inspect", "-f", "{{.RestartCount}} {{.State.ExitCode}}", f"{proof.name}-teller"]
-    for _ in range(100):
-        restarts = run(*state).stdout.split()
-        if restarts != ["0", "0"]:
-            break
-        time.sleep(0.1)
-    proved("idle, it ended with 0 and was started again", int(restarts[0]) >= 1 and restarts[1] == "0", restarts)
+    # Its own exit, before anything starts it again: a container that runs
+    # again says nothing of how it ended.
+    code = run("docker", "wait", f"{proof.name}-teller", timeout=30).stdout.strip()
+    proved("idle, it exited 0", code == "0", code)
+    run("docker", "start", f"{proof.name}-teller")
     heard = said(home.ask(hello(6)))
     proved("started again, it refuses an older opening", heard == {"answer": "refused", "why": "stale_generation"}, heard)
     heard = home.ask(openai)
     proved("and it still opens what it kept", said(heard)["answer"] == "head" and heard["ended"] == "whole", heard)
 
-    texts = [key, token]
-    found = proof.found_in("browser", texts)
-    proved("the search finds both secrets where they were typed", {"0:raw", "1:raw"} <= set(found), found)
-    found = proof.found_in("home", texts)
+    found = proof.found_in("browser", forms)
+    proved("the search finds both secrets where they were typed", {"key as it is", "token as it is"} <= set(found), found)
+    found = proof.found_in("home", forms)
     proved("the home's memory holds neither", found == [], found)
-    written = "".join([*home.heard, *stranger.heard, *map(proof.logs, ("home", "stranger", "teller", "upstream"))])
-    proved("the logs were read", "api.openai.com" in written and refused in written)
-    proved("nothing that was written holds either", not any(form in written for text in texts for form in forms(text)))
+
+    # What each part has to have said, for its log to be the whole of it.
+    done = {"job": "send", "outcome": "done", "status": 200}
+    markers = {
+        "home": [{"answer": {"answer": "refused", "why": "stale_generation"}}, {"ended": "whole", "body": MASKED}],
+        "stranger": [{"answer": None, "body": None}],
+        "browser": [{"ready": True}, {"sealed": sealed}],
+        "teller": [
+            {"job": None, "outcome": "not_the_home", "uid": STRANGER},
+            {"job": "seal", "outcome": "binding_mismatch"},
+            {"job": "hello", "outcome": "stale_generation"},
+            *({**done, "host": host} for host in HOSTS),
+        ],
+        "upstream": [{"listening": True}, *({"host": host} for host in HOSTS)],
+    }
+    for role, expected in markers.items():
+        written = proof.written(role, expected)
+        found = held_in(written, forms)
+        proved(f"nothing the {role} wrote holds either", not found, found)
+    for role, part in (("home", home), ("stranger", stranger)):
+        proved(f"the {role}'s log is all it was heard to say", proof.logs(role).decode() == "".join(part.heard))
 
     run("docker", "rm", "-f", f"{proof.name}-teller")
     command = ["docker", "run", "--rm", "-i", "--network", f"{proof.name}-net", *proof.folder, *proof.run_folder, *proof.mounts]
@@ -343,7 +439,8 @@ def main():
         try:
             prove(proof, options.runs)
         except SystemExit:
-            print("\nthe teller said:", proof.logs("teller"), file=sys.stderr)
+            # For whoever reads why, if there was a teller by then.
+            subprocess.run(["docker", "logs", f"{proof.name}-teller"])
             raise
         finally:
             proof.remove()

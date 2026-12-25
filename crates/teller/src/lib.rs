@@ -13,6 +13,9 @@
 //! TLS and HTTP with left in memory ends with it.
 #![forbid(unsafe_code)]
 
+#[cfg(all(feature = "testkit", not(debug_assertions)))]
+compile_error!("teller's `testkit` feature is for tests: a release build must not enable it");
+
 mod envelope;
 mod floor;
 mod folder;
@@ -21,14 +24,14 @@ mod intake;
 mod keyring;
 mod log;
 mod mask;
-#[cfg(test)]
-mod over_a_socket;
 mod policy;
 mod process;
 mod request;
 mod teller;
 #[cfg(test)]
 mod testing;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 mod wire;
 
 use std::fmt::Display;

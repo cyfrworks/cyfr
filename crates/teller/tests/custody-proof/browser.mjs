@@ -6,9 +6,9 @@
 // DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM. It is written from
 // the RFC and shares no code with the teller.
 //
-// Run by itself it reads one JSON line, {intake, binding, document}, writes
-// {sealed} and stays, holding the document as a browser's page would, until
-// its input ends.
+// Run by itself it says {"ready": true}, and then for each JSON line it
+// reads, {intake, binding, document}, writes {sealed}. It holds every
+// document as a browser's page would until its input ends.
 
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -79,6 +79,7 @@ export const seal = async (intake, binding, document) => {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const held = [];
+  process.stdout.write('{"ready":true}\n');
   for await (const line of createInterface({ input: process.stdin })) {
     const { intake, binding, document } = JSON.parse(line);
     held.push(document);

@@ -140,8 +140,10 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
     use prima::dest::{HostPattern, Method, PathPrefix, Scheme};
+    use prima::teller::Sealed;
 
     use super::*;
+    use crate::intake;
     use crate::testing::{Scratch, binding};
 
     fn keyring() -> Keyring {
@@ -216,5 +218,41 @@ mod tests {
             assert!(!opens(&changed), "version {version}");
         }
         assert!(open(&self::keyring(), &binding(), &sealed).is_err());
+    }
+
+    /// Written by another implementation than this one.
+    #[test]
+    fn the_vectors_open() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/teller_intake.json"
+        );
+        let vectors: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let text = vectors["keyring"].to_string();
+        folder
+            .replace("keyring.json", text.as_bytes(), 0o400)
+            .unwrap();
+        let keyring = Keyring::load(&folder, false).unwrap();
+        assert_eq!(
+            serde_json::to_value(keyring.intake().public()).unwrap(),
+            vectors["intake"]
+        );
+        for case in prima::testkit::cases(&vectors["cases"]) {
+            let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
+            assert_eq!(binding.canonical().unwrap(), case["aad"], "{}", case["why"]);
+            let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
+            let envelope: Envelope = serde_json::from_value(case["envelope"].clone()).unwrap();
+            for opened in [
+                intake::open(keyring.intake(), &binding, &sealed).unwrap(),
+                open(&keyring, &binding, &envelope).unwrap(),
+            ] {
+                let text = std::str::from_utf8(opened.expose_secret()).unwrap();
+                assert_eq!(text, case["document"], "{}", case["why"]);
+                assert!(intake::credential(binding.kind, &opened).is_some());
+            }
+        }
     }
 }

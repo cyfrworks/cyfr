@@ -1,48 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The binary as one user can test it. What takes two is
+//! The process and its socket as one user can test them. What takes two is
 //! `tests/custody-proof`.
 
+mod support;
+
 use std::fs::Permissions;
-use std::io::Read as _;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::os::unix::net::UnixStream;
+use std::io::{Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-struct Folder(PathBuf);
+use prima::teller::{Control, FRAME_HEAD_BYTES, Frame, Job, VERSION};
+use support::{Scratch, home, own_user};
+use teller::{Config, testkit};
 
-impl Folder {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("cyfr-teller-{name}-{}", std::process::id()));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
-        Self(path)
-    }
-
-    fn own(&self) -> u32 {
-        std::fs::metadata(&self.0).unwrap().uid()
-    }
-
-    fn teller(&self, home: u32) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cyfr-teller"));
-        command
-            .arg("--dir")
-            .arg(&self.0)
-            .arg("--socket")
-            .arg(self.0.join("teller.sock"))
-            .args(["--home-uid", &home.to_string()])
-            .stderr(Stdio::piped());
-        command
-    }
+fn socket(scratch: &Scratch) -> PathBuf {
+    scratch.path().join("teller.sock")
 }
 
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn teller(scratch: &Scratch, home: u32) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cyfr-teller"));
+    command
+        .arg("--dir")
+        .arg(scratch.path())
+        .arg("--socket")
+        .arg(socket(scratch))
+        .args(["--home-uid", &home.to_string()])
+        .stderr(Stdio::piped());
+    command
 }
 
 fn refused(output: &Output, saying: &str) {
@@ -73,50 +62,110 @@ fn stop(mut teller: Child) -> Output {
 
 #[test]
 fn it_does_not_start_as_the_homes_user() {
-    let folder = Folder::new("same");
+    let scratch = Scratch::new();
     refused(
-        &folder.teller(folder.own()).output().unwrap(),
+        &teller(&scratch, own_user()).output().unwrap(),
         "a user of its own",
     );
-    assert!(!folder.0.join("teller.sock").exists());
+    assert!(!socket(&scratch).exists());
 }
 
 #[test]
-fn it_does_not_start_on_a_folder_others_may_read() {
-    let folder = Folder::new("shared");
-    for mode in [0o750, 0o705] {
-        std::fs::set_permissions(&folder.0, Permissions::from_mode(mode)).unwrap();
-        refused(&folder.teller(folder.own() + 1).output().unwrap(), "0700");
+fn it_does_not_start_on_a_folder_that_is_not_0700() {
+    let scratch = Scratch::new();
+    for mode in [0o500, 0o750, 0o705] {
+        std::fs::set_permissions(scratch.path(), Permissions::from_mode(mode)).unwrap();
+        refused(&teller(&scratch, own_user() + 1).output().unwrap(), "0700");
     }
 }
 
 #[test]
 fn it_does_not_start_on_a_command_line_or_a_policy_it_cannot_read() {
-    let folder = Folder::new("policy");
+    let scratch = Scratch::new();
     let bare = Command::new(env!("CARGO_BIN_EXE_cyfr-teller")).output();
     refused(&bare.unwrap(), "--home-uid");
-    std::fs::write(folder.0.join("policy.json"), "[]").unwrap();
+    std::fs::write(scratch.path().join("policy.json"), "[]").unwrap();
     refused(
-        &folder.teller(folder.own() + 1).output().unwrap(),
+        &teller(&scratch, own_user() + 1).output().unwrap(),
         "policy.json",
     );
 }
 
 #[test]
 fn a_stranger_is_hung_up_on_and_no_key_is_made_for_it() {
-    let folder = Folder::new("stranger");
-    let teller = folder.teller(folder.own() + 1).spawn().unwrap();
-    let socket = folder.0.join("teller.sock");
+    let scratch = Scratch::new();
+    let running = teller(&scratch, own_user() + 1).spawn().unwrap();
+    let socket = socket(&scratch);
     let mut heard = Vec::new();
     let _ = connect(&socket).read_to_end(&mut heard);
     assert!(heard.is_empty());
     let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o660);
-    assert!(!folder.0.join("keyring.json").exists());
+    assert!(!scratch.path().join("keyring.json").exists());
 
-    let output = stop(teller);
+    let output = stop(running);
     assert_eq!(output.status.code(), Some(0));
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("not_the_home"), "{said}");
     assert!(!socket.exists());
+}
+
+#[test]
+fn a_socket_left_behind_is_replaced_and_nothing_else_is() {
+    let scratch = Scratch::new();
+    let socket = socket(&scratch);
+    drop(UnixListener::bind(&socket).unwrap());
+    assert!(UnixStream::connect(&socket).is_err(), "nobody listens");
+    let running = teller(&scratch, own_user() + 1).spawn().unwrap();
+    connect(&socket);
+    assert_eq!(stop(running).status.code(), Some(0));
+
+    std::fs::write(&socket, "a file").unwrap();
+    let output = teller(&scratch, own_user() + 1).output().unwrap();
+    refused(&output, "no socket");
+    assert_eq!(std::fs::read(&socket).unwrap(), b"a file");
+}
+
+/// A probe's answer.
+fn probe(socket: &Path) -> Vec<u8> {
+    let mut stream = connect(socket);
+    let job = Job::Hello {
+        v: VERSION.to_owned(),
+        home: home(),
+        opening: None,
+    };
+    stream
+        .write_all(&Frame::from(job).write().unwrap())
+        .unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
+    let scratch = Scratch::new();
+    let keyring = scratch.path().join("keyring.json");
+    let config = Config {
+        dir: scratch.path().to_owned(),
+        socket: socket(&scratch),
+        home_uid: own_user(),
+        idle: Duration::from_millis(200),
+    };
+    let serving = testkit::serve_oneself(&config);
+    tokio::pin!(serving);
+    let cold = tokio::time::timeout(3 * config.idle, &mut serving).await;
+    assert!(cold.is_err(), "cold, it waits");
+    assert!(!keyring.exists());
+
+    let asked = config.socket.clone();
+    let asked = tokio::task::spawn_blocking(move || probe(&asked));
+    let (answer, served) = tokio::join!(asked, &mut serving);
+    served.unwrap();
+    assert!(matches!(
+        Control::decode(&answer.unwrap()[FRAME_HEAD_BYTES..]),
+        Ok(Control::Answer(_))
+    ));
+    assert!(keyring.exists());
+    assert!(!config.socket.exists());
 }
