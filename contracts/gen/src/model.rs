@@ -39,6 +39,16 @@ pub struct Operation {
     pub args: Object,
     pub answers: Vec<(String, Type)>,
     pub words: Words,
+    pub cases: Vec<Case>,
+}
+
+/// A call written by hand, for what a type's own reader holds a value to and
+/// no schema says.
+#[derive(Debug, Clone)]
+pub struct Case {
+    pub why: String,
+    pub args: Value,
+    pub accepted: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -62,6 +72,7 @@ pub struct Stream {
     pub caller: String,
     pub scope: String,
     pub kernel_only: bool,
+    pub cases: Vec<Case>,
 }
 
 /// A type of the part of JSON Schema a contract is written in.
@@ -140,6 +151,16 @@ fn texts(value: &Value) -> Vec<String> {
     items.filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
+fn cases(value: &Value) -> Vec<Case> {
+    let cases = value["cases"].as_array().into_iter().flatten();
+    let case = |case: &Value| Case {
+        why: text(case, "why"),
+        args: case["args"].clone(),
+        accepted: case["expect"] == "accepted",
+    };
+    cases.map(case).collect()
+}
+
 fn members(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
     value.as_object().into_iter().flatten()
 }
@@ -215,6 +236,7 @@ impl Operation {
                     .filter_map(|(name, label)| Some((name.clone(), label.as_str()?.to_owned())))
                     .collect(),
             },
+            cases: cases(value),
         }
     }
 }
@@ -236,6 +258,7 @@ impl Stream {
             caller: text(value, "caller"),
             scope: text(value, "scope"),
             kernel_only: flag(value, "kernel_only", false),
+            cases: cases(value),
         }
     }
 }

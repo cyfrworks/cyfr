@@ -3,12 +3,17 @@
 
 //! What a schema cannot say: the declarations that contradict themselves,
 //! and the names that lead nowhere.
+//!
+//! Each rule is a line of a table: why it refuses, and what it is true of.
+//! A test plants a violation of every one, and fails for a rule nobody
+//! planted one of.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::model::{Family, Object, Operation, Stream, Type, halves};
+use crate::model::{Case, Family, Field, Object, Operation, Stream, Type, halves, pascal};
+use crate::{shape, written};
 
 /// Each owner's families, and the most operations they may hold between
 /// them. Raising a ceiling is a decision the pull request states.
@@ -68,6 +73,378 @@ const THREAD_TYPES: [&str; 3] = [
 /// The one that names an athanor. Which one a call reaches is its caller's
 /// own, and nothing a call says chooses it.
 const ATHANOR_TYPE: &str = "prima::AthanorId";
+/// What each of its ids begins with.
+const ATHANOR_PREFIX: &str = "ath_";
+
+/// What the kernel alone sends: whatever settles or reads a card, carries a
+/// secret, chooses who something is shared with or ends the session. A
+/// session cannot tell the kernel from a frame, so the kernel is told what
+/// never to forward (contracts.md §3.2).
+const KERNELS: [&str; 11] = [
+    "session.end",
+    "session.lock",
+    "share.audience",
+    "share.create",
+    "system.answers",
+    "system.cards",
+    "system.forget",
+    "system.settle",
+    "vault.authorize",
+    "vault.intake",
+    "vault.put",
+];
+/// The families whose every operation that creates, pairs or readmits is the
+/// kernel's too: by its verb, or by the row it is signed for under.
+const ADMITTING: [&str; 3] = ["channel", "key", "pairing"];
+const ADMITTING_VERBS: [&str; 3] = ["create", "pair", "readmit"];
+const ADMITTING_ROWS: [&str; 3] = [
+    "channel_pairing",
+    "credential_issuance",
+    "pairing_readmission",
+];
+
+/// The row of the confirmation table each operation is signed for under, for
+/// every change of SECURITY.md §6.2 that has an operation's name: a family,
+/// its verbs and the row. Without its row a change would go through on a
+/// session alone, and under another its card would say what it is not. That
+/// every other operation has the row it should is `contracts/authority.json`'s
+/// to say.
+const SIGNED: [(&str, &[&str], &str); 9] = [
+    ("channel", &["pair"], "channel_pairing"),
+    ("key", &["create"], "credential_issuance"),
+    ("pairing", &["readmit"], "pairing_readmission"),
+    ("pairing", &["remove", "revoke"], "pairing_revocation"),
+    ("program", &["create", "update"], "program_definition"),
+    ("share", &["audience", "create"], "credential_sharing"),
+    ("toolserver", &["create", "update"], "program_definition"),
+    ("vault", &["authorize", "put"], "credential_entry"),
+    ("webhook", &["create"], "credential_issuance"),
+];
+
+/// Those whose answer holds a secret that is kept as a hash alone: nobody
+/// can say it again.
+const SAID_ONCE: [&str; 3] = ["channel.pair", "invitation.create", "key.create"];
+
+/// Names of types that the generated Rust or TypeScript has of its own.
+const TAKEN_TYPES: [&str; 14] = [
+    "Array",
+    "Box",
+    "Err",
+    "None",
+    "Ok",
+    "Operations",
+    "Option",
+    "Record",
+    "Result",
+    "Self",
+    "Some",
+    "Streams",
+    "String",
+    "Vec",
+];
+
+/// Why a declaration is refused, and what it is refused for.
+type Rule<T> = (&'static str, fn(&Family, &T) -> bool);
+
+const OF_OPERATIONS: [Rule<Operation>; 31] = [
+    (
+        "cli needs mcp: the command line speaks nothing else",
+        |_, op| op.cli && !op.mcp,
+    ),
+    (
+        "cli and mcp need a caller that may be a key: neither presents a person",
+        |_, op| (op.cli || op.mcp) && !may_be_key(op),
+    ),
+    (
+        "mcp needs the external plane: an agent calls from no other",
+        |_, op| op.mcp && !is_external(&op.planes),
+    ),
+    ("kernel_only needs the external plane", |_, op| {
+        op.kernel_only && !is_external(&op.planes)
+    }),
+    (
+        "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
+        |_, op| op.requestable && op.kernel_only,
+    ),
+    (
+        "requestable needs a caller that may be a person, who approves it",
+        |_, op| op.requestable && !matches!(op.caller.as_str(), "person" | "any"),
+    ),
+    (
+        "requestable needs the external plane: it is done as the person who approved it",
+        |_, op| op.requestable && !is_external(&op.planes),
+    ),
+    (
+        "an operation that takes a sealed secret needs caller: person",
+        |family, op| op.caller != "person" && takes_secret(family, op),
+    ),
+    (
+        "an operation that takes a sealed secret needs kernel_only: true",
+        |family, op| !op.kernel_only && takes_secret(family, op),
+    ),
+    (
+        "the kernel alone sends this: it needs kernel_only: true",
+        |_, op| is_kernels(op) && !op.kernel_only,
+    ),
+    (
+        "its answer holds a secret that is said once: it needs replay: never",
+        |_, op| SAID_ONCE.contains(&&*op.name) && op.replay != "never",
+    ),
+    ("recorded: false is for a read alone", |_, op| {
+        !op.recorded && !is_read(op)
+    }),
+    ("a read reduces no authority", |_, op| {
+        op.reduces_authority != "false" && is_read(op)
+    }),
+    (
+        "reduces_authority: by_card is system.settle's alone",
+        |_, op| op.reduces_authority == "by_card" && op.name != "system.settle",
+    ),
+    ("a read needs no confirmation", |_, op| {
+        op.fresh.is_some() && is_read(op)
+    }),
+    (
+        "fresh needs the external plane: nobody else can sign",
+        |_, op| op.fresh.is_some() && !is_external(&op.planes),
+    ),
+    (
+        "this is signed for: fresh needs its row of the confirmation table",
+        |_, op| row_of(&op.name).is_some_and(|row| op.fresh.as_deref() != Some(row)),
+    ),
+    // A key is its caller's own, and what it stands for is a row of theirs
+    // (`Keyed`): the owner answers a repeat from it. A read leaves no such
+    // row, and nobody has none to leave it in.
+    (
+        "a read is asked again as it is: replay: keyed is for what does something",
+        |_, op| op.is_keyed() && is_read(op),
+    ),
+    (
+        "replay: keyed needs a caller who is somebody: a key is its caller's own",
+        |_, op| op.is_keyed() && op.caller == "anonymous",
+    ),
+    // Every scope but none is somebody's: their own athanor, a thread they sit
+    // in, or the home they administer.
+    (
+        "caller: anonymous needs scope: none: nobody has no athanor, thread or home",
+        |_, op| op.caller == "anonymous" && op.scope != "none",
+    ),
+    (
+        "a thread's scope needs an argument that names the thread, and a shared one's a required one",
+        |family, op| is_unplaced(family, &op.scope, &op.args),
+    ),
+    (
+        "a call reaches one thread, and two arguments name one",
+        |family, op| names_two_threads(family, &op.args),
+    ),
+    (
+        "an argument names an athanor: a call reaches its caller's own and no other",
+        |family, op| names_athanor(family, &op.args),
+    ),
+    ("resource names no argument", |_, op| {
+        let resource = op.resource.as_ref();
+        resource.is_some_and(|(arg, _)| op.args.field(arg).is_none())
+    }),
+    // A card and a record both say what was acted on in one line of text.
+    (
+        "resource names an argument that is no text",
+        |family, op| {
+            let named = op.resource.as_ref().and_then(|(arg, _)| op.args.field(arg));
+            named.is_some_and(|field| {
+                let kind = family.resolved(&field.kind);
+                !matches!(kind, Type::Text { .. } | Type::Enum(_))
+            })
+        },
+    ),
+    (
+        "a destructive operation needs a resource whose argument is required",
+        |_, op| op.effect == "destructive" && !names_resource(op),
+    ),
+    ("words label an argument there is none of", |_, op| {
+        let mut labels = op.words.labels.keys();
+        labels.any(|name| op.args.field(name).is_none())
+    }),
+    (
+        "a sealed secret is labelled or the resource: either is shown to a person",
+        |family, op| {
+            // All the arguments may be one sealed secret, and then whatever
+            // is shown is a piece of it.
+            let labels = op.words.labels.keys().map(String::as_str);
+            let mut shown = labels.chain(op.resource.iter().map(|(arg, _)| arg.as_str()));
+            shown.any(|name| {
+                let field = op.args.field(name);
+                op.args.sealed || field.is_some_and(|field| holds_secret(family, &field.kind))
+            })
+        },
+    ),
+    (
+        "its arguments are a type of Prima's: they are its own",
+        |_, op| op.args.rust.is_some(),
+    ),
+    (
+        "an answer holds a sealed secret: nobody reads one back",
+        |family, op| {
+            let mut answers = op.answers.iter();
+            answers.any(|(_, kind)| holds_secret(family, kind))
+        },
+    ),
+    (
+        "a case is accepted, and its schema refuses it",
+        |family, op| has_refused_case(family, &op.args, &op.cases),
+    ),
+];
+
+const OF_STREAMS: [Rule<Stream>; 10] = [
+    ("kernel_only needs the external plane", |_, stream| {
+        stream.kernel_only && !is_external(&stream.planes)
+    }),
+    (
+        "the kernel alone reads this: it needs kernel_only: true",
+        |_, stream| KERNELS.contains(&&*stream.name) && !stream.kernel_only,
+    ),
+    (
+        "its subject is a type of Prima's: it is its own",
+        |_, stream| stream.subject.rust.is_some(),
+    ),
+    (
+        "caller: anonymous needs scope: none: nobody has no athanor, thread or home",
+        |_, stream| stream.caller == "anonymous" && stream.scope != "none",
+    ),
+    (
+        "a thread's scope needs an argument that names the thread, and a shared one's a required one",
+        |family, stream| is_unplaced(family, &stream.scope, &stream.subject),
+    ),
+    (
+        "a call reaches one thread, and two arguments name one",
+        |family, stream| names_two_threads(family, &stream.subject),
+    ),
+    (
+        "an argument names an athanor: a call reaches its caller's own and no other",
+        |family, stream| names_athanor(family, &stream.subject),
+    ),
+    ("a stream holds a sealed secret", |family, stream| {
+        let item = Type::Ref(stream.item.clone());
+        holds_secret(family, &item) || stream_takes_secret(family, stream)
+    }),
+    ("only a journal keeps items to replay", |_, stream| {
+        stream.kind != "journal" && stream.replay_items > 0
+    }),
+    (
+        "a case is accepted, and its schema refuses it",
+        |family, stream| has_refused_case(family, &stream.subject, &stream.cases),
+    ),
+];
+
+fn is_external(planes: &[String]) -> bool {
+    planes.iter().any(|plane| plane == "external")
+}
+
+fn is_kernels(op: &Operation) -> bool {
+    let (family, action) = halves(&op.name);
+    let verb = action.split('_').next().unwrap_or_default();
+    let row = op.fresh.as_deref().unwrap_or_default();
+    KERNELS.contains(&&*op.name)
+        || ADMITTING.contains(&family)
+            && (ADMITTING_VERBS.contains(&verb) || ADMITTING_ROWS.contains(&row))
+}
+
+/// The row that the operation of this name is signed for under.
+fn row_of(name: &str) -> Option<&'static str> {
+    let (family, action) = halves(name);
+    let named = |(of, verbs, _): &&(&str, &[&str], &str)| *of == family && verbs.contains(&action);
+    SIGNED.iter().find(named).map(|(_, _, row)| *row)
+}
+
+fn is_read(op: &Operation) -> bool {
+    op.effect == "read"
+}
+
+fn may_be_key(op: &Operation) -> bool {
+    matches!(op.caller.as_str(), "key" | "any")
+}
+
+/// Whether every call says what it acts on.
+fn names_resource(op: &Operation) -> bool {
+    let named = op.resource.as_ref().and_then(|(arg, _)| op.args.field(arg));
+    named.is_some_and(|field| field.required)
+}
+
+fn takes_secret(family: &Family, op: &Operation) -> bool {
+    holds_secret(family, &Type::Object(op.args.clone()))
+}
+
+fn stream_takes_secret(family: &Family, stream: &Stream) -> bool {
+    holds_secret(family, &Type::Object(stream.subject.clone()))
+}
+
+fn has_refused_case(family: &Family, args: &Object, cases: &[Case]) -> bool {
+    let mut accepted = cases.iter().filter(|case| case.accepted);
+    accepted.any(|case| shape::read(family, args, &case.args).is_err())
+}
+
+/// The rules `declared` breaks.
+fn broken<T>(rules: &[Rule<T>], family: &Family, declared: &T) -> Vec<&'static str> {
+    let broken = rules.iter().filter(|(_, breaks)| breaks(family, declared));
+    broken.map(|(why, _)| *why).collect()
+}
+
+/// What a file's schema passes, and whoever reads the file would lose
+/// without a word: a number that is not written whole, and a name that is
+/// given and leads nowhere.
+pub fn written(file: &str, value: &Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut waiting = vec![(String::new(), value)];
+    while let Some((at, value)) = waiting.pop() {
+        let mut say = |why: String| problems.push(format!("{file} at {at}: {why}"));
+        match value {
+            Value::Number(number) if number.is_f64() => {
+                say(format!("{number} is written as a fraction"));
+            }
+            Value::Array(items) => {
+                let items = items.iter().enumerate();
+                waiting.extend(items.map(|(place, item)| (format!("{at}/{place}"), item)));
+            }
+            Value::Object(members) => {
+                for name in lost_members(members) {
+                    say(format!("requires {name}, and has no such property"));
+                }
+                for name in repeated_cases(members) {
+                    say(format!("has two cases of the name {name}"));
+                }
+                // The arguments of a case are a call's, and no declaration.
+                let is_declared = at.matches('/').count() == 2;
+                let members = members.iter();
+                let read = members.filter(|(name, _)| !(is_declared && *name == "cases"));
+                waiting.extend(read.map(|(name, value)| (format!("{at}/{name}"), value)));
+            }
+            _ => {}
+        }
+    }
+    problems.sort_unstable();
+    problems
+}
+
+type Members = serde_json::Map<String, Value>;
+
+/// What an object's schema requires and does not describe.
+fn lost_members(schema: &Members) -> Vec<&str> {
+    let required = schema.get("required").and_then(Value::as_array);
+    let described = schema.get("properties").and_then(Value::as_object);
+    let required = required.into_iter().flatten().filter_map(Value::as_str);
+    required
+        .filter(|name| !described.is_some_and(|it| it.contains_key(*name)))
+        .collect()
+}
+
+/// The names two cases of a `oneOf` share.
+fn repeated_cases(schema: &Members) -> Vec<&String> {
+    let cases = schema.get("oneOf").and_then(Value::as_array);
+    let cases = cases.into_iter().flatten();
+    let mut seen = BTreeSet::new();
+    cases
+        .filter_map(|case| case["properties"].as_object()?.keys().next())
+        .filter(|name| !seen.insert(*name))
+        .collect()
+}
 
 pub fn catalog(families: &[Family]) -> Vec<String> {
     let mut problems = Vec::new();
@@ -123,18 +500,43 @@ fn of_family(family: &Family, problems: &mut Vec<String>) {
         problems.extend(unnamed.into_iter().map(|why| format!("{file}: {why}")));
         return;
     }
+    let taken = generated_types(family);
     let mut say = |name: &str, whys: Vec<&str>| {
         problems.extend(whys.into_iter().map(|why| format!("{file}: {name}: {why}")));
     };
     for op in &family.operations {
-        say(&op.name, of_operation(family, op));
+        let held = op.answers.iter().flat_map(|(_, kind)| of_type(kind));
+        let mut whys = broken(&OF_OPERATIONS, family, op);
+        whys.extend(of_object(&op.args).into_iter().chain(held));
+        say(&op.name, whys);
     }
     for stream in &family.streams {
-        say(&stream.name, of_stream(family, stream));
+        let mut whys = broken(&OF_STREAMS, family, stream);
+        whys.extend(of_object(&stream.subject));
+        say(&stream.name, whys);
     }
     for (name, kind) in &family.defs {
-        say(name, of_type(kind));
+        let mut whys = of_type(kind);
+        if TAKEN_TYPES.contains(&&**name) || taken.contains(name) {
+            whys.push("the generated code has a type of this name");
+        }
+        say(name, whys);
     }
+}
+
+/// The types that the generated code declares for `family`'s own operations
+/// and streams, in Rust or in TypeScript.
+fn generated_types(family: &Family) -> BTreeSet<String> {
+    let mut types = BTreeSet::from([format!("{}Handlers", pascal(&family.name))]);
+    for op in &family.operations {
+        let name = pascal(&op.name);
+        types.extend([format!("{name}Args"), format!("{name}Answer"), name]);
+    }
+    for stream in &family.streams {
+        let name = pascal(&stream.name);
+        types.extend([format!("{name}Subject"), name]);
+    }
+    types
 }
 
 /// References to no type, types nothing refers to, and types that hold
@@ -181,142 +583,6 @@ fn lost_references(family: &Family) -> Vec<String> {
     problems
 }
 
-fn of_operation(family: &Family, op: &Operation) -> Vec<&'static str> {
-    let external = op.planes.iter().any(|plane| plane == "external");
-    let read = op.effect == "read";
-    let keys = op.caller == "key" || op.caller == "any";
-    let resource = op.resource.as_ref().map(|(arg, _)| op.args.field(arg));
-    let rules = [
-        (
-            op.cli && !op.mcp,
-            "cli needs mcp: the command line speaks nothing else",
-        ),
-        (
-            (op.cli || op.mcp) && !keys,
-            "cli and mcp need a caller that may be a key: neither presents a person",
-        ),
-        (
-            op.kernel_only && !external,
-            "kernel_only needs the external plane",
-        ),
-        (
-            op.requestable && op.kernel_only,
-            "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
-        ),
-        (
-            op.requestable && !matches!(op.caller.as_str(), "person" | "any"),
-            "requestable needs a caller that may be a person, who approves it",
-        ),
-        (
-            keys && holds(family, &Type::Object(op.args.clone()), &is_sealed),
-            "an operation that takes a sealed secret needs caller: person",
-        ),
-        (!op.recorded && !read, "recorded: false is for a read alone"),
-        (
-            op.reduces_authority != "false" && read,
-            "a read reduces no authority",
-        ),
-        (
-            op.reduces_authority == "by_card" && op.name != "system.settle",
-            "reduces_authority: by_card is system.settle's alone",
-        ),
-        (op.fresh.is_some() && read, "a read needs no confirmation"),
-        (
-            op.fresh.is_some() && !external,
-            "fresh needs the external plane: nobody else can sign",
-        ),
-        (
-            is_unplaced(family, &op.scope, &op.args),
-            "a thread's scope needs an argument that names the thread",
-        ),
-        (
-            names_two_threads(family, &op.args),
-            "a call reaches one thread, and two arguments name one",
-        ),
-        (
-            holds(family, &Type::Object(op.args.clone()), &names_athanor),
-            "an argument names an athanor: a call reaches its caller's own and no other",
-        ),
-        (resource == Some(None), "resource names no argument"),
-        (
-            op.effect == "destructive" && !matches!(resource, Some(Some(field)) if field.required),
-            "a destructive operation needs a resource whose argument is required",
-        ),
-        (
-            op.words
-                .labels
-                .keys()
-                .any(|name| op.args.field(name).is_none()),
-            "words label an argument there is none of",
-        ),
-        (
-            op.words.labels.keys().any(|name| {
-                let labelled = op.args.field(name);
-                labelled.is_some_and(|field| holds(family, &field.kind, &is_sealed))
-            }),
-            "words label a sealed secret: what has a label is shown to a person",
-        ),
-    ];
-    broken(rules)
-        .into_iter()
-        .chain(of_object(&op.args))
-        .chain(of_answers(op))
-        .collect()
-}
-
-fn of_answers(op: &Operation) -> Vec<&'static str> {
-    op.answers
-        .iter()
-        .flat_map(|(_, kind)| of_type(kind))
-        .collect()
-}
-
-fn of_stream(family: &Family, stream: &Stream) -> Vec<&'static str> {
-    let external = stream.planes.iter().any(|plane| plane == "external");
-    let rules = [
-        (
-            stream.kernel_only && !external,
-            "kernel_only needs the external plane",
-        ),
-        (
-            is_unplaced(family, &stream.scope, &stream.subject),
-            "a thread's scope needs an argument that names the thread",
-        ),
-        (
-            names_two_threads(family, &stream.subject),
-            "a call reaches one thread, and two arguments name one",
-        ),
-        (
-            holds(
-                family,
-                &Type::Object(stream.subject.clone()),
-                &names_athanor,
-            ),
-            "an argument names an athanor: a call reaches its caller's own and no other",
-        ),
-        (
-            holds(family, &Type::Object(stream.subject.clone()), &is_sealed),
-            "a stream's subject holds a sealed secret",
-        ),
-        (
-            stream.kind != "journal" && stream.replay_items > 0,
-            "only a journal keeps items to replay",
-        ),
-    ];
-    broken(rules)
-        .into_iter()
-        .chain(of_object(&stream.subject))
-        .collect()
-}
-
-fn broken<const N: usize>(rules: [(bool, &'static str); N]) -> Vec<&'static str> {
-    rules
-        .into_iter()
-        .filter(|(broken, _)| *broken)
-        .map(|(_, why)| why)
-        .collect()
-}
-
 /// The type of Prima by which `kind` names a thread, or none.
 pub fn thread_type<'a>(family: &'a Family, kind: &'a Type) -> Option<&'a str> {
     match family.resolved(kind) {
@@ -327,18 +593,24 @@ pub fn thread_type<'a>(family: &'a Family, kind: &'a Type) -> Option<&'a str> {
     }
 }
 
-/// How many arguments name a thread.
-fn threads<'a>(family: &'a Family, object: &'a Object) -> impl Iterator<Item = &'a str> {
+/// The arguments that name a thread, each with the type it names one by.
+fn threads<'a>(
+    family: &'a Family,
+    object: &'a Object,
+) -> impl Iterator<Item = (&'a Field, &'a str)> {
     let fields = object.fields.iter();
-    fields.filter_map(|field| thread_type(family, &field.kind))
+    fields.filter_map(|field| Some((field, thread_type(family, &field.kind)?)))
 }
 
-/// Whether a thread's scope is declared and no argument can name a thread of
-/// it: one of the caller's own is no shared one.
+/// Whether a thread's scope is declared and a call of it may name none it
+/// could reach. Under `thread` one that names none reaches its caller's own.
+/// Under `shared` there is no such thread to fall back on, and one of the
+/// caller's own is no shared one.
 fn is_unplaced(family: &Family, scope: &str, object: &Object) -> bool {
+    let mut threads = threads(family, object);
     match scope {
-        "thread" => threads(family, object).next().is_none(),
-        "shared" => threads(family, object).all(|kind| kind == "prima::ThreadId"),
+        "thread" => threads.next().is_none(),
+        "shared" => !threads.any(|(field, kind)| field.required && kind != "prima::ThreadId"),
         _ => false,
     }
 }
@@ -347,26 +619,50 @@ fn names_two_threads(family: &Family, object: &Object) -> bool {
     threads(family, object).count() > 1
 }
 
-fn names_athanor(kind: &Type) -> bool {
-    matches!(kind, Type::Text { rust: Some(rust), .. } if rust == ATHANOR_TYPE)
+/// Whether an argument names an athanor: a text that is of the one type that
+/// does, that is called one, or whose own example is one. Without its type it
+/// is an id all the same, and nothing would hold it to its caller's own. What
+/// is no text names none, whatever it is called: a yes or no, or one of a few
+/// words.
+fn names_athanor(family: &Family, args: &Object) -> bool {
+    holds(family, "", &Type::Object(args.clone()), &|path, kind| {
+        let Type::Text { rust, examples, .. } = kind else {
+            return false;
+        };
+        let one = path.strip_suffix('s').unwrap_or(path);
+        rust.as_deref() == Some(ATHANOR_TYPE)
+            || one.ends_with("_athanor")
+            || one.ends_with("_athanor_id")
+            || examples.iter().any(|it| it.starts_with(ATHANOR_PREFIX))
+    })
 }
 
-fn is_sealed(kind: &Type) -> bool {
-    matches!(kind, Type::Object(object) if object.sealed)
+/// Whether `kind`, or anything a value of it holds, is sealed.
+fn holds_secret(family: &Family, kind: &Type) -> bool {
+    holds(
+        family,
+        "",
+        kind,
+        &|_, kind| matches!(kind, Type::Object(object) if object.sealed),
+    )
 }
 
 /// Whether `found` is so of `kind` or of anything a value of it can hold:
-/// through every reference, member, item and case.
-fn holds(family: &Family, kind: &Type, found: &dyn Fn(&Type) -> bool) -> bool {
+/// through every reference, member, item and case. There is no other way for
+/// a type to hold one, since the schema has no `anyOf` and no `allOf`. Each is
+/// asked of with the names it is held by, from the outermost, each after a
+/// `_`: `athanor` and `id` in it are `_athanor_id`, as one name of the two is.
+fn holds(family: &Family, path: &str, kind: &Type, found: &dyn Fn(&str, &Type) -> bool) -> bool {
     let kind = family.resolved(kind);
-    found(kind)
+    let within = |name: &str, kind: &Type| holds(family, &format!("{path}_{name}"), kind, found);
+    found(path, kind)
         || match kind {
-            Type::Object(object) => object
-                .fields
-                .iter()
-                .any(|field| holds(family, &field.kind, found)),
-            Type::List { items, .. } => holds(family, items, found),
-            Type::OneOf(cases) => cases.iter().any(|(_, kind)| holds(family, kind, found)),
+            Type::Object(object) => {
+                let mut fields = object.fields.iter();
+                fields.any(|field| within(&field.name, &field.kind))
+            }
+            Type::List { items, .. } => holds(family, path, items, found),
+            Type::OneOf(cases) => cases.iter().any(|(name, kind)| within(name, kind)),
             Type::Ref(_)
             | Type::Text { .. }
             | Type::Enum(_)
@@ -384,24 +680,41 @@ fn of_object(object: &Object) -> Vec<&'static str> {
         .collect()
 }
 
+/// The faults that are there.
+fn unless<const N: usize>(faults: [(bool, &'static str); N]) -> Vec<&'static str> {
+    let there = faults.into_iter().filter(|(there, _)| *there);
+    there.map(|(_, why)| why).collect()
+}
+
 /// Bounds no value meets, and examples outside them.
 fn of_type(kind: &Type) -> Vec<&'static str> {
     match kind {
         Type::Text {
-            min, max, examples, ..
+            min,
+            max,
+            rust,
+            examples,
         } => {
             let within = |text: &String| (*min..=*max).contains(&(text.chars().count() as u64));
-            broken([
+            let is_one = |text: &String| {
+                let rust = rust.as_deref();
+                rust.is_none_or(|rust| written::is_text(rust, text) == Some(true))
+            };
+            unless([
                 (min > max, "minLength is past maxLength"),
                 (
                     !examples.iter().all(within),
                     "an example is outside its bounds",
                 ),
+                (
+                    !examples.iter().all(is_one),
+                    "an example is not written as its type is",
+                ),
             ])
         }
-        Type::Integer { min, max } => broken([(min > max, "minimum is past maximum")]),
+        Type::Integer { min, max } => unless([(min > max, "minimum is past maximum")]),
         Type::List { items, min, max } => {
-            let mut problems = broken([(min > max, "minItems is past maxItems")]);
+            let mut problems = unless([(min > max, "minItems is past maxItems")]);
             problems.extend(of_type(items));
             problems
         }
@@ -431,503 +744,4 @@ pub fn admission(table: &Value) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-    use crate::load;
-
-    fn schema() -> Value {
-        serde_json::from_str(include_str!("../../schema/catalog.schema.json")).unwrap()
-    }
-
-    /// A family that is not refused, with one operation and one stream.
-    fn base() -> Value {
-        json!({
-            "family": "thread",
-            "owner": "aqua",
-            "operations": { "thread.rename": {
-                "summary": "Rename a thread.",
-                "effect": "write",
-                "planes": ["external"],
-                "caller": "any",
-                "scope": "thread",
-                "kernel_only": false,
-                "replay": "keyed",
-                "resource": { "arg": "thread", "kind": "thread" },
-                "args": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["thread"],
-                    "properties": {
-                        "thread": { "$ref": "#/$defs/ThreadRef" },
-                        "title": { "type": "string", "maxLength": 80 }
-                    }
-                },
-                "answers": { "renamed": {
-                    "type": "object", "additionalProperties": false, "properties": {}
-                } },
-                "words": { "title": "Rename", "labels": { "title": "Name" } }
-            } },
-            "streams": { "thread.events": {
-                "summary": "What happens in a thread.",
-                "subject": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["thread"],
-                    "properties": { "thread": { "$ref": "#/$defs/ThreadRef" } }
-                },
-                "item": { "$ref": "#/$defs/Event" },
-                "lane": "interactive",
-                "kind": "journal",
-                "replay_window": { "items": 10 },
-                "planes": ["external"],
-                "caller": "any",
-                "scope": "thread",
-                "kernel_only": false
-            } },
-            "$defs": {
-                "ThreadRef": {
-                    "type": "string", "maxLength": 9, "x-rust": "prima::ThreadRef",
-                    "examples": ["thr_1"]
-                },
-                "Event": {
-                    "type": "object", "additionalProperties": false,
-                    "properties": { "at": { "type": "integer", "minimum": 0, "maximum": 9 } }
-                }
-            }
-        })
-    }
-
-    fn problems(value: Value) -> String {
-        load::read(&schema(), &[("thread".to_owned(), value)])
-            .err()
-            .unwrap_or_default()
-    }
-
-    #[test]
-    fn the_base_is_not_refused() {
-        assert_eq!(problems(base()), "");
-    }
-
-    /// Each change to the base, and what its refusal says.
-    #[test]
-    fn what_contradicts_itself_is_refused() {
-        let op = "/operations/thread.rename";
-        let sealed = json!({
-            "type": "object", "additionalProperties": false, "x-sealed": true, "properties": {}
-        });
-        let athanor = json!({
-            "type": "string", "maxLength": 40, "x-rust": "prima::AthanorId", "examples": ["ath_1"]
-        });
-        // One of three ways a value holds another.
-        let member = |held: &Value| {
-            json!({
-                "type": "object", "additionalProperties": false, "properties": { "held": held }
-            })
-        };
-        let list = |held: &Value| json!({ "type": "array", "maxItems": 4, "items": held });
-        let case = |held: &Value| {
-            json!({ "oneOf": [
-                {
-                    "type": "object", "additionalProperties": false, "required": ["plain"],
-                    "properties": { "plain": { "type": "boolean" } }
-                },
-                {
-                    "type": "object", "additionalProperties": false, "required": ["held"],
-                    "properties": { "held": held }
-                }
-            ] })
-        };
-        let title = |held: Value| vec![(format!("{op}/args/properties/title"), held)];
-        let subject = "/streams/thread.events/subject/properties/title";
-        /// Why, each path and what is put there (nothing removes it), and
-        /// what the refusal says.
-        type Case = (&'static str, Vec<(String, Value)>, &'static str);
-        let cases: Vec<Case> = vec![
-            (
-                "no caller",
-                vec![(format!("{op}/caller"), Value::Null)],
-                "\"caller\" is a required",
-            ),
-            (
-                "no effect",
-                vec![(format!("{op}/effect"), Value::Null)],
-                "\"effect\" is a required",
-            ),
-            (
-                "no planes",
-                vec![(format!("{op}/planes"), Value::Null)],
-                "\"planes\" is a required",
-            ),
-            (
-                "no scope",
-                vec![(format!("{op}/scope"), Value::Null)],
-                "\"scope\" is a required",
-            ),
-            (
-                "no replay",
-                vec![(format!("{op}/replay"), Value::Null)],
-                "\"replay\" is a required",
-            ),
-            (
-                "no kernel_only on an external operation",
-                vec![(format!("{op}/kernel_only"), Value::Null)],
-                "\"kernel_only\" is a required",
-            ),
-            (
-                "no kernel_only on an external stream",
-                vec![("/streams/thread.events/kernel_only".into(), Value::Null)],
-                "\"kernel_only\" is a required",
-            ),
-            (
-                "cli alone",
-                vec![(format!("{op}/cli"), json!(true))],
-                "cli needs mcp",
-            ),
-            (
-                "mcp for a person",
-                vec![
-                    (format!("{op}/mcp"), json!(true)),
-                    (format!("{op}/caller"), json!("person")),
-                ],
-                "cli and mcp need a caller",
-            ),
-            (
-                "kernel_only on the run plane",
-                vec![
-                    (format!("{op}/kernel_only"), json!(true)),
-                    (format!("{op}/planes"), json!(["run"])),
-                ],
-                "kernel_only needs the external plane",
-            ),
-            (
-                "requestable and kernel_only",
-                vec![
-                    (format!("{op}/kernel_only"), json!(true)),
-                    (format!("{op}/requestable"), json!(true)),
-                ],
-                "requestable and kernel_only contradict",
-            ),
-            (
-                "requestable by a key",
-                vec![
-                    (format!("{op}/caller"), json!("key")),
-                    (format!("{op}/requestable"), json!(true)),
-                ],
-                "requestable needs a caller",
-            ),
-            (
-                "a sealed secret from any caller",
-                title(sealed.clone()),
-                "needs caller: person",
-            ),
-            (
-                "one in an object",
-                title(member(&sealed)),
-                "needs caller: person",
-            ),
-            (
-                "one in a list",
-                title(list(&sealed)),
-                "needs caller: person",
-            ),
-            (
-                "one in a case",
-                title(case(&sealed)),
-                "needs caller: person",
-            ),
-            (
-                "one in a case in a list in an object",
-                title(member(&list(&case(&sealed)))),
-                "needs caller: person",
-            ),
-            (
-                "one by way of a type in a list",
-                vec![
-                    ("/$defs/Kept".into(), sealed.clone()),
-                    (
-                        format!("{op}/args/properties/title"),
-                        list(&json!({ "$ref": "#/$defs/Kept" })),
-                    ),
-                ],
-                "needs caller: person",
-            ),
-            (
-                "one in a stream's subject",
-                vec![(subject.into(), list(&sealed))],
-                "subject holds a sealed secret",
-            ),
-            (
-                "an athanor as an argument",
-                title(athanor.clone()),
-                "names an athanor",
-            ),
-            (
-                "one in a case in a list",
-                title(list(&case(&athanor))),
-                "names an athanor",
-            ),
-            (
-                "a sealed secret with a label",
-                vec![
-                    (format!("{op}/caller"), json!("person")),
-                    (format!("{op}/args/properties/title"), sealed.clone()),
-                ],
-                "words label a sealed secret",
-            ),
-            (
-                "an athanor in a stream's subject",
-                vec![(subject.into(), member(&athanor))],
-                "names an athanor",
-            ),
-            (
-                "two threads",
-                title(json!({ "$ref": "#/$defs/ThreadRef" })),
-                "two arguments name one",
-            ),
-            (
-                "a shared thread's scope and a thread of the caller's own",
-                vec![
-                    (format!("{op}/scope"), json!("shared")),
-                    ("/streams/thread.events/scope".into(), json!("shared")),
-                    ("/$defs/ThreadRef/x-rust".into(), json!("prima::ThreadId")),
-                ],
-                "a thread's scope needs an argument",
-            ),
-            (
-                "an unrecorded write",
-                vec![(format!("{op}/recorded"), json!(false))],
-                "recorded: false is for a read",
-            ),
-            (
-                "a read that reduces authority",
-                vec![
-                    (format!("{op}/effect"), json!("read")),
-                    (format!("{op}/reduces_authority"), json!(true)),
-                ],
-                "a read reduces no authority",
-            ),
-            (
-                "by_card elsewhere",
-                vec![(format!("{op}/reduces_authority"), json!("by_card"))],
-                "by_card is system.settle's",
-            ),
-            (
-                "a fresh read",
-                vec![
-                    (format!("{op}/effect"), json!("read")),
-                    (format!("{op}/fresh"), json!("credential_entry")),
-                ],
-                "a read needs no confirmation",
-            ),
-            (
-                "fresh on the turn plane",
-                vec![
-                    (format!("{op}/planes"), json!(["turn"])),
-                    (format!("{op}/fresh"), json!("credential_entry")),
-                ],
-                "fresh needs the external plane",
-            ),
-            (
-                "a thread's scope and no thread",
-                vec![(
-                    format!("{op}/args/properties/thread"),
-                    json!({ "type": "boolean" }),
-                )],
-                "a thread's scope needs an argument",
-            ),
-            (
-                "a destructive operation without a resource",
-                vec![
-                    (format!("{op}/effect"), json!("destructive")),
-                    (format!("{op}/resource"), Value::Null),
-                ],
-                "a destructive operation needs a resource",
-            ),
-            (
-                "a resource that is no argument",
-                vec![(format!("{op}/resource/arg"), json!("other"))],
-                "resource names no argument",
-            ),
-            (
-                "a label for no argument",
-                vec![(format!("{op}/words/labels/other"), json!("Other"))],
-                "words label an argument there is none of",
-            ),
-            (
-                "an open object",
-                vec![(format!("{op}/args/additionalProperties"), json!(true))],
-                "thread.yaml at /operations/thread.rename/args",
-            ),
-            (
-                "a text without a bound",
-                vec![(
-                    format!("{op}/args/properties/title"),
-                    json!({ "type": "string" }),
-                )],
-                "thread.yaml at /operations/thread.rename/args/properties/title",
-            ),
-            (
-                "words that are markup",
-                vec![(format!("{op}/words/title"), json!("<b>Rename</b>"))],
-                "thread.yaml at /operations/thread.rename/words/title",
-            ),
-            (
-                "another owner's",
-                vec![("/owner".into(), json!("opus"))],
-                "opus does not own",
-            ),
-            (
-                "another family",
-                vec![("/family".into(), json!("run"))],
-                "declares another family",
-            ),
-            (
-                "a reference to nothing",
-                vec![(
-                    "/streams/thread.events/item/$ref".into(),
-                    json!("#/$defs/Lost"),
-                )],
-                "$defs has no Lost",
-            ),
-            (
-                "a type nothing refers to",
-                vec![("/$defs/Spare".into(), json!({ "type": "boolean" }))],
-                "nothing refers to $defs' Spare",
-            ),
-            (
-                "a type that holds itself",
-                vec![(
-                    "/$defs/Event/properties/at".into(),
-                    json!({ "$ref": "#/$defs/Event" }),
-                )],
-                "$defs' Event holds itself",
-            ),
-            (
-                "an example out of bounds",
-                vec![("/$defs/ThreadRef/examples".into(), json!(["thr_123456789"]))],
-                "an example is outside its bounds",
-            ),
-        ];
-        for (why, changes, said) in cases {
-            let mut value = base();
-            for (path, change) in changes {
-                let (parent, name) = path.rsplit_once('/').unwrap();
-                let parent = value.pointer_mut(parent).unwrap().as_object_mut().unwrap();
-                if change.is_null() {
-                    assert!(parent.remove(name).is_some(), "{path}");
-                } else {
-                    parent.insert(name.to_owned(), change);
-                }
-            }
-            let problems = problems(value);
-            assert!(problems.contains(said), "{why}: {problems}");
-        }
-    }
-
-    /// `prima::id::AthanorId` is `prima::AthanorId`, and no contract may say
-    /// so: what is decided by a type's name is decided by the one it has.
-    #[test]
-    fn a_type_of_prima_has_one_path_and_is_on_the_list() {
-        let at = "/operations/thread.rename/args/properties/title";
-        let of = |rust: &str| {
-            let mut value = base();
-            let title = json!({
-                "type": "string", "maxLength": 40, "x-rust": rust, "examples": ["ath_1"]
-            });
-            *value.pointer_mut(at).unwrap() = title;
-            problems(value)
-        };
-        for rust in [
-            "prima::id::AthanorId",
-            "prima::ScopeId",
-            "prima::id::ScopeId",
-            "prima::id::EntryId",
-            "::prima::AthanorId",
-            "prima::AthanorID",
-            "prima::Secret",
-            "sanctum::Found",
-            // An object's, and this is a text.
-            "prima::dest::Destination",
-            "String",
-        ] {
-            let refused = of(rust);
-            assert!(
-                refused.contains(&format!("thread.yaml at {at}")),
-                "{rust}: {refused}"
-            );
-        }
-        assert_eq!(of("prima::EntryId"), "");
-        assert!(of("prima::AthanorId").contains("names an athanor"));
-    }
-
-    /// The object around a case is how the case is spelled. A mark on it is
-    /// one nothing would read, so there is none.
-    #[test]
-    fn a_mark_on_a_cases_own_object_is_refused() {
-        let at = "/operations/thread.rename/args/properties/title";
-        for (mark, value) in [
-            ("x-sealed", json!(true)),
-            ("x-rust", json!("prima::dest::Destination")),
-        ] {
-            for place in ["", "/items"] {
-                let mut case = json!({
-                    "type": "object", "additionalProperties": false, "required": ["kept"],
-                    "properties": { "kept": { "type": "string", "maxLength": 9 } }
-                });
-                let plain = json!({
-                    "type": "object", "additionalProperties": false, "required": ["plain"],
-                    "properties": { "plain": { "type": "boolean" } }
-                });
-                let held = |case: &Value| {
-                    let cases = json!({ "oneOf": [plain.clone(), case.clone()] });
-                    if place.is_empty() {
-                        cases
-                    } else {
-                        json!({ "type": "array", "maxItems": 2, "items": cases })
-                    }
-                };
-                let mut unmarked = base();
-                *unmarked.pointer_mut(at).unwrap() = held(&case);
-                assert_eq!(problems(unmarked), "", "{mark}{place}");
-                case[mark] = value.clone();
-                let mut marked = base();
-                *marked.pointer_mut(at).unwrap() = held(&case);
-                let refused = problems(marked);
-                assert!(
-                    refused.contains(&format!("thread.yaml at {at}: ")),
-                    "{mark}{place}: {refused}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn an_owner_past_its_ceiling_is_refused() {
-        let mut family = Family::read(&base());
-        family.operations = vec![family.operations[0].clone(); 12];
-        let problems = catalog(&[family]);
-        assert!(
-            problems.iter().any(|why| why.contains("its ceiling is 11")),
-            "{problems:?}"
-        );
-    }
-
-    #[test]
-    fn an_admission_route_belongs_to_one_entry() {
-        let table = json!({
-            "doors": [{ "route": "POST /mcp" }],
-            "entries": [
-                { "name": "A", "routes": ["GET /a"] },
-                { "name": "B", "routes": ["GET /a", "POST /mcp"] }
-            ]
-        });
-        assert_eq!(admission(&table).len(), 2);
-    }
-
-    #[test]
-    fn a_member_given_twice_is_refused() {
-        assert!(load::yaml("a.yaml", "a: 1\na: 2\n").is_err());
-    }
-}
+mod tests;
