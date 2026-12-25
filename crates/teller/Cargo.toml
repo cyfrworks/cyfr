@@ -10,9 +10,35 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "cyfr-teller"
 path = "src/main.rs"
 
+[features]
+# A teller inside a test, which dials the test's own upstream.
+testkit = []
+
 [dependencies]
+aes-gcm.workspace = true
+getrandom.workspace = true
+hkdf.workspace = true
+hpke.workspace = true
+hyper.workspace = true
 prima.workspace = true
+rustix.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+prima = { workspace = true, features = ["testkit"] }
+rcgen.workspace = true
+teller = { path = ".", features = ["testkit"] }

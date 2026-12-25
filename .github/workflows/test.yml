@@ -64,6 +64,12 @@ on:
       - 'CONTRIBUTING.md'
       - '.gitignore'
       - '.dockerignore'
+      # Not CYFR V2's own: the CLI table it generates, its scripts and its
+      # workflows, which v2-fast-product.yml and v2-kernel-fortress.yml
+      # check. An exclusion holds for the patterns above it, so these are last.
+      - '!apps/codex/internal/ops/v2/**'
+      - '!scripts/v2/**'
+      - '!.github/workflows/v2-*.yml'
   pull_request:
     paths:
       # Every app: the Elixir suite also pins the CLI's grammar and the
@@ -124,6 +130,12 @@ on:
       - 'CONTRIBUTING.md'
       - '.gitignore'
       - '.dockerignore'
+      # Not CYFR V2's own: the CLI table it generates, its scripts and its
+      # workflows, which v2-fast-product.yml and v2-kernel-fortress.yml
+      # check. An exclusion holds for the patterns above it, so these are last.
+      - '!apps/codex/internal/ops/v2/**'
+      - '!scripts/v2/**'
+      - '!.github/workflows/v2-*.yml'
   # Expose this workflow for tag-triggered image and release jobs, and for
   # the nightly, whose input runs each test shard twice and keeps its runs
   # (the test job's Run tests step says how).

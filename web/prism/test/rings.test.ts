@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The three rings together, in plain Node, against the stub home over a
+// real socket: the kernel's own classes, the application's client and the
+// SDK, each on its own side of a real MessageChannel.
+//
+//   node build.mjs && node --test "test/*.test.ts"
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { Kernel, Refused } from "../app/src/kernel.ts";
+import { type State, Thread } from "../app/src/thread.ts";
+import { Bridge } from "../kernel/src/app.ts";
+import { SystemLayer } from "../kernel/src/cards.ts";
+import { Confirmations, elsewhere } from "../kernel/src/confirm.ts";
+import { Forms } from "../kernel/src/forms.ts";
+import { Frames } from "../kernel/src/frames.ts";
+import { Sync } from "../kernel/src/sync.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
+import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
+import { CyfrError, connect } from "../sdk/src/cyfr.ts";
+
+const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const SECRET = "sk-test-not-a-real-key-4729";
+const TOKEN = "4729:test-not-a-real-bot-token";
+let home: StubHome;
+
+before(async () => {
+  home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0"), signedIn: true });
+});
+after(() => home.close());
+
+/** A kernel document's parts over a real socket to the stub home, and an application on its port. */
+function rings(store = new FakeStore()) {
+  const document = fakeDocument();
+  const stage = document.createElement("main");
+  stage.clientWidth = 1000;
+  stage.clientHeight = 700;
+  const left: string[] = [];
+  const sys: [boolean, number][] = [];
+  const sync = new Sync(
+    (heard) => {
+      const socket = new WebSocket(`${home.origin.replace("http", "ws")}/sync`);
+      socket.onopen = heard.open;
+      socket.onmessage = (event) => heard.message(event.data);
+      socket.onclose = heard.close;
+      return socket;
+    },
+    { ready() {}, revoke() {}, connected: (is) => void (is || frames.lost()), frame: (frameId, msg) => frames.deliver(frameId, msg) },
+    { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as NodeJS.Timeout) },
+  );
+  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
+  const forms = new Forms(confirmations, store);
+  const { port1: kernelEnd, port2: appEnd } = new MessageChannel();
+  const frames = new Frames(stage as unknown as HTMLElement, {
+    send: (frameId, msg) => sync.frame(frameId, msg),
+    tell: (message) => kernelEnd.postMessage(message),
+  });
+  const layer = new SystemLayer({
+    settle: (card, verdict) => confirmations.settle(card, verdict),
+    sign(card) {
+      if (!confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      return undefined;
+    },
+    state: (open, waiting) => void sys.push([open, waiting]),
+    now: () => performance.now(),
+  });
+  const bridge = new Bridge(sync, frames, forms, (message) => kernelEnd.postMessage(message));
+  kernelEnd.onmessage = (event) => bridge.heard(event.data);
+  sync.sub("system.cards", {}, { ev: (_seq, card) => layer.take(card), end() {} });
+  sync.start();
+
+  const verbs: Json[] = [];
+  const app = new Kernel((message) => appEnd.postMessage(message), { sysState() {}, frameVerb: (verb) => void verbs.push(verb) });
+  appEnd.onmessage = (event) => app.heard(event.data);
+
+  const dialog = layer.dialog as unknown as FakeElement;
+  /** Waits for a card titled `title`, past its guard, and gives the answer labelled `label`. */
+  const answer = async (title: string, label: string) => {
+    await until(() => dialog.open && dialog.querySelectorAll("h2")[0]?.textContent === title);
+    await new Promise((resolve) => setTimeout(resolve, 410));
+    dialog.querySelectorAll("button").find((button) => button.textContent === label)?.click();
+  };
+  const end = () => {
+    sync.stop("done");
+    kernelEnd.close();
+  };
+  return { sync, confirmations, forms, frames, layer, dialog, stage, left, sys, app, appEnd, verbs, store, answer, end };
+}
+
+/** What the account's pages would send back for what they were handed. */
+function signedBy(url: string): string {
+  const request = JSON.parse(Buffer.from(new URL(url).hash.slice(1), "base64url").toString());
+  return Buffer.from(JSON.stringify({ challenge: request.challenge })).toString("base64url");
+}
+
+test("the application may not reach what is the kernel's alone, over a real port", async () => {
+  const { app, appEnd, end } = rings();
+  const before = home.heard.length;
+  for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle"] as const) {
+    await assert.rejects(app.call(op as never, {} as never), (why: unknown) => why instanceof Refused && why.refusal.reason === "kernel_only", op);
+  }
+  const ended = new Promise((resolve) => app.sub("system.cards" as never, {} as never, { item() {}, end: resolve }));
+  assert.equal(await ended, "refused");
+  appEnd.postMessage({ t: "call", id: 1, op: "system.settle", args: {} });
+  await app.call("thread.stop", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" });
+  const carried = home.heard.slice(before).map((text) => JSON.parse(text));
+  assert.deepEqual(carried.filter(({ t }) => t === "call").map(({ op }) => op), ["thread.stop"]);
+  assert.deepEqual(carried.filter(({ t }) => t === "sub").map(({ stream }) => stream), ["system.cards"]);
+  end();
+});
+
+/** Stores a credential through the kernel's form and its signature, as a person does across the two pages. */
+async function stored(kind: "api_key" | "chat", named: string, host: string, typed: string) {
+  const first = rings();
+  const filled = first.app.form("secret_form");
+  const form = first.forms.dialog as unknown as FakeElement;
+  await until(() => form.open);
+  const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
+  (form.querySelectorAll("select")[0] as FakeElement).value = kind;
+  name.value = named;
+  secret.value = typed;
+  hosts.value = host;
+  form.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(await filled, { state: "signing" });
+
+  // The home asks with a card, and signing it leaves for the account's pages.
+  await first.answer("Store this credential", "Sign");
+  await until(() => first.left.length === 1);
+  assert.ok(first.left[0]?.startsWith(`${home.accounts}/account/sign#`));
+  assert.equal(home.opened.some(({ fields }) => fields.value === typed), false);
+  first.end();
+
+  // Back in a new page of the same tab: the card is settled and the call made again.
+  const second = rings(first.store);
+  const handoff = second.confirmations.returned();
+  assert.equal(handoff?.kind, "confirm");
+  const { card, revision } = handoff as { card: string; revision: number };
+  const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
+  second.forms.done(asked, outcome);
+  second.end();
+  return { card, asked, outcome, store: first.store };
+}
+
+test("a secret is sealed in the kernel, signed for, and stored: neither ring 2 nor the socket sees it", async () => {
+  const { card, asked, outcome, store } = await stored("api_key", "OpenAI", "api.openai.com", SECRET);
+  assert.deepEqual(outcome, { ok: { stored: { entry: asked?.args.entry, revision: 1 } } });
+
+  // The stub's teller opened it under the binding the arguments spell.
+  assert.deepEqual(home.opened, [
+    {
+      binding: {
+        home: "abcdefghijklmnop",
+        athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        entry: asked?.args.entry,
+        revision: 1,
+        kind: "api_key",
+        destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+        disclosable: false,
+      },
+      fields: { value: SECRET },
+    },
+  ]);
+  assert.equal(home.heard.join("\n").includes(SECRET), false);
+  assert.equal(JSON.stringify([...store.held]).includes(SECRET), false);
+  const puts = home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "vault.put");
+  assert.deepEqual(puts.map(({ idem, confirmation }) => [idem, confirmation]), [[asked?.idem, undefined], [asked?.idem, card]]);
+});
+
+test("a chat is paired with a stored chat credential, under a signature of its own, once", async () => {
+  // An API key is no bot: the home refuses it before anyone is asked to sign.
+  const key = [...home.heard].reverse().map((text) => JSON.parse(text)).find(({ op }) => op === "vault.put").args.entry;
+  const refusing = rings();
+  const refused = await refusing.confirmations.call("channel.pair", { platform: "telegram", bot: key });
+  assert.equal("refusal" in refused && refused.refusal.reason, "not_a_chat_credential");
+  refusing.end();
+
+  // The bot's token is stored through the same form, as a credential of its own kind.
+  const bot = await stored("chat", "Telegram bot", "api.telegram.org", TOKEN);
+  assert.deepEqual(home.opened.at(-1)?.fields, { value: TOKEN });
+  assert.equal(home.opened.at(-1)?.binding.kind, "chat");
+
+  // The form offers that bot, and no other credential.
+  const first = rings(bot.store);
+  const filled = first.app.form("pair_form");
+  const form = first.forms.dialog as unknown as FakeElement;
+  await until(() => form.open);
+  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Telegram bot"]);
+  form.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(await filled, { state: "signing" });
+  await first.answer("Pair a chat", "Sign");
+  await until(() => first.left.length === 1);
+  first.end();
+
+  const second = rings(bot.store);
+  const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
+  // A signature for another card does not settle this one, and its call is not made.
+  const forged = await second.confirmations.signed(card, revision, Buffer.from('{"challenge":"other"}').toString("base64url"));
+  assert.equal("refusal" in forged.outcome && forged.outcome.refusal.reason, "signature_invalid");
+  const done = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
+  second.forms.done(done.asked, done.outcome);
+  const said = second.forms.dialog as unknown as FakeElement;
+  assert.deepEqual([said.querySelectorAll("h2")[0]?.textContent, said.querySelectorAll("p")[0]?.textContent], ["Send this code to your bot", "PAIR-4729"]);
+
+  // The home answers a pairing once: the same call made again is refused, so the kernel never makes it again.
+  const again = await second.sync.call("channel.pair", done.asked?.args as object, done.asked?.idem as string, card, true);
+  assert.equal("refusal" in again && again.refusal.reason, "already_answered");
+  assert.equal(home.heard.map((text) => JSON.parse(text)).filter(({ op, confirmation }) => op === "channel.pair" && confirmation).length, 2);
+  second.end();
+});
+
+test("a message is sent, its turn streams, and the line card it raises is settled by the kernel", async () => {
+  const { app, answer, sys, end } = rings();
+  const states: State[] = [];
+  const thread = new Thread(app, (state) => void states.push(state));
+  await thread.send("What is the weather in Paris?");
+  await until(() => thread.working);
+  await answer("Send your OpenAI key?", "Allow once");
+  await until(() => thread.state.turn?.state === "answered");
+  assert.deepEqual(thread.state.said.map(({ mine, body }) => [mine, body]), [
+    [true, "What is the weather in Paris?"],
+    [false, "You said: What is the weather in Paris?"],
+  ]);
+  assert.deepEqual(sys.at(-1), [false, 0]);
+
+  // A turn that waits at a card is stopped, and its card is withdrawn.
+  await thread.send("And tomorrow?");
+  await until(() => thread.state.turn?.state === "waiting" && sys.at(-1)?.[0] === true);
+  await thread.stop();
+  await until(() => thread.state.turn?.state === "stopped" && sys.at(-1)?.[0] === false);
+  end();
+});
+
+test("the seed tincture's call runs through its port, the kernel and the home's frame path", async () => {
+  const { app, stage, verbs, dialog, answer, end } = rings();
+  const opened = await app.openFrame("t:local.weather-lookup", "tincture");
+  assert.deepEqual([opened.entry, opened.title], ["t:local.weather-lookup:0.5.0", "Weather Lookup"]);
+  const frame = stage.elements[0] as FakeElement;
+  assert.equal(frame.getAttribute("src"), `/_t/${opened.frame_id}/index.html`);
+
+  // The page the home serves there is the seed's own, with the SDK before its script.
+  const page = await (await fetch(`${home.origin}/_t/${opened.frame_id}/index.html`)).text();
+  assert.match(page, /<script src="\/_k\/[0-9a-f]+\.js"><\/script>[\s\S]*<script src="app\.js"><\/script>/);
+
+  // The frame's page: the SDK, handed its port by its parent as the page loads.
+  const parent = {};
+  let post: (event: MessageEvent) => void = () => {};
+  const cyfr = connect({ parent, addEventListener: (_type, heard) => void (post = heard) }, () => {});
+  cyfr.ready();
+  frame.dispatch("load");
+  const [handed] = frame.posted;
+  post({ source: parent, data: handed?.data, ports: handed?.ports } as unknown as MessageEvent);
+  assert.equal(cyfr.frame, opened.frame_id);
+  await until(() => verbs.length === 1);
+  assert.deepEqual(verbs, [{ t: "frame_verb", frame_id: opened.frame_id, verb: "ready", args: {} }]);
+
+  // What app.js asks, to the letter: the reagent its manifest names.
+  const events: Json[] = [];
+  const asked = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Paris?format=j1" }, { onEvent: (event) => events.push(event) });
+  await answer("Let Weather Lookup reach wttr.in?", "Allow once");
+  const result = (await asked) as Json;
+  assert.equal(result.ok.status, 200);
+  assert.equal(JSON.parse(atob(result.ok.body)).current_condition[0].temp_C, "18");
+  assert.deepEqual(events, [{ type: "execution.started" }]);
+  const carried = home.heard.map((text) => JSON.parse(text)).filter(({ t }) => t === "frame");
+  assert.deepEqual(carried.at(-1), {
+    t: "frame",
+    frame_id: opened.frame_id,
+    msg: { t: "invoke", id: 1, ref: "r:local.http:2.0.4", fn: "api#fetch", args: { url: "https://wttr.in/Paris?format=j1" } },
+  });
+
+  // A reagent it does not name is the home's to refuse, and a no is a refusal.
+  await assert.rejects(cyfr.invoke("r:local.openai:2.0.3", "api#chat", {}), (why: unknown) => why instanceof CyfrError && why.code === "forbidden" && why.stage === "may");
+  const denied = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Oslo?format=j1" });
+  await answer("Let Weather Lookup reach wttr.in?", "Deny");
+  await assert.rejects(denied, { code: "forbidden", message: "You said no to that." });
+
+  // The socket drops while a call waits at its card: the call's answer is lost and said so,
+  // and the frame, whose row the home still holds, asks again over the socket that comes back.
+  const lost = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
+  await until(() => dialog.open);
+  await home.reload();
+  await assert.rejects(lost, { code: "uncertain" });
+  assert.equal(stage.elements.length, 1);
+  await answer("Let Weather Lookup reach wttr.in?", "Deny");
+  const after = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
+  await answer("Let Weather Lookup reach wttr.in?", "Allow once");
+  assert.equal(((await after) as Json).ok.status, 200);
+
+  // Closed by the application: the frame is gone and the home is told.
+  app.closeFrame(opened.frame_id);
+  await until(() => stage.elements.length === 0 && verbs.at(-1)?.verb === "close");
+  end();
+});

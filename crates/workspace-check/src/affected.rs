@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a change can break: the crates to check again, and the suites
+//! outside the workspace.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use crate::manifest::Workspace;
+
+/// What every crate is built from or tested against: another toolchain or
+/// lockfile, the build scripts' own module, and the vectors and tables that
+/// Prima reads for them all.
+const OF_EVERY_CRATE: [&str; 8] = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "crates/build/",
+    "contracts/admission.json",
+    "contracts/vectors/",
+    "tests/fixtures/",
+    "wit/",
+];
+
+/// Files outside of a crate, and the crates that read them.
+const READ_BY: [(&str, &[&str]); 4] = [
+    ("contracts/", &["contracts-gen"]),
+    ("contracts/generated/mcp/", &["emissary"]),
+    ("contracts/generated/conformance/", &["cyfrd"]),
+    ("seed/", &["aqua", "compendium", "opus"]),
+];
+
+/// What every reader of a vector is tested against again, in each language:
+/// the carried vectors, the reagents' world, and Prima, whose codecs are the
+/// other side of them (VERIFICATION §6.2). A contract of the fortress lane is
+/// one too, and `lane::of_a_contract` says which are.
+const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
+
+/// The suites that run a part of Prism, V2's table of the command line and
+/// each carried part: whether it reads the wires, and its own files.
+const SUITES: [(&str, bool, &[&str]); 7] = [
+    ("prism-kernel", true, &["web/prism/kernel/"]),
+    ("prism-app", false, &["web/prism/app/"]),
+    ("prism-sdk", false, &["web/prism/sdk/"]),
+    ("cli-table", false, &["apps/codex/internal/ops/"]),
+    ("keeper", true, &["apps/locus/"]),
+    ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
+    ("codex", true, &["apps/codex/"]),
+];
+
+/// The table alone is checked by its own suite.
+const TABLE: &str = "apps/codex/internal/ops/v2/";
+
+const PRISM: &str = "web/prism/";
+
+#[derive(Debug, Default)]
+pub struct Affected {
+    changed: BTreeSet<String>,
+    /// The changed crates and those that depend on one directly.
+    packages: BTreeSet<String>,
+    suites: BTreeSet<&'static str>,
+}
+
+impl fmt::Display for Affected {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names =
+            |set: &BTreeSet<String>| set.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+        let suites: Vec<&str> = self.suites.iter().copied().collect();
+        writeln!(out, "changed={}", names(&self.changed))?;
+        writeln!(out, "packages={}", names(&self.packages))?;
+        writeln!(out, "suites={}", suites.join(" "))
+    }
+}
+
+/// What a change of `paths` affects. `contract` is whether it is one of the
+/// fortress lane's contracts.
+pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
+    let mut affected = Affected::default();
+    let changed = &mut affected.changed;
+    let all = || workspace.members.iter().map(|member| member.name.clone());
+    for path in paths {
+        let member = workspace.holding(path);
+        if let Some(member) = member {
+            changed.insert(member.name.clone());
+        }
+        // A file of a crate that is gone is one all the others were beside.
+        let gone = member.is_none() && path.starts_with("crates/");
+        if gone || OF_EVERY_CRATE.iter().any(|it| path.starts_with(it)) {
+            changed.extend(all());
+        }
+        for (folder, readers) in READ_BY {
+            if path.starts_with(folder) {
+                changed.extend(readers.iter().map(|it| (*it).to_owned()));
+            }
+        }
+        affected.suites.extend(suites(path));
+    }
+    if contract {
+        let readers = SUITES.iter().filter(|(_, reads_wires, _)| *reads_wires);
+        affected.suites.extend(readers.map(|(name, ..)| *name));
+    }
+    for member in &workspace.members {
+        let on = |name: &String| {
+            member
+                .dependencies
+                .iter()
+                .any(|dependency| dependency.folder.is_some() && dependency.package == *name)
+        };
+        if changed.contains(&member.name) || changed.iter().any(on) {
+            affected.packages.insert(member.name.clone());
+        }
+    }
+    affected
+}
+
+fn suites(path: &str) -> impl Iterator<Item = &'static str> {
+    let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
+    // What is of no one part of Prism is of them all: its build, its types
+    // and the tests of the three together.
+    let shared = path.starts_with(PRISM) && !SUITES.iter().any(|(.., places)| is_in(places));
+    SUITES
+        .into_iter()
+        .filter(move |(name, reads_wires, places)| {
+            if path.starts_with(TABLE) {
+                return *name == "cli-table";
+            }
+            (shared && name.starts_with("prism-"))
+                || (*reads_wires && is_in(&WIRES))
+                || is_in(places)
+        })
+        .map(|(name, ..)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    fn of(paths: &[&str]) -> [String; 3] {
+        with(paths, false)
+    }
+
+    /// The changed crates, those to check and the suites.
+    fn with(paths: &[&str], contract: bool) -> [String; 3] {
+        let scratch = Scratch::new("affected");
+        let crates: [(&str, &str, &[&str]); 6] = [
+            ("prima", "crates/prima", &[]),
+            ("sanctum", "crates/sanctum", &["prima"]),
+            ("aqua-core", "crates/aqua-core", &["prima"]),
+            ("aqua", "crates/aqua", &["aqua-core", "sanctum", "prima"]),
+            (
+                "cyfrd",
+                "crates/cyfrd",
+                &["aqua", "aqua-core", "sanctum", "prima"],
+            ),
+            ("contracts-gen", "contracts/gen", &[]),
+        ];
+        let folders: Vec<&str> = crates.iter().map(|(_, folder, _)| *folder).collect();
+        scratch.write(
+            "Cargo.toml",
+            &format!("[workspace]\nmembers = {folders:?}\n"),
+        );
+        for (name, folder, on) in crates {
+            let mut manifest = format!("[package]\nname = '{name}'\n[dependencies]\n");
+            for on in on {
+                manifest += &format!("{on} = {{ path = '../{on}' }}\n");
+            }
+            scratch.write(&format!("{folder}/Cargo.toml"), &manifest);
+        }
+        let paths: Vec<String> = paths.iter().map(|it| (*it).to_owned()).collect();
+        let said = by(&Workspace::read(&scratch.0).unwrap(), &paths, contract).to_string();
+        let mut values = said
+            .lines()
+            .map(|line| line.split_once('=').unwrap().1.to_owned());
+        [(); 3].map(|()| values.next().unwrap())
+    }
+
+    const WIRED: &str = "codex keeper prism-kernel runner";
+    const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum";
+
+    #[test]
+    fn a_crate_is_checked_with_those_that_depend_on_it_directly() {
+        for (path, packages) in [
+            ("crates/aqua-core/src/turn.rs", "aqua aqua-core cyfrd"),
+            ("crates/aqua/src/lib.rs", "aqua cyfrd"),
+            ("crates/cyfrd/src/main.rs", "cyfrd"),
+            ("contracts/gen/src/main.rs", "contracts-gen"),
+            (
+                "contracts/generated/conformance/thread.json",
+                "contracts-gen cyfrd",
+            ),
+            ("Cargo.lock", ALL),
+            ("crates/build/index.rs", ALL),
+            ("crates/gone/src/lib.rs", ALL),
+            ("README.md", ""),
+        ] {
+            assert_eq!(of(&[path])[1], packages, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_dependent_is_not_changed() {
+        let said = of(&["crates/aqua-core/src/turn.rs"]);
+        assert_eq!(said, ["aqua-core", "aqua aqua-core cyfrd", ""]);
+    }
+
+    #[test]
+    fn a_suite_runs_for_its_own_part_and_for_what_it_reads() {
+        for (path, suites) in [
+            ("crates/aqua-core/src/turn.rs", ""),
+            ("contracts/catalog/thread.yaml", ""),
+            ("apps/codex/internal/ops/v2/message_gen.go", "cli-table"),
+            ("apps/codex/cmd/up.go", "codex"),
+            ("apps/codex/internal/ops/field.go", "cli-table codex"),
+            ("apps/locus/keeper/main.go", "keeper runner"),
+            ("apps/locus/runner/src/main.rs", "keeper runner"),
+            ("apps/locus/health.sh", "keeper runner"),
+            ("wit/host.wit", WIRED),
+            ("tests/fixtures/x.json", WIRED),
+            ("crates/prima/src/json.rs", WIRED),
+            // An operation's own files are no wire.
+            ("contracts/generated/mcp/message.json", ""),
+            ("crates/primary/src/lib.rs", ""),
+            ("web/prism/app/src/gen/thread.ts", "prism-app"),
+            ("web/prism/package.json", "prism-app prism-kernel prism-sdk"),
+            (
+                "web/prism/test/rings.test.ts",
+                "prism-app prism-kernel prism-sdk",
+            ),
+        ] {
+            assert_eq!(of(&[path])[2], suites, "{path}");
+        }
+        // What a contract is, and which are the fortress lane's, is not told
+        // by a path alone (tests/lane.rs).
+        assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
+        let two = of(&["web/prism/sdk/x.ts", "web/prism/app/x.ts"]);
+        assert_eq!(two[2], "prism-app prism-sdk");
+    }
+}
