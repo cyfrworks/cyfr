@@ -25,17 +25,18 @@ class GitHub:
 
     def __init__(self, took, issues=()):
         self.pulls, self.runs, self.jobs, self.issues, self.wrote = [], [], {}, list(issues), []
+        self.since = at(0)
         for number, seconds in enumerate(took, 1):
             merged = None if seconds == "closed" else at(number * 60)
             self.pulls.append({"number": number, "merged_at": merged, "updated_at": at(number * 60), "head": {"sha": f"sha{number}"}})
             if isinstance(seconds, (int, float)):
                 self.run(f"sha{number}", seconds)
 
-    def run(self, sha, seconds, attempt=1):
+    def run(self, sha, seconds, attempt=1, created=0):
         run = len(self.runs) + 1
         self.runs.append({"id": run, "run_number": run, "head_sha": sha, "run_attempt": attempt,
-                          "created_at": at(0), "run_started_at": at(1000)})
-        began = 0 if attempt == 1 else 1000
+                          "created_at": at(created), "run_started_at": at(1000)})
+        began = created if attempt == 1 else 1000
         self.jobs[run] = [{"completed_at": at(began + seconds), "conclusion": "success"},
                           {"completed_at": at(began + 5), "conclusion": "success"},
                           {"completed_at": at(9000), "conclusion": "skipped"},
@@ -48,9 +49,11 @@ class GitHub:
             return touched[(self.pages - 1) * 100 : self.pages * 100]
         if path.startswith("issues?"):
             return self.issues
+        if path == "actions/workflows/v2-fast-product.yml":
+            return {"created_at": self.since}
         if path.startswith("actions/workflows/v2-fast-product.yml/runs?"):
-            page = int(path.rsplit("page=", 1)[1])
-            return {"workflow_runs": self.runs[::-1][(page - 1) * 100 : page * 100]}
+            sha = path.split("head_sha=")[1].split("&")[0]
+            return {"workflow_runs": [run for run in self.runs if run["head_sha"] == sha]}
         return {"jobs": self.jobs[int(path.split("/")[2])]}
 
     def says(self, *args):
@@ -108,14 +111,25 @@ class Median(unittest.TestCase):
             pull["updated_at"] = at(80_000)
         self.assertIn("is 100s: within", github.says()[1])
 
+    def test_a_later_run_of_the_same_commit_hides_no_merge(self):
+        # Twenty merges on page two, each passed again since for a commit
+        # another pull request has too: no run is from before those of page one.
+        github = GitHub([310] * 20 + ["closed"] * 100)
+        for number in range(1, 21):
+            github.run(f"sha{number}", 5, created=50_000)
+        self.assertIn("the median of the last 20 merges is 310s: over", github.says()[1])
+        # What passed it only after it was merged held no merge up.
+        github = GitHub([310] * 20 + [None])
+        github.run("sha21", 5, created=50_000)
+        self.assertNotIn("#21", github.says()[1])
+
     def test_no_page_is_asked_for_that_can_hold_none(self):
         github = GitHub([100] * 250)
         self.assertIn("is 100s: within", github.says()[1])
         self.assertEqual(github.pages, 1)
         # Too few, and the rest are from before the workflow's first run.
         github = GitHub([None] * 250 + [100] * 5)
-        for run in github.runs:
-            run["created_at"] = at(250 * 60)
+        github.since = at(250 * 60)
         self.assertIn("5 merges of 20", github.says()[1])
         self.assertEqual(github.pages, 1)
 

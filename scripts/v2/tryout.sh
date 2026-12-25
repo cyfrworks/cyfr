@@ -13,8 +13,9 @@
 #   TRYOUT_HOST        user@host, by SSH
 #   TRYOUT_FOLDER      the folder on it, a path from its root
 #   TRYOUT_KEY         the private key that opens it, whole, with no passphrase
-#   TRYOUT_HOST_KEYS   the host's own keys, as known_hosts has them. No other
-#                      host is believed
+#   TRYOUT_HOST_KEYS   the host's own keys, as known_hosts has them: one that
+#                      reads, at least, and is not revoked. No other host is
+#                      believed
 #
 # --check holds those four to what they have to be and asks nobody anything,
 # so that no image is built or pushed for a home that cannot be reached. The
@@ -43,7 +44,23 @@ keys=$(mktemp -d)
 trap 'rm -rf "$keys"' EXIT
 (umask 077 && printf '%s\n' "${TRYOUT_KEY:-}" >"$keys/key" && printf '%s\n' "${TRYOUT_HOST_KEYS:-}" >"$keys/hosts")
 ssh-keygen -y -P '' -f "$keys/key" >/dev/null 2>&1 </dev/null || refuse 'TRYOUT_KEY is no private key without a passphrase'
-ssh-keygen -F "${TRYOUT_HOST#*@}" -f "$keys/hosts" >/dev/null 2>&1 || refuse 'TRYOUT_HOST_KEYS has no key of TRYOUT_HOST'
+# Whether one line of the host's is a key ssh would take: it looks for the
+# name alone and says nothing of what stands beside it.
+host_has_key() {
+  local lines marker kind key revoked=' '
+  lines=$(ssh-keygen -F "${TRYOUT_HOST#*@}" -f "$keys/hosts" 2>/dev/null) || return 1
+  while read -r marker _ _ key _; do
+    [ "$marker" != @revoked ] || revoked+="$key "
+  done <<<"$lines"
+  while read -r marker kind key _; do
+    case $marker in '' | '#'* | @*) continue ;; esac
+    [[ $revoked != *" $key "* ]] || continue
+    printf '%s %s\n' "$kind" "$key" >"$keys/one"
+    ! ssh-keygen -l -f "$keys/one" >/dev/null 2>&1 || return 0
+  done <<<"$lines"
+  return 1
+}
+host_has_key || refuse 'TRYOUT_HOST_KEYS has no key of TRYOUT_HOST that reads and is not revoked'
 if [ "$image" = --check ]; then
   echo 'the settings of the try-out home are whole'
   exit 0

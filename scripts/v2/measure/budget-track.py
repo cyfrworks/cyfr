@@ -6,8 +6,9 @@
     python3 -I scripts/v2/measure/budget-track.py [--merges N] [--file-issue]
 
 It takes the last N merges to main (20) whose pull request
-v2-fast-product.yml passed, and holds the median of what each one's last
-passing run took, from its push to the end of its last job, to the budget
+v2-fast-product.yml passed, and holds the median of what the last run that
+passed each before it was merged took, from its push to the end of its last
+job, to the budget
 scorecard row K5 has (measure.py). A merge from before the workflow, or
 whose pull request it did not run for, is passed over and is none of the N.
 It is every merge's run and not the fast lane's alone: whoever waits for the
@@ -33,8 +34,7 @@ from measure import CI_BUDGET, CI_WORKFLOW, Arguments, Unmeasured, count, gh, in
 REPOSITORY = f"repos/{os.environ.get('GITHUB_REPOSITORY') or '{owner}/{repo}'}"
 TITLE = "V2 fast product takes longer than its budget"
 MERGES = 20
-# Their runs are among the workflow's last 300 that passed.
-PAGES, PER_PAGE = 3, 100
+PER_PAGE = 100
 
 
 def ask(path):
@@ -47,38 +47,41 @@ def write(*args):
         raise Unmeasured(f"gh api {args[0]}: {done.stderr.strip()}")
 
 
-def merged(runs, most):
-    """The last `most` merges to main that have one of `runs`, the last merged
-    first. GitHub lists closed pull requests by when each was last touched,
-    which is never before it was merged, nor before the run it was merged on
-    began: a page that ends before those can be the last one read."""
-    if not runs:
-        return []
-    oldest = min(instant(run["created_at"]) for run in runs.values())
-    found, page = {}, 0
+def waited(pull):
+    """The last run that passed the pull request before it was merged, or None.
+    A run of the same commit that came after held nobody up."""
+    found = ask(f"actions/workflows/{CI_WORKFLOW}/runs?head_sha={pull['head']['sha']}&event=pull_request&status=success&per_page=100")
+    before = [run for run in found["workflow_runs"] if instant(run["created_at"]) <= instant(pull["merged_at"])]
+    return max(before, key=lambda run: run["run_number"], default=None)
+
+
+def held(most, pool):
+    """`(pull request, run)` of the last `most` merges to main that waited for
+    the workflow, the last merged first.
+
+    GitHub lists closed pull requests by when each was last touched, which is
+    never before it was merged. So the page to end at is one whose last was
+    touched before the earliest merge that counts: the last of `most`, or,
+    while there are fewer, any since there is such a workflow."""
+    since = instant(ask(f"actions/workflows/{CI_WORKFLOW}")["created_at"])
+    pulls, runs, page = {}, {}, 0
     while True:
         page += 1
-        pulls = ask(f"pulls?state=closed&base=main&sort=updated&direction=desc&per_page={PER_PAGE}&page={page}")
-        found |= {pull["number"]: pull for pull in pulls if pull["merged_at"] and pull["head"]["sha"] in runs}
-        last = sorted(found.values(), key=lambda pull: instant(pull["merged_at"]), reverse=True)[:most]
-        if len(pulls) < PER_PAGE:
-            return last
-        until = max(oldest, instant(last[-1]["merged_at"])) if len(last) == most else oldest
-        if instant(pulls[-1]["updated_at"]) < until:
-            return last
-
-
-def passed():
-    """The last passing run of the workflow for each commit it ran for."""
-    last = {}
-    for page in range(1, PAGES + 1):
-        runs = ask(f"actions/workflows/{CI_WORKFLOW}/runs?event=pull_request&status=success&per_page={PER_PAGE}&page={page}")["workflow_runs"]
-        for run in runs:
-            if run["run_number"] > last.get(run["head_sha"], {"run_number": 0})["run_number"]:
-                last[run["head_sha"]] = run
-        if len(runs) < PER_PAGE:
-            break
-    return last
+        listed = ask(f"pulls?state=closed&base=main&sort=updated&direction=desc&per_page={PER_PAGE}&page={page}")
+        pulls |= {pull["number"]: pull for pull in listed if pull["merged_at"] and instant(pull["merged_at"]) >= since}
+        ordered = sorted(pulls.values(), key=lambda pull: instant(pull["merged_at"]), reverse=True)
+        found = []
+        for at in range(0, len(ordered), most):
+            some = ordered[at : at + most]
+            unasked = [pull for pull in some if pull["number"] not in runs]
+            runs |= {pull["number"]: run for pull, run in zip(unasked, pool.map(waited, unasked))}
+            found += [pull for pull in some if runs[pull["number"]]]
+            if len(found) >= most:
+                break
+        found = found[:most]
+        until = instant(found[-1]["merged_at"]) if len(found) == most else since
+        if len(listed) < PER_PAGE or instant(listed[-1]["updated_at"]) < until:
+            return [(pull["number"], runs[pull["number"]]) for pull in found]
 
 
 def took(run, jobs):
@@ -91,10 +94,9 @@ def took(run, jobs):
 
 
 def measured(most):
-    """`(pull request, seconds)` of the last `most` merges that have a run."""
-    runs = passed()
-    found = [(pull["number"], runs[pull["head"]["sha"]]) for pull in merged(runs, most)]
+    """`(pull request, seconds)` of the last `most` merges that waited."""
     with ThreadPoolExecutor(8) as pool:
+        found = held(most, pool)
         jobs = list(pool.map(lambda one: ask(f"actions/runs/{one[1]['id']}/jobs?per_page=100")["jobs"], found))
     return [(number, took(run, ran)) for (number, run), ran in zip(found, jobs)]
 

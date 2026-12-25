@@ -189,25 +189,29 @@ if [ -n "$locus" ]; then
   carried() { compose --file "$tree/deploy/v2/docker-compose.yml" --file "$tree/locus.yml" "$@"; }
   carried up --detach --wait --wait-timeout 120 locus-guard locus >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the carried Locus does not start'; }
   id[locus]=$(container locus)
-  # From the space the runtime's role is in, whose first process is user
-  # 10011's, and from the guard's own, which reaches nobody.
-  from_space() { # UID ADDRESS
+  # From the space a process of Locus's is in, found by its command. Its
+  # user would not do: the relay of each runner is the runtime's user too, and
+  # is in the guard's space, from which nobody reaches anything.
+  from_space() { # COMMAND ADDRESS
     docker run --rm --privileged --pid "container:${id[locus]}" "$tools" sh -c '
       for process in /proc/[0-9]*; do
-        if grep -q "^Uid:[[:space:]]*$1[[:space:]]" "$process/status" 2>/dev/null; then
-          exec nsenter -t "${process#/proc/}" -n wget -T 5 -S -O /dev/null "http://$2/" 2>&1
-        fi
+        command=$(tr "\0" " " <"$process/cmdline" 2>/dev/null) || continue
+        case ${command#/usr/local/bin/} in
+          "$1 "*) exec nsenter -t "${process#/proc/}" -n wget -T 5 -S -O /dev/null "http://$2/" 2>&1 ;;
+        esac
       done
-      echo "no process of user $1"' sh "$1" "$2" || true
+      echo "no process is $1"' sh "$1" "$2" || true
   }
-  api=$CYFR_NET.2:4300
-  answered=$(from_space 10011 "$api")
+  api=$CYFR_NET.2:4300 role='cyfr-locus role runtime' keeper='cyfr-locus serve'
+  answered=$(from_space "$role" "$api")
   grep -q 'HTTP/1.1 [1-5]' <<<"$answered" || fail "the home does not answer the runtime: $answered"
-  for refused in "0 $api" "10011 $CYFR_NET.2:4000" "10011 $CYFR_NET.130:4300"; do
-    read -r uid address <<<"$refused"
-    answered=$(from_space "$uid" "$address")
-    grep -q "can't connect\|timed out" <<<"$answered" || fail "user ${refused/ / reaches }: $answered"
-  done
+  refused() { # COMMAND ADDRESS
+    answered=$(from_space "$1" "$2")
+    grep -q "can't connect\|timed out" <<<"$answered" || fail "$1 reaches $2: $answered"
+  }
+  refused "$keeper" "$api"
+  refused "$role" "$CYFR_NET.2:4000"
+  refused "$role" "$CYFR_NET.130:4300"
   ok 'the carried Locus and its guard are healthy, and the runtime reaches the home where it calls it and nowhere else'
 fi
 

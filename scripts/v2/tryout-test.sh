@@ -116,6 +116,27 @@ for asked in --check "$new"; do
 done
 untouched || fail 'it was changed'
 
+begin 'a key of the host that does not read, or is revoked, is none, and one good key beside it is enough'
+one=${TRYOUT_HOST_KEYS#* }
+ssh-keygen -q -t ed25519 -N '' -C test -f "$S/other"
+other=$(cut -d' ' -f1,2 "$S/other.pub")
+keys() { # WANT LINE...
+  local want=$1
+  shift
+  (TRYOUT_HOST_KEYS=$(printf '%s\n' "$@"); export TRYOUT_HOST_KEYS; deploys "$want" --check) || fail "exit is not $want for: $*"
+}
+keys 64 "tryout.invalid ssh-ed25519 AAAAnot-a-key"
+keys 64 "tryout.invalid ssh-ed25519 ${one:12:40}"
+keys 64 "tryout.invalid ssh-rsa ${one#* }"
+keys 64 "tryout.invalid ssh-ed25519"
+keys 64 "@revoked tryout.invalid $one"
+keys 64 "@revoked * $one" "tryout.invalid $one"
+keys 64 "tryout.invalid $one" "@revoked tryout.invalid $one"
+keys 64 "@cert-authority tryout.invalid $one"
+keys 0 "tryout.invalid ssh-ed25519 AAAAnot-a-key" "tryout.invalid $one"
+keys 0 "@revoked tryout.invalid $other" "# said" "tryout.invalid,other.invalid $one a comment"
+keys 0 "$(printf 'tryout.invalid %s\n' "$one" >"$S/hashed" && ssh-keygen -q -H -f "$S/hashed" >/dev/null 2>&1 && cat "$S/hashed")"
+
 begin 'the workflow asks for its settings before it builds, and builds before it pushes'
 order=$(grep -oE 'tryout\.sh --check|docker build|stack-smoke\.sh|docker push|tryout\.sh "\$DIGEST"' "$root/.github/workflows/v2-tryout.yml" | paste -sd ,)
 [ "$order" = 'tryout.sh --check,docker build,stack-smoke.sh,docker push,tryout.sh "$DIGEST"' ] || fail "$order"

@@ -69,23 +69,101 @@ fn prose(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// `line` with an `x` for each byte of the code in it.
-fn without_code(line: &str) -> String {
-    let parts = line.split('`').enumerate();
-    let parts = parts.map(|(at, part)| match at % 2 {
-        0 => part.to_owned(),
-        _ => "x".repeat(part.len()),
-    });
-    parts.collect::<Vec<_>>().join("`")
+/// The blocks of `text` that are no fenced code: the lines between two empty
+/// ones, a heading, or an item of a list, whose mark is not part of it, nor
+/// is a quotation's.
+fn blocks(text: &str) -> Vec<String> {
+    let mut blocks = vec![String::new()];
+    let next = |blocks: &mut Vec<String>| {
+        if blocks.last().is_some_and(|block| !block.is_empty()) {
+            blocks.push(String::new());
+        }
+    };
+    for line in prose(text) {
+        let mut line = line;
+        while let Some(quoted) = line.trim_start().strip_prefix('>') {
+            line = quoted.strip_prefix(' ').unwrap_or(quoted);
+        }
+        while let Some(item) = item(line) {
+            next(&mut blocks);
+            line = item;
+        }
+        let heading = line.starts_with('#');
+        if line.trim().is_empty() || heading {
+            next(&mut blocks);
+        }
+        if !line.trim().is_empty() {
+            let block = blocks.last_mut().expect("there is always one");
+            block.push_str(line);
+            block.push('\n');
+        }
+        if heading {
+            next(&mut blocks);
+        }
+    }
+    blocks
 }
 
-/// The target `text` begins with: to its closing bracket when it has some,
-/// and otherwise to a space or to what closes the link.
-fn target(text: &str) -> &str {
-    if let Some(rest) = text.strip_prefix('<') {
-        return rest.split('>').next().unwrap_or(rest);
+/// What follows the mark of a list's item.
+fn item(line: &str) -> Option<&str> {
+    let start = line.trim_start();
+    let digits = start.trim_start_matches(|it: char| it.is_ascii_digit());
+    let mark = if digits.len() < start.len() {
+        digits.strip_prefix(['.', ')'])
+    } else {
+        start.strip_prefix(['-', '*', '+'])
+    };
+    mark?.strip_prefix([' ', '\t'])
+}
+
+/// `text` with an `x` for each byte of the code in it, which is between two
+/// runs of as many backquotes.
+fn without_code(text: &str) -> String {
+    let run = |from: usize| {
+        let at = from + text[from..].find('`')?;
+        let long = text[at..].len() - text[at..].trim_start_matches('`').len();
+        Some((at, long))
+    };
+    let mut bare = String::new();
+    while let Some((at, long)) = run(bare.len()) {
+        let begins = at + long;
+        let mut from = begins;
+        let end = loop {
+            match run(from) {
+                Some((at, other)) if other == long => break Some(at),
+                Some((at, other)) => from = at + other,
+                None => break None,
+            }
+        };
+        bare.push_str(&text[bare.len()..begins]);
+        if let Some(end) = end {
+            bare.push_str(&"x".repeat(end - begins));
+            bare.push_str(&text[end..end + long]);
+        }
     }
-    text.split([')', ' ', '\t']).next().unwrap_or(text)
+    bare.push_str(&text[bare.len()..]);
+    bare
+}
+
+/// The target `text` begins with, and what is behind it: to its closing
+/// bracket when it has some, and otherwise to a space or to what closes the
+/// link, which no bracket of its own does.
+fn target(text: &str) -> (&str, &str) {
+    if let Some(rest) = text.strip_prefix('<')
+        && let Some((target, behind)) = rest.split_once('>')
+    {
+        return (target, behind);
+    }
+    let mut open = 0;
+    let end = text.find(|it: char| {
+        match it {
+            '(' => open += 1,
+            ')' => open -= 1,
+            _ => {}
+        }
+        it.is_whitespace() || open < 0
+    });
+    text.split_at(end.unwrap_or(text.len()))
 }
 
 /// A name as links and definitions are matched by it.
@@ -94,30 +172,78 @@ fn named(text: &str) -> String {
     words.join(" ").to_lowercase()
 }
 
-/// A line's own definition, `[name]: target`, which no footnote is.
-fn definition(line: &str) -> Option<(String, &str)> {
-    let start = line.trim_start();
-    let bare = without_code(start);
-    if line.len() - start.len() > 3 || !bare.starts_with('[') || bare.starts_with("[^") {
+/// `text` from its next word on, when at most one line ends before it.
+fn within_a_line(text: &str) -> Option<&str> {
+    let start = text.trim_start();
+    let between = &text[..text.len() - start.len()];
+    (!start.is_empty() && between.matches('\n').count() < 2).then_some(start)
+}
+
+/// What is behind the title `text` begins with, when it begins with one and
+/// nothing else is on the line it ends on.
+fn title(text: &str) -> Option<&str> {
+    let close = match text.chars().next()? {
+        '(' => ')',
+        quote @ ('"' | '\'') => quote,
+        _ => return None,
+    };
+    let (_, behind) = text[1..].split_once(close)?;
+    ended(behind)
+}
+
+/// What is on the lines after the one `text` begins on, which has no more.
+fn ended(text: &str) -> Option<&str> {
+    let (line, rest) = text.split_once('\n').unwrap_or((text, ""));
+    line.trim().is_empty().then_some(rest)
+}
+
+/// The definition a block begins with, `[name]: target "title"`, and what is
+/// behind it. The target and the title may each be on a line of its own. A
+/// footnote is none.
+fn definition(block: &str) -> Option<(String, &str, &str)> {
+    let start = block.trim_start_matches(' ');
+    if block.len() - start.len() > 3 || !start.starts_with('[') || start.starts_with("[^") {
         return None;
     }
-    let end = bare.find("]:")?;
-    let target = target(start[end + 2..].trim_start());
-    (!target.is_empty()).then(|| (named(&start[1..end]), target))
+    let end = without_code(start)[1..].find(['[', ']'])? + 1;
+    let name = named(&start[1..end]);
+    let rest = within_a_line(start[end..].strip_prefix("]:")?)?;
+    let (target, behind) = target(rest);
+    // A title that is none on the target's own line spoils it, and on the
+    // next is the text that follows.
+    let titled = within_a_line(behind)
+        .filter(|title| title.len() < behind.len())
+        .and_then(title);
+    let rest = titled.or_else(|| ended(behind))?;
+    let is_one = !name.is_empty() && !target.is_empty();
+    is_one.then_some((name, target, rest))
+}
+
+/// The targets a text's definitions give, each by its name, and what of its
+/// blocks is none. A paragraph is interrupted by no definition.
+fn defined(text: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let mut defined = Vec::new();
+    let mut left = Vec::new();
+    for block in blocks(text) {
+        let mut rest = &block[..];
+        while let Some((name, target, behind)) = definition(rest) {
+            defined.push((name, target.to_owned()));
+            rest = behind;
+        }
+        left.push(rest.to_owned());
+    }
+    (defined, left)
 }
 
 /// Where each link of `text` leads: `[words](target)`, and the target of
 /// each `[name]: target`, which is where every `[words][name]`, `[name][]`
 /// and `[name]` leads.
 fn links(text: &str) -> Vec<String> {
-    let mut links = Vec::new();
-    for line in prose(text) {
-        if let Some((_, target)) = definition(line) {
-            links.push(target.to_owned());
-            continue;
-        }
-        for (at, _) in without_code(line).match_indices("](") {
-            links.push(target(&line[at + 2..]).to_owned());
+    let (defined, left) = defined(text);
+    let mut links: Vec<String> = defined.into_iter().map(|(_, target)| target).collect();
+    for block in left {
+        for (at, _) in without_code(&block).match_indices("](") {
+            links.push(target(block[at + 2..].trim_start()).0.to_owned());
         }
     }
     links
@@ -127,22 +253,20 @@ fn links(text: &str) -> Vec<String> {
 /// defines. `[name]` alone is a link only when it is defined, and words in
 /// brackets otherwise.
 fn undefined(text: &str) -> Vec<String> {
-    let defined: BTreeSet<String> = prose(text)
-        .filter_map(|line| Some(definition(line)?.0))
-        .collect();
+    let (defined, left) = defined(text);
     let mut undefined = Vec::new();
-    for line in prose(text).filter(|line| definition(line).is_none()) {
-        let bare = without_code(line);
+    for block in left {
+        let bare = without_code(&block);
         for (at, _) in bare.match_indices("][") {
             let Some(end) = bare[at + 2..].find(']') else {
                 continue;
             };
-            let words = bare[..at].rfind('[').map(|from| &line[from + 1..at]);
-            let name = match &line[at + 2..at + 2 + end] {
+            let words = bare[..at].rfind('[').map(|from| &block[from + 1..at]);
+            let name = match &block[at + 2..at + 2 + end] {
                 "" => words.unwrap_or_default(),
                 name => name,
             };
-            if !defined.contains(&named(name)) {
+            if !defined.iter().any(|(it, _)| *it == named(name)) {
                 undefined.push(name.to_owned());
             }
         }
@@ -228,6 +352,19 @@ mod tests {
             "[`a`][]\n\n[`a`]: src/lib.rs",
             "[a]: https://example.org/x",
             "- [ ] to do, and [these words]",
+            // A definition's target and title may be on lines of their own.
+            "[a][readme]\n\n[readme]:\n  src/lib.rs",
+            "[readme][]\n\n   [readme]: \n      src/lib.rs  \n           'the title'  \n",
+            "[a][l]\n\n[l]: src/lib.rs '\ntitle\nline1\n'\n",
+            "[a][l] [a][m]\n\n[l]: src/lib.rs\n[m]:\nsrc/lib.rs\n\"M\"",
+            "[a][l]\n\n[l]: src/lib.rs\n\"not a title\" at all",
+            "[a][the\nkernel]\n\n[the\nkernel]: src/lib.rs",
+            "# [L]\n[l]: src/lib.rs\n\n[a][l]",
+            "- [a][l]\n\n> [l]: src/lib.rs",
+            "1. [l]: src/lib.rs\n2. [a][l]",
+            "``[a](gone) ` [a][gone]`` and [a](src/lib.rs)",
+            "[a](\nsrc/lib.rs \"a title\")",
+            "[a]:\n\nsrc/gone.rs",
             "Said[^1].\n\n[^1]: gone",
             "`[a][gone]`",
             "```\n[a][gone]\n[b]: gone\n```",
@@ -269,6 +406,11 @@ mod tests {
             ("[b]\n\n[b]: <gone away.md>", "gone away.md"),
             ("[`b`]\n\n   [`b`]:   gone.md", "gone.md"),
             ("[a](<gone away.md>)", "gone away.md"),
+            ("[b]:\n  gone.md", "gone.md"),
+            ("[b]:\n  gone.md\n  \"title\"", "gone.md"),
+            ("[c]: src/lib.rs\n[b]:\ngone.md", "gone.md"),
+            ("[a](gone_(1).md)", "gone_(1).md"),
+            ("[a `x](gone.md)", "gone.md"),
         ] {
             let said = format!("crates/arca/README.md links to {link}, which is not there");
             assert_eq!(of(text), [said], "{text}");
@@ -280,6 +422,11 @@ mod tests {
         for (text, name) in [
             ("See [a][gone].", "gone"),
             ("See [Gone][].", "Gone"),
+            // Neither is a definition: one interrupts a paragraph, one has
+            // no target, and one has more behind its title.
+            ("See [a][gone].\n[gone]: src/lib.rs", "gone"),
+            ("See [a][gone].\n\n[gone]:\n\nsrc/lib.rs", "gone"),
+            ("See [a][gone].\n\n[gone]: src/lib.rs \"title\" ok", "gone"),
             ("See [a][`gone`].\n\n[other]: src/lib.rs", "`gone`"),
         ] {
             let said = format!("crates/arca/README.md links by [{name}], which it does not define");

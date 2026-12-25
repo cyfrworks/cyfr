@@ -88,6 +88,43 @@ const RUNTIMES: [&str; 9] = [
     "tokio",
 ];
 
+/// All of others' that a crate of rules is built from (prima §2, aqua §2):
+/// neither asks for entropy or the time, writes a trace or reaches a disk or
+/// a network, so whatever does is not here, and neither is what nobody has
+/// looked at. Their tests may have more.
+const RULES_HAVE: [(&str, &[&str]); 2] = [
+    (
+        "prima",
+        &[
+            "aes-gcm",
+            "base64",
+            "hkdf",
+            "hmac",
+            "ipnet",
+            "serde",
+            "serde_json",
+            "sha2",
+            "subtle",
+            "uuid",
+            "zeroize",
+        ],
+    ),
+    ("aqua-core", &["serde"]),
+];
+/// The features by which one of those asks for entropy or the time.
+const DRAWN_FEATURES: [&str; 10] = [
+    "fast-rng",
+    "getrandom",
+    "os_rng",
+    "rand",
+    "rand_core",
+    "rng",
+    "v1",
+    "v4",
+    "v6",
+    "v7",
+];
+
 /// Every crate waits for the two lowest, and for each macro that is run on
 /// them (VERIFICATION §2.1). serde's are the ones they have.
 const WITHOUT_MACROS: [&str; 2] = ["prima", "arca"];
@@ -185,6 +222,24 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
         return Some(format!(
             "may not depend on {package}'s macros: every crate waits for them"
         ));
+    }
+    let has = RULES_HAVE.iter().find(|(name, _)| *name == member.name);
+    if let Some((_, has)) = has.filter(|_| {
+        // One of the workspace's own is the table's to allow.
+        dependency.kind != Kind::Development && dependency.folder.is_none()
+    }) {
+        if !has.contains(&package) {
+            return Some(format!(
+                "may not depend on {package}: it has rules alone, and is built from {}",
+                has.join(", ")
+            ));
+        }
+        let drawn = |feature: &&&str| dependency.features.contains(**feature);
+        if let Some(feature) = DRAWN_FEATURES.iter().find(drawn) {
+            return Some(format!(
+                "may not have {package}'s `{feature}`: it draws nothing itself"
+            ));
+        }
     }
     let (package, feature, owners) = ALONE.iter().find(|(package, feature, _)| {
         dependency.package == *package
@@ -382,6 +437,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_crate_of_rules_is_built_from_what_it_is_given_alone() {
+        for (name, has) in RULES_HAVE {
+            let with =
+                |table: &str, line: &str| with("rules", &[(name, &format!("[{table}]\n{line}"))]);
+            for package in [
+                "getrandom",
+                "tracing-core",
+                "log",
+                "rand",
+                "rustix",
+                "rusqlite",
+                "chrono",
+                "time",
+                "nobody-knows",
+            ] {
+                let line = format!("{package} = '1'");
+                let said = [format!(
+                    "{name} may not depend on {package}: it has rules alone, and is built from {}",
+                    has.join(", ")
+                )];
+                assert_eq!(with("build-dependencies", &line), said);
+                let hidden = format!("harmless = {{ package = '{package}', version = '1' }}");
+                assert_eq!(with("target.'cfg(unix)'.dependencies", &hidden), said);
+            }
+            // Its macros are said first.
+            assert_eq!(with("build-dependencies", "tracing = '0.1'").len(), 1);
+            assert!(with("target.x.dev-dependencies", "getrandom = '1'").is_empty());
+            for package in has {
+                let line = format!("{package} = '1'");
+                assert!(with("build-dependencies", &line).is_empty(), "{package}");
+            }
+        }
+        let drawn = |feature: &str| {
+            let line = format!(
+                "[build-dependencies]\nuuid = {{ version = '1', features = ['{feature}'] }}"
+            );
+            with("drawn", &[("prima", &line)])
+        };
+        for feature in DRAWN_FEATURES {
+            assert_eq!(
+                drawn(feature),
+                [format!(
+                    "prima may not have uuid's `{feature}`: it draws nothing itself"
+                )]
+            );
+        }
+        assert!(drawn("std").is_empty());
+        let line = "[build-dependencies]\ngetrandom = '1'";
+        assert!(with("rules", &[("sanctum", line)]).is_empty());
     }
 
     #[test]
