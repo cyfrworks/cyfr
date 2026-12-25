@@ -97,25 +97,33 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What is cancelled when a session ends before its time: one token for
-/// every caller of the same session.
+/// every caller of the same session. One that ended is kept until that time,
+/// so that whoever found its row before is told as they ask for its token.
 #[derive(Default)]
 pub(crate) struct Sessions(Mutex<BTreeMap<SessionId, (Canceller, Token, u64)>>);
+
+fn going_on_until(expires_at: u64) -> (Canceller, Token, u64) {
+    let (canceller, token) = Token::new();
+    (canceller, token, expires_at)
+}
 
 impl Sessions {
     fn of(&self, session: SessionId, expires_at: u64) -> Token {
         let mut held = lock(&self.0);
-        let (_, token, _) = held.entry(session).or_insert_with(|| {
-            let (canceller, token) = Token::new();
-            (canceller, token, expires_at)
-        });
+        let (_, token, _) = held
+            .entry(session)
+            .or_insert_with(|| going_on_until(expires_at));
         token.clone()
     }
 
-    /// Ends `session` for whoever holds it, now.
-    fn end(&self, session: SessionId) {
-        if let Some((canceller, ..)) = lock(&self.0).remove(&session) {
-            canceller.cancel();
-        }
+    /// Ends `session`, which would have gone on until `expires_at`, for
+    /// whoever holds it, now.
+    fn end(&self, session: SessionId, expires_at: u64) {
+        let mut held = lock(&self.0);
+        let (canceller, ..) = held
+            .entry(session)
+            .or_insert_with(|| going_on_until(expires_at));
+        canceller.cancel();
     }
 
     /// Forgets the sessions whose time has come: each ended by itself.
@@ -290,7 +298,7 @@ async fn account(core: &Arc<Core>, person: PersonRow) -> Result<State, Refusal> 
                 session.ended = true;
                 rows.set_session(&session)?;
                 rows.end_frames(session.id)?;
-                held.sessions.end(session.id);
+                held.sessions.end(session.id, session.expires_at);
             }
         }
         Ok::<_, Refusal>(())
@@ -525,7 +533,7 @@ impl People {
             rows.end_frames(row.id)?;
             // Before the commit and not after: nothing that began once the
             // row says so finds the session still going on.
-            core.sessions.end(row.id);
+            core.sessions.end(row.id, row.expires_at);
             Ok::<_, Refusal>(())
         });
         ended.await
@@ -541,5 +549,29 @@ impl Quota for StorageQuota {
     fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
         let _ = &self.store;
         todo!()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_that_ended_is_over_for_whoever_asks_for_its_token_after() {
+        let sessions = Sessions::default();
+        let [held, unheld, other] = [1, 2, 3].map(|n| SessionId::mint(1, [n; 10]));
+        let (before, others) = (sessions.of(held, 10), sessions.of(other, 20));
+        for ended in [held, unheld] {
+            sessions.end(ended, 10);
+            assert!(sessions.of(ended, 10).is_cancelled());
+        }
+        assert!(before.is_cancelled());
+
+        // It is kept for as long as it could have been found, and no longer.
+        sessions.sweep(9);
+        assert!(sessions.of(held, 10).is_cancelled());
+        sessions.sweep(10);
+        assert_eq!(lock(&sessions.0).keys().collect::<Vec<_>>(), [&other]);
+        assert!(!others.is_cancelled());
     }
 }
