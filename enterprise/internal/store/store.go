@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Package store is hostd.db: a row for each home of this node, and in it the
+// state the home is in. A row is on the disk before cyfr-hostd acts on it. It
+// names no person and nothing of what is in a home.
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite" // The driver "sqlite".
+)
+
+// State is one of the states a home may be in.
+type State string
+
+const (
+	Closed   State = "closed"
+	Waking   State = "waking"
+	Open     State = "open"
+	Draining State = "draining"
+	Barred   State = "barred"
+	Moving   State = "moving"
+	Removed  State = "removed"
+)
+
+// Home is one row.
+type Home struct {
+	ID string
+	// Host is the one name the home is reached at.
+	Host  string
+	State State
+	// UIDCyfrd and UIDTeller are the home's two users, whom nothing else on
+	// the node runs as.
+	UIDCyfrd, UIDTeller int
+	// Folder is the parent of the home's folders.
+	Folder string
+	// NextWake is when something of the home's own is due, in Unix
+	// milliseconds, if anything is.
+	NextWake sql.Null[int64]
+	// Activation is the id of the home's last opening, empty before one.
+	Activation string
+	// Generation is the highest the home is known to have held.
+	Generation int64
+}
+
+// layout is the version of the schema, which the file carries.
+const layout = 1
+
+// node_id and witness_authority_rev are written by nothing yet: they are of
+// a node that is one of several, and of the rollback witness.
+const schema = `
+CREATE TABLE homes (
+	id TEXT PRIMARY KEY CHECK (length(id) = 16),
+	host TEXT NOT NULL UNIQUE CHECK (host <> ''),
+	state TEXT NOT NULL CHECK (state IN ('closed', 'waking', 'open', 'draining', 'barred', 'moving', 'removed')),
+	uid_cyfrd INTEGER NOT NULL UNIQUE,
+	uid_teller INTEGER NOT NULL UNIQUE CHECK (uid_teller <> uid_cyfrd),
+	folder TEXT NOT NULL UNIQUE,
+	next_wake INTEGER,
+	activation TEXT NOT NULL DEFAULT '',
+	node_id TEXT,
+	witness_generation INTEGER NOT NULL DEFAULT 0,
+	witness_authority_rev INTEGER NOT NULL DEFAULT 0
+) STRICT;
+PRAGMA user_version = 1;`
+
+// ErrTaken is of a home whose id, name, folder or user another has.
+var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
+
+// Store is the open file, which no other process can open meanwhile.
+type Store struct{ db *sql.DB }
+
+// New opens the file at path, made when there is none.
+func New(path string) (*Store, error) {
+	// Made here, so that it is nobody else's to read from its first byte. What
+	// SQLite puts beside it has its mode.
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
+		return nil, err
+	}
+	// In this order: the lock is one process's from the first read on, and
+	// FULL has every commit on the disk before it is answered.
+	pragmas := url.Values{"_pragma": {"locking_mode(EXCLUSIVE)", "journal_mode(WAL)", "synchronous(FULL)"}, "_txlock": {"immediate"}}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: pragmas.Encode()}).String())
+	if err != nil {
+		return nil, err
+	}
+	// The lock is the connection's, so there is one.
+	db.SetMaxOpenConns(1)
+	s := &Store{db}
+	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
+		return nil, errors.Join(fmt.Errorf("%s: %w", path, err), db.Close())
+	}
+	return s, nil
+}
+
+// prepare makes the table in a file that is new, and refuses one that
+// another release made.
+func (s *Store) prepare() error {
+	return s.write(func(tx *sql.Tx) error {
+		var version int
+		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		switch version {
+		case layout:
+			return nil
+		case 0:
+			_, err := tx.Exec(schema)
+			return err
+		default:
+			return fmt.Errorf("its layout is %d, and this release reads %d", version, layout)
+		}
+	})
+}
+
+// syncFolder has what was made in the folder be there after a power cut.
+func syncFolder(path string) error {
+	folder, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(folder.Sync(), folder.Close())
+}
+
+// Close gives the file back.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) write(change func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := change(tx); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
+}
+
+// Homes are all there are, the oldest first.
+func (s *Store) Homes() ([]Home, error) {
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation
+		FROM homes ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var homes []Home
+	for rows.Next() {
+		var h Home
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation); err != nil {
+			return nil, err
+		}
+		homes = append(homes, h)
+	}
+	return homes, rows.Err()
+}
+
+// Add writes a new home down.
+func (s *Store) Add(h Home) error {
+	return s.write(func(tx *sql.Tx) error {
+		var taken bool
+		// The users too, whichever of another home's one of them is.
+		err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?1 OR host = ?2 OR folder = ?3
+			OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5))`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller).Scan(&taken)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return ErrTaken
+		}
+		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation)
+		return err
+	})
+}
+
+// change writes one row anew, which is there.
+func (s *Store) change(id, set string, values ...any) error {
+	return s.write(func(tx *sql.Tx) error {
+		done, err := tx.Exec("UPDATE homes SET "+set+" WHERE id = ?", append(values, id)...)
+		if err != nil {
+			return err
+		}
+		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
+			return errors.Join(fmt.Errorf("there is no home %s", id), err)
+		}
+		return nil
+	})
+}
+
+// Move writes down the state a home is in.
+func (s *Store) Move(id string, to State) error {
+	return s.change(id, "state = ?", to)
+}
+
+// Opened writes down that a home is open, and the id of the opening.
+func (s *Store) Opened(id, activation string) error {
+	return s.change(id, "state = ?, activation = ?", Open, activation)
+}
+
+// Said is what a home said last, before it was closed.
+type Said struct {
+	// Generation is the highest it held, or 0 when it said none.
+	Generation int64
+	// NextWake is when something of its own is due, if anything is, and nil
+	// when it said nothing of that.
+	NextWake *sql.Null[int64]
+}
+
+// Closed writes down that a home is closed, and what it said last. Of the
+// generations the row keeps the highest of all, and of when the home is due
+// what it has where nothing was said.
+func (s *Store) Closed(id string, said Said) error {
+	const set = "state = ?, witness_generation = max(witness_generation, ?)"
+	if said.NextWake == nil {
+		return s.change(id, set, Closed, said.Generation)
+	}
+	return s.change(id, set+", next_wake = ?", Closed, said.Generation, *said.NextWake)
+}

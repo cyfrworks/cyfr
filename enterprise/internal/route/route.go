@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Package route takes each request to the home whose name it names. Of a
+// request it reads the hostname and what a proxy says of itself, and of the
+// rest nothing: it keeps no path, query, header or body, and writes none
+// down.
+package route
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	stdlog "log"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+)
+
+// Homes are the homes requests go to.
+type Homes interface {
+	Enter(ctx context.Context, host string) (homes.Visit, error)
+}
+
+// maxAnswerHead is the most bytes of an answer's head that a home has kept
+// here, in the memory that every home's requests go through.
+const maxAnswerHead = 256 << 10
+
+// router forwards every request to a home, or refuses it.
+type router struct {
+	homes   Homes
+	log     *slog.Logger
+	forward httputil.ReverseProxy
+}
+
+// New is the handler of the listener that an operator's proxy forwards to:
+// what that says of the client is believed, and nothing the client says.
+func New(homes Homes, log *slog.Logger) http.Handler {
+	return &router{homes: homes, log: log, forward: httputil.ReverseProxy{
+		Rewrite: rewrite,
+		// Each request has a connection of its own, whose place it has: one
+		// that was kept would be one of a home that nobody visits.
+		Transport: &http.Transport{
+			DialContext: dial, DisableKeepAlives: true, DisableCompression: true,
+			MaxResponseHeaderBytes: maxAnswerHead,
+		},
+		FlushInterval:  -1,
+		ModifyResponse: answered,
+		ErrorHandler:   unanswered,
+		// What it would say by itself may have in it what went through.
+		ErrorLog: stdlog.New(io.Discard, "", 0),
+	}}
+}
+
+// passage is one request's way to a home and back, and all that is written
+// down of it.
+type passage struct {
+	visit homes.Visit
+	// answer is the header of what the client is answered.
+	answer http.Header
+	status int
+	// in and out are the bytes to the home and from it.
+	in, out atomic.Int64
+}
+
+type passageKey struct{}
+
+func passageOf(ctx context.Context) *passage { return ctx.Value(passageKey{}).(*passage) }
+
+func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	began := time.Now()
+	through := &passage{answer: w.Header()}
+	// A home that ends in the middle of an answer ends this one too, by a
+	// panic that net/http knows.
+	defer func() {
+		r.log.Info("request", "home", through.visit.Home, "status", strconv.Itoa(through.status/100)+"xx",
+			"bytes_in", through.in.Load(), "bytes_out", through.out.Load(), "ms", time.Since(began).Milliseconds())
+	}()
+	visit, err := r.homes.Enter(request.Context(), hostname(request.Host))
+	through.visit = visit
+	if err != nil {
+		through.status = refuse(w, err)
+		return
+	}
+	defer visit.Leave()
+	r.forward.ServeHTTP(taken{w}, request.WithContext(context.WithValue(request.Context(), passageKey{}, through)))
+}
+
+// refuse answers a request that no home is given, and with what.
+func refuse(w http.ResponseWriter, why error) int {
+	var refused *homes.Refused
+	switch {
+	case errors.Is(why, homes.ErrUnknown):
+		http.Error(w, "There is no CYFR at this address.", http.StatusMisdirectedRequest)
+		return http.StatusMisdirectedRequest
+	case errors.As(why, &refused):
+		again(w, refused.After)
+	default:
+		again(w, time.Second) // Whoever asked has gone, most likely.
+	}
+	return http.StatusServiceUnavailable
+}
+
+// again asks the client to come back later, in whole seconds.
+func again(w http.ResponseWriter, after time.Duration) {
+	seconds := max(1, int64((after+time.Second-1)/time.Second))
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	http.Error(w, "This CYFR cannot be reached right now. Try again in a moment.", http.StatusServiceUnavailable)
+}
+
+// hostname is the name a request's Host names, in lower case and without
+// its port, or nothing where the port is none.
+func hostname(host string) string {
+	name, port, found := strings.Cut(host, ":")
+	if found {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return ""
+		}
+	}
+	return strings.ToLower(name)
+}
+
+// rewrite takes out what the request says of the way it came, and says that
+// anew: the name it was asked by, https, which every home's address is, and
+// who asked. All else is as it came.
+func rewrite(p *httputil.ProxyRequest) {
+	p.Out.URL = target(p.In)
+	for name := range p.Out.Header {
+		if forwards(name) {
+			delete(p.Out.Header, name)
+		}
+	}
+	// One that came at the end would be another way to say it.
+	p.Out.Trailer = nil
+	p.Out.Header.Set("X-Forwarded-Host", p.In.Host)
+	p.Out.Header.Set("X-Forwarded-Proto", "https")
+	p.Out.Header.Set("X-Forwarded-For", client(p.In))
+}
+
+// forwards is whether a header says what a proxy saw.
+func forwards(name string) bool {
+	name = strings.ToLower(name)
+	return name == "forwarded" || strings.HasPrefix(name, "x-forwarded-")
+}
+
+// target is what the request asks for, byte for byte, of the home that its
+// connection goes to.
+func target(in *http.Request) *url.URL {
+	at := &url.URL{
+		Scheme: "http", Host: hostname(in.Host),
+		Path: in.URL.Path, RawPath: in.URL.RawPath, RawQuery: in.URL.RawQuery, ForceQuery: in.URL.ForceQuery,
+	}
+	if path, _, _ := strings.Cut(in.RequestURI, "?"); strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
+		at.Opaque = path
+	}
+	return at
+}
+
+// client is the address the operator's proxy says it was asked from: the
+// last it names, since those before are what it was told itself. Where it
+// names none, it is the proxy's own.
+func client(in *http.Request) string {
+	named := strings.Join(in.Header.Values("X-Forwarded-For"), ",")
+	last := strings.TrimSpace(named[strings.LastIndex(named, ",")+1:])
+	if at, err := netip.ParseAddr(last); err == nil {
+		return at.Unmap().WithZone("").String()
+	}
+	if at, err := netip.ParseAddrPort(in.RemoteAddr); err == nil {
+		return at.Addr().Unmap().WithZone("").String()
+	}
+	return "127.0.0.1"
+}
+
+// dial is the connection the request has to its home already.
+func dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	through := passageOf(ctx)
+	return &counted{through.visit.Conn, through}, nil
+}
+
+// counted counts what goes through a connection to a home.
+type counted struct {
+	net.Conn
+	through *passage
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.through.out.Add(int64(n))
+	return n, err
+}
+
+func (c *counted) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.through.in.Add(int64(n))
+	return n, err
+}
+
+func (c *counted) CloseWrite() error { return closeWrite(c.Conn) }
+
+// closeWrite is how one side of a WebSocket ends before the other.
+func closeWrite(conn net.Conn) error {
+	if half, ok := conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+
+// taken is an answer whose connection is a WebSocket's from some point on.
+// What the client sent by then was read with its request, and is read again:
+// ReverseProxy goes on from the connection alone.
+type taken struct{ http.ResponseWriter }
+
+func (t taken) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func (t taken) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, read, err := http.NewResponseController(t.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	return &resumed{conn, read.Reader}, read, nil
+}
+
+// resumed reads what was read of the connection first.
+type resumed struct {
+	net.Conn
+	read *bufio.Reader
+}
+
+func (r *resumed) Read(p []byte) (int, error) {
+	if left := r.read.Buffered(); left > 0 {
+		return r.read.Read(p[:min(len(p), left)])
+	}
+	return r.Conn.Read(p)
+}
+
+func (r *resumed) CloseWrite() error { return closeWrite(r.Conn) }
+
+func answered(answer *http.Response) error {
+	through := passageOf(answer.Request.Context())
+	through.status = answer.StatusCode
+	// What the home leaves out, net/http is not to make up.
+	for _, name := range []string{"Content-Type", "Date"} {
+		if _, said := answer.Header[name]; !said {
+			through.answer[name] = nil
+		}
+	}
+	return nil
+}
+
+// unanswered answers for a home that was asked and did not answer. Whether
+// it did what it was asked nobody knows, so nobody is told to ask again.
+func unanswered(w http.ResponseWriter, request *http.Request, _ error) {
+	passageOf(request.Context()).status = http.StatusBadGateway
+	http.Error(w, "This CYFR did not answer.", http.StatusBadGateway)
+}
