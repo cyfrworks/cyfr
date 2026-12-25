@@ -9,23 +9,24 @@ use std::time::Duration;
 
 use aqua::Aqua;
 use aqua_memory::AquaMemory;
+use arca::{Store, StoreError};
 use bridge_telegram::Telegram;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{LocusClient, LocusEndpoint, Opus};
+use prima::Refusal;
 use prima::chat::ChatBridge;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{Ingress, Refusal};
 use sanctum::{Custody, Foundation, Ports, Sanctum};
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 
 use crate::capture::CaptureBridge;
-use crate::description::Description;
+use crate::description::{At, Blobs, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::generated::roster::catalog;
-use crate::listen::Listeners;
+use crate::listen::{self, Answers, LetIn, Listeners};
 use crate::opening::Stop;
 use crate::roster::{Roster, mailbox};
 use crate::scope::{Policy, Scope};
@@ -48,14 +49,25 @@ impl Prepared {
         let wrong = |name: &str, why: &dyn std::fmt::Display| {
             Stop::Refused(format!("the description: {name}: {why}"))
         };
+        match &d.blobs {
+            None => {}
+            Some(Blobs::Folder(at)) if *at == d.folder.join("blobs") => {}
+            Some(Blobs::Folder(_) | Blobs::Bucket(_)) => {
+                let why = "this release keeps them in the home's folder, in blobs";
+                return Err(wrong("blobs", &why));
+            }
+        }
+        for listener in &d.listeners {
+            if let At::Given(number) = listener.at {
+                listen::given(number)?;
+            }
+        }
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
         let shipped = d.seed.as_deref().map(Shipped::all).transpose();
         let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
         let telegram =
             Telegram::new(telegram.to_owned()).map_err(|why| wrong("telegram_api", &why))?;
-        let loopback = d.loopback.iter().map(|it| (Ingress::Loopback, &it.hosts));
-        let hosted = d.home.iter().map(|it| (Ingress::HomeSocket, &it.hosts));
-        let hosts = loopback.chain(hosted);
+        let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
             shipped: shipped
@@ -63,7 +75,7 @@ impl Prepared {
                 .unwrap_or_default(),
             bridges: vec![Box::new(telegram)],
             site: Site {
-                hosts: hosts.map(|(by, names)| (by, names.clone())).collect(),
+                hosts: hosts.collect(),
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 egress: d.egress(),
@@ -194,6 +206,30 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
     }
 }
 
+/// How often the bytes that nobody holds are looked for.
+const COLLECT_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// Deletes the bytes of blobs that nobody holds: at once what the last
+/// opening left, and what is let go of since every now and then. Whatever
+/// is in its way is no fault of the home's, and may be gone the next time.
+async fn collects(store: &Store, token: &Token) -> Exit {
+    loop {
+        let collected = tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            collected = store.collect() => collected,
+        };
+        match collected {
+            Ok(_) => {}
+            Err(StoreError::NotOwner) => return Exit::Done,
+            Err(why) => eprintln!("cyfrd: bytes that nobody holds are still there: {why}"),
+        }
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            () = sleep(COLLECT_EVERY) => {}
+        }
+    }
+}
+
 impl Home {
     /// Settles what the last opening left undone, each part after those it
     /// asks. Nobody is let in before it ends.
@@ -212,6 +248,12 @@ impl Home {
         self.opus.start();
         self.aqua.start();
         self.aqua_memory.start();
+        let store = self.sanctum.store().clone();
+        let collects = move |token: Token| -> BoxFuture<'static, Exit> {
+            let store = store.clone();
+            Box::pin(async move { collects(&store, &token).await })
+        };
+        self.scopes.domains.run("blobs", Box::new(collects));
         let emissary = self.emissary.clone();
         let carries = move |token: Token| -> BoxFuture<'static, Exit> {
             let emissary = emissary.clone();
@@ -235,7 +277,17 @@ impl Home {
             domains,
             ..
         } = &self.scopes;
-        listeners.serve(accepts, domains, &self.emissary, &self.opus);
+        let (emissary, opus) = (self.emissary.clone(), self.opus.clone());
+        let answers: Answers = Arc::new(move |asked| {
+            let (emissary, opus) = (emissary.clone(), opus.clone());
+            Box::pin(async move {
+                match asked {
+                    LetIn::Asker(sealed) => emissary.serve(sealed).await,
+                    LetIn::Runner(connection) => opus.serve_host(connection).await,
+                }
+            })
+        });
+        listeners.serve(accepts, domains, &answers);
     }
 
     /// Takes nothing new, and lets what was asked be answered by `deadline`.
@@ -246,100 +298,5 @@ impl Home {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use tokio::runtime::Handle;
-
-    use super::*;
-    use crate::conformance;
-    use crate::description::tests::{described, least};
-
-    /// A home of the least description there is, over rows in memory.
-    fn opened() -> (Home, Scope) {
-        let opening = arca::testkit::opening(&arca::testkit::clock());
-        let mut description = described(&least()).ok().unwrap();
-        let custody = Custody::new(&description.teller);
-        let prepared = Prepared::of(&mut description).ok().unwrap();
-        let base = Foundation::new(opening.store, opening.cap);
-        let root = Scope::root(Handle::current());
-        (home(base, custody, prepared, &root), root)
-    }
-
-    #[tokio::test]
-    async fn a_part_nothing_calls_is_kept_by_the_home() {
-        let (home, root) = opened();
-        // Memory answers no operation, so nobody else would.
-        root.close(Instant::now() + Duration::from_secs(10)).await;
-        assert_eq!(Arc::strong_count(&home.aqua_memory), 1);
-    }
-
-    #[tokio::test]
-    async fn what_a_home_began_ends_with_its_scopes_though_nobody_drained_it() {
-        let (home, root) = opened();
-        home.start();
-        // Each part is at work before it is told to stop.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let began = Instant::now();
-        let dropped = root.close(began + Duration::from_secs(10)).await;
-        assert_eq!(dropped, Vec::<String>::new());
-        assert!(began.elapsed() < Duration::from_secs(5));
-    }
-
-    #[tokio::test]
-    async fn a_home_answers_every_name_of_the_catalog() {
-        let (home, _root) = opened();
-        // The examples every surface is held to are the catalog, name for
-        // name.
-        let (operations, streams) = conformance::names();
-        assert_eq!((operations.len(), streams.len()), (8, 2));
-        let catalog = home.sanctum.gate().catalog();
-        let known = catalog.operations().map(|decl| decl.name.to_string());
-        assert_eq!(BTreeSet::from_iter(known), operations);
-        let known = catalog.streams().map(|decl| decl.name.to_string());
-        assert_eq!(BTreeSet::from_iter(known), streams);
-        let (_, receiving) = mailbox();
-        let Home {
-            sanctum,
-            compendium,
-            opus,
-            aqua,
-            aqua_memory,
-            ..
-        } = &home;
-        let roster = Roster::new(receiving, sanctum, compendium, opus, aqua, aqua_memory);
-        let (answered, opened) = roster.names();
-        assert_eq!(BTreeSet::from_iter(answered), operations);
-        assert_eq!(BTreeSet::from_iter(opened), streams);
-    }
-
-    #[tokio::test]
-    async fn what_a_description_names_and_is_not_there_opens_nothing() {
-        for (member, value) in [
-            ("prism", "/nowhere/prism"),
-            ("seed", "/nowhere/seed"),
-            ("telegram_api", "http://api.telegram.org/"),
-        ] {
-            let mut whole = least();
-            whole[member] = value.into();
-            let mut description = described(&whole).ok().unwrap();
-            let refused = Prepared::of(&mut description).map(drop);
-            let Err(Stop::Refused(why)) = refused else {
-                panic!("{member} is there")
-            };
-            assert!(
-                why.starts_with(&format!("the description: {member}: ")),
-                "{why}"
-            );
-        }
-        let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../seed");
-        let seed = std::fs::canonicalize(seed).unwrap();
-        let mut whole = least();
-        whole["seed"] = seed.to_str().into();
-        let mut description = described(&whole).ok().unwrap();
-        assert_eq!(
-            Prepared::of(&mut description).ok().unwrap().shipped.len(),
-            3
-        );
-    }
-}
+#[path = "../tests/unit/wiring.rs"]
+mod tests;

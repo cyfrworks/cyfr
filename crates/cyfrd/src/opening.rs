@@ -4,9 +4,9 @@
 //! Opening a home: each step ends before the next begins, and one that
 //! fails ends the process having let nobody in.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::time::Duration;
 
 use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
@@ -38,6 +38,13 @@ pub(crate) enum Stop {
     /// Something was not there yet, or another opening holds the home.
     /// Starting again will help.
     Unavailable(String),
+    /// Another machine holds the home, or may. Starting again here would have
+    /// two of it open.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no home is kept on more than one machine yet")
+    )]
+    ClaimLost(String),
     /// Somebody has to change something first.
     Refused(String),
 }
@@ -45,18 +52,41 @@ pub(crate) enum Stop {
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Faulted(why) | Self::Unavailable(why) | Self::Refused(why) => f.write_str(why),
+            Self::Faulted(why)
+            | Self::Unavailable(why)
+            | Self::ClaimLost(why)
+            | Self::Refused(why) => f.write_str(why),
         }
     }
 }
 
 impl Stop {
-    pub(crate) fn exit(&self) -> ExitCode {
-        ExitCode::from(match self {
+    /// What the process exits with (`contracts/vectors/host_control.json`).
+    /// A home that closed cleanly exits with 0.
+    pub(crate) fn code(&self) -> u8 {
+        match self {
             Self::Faulted(_) => 70,
             Self::Unavailable(_) => 75,
+            Self::ClaimLost(_) => 76,
             Self::Refused(_) => 78,
-        })
+        }
+    }
+}
+
+/// What `cyfr restore` sets, from before the first part of a snapshot lands
+/// until the restore is declared. It is the one variable of the environment
+/// that is read, and all it does is refuse.
+pub(crate) const RESTORE_BAR: &str = "CYFR_RESTORE_INCOMPLETE";
+
+/// Fails while `bar`, the bar's value, says anything: the home's files may be
+/// a snapshot's by then, with nothing to suspend the authority they carry.
+pub(crate) fn unbarred(bar: Option<&OsStr>) -> Result<(), Stop> {
+    match bar {
+        Some(bar) if !bar.is_empty() => Err(Stop::Refused(format!(
+            "a restore of this home was begun and is not declared ({RESTORE_BAR} is set): run \
+             `cyfr restore` again"
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -214,68 +244,5 @@ pub(crate) async fn home(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use arca::TableScope;
-
-    use super::*;
-
-    #[test]
-    fn every_record_has_a_consumer_and_every_consumer_a_record() {
-        assert_eq!(arca::unheard(DOMAINS), Vec::<String>::new());
-    }
-
-    #[test]
-    fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
-        let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
-        let held: Vec<_> = tables
-            .filter(|table| table.name.starts_with("emissary_"))
-            .map(|table| (table.name, table.scope))
-            .collect();
-        let expected = ["emissary_bot_cursors", "emissary_bridge_cursors"];
-        assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
-    }
-
-    #[test]
-    fn a_domain_comes_after_those_it_refers_to() {
-        let mut before = BTreeSet::new();
-        for domain in DOMAINS {
-            for needed in domain.after {
-                assert!(
-                    before.contains(needed),
-                    "{} is before {needed}",
-                    domain.prefix
-                );
-            }
-            assert!(
-                before.insert(domain.prefix),
-                "{} is there twice",
-                domain.prefix
-            );
-        }
-    }
-
-    #[test]
-    fn whoever_starts_it_is_told_whether_to_again() {
-        let rolled_back = OpenError::RolledBack {
-            row: prima::Generation::FIRST,
-            floor: prima::Generation::new(2).unwrap(),
-        };
-        assert!(matches!(Stop::from(OpenError::Held), Stop::Unavailable(_)));
-        assert!(matches!(Stop::from(rolled_back), Stop::Refused(_)));
-        let absent = Refusal::new(
-            Class::Unavailable,
-            prima::Reason::new("teller_absent"),
-            "No.",
-        );
-        assert!(matches!(teller(absent.clone()), Stop::Unavailable(_)));
-        assert!(matches!(
-            teller(Refusal {
-                class: Class::NotOwner,
-                ..absent
-            }),
-            Stop::Refused(_)
-        ));
-    }
-}
+#[path = "../tests/unit/opening.rs"]
+mod tests;

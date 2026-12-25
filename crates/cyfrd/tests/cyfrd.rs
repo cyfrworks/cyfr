@@ -22,6 +22,11 @@ use prima::teller::{
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
+#[path = "cyfrd/ends.rs"]
+mod ends;
+#[path = "cyfrd/hosted.rs"]
+mod hosted;
+
 const HOME: &str = "abcdefghijklmnop";
 /// How long a test waits for anything.
 const WITHIN: Duration = Duration::from_secs(20);
@@ -145,6 +150,20 @@ impl Started {
     /// Starts the home `description` describes, with its status on
     /// descriptor 5.
     fn new(place: &Place, description: &Path) -> Self {
+        Self::with(place, |pipe| {
+            // A shell hands the pipe on: nothing safe in Rust does.
+            let mut starts = Command::new("sh");
+            starts
+                .args(["-c", "exec \"$0\" serve --description \"$1\" 5>\"$2\""])
+                .arg(env!("CARGO_BIN_EXE_cyfrd"))
+                .args([description, pipe])
+                .stdin(Stdio::null());
+            starts
+        })
+    }
+
+    /// Starts what `starts` says of the path of the status pipe.
+    fn with(place: &Place, starts: impl FnOnce(&Path) -> Command) -> Self {
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let pipe = place.at(&format!("status-{}", MADE.fetch_add(1, Ordering::Relaxed)));
         let made = rustix::fs::mknodat(
@@ -155,15 +174,7 @@ impl Started {
             0,
         );
         made.unwrap();
-        // A shell hands the pipe on: nothing safe in Rust does.
-        let process = Command::new("sh")
-            .args(["-c", "exec \"$0\" serve --description \"$1\" 5>\"$2\""])
-            .arg(env!("CARGO_BIN_EXE_cyfrd"))
-            .args([description, &pipe])
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let process = starts(&pipe).stderr(Stdio::piped()).spawn().unwrap();
         let (says, lines) = mpsc::channel();
         let read = BufReader::new(std::fs::File::open(&pipe).unwrap());
         thread::spawn(move || {
@@ -179,14 +190,18 @@ impl Started {
 
     /// Started, and open: it lets people in.
     fn open(place: &Place, description: &Path) -> Self {
-        let started = Self::new(place, description);
-        let Some(ready) = started.line() else {
-            let (code, said) = started.ended();
+        Self::new(place, description).ready()
+    }
+
+    /// This one, once it says that it is open.
+    fn ready(self) -> Self {
+        let Some(ready) = self.line() else {
+            let (code, said) = self.ended();
             panic!("it ends with {code} and does not open: {said}");
         };
         assert_eq!(ready["t"], "ready");
         assert!(ready["activation"].as_str().unwrap().starts_with("act_"));
-        started
+        self
     }
 
     /// The next line, or none once it says nothing more.

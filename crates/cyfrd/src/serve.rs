@@ -26,7 +26,7 @@ use crate::wiring::{Home, Prepared};
 const MAX_THREADS: usize = 8;
 
 /// How often the lease is renewed: several times in the time it lasts.
-const RENEW_EVERY: Duration = Duration::from_secs(3);
+const RENEW_EVERY: Duration = Duration::from_secs(5);
 
 /// How often the home is looked at, how late it is when that is said, and
 /// how late when the process ends: a home that has done nothing for as long
@@ -44,6 +44,7 @@ const SETTLE_WITHIN: Duration = Duration::from_secs(15);
 pub(crate) fn serve(source: &str) -> Result<(), Stop> {
     process::harden()?;
     let description = Description::read(source)?;
+    opening::unbarred(std::env::var_os(opening::RESTORE_BAR).as_deref())?;
     let failed = |why| Stop::Faulted(format!("no runtime: {why}"));
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let work = Builder::new_multi_thread()
@@ -113,6 +114,13 @@ async fn stalls(work: &Handle, root: &Scope) -> Stop {
     }
 }
 
+/// Ready once something in `root` could not go on, however often it was begun
+/// again.
+async fn falls(root: &Scope) -> Stop {
+    let fault = root.faulted().await;
+    Stop::Faulted(format!("{} faulted: {}", fault.of, fault.why))
+}
+
 async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
     let mut told = Told::listen()?;
     let status = Status::open(description.status_fd)?;
@@ -159,9 +167,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
     let ended = tokio::select! {
         lost = renews(&mut lease) => return Err(lost),
         stalled = stalls(work, &root) => return Err(stalled),
-        fault = root.faulted() => {
-            Err(Stop::Faulted(format!("{} faulted: {}", fault.of, fault.why)))
-        }
+        fault = falls(&root) => Err(fault),
         () = told.stopped() => Ok(()),
         // Whoever supervised the home is gone, and it does not go on alone.
         () = status.reader_gone() => Ok(()),
@@ -177,7 +183,8 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         .await
         .map_err(|LeaseLost| Stop::Faulted("the lease was lost as the home closed".to_owned()))?;
     if ended.is_ok() {
-        status.exit(generation);
+        // Nothing a home does yet is due at a time.
+        status.exit(None, generation);
     }
     ended
 }
@@ -201,3 +208,7 @@ async fn closes(work: &Handle, home: Home, root: &Scope, told: &mut Told) -> Res
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/serve.rs"]
+mod tests;

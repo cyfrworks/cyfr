@@ -2,15 +2,16 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The generated examples, made as calls of the Gate: each is read or
-//! refused as `contracts/generated/conformance/` says.
+//! refused as `contracts/generated/conformance/` says, for a caller on every
+//! plane its operation is offered on and on no other.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use prima::testkit::contracts_json;
-use prima::{Class, GateRejection, Operation, Stage, Stream};
-use sanctum::testing::{AllowGate, Parts, people, person};
-use sanctum::{Caller, RawCall, RawSubject, Sanctum};
+use prima::{Class, GateRejection, Generation, Operation, Plane, RunId, Stage, Stream, TurnId};
+use sanctum::testing::{AllowGate, Fences, Parts, people, person};
+use sanctum::{Caller, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -97,9 +98,36 @@ fn written<T: DeserializeOwned + Serialize>(name: &str, sizes: &Value) {
 /// calls it for every one there is.
 pub(crate) struct Examples {
     sanctum: Sanctum,
-    caller: Caller,
+    /// One on each plane.
+    callers: Vec<Caller>,
     /// Each name, and how many calls were made of it.
     made: BTreeMap<String, usize>,
+}
+
+/// Somebody at home, an attempt of theirs and a step of theirs, and what says
+/// that both are open.
+fn callers() -> (Vec<Caller>, Fences) {
+    let (somebody, fences) = (people().seated[0], Fences::default());
+    let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
+    let first = Generation::FIRST;
+    let callers = vec![
+        person(somebody),
+        Caller::Run(RunClaim::new(run, first, somebody, None)),
+        Caller::Turn(TurnClaim::new(turn, first, somebody, None)),
+    ];
+    for execution in callers.iter().filter_map(Caller::execution) {
+        fences.open(somebody, execution);
+    }
+    (callers, fences)
+}
+
+/// Those of `callers` that something offered on `planes` is offered to. An
+/// operation of runs and turns is asked by no person.
+fn offered<'a>(callers: &'a [Caller], planes: &[Plane]) -> Vec<&'a Caller> {
+    let offered = callers.iter().filter(|it| planes.contains(&it.plane()));
+    let offered: Vec<_> = offered.collect();
+    assert_eq!(offered.len(), planes.len(), "{planes:?}");
+    offered
 }
 
 impl Examples {
@@ -110,10 +138,12 @@ impl Examples {
         let name = O::NAME.to_string();
         let examples = examples(&name, "operations");
         let calls = examples["calls"].as_array().unwrap();
-        for case in calls {
-            let raw = RawCall::new(raw(&case["args"]));
-            let admitted = self.sanctum.gate().admit::<O>(&self.caller, raw).await;
-            held(&name, case, admitted.map(drop));
+        for caller in offered(&self.callers, O::DECL.planes) {
+            for case in calls {
+                let raw = RawCall::new(raw(&case["args"]));
+                let admitted = self.sanctum.gate().admit::<O>(caller, raw).await;
+                held(&name, case, admitted.map(drop));
+            }
         }
         // What its owner answers is written as its declaration says.
         for (case, sizes) in examples["answers"].as_object().unwrap() {
@@ -129,10 +159,12 @@ impl Examples {
         let name = S::NAME.to_string();
         let examples = examples(&name, "streams");
         let subjects = examples["subjects"].as_array().unwrap();
-        for case in subjects {
-            let subject = RawSubject(raw(&case["args"]));
-            let opened = self.sanctum.gate().open::<S>(&self.caller, subject).await;
-            held(&name, case, opened.map(drop).map_err(GateRejection::from));
+        for caller in offered(&self.callers, S::DECL.planes) {
+            for case in subjects {
+                let subject = RawSubject(raw(&case["args"]));
+                let opened = self.sanctum.gate().open::<S>(caller, subject).await;
+                held(&name, case, opened.map(drop).map_err(GateRejection::from));
+            }
         }
         written::<S::Item>(&name, &examples["items"]);
         self.made.insert(name, subjects.len());
@@ -141,13 +173,15 @@ impl Examples {
 
 #[tokio::test]
 async fn every_example_is_read_or_refused_as_it_says() {
+    let (callers, fences) = callers();
     let sanctum = AllowGate::default().sanctum(Parts {
         catalog: catalog(),
+        fences: Arc::new(fences),
         ..Parts::default()
     });
     let mut held = Examples {
         sanctum,
-        caller: person(people().seated[0]),
+        callers,
         made: BTreeMap::new(),
     };
     examples_of_all(&mut held).await;
@@ -159,6 +193,18 @@ async fn every_example_is_read_or_refused_as_it_says() {
         "{:?}",
         held.made
     );
+}
+
+#[test]
+fn what_runs_and_turns_alone_are_offered_is_asked_by_no_person() {
+    let (callers, _) = callers();
+    let planes = |planes: &[Plane]| -> Vec<Plane> {
+        let offered = offered(&callers, planes);
+        offered.into_iter().map(Caller::plane).collect()
+    };
+    let within = [Plane::Run, Plane::Turn];
+    assert_eq!(planes(&within), within);
+    assert_eq!(planes(&[Plane::External]), [Plane::External]);
 }
 
 /// A family's file that the roster has no fragment for is one nobody holds

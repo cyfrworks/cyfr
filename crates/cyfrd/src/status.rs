@@ -10,6 +10,7 @@
 use std::fs::File;
 use std::io::Write as _;
 
+use arca::WallTime;
 use prima::{Activation, Generation};
 use serde::Serialize;
 use tokio::io::Interest;
@@ -22,11 +23,31 @@ use crate::opening::Stop;
 /// gone.
 pub(crate) struct Status(Option<(File, Sender)>);
 
-#[derive(Serialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
-enum Line {
+/// What is said, as `contracts/vectors/host_control.json` has it. A member
+/// that is not there is left out, and never null.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Line {
+    /// The home is open. It is at work until it says that it rests.
     Ready { activation: Activation },
-    Exit { generation: Generation },
+    /// It is at work again.
+    Busy {},
+    /// It rests: whoever supervises it may close it.
+    Idle {
+        /// When the next thing is due that it does by itself.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, serde(default, deserialize_with = "tests::there"))]
+        next_wake: Option<WallTime>,
+    },
+    /// It has closed cleanly, and let go of its folder.
+    Exit {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, serde(default, deserialize_with = "tests::there"))]
+        next_wake: Option<WallTime>,
+        /// The highest it held.
+        generation: Generation,
+    },
 }
 
 impl Status {
@@ -53,14 +74,37 @@ impl Status {
         }
     }
 
-    /// The home is open, and lets people in.
+    /// The home is open, and lets people in. Whoever hears it takes it to be
+    /// at work until it says that it rests.
     pub(crate) fn ready(&self, activation: Activation) {
         self.say(&Line::Ready { activation });
     }
 
+    /// The home is at work again, having said that it rests.
+    #[cfg_attr(not(test), expect(dead_code, reason = "see `idle`"))]
+    pub(crate) fn busy(&self) {
+        self.say(&Line::Busy {});
+    }
+
+    /// The home rests, until `next_wake` if anything of its own is due.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no domain says yet whether a run or a consumer of its is at work, and a \
+                      home that said it rests while one is would be closed under it"
+        )
+    )]
+    pub(crate) fn idle(&self, next_wake: Option<WallTime>) {
+        self.say(&Line::Idle { next_wake });
+    }
+
     /// The home has closed cleanly, having let go of its folder.
-    pub(crate) fn exit(&self, generation: Generation) {
-        self.say(&Line::Exit { generation });
+    pub(crate) fn exit(&self, next_wake: Option<WallTime>, generation: Generation) {
+        self.say(&Line::Exit {
+            next_wake,
+            generation,
+        });
     }
 
     /// Ready once nobody reads what is said here. Never for a home nobody
@@ -76,49 +120,5 @@ impl Status {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::{BufRead as _, BufReader};
-    use std::os::fd::AsRawFd as _;
-    use std::time::Duration;
-
-    use tokio::time::timeout;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn a_supervisor_is_told_in_lines_and_missed_once_it_is_gone() {
-        let (read, write) = std::io::pipe().unwrap();
-        let number = write.as_raw_fd().unsigned_abs();
-        let status = Status::open(Some(number)).ok().unwrap();
-        let activation = Activation::mint(1, [1; 10]);
-        // At once, with nothing awaited in between.
-        status.ready(activation);
-        status.exit(Generation::new(7).unwrap());
-        let mut lines = BufReader::new(&read).lines();
-        let mut line = || lines.next().unwrap().unwrap();
-        assert_eq!(
-            line(),
-            format!(r#"{{"t":"ready","activation":"{activation}"}}"#)
-        );
-        assert_eq!(line(), r#"{"t":"exit","generation":7}"#);
-
-        let soon = Duration::from_millis(50);
-        assert!(timeout(soon, status.reader_gone()).await.is_err());
-        drop(read);
-        let gone = timeout(Duration::from_secs(10), status.reader_gone());
-        assert!(gone.await.is_ok());
-        // What is said then is said to nobody, and stops nothing.
-        status.ready(activation);
-    }
-
-    #[tokio::test]
-    async fn a_home_nobody_supervises_misses_nobody() {
-        let status = Status::open(None).ok().unwrap();
-        status.ready(Activation::mint(1, [1; 10]));
-        let soon = Duration::from_millis(20);
-        assert!(timeout(soon, status.reader_gone()).await.is_err());
-        let file = File::open("/proc/self/exe").unwrap();
-        let refused = Status::open(Some(file.as_raw_fd().unsigned_abs()));
-        assert!(matches!(refused, Err(Stop::Refused(_))));
-    }
-}
+#[path = "../tests/unit/status.rs"]
+mod tests;

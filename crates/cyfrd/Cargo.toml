@@ -27,7 +27,7 @@ emissary.workspace = true
 hyper.workspace = true
 opus.workspace = true
 prima.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["net"] }
 rustls.workspace = true
 sanctum.workspace = true
 serde.workspace = true
