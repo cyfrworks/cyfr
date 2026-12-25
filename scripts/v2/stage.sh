@@ -141,7 +141,7 @@ affected=$("$tools/workspace-check" affected --contracts-gen "$tools/contracts-g
 declare -A of=()
 while IFS='=' read -r name value; do of[$name]=$value; done <<<"$affected"
 as_options() { local name; for name in $1; do printf -- '-p %s ' "$name"; done; }
-export STAGE_BASE=$base STAGE_LOGDIR=$logdir STAGE_TOOLS=$tools STAGE_SUITES=${of[suites]}
+export STAGE_BASE=$base STAGE_LOGDIR=$logdir STAGE_TOOLS=$tools
 STAGE_CHANGED=$(as_options "${of[changed]}") STAGE_PACKAGES=$(as_options "${of[packages]}")
 export STAGE_CHANGED STAGE_PACKAGES
 

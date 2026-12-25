@@ -214,6 +214,4 @@ jobs:
           package-manager-cache: false
 
       - name: Test Prism
-        env:
-          SUITES: ${{ needs.classify.outputs.suites }}
-        run: scripts/v2/prism.sh $SUITES
+        run: scripts/v2/prism.sh

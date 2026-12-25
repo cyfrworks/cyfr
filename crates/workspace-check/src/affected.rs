@@ -115,17 +115,16 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
 }
 
 fn suites(path: &str) -> impl Iterator<Item = &'static str> {
-    // What the parts of Prism share is at the top of its folder.
-    let shared = path
-        .strip_prefix(PRISM)
-        .is_some_and(|rest| !rest.contains('/'));
+    let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
+    // What is of no one part of Prism is of them all: its build, its types
+    // and the tests of the three together.
+    let shared = path.starts_with(PRISM) && !SUITES.iter().any(|(.., places)| is_in(places));
     SUITES
         .into_iter()
         .filter(move |(name, reads_wires, places)| {
             if path.starts_with(TABLE) {
                 return *name == "cli-table";
             }
-            let is_in = |places: &[&str]| places.iter().any(|place| path.starts_with(place));
             (shared && name.starts_with("prism-"))
                 || (*reads_wires && is_in(&WIRES))
                 || is_in(places)
@@ -225,6 +224,10 @@ mod tests {
             ("crates/primary/src/lib.rs", ""),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
             ("web/prism/package.json", "prism-app prism-kernel prism-sdk"),
+            (
+                "web/prism/test/rings.test.ts",
+                "prism-app prism-kernel prism-sdk",
+            ),
         ] {
             assert_eq!(of(&[path])[2], suites, "{path}");
         }

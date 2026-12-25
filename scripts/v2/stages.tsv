@@ -22,14 +22,13 @@
 #                             changed files, each ended by a NUL
 #            STAGE_CHANGED    the changed crates, as Cargo's `-p` options
 #            STAGE_PACKAGES   those and their direct dependents, the same way
-#            STAGE_SUITES     the suites the change needs, by name
 #            STAGE_TOOLS      the folder contracts-gen and workspace-check
 #                             are built in
 save	format	-	120	crates	cargo fmt --all -- --check
 save	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
 save	clippy	cargo	900	crates	cargo clippy --locked $STAGE_CHANGED --all-targets -- -D warnings
 save	tests	cargo	900	crates	cargo test --locked $STAGE_CHANGED
-save	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh $STAGE_SUITES
+save	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
 
 handoff	format	-	120	crates	cargo fmt --all -- --check
 handoff	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
@@ -40,7 +39,7 @@ handoff	vocabulary	-	300	scripts/v2/*,.github/workflows/v2-*,seed/*	scripts/ci/v
 handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
 handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
-handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh $STAGE_SUITES
+handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
 handoff	cli-table	go	600	cli-table	scripts/v2/cli-table.sh
 handoff	stage-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh	bash scripts/v2/stage-test.sh
 handoff	measure-test	-	120	scripts/v2/measure/*	python3 -I scripts/v2/measure/measure_test.py
