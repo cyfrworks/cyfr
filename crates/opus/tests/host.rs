@@ -146,6 +146,45 @@ async fn a_run_asked_for_again_under_its_key_is_the_one_that_was_started() {
 }
 
 #[tokio::test]
+async fn a_run_ended_by_its_key_is_ended_whether_or_not_it_was_given_out() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let ends = async |key: &'static str| {
+        let (opus, me, athanor) = (home.opus.clone(), home.me, home.athanor);
+        let ended = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            opus.runs().end_by_key(&tx.athanor(&grant), me, key)
+        });
+        ended.await.unwrap();
+    };
+    let mut told = home.sanctum.store().signal(opus::RUN_ENDED);
+    let first = home.start_keyed(Some("k1"), HTTP, "api#fetch", json!({}));
+    let first = first.await.unwrap();
+    worker.started.recv().await.unwrap();
+    ends("k2").await;
+    assert_eq!(home.run(first).await.unwrap().state, RunState::Running);
+    assert!(!told.has_changed().unwrap());
+    ends("k1").await;
+    let stopped = RunState::Ended(RunEnd::Stopped);
+    assert_eq!(home.run(first).await.unwrap().state, stopped);
+    assert!(told.has_changed().unwrap());
+    told.mark_unchanged();
+
+    // One whose start has committed, and which no worker service has yet.
+    let mut starts = home.sanctum.store().signal(opus::RUN_STARTED);
+    let starting = home.start_keyed(Some("k2"), HTTP, "api#fetch", json!({}));
+    let mut starting = Box::pin(starting);
+    tokio::select! {
+        biased;
+        _ = &mut starting => panic!("it was given out"),
+        started = starts.changed() => started.unwrap(),
+    }
+    ends("k2").await;
+    let second = starting.await.unwrap();
+    assert_eq!(home.run(second).await.unwrap().state, stopped);
+    assert!(worker.started.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn a_home_without_a_locus_refuses_to_run_and_one_whose_locus_is_gone_ends_the_run() {
     // Nothing listens where its worker service should be.
     let hosts = Hosts::default();

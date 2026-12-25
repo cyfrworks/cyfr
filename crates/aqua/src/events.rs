@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `thread.events`: a thread's messages and the changes of its turns, each
+//! at its place, from its rows and from nothing else.
+//!
+//! A turn has one place, that of its last change: whoever comes back for
+//! what they missed is told where a turn is, and not where it was.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use arca::{EitherRead, ScopedRead, Store, StoreError, Value};
+use prima::op::Stream as _;
+use prima::task::BoxFuture;
+use prima::{Class, Reason, Refusal, Seq, ThreadRef};
+use sanctum::{Event, Grant, Items, Source};
+use tokio::sync::watch;
+
+use crate::engine::either;
+use crate::messages;
+use crate::ops::ThreadEvents;
+use crate::ops::thread::{Author, PostedMessage, ThreadEvent, TurnChange, TurnChangeState};
+use crate::tables::{CHANGES_AFTER, ChangeRow, EVENTS, MESSAGES_AFTER, MessageRow, integer};
+
+/// How many are read at once.
+const PAGE: u64 = 100;
+
+const GAP: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("replay_gap"),
+    "More has happened here since than is sent again.",
+);
+
+struct Events {
+    store: Store,
+    grant: Arc<Grant<ThreadEvents>>,
+    /// The place of the last one that was read.
+    after: Seq,
+    read: VecDeque<Event<ThreadEvent>>,
+    head: watch::Receiver<u64>,
+}
+
+/// The events of `grant`'s thread from after `after`, or from as far back as
+/// the stream goes.
+pub(crate) async fn open(
+    store: Store,
+    grant: Grant<ThreadEvents>,
+    after: Option<Seq>,
+) -> Result<Source<Event<ThreadEvent>>, Refusal> {
+    let grant = Arc::new(grant);
+    // Before the first reading, so that nothing falls between the two.
+    let head = store.signal(EVENTS);
+    let held = grant.clone();
+    let after = store.read(move |tx| {
+        let (rows, thread) = (held.read(tx)?, held.subject().thread);
+        if let ThreadRef::Own(thread) = thread {
+            messages::holds(&rows, thread)?;
+        }
+        let window = u64::from(ThreadEvents::DECL.replay_items);
+        let first = messages::head(&rows, thread)?.0.saturating_sub(window);
+        match after {
+            None => Ok(Seq(first)),
+            Some(after) if after.0 < first => Err(GAP),
+            Some(after) => Ok(after),
+        }
+    });
+    let after = after.await?;
+    Ok(Source::new(Events {
+        store,
+        grant,
+        after,
+        read: VecDeque::new(),
+        head,
+    }))
+}
+
+impl Items<Event<ThreadEvent>> for Events {
+    fn next(&mut self) -> BoxFuture<'_, Option<Event<ThreadEvent>>> {
+        Box::pin(async move {
+            loop {
+                // Nothing goes out once the right has ended.
+                if self.grant.revoked().is_cancelled() {
+                    return None;
+                }
+                if let Some(event) = self.read.pop_front() {
+                    self.after = event.seq;
+                    return Some(event);
+                }
+                self.head.borrow_and_update();
+                let (grant, after) = (self.grant.clone(), self.after);
+                let page = self
+                    .store
+                    .read(move |tx| page(&grant.read(tx)?, grant.subject().thread, after));
+                // Whoever reads comes back for what they missed.
+                self.read = page.await.ok()?.into();
+                if self.read.is_empty() {
+                    either(self.head.changed(), self.grant.revoked().cancelled()).await;
+                }
+            }
+        })
+    }
+}
+
+/// The next events of `thread` after `after`, in order.
+fn page(
+    rows: &EitherRead<'_, '_>,
+    thread: ThreadRef,
+    after: Seq,
+) -> Result<Vec<Event<ThreadEvent>>, Refusal> {
+    let id = thread.to_string();
+    let of = [
+        ("thread", Value::Text(&id)),
+        ("after", integer(after.0)),
+        ("limit", integer(PAGE)),
+    ];
+    let said: Vec<MessageRow> = rows.many(MESSAGES_AFTER, of)?;
+    let changed: Vec<ChangeRow> = match thread {
+        ThreadRef::Own(_) => rows.many(CHANGES_AFTER, of)?,
+        ThreadRef::Shared(_) => Vec::new(),
+    };
+    let mut events: Vec<_> = said.into_iter().map(message).collect();
+    for turn in changed {
+        events.push(change(&turn)?);
+    }
+    events.sort_by_key(|event| event.seq);
+    // Past its length a page of either kind may lack what comes between.
+    events.truncate(PAGE as usize);
+    Ok(events)
+}
+
+fn message(row: MessageRow) -> Event<ThreadEvent> {
+    let author = if row.by_aqua {
+        Author::Aqua(row.person)
+    } else {
+        Author::Person(row.person)
+    };
+    Event {
+        seq: row.seq,
+        data: ThreadEvent::Message(PostedMessage {
+            at: row.at.0,
+            author,
+            body: row.body,
+            id: row.id,
+        }),
+    }
+}
+
+fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
+    let state = match row.shown.as_str() {
+        "working" => TurnChangeState::Working,
+        "waiting" => TurnChangeState::Waiting,
+        "answered" => TurnChangeState::Answered,
+        "stopped" => TurnChangeState::Stopped,
+        "failed" => TurnChangeState::Failed,
+        _ => return Err(StoreError::Corrupt { statement: "shown" }),
+    };
+    Ok(Event {
+        seq: row.seq,
+        data: ThreadEvent::Turn(TurnChange {
+            id: row.turn,
+            state,
+        }),
+    })
+}

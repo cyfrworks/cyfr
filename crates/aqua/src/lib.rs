@@ -7,16 +7,15 @@
 //! `aqua-core` decides what a turn does next. This crate commits each
 //! decision, does it, and tells the core what came of it.
 #![forbid(unsafe_code)]
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "a signature whose body is `todo!()` uses neither its arguments nor its fields"
-)]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("aqua's `testkit` feature is for tests: a release build must not enable it");
 
 mod aloud;
+mod brain;
+mod engine;
+mod events;
+mod hand;
 mod handlers;
 mod messages;
 #[path = "gen.rs"]
@@ -25,6 +24,7 @@ pub mod ports;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+mod turns;
 
 use std::sync::Arc;
 
@@ -35,6 +35,9 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 use sanctum::Sanctum;
 
+use engine::Engine;
+use hand::Hand;
+
 pub use aloud::{Aloud, OpenStep};
 pub use messages::Messages;
 
@@ -42,9 +45,13 @@ pub use messages::Messages;
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::AquaTables>();
 
 pub struct Aqua {
-    sanctum: Arc<Sanctum>,
+    engine: Engine,
+    #[expect(
+        dead_code,
+        reason = "a page's state is Compendium's, and no turn writes one"
+    )]
     compendium: Arc<Compendium>,
-    opus: Arc<Opus>,
+    #[expect(dead_code, reason = "what a message may attach is charged to it")]
     quota: Arc<dyn Quota>,
 }
 
@@ -56,21 +63,25 @@ impl Aqua {
         quota: Arc<dyn Quota>,
     ) -> Self {
         Self {
-            sanctum,
+            engine: Engine {
+                sanctum,
+                opus,
+                hand: Hand::default(),
+            },
             compendium,
-            opus,
             quota,
         }
     }
 
     /// Settles what the last opening left undone. It runs before the Gate
-    /// opens.
+    /// opens, and nothing of Aqua's is owed then: a turn the home was closed
+    /// on is its person's row, which nobody enters without their right. The
+    /// next message in its thread, or the next stop of it, ends that turn.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        todo!()
+        Box::pin(async { Ok(()) })
     }
 
-    /// Starts Aqua's own consumers and the runner of each thread.
-    pub fn start(&self) {
-        todo!()
-    }
+    /// Starts what Aqua does by itself, which is nothing: a turn is carried
+    /// on from the message it answers.
+    pub fn start(&self) {}
 }

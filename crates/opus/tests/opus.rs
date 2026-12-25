@@ -179,6 +179,30 @@ async fn a_scripted_run_goes_as_the_test_says() {
 }
 
 #[tokio::test]
+async fn a_run_is_ended_by_the_key_its_person_asked_for_it_under() {
+    let home = Home::starting(3);
+    let [me, other, _] = people().seated;
+    let start = async |who, key| run(home.start(who, keyed(key, "https://example.com")).await);
+    let mine = [start(me, "k1").await, start(me, "k2").await];
+    let theirs = start(other, "k1").await;
+    // Nobody finds another's by naming them, and one that was never asked
+    // for is none.
+    for (who, key) in [(other, "k1"), (me, "k3")] {
+        home.among(me, move |runs, rows| runs.end_by_key(rows, who, key))
+            .await;
+    }
+    let state = |run| home.script.view(run).unwrap().state;
+    for run in [mine[0], mine[1], theirs] {
+        assert_eq!(state(run), RunState::Running);
+    }
+    home.among(me, move |runs, rows| runs.end_by_key(rows, me, "k1"))
+        .await;
+    assert_eq!(state(mine[0]), RunState::Ended(RunEnd::Stopped));
+    assert_eq!(state(mine[1]), RunState::Running);
+    assert_eq!(state(theirs), RunState::Running);
+}
+
+#[tokio::test]
 async fn opus_neither_starts_nor_answers_once_its_caller_signed_out() {
     let home = Home::starting(1);
     let me = people().seated[0];

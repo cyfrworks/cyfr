@@ -21,6 +21,10 @@ pub struct Aloud;
 impl Aloud {
     /// Says `line` in the thread it was cleared for. The clearance is this
     /// transaction's own, and of exactly these words.
+    #[expect(
+        unused_variables,
+        reason = "a signature whose body is `todo!()` uses none of them"
+    )]
     pub fn say<'x>(
         tx: &SharedTx<'_, 'x>,
         clear: Cleared<'x>,

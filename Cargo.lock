@@ -76,6 +76,7 @@ dependencies = [
  "aqua-core",
  "arca",
  "compendium",
+ "getrandom 0.4.4",
  "opus",
  "prima",
  "sanctum",

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use arca::{Lane, ScopedRead, Store};
 use compendium::Compendium;
 use prima::json::Value;
-use prima::{Class, EntryRef, Reason, Refusal, RunId, ScopeId, ScopeSet};
+use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
 use sanctum::testing::{NoQuota, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
@@ -128,6 +128,15 @@ impl Scripted {
             script.by_key.insert(key.clone(), run);
         }
         Ok(run)
+    }
+
+    /// The run of this scope that `person` asked for under `key`.
+    pub(crate) fn by_key(&self, scope: ScopeId, person: PersonId, key: &str) -> Option<RunId> {
+        let script = self.script();
+        let asked = |of: &&CallKey| of.person() == person && of.key() == key;
+        let of = script.by_key.keys().find(asked)?;
+        let run = script.by_key.get(of).copied();
+        run.filter(|run| script.runs.get(run).is_some_and(|(of, _)| *of == scope))
     }
 
     pub(crate) async fn started_by(
