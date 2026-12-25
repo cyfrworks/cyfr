@@ -806,6 +806,63 @@ async fn a_session_is_good_at_its_address_until_it_ends() {
 }
 
 #[tokio::test]
+async fn a_session_whose_row_says_it_ended_opens_nothing_though_nobody_was_told() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let admitted = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+    let admitted = Arc::new(admitted);
+    let subject = || RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+    let opened = Arc::new(gate.open::<SystemCards>(&me, subject()).await.unwrap());
+    let read = async || {
+        let (admitted, opened) = (admitted.clone(), opened.clone());
+        let read = home.sanctum.store().read(move |tx| {
+            let nowhere = prima::SharedThreadId::mint(1, [1; 10]);
+            let found = [
+                admitted.enter(tx).map(drop),
+                admitted.seat(tx, nowhere).map(drop),
+                opened.read(tx).map(drop),
+            ];
+            Ok::<_, Refusal>(found.map(|it| it.map_err(|why| why.reason.as_str().to_owned())))
+        });
+        read.await.unwrap()
+    };
+    let is = |reason: &str| Err(reason.to_owned());
+    assert_eq!(read().await, [Ok(()), is("not_found"), Ok(())]);
+
+    // As a reader finds it once a sign-out has committed and before the
+    // writer has told whoever holds the session.
+    let (folder, _) = home.file.as_ref().unwrap();
+    arca::testkit::by_hand(&folder.0, "UPDATE sanctum_sessions SET ended = 1");
+    let over = is("right_ended");
+    assert_eq!(read().await, [&over; 3].map(Clone::clone));
+    assert_eq!(enters(&home, &admitted).await, over);
+    let refused = why(home.probe(&me, raw(json!({}))).await);
+    assert_eq!(refused.1, "right_ended");
+    let again = gate.open::<SystemCards>(&me, subject()).await;
+    assert_eq!(again.map(drop).unwrap_err().reason.as_str(), "right_ended");
+    assert!(!me.session().unwrap().revoked().is_cancelled());
+    assert!(!opened.revoked().is_cancelled());
+}
+
+#[tokio::test]
+async fn a_home_lets_people_in_once_its_clock_was_set_back() {
+    const FAST: u64 = 30 * 24 * 60 * MINUTE_MS;
+    let home = home();
+    let before = home.alice().await;
+    home.clock.advance_ms(FAST);
+    let fast = home.alice().await;
+    home.clock.set_back_ms(FAST);
+    // What was over by the fast clock stays so, and whoever signs in again
+    // is let in, by whichever clock.
+    let refused = why(home.probe(&before, raw(json!({}))).await);
+    assert_eq!(refused.1, "right_ended");
+    for caller in [fast, home.alice().await] {
+        assert!(home.probe(&caller, raw(json!({}))).await.is_ok());
+    }
+}
+
+#[tokio::test]
 async fn a_session_goes_on_when_what_would_end_it_does_not_commit() {
     let home = home_in_a_file();
     let (me, token) = home.signs_in(&alice()).await.unwrap();

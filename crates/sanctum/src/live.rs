@@ -19,8 +19,8 @@ use crate::Core;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
 use crate::deck;
 use crate::gate::{
-    Admission, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN,
-    NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Admission, Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY,
+    NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
 use crate::rows::{DecisionRow, StandingState};
 use crate::tables::Rows;
@@ -507,7 +507,16 @@ impl Judge for Live {
         whose(rows, person, via).map_err(|_| ENDED)
     }
 
-    fn stands(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+        let found = &basis.found;
+        if let Some(session) = &basis.session {
+            // Whoever holds it is told only after this row has committed, and
+            // others read meanwhile.
+            let row = rows.session(session.id())?;
+            if row.is_none_or(|row| row.ended) {
+                return Err(ENDED);
+            }
+        }
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)

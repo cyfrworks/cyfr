@@ -111,7 +111,8 @@ impl Session {
         &self.revoked
     }
 
-    /// Whether it has ended, before its time or at it.
+    /// Whether it has ended, at its time or before it as far as whoever
+    /// holds it was told. Its row says so first (`Judge::stands`).
     pub(crate) fn is_over(&self, now: WallTime) -> bool {
         self.revoked.is_cancelled() || now >= self.expires_at
     }
@@ -701,8 +702,10 @@ pub(crate) trait Judge: Send + Sync {
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
-    /// Whether what `found` stood on still stands, as `rows` have it.
-    fn stands(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal>;
+    /// Whether what `basis` stood on still stands, as `rows` have it: the
+    /// rows it was found by, and its session's own. That its owner holds an
+    /// attempt or a step open is the Gate's to ask.
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal>;
 
     /// Whether `person` sits in `thread`, as `rows` have it.
     fn seated(
@@ -738,7 +741,7 @@ impl Core {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&self.rows(tx), found)?;
+        let standing = self.judge.stands(&self.rows(tx), basis)?;
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of

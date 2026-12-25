@@ -3,7 +3,7 @@
 
 //! Signing in, and what is known of whoever did.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, Quota, Store, WallTime, WriteTx};
@@ -99,10 +99,17 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What is cancelled when a session ends before its time: one token for
 /// every caller of the same session. One that ended is kept until that time,
 /// so that whoever read its row before is told as they ask for its token.
-/// None is kept past it, and none made: whoever holds one ends by the clock.
+/// One whose time has come is over for good, though the clock be set back.
 pub(crate) struct Sessions {
     clock: Store,
-    held: Mutex<BTreeMap<SessionId, Going>>,
+    held: Mutex<Held>,
+}
+
+#[derive(Default)]
+struct Held {
+    going: BTreeMap<SessionId, Going>,
+    /// The latest time at which those that were over were forgotten.
+    forgotten_at: u64,
 }
 
 type Going = (Canceller, Token, u64);
@@ -110,6 +117,20 @@ type Going = (Canceller, Token, u64);
 fn going_on_until(expires_at: u64) -> Going {
     let (canceller, token) = Token::new();
     (canceller, token, expires_at)
+}
+
+impl Held {
+    /// What is kept of `session`, from now on if nothing was. None for one
+    /// that is not kept and whose time has come, or had when others of its
+    /// time were forgotten: it may be one of them.
+    fn of(&mut self, session: SessionId, expires_at: u64, now: u64) -> Option<&Going> {
+        let over = expires_at <= now.max(self.forgotten_at);
+        match self.going.entry(session) {
+            btree_map::Entry::Occupied(kept) => Some(kept.into_mut()),
+            btree_map::Entry::Vacant(_) if over => None,
+            btree_map::Entry::Vacant(new) => Some(new.insert(going_on_until(expires_at))),
+        }
+    }
 }
 
 impl Sessions {
@@ -120,19 +141,34 @@ impl Sessions {
         }
     }
 
+    /// What is held, with the time as whoever has the lock reads it.
+    fn held(&self) -> (MutexGuard<'_, Held>, u64) {
+        let held = lock(&self.held);
+        (held, self.clock.now().0)
+    }
+
+    /// Keeps `session`, which begins and goes on until `expires_at`, and
+    /// forgets those whose time has come. Whoever still holds one of them is
+    /// told: nothing would tell them later.
+    fn begin(&self, session: SessionId, expires_at: u64) {
+        let (mut held, now) = self.held();
+        held.forgotten_at = held.forgotten_at.max(now);
+        held.going.retain(|_, (canceller, _, expires_at)| {
+            let over = *expires_at <= now;
+            if over {
+                canceller.cancel();
+            }
+            !over
+        });
+        held.going.insert(session, going_on_until(expires_at));
+    }
+
     /// The token of `session`, which goes on until `expires_at` if nothing
     /// ends it. None once it is over: it ended, or its time has come.
     fn of(&self, session: SessionId, expires_at: u64) -> Option<Token> {
-        // The time is read by whoever has the lock: one that was swept is
-        // past it for everyone who comes after.
-        let mut held = lock(&self.held);
-        if self.clock.now().0 >= expires_at {
-            return None;
-        }
-        let (_, token, _) = held
-            .entry(session)
-            .or_insert_with(|| going_on_until(expires_at));
-        (!token.is_cancelled()).then(|| token.clone())
+        let (mut held, now) = self.held();
+        let (_, token, _) = held.of(session, expires_at, now)?;
+        (now < expires_at && !token.is_cancelled()).then(|| token.clone())
     }
 
     /// Ends `session` for whoever holds it, by the commit of `tx`, which
@@ -140,22 +176,11 @@ impl Sessions {
     fn end(self: &Arc<Self>, tx: &WriteTx<'_>, session: SessionId, expires_at: u64) {
         let sessions = self.clone();
         tx.after_commit(move || {
-            let mut held = lock(&sessions.held);
-            if sessions.clock.now().0 < expires_at {
-                held.entry(session)
-                    .or_insert_with(|| going_on_until(expires_at));
-            }
-            if let Some((canceller, ..)) = held.get(&session) {
+            let (mut held, now) = sessions.held();
+            if let Some((canceller, ..)) = held.of(session, expires_at, now) {
                 canceller.cancel();
             }
         });
-    }
-
-    /// Forgets the sessions whose time has come: each ended by itself.
-    fn sweep(&self) {
-        let mut held = lock(&self.held);
-        let now = self.clock.now().0;
-        held.retain(|_, (_, _, expires_at)| now < *expires_at);
     }
 }
 
@@ -498,7 +523,7 @@ impl People {
             .store
             .write(Lane::Normal, move |tx| admission.open(&held, tx));
         let session = opened.await?;
-        core.sessions.sweep();
+        core.sessions.begin(session.id, session.expires_at);
         Ok(NewSession {
             token,
             expires_at: WallTime(session.expires_at),
@@ -559,8 +584,8 @@ impl People {
             row.ended = true;
             rows.set_session(&row)?;
             rows.end_frames(row.id)?;
-            // By the commit, and before the writer begins another: nothing is
-            // written in the session once its row says that it ended.
+            // The row refuses whatever is asked in it from here on. Whoever
+            // holds it is told once that has committed.
             core.sessions.end(tx, row.id, row.expires_at);
             Ok::<_, Refusal>(())
         });
@@ -618,12 +643,21 @@ mod tests {
         assert!(before.is_cancelled());
 
         // It is kept for as long as it could have been found, and no longer.
+        let kept = || {
+            lock(&sessions.held)
+                .going
+                .keys()
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let [next, last] = [4, 5].map(|n| SessionId::mint(1, [n; 10]));
         clock.advance_ms(9);
-        sessions.sweep();
+        sessions.begin(next, later);
         assert!(sessions.of(held, soon).is_none());
+        assert_eq!(kept(), [held, unheld, other, next]);
         clock.advance_ms(1);
-        sessions.sweep();
-        assert_eq!(lock(&sessions.held).keys().collect::<Vec<_>>(), [&other]);
+        sessions.begin(last, later);
+        assert_eq!(kept(), [other, next, last]);
         assert!(!others.is_cancelled());
     }
 
@@ -631,19 +665,40 @@ mod tests {
     async fn no_token_is_kept_for_a_session_whose_time_has_come() {
         let clock = clock();
         let sessions = Arc::new(Sessions::new(opening(&clock).store));
-        let [held, unheld] = [1, 2].map(|n| SessionId::mint(1, [n; 10]));
+        let [looked_up, signed_out] = [1, 2].map(|n| SessionId::mint(1, [n; 10]));
         let at = EPOCH.0 + 10;
-        let before = sessions.of(held, at).unwrap();
         clock.advance_ms(10);
+        assert!(sessions.of(looked_up, at).is_none());
+        ends(&sessions, signed_out, at, true).await;
+        assert!(sessions.of(signed_out, at).is_none());
+        assert!(lock(&sessions.held).going.is_empty());
+    }
 
-        // Looked up late, whether or not it was swept, and signed out late.
-        assert!(sessions.of(held, at).is_none());
-        sessions.sweep();
-        assert!(sessions.of(held, at).is_none());
-        ends(&sessions, unheld, at, true).await;
-        assert!(sessions.of(unheld, at).is_none());
-        assert!(lock(&sessions.held).is_empty());
-        // Nobody ended it: whoever holds it goes by the clock.
-        assert!(!before.is_cancelled());
+    #[tokio::test]
+    async fn a_session_that_was_forgotten_stays_over_when_the_clock_is_set_back() {
+        let clock = clock();
+        let sessions = Arc::new(Sessions::new(opening(&clock).store));
+        let [ended, lapsed, later, new] = [1, 2, 3, 4].map(|n| SessionId::mint(1, [n; 10]));
+        let at = EPOCH.0 + 10;
+        let held = sessions.of(lapsed, at).unwrap();
+        ends(&sessions, ended, at, true).await;
+        clock.advance_ms(10);
+        sessions.begin(later, EPOCH.0 + 30);
+        clock.set_back_ms(10);
+
+        // Whoever read their rows before is handed no token of theirs, and
+        // whoever had one was told.
+        for session in [ended, lapsed] {
+            assert!(sessions.of(session, at).is_none());
+        }
+        assert!(held.is_cancelled());
+        ends(&sessions, lapsed, at, true).await;
+        assert_eq!(lock(&sessions.held).going.len(), 1);
+        // One that begins now goes on until its own time all the same.
+        sessions.begin(new, at);
+        assert!(sessions.of(new, at).is_some());
+        clock.advance_ms(10);
+        assert!(sessions.of(new, at).is_none());
+        assert!(sessions.of(later, EPOCH.0 + 30).is_some());
     }
 }

@@ -36,8 +36,9 @@ use crate::cards::{
 };
 use crate::custody::{Courier, NOT_ITS_ANSWER, Reply};
 use crate::gate::{
-    Admission, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named,
-    PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
+    Admission, Basis, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN,
+    Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    StandingCaller,
 };
 use crate::live::Live;
 use crate::ports::{
@@ -604,7 +605,8 @@ impl Judge for Allow {
         })
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+        let found = &basis.found;
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -758,7 +760,7 @@ impl Judge for Refuse {
         Err(self.why.clone())
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, _found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, _rows: &Rows<'_, '_>, _basis: &Basis) -> Result<StandingRev, Refusal> {
         Err(self.why.clone())
     }
 
