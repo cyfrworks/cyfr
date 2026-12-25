@@ -6,20 +6,18 @@
 //!
 //! `locus` is the one place a Locus wire is spoken.
 #![forbid(unsafe_code)]
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "a signature whose body is `todo!()` uses neither its arguments nor its fields"
-)]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("opus's `testkit` feature is for tests: a release build must not enable it");
 
+mod core;
 mod handlers;
+mod host;
 mod locus;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
+mod rows;
 mod runs;
 mod tables;
 #[cfg(feature = "testkit")]
@@ -34,9 +32,11 @@ use prima::task::BoxFuture;
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-pub use locus::{LocusClient, LocusEndpoint};
+pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
-pub use runs::{RunEnd, RunEvent, RunState, RunView, Runs};
+pub use runs::{
+    RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs, UncertainPost,
+};
 
 /// Opus's tables, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>();
@@ -49,9 +49,15 @@ pub struct Opus {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
     locus: Arc<LocusClient>,
+    #[expect(dead_code, reason = "no program session is run in this release")]
     packs: Arc<dyn PackSource>,
+    #[expect(dead_code, reason = "a run stores no blob in this release")]
     quota: Arc<dyn Quota>,
     engine: runs::Engine,
+    /// Where a host's name is looked up.
+    names: Arc<dyn ports::Names>,
+    /// What each caller of the host API presented of late.
+    nonces: locus::host::Nonces,
 }
 
 impl Opus {
@@ -69,6 +75,8 @@ impl Opus {
             packs,
             quota,
             engine: runs::Engine::Locus,
+            names: Arc::new(ports::SystemNames),
+            nonces: locus::host::Nonces::default(),
         }
     }
 
@@ -82,17 +90,22 @@ impl Opus {
     where
         C: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        todo!()
+        locus::host::serve(self, connection).await;
     }
 
     /// Settles what the last opening left undone. It runs before the Gate
-    /// opens.
+    /// opens. An attempt is its opening's: one an earlier opening gave out
+    /// and left open is ended here, its worker service is told so, and a
+    /// call of it names another opening and is refused.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        todo!()
+        Box::pin(self.orphans())
     }
 
-    /// Starts Opus's own consumers.
+    /// Starts what Opus does by itself: ending each attempt nobody holds
+    /// any more, and telling the worker service to end each run that was
+    /// ended here, once that end has committed. It has no consumer: whoever
+    /// hears that a card was settled tells its runs (`Runs::card_settled`).
     pub fn start(&self) {
-        todo!()
+        self.sanctum.tasks().run("opus.upkeep", self.upkeep());
     }
 }

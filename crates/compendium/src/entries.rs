@@ -5,23 +5,26 @@
 
 #[cfg(feature = "testkit")]
 use std::collections::BTreeMap;
+#[cfg(feature = "testkit")]
+use std::sync::Arc;
 
 use arca::{BlobRef, ScopedRead};
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::locus::authority::{Egress, Limits};
 use prima::teller::Placement;
-#[cfg(feature = "testkit")]
-use prima::{Class, Reason};
 use prima::{EntryRef, Refusal};
 
 use crate::frames::FramePolicy;
+use crate::rows::{self, Held, NOT_FOUND};
 
 /// Where entries are read from: the athanor's own rows.
+#[derive(Clone)]
 pub(crate) enum Shelf {
     Stored,
     /// A test's list.
     #[cfg(feature = "testkit")]
-    Listed(BTreeMap<EntryRef, Listed>),
+    Listed(Arc<BTreeMap<EntryRef, Listed>>),
 }
 
 #[cfg(feature = "testkit")]
@@ -63,12 +66,20 @@ pub struct Runnable {
     pub needs: Vec<Need>,
 }
 
-#[cfg(feature = "testkit")]
-const NOT_FOUND: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("entry_not_found"),
-    "There is no such entry here.",
-);
+impl Held {
+    fn view(&self) -> EntryView {
+        EntryView {
+            entry: self.manifest.entry.clone(),
+            manifest: self.manifest.digest,
+            description: self.manifest.description.clone(),
+        }
+    }
+
+    /// The rules of a frame of it, for a tincture.
+    pub(crate) fn frame_policy(&self) -> Option<FramePolicy> {
+        self.manifest.frame_policy()
+    }
+}
 
 /// Reads entries through a transaction the caller holds.
 pub struct Entries<'c> {
@@ -76,19 +87,68 @@ pub struct Entries<'c> {
 }
 
 impl Entries<'_> {
+    /// The version `rows` hold of `entry`. A scope that holds none and an
+    /// entry that never was are refused alike.
+    fn stored(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Refusal> {
+        rows::find(rows, entry)?.ok_or(NOT_FOUND)
+    }
+
     pub fn inspect(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<EntryView, Refusal> {
-        todo!()
+        match self.shelf {
+            Shelf::Stored => Ok(Self::stored(rows, entry)?.view()),
+            #[cfg(feature = "testkit")]
+            Shelf::Listed(listed) => {
+                let listed = listed.get(entry).ok_or(NOT_FOUND)?;
+                let reagent = listed.runnable.as_ref();
+                let reagent = reagent.map(|it| (it.entry.clone(), it.manifest));
+                let tincture = listed.frame.as_ref();
+                let tincture = tincture.map(|it| (it.entry().clone(), it.manifest()));
+                let (entry, manifest) = reagent.or(tincture).ok_or(NOT_FOUND)?;
+                Ok(EntryView {
+                    entry,
+                    manifest,
+                    description: String::new(),
+                })
+            }
+        }
     }
 
     /// The reagent at the version named, or at the active one.
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
         match self.shelf {
-            Shelf::Stored => todo!(),
+            Shelf::Stored => {
+                let reagent = entry.kind == EntryKind::Reagent;
+                let version = reagent.then(|| Self::stored(rows, entry)).transpose()?;
+                let version = version.ok_or(NOT_FOUND)?;
+                let manifest = version.manifest;
+                Ok(Runnable {
+                    entry: manifest.entry,
+                    manifest: manifest.digest,
+                    artifact: BlobRef {
+                        scope: rows.scope(),
+                        digest: version.artifact,
+                        size: version.size,
+                    },
+                    limits: manifest.limits,
+                    egress: manifest.egress,
+                    needs: manifest.needs,
+                })
+            }
             #[cfg(feature = "testkit")]
             Shelf::Listed(listed) => listed
                 .get(entry)
                 .and_then(|it| it.runnable.clone())
                 .ok_or(NOT_FOUND),
+        }
+    }
+
+    /// The bytes of a reagent `rows` hold, by what they hash to.
+    pub fn artifact(&self, rows: &impl ScopedRead, digest: Digest) -> Result<Vec<u8>, Refusal> {
+        match self.shelf {
+            Shelf::Stored => rows::reagent(rows, digest)?.ok_or(NOT_FOUND),
+            // A test's list names its reagents' bytes and holds none.
+            #[cfg(feature = "testkit")]
+            Shelf::Listed(_) => Err(NOT_FOUND),
         }
     }
 
@@ -100,7 +160,12 @@ impl Entries<'_> {
         entry: &EntryRef,
     ) -> Result<FramePolicy, Refusal> {
         match self.shelf {
-            Shelf::Stored => todo!(),
+            Shelf::Stored => {
+                let tincture = entry.kind == EntryKind::Tincture;
+                let version = tincture.then(|| Self::stored(rows, entry));
+                let version = version.transpose()?;
+                version.and_then(|it| it.frame_policy()).ok_or(NOT_FOUND)
+            }
             #[cfg(feature = "testkit")]
             Shelf::Listed(listed) => listed
                 .get(entry)

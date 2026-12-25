@@ -1121,6 +1121,8 @@ version = "0.0.0"
 dependencies = [
  "arca",
  "compendium",
+ "getrandom 0.4.4",
+ "ipnet",
  "opus",
  "prima",
  "sanctum",
