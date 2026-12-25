@@ -200,12 +200,11 @@ pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
             At::Given(number) => {
                 let handed = given(*number)?.local_addr().ok();
                 let bound = handed.as_ref().and_then(|at| at.as_pathname());
-                // One of no path has no place that another could take.
-                let Some(bound) = bound else { continue };
-                if !bound.is_absolute() {
-                    let why = "is of a socket whose path is not from the root";
+                // One in no folder is anybody's to connect to.
+                let Some(bound) = bound.filter(|at| at.is_absolute()) else {
+                    let why = "is of a socket that has no path from the root";
                     return Err(Stop::Refused(format!("the description: {member} {why}")));
-                }
+                };
                 bound.to_owned()
             }
         };

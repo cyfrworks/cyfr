@@ -167,19 +167,23 @@ const TELLER_WITHIN: Duration = Duration::from_secs(10);
 /// How long after a greeting that nobody took the next is.
 const GREET_AGAIN: Duration = Duration::from_millis(50);
 
-/// What is left of the time an opening waits for the teller.
-struct Patience(Duration);
+/// When an opening waits for the teller no more: one time for all it asks,
+/// whatever it does in between.
+struct Patience(Instant);
 
 impl Patience {
+    fn begins() -> Self {
+        Self(Instant::now() + TELLER_WITHIN)
+    }
+
     /// Greets the teller of `home`, again and again while it is not there.
     async fn greets(
-        &mut self,
+        &self,
         custody: &Custody,
         home: HomeId,
         opening: Option<Opening>,
     ) -> Result<Floor, Stop> {
-        let until = Instant::now() + self.0;
-        let answered = timeout_at(until, async {
+        let answered = timeout_at(self.0, async {
             loop {
                 match custody.hello(home, opening).await {
                     Err(why) if why.class == Class::Unavailable => sleep(GREET_AGAIN).await,
@@ -188,7 +192,6 @@ impl Patience {
             }
         });
         let answered = answered.await;
-        self.0 = until.saturating_duration_since(Instant::now());
         answered.unwrap_or_else(|_| Err(Stop::Unavailable(SILENT.to_owned())))
     }
 }
@@ -212,7 +215,7 @@ pub(crate) async fn store(
     folder: PathBuf,
     teller_at: PathBuf,
 ) -> Result<(Opened, LeaseKeeper), Stop> {
-    let (custody, mut patience) = (Custody::new(&teller_at), Patience(TELLER_WITHIN));
+    let (custody, patience) = (Custody::new(&teller_at), Patience::begins());
     let floor = patience.greets(&custody, home, None).await?.floor;
     let opening = Store::open(&folder, home, floor, DOMAINS).await?;
     let opened = Opened {
@@ -239,7 +242,7 @@ pub(crate) async fn home(
         cap,
         standing,
         custody,
-        mut patience,
+        patience,
     } = opened;
     let opening = Opening {
         activation: store.activation(),

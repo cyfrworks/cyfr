@@ -239,6 +239,78 @@ fn a_descriptor_is_one_thing_and_one_end_of_a_pipe() {
     assert!(said.contains("descriptor 4 is not the end"), "{said}");
 }
 
+/// A pipe ends once nobody can write to it, and is missed once nobody can
+/// read it. A home that is handed both ends of one could wait for ever.
+#[test]
+fn a_pipe_whose_other_end_the_home_has_too_is_refused_at_once() {
+    let place = Place::new();
+    let teller = UnixListener::bind(place.at("run/teller.sock")).unwrap();
+    teller.set_nonblocking(true).unwrap();
+    let refuses = |started: Started, one: u32, other: u32| {
+        let began = Instant::now();
+        let (ended, said) = started.ended();
+        assert_eq!(ended, code("description_refused"), "{said}");
+        let why = format!("descriptor {one} is of a pipe whose other end is {other}");
+        assert!(said.contains(&why), "{said}");
+        let within = began.elapsed();
+        assert!(within < Duration::from_secs(5), "{within:?}");
+        assert!(teller.accept().is_err(), "it asks nobody");
+        assert_eq!(std::fs::read_dir(place.at("home")).unwrap().count(), 0);
+    };
+    // The description's, as its status pipe or as nothing it is told of.
+    let vectors = own_vectors("host_control");
+    for other in [5, 7] {
+        let (read, mut write) = std::io::pipe().unwrap();
+        let mut told = told(&place);
+        told["listeners"] = json!({
+            "loopback": { "bind": format!("127.0.0.1:{}", port()), "hosts": ["localhost"] },
+        });
+        told.as_object_mut().unwrap().remove("status_fd");
+        if other == 5 {
+            told["status_fd"] = other.into();
+        }
+        write.write_all(told.to_string().as_bytes()).unwrap();
+        let script =
+            format!("exec \"$0\" \"$@\" 3<&1 {other}>&0 4</dev/null 0</dev/null 1>/dev/null");
+        let mut starts = Command::new("/bin/sh");
+        starts
+            .args(["-c", &script, env!("CARGO_BIN_EXE_cyfrd")])
+            .args(vectors.texts("command"))
+            .stdin(Stdio::from(write))
+            .stdout(Stdio::from(read));
+        let started = Started::alone(&mut starts);
+        // What this process has of the pipe goes with it.
+        drop(starts);
+        refuses(started, 3, other);
+    }
+    // And the status pipe's.
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let (started, _read) = Started::unheard(&place, |pipe| {
+        let script = "exec \"$0\" serve --description \"$1\" 5>\"$2\" 6<\"$2\"";
+        let mut starts = Command::new("/bin/sh");
+        starts
+            .args(["-c", script, env!("CARGO_BIN_EXE_cyfrd")])
+            .args([&description, pipe])
+            .stdin(Stdio::null());
+        starts
+    });
+    refuses(started, 5, 6);
+}
+
+/// One in no folder of the machine's, which whoever is on its network could
+/// connect to.
+#[test]
+fn a_listener_that_has_no_path_is_refused() {
+    use std::os::linux::net::SocketAddrExt as _;
+    let place = Place::new();
+    let name = format!("cyfrd-{}", std::process::id());
+    let at = std::os::unix::net::SocketAddr::from_abstract_name(name).unwrap();
+    let listener = UnixListener::bind_addr(&at).unwrap();
+    let said = refused(&place, &told(&place), listener.into());
+    let why = "listeners.home.fd is of a socket that has no path from the root";
+    assert!(said.contains(why), "{said}");
+}
+
 #[test]
 fn no_socket_of_the_homes_own_takes_the_place_of_the_one_it_is_handed() {
     use std::os::unix::fs::{MetadataExt as _, symlink};

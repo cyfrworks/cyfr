@@ -309,6 +309,8 @@ fn open(source: &str) -> Result<(File, Option<u32>), Stop> {
     let number: u32 = number
         .parse()
         .map_err(|_| refused("--description is a path, or fd: and a number"))?;
+    // Read to its end, a pipe this process could write to would have none.
+    is_alone(number, End::Read)?;
     Ok((descriptor(number, End::Read)?, Some(number)))
 }
 
@@ -317,6 +319,37 @@ fn open(source: &str) -> Result<(File, Option<u32>), Stop> {
 pub(crate) enum End {
     Read,
     Written,
+}
+
+/// Fails if another descriptor of this process is the other end of the pipe
+/// that `number` is the end `end` of, whatever it was handed over for. A
+/// second one of the same end does no harm.
+pub(crate) fn is_alone(number: u32, end: End) -> Result<(), Stop> {
+    let all = Path::new("/proc/self/fd");
+    let pipe = |at: &Path| {
+        let about = std::fs::metadata(at).ok()?;
+        let is_pipe = about.file_type().is_fifo();
+        is_pipe.then(|| (about.dev(), about.ino()))
+    };
+    let its = all.join(number.to_string());
+    let Some(own) = pipe(&its) else {
+        return Ok(());
+    };
+    let other = match end {
+        End::Read => 0o200,
+        End::Written => 0o400,
+    };
+    let unlisted = |_| refused("the descriptors this was started with cannot be looked at");
+    for one in std::fs::read_dir(all).map_err(unlisted)? {
+        let at = one.map_err(unlisted)?.path();
+        let open_for = std::fs::symlink_metadata(&at).map_or(0, |about| about.mode());
+        if at != its && open_for & other != 0 && pipe(&at) == Some(own) {
+            let name = at.file_name().unwrap_or_default().display();
+            let why = format!("descriptor {number} is of a pipe whose other end is {name}");
+            return Err(refused(why));
+        }
+    }
+    Ok(())
 }
 
 /// The descriptor `number`, opened anew: safe code has no other way to one

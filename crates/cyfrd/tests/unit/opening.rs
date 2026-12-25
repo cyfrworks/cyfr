@@ -6,7 +6,9 @@
 use std::collections::BTreeSet;
 
 use arca::TableScope;
+use prima::teller::{Answer, IntakeKey, VERSION};
 use prima::testkit::{cases, integer, own_vectors, text};
+use sanctum::testing::FakeCustody;
 use serde_json::json;
 
 use super::*;
@@ -43,6 +45,38 @@ fn a_domain_comes_after_those_it_refers_to() {
             "{} is there twice",
             domain.prefix
         );
+    }
+}
+
+/// The teller answers who asks it for its floor, the file takes a while to
+/// open, and then the teller says nothing: that while is not given back.
+#[tokio::test(start_paused = true)]
+async fn an_opening_waits_so_long_for_its_teller_whatever_it_does_in_between() {
+    let (home, first) = (HomeId::mint([1; 10]), Generation::FIRST);
+    let hello = Answer::Hello {
+        v: VERSION.to_owned(),
+        floor: None,
+        intake: IntakeKey {
+            kid: "k1".to_owned(),
+            public_key: "p".repeat(87),
+        },
+    };
+    let opening = Opening {
+        activation: Activation::mint(1, [1; 10]),
+        generation: first,
+    };
+    // Within its time, and past all of it.
+    for (opens_for, waited) in [(6, TELLER_WITHIN), (12, Duration::from_secs(12))] {
+        let teller = FakeCustody::default().answers(Ok(hello.clone()));
+        let (teller, _let_go) = teller.stalls(None);
+        let (custody, began) = (teller.custody(), Instant::now());
+        let patience = Patience::begins();
+        assert!(patience.greets(&custody, home, None).await.is_ok());
+        sleep(Duration::from_secs(opens_for)).await;
+        let stop = patience.greets(&custody, home, Some(opening)).await;
+        assert_eq!(stop.map(drop), Err(Stop::Unavailable(SILENT.to_owned())));
+        assert_eq!(began.elapsed(), waited);
+        assert_eq!(teller.asked().len(), 2);
     }
 }
 

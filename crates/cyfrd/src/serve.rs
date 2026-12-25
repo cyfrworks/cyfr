@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
-use crate::description::Description;
+use crate::description::{Description, End, is_alone};
 use crate::opening::{self, Stop};
 use crate::process::{self, Told};
 use crate::scope::Scope;
@@ -129,6 +129,10 @@ async fn falls(root: &Scope) -> Stop {
 
 async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
     let mut told = Told::listen()?;
+    if let Some(number) = description.status_fd {
+        // It would be the reader it is told to miss.
+        is_alone(number, End::Written)?;
+    }
     let status = Status::open(description.status_fd)?;
     let prepared = Prepared::of(&mut description)?;
     let root = Scope::root(work.clone());
