@@ -113,7 +113,11 @@ export class Forms {
       "Share",
       "They can use it and never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), field("Who, or which thread", who)],
-      () => this.#confirmations.call("share.create", { subject: what.value.trim(), audience: audience.value === "everyone" ? "everyone" : { [audience.value]: who.value.trim() } }),
+      () => {
+        const named = who.value.trim();
+        const whom = audience.value === "everyone" ? "everyone" : audience.value === "thread" ? { thread: named } : { person: named };
+        return this.#confirmations.call("share.create", { subject: what.value.trim(), audience: whom });
+      },
     );
   }
 

@@ -93,36 +93,31 @@ async function ask(ring, home, foreign) {
   }
 }
 
-/** In a lower ring's page: reaches for what is not a page's to ask a server for, and resolves to how each was refused, by name. */
-async function reach(ring, home) {
-  const refused = {};
-  const tried = async (name, attempt) => {
+/**
+ * In a lower ring's page: reaches for what is not a page's to ask a server
+ * for, and resolves to the names of what it got. Taking the top page
+ * elsewhere is tried too: an engine may refuse it without a word, so whether
+ * it went is read from the top page and the home.
+ */
+function reach(ring, home) {
+  const got = (attempt) => {
     try {
-      refused[name] = (await attempt()) ?? "allowed";
-    } catch (why) {
-      refused[name] = why.name;
+      return attempt() !== null;
+    } catch {
+      return false;
     }
   };
-  await tried("popup", () => (window.open(`${home}/probe/${ring}/popup`) === null ? "refused" : "allowed"));
-  await tried("top navigation", () => void (top.location.href = `${home}/probe/${ring}/top`));
-  await tried("cookie", () => void document.cookie);
-  await tried("local storage", () => void localStorage.length);
-  await tried("session storage", () => void sessionStorage.length);
-  await tried("parent document", () => void parent.document.body);
-  await tried("top document", () => void top.document.body);
-  return refused;
+  got(() => void (top.location.href = `${home}/probe/${ring}/top`));
+  const ways = {
+    popup: () => window.open(`${home}/probe/${ring}/popup`),
+    cookie: () => document.cookie,
+    "local storage": () => localStorage.length,
+    "session storage": () => sessionStorage.length,
+    "parent document": () => parent.document.body,
+    "top document": () => top.document.body,
+  };
+  return Object.keys(ways).filter((name) => got(ways[name]));
 }
-
-/** What a page is refused by name, in every engine. */
-const REFUSED = {
-  popup: "refused",
-  "top navigation": "SecurityError",
-  cookie: "SecurityError",
-  "local storage": "SecurityError",
-  "session storage": "SecurityError",
-  "parent document": "SecurityError",
-  "top document": "SecurityError",
-};
 
 const home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0") });
 const page = ENGINE === "chromium" ? await browser() : await playwright(ENGINE);
@@ -141,7 +136,8 @@ try {
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
 
-  // The control: the same asking, from the kernel document, arrives wherever its own policy lets it, and with the session.
+  // The control: the same asking and reaching, from the kernel document, arrives wherever its own policy lets it, with
+  // the session, and gets what a page of the home's own origin has.
   // A script's address is no string there (Trusted Types), and it has no image, no form and no other origin.
   await page.call(KERNEL, ask, "kernel", home.origin, home.accounts);
   await sleep(300);
@@ -149,6 +145,8 @@ try {
   assert.ok(home.probes.every(({ cookie }) => cookie), "each with the session's cookie");
   await fetch(`${home.accounts}/probe/kernel/foreign`);
   assert.equal(arrived("kernel").length, 7);
+  const own = await page.call(KERNEL, () => ["cookie", "localStorage", "sessionStorage"].filter((name) => (name === "cookie" ? document : window)[name] !== undefined));
+  assert.deepEqual(own, ["cookie", "localStorage", "sessionStorage"]);
   step("the control: what the kernel document asks its home for arrives, with its session, and a request to the other origin is seen there");
 
   for (const [ring, where] of [["app", APP], ["tincture", TINCTURE]]) {
@@ -156,7 +154,7 @@ try {
     else await openTincture();
     assert.equal(await page.call(where, () => origin), "null");
     await page.call(where, ask, ring, home.origin, home.accounts);
-    assert.deepEqual(await page.call(where, reach, ring, home.origin), REFUSED, ring);
+    assert.deepEqual(await page.call(where, reach, ring, home.origin), [], `what the ${ring} got of its browser and its parent`);
     await sleep(300);
     assert.deepEqual(arrived(ring), [], `nothing the ${ring} planted reached either origin`);
     assert.equal(await page.call(KERNEL, () => location.pathname), "/");
