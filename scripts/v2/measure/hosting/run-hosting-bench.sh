@@ -24,11 +24,13 @@
 #
 # The container runs on the processors this script may: a quarter of the
 # machine under scripts/heavy-check.sh, which is how to run it on a host
-# that others use.
+# that others use. Two runs at once share the pages of the programs both
+# run, which then count as private to neither: what is recorded is of a run
+# alone.
 #
 # Exit 0 when every proof held and every number was measured, within its
 # budget or not, which is said beside it; 1 otherwise; 64 on usage. The
-# container, its volume and the copies are removed however it ends.
+# container, its volume, its image and the copies are removed however it ends.
 set -euo pipefail
 
 usage="usage: $0 [--fake-home] [--cyfrd FILE] [--teller FILE] [--prism DIR] [--homes N] [--settle SECONDS] [--wakes N]"
@@ -57,14 +59,21 @@ if [ -z "$settle" ]; then
 fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-image=$(docker build --quiet --file "$here/Dockerfile" "$here/hostd")
 name=cyfr-hosting-bench-$$
 # What is given, as copies that the homes' users may read: what a build
 # writes is often its own user's alone.
 given=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
-trap 'docker rm --force --volumes "$name" >/dev/null 2>&1 || true; rm -rf "$given"' EXIT
+cleanup() {
+  docker rm --force --volumes "$name" >/dev/null 2>&1 || true
+  docker image rm "$name" >/dev/null 2>&1 || true
+  rm -rf "$given"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# By a name of this run's own: another run's image of the same files is the
+# same image, and goes with the last of its names.
+docker build --quiet --tag "$name" --file "$here/Dockerfile" "$here/hostd" >/dev/null
 
 scripts=/checkout/scripts/v2/measure
 mounts=(--volume "${here%/*}:$scripts:ro" --volume "$given:/given:ro")
@@ -88,7 +97,7 @@ chmod -R a+rX "$given"
 cpus=$(taskset -cp $$ | sed 's/.*: //')
 docker run --detach --init --name "$name" --network none --read-only --cpuset-cpus "$cpus" \
   --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add KILL --cap-add SETGID --cap-add SETUID \
-  --tmpfs /run/hostd:mode=0700 --tmpfs /tmp --volume /srv/cyfr "${mounts[@]}" "$image" "${serve[@]}" >/dev/null
+  --tmpfs /run/hostd:mode=0700 --tmpfs /tmp --volume /srv/cyfr "${mounts[@]}" "$name" "${serve[@]}" >/dev/null
 echo "on processors $cpus: cyfrd is ${cyfrd:-the stand-in}, the teller is ${teller:-the stand-in}"
 [ -n "$cyfrd" ] || told=(--stand-in)
 if ! docker exec --privileged "$name" python3 -I "$scripts/hosting/bench.py" run --settle "$settle" --wakes "$wakes" "${told[@]}"; then

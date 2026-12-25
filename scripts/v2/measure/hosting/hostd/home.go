@@ -37,6 +37,9 @@ const (
 	endSeenWithin = time.Second
 	// The exit of a program whose configuration a person has to change.
 	exitRefused = 78
+	// How long after cyfrd exited what it said is read. It is all in the pipe
+	// by then, whose end comes at once unless something else holds it too.
+	lastSaidWithin = time.Second
 	// The longest path a Unix socket is bound at.
 	maxSocketPath = 107
 )
@@ -160,6 +163,8 @@ func (h *Home) Open(ctx context.Context) error {
 	return err
 }
 
+// open is Open, and answers the opening that was ready: never none without
+// saying why. It may have ended since.
 func (h *Home) open(ctx context.Context) (*opening, error) {
 	for {
 		h.mu.Lock()
@@ -182,7 +187,10 @@ func (h *Home) open(ctx context.Context) (*opening, error) {
 			case <-now.ready:
 				return now, nil
 			case <-now.closed:
-				return nil, now.why
+				// Ready, drained and closed before this looked: again.
+				if now.why != nil {
+					return nil, now.why
+				}
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
@@ -335,6 +343,12 @@ func (h *Home) runCyfrd(now *opening) error {
 				take(status)
 			} else {
 				lines = nil
+				// It says nothing any more, and may as well be gone. If it
+				// is going, being told to changes nothing.
+				if h.unheard() {
+					cyfrd.terminate()
+					drained = time.After(h.programs.DrainWithin)
+				}
 			}
 		case <-ready:
 			waking.Stop()
@@ -356,24 +370,45 @@ func (h *Home) runCyfrd(now *opening) error {
 			running = false
 		}
 	}
-	// Its end of the pipe is closed with it: what it said last is read.
+	// The pipe's end comes with its own, or else at the deadline: a process it
+	// left behind may hold the pipe for good. Refused only if it is closed.
+	_ = status.SetReadDeadline(time.Now().Add(lastSaidWithin))
 	for status := range said {
 		take(status)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.lastExit, now.cyfrd = &cyfrd.code, nil
-	told := h.state == Draining
 	h.state = Draining
+	told := false
+	select {
+	case <-now.drain:
+		told = true
+	default:
+	}
 	switch unread := <-unread; {
 	case late != nil:
 		return late
+	case errors.Is(unread, os.ErrDeadlineExceeded):
+		return fmt.Errorf("cyfrd exited %d, and a process it left holds its status pipe", cyfrd.code)
 	case unread != nil:
 		return fmt.Errorf("%w, and cyfrd exited %d", unread, cyfrd.code)
 	case !told || cyfrd.code != 0:
 		return fmt.Errorf("cyfrd exited %d", cyfrd.code)
 	}
 	return nil
+}
+
+// unheard has the home drain, whose status pipe has ended, and is whether it
+// was not told to already.
+func (h *Home) unheard() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state == Draining {
+		return false
+	}
+	h.state = Draining
+	return true
 }
 
 func (h *Home) stateNow() State {

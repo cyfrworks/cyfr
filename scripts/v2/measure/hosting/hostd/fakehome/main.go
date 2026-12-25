@@ -13,7 +13,10 @@
 // what it is and what it was sent, as JSON; /hold answers after a while, and
 // an upgrade is taken and echoed. A file named `fault` in its folder has it
 // misbehave: silent (it is never ready), crash (it exits 70 as it says it is
-// ready, reached by nobody), deaf (it does not drain) or garbled (it says what is no status).
+// ready, reached by nobody), deaf (it does not drain), garbled (it says what
+// is no status), mute (it closes its status pipe once ready, and stays) or
+// heir (a child it leaves behind, whose pid is in the file `heir`, holds the
+// status pipe open).
 //
 // As the teller it exits 78 unless its folder is its own and private, and
 // takes connections from the home's user alone. A file named `idle` in its
@@ -31,6 +34,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -48,6 +52,8 @@ const (
 	tellerWithin = 5 * time.Second
 	// How long /hold takes.
 	hold = 300 * time.Millisecond
+	// How long what a home left behind stays, if nobody ends it.
+	linger = 30 * time.Second
 )
 
 type description struct {
@@ -213,12 +219,27 @@ func home() {
 		listener.Close()
 		ready()
 		os.Exit(fault)
+	case "mute":
+		ready()
+		status.Close()
+	case "heir":
+		heir := exec.Command("/proc/self/exe", "linger")
+		heir.ExtraFiles = []*os.File{status}
+		if err := heir.Start(); err != nil {
+			exit(fault, err)
+		}
+		if err := os.WriteFile(filepath.Join(d.Folder, "heir"), []byte(strconv.Itoa(heir.Process.Pid)), 0o600); err != nil {
+			exit(fault, err)
+		}
+		ready()
 	default:
 		ready()
 	}
 	switch string(planted) {
 	case "deaf":
 		<-gone
+	case "mute":
+		<-stop
 	default:
 		select {
 		case <-stop:
@@ -271,6 +292,10 @@ func main() {
 	args := os.Args[1:]
 	if len(args) == 3 && args[0] == "serve" && args[1] == "--description" && args[2] == "fd:3" {
 		home()
+		return
+	}
+	if len(args) == 1 && args[0] == "linger" {
+		time.Sleep(linger)
 		return
 	}
 	teller(args)

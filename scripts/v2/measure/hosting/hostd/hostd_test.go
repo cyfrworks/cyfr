@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -316,6 +317,126 @@ func TestAHomeThatSaysNoStatusIsEnded(t *testing.T) {
 	b.refused(home)
 	if status := home.Status(); *status.LastExit != 0 {
 		t.Errorf("it was not left to drain: %+v", status)
+	}
+}
+
+// A home that closes its status pipe and stays can no longer be told apart
+// from one that is well: it is drained.
+func TestAHomeThatClosesItsStatusPipeIsDrained(t *testing.T) {
+	t.Parallel()
+	b := node(t, 1)
+	home := b.node.homes[0]
+	b.plant(home.folder(), "fault", "mute")
+	conn, err := home.Dial(t.Context())
+	if err != nil && !errors.As(err, new(wakeError)) {
+		t.Fatal(err)
+	}
+	if err == nil {
+		conn.Close()
+	}
+	eventually(t, "it is closed", func() bool { return home.stateNow() == Closed })
+	b.gone(home)
+	if status := home.Status(); *status.LastExit != 0 {
+		t.Errorf("it was not left to drain: %+v", status)
+	}
+}
+
+// What a home leaves behind may hold its status pipe open for good. The home
+// is closed all the same, its teller with it, and is said not to have ended
+// cleanly.
+func TestAHomeThatLeavesItsStatusPipeToAnotherIsClosed(t *testing.T) {
+	t.Parallel()
+	b := node(t, 1)
+	home := b.node.homes[0]
+	b.plant(home.folder(), "fault", "heir")
+	b.ask(home.Host, "/")
+	open := home.Status()
+	text, err := os.ReadFile(filepath.Join(home.folder(), "heir"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	heir, err := strconv.Atoi(string(text))
+	if err != nil || heir <= 0 {
+		t.Fatalf("its heir is %q", text)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(heir, syscall.SIGKILL) })
+	within, done := context.WithTimeout(t.Context(), 10*time.Second)
+	defer done()
+	if err := home.Close(within); err == nil || within.Err() != nil {
+		t.Errorf("it closed with %v", err)
+	}
+	b.gone(home, open.Cyfrd, open.Teller)
+	if syscall.Kill(heir, 0) != nil {
+		t.Error("its heir was gone, and held nothing")
+	}
+	// What it said last was in the pipe, and was read.
+	if status := home.Status(); status.Generation != 1 || *status.LastExit != 0 {
+		t.Errorf("it did not say how it ended: %+v", status)
+	}
+}
+
+// Whoever waited for a home to be ready may find it drained and closed by
+// the time they look: it is opened again for them.
+func TestAWakeThatADrainOvertookOpensTheHomeAgain(t *testing.T) {
+	t.Parallel()
+	b := node(t, 1)
+	home := b.node.homes[0]
+	past := &opening{ready: make(chan struct{}), drain: make(chan struct{}), closed: make(chan struct{})}
+	home.state, home.opening = Waking, past
+	dialed := make(chan error)
+	go func() {
+		conn, err := home.Dial(t.Context())
+		if err == nil {
+			conn.Close()
+		}
+		dialed <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // It waits for that opening by now.
+	home.mu.Lock()
+	home.state, home.opening = Closed, nil
+	home.mu.Unlock()
+	close(past.closed)
+	if err := <-dialed; err != nil {
+		t.Error(err)
+	}
+	if status := home.Status(); status.State != Open {
+		t.Errorf("it is %s", status.State)
+	}
+}
+
+func TestAHomeThatIsClosedAgainAndAgainIsStillReached(t *testing.T) {
+	t.Parallel()
+	b := node(t, 1)
+	home := b.node.homes[0]
+	var all sync.WaitGroup
+	closed := make(chan struct{})
+	for range 8 {
+		all.Go(func() {
+			for {
+				select {
+				case <-closed:
+					return
+				default:
+				}
+				conn, err := home.Dial(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.Close()
+			}
+		})
+	}
+	for range 30 {
+		if err := home.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	close(closed)
+	all.Wait()
+	if status := home.Status(); status.Generation < 10 {
+		t.Errorf("it was opened %d times in all", status.Generation)
 	}
 }
 

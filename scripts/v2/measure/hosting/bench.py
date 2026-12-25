@@ -140,27 +140,39 @@ def identities(homes):
            len(users) == 2 * len(homes) and len(groups) == len(homes) and not users & groups, (users, groups))
 
 
+def attempts_of(program, home, neighbour):
+    """What the program's user tries, and the error each is to be refused
+    with, None where it is not. An only home has no neighbour."""
+    place = Path(home["place"])
+    own, other, theirs = {"cyfrd": ("home", "teller", "teller.sock"), "teller": ("teller", "home", "http.sock")}[program]
+    attempts = {
+        f"reads {own}/": (None, os.listdir, place / own),
+        "reads run/": (None, os.listdir, place / "run"),
+        f"reads {other}/": ("EACCES", os.listdir, place / other),
+        f"removes {theirs}": ("EPERM", os.unlink, place / "run" / theirs),
+        "lists the homes": ("EACCES", os.listdir, place.parent),
+    }
+    if neighbour:
+        next_door = Path(neighbour["place"])
+        attempts |= {f"reads a neighbour's {name}/": ("EACCES", os.listdir, next_door / name) for name in ("home", "teller", "run")}
+        attempts["reaches a neighbour's teller"] = ("EACCES", reach, next_door / "run/teller.sock")
+        attempts["reaches a neighbour's home"] = ("EACCES", reach, next_door / "run/http.sock")
+    return attempts
+
+
 def isolation(homes):
     asked = 0
-    for home, neighbour in zip(homes, homes[1:] + homes[:1]):
-        place, next_door = Path(home["place"]), Path(neighbour["place"])
-        for program, own, other, theirs in (("cyfrd", "home", "teller", "teller.sock"), ("teller", "teller", "home", "http.sock")):
-            attempts = {
-                f"reads {own}/": (None, os.listdir, place / own),
-                "reads run/": (None, os.listdir, place / "run"),
-                f"reads {other}/": ("EACCES", os.listdir, place / other),
-                f"removes {theirs}": ("EPERM", os.unlink, place / "run" / theirs),
-                "lists the homes": ("EACCES", os.listdir, place.parent),
-                **{f"reads a neighbour's {name}/": ("EACCES", os.listdir, next_door / name) for name in ("home", "teller", "run")},
-                "reaches a neighbour's teller": ("EACCES", reach, next_door / "run/teller.sock"),
-                "reaches a neighbour's home": ("EACCES", reach, next_door / "run/http.sock"),
-            }
+    neighbours = homes[1:] + homes[:1] if len(homes) > 1 else [None]
+    for home, neighbour in zip(homes, neighbours):
+        for program in ("cyfrd", "teller"):
+            attempts = attempts_of(program, home, neighbour)
             came = as_user(home[f"uid_{program}"], home["home_gid"], [attempt[1:] for attempt in attempts.values()])
             for (what, (wanted, *_)), got in zip(attempts.items(), came):
                 if got != wanted:
                     sys.exit(f"FAIL: the {program} user of {home['host']} {what}: {got or 'done'}, not {wanted or 'done'}")
             asked += len(attempts)
-    proved(f"each user reads its own folder and neither the other's nor a neighbour's: {asked} attempts came to what they should", True)
+    others = "neither the other's nor a neighbour's" if len(homes) > 1 else "not the other's"
+    proved(f"each user reads its own folder and {others}: {asked} attempts came to what they should", True)
 
 
 def nothing_runs(homes, when):

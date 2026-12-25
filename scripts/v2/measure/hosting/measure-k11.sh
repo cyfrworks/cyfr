@@ -17,7 +17,8 @@
 # them, whatever processors this script may use.
 #
 # Exit 0 when every number was read; 1 otherwise; 64 on usage. The stack,
-# its volumes and its networks are removed however it ends.
+# its volumes, its networks and the image that reads /proc are removed however
+# it ends; Locus's own stays, as scripts/image.sh keeps it.
 set -euo pipefail
 
 usage="usage: $0 [--image TAG] [--runs N] [--settle SECONDS] [--json FILE]"
@@ -38,5 +39,10 @@ done
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 [ -n "$image" ] || image=$("$here/../../../image.sh" --undated --for $$ locus)
 # What reads another user's /proc, in a container of the host's processes.
-reader=$(docker build --quiet --file "$here/Dockerfile" "$here/hostd")
+# It goes by a name of this run's own, and with it.
+reader=cyfr-k11-reader-$$
+trap 'docker image rm "$reader" >/dev/null 2>&1 || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+docker build --quiet --tag "$reader" --file "$here/Dockerfile" "$here/hostd" >/dev/null
 python3 -I "$here/k11.py" --image "$image" --reader "$reader" --runs "$runs" --settle "$settle" ${json:+--json "$json"}
