@@ -22,10 +22,16 @@ export interface Browser {
   /** The address of the account's pages, or "" when the home names none. */
   pages: string;
   leave(url: string): void;
-  /** What the account's pages put in this page's fragment, read once and cleared. */
+  /** What was put in this page's fragment, by the account's pages or a device's shell, read once and cleared. */
   fragment(): string;
   /** Asks the home's sign-in door: for what to sign, or with what was signed. */
   door(body: object): Promise<Record<string, unknown> | undefined>;
+  /** Whether this page is where a device's shell sends its browser to be unlocked (`/auth/device/complete`). */
+  unlocking: boolean;
+  /** Redeems a device's one-time ticket for a session. */
+  unlock(ticket: string): Promise<boolean>;
+  /** The session is this page's: its address becomes the home's own, `/`. */
+  arrived(): void;
   now(): number;
 }
 
@@ -55,6 +61,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         wanted = undefined;
         unload();
         forms.clear();
+        confirmations.clear();
         layer.clear();
         status.textContent = browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.";
         signIn.hidden = browser.pages === "";
@@ -77,8 +84,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      // A card an app's request raised is signed wherever it is seen: its call is the home's to make.
+      const framed = card.app !== undefined;
+      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
       return undefined;
     },
     state(open, waiting) {
@@ -91,6 +100,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function ready(told: Ready): void {
     live = true;
     signIn.hidden = true;
+    browser.arrived();
     // Another activation is another run of the home: the frames of the last one have no row in it.
     if (activation !== undefined && activation !== told.activation) frames.closeAll(true);
     activation = told.activation;
@@ -98,10 +108,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
     load();
     if (handoff?.kind === "confirm") {
-      const { card, revision } = handoff;
+      const { card, revision, framed } = handoff;
       const began = session;
       handoff = undefined;
-      void confirmations.signed(card, revision, signed).then(({ asked, outcome }) => {
+      void confirmations.signed(card, revision, signed, framed).then(({ asked, outcome }) => {
         if (began !== session) return;
         forms.done(asked, outcome);
         layer.raise();
@@ -147,9 +157,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();
-  signed = handoff ? browser.fragment() : "";
+  signed = handoff || browser.unlocking ? browser.fragment() : "";
   if (signed === "") handoff = undefined;
   if (handoff?.kind === "sign_in") await browser.door({ signed });
+  // A device's shell sent its browser here with a ticket: 32 bytes, used once, and never kept.
+  else if (!handoff && /^[A-Za-z0-9_-]{43}$/.test(signed)) await browser.unlock(signed);
   sync.start();
   return layer;
 }

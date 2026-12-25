@@ -63,7 +63,7 @@ export function person(page, kernel) {
   async function sign() {
     await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
     await page.call(ACCOUNT, () => document.getElementById("sign").click());
-    await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/login" && document.querySelector("iframe.app") !== null);
+    await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/" && document.querySelector("iframe.app") !== null);
   }
 
   /**

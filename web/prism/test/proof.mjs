@@ -3,9 +3,10 @@
 
 // Prism's slice in a real browser, against the stub home with the headers a
 // home sends: a person signs in, stores a secret and a bot's token and pairs
-// a chat, each under a signature, sends a message and answers its card, and
-// opens the seed tincture, whose shipped files run as they are. Along the
-// way each ring is asked for what it must not have.
+// a chat, each under a signature, sends a message and answers its card,
+// opens the seed tincture, whose shipped files run as they are, answers each
+// other kind of card, is signed out, and comes back by a device's ticket.
+// Along the way each ring is asked for what it must not have.
 //
 //   node build.mjs && node test/proof.mjs
 
@@ -57,8 +58,8 @@ try {
 
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
-  assert.equal(await page.call(KERNEL, () => location.hash + document.cookie), "");
-  step("sign-in goes to the account's pages and back to /login; the fragment is cleared and no script reads the session");
+  assert.equal(await page.call(KERNEL, () => location.pathname + location.hash + document.cookie), "/");
+  step("sign-in goes to the account's pages and back; the address is the home's own, the fragment is cleared and no script reads the session");
 
   // ── Ring 2: the application's frame ────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
@@ -203,9 +204,58 @@ try {
   await page.waitFor(KERNEL, "the frame closed", () => document.querySelector("iframe.tincture") === null);
   step("the application closes the frame, and the kernel ends it");
 
-  // What the probes above provoked on purpose, a browser's own favicon request, and
-  // the seed tincture's focus at load, which a frame is not given: nothing else.
-  const provoked = /TrustedHTML|Content Security Policy|favicon\.ico|focus-without-user-activation/;
+  // ── the other kinds of card ────────────────────────────────
+  const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
+  const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
+  const request = home.raise({ kind: "frame_request", title: "Send a message as you?", verdicts: ["deny", "approve"], app: "t:local.weather-lookup:0.5.0", operation: "message.send", payload: '{"body":"hi"}' });
+  const restored = home.raise({ kind: "restore_checklist", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
+  const drawn = () => [document.querySelector("dialog.system").className, ...[...document.querySelectorAll("dialog.system > :is(p.from, code, pre), dialog.system button")].map((made) => made.textContent)];
+  await page.waitFor(KERNEL, "the ask", says, CARD, "Send an email");
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow"]);
+  assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system img")), null);
+  await answer("Send an email", "Allow once");
+  await page.waitFor(KERNEL, "the app's request", says, CARD, "Send a message as you?");
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system frame_request", "t:local.weather-lookup:0.5.0", "message.send", '{"body":"hi"}', "Deny", "Approve"]);
+  await answer("Send a message as you?", "Approve");
+  await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss"]);
+  assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
+  await page.call(KERNEL, click, "dialog.system button", "Dismiss");
+  assert.deepEqual(await Promise.all([ask, request, restored]), ["allow_once", "approve", "dismiss"]);
+  await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
+  step("an ask, an app's request and a restore's checklist are each drawn as text with their own answers, and settled by the kernel");
+
+  // ── the session ends, and comes back by a device's ticket ──
+  await page.call(APP, click, "button", "Open Weather Lookup");
+  await page.waitFor(KERNEL, "the frame", () => document.querySelector("iframe.tincture") !== null);
+  await page.call(APP, click, "button", "Add a credential");
+  await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
+  await page.call(KERNEL, (secret) => void (document.querySelector("dialog.form input[type=password]").value = secret), SECRET);
+  void home.raise({ kind: "line", title: "Send your OpenAI key?", verdicts: ["deny", "allow_once"] });
+  await page.waitFor(KERNEL, "a card over the form", says, CARD, "Send your OpenAI key?");
+  home.signOut();
+  await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  const left = () => [document.querySelectorAll("iframe").length, document.querySelectorAll("dialog[open]").length, document.querySelectorAll("dialog.form input").length, document.querySelector("header p").textContent];
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  await sleep(600);
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");
+
+  const ticket = home.ticket();
+  await page.goto(`${home.origin}/auth/device/complete#${ticket}`);
+  await page.waitFor(KERNEL, "the application, by the ticket", () => document.querySelector("iframe.app") !== null);
+  assert.equal(await page.call(KERNEL, () => location.pathname + location.hash + document.cookie + JSON.stringify(sessionStorage)), "/{}");
+  const again = await fetch(`${home.origin}/auth/device/complete`, { method: "POST", headers: { origin: home.origin, "content-type": "application/x-www-form-urlencoded" }, body: `ticket=${ticket}` });
+  assert.equal(again.status, 403);
+  await page.goto(`${home.origin}/auth/device/complete#${"A".repeat(43)}`);
+  await page.waitFor(KERNEL, "the application still, by the session", () => document.querySelector("iframe.app") !== null);
+  assert.equal(await page.call(KERNEL, () => location.pathname + location.hash), "/");
+  step("a device's ticket is redeemed once for a session, from the fragment of the page a device sends its browser to, and is kept nowhere");
+
+  // What the probes above provoked on purpose, a browser's own favicon request, the
+  // ticket that was none, and the seed tincture's focus at load, which a frame is not
+  // given: nothing else.
+  const provoked = /TrustedHTML|Content Security Policy|favicon\.ico|focus-without-user-activation|403 \(Forbidden\) \S+\/auth\/device\/complete/;
   const own = page.troubles.filter((trouble) => !provoked.test(trouble));
   assert.deepEqual(own, [], "no error of Prism's own");
   console.log(`\n${passed.length} steps passed`);

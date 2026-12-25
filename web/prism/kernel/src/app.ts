@@ -10,7 +10,7 @@ import { el } from "./dom.ts";
 import type { Filled, Forms } from "./forms.ts";
 import type { Frames } from "./frames.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
-import { type FrameBinding, type ToApp, type ToKernel, isObject, readToKernel } from "./wire/port.ts";
+import { type FrameBinding, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
 
 const kept = () => refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.");
 
@@ -22,18 +22,23 @@ export class Bridge {
   readonly #frames: Frames;
   readonly #forms: Forms;
   readonly #tell: (message: ToApp) => void;
+  #ended = false;
 
   constructor(sync: Sync, frames: Frames, forms: Forms, tell: (message: ToApp) => void) {
     this.#sync = sync;
     this.#frames = frames;
     this.#forms = forms;
-    this.#tell = tell;
+    // What an application asked is answered to it alone, and never to the one loaded after it.
+    this.#tell = (message) => void (this.#ended || tell(message));
   }
 
-  /** One message of the application's. One that is none is dropped. */
+  /** One message of the application's. One that is none is refused where it names a call, and dropped. */
   heard(data: unknown): void {
     const message = readToKernel(data);
-    if (!message) return;
+    if (!message) {
+      if (isObject(data) && count(data.id)) this.#answer(data.id, { refusal: refused("invalid_argument", "malformed", "That is no message of an application's.") });
+      return;
+    }
     switch (message.t) {
       case "op":
         return this.#answer(message.id, mayCall(message.op) ? this.#sync.call(message.op, message.args, message.idem) : { refusal: kept() });
@@ -57,12 +62,14 @@ export class Bridge {
       case "place_frame":
         return this.#frames.place(message.frame_id, message.rect, message.visible);
       case "host":
+        if (message.act === "share_form") return this.#answer(message.id, this.#form(this.#forms.share(message.arg?.subject)));
         return this.#answer(message.id, this.#form(message.act === "secret_form" ? this.#forms.secret() : this.#forms.pair()));
     }
   }
 
   /** The application is gone: its streams end with it. */
   end(): void {
+    this.#ended = true;
     for (const held of this.#streams.values()) this.#sync.unsub(held);
     this.#streams.clear();
   }

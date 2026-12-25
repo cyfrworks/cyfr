@@ -80,7 +80,7 @@ test("what the application may ask is carried, and answered to the one that aske
   ]);
 });
 
-test("a message that is none of the application's is dropped unread", async () => {
+test("a message that is none of the application's is never carried, and one that names a call is refused", async () => {
   const { bridge, told, sent } = bridged();
   for (const message of [
     null,
@@ -101,7 +101,20 @@ test("a message that is none of the application's is dropped unread", async () =
     bridge.heard(message);
   }
   await settle();
-  assert.deepEqual([told, sent()], [[], []]);
+  // Each of the six with a number of its own is told so, and nothing waits for an answer that never comes.
+  assert.deepEqual(told.map((message) => { const { t, id, refusal } = message as Json; return [t, id, refusal.class, refusal.reason, refusal.stage]; }), Array(6).fill(["ret", 1, "invalid_argument", "malformed", "surface"]));
+  assert.deepEqual(sent(), []);
+});
+
+test("an application that was replaced is told nothing more, whatever it had asked", async () => {
+  const { bridge, home, told, forms } = bridged();
+  bridge.heard({ t: "op", id: 7, op: "message.send", args: { body: "hi" }, idem: "k1" });
+  bridge.heard({ t: "host", id: 8, act: "secret_form" });
+  bridge.end();
+  home.say({ t: "ret", id: 1, ok: { sent: { seq: 4 } } });
+  (forms.dialog as unknown as FakeElement).close();
+  await settle();
+  assert.deepEqual(told, []);
 });
 
 test("a tincture opens in a frame of the kernel's, at the page the home named", async () => {
@@ -128,7 +141,7 @@ test("a tincture opens in a frame of the kernel's, at the page the home named", 
   bridge.heard({ t: "open_frame", id: 7, entry: "t:local.canvas", binding: { thread: "t", shared: "s" } });
   bridge.heard({ t: "open_frame", id: 8, entry: "t:local.canvas", binding: "thread" });
   await settle();
-  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]), [[5, "binding_not_offered"]]);
+  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[5, "binding_not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"]]);
   assert.equal(sent().length, asked);
 
   bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 10, y: 20, width: 300, height: 200 }, visible: true });
@@ -146,4 +159,27 @@ test("the application asks for a form, and learns only how it ended", async () =
   dialog.querySelectorAll("button")[0]?.click();
   await settle();
   assert.deepEqual(told, [{ t: "ret", id: 5, ok: { state: "closed" } }]);
+  // What was typed is gone with the form.
+  assert.deepEqual(dialog.all, []);
+
+  // A browser tells of a close later: a form opened in between is not the one that closed.
+  bridge.heard({ t: "host", id: 9, act: "pair_form" });
+  dialog.dispatch("close");
+  await settle();
+  assert.deepEqual([told.length, dialog.querySelectorAll("h2")[0]?.textContent], [1, "Pair a chat"]);
+  dialog.close();
+  await settle();
+  assert.deepEqual(told.splice(1), [{ t: "ret", id: 9, ok: { state: "closed" } }]);
+
+  // The share form may be handed what to share, and says nothing of who it was shared with.
+  bridge.heard({ t: "host", id: 6, act: "share_form", arg: { subject: "ent_01a09fee-045b-770b-b745-a62792bb8798" } });
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Share");
+  assert.equal(dialog.querySelectorAll("input")[0]?.value, "ent_01a09fee-045b-770b-b745-a62792bb8798");
+  bridge.heard({ t: "host", id: 7, act: "share_form", arg: { subject: "e", audience: "everyone" } });
+  bridge.heard({ t: "host", id: 8, act: "share_form" });
+  await settle();
+  assert.deepEqual(told.slice(1).map((message) => { const { id, ok, refusal } = message as Json; return [id, ok?.state ?? refusal.reason]; }), [[7, "malformed"], [6, "closed"]]);
+  dialog.close();
+  await settle();
+  assert.deepEqual(told.at(-1), { t: "ret", id: 8, ok: { state: "closed" } });
 });

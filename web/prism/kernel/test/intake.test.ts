@@ -195,3 +195,50 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
   assert.equal(home.sent.length, calls);
 });
+
+test("the share form asks what and with whom, in the kernel alone, and its call waits for the signature", async () => {
+  fakeDocument();
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const store = new FakeStore();
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const dialog = forms.dialog as unknown as FakeElement;
+  const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+  const shared = () => home.sent.filter(({ op }) => op === "share.create").map(({ args }) => args);
+
+  // What the application named is shown, and its person may share something else.
+  const filled = forms.share(ENTRY);
+  const [what, who] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
+  const [audience] = dialog.querySelectorAll("select") as [FakeElement];
+  assert.equal(what.value, ENTRY);
+  assert.deepEqual(audience.elements.map((option) => option.getAttribute("value")), ["person", "thread", "everyone"]);
+  who.value = " sam ";
+  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(shared(), [{ subject: ENTRY, audience: { person: "sam" } }]);
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: confirm });
+  assert.deepEqual(await filled, { state: "signing" });
+  assert.deepEqual([dialog.open, dialog.all], [false, []]);
+  assert.deepEqual(Object.values(JSON.parse(store.getItem("cyfr.waiting") ?? "{}")).map((asked) => (asked as Json).op), ["share.create"]);
+
+  // A shared thread's members, and everyone: one audience each, and no name where everyone is meant.
+  for (const [kind, named, sent] of [
+    ["thread", "thr_01a09fee-045b-770b-b745-a62792bb8798", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }],
+    ["everyone", "left over", "everyone"],
+  ] as const) {
+    void forms.share();
+    const [subject, name] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
+    const [chosen] = dialog.querySelectorAll("select") as [FakeElement];
+    subject.value = "t:local.weather-lookup:0.5.0";
+    name.value = named;
+    chosen.value = kind;
+    chosen.dispatch("change");
+    assert.equal(name.disabled, kind === "everyone");
+    dialog.querySelectorAll("form")[0]?.dispatch("submit");
+    assert.deepEqual(shared().at(-1), { subject: "t:local.weather-lookup:0.5.0", audience: sent });
+  }
+
+  // Signed for and made again, it is said by the kernel.
+  forms.done({ op: "share.create", args: { subject: ENTRY, audience: { person: "sam" } }, idem: "k" }, { ok: { shared: {} } });
+  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["Shared", ENTRY]);
+});

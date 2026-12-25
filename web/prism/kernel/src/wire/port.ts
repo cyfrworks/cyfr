@@ -26,7 +26,8 @@ export type ToKernel =
   | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
   | { t: "close_frame"; frame_id: string }
   | { t: "place_frame"; frame_id: string; rect: Rect; visible: boolean }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" };
+  | { t: "host"; id: number; act: "secret_form" | "pair_form" }
+  | { t: "host"; id: number; act: "share_form"; arg?: { subject: string } };
 
 /** The kernel to the application. */
 export type ToApp =
@@ -41,7 +42,8 @@ export type ToApp =
 export type FromFrame =
   | { t: "verb"; verb: "ready" | "close"; args: Record<string, never> }
   | { t: "verb"; verb: "title"; args: { title: string } }
-  | { t: "invoke"; id: number; ref: string; fn: string; args: object };
+  | { t: "invoke"; id: number; ref: string; fn: string; args: object }
+  | { t: "request"; id: number; operation: string; args: object };
 
 /** The home to a tincture's frame, through the kernel. */
 export type ToFrame =
@@ -53,7 +55,7 @@ type Held = Record<string, unknown>;
 
 export const isObject = (value: unknown): value is Held =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+export const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const text = (value: unknown, most: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= most;
 const only = (held: Held, ...names: string[]) => Object.keys(held).every((name) => names.includes(name));
@@ -91,7 +93,11 @@ const fromApp: Record<string, (m: Held) => boolean> = {
   close_frame: (m) => only(m, "t", "frame_id") && isFrameId(m.frame_id),
   place_frame: (m) =>
     only(m, "t", "frame_id", "rect", "visible") && isFrameId(m.frame_id) && isRect(m.rect) && typeof m.visible === "boolean",
-  host: (m) => only(m, "t", "id", "act") && count(m.id) && (m.act === "secret_form" || m.act === "pair_form"),
+  host: (m) =>
+    count(m.id) &&
+    (m.act === "share_form"
+      ? only(m, "t", "id", "act", "arg") && (m.arg === undefined || (isObject(m.arg) && only(m.arg, "subject") && text(m.arg.subject, 200)))
+      : only(m, "t", "id", "act") && (m.act === "secret_form" || m.act === "pair_form")),
 };
 
 const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
@@ -108,6 +114,7 @@ const fromFrame: Record<string, (m: Held) => boolean> = {
     reagent.test(m.ref) &&
     text(m.fn, 200) &&
     isObject(m.args),
+  request: (m) => only(m, "t", "id", "operation", "args") && count(m.id) && text(m.operation, 200) && isObject(m.args),
 };
 
 function read<Message>(shapes: Record<string, (m: Held) => boolean>, value: unknown): Message | undefined {

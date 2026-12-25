@@ -6,38 +6,11 @@
 // home's side, and contracts/vectors/rejection.json holds both.
 
 export const classes = [
-  "unauthenticated",
-  "forbidden",
-  "confirmation_required",
-  "setup_required",
-  "invalid_argument",
-  "not_found",
-  "conflict",
-  "stale",
-  "rate_limited",
-  "not_owner",
-  "unavailable",
-  "corrupt",
-  "timeout",
-  "cancelled",
-  "uncertain",
-  "internal",
+  "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale",
+  "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal",
 ] as const;
 
-export const stages = [
-  "surface",
-  "known",
-  "shaped",
-  "who",
-  "whose",
-  "where",
-  "may",
-  "room",
-  "fresh",
-  "once",
-  "recorded",
-  "handler",
-] as const;
+export const stages = ["surface", "known", "shaped", "who", "whose", "where", "may", "room", "fresh", "once", "recorded", "handler"] as const;
 
 export type Class = (typeof classes)[number];
 export type Stage = (typeof stages)[number];

@@ -45,6 +45,14 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
+  /** Every request under `/probe/` that reached the home or the account's pages: its address, and whether a session's cookie came with it. */
+  probes: { url: string; cookie: boolean }[];
+  /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
+  raise(card: Json): Promise<string>;
+  /** A device's one-time ticket, as its shell gets one over the device channel. */
+  ticket(): string;
+  /** Ends every session: each kernel is told, and no cookie is one any more. */
+  signOut(): void;
   /** Reads `dist` again, and makes every kernel connect again. */
   reload(): Promise<void>;
   close(): Promise<void>;
@@ -168,10 +176,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
+  const probes: { url: string; cookie: boolean }[] = [];
+  /** Notes a request a ring was planted to make, however it is answered. */
+  const probed = (request: IncomingMessage, at: string) => {
+    const cookie = /(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "";
+    if (request.url?.startsWith("/probe/")) probes.push({ url: `${at}${request.url}`, cookie: sessions.has(cookie) });
+  };
   const sockets = new Set<Socket>();
   const readings = new Set<Reading>();
   const sessions = new Set<string>();
   const challenges = new Set<string>();
+  const tickets = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
   const journal: { seq: number; data: Json }[] = [];
@@ -217,12 +232,15 @@ export async function stubHome(options: Options): Promise<StubHome> {
     return seq;
   }
 
-  /** Raises a line card, and resolves to what its person answered. */
-  function line(title: string, sentence: string, facts: Json[]): { card: string; verdict: Promise<string> } {
+  /** Raises a card, and resolves to what its person answered. */
+  function raise(asked: Json): { card: string; verdict: Promise<string> } {
     const card = id("card");
-    showCard({ card, revision: 1, kind: "line", state: "open", title, sentence, facts, verdicts: ["deny", "allow_once", "allow_always"] });
+    showCard({ card, revision: 1, state: "open", facts: [], ...asked });
     return { card, verdict: new Promise((resolve) => settled.set(card, resolve)) };
   }
+
+  const line = (title: string, sentence: string, facts: Json[]) =>
+    raise({ kind: "line", title, sentence, facts, verdicts: ["deny", "allow_once", "allow_always"] });
 
   function end(card: string, state: string, verdict?: string): void {
     const held = cards.get(card);
@@ -315,6 +333,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (waits) return waits;
         return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000 } } };
       }
+      case "share.create": {
+        const [[kind, who] = ["everyone", "this CYFR"]] = typeof args.audience === "object" ? Object.entries(args.audience) : [];
+        const waits = fresh(frame, "Share this", "They can use it and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${who}`)]);
+        if (waits) return waits;
+        return { ok: { shared: { share: id("shr") } } };
+      }
       case "system.settle": {
         const card = cards.get(args.card);
         if (!card || card.state !== "open" || card.revision !== args.revision || !card.verdicts.includes(args.verdict)) {
@@ -384,8 +408,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
   async function fromFrame(socket: Socket, frameId: string, msg: Json): Promise<void> {
     if (!frames.has(frameId)) return;
     if (msg.t === "close") return void frames.delete(frameId);
-    if (msg.t !== "invoke") return;
     const reply = (rest: Json) => socket.send({ t: "frame", frame_id: frameId, msg: { t: "result", id: msg.id, ...rest } });
+    if (msg.t === "request") {
+      // The one operation this home lets an app ask for: its person sees the exact call, and it is made once they approve.
+      if (msg.operation !== "message.send") return reply({ refusal: refusal("forbidden", "not_requestable", "An app may not ask for that.", "may") });
+      const payload = JSON.stringify(msg.args);
+      const asked = raise({ kind: "frame_request", title: "Send a message as you?", facts: [fact("Body", msg.args.body, true)], verdicts: ["deny", "approve"], app: ENTRY, operation: msg.operation, payload });
+      if ((await asked.verdict) !== "approve") return reply({ refusal: refusal("forbidden", "denied", "You said no to that.", "handler") });
+      return reply(await call({ op: msg.operation, args: JSON.parse(payload), idem: asked.card }));
+    }
+    if (msg.t !== "invoke") return;
     const declared: string[] = JSON.parse(await readFile(`${options.tincture}/cyfr-manifest.json`, "utf8")).dependencies.static;
     if (!declared.includes(msg.ref)) {
       return reply({ refusal: refusal("forbidden", "undeclared", "This tincture does not name that reagent.", "may") });
@@ -455,6 +487,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   }
 
   function upgrade(request: IncomingMessage, stream: Duplex): void {
+    probed(request, origin);
     const key = request.headers["sec-websocket-key"];
     const cookie = /(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "";
     const here = request.headers.origin === origin || options.signedIn === true;
@@ -489,6 +522,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    probed(request, origin);
     const { pathname } = new URL(request.url ?? "/", origin);
     const framed = ["iframe", "frame"].includes(String(request.headers["sec-fetch-dest"]));
     const app = `/_app/${manifest.app.hash}/`;
@@ -510,7 +544,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     // No other route opens in a frame, before any session is read.
     if (framed) return void response.writeHead(403, shared).end();
 
-    if (request.method === "GET" && (pathname === "/" || pathname === "/login")) {
+    if (request.method === "GET" && ["/", "/login", "/auth/device/complete"].includes(pathname)) {
       const headers = { "content-security-policy": kernelPolicy, "cross-origin-opener-policy": "same-origin", "cache-control": "no-cache" };
       return file(response, `${options.dist}/index.html`, headers, (page) => page.replace("{{account_directory}}", accounts));
     }
@@ -534,6 +568,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
       return void response.end("{}");
     }
+    if (request.method === "POST" && pathname === "/auth/device/complete") {
+      // The ticket alone in a form, from this home's own page, spent by being read.
+      let form = "";
+      for await (const chunk of request) form += chunk;
+      const typed = request.headers["content-type"] === "application/x-www-form-urlencoded";
+      const spent = request.headers.origin === origin && typed && tickets.delete(new URLSearchParams(form).get("ticket") ?? "");
+      if (!spent) return void response.writeHead(403, shared).end();
+      const token = toBase64Url(randomBytes(32));
+      sessions.add(token);
+      return void response.writeHead(204, { ...shared, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` }).end();
+    }
     response.writeHead(404, shared).end();
   }
 
@@ -555,6 +600,7 @@ document.getElementById("sign").onclick = () => {
   const home = createServer((request, response) => void route(request, response));
   home.on("upgrade", upgrade);
   const account = createServer((request, response) => {
+    probed(request, accounts);
     const found = new URL(request.url ?? "/", accounts).pathname === "/account/sign";
     response.writeHead(found ? 200 : 404, { "content-type": TYPES.html! }).end(found ? signPage : "");
   });
@@ -566,6 +612,21 @@ document.getElementById("sign").onclick = () => {
     accounts,
     opened,
     heard,
+    probes,
+    raise: (card) => raise(card).verdict,
+    ticket() {
+      const ticket = toBase64Url(randomBytes(32));
+      tickets.add(ticket);
+      return ticket;
+    },
+    signOut() {
+      sessions.clear();
+      frames.clear();
+      for (const socket of sockets) {
+        socket.send({ t: "revoke", reason: "signed_out" });
+        socket.close();
+      }
+    },
     async reload() {
       await load();
       for (const socket of sockets) socket.close();

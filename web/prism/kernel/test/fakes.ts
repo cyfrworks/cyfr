@@ -68,8 +68,8 @@ export interface Told {
   frames: [string, unknown][];
 }
 
-/** A kernel's socket to a fake home, with what its hooks were told. */
-export function wired(): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
+/** A kernel's socket to a fake home, with what its hooks were told. It waits the whole of each wait, unless `random` says less. */
+export function wired(random = () => 1): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
   const home = new FakeHome();
   const clock = new FakeClock();
   const told: Told = { ready: [], revoked: [], connected: [], frames: [] };
@@ -79,7 +79,7 @@ export function wired(): { sync: Sync; home: FakeHome; clock: FakeClock; told: T
     connected: (is) => void told.connected.push(is),
     frame: (frameId, msg) => void told.frames.push([frameId, msg]),
   };
-  return { sync: new Sync(home.dial, hooks, clock), home, clock, told };
+  return { sync: new Sync(home.dial, hooks, clock, random), home, clock, told };
 }
 
 export class FakeStore {

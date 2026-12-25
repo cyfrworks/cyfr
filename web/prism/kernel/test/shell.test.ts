@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { elsewhere } from "../src/confirm.ts";
@@ -13,13 +14,15 @@ const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const line = { card: CARD, revision: 1, kind: "line", state: "open", title: "Send your key?", facts: [], verdicts: ["deny", "allow_once"] };
 
 /** The kernel document over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; fragment?: string } = {}) {
+async function document_(with_: { store?: FakeStore; fragment?: string; unlocking?: boolean } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
   const clock = new FakeClock();
   const store = with_.store ?? new FakeStore();
   const left: string[] = [];
   const doors: object[] = [];
+  const tickets: string[] = [];
+  let arrivals = 0;
   let fragment = with_.fragment ?? "";
   await boot({
     dial: home.dial,
@@ -33,6 +36,9 @@ async function document_(with_: { store?: FakeStore; fragment?: string } = {}) {
       return read;
     },
     door: async (body) => (doors.push(body), { request: "cmVxdWVzdA" }),
+    unlocking: with_.unlocking === true,
+    unlock: async (ticket) => (tickets.push(ticket), true),
+    arrived: () => void arrivals++,
     now: () => clock.now,
   });
   const [header, stage, form, system] = document.body.elements as [FakeElement, FakeElement, FakeElement, FakeElement];
@@ -44,7 +50,7 @@ async function document_(with_: { store?: FakeStore; fragment?: string } = {}) {
   const end = () => home.say({ t: "revoke", reason: "done" });
   /** The page of every frame the kernel ever made, mounted or not: what it would have fetched. */
   const fetched = () => document.made.filter(({ tagName }) => tagName === "iframe").map((frame) => frame.getAttribute("src"));
-  return { home, clock, store, left, doors, stage, form, system, status, signIn, frames, fetched, reading, end };
+  return { home, clock, store, left, doors, tickets, arrivals: () => arrivals, stage, form, system, status, signIn, frames, fetched, reading, end };
 }
 
 /** Opens Weather Lookup as the application would, and loads its page. */
@@ -183,6 +189,43 @@ test("a sign-in's return is exchanged at the door before the socket opens", asyn
   assert.deepEqual(kernel.doors, [{ signed: "c2lnbmVk" }]);
   assert.equal(store.getItem("cyfr.handoff"), null);
   assert.equal(kernel.home.sockets.length, 1);
+
+  // Only a session makes the page's address the home's own: with none, it stays where sign-in returns to.
+  kernel.home.last.heard.open();
+  kernel.home.say({ t: "revoke", reason: "no_session" });
+  assert.equal(kernel.arrivals(), 0);
+  kernel.signIn.click();
+  await settle();
+  const signedIn = await document_({ store, fragment: "c2lnbmVk" });
+  signedIn.home.greet();
+  assert.equal(signedIn.arrivals(), 1);
+  signedIn.end();
+});
+
+test("a device's ticket is redeemed once, before the socket opens, and only where a device sends its browser", async () => {
+  const unlock = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/device_unlock.json", import.meta.url), "utf8")).exchange;
+  // The carried vector: the ticket is the fragment of the page it is posted from, alone in a form.
+  assert.deepEqual(unlock.http.unlock_complete, { get: "/auth/device/complete", fragment: "ticket", post: "/auth/device/complete", form: ["_csrf_token", "ticket"] });
+  assert.equal(unlock.units.ticket, "base64url_unpadded");
+  const ticket = Buffer.alloc(unlock.ticket_bytes, 7).toString("base64url");
+
+  const kernel = await document_({ unlocking: true, fragment: ticket });
+  assert.deepEqual([kernel.tickets, kernel.doors, kernel.home.sockets.length], [[ticket], [], 1]);
+  assert.equal(JSON.stringify([...kernel.store.held]).includes(ticket), false);
+  kernel.home.greet();
+  assert.equal(kernel.arrivals(), 1);
+  kernel.end();
+
+  // What is no ticket is not sent, and a ticket anywhere else is not read.
+  for (const fragment of ["", `${ticket}A`, ticket.slice(1), `${ticket.slice(1)}=`, `ticket=${ticket}`.slice(0, 43), "<script>alert(1)</script>".padEnd(43, "x")]) {
+    assert.deepEqual((await document_({ unlocking: true, fragment })).tickets, [], fragment);
+  }
+  assert.deepEqual((await document_({ fragment: ticket })).tickets, []);
+  // A hand-off to the account's pages is this tab's own: what returns from it is no ticket.
+  const store = new FakeStore();
+  store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
+  const returned = await document_({ store, unlocking: true, fragment: ticket });
+  assert.deepEqual([returned.tickets, returned.doors], [[], [{ signed: ticket }]]);
 });
 
 test("a revoke with a card open and a newer application waiting never makes a frame, at any point", async () => {
@@ -222,5 +265,7 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   await settle();
   assert.deepEqual([kernel.form.shows, kernel.system.shows], shows);
   assert.deepEqual([kernel.form.open, kernel.system.open, kernel.frames(), kernel.signIn.hidden], [false, false, [], false]);
+  // What the tab kept for its person is not kept for whoever signs in next.
+  assert.deepEqual([...store.held], []);
   assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
 });

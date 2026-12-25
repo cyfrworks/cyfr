@@ -4,6 +4,7 @@
 // The kernel document: the one page at a home's own address, and what its
 // script has of the browser it runs in.
 
+import { pagesOf } from "./confirm.ts";
 import style from "./kernel.css";
 import { boot } from "./shell.ts";
 
@@ -13,6 +14,10 @@ document.adoptedStyleSheets = [sheet];
 
 // Where this home's accounts live: the page says it before any script runs.
 const directory = document.documentElement.getAttribute("data-account-directory") ?? "";
+
+/** Posts to one of the home's doors, which set the session's cookie: no script reads it. */
+const post = (path: string, type: string, body: string) =>
+  fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined);
 
 void boot({
   dial(heard) {
@@ -24,7 +29,7 @@ void boot({
   },
   clock: { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as number) },
   store: sessionStorage,
-  pages: URL.canParse(directory) ? new URL(directory).origin : "",
+  pages: pagesOf(directory),
   leave: (url) => location.assign(url),
   fragment() {
     const fragment = location.hash.slice(1);
@@ -32,17 +37,13 @@ void boot({
     return fragment;
   },
   async door(body) {
-    try {
-      const answer = await fetch("/auth/sign-in", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return answer.ok ? await answer.json() : undefined;
-    } catch {
-      return undefined;
-    }
+    const answer = await post("/auth/sign-in", "application/json", JSON.stringify(body));
+    return answer?.ok ? await answer.json().catch(() => undefined) : undefined;
+  },
+  unlocking: location.pathname === "/auth/device/complete",
+  unlock: async (ticket) => (await post("/auth/device/complete", "application/x-www-form-urlencoded", `${new URLSearchParams({ ticket })}`))?.ok === true,
+  arrived() {
+    if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
   now: () => performance.now(),
 }).then((layer) => {

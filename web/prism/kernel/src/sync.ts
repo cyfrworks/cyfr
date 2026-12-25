@@ -3,8 +3,11 @@
 
 // The one socket to the home, `/sync`: calls and their answers, streams
 // with their credit and cursors, the frames of open tinctures, and the
-// home's word that the session is over. A socket that closes or falls
-// silent is opened again, and what was asked is asked again as it was.
+// home's word that the session is over. The home writes on three lanes:
+// lane 0 (`system`) carries the cards and needs no credit, and lanes 1
+// (`interactive`) and 2 (`bulk`) send each item against credit the reader
+// gave. A socket that closes or falls silent is opened again, and what was
+// asked is asked again as it was, lane 0 first.
 
 import { utf8 } from "./bytes.ts";
 import { type Call, type Rejection, readRejection } from "./wire/rejection.ts";
@@ -66,7 +69,7 @@ interface Stream {
   stream: string;
   args: unknown;
   cursor?: Seq;
-  /** What the home may still send. Lane 0 has none and needs none. */
+  /** What the home may still send on lane 1 or 2. Lane 0 has none and needs none. */
   credit?: number;
   on: Listener;
 }
@@ -100,11 +103,13 @@ export class Sync {
   readonly #dial: Dial;
   readonly #hooks: Hooks;
   readonly #clock: Clock;
+  readonly #random: () => number;
 
-  constructor(dial: Dial, hooks: Hooks, clock: Clock) {
+  constructor(dial: Dial, hooks: Hooks, clock: Clock, random: () => number = Math.random) {
     this.#dial = dial;
     this.#hooks = hooks;
     this.#clock = clock;
+    this.#random = random;
   }
 
   /** Opens the socket, and keeps one open until `stop` or the home's revoke. */
@@ -192,6 +197,8 @@ export class Sync {
       },
     });
     this.#socket = socket;
+    // One that never opens is given up as one that fell silent is.
+    this.#heard();
   }
 
   #heard(): void {
@@ -217,7 +224,8 @@ export class Sync {
     }
     this.#hooks.connected(false);
     if (this.#stopped) return;
-    this.#again = this.#clock.after(this.#retry, () => this.#connect());
+    // Between half the wait and all of it: kernels a home dropped together do not all come back at once.
+    this.#again = this.#clock.after(this.#retry * (0.5 + this.#random() / 2), () => this.#connect());
     this.#retry = Math.min(this.#retry * 2, LAST_RETRY_MS);
   }
 
@@ -258,8 +266,10 @@ export class Sync {
         this.#ready = true;
         this.#retry = FIRST_RETRY_MS;
         this.#hooks.connected(true);
-        for (const [held, stream] of this.#streams) this.#subscribe(held, stream);
+        const streams = [...this.#streams];
+        for (const [held, stream] of streams) if (stream.credit === undefined) this.#subscribe(held, stream);
         for (const asked of this.#calls.values()) this.#ask(asked);
+        for (const [held, stream] of streams) if (stream.credit !== undefined) this.#subscribe(held, stream);
         this.#hooks.ready({ activation, session_expires, app });
         return;
       }
@@ -270,7 +280,12 @@ export class Sync {
         const stream = this.#streams.get(id);
         const seq = frame.seq;
         if (!stream || (typeof seq !== "string" && typeof seq !== "number")) return;
-        if (stream.credit !== undefined) stream.credit = Math.max(0, stream.credit - 1);
+        if (stream.credit === 0) {
+          // The home sends against credit alone. What comes past it is not the stream as it was asked for.
+          this.unsub(id);
+          return stream.on.end("gap");
+        }
+        if (stream.credit !== undefined) stream.credit--;
         stream.cursor = seq;
         stream.on.ev(seq, frame.data);
         return;

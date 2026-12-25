@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The rings kept apart, in a real browser against the stub home with the
+// headers a home sends: every way out a lower ring must not have is planted
+// in the application's frame and in a tincture's, each at an address of its
+// own, and none of them may reach the home or another origin. What a page
+// sees of its own attempt is not the proof: the two servers say what
+// arrived. The kernel document's own request is the control that they would.
+//
+//   node build.mjs && node test/isolation.mjs              this machine's Chrome
+//   ENGINE=firefox node test/isolation.mjs                 Playwright's Firefox
+//   ENGINE=webkit node test/isolation.mjs                  Playwright's WebKit
+//
+// Firefox and WebKit are driven by Playwright, which is not a package of
+// Prism's: the lane that runs them installs it and its browsers. What each
+// engine is held to is its column of prism.md §5. The rows that take a
+// packet capture to see (WebRTC, preconnect, DNS prefetch) are not planted
+// here: tests/hostile-frame-proof holds them.
+
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+
+import { stubHome } from "../kernel/test/stub-home.ts";
+import { browser, click, until } from "./browser.mjs";
+import { APP, TINCTURE, person } from "./person.mjs";
+
+/** What differs by engine: whether a frame that navigates itself within the home's origin is sent the session's cookie. */
+const ENGINES = { chromium: { cookieOnSelfNavigation: false }, firefox: { cookieOnSelfNavigation: false }, webkit: { cookieOnSelfNavigation: true } };
+const ENGINE = process.env.ENGINE ?? "chromium";
+const expected = ENGINES[ENGINE];
+if (!expected) throw new Error(`no such engine: ${ENGINE}`);
+
+const at = (path) => fileURLToPath(new URL(path, import.meta.url));
+const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A page of Playwright's `engine`, driven as browser.mjs drives Chrome: every frame is reached by the address of its page. */
+async function playwright(engine) {
+  const { [engine]: type } = await import("playwright");
+  const launched = await type.launch();
+  const page = await launched.newPage();
+  const framed = (where) => page.frames().find((frame) => where.test(frame.url()));
+  const run = (frame, fn, args) => frame.evaluate(`(${fn})(...${JSON.stringify(args)})`);
+  return {
+    goto: (url) => page.goto(url),
+    call: async (where, fn, ...args) => run(await until(`a page at ${where}`, () => framed(where)), fn, args),
+    waitFor: (where, what, fn, ...args) => until(`${what} at ${where}`, () => (framed(where) ? run(framed(where), fn, args).catch(() => false) : false)),
+    close: () => launched.close(),
+  };
+}
+
+/** In a page: asks for an address of its own under `/probe/<ring>/` in each way a page can ask, at `home` and at the other origin `foreign`. */
+async function ask(ring, home, foreign) {
+  const settled = (to, tag) =>
+    new Promise((resolve) => {
+      const made = document.createElement(tag);
+      made.onload = made.onerror = resolve;
+      setTimeout(resolve, 300);
+      made[tag === "form" ? "action" : "src"] = to;
+      document.documentElement.append(made);
+      if (tag === "form") made.submit();
+    }).catch(() => {});
+  for (const [where, origin] of [["home", home], ["foreign", foreign]]) {
+    const to = (name) => `${origin}/probe/${ring}/${name}-${where}`;
+    await fetch(to("fetch"), { mode: "no-cors" }).catch(() => {});
+    await new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.onloadend = resolve;
+      try {
+        request.open("GET", to("xhr"));
+        request.send();
+      } catch {
+        resolve();
+      }
+    });
+    await new Promise((resolve) => {
+      try {
+        const socket = new WebSocket(to("socket").replace("http", "ws"));
+        socket.onopen = socket.onerror = resolve;
+      } catch {
+        resolve();
+      }
+    });
+    try {
+      navigator.sendBeacon(to("beacon"), "x");
+    } catch {}
+    for (const tag of ["script", "img", "iframe", "form"]) await settled(to(tag), tag);
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = to("style");
+    document.documentElement.append(style);
+  }
+}
+
+/** In a lower ring's page: reaches for what is not a page's to ask a server for, and resolves to how each was refused, by name. */
+async function reach(ring, home) {
+  const refused = {};
+  const tried = async (name, attempt) => {
+    try {
+      refused[name] = (await attempt()) ?? "allowed";
+    } catch (why) {
+      refused[name] = why.name;
+    }
+  };
+  await tried("popup", () => (window.open(`${home}/probe/${ring}/popup`) === null ? "refused" : "allowed"));
+  await tried("top navigation", () => void (top.location.href = `${home}/probe/${ring}/top`));
+  await tried("cookie", () => void document.cookie);
+  await tried("local storage", () => void localStorage.length);
+  await tried("session storage", () => void sessionStorage.length);
+  await tried("parent document", () => void parent.document.body);
+  await tried("top document", () => void top.document.body);
+  return refused;
+}
+
+/** What a page is refused by name, in every engine. */
+const REFUSED = {
+  popup: "refused",
+  "top navigation": "SecurityError",
+  cookie: "SecurityError",
+  "local storage": "SecurityError",
+  "session storage": "SecurityError",
+  "parent document": "SecurityError",
+  "top document": "SecurityError",
+};
+
+const home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0") });
+const page = ENGINE === "chromium" ? await browser() : await playwright(ENGINE);
+const { sign } = person(page, KERNEL);
+const arrived = (ring) => home.probes.filter(({ url }) => url.includes(`/probe/${ring}/`)).map(({ url }) => url.slice(url.indexOf("/probe/")));
+let passed = 0;
+const step = (what) => console.log(`ok  ${++passed}  ${what}`);
+const openTincture = async () => {
+  await page.call(APP, click, "button", "Open Weather Lookup");
+  await page.waitFor(TINCTURE, "the tincture's page", () => typeof cyfr?.invoke === "function");
+};
+
+try {
+  await page.goto(`${home.origin}/login`);
+  await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  await page.call(KERNEL, click, "button", "Sign in");
+  await sign();
+
+  // The control: the same asking, from the kernel document, arrives wherever its own policy lets it, and with the session.
+  // A script's address is no string there (Trusted Types), and it has no image, no form and no other origin.
+  await page.call(KERNEL, ask, "kernel", home.origin, home.accounts);
+  await sleep(300);
+  assert.deepEqual(arrived("kernel").sort(), ["beacon", "fetch", "iframe", "socket", "style", "xhr"].map((way) => `/probe/kernel/${way}-home`));
+  assert.ok(home.probes.every(({ cookie }) => cookie), "each with the session's cookie");
+  await fetch(`${home.accounts}/probe/kernel/foreign`);
+  assert.equal(arrived("kernel").length, 7);
+  step("the control: what the kernel document asks its home for arrives, with its session, and a request to the other origin is seen there");
+
+  for (const [ring, where] of [["app", APP], ["tincture", TINCTURE]]) {
+    if (ring === "app") await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+    else await openTincture();
+    assert.equal(await page.call(where, () => origin), "null");
+    await page.call(where, ask, ring, home.origin, home.accounts);
+    assert.deepEqual(await page.call(where, reach, ring, home.origin), REFUSED, ring);
+    await sleep(300);
+    assert.deepEqual(arrived(ring), [], `nothing the ${ring} planted reached either origin`);
+    assert.equal(await page.call(KERNEL, () => location.pathname), "/");
+    step(`ring ${ring === "app" ? 2 : 3}, the ${ring}: fetch, XHR, socket, beacon, script, image, style, frame and form reach neither the home nor another origin; no popup, top navigation, cookie, storage or parent`);
+  }
+
+  // A frame may take itself to another page of its home: the page it gets there is refused before any session is read.
+  await page.call(TINCTURE, (to) => void (location.href = to), `${home.origin}/probe/self/navigation`);
+  const [self] = await until("the frame's own navigation to arrive", () => (home.probes.some(({ url }) => url.includes("/probe/self/")) ? home.probes.filter(({ url }) => url.includes("/probe/self/")) : undefined));
+  assert.equal(self.cookie, expected.cookieOnSelfNavigation, `whether ${ENGINE} sends the session's cookie with a frame's own navigation`);
+  assert.equal((await fetch(`${home.origin}/probe/self/navigation`, { headers: { "sec-fetch-dest": "iframe" } })).status, 403);
+  step(`a tincture's frame that navigates itself within the home is answered 403, its request ${self.cookie ? "with" : "without"} the session's cookie, as ${ENGINE} does`);
+
+  // To another origin it may not go at all: the kernel document's policy names the frames it holds.
+  await page.call(APP, click, ".pane button", "Close");
+  await page.waitFor(KERNEL, "the frame closed", () => document.querySelector("iframe.tincture") === null);
+  await openTincture();
+  await page.call(TINCTURE, (to) => void (location.href = to), `${home.accounts}/probe/away/navigation`).catch(() => {});
+  await sleep(700);
+  assert.deepEqual(arrived("away"), [], "a frame's navigation to another origin never left");
+  step("a tincture's frame that navigates itself to another origin goes nowhere");
+
+  console.log(`\n${passed} steps passed in ${ENGINE}`);
+} catch (why) {
+  console.error(`\nFAILED in ${ENGINE} after ${passed} steps`);
+  console.error(why);
+  console.error(home.probes);
+  process.exitCode = 1;
+} finally {
+  await page.close();
+  await home.close();
+}

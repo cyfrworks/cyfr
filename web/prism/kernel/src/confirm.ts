@@ -26,10 +26,13 @@ export interface Asked {
 }
 
 /** Why this page was left for the account's pages. */
-export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number };
+export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number; framed?: boolean };
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.pair"]);
+
+/** The origin of the account's pages a kernel document names as its directory, or "" when it names none. */
+export const pagesOf = (directory: string): string => (URL.canParse(directory) ? new URL(directory).origin : "");
 
 const WAITING = "cyfr.waiting";
 const HANDOFF = "cyfr.handoff";
@@ -86,6 +89,11 @@ export class Confirmations {
     return card in this.#waiting();
   }
 
+  /** The session is over: no call it held is made in another. */
+  clear(): void {
+    this.#store.removeItem(WAITING);
+  }
+
   /** The person said no to `card`: its call is never made. */
   forget(card: string): void {
     const { [card]: _, ...rest } = this.#waiting();
@@ -96,13 +104,15 @@ export class Confirmations {
    * Settles the card the account's pages signed, and makes its call again.
    * A signature is used up by settling, so a card whose call this tab does
    * not hold is not settled here: it stays open for the tab that does.
-   * Resolves to the call and what it was answered, or to the refusal alone.
+   * A card an app's request raised (`framed`) has no call here: the home
+   * holds it, and makes it once the card is settled. Resolves to the call
+   * and what it was answered, or to the settlement's answer alone.
    */
-  async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; outcome: Outcome }> {
+  async signed(card: string, revision: number, signed: string, framed = false): Promise<{ asked?: Asked; outcome: Outcome }> {
     const asked = this.#waiting()[card];
-    if (!asked) return { outcome: { refusal: elsewhere() } };
+    if (!asked && !framed) return { outcome: { refusal: elsewhere() } };
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
-    if ("refusal" in settled) return { outcome: settled };
+    if ("refusal" in settled || !asked) return { outcome: settled };
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
     this.forget(card);
     return { asked, outcome };

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The kernel's own forms: a new secret, and a chat to pair. They are pages
-// of the kernel document, in its top layer, so what is typed in them is
-// typed to the kernel alone. Submitting one is an ordinary call, which the
-// home answers with a card where its person has to sign.
+// The kernel's own forms: a new secret, who to share with, and a chat to
+// pair. They are pages of the kernel document, in its top layer, so what is
+// typed in them is typed to the kernel alone, and is gone when one closes.
+// Submitting one is an ordinary call, which the home answers with a card
+// where its person has to sign.
 
 import type { Asked, Confirmations, Store } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
@@ -40,13 +41,20 @@ export class Forms {
   constructor(confirmations: Confirmations, store: Store) {
     this.#confirmations = confirmations;
     this.#store = store;
-    this.dialog.addEventListener("close", () => this.#closed({ state: "closed" }));
+    this.dialog.addEventListener("close", () => {
+      // A browser says a form closed after the fact: by then another may be open, and this is not its end.
+      if (this.dialog.open) return;
+      this.#closed({ state: "closed" });
+      this.dialog.replaceChildren();
+    });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
   }
 
-  /** The session is over: whatever was being filled in is closed. */
+  /** The session is over: whatever was being filled in is closed, and what the tab kept of its person is dropped. */
   clear(): void {
     if (this.dialog.open) this.dialog.close();
+    this.dialog.replaceChildren();
+    this.#store.removeItem(ENTRIES);
   }
 
   /** Asks for a new secret, seals it and stores it. */
@@ -91,6 +99,24 @@ export class Forms {
     );
   }
 
+  /** Asks who may use `subject`, which the application may name and its person may change: one person, a shared thread's members, or everyone here. */
+  share(subject = ""): Promise<Filled> {
+    const what = el("input", { required: "", maxlength: "200", autocomplete: "off", value: subject });
+    const audience = choice([
+      ["person", "One person"],
+      ["thread", "The members of a shared thread"],
+      ["everyone", "Everyone in this CYFR"],
+    ]);
+    const who = el("input", { required: "", maxlength: "200", autocomplete: "off" });
+    audience.addEventListener("change", () => void (who.disabled = audience.value === "everyone"));
+    return this.#ask(
+      "Share",
+      "They can use it and never see what it holds. You can end the share at any time.",
+      [field("What", what), field("With", audience), field("Who, or which thread", who)],
+      () => this.#confirmations.call("share.create", { subject: what.value.trim(), audience: audience.value === "everyone" ? "everyone" : { [audience.value]: who.value.trim() } }),
+    );
+  }
+
   /** Asks which chat to pair with which bot. */
   pair(): Promise<Filled> {
     const bots = this.#entries().filter(({ kind }) => kind === "chat");
@@ -117,6 +143,8 @@ export class Forms {
       this.#say("Stored", String(asked.args.name));
     } else if (asked?.op === "channel.pair" && isObject(answer.unpaired)) {
       this.#say("Send this code to your bot", String(answer.unpaired.code));
+    } else if (asked?.op === "share.create") {
+      this.#say("Shared", String(asked.args.subject));
     }
   }
 

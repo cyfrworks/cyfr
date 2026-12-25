@@ -98,12 +98,13 @@ test("a lost socket is opened again, later each time, and asks again as it asked
   clock.advance(1);
   assert.equal(home.sockets.length, 3);
 
+  // Lane 0 is asked for first, then what was called, then the streams that are sent against credit.
   home.greet("app2");
   assert.deepEqual(home.sent, [
     { t: "hello", v: 1, resume: "act_1" },
     { t: "sub", id: 1, stream: "system.cards", args: {}, cursor: 5 },
-    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, cursor: 8, credit: 3 },
     { t: "call", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" },
+    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, cursor: 8, credit: 3 },
   ]);
   assert.equal(told.ready.at(-1)?.app, "app2");
   home.say({ t: "ret", id: 3, ok: 1 });
@@ -113,6 +114,63 @@ test("a lost socket is opened again, later each time, and asks again as it asked
   home.last.heard.close();
   clock.advance(250);
   assert.equal(home.sockets.length, 4);
+});
+
+test("the cards are asked for before every other stream, whenever each was opened", () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  sync.sub("thread.events", { thread: "t" }, { ev() {}, end() {} }, 4);
+  sync.sub("memory.list", {}, { ev() {}, end() {} }, 0);
+  sync.sub("system.cards", {}, { ev() {}, end() {} });
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.deepEqual(home.sent.slice(1).map(({ stream, credit }) => [stream, credit]), [["system.cards", undefined], ["thread.events", 4], ["memory.list", 0]]);
+});
+
+test("what the home sends past a stream's credit ends the stream as a gap, and lane 0 is never out of credit", () => {
+  const { sync, home } = wired();
+  const heard: unknown[] = [];
+  sync.start();
+  home.greet();
+  const cards = sync.sub("system.cards", {}, { ev: (seq) => heard.push(["card", seq]), end: (reason) => heard.push(reason) });
+  const thread = sync.sub("thread.events", { thread: "t" }, { ev: (seq) => heard.push(["said", seq]), end: (reason) => heard.push(reason) }, 1);
+  for (const seq of [1, 2, 3]) home.say({ t: "ev", id: cards, seq, data: {} });
+  home.say({ t: "ev", id: thread, seq: 1, data: {} });
+
+  // More credit is more to send: the stream goes on from where it was.
+  sync.credit(thread, 1);
+  home.say({ t: "ev", id: thread, seq: 2, data: {} });
+  home.say({ t: "ev", id: thread, seq: 3, data: {} });
+  home.say({ t: "ev", id: thread, seq: 4, data: {} });
+  assert.deepEqual(heard, [["card", 1], ["card", 2], ["card", 3], ["said", 1], ["said", 2], "gap"]);
+  assert.deepEqual(home.sent.slice(-2), [{ t: "credit", id: thread, n: 1 }, { t: "unsub", id: thread }]);
+});
+
+test("a wait is between half of itself and all of it, and never past eight seconds", () => {
+  for (const [random, waits] of [[0, [125, 250, 500, 1000, 2000, 4000, 4000]], [0.5, [187.5, 375]], [1, [250, 500, 1000, 2000, 4000, 8000, 8000]]] as const) {
+    const { sync, home, clock } = wired(() => random);
+    sync.start();
+    for (const [at, wait] of waits.entries()) {
+      home.last.heard.close();
+      clock.advance(wait - 0.5);
+      assert.equal(home.sockets.length, at + 1, `${random}: not before ${wait} ms`);
+      clock.advance(0.5);
+      assert.equal(home.sockets.length, at + 2, `${random}: at ${wait} ms`);
+    }
+  }
+});
+
+test("a socket that never opens is given up as a silent one is", () => {
+  const { sync, home, clock, told } = wired();
+  sync.start();
+  clock.advance(SILENCE_MS - 1);
+  assert.deepEqual([home.sockets.length, home.last.closed], [1, false]);
+  clock.advance(1);
+  assert.deepEqual([home.last.closed, told.connected], [true, [false]]);
+  clock.advance(250);
+  assert.equal(home.sockets.length, 2);
 });
 
 test("a socket that says nothing for ten seconds is taken for gone", () => {

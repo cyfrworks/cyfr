@@ -12,7 +12,8 @@
     "check": "tsc --noEmit -p .",
     "dev": "node dev.mjs",
     "measure": "node test/measure.mjs",
-    "proof": "node build.mjs && node test/proof.mjs",
+    "isolation": "node build.mjs && node test/isolation.mjs",
+    "proof": "node build.mjs && node test/proof.mjs && node test/isolation.mjs",
     "test": "npm test --prefix kernel && npm test --prefix app && npm test --prefix sdk && node build.mjs && node --test \"test/*.test.ts\""
   },
   "devDependencies": {

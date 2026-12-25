@@ -4,11 +4,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { readFileSync, readdirSync } from "node:fs";
+
 import { Frames } from "../src/frames.ts";
 import { type FakeElement, type Json, fakeDocument, settle } from "./fakes.ts";
 
 const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
 const PAGE = `/_t/${FRAME}/index.html`;
+
+/** Every operation the catalog keeps to the kernel, read from the catalog itself. */
+function kernelOnly(): string[] {
+  const catalog = new URL("../../../../contracts/catalog/", import.meta.url);
+  const kept: string[] = [];
+  for (const file of readdirSync(catalog)) {
+    let name = "";
+    for (const line of readFileSync(new URL(file, catalog), "utf8").split("\n")) {
+      name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
+      if (line === "    kernel_only: true") kept.push(name);
+    }
+  }
+  assert.ok(kept.includes("system.settle") && kept.includes("vault.put") && kept.includes("channel.pair"), kept.join());
+  return kept;
+}
 
 function managed(carried = true) {
   const stage = fakeDocument().createElement("main");
@@ -84,27 +101,49 @@ test("a frame's call is carried to the home as that frame's, and its answer come
   port.close();
 });
 
-test("a frame names no operation: what is not a frame's to say is dropped", async () => {
+test("what is not a frame's to say is never carried, and a call among it is refused by its number", async () => {
   const { sent, told, load } = managed();
   const { port, heard } = load();
   for (const message of [
     { t: "op", id: 1, op: "vault.put", args: {}, idem: "k" },
-    { t: "call", id: 1, op: "system.settle", args: { card: "c", revision: 1, verdict: "allow_always" } },
-    { t: "sub", id: 1, stream: "system.cards", args: {}, credit: 9 },
-    { t: "request", id: 1, operation: "vault.intake", args: {} },
-    { t: "request", id: 1, operation: "channel.pair", args: {} },
-    { t: "invoke", id: 1, ref: "vault.put", fn: "api#fetch", args: {} },
-    { t: "invoke", id: 1, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {}, op: "vault.put" },
-    { t: "invoke", id: 1, ref: "r:local.http:2.0.4", fn: "", args: {} },
+    { t: "call", id: 2, op: "system.settle", args: { card: "c", revision: 1, verdict: "allow_always" } },
+    { t: "sub", id: 3, stream: "system.cards", args: {}, credit: 9 },
+    { t: "invoke", id: 4, ref: "vault.put", fn: "api#fetch", args: {} },
+    { t: "invoke", id: 5, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {}, op: "vault.put" },
+    { t: "invoke", id: 6, ref: "r:local.http:2.0.4", fn: "", args: {} },
+    { t: "request", id: 7, operation: "message.send", args: "<b>" },
+    { t: "request", id: 8, operation: "message.send", args: {}, confirmation: "card_1" },
+    // With no number there is no call to answer: these are dropped.
     { t: "verb", verb: "settings", args: {} },
     { t: "verb", verb: "title", args: { title: "x", html: "<b>" } },
     { t: "frame", frame_id: FRAME, msg: {} },
+    { t: "invoke", id: -1, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {} },
+    { t: "invoke", id: "9", ref: "r:local.http:2.0.4", fn: "api#fetch", args: {} },
+    "invoke",
     null,
   ]) {
     port.postMessage(message);
   }
   await settle();
-  assert.deepEqual([sent, told, heard], [[], [], []]);
+  assert.deepEqual([sent, told], [[], []]);
+  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason, refusal.stage]), [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ["result", id, "invalid_argument", "malformed", "surface"]));
+  port.close();
+});
+
+test("an app's request for what is the kernel's alone, or nobody's, is refused here, and another is the home's to judge", async () => {
+  const { sent, load } = managed();
+  const { port, heard } = load();
+  const kept = [...kernelOnly(), "share.create", "vault.list", "__proto__", "constructor"];
+  for (const [id, operation] of kept.entries()) port.postMessage({ t: "request", id, operation, args: {} });
+  await settle();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), kept.map((_, id) => ["result", id, "forbidden", "kernel_only"]));
+
+  // One the catalog keeps from no lower ring goes to the home, which holds the list of what an app may ask.
+  const request = { t: "request", id: 40, operation: "message.send", args: { body: "hi" } };
+  port.postMessage(request);
+  await settle();
+  assert.deepEqual(sent, [[FRAME, request]]);
   port.close();
 });
 

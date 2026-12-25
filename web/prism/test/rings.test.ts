@@ -67,8 +67,9 @@ function rings(store = new FakeStore()) {
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      const framed = card.app !== undefined;
+      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
       return undefined;
     },
     state: (open, waiting) => void sys.push([open, waiting]),
@@ -108,7 +109,7 @@ function signedBy(url: string): string {
 test("the application may not reach what is the kernel's alone, over a real port", async () => {
   const { app, appEnd, end } = rings();
   const before = home.heard.length;
-  for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle"] as const) {
+  for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle", "share.create"] as const) {
     await assert.rejects(app.call(op as never, {} as never), (why: unknown) => why instanceof Refused && why.refusal.reason === "kernel_only", op);
   }
   const ended = new Promise((resolve) => app.sub("system.cards" as never, {} as never, { item() {}, end: resolve }));
@@ -220,6 +221,55 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   second.end();
 });
 
+test("a share is made in the kernel's form, with the audience its person chose, under a signature", async () => {
+  const first = rings();
+  const filled = first.app.form("share_form" as never);
+  const form = first.forms.dialog as unknown as FakeElement;
+  await until(() => form.open);
+  const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
+  what.value = "t:local.weather-lookup:0.5.0";
+  who.value = "sam";
+  form.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(await filled, { state: "signing" });
+  await first.answer("Share this", "Sign");
+  await until(() => first.left.length === 1);
+  first.end();
+
+  const second = rings(first.store);
+  const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
+  const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
+  assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: "sam" } });
+  assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
+  second.forms.done(asked, outcome);
+  assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");
+  const shares = home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "share.create");
+  assert.deepEqual(shares.map(({ idem, confirmation }) => [idem, confirmation]), [[asked?.idem, undefined], [asked?.idem, card]]);
+  second.end();
+});
+
+test("an ask and a restore's checklist come by the same stream, and are answered with their own answers", async () => {
+  const { answer, dialog, sys, end } = rings();
+  const payload = '{"to":"sam@example.com","body":"<b>green</b>"}';
+  const asked = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
+  const restored = home.raise({
+    kind: "restore_checklist",
+    title: "Your CYFR was restored",
+    sentence: "These were suspended.",
+    facts: [{ label: "Credential", value: "OpenAI", untrusted: false }],
+    verdicts: ["dismiss"],
+  });
+  await until(() => dialog.open && sys.at(-1)?.[1] === 1);
+  assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [payload]);
+  await answer("Send an email", "Always allow");
+  assert.equal(await asked, "allow_always");
+  await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "Your CYFR was restored");
+  assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss"]);
+  await answer("Your CYFR was restored", "Dismiss");
+  assert.equal(await restored, "dismiss");
+  await until(() => !dialog.open);
+  end();
+});
+
 test("a message is sent, its turn streams, and the line card it raises is settled by the kernel", async () => {
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
@@ -299,6 +349,34 @@ test("the seed tincture's call runs through its port, the kernel and the home's 
   const after = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
   await answer("Let Weather Lookup reach wttr.in?", "Allow once");
   assert.equal(((await after) as Json).ok.status, 200);
+
+  // The frame's own port, as a page that speaks for itself would use it: what it may not say is
+  // answered and never carried, and what it asks to do as its person is theirs to approve, to the letter.
+  const port = handed?.ports[0] as MessagePort;
+  const results = new Map<number, Json>();
+  port.addEventListener("message", (event) => void (event.data.t === "result" && results.set(event.data.id, event.data)));
+  const before = home.heard.length;
+  port.postMessage({ t: "invoke", id: 70, ref: "r:local.http:2.0.4" });
+  port.postMessage({ t: "request", id: 71, operation: "system.settle", args: { card: "c", revision: 1, verdict: "allow_always" } });
+  port.postMessage({ t: "request", id: 72, operation: "vault.put", args: {} });
+  port.postMessage({ t: "request", id: 73, operation: "thread.stop", args: {} });
+  port.postMessage({ t: "request", id: 74, operation: "message.send", args: { body: "From the app" } });
+  await until(() => dialog.open && dialog.querySelectorAll("h2")[0]?.textContent === "Send a message as you?");
+  const shown = dialog.querySelectorAll("p, code, pre").map((made) => made.textContent);
+  assert.deepEqual([shown[0], shown.includes("message.send"), shown.includes('{"body":"From the app"}')], ["t:local.weather-lookup:0.5.0", true, true]);
+  await answer("Send a message as you?", "Approve");
+  await until(() => results.size === 5);
+  // The message it sent started a turn, as any message does: its card is answered too.
+  await answer("Send your OpenAI key?", "Deny");
+  assert.deepEqual([70, 71, 72, 73].map((id) => [results.get(id)?.refusal.class, results.get(id)?.refusal.reason]), [
+    ["invalid_argument", "malformed"],
+    ["forbidden", "kernel_only"],
+    ["forbidden", "kernel_only"],
+    ["forbidden", "not_requestable"],
+  ]);
+  assert.match(results.get(74)?.ok.sent.message, /^msg_/);
+  const asks = home.heard.slice(before).map((text) => JSON.parse(text)).filter(({ t }) => t === "frame").map(({ msg }) => [msg.id, msg.operation]);
+  assert.deepEqual(asks, [[73, "thread.stop"], [74, "message.send"]]);
 
   // Closed by the application: the frame is gone and the home is told.
   app.closeFrame(opened.frame_id);
