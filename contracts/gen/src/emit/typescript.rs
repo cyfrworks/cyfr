@@ -5,7 +5,8 @@
 //! `web/prism/kernel/src/gen/allow/<family>.ts`.
 //!
 //! The application is given what it may ask for. An operation or a stream
-//! that is the kernel's alone is in neither.
+//! that is the kernel's alone is in neither, and nor is one that a run or a
+//! turn calls and no screen does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,17 +14,22 @@ use serde_json::{Value, json};
 
 use crate::model::{Family, Object, Type, pascal};
 
+/// Whether the kernel sends a frame's own call of it.
+fn is_forwarded(kernel_only: bool, planes: &[String]) -> bool {
+    !kernel_only && planes.iter().any(|plane| plane == "external")
+}
+
 pub fn allow(family: &Family) -> String {
     let operations: Vec<&str> = family
         .operations
         .iter()
-        .filter(|op| !op.kernel_only)
+        .filter(|op| is_forwarded(op.kernel_only, &op.planes))
         .map(|op| &*op.name)
         .collect();
     let streams: Vec<&str> = family
         .streams
         .iter()
-        .filter(|it| !it.kernel_only)
+        .filter(|it| is_forwarded(it.kernel_only, &it.planes))
         .map(|it| &*it.name)
         .collect();
     format!(
@@ -42,9 +48,13 @@ pub fn app(family: &Family) -> String {
     let operations: Vec<_> = family
         .operations
         .iter()
-        .filter(|op| !op.kernel_only)
+        .filter(|op| is_forwarded(op.kernel_only, &op.planes))
         .collect();
-    let streams: Vec<_> = family.streams.iter().filter(|it| !it.kernel_only).collect();
+    let streams: Vec<_> = family
+        .streams
+        .iter()
+        .filter(|it| is_forwarded(it.kernel_only, &it.planes))
+        .collect();
 
     let mut used = BTreeSet::new();
     let (mut calls, mut feeds) = (BTreeMap::new(), BTreeMap::new());
@@ -57,10 +67,7 @@ pub fn app(family: &Family) -> String {
             .map(|(case, kind)| format!("{{ {case}: {} }}", inline(kind, &mut used)))
             .collect();
         out += &format!("\n/** {} */\n", op.summary);
-        out += &format!(
-            "export interface {name}Args {}\n",
-            block(&op.args, &mut used)
-        );
+        out += &interface(&format!("{name}Args"), &op.args, &mut used);
         out += &format!("export type {name}Answer = {};\n", answers.join(" | "));
         call_types += &format!(
             "  {:?}: {{ args: {name}Args; answer: {name}Answer }};\n",
@@ -80,10 +87,7 @@ pub fn app(family: &Family) -> String {
     for stream in &streams {
         let name = pascal(&stream.name);
         out += &format!("\n/** {} */\n", stream.summary);
-        out += &format!(
-            "export interface {name}Subject {}\n",
-            block(&stream.subject, &mut used)
-        );
+        out += &interface(&format!("{name}Subject"), &stream.subject, &mut used);
         used.insert(stream.item.clone());
         feed_types += &format!(
             "  {:?}: {{ subject: {name}Subject; item: {} }};\n",
@@ -118,9 +122,7 @@ fn defs(family: &Family, mut waiting: BTreeSet<String>) -> String {
         let mut used = BTreeSet::new();
         let kind = family.def(&name);
         let text = match kind {
-            Type::Object(object) => {
-                format!("\nexport interface {name} {}\n", block(object, &mut used))
-            }
+            Type::Object(object) => format!("\n{}", interface(&name, object, &mut used)),
             _ => format!("\nexport type {name} = {};\n", inline(kind, &mut used)),
         };
         written.insert(name, text);
@@ -129,9 +131,11 @@ fn defs(family: &Family, mut waiting: BTreeSet<String>) -> String {
     written.into_values().collect()
 }
 
-fn block(object: &Object, used: &mut BTreeSet<String>) -> String {
+/// `object` as a type of its own. One of no members holds none: an empty
+/// interface would take anything.
+fn interface(name: &str, object: &Object, used: &mut BTreeSet<String>) -> String {
     if object.fields.is_empty() {
-        return "{}".to_owned();
+        return format!("export type {name} = Record<string, never>;\n");
     }
     let fields: Vec<String> = object
         .fields
@@ -141,7 +145,7 @@ fn block(object: &Object, used: &mut BTreeSet<String>) -> String {
             format!("  {}{mark}: {};\n", field.name, inline(&field.kind, used))
         })
         .collect();
-    format!("{{\n{}}}", fields.concat())
+    format!("export interface {name} {{\n{}}}\n", fields.concat())
 }
 
 fn inline(kind: &Type, used: &mut BTreeSet<String>) -> String {

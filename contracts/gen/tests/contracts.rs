@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What `contracts/` holds, held to itself: the catalog's examples through
+//! every surface of a home, the frames of `/sync`, what is generated in each
+//! language, and the vectors carried from where they are.
+
+#[path = "contracts/carried.rs"]
+mod carried;
+#[path = "contracts/conformance.rs"]
+mod conformance;
+#[path = "contracts/golden.rs"]
+mod golden;
+#[path = "contracts/support.rs"]
+mod support;
+#[path = "contracts/sync_wire.rs"]
+mod sync_wire;

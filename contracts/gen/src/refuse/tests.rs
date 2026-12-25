@@ -1,0 +1,1269 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A planted violation of every rule, and what refuses it.
+
+use serde_json::json;
+
+use super::*;
+use crate::load;
+
+fn schema() -> Value {
+    serde_json::from_str(include_str!("../../../schema/catalog.schema.json")).unwrap()
+}
+
+/// A family that is not refused, with one operation and one stream.
+fn base() -> Value {
+    json!({
+        "family": "thread",
+        "owner": "aqua",
+        "operations": { "thread.rename": {
+            "summary": "Rename a thread.",
+            "effect": "write",
+            "planes": ["external"],
+            "caller": "any",
+            "scope": "thread",
+            "kernel_only": false,
+            "replay": "keyed",
+            "resource": { "arg": "thread", "kind": "thread" },
+            "args": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["thread"],
+                "properties": {
+                    "thread": { "$ref": "#/$defs/ThreadRef" },
+                    "title": { "type": "string", "maxLength": 80 }
+                }
+            },
+            "answers": { "renamed": {
+                "type": "object", "additionalProperties": false, "properties": {}
+            } },
+            "words": { "title": "Rename", "labels": { "title": "Name" } }
+        } },
+        "streams": { "thread.events": {
+            "summary": "What happens in a thread.",
+            "subject": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["thread"],
+                "properties": { "thread": { "$ref": "#/$defs/ThreadRef" } }
+            },
+            "item": { "$ref": "#/$defs/Event" },
+            "lane": "interactive",
+            "kind": "journal",
+            "replay_window": { "items": 10 },
+            "planes": ["external"],
+            "caller": "any",
+            "scope": "thread",
+            "kernel_only": false
+        } },
+        "$defs": {
+            "ThreadRef": {
+                "type": "string", "maxLength": 9, "x-rust": "prima::ThreadRef",
+                "examples": ["thr_1"]
+            },
+            "Event": {
+                "type": "object", "additionalProperties": false,
+                "properties": { "at": { "type": "integer", "minimum": 0, "maximum": 9 } }
+            }
+        }
+    })
+}
+
+fn problems(value: Value) -> String {
+    load::read(&schema(), &[("thread".to_owned(), value)])
+        .err()
+        .unwrap_or_default()
+}
+
+/// Where one is planted and what is put there: nothing takes away what is.
+type Change = (String, Value);
+
+/// The base with `changes` in it.
+fn planted(changes: Vec<Change>) -> Value {
+    let mut value = base();
+    for (path, change) in changes {
+        let (parent, name) = path.rsplit_once('/').unwrap();
+        let parent = value.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+        if change.is_null() {
+            assert!(parent.remove(name).is_some(), "{path}");
+        } else {
+            parent.insert(name.to_owned(), change);
+        }
+    }
+    value
+}
+
+const OP: &str = "/operations/thread.rename";
+const STREAM: &str = "/streams/thread.events";
+
+fn op(member: &str, value: Value) -> Change {
+    (format!("{OP}/{member}"), value)
+}
+
+fn stream(member: &str, value: Value) -> Change {
+    (format!("{STREAM}/{member}"), value)
+}
+
+fn title(value: Value) -> Change {
+    op("args/properties/title", value)
+}
+
+fn sealed() -> Value {
+    json!({ "type": "object", "additionalProperties": false, "x-sealed": true })
+}
+
+fn athanor() -> Value {
+    json!({
+        "type": "string", "maxLength": 40, "x-rust": "prima::AthanorId", "examples": ["ath_1"]
+    })
+}
+
+/// Ways a value holds another.
+fn member(held: &Value) -> Value {
+    json!({ "type": "object", "additionalProperties": false, "properties": { "held": held } })
+}
+
+fn list(held: &Value) -> Value {
+    json!({ "type": "array", "maxItems": 4, "items": held })
+}
+
+fn case(held: &Value) -> Value {
+    json!({ "oneOf": [
+        {
+            "type": "object", "additionalProperties": false, "required": ["plain"],
+            "properties": { "plain": { "type": "boolean" } }
+        },
+        {
+            "type": "object", "additionalProperties": false, "required": ["held"],
+            "properties": { "held": held }
+        }
+    ] })
+}
+
+/// The one operation under another name, for a rule that is of a name.
+fn named(family: &str, owner: &str, name: &str, changes: Vec<Change>) -> String {
+    let mut value = planted(changes);
+    let mut operation = value["operations"]["thread.rename"].take();
+    // Nobody but the thread's own family has a thread to name.
+    operation["scope"] = json!("athanor");
+    let file = json!({
+        "family": family, "owner": owner, "operations": { name: operation },
+        "$defs": { "ThreadRef": value["$defs"]["ThreadRef"] }
+    });
+    load::read(&schema(), &[(family.to_owned(), file)])
+        .err()
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_base_is_not_refused() {
+    assert_eq!(problems(base()), "");
+}
+
+/// Why, what is changed, and what the refusal says: for a rule of the tables
+/// the whole of what it says.
+type Planted = (&'static str, Vec<Change>, &'static str);
+
+/// A violation of each rule of an operation.
+fn of_operations() -> Vec<Planted> {
+    let fresh = json!("credential_entry");
+    let person = || op("caller", json!("person"));
+    let kernels = || op("kernel_only", json!(true));
+    vec![
+        (
+            "cli alone",
+            vec![op("cli", json!(true))],
+            "cli needs mcp: the command line speaks nothing else",
+        ),
+        (
+            "mcp for a person",
+            vec![op("mcp", json!(true)), person()],
+            "cli and mcp need a caller that may be a key: neither presents a person",
+        ),
+        (
+            "cli for a person",
+            vec![op("cli", json!(true)), op("mcp", json!(true)), person()],
+            "cli and mcp need a caller that may be a key: neither presents a person",
+        ),
+        (
+            "mcp for nobody",
+            vec![op("mcp", json!(true)), op("caller", json!("anonymous"))],
+            "cli and mcp need a caller that may be a key: neither presents a person",
+        ),
+        (
+            "mcp on the turn plane",
+            vec![op("mcp", json!(true)), op("planes", json!(["turn"]))],
+            "mcp needs the external plane: an agent calls from no other",
+        ),
+        (
+            "kernel_only on the run plane",
+            vec![kernels(), op("planes", json!(["run"]))],
+            "kernel_only needs the external plane",
+        ),
+        (
+            "requestable and kernel_only",
+            vec![kernels(), op("requestable", json!(true))],
+            "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
+        ),
+        (
+            "requestable by a key",
+            vec![op("caller", json!("key")), op("requestable", json!(true))],
+            "requestable needs a caller that may be a person, who approves it",
+        ),
+        (
+            "requestable by nobody",
+            vec![
+                op("caller", json!("anonymous")),
+                op("requestable", json!(true)),
+            ],
+            "requestable needs a caller that may be a person, who approves it",
+        ),
+        (
+            "requestable on the turn plane",
+            vec![
+                op("planes", json!(["turn"])),
+                op("requestable", json!(true)),
+            ],
+            "requestable needs the external plane: it is done as the person who approved it",
+        ),
+        (
+            "a sealed secret from any caller",
+            vec![title(sealed()), kernels()],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one from a key",
+            vec![title(sealed()), kernels(), op("caller", json!("key"))],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one from nobody",
+            vec![title(sealed()), kernels(), op("caller", json!("anonymous"))],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one in an object",
+            vec![title(member(&sealed()))],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one in a list",
+            vec![title(list(&sealed()))],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one in a case",
+            vec![title(case(&sealed()))],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one in a case in a list in an object",
+            vec![title(member(&list(&case(&sealed()))))],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "one by way of a type in a list",
+            vec![
+                ("/$defs/Kept".into(), sealed()),
+                title(list(&json!({ "$ref": "#/$defs/Kept" }))),
+            ],
+            "an operation that takes a sealed secret needs caller: person",
+        ),
+        (
+            "a sealed secret a frame may send",
+            vec![title(sealed()), person()],
+            "an operation that takes a sealed secret needs kernel_only: true",
+        ),
+        (
+            "an unrecorded write",
+            vec![op("recorded", json!(false))],
+            "recorded: false is for a read alone",
+        ),
+        (
+            "an unrecorded destruction",
+            vec![
+                op("recorded", json!(false)),
+                op("effect", json!("destructive")),
+            ],
+            "recorded: false is for a read alone",
+        ),
+        (
+            "a read that reduces authority",
+            vec![
+                op("effect", json!("read")),
+                op("reduces_authority", json!(true)),
+            ],
+            "a read reduces no authority",
+        ),
+        (
+            "by_card elsewhere",
+            vec![op("reduces_authority", json!("by_card"))],
+            "reduces_authority: by_card is system.settle's alone",
+        ),
+        (
+            "a fresh read",
+            vec![op("effect", json!("read")), op("fresh", fresh.clone())],
+            "a read needs no confirmation",
+        ),
+        (
+            "fresh on the turn plane",
+            vec![op("planes", json!(["turn"])), op("fresh", fresh.clone())],
+            "fresh needs the external plane: nobody else can sign",
+        ),
+        (
+            "fresh without a resource",
+            vec![op("fresh", fresh.clone()), op("resource", Value::Null)],
+            "fresh needs a resource whose argument is required: the card names what is signed for",
+        ),
+        (
+            "fresh with a resource that may be left out",
+            vec![
+                op("fresh", fresh.clone()),
+                op("resource", json!({ "arg": "title", "kind": "title" })),
+            ],
+            "fresh needs a resource whose argument is required: the card names what is signed for",
+        ),
+        (
+            "fresh without a label",
+            vec![op("fresh", fresh.clone()), op("words/labels", Value::Null)],
+            "fresh needs words that label an argument: \
+             the card shows what has a label and nothing else",
+        ),
+        (
+            "a keyed read",
+            vec![op("effect", json!("read"))],
+            "a read is asked again as it is: replay: keyed is for what does something",
+        ),
+        (
+            "keyed for nobody",
+            vec![op("caller", json!("anonymous"))],
+            "replay: keyed needs a caller who is somebody: a key is its caller's own",
+        ),
+        (
+            "nobody's thread",
+            vec![op("caller", json!("anonymous"))],
+            "caller: anonymous needs scope: none: nobody has no athanor, thread or home",
+        ),
+        (
+            "a thread's scope and no thread",
+            vec![op("args/properties/thread", json!({ "type": "boolean" }))],
+            "a thread's scope needs an argument that names the thread",
+        ),
+        (
+            "a shared thread's scope and a thread of the caller's own",
+            vec![
+                op("scope", json!("shared")),
+                ("/$defs/ThreadRef/x-rust".into(), json!("prima::ThreadId")),
+            ],
+            "a thread's scope needs an argument that names the thread",
+        ),
+        (
+            "two threads",
+            vec![title(json!({ "$ref": "#/$defs/ThreadRef" }))],
+            "a call reaches one thread, and two arguments name one",
+        ),
+        (
+            "an athanor",
+            vec![title(athanor())],
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "one in a case in a list",
+            vec![title(list(&case(&athanor())))],
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "one that is called one and typed as a text",
+            vec![op(
+                "args/properties/athanor_id",
+                json!({ "type": "string", "maxLength": 40 }),
+            )],
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "a text called one in an object in a list",
+            vec![title(list(&json!({
+                "type": "object", "additionalProperties": false,
+                "properties": { "athanor": { "type": "string", "maxLength": 40 } }
+            })))],
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "a text that is written like one",
+            vec![title(json!({
+                "type": "string", "maxLength": 40, "examples": ["ath_01a09fee"]
+            }))],
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "a resource that is no argument",
+            vec![op("resource/arg", json!("other"))],
+            "resource names no argument",
+        ),
+        (
+            "a destruction without a resource",
+            vec![
+                op("effect", json!("destructive")),
+                op("resource", Value::Null),
+            ],
+            "a destructive operation needs a resource whose argument is required",
+        ),
+        (
+            "a destruction of what may be left out",
+            vec![
+                op("effect", json!("destructive")),
+                op("resource", json!({ "arg": "title", "kind": "title" })),
+            ],
+            "a destructive operation needs a resource whose argument is required",
+        ),
+        (
+            "a label for no argument",
+            vec![op("words/labels/other", json!("Other"))],
+            "words label an argument there is none of",
+        ),
+        (
+            "a sealed secret with a label",
+            vec![person(), kernels(), title(sealed())],
+            "words label a sealed secret: what has a label is shown to a person",
+        ),
+        (
+            "a label for what holds one",
+            vec![person(), kernels(), title(list(&member(&sealed())))],
+            "words label a sealed secret: what has a label is shown to a person",
+        ),
+        (
+            "a refusal among the answers",
+            vec![op(
+                "answers/refused",
+                json!({ "type": "object", "additionalProperties": false }),
+            )],
+            "an answer is called a refusal: \
+             a call that is not done answers with none of its variants",
+        ),
+        (
+            "a secret that is read back",
+            vec![op("answers/renamed", member(&sealed()))],
+            "an answer holds a sealed secret: nobody reads one back",
+        ),
+        (
+            "an accepted case that is none",
+            vec![op(
+                "cases",
+                json!([{ "why": "no thread", "args": {}, "expect": "accepted" }]),
+            )],
+            "a case is accepted, and its schema refuses it",
+        ),
+    ]
+}
+
+/// A violation of each rule of a stream.
+fn of_streams() -> Vec<Planted> {
+    let place = "subject/properties/title";
+    vec![
+        (
+            "kernel_only on the turn plane",
+            vec![
+                stream("kernel_only", json!(true)),
+                stream("planes", json!(["turn"])),
+            ],
+            "kernel_only needs the external plane",
+        ),
+        (
+            "nobody's thread",
+            vec![stream("caller", json!("anonymous"))],
+            "caller: anonymous needs scope: none: nobody has no athanor, thread or home",
+        ),
+        (
+            "a thread's scope and no thread",
+            vec![stream(
+                "subject/properties/thread",
+                json!({ "type": "boolean" }),
+            )],
+            "a thread's scope needs an argument that names the thread",
+        ),
+        (
+            "two threads",
+            vec![stream(place, json!({ "$ref": "#/$defs/ThreadRef" }))],
+            "a call reaches one thread, and two arguments name one",
+        ),
+        (
+            "an athanor",
+            vec![stream(place, member(&athanor()))],
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "a sealed secret in what it is asked with",
+            vec![stream(place, list(&sealed()))],
+            "a stream holds a sealed secret",
+        ),
+        (
+            "one in what it says",
+            vec![("/$defs/Event/properties/at".into(), sealed())],
+            "a stream holds a sealed secret",
+        ),
+        (
+            "pieces that are kept",
+            vec![stream("kind", json!("delta"))],
+            "only a journal keeps items to replay",
+        ),
+        (
+            "bytes that are kept",
+            vec![stream("kind", json!("bytes"))],
+            "only a journal keeps items to replay",
+        ),
+        (
+            "an accepted case that is none",
+            vec![stream(
+                "cases",
+                json!([{ "why": "a number", "args": { "thread": 1 }, "expect": "accepted" }]),
+            )],
+            "a case is accepted, and its schema refuses it",
+        ),
+    ]
+}
+
+#[test]
+fn what_contradicts_itself_is_refused() {
+    let of = |planted: Vec<Planted>, name: &'static str| {
+        planted
+            .into_iter()
+            .map(move |(why, changes, said)| (why, changes, format!("thread.yaml: {name}: {said}")))
+    };
+    let all = of(of_operations(), "thread.rename").chain(of(of_streams(), "thread.events"));
+    for (why, changes, said) in all {
+        let problems = problems(planted(changes));
+        assert!(problems.lines().any(|it| it == said), "{why}: {problems}");
+    }
+}
+
+/// The rules that are of one name, on the operation or the stream that has
+/// it.
+#[test]
+fn what_the_kernel_alone_sends_or_a_home_says_once_is_declared_so() {
+    let kernels = "the kernel alone sends this: it needs kernel_only: true";
+    let once = "its answer holds a secret that is said once: it needs replay: never";
+    for (family, owner, name) in [
+        ("channel", "sanctum", "channel.pair"),
+        ("key", "sanctum", "key.create"),
+        ("session", "sanctum", "session.end"),
+        ("session", "sanctum", "session.lock"),
+        ("share", "sanctum", "share.audience"),
+        ("share", "sanctum", "share.create"),
+        ("system", "sanctum", "system.answers"),
+        ("system", "sanctum", "system.forget"),
+        ("system", "sanctum", "system.settle"),
+        ("vault", "sanctum", "vault.authorize"),
+        ("vault", "sanctum", "vault.intake"),
+        ("vault", "sanctum", "vault.put"),
+    ] {
+        let refused = named(family, owner, name, vec![]);
+        assert!(refused.contains(&format!("{name}: {kernels}")), "{refused}");
+        let kernels_own = vec![op("kernel_only", json!(true)), op("replay", json!("never"))];
+        assert_eq!(named(family, owner, name, kernels_own), "", "{name}");
+    }
+    for (family, name) in [
+        ("channel", "channel.pair"),
+        ("invitation", "invitation.create"),
+        ("key", "key.create"),
+    ] {
+        for replay in ["keyed", "safe"] {
+            let said = vec![op("kernel_only", json!(true)), op("replay", json!(replay))];
+            let refused = named(family, "sanctum", name, said);
+            assert!(refused.contains(&format!("{name}: {once}")), "{refused}");
+        }
+    }
+    let mut cards = base();
+    let mut events = cards["streams"]["thread.events"].take();
+    events["scope"] = json!("athanor");
+    let mut file = json!({
+        "family": "system", "owner": "sanctum", "streams": { "system.cards": events },
+        "$defs": cards["$defs"]
+    });
+    let read = |file: &Value| load::read(&schema(), &[("system".to_owned(), file.clone())]);
+    let refused = read(&file).err().unwrap_or_default();
+    let said = "system.cards: the kernel alone reads this: it needs kernel_only: true";
+    assert!(refused.contains(said), "{refused}");
+    file["streams"]["system.cards"]["kernel_only"] = json!(true);
+    assert!(read(&file).is_ok());
+}
+
+/// What may be: each is a pair the tables could be thought to refuse.
+#[test]
+fn what_does_not_contradict_itself_is_not_refused() {
+    // A key may deny a card that no frame may answer.
+    let settles = vec![
+        op("kernel_only", json!(true)),
+        op("cli", json!(true)),
+        op("mcp", json!(true)),
+        op("reduces_authority", json!("by_card")),
+    ];
+    assert_eq!(named("system", "sanctum", "system.settle", settles), "");
+    let nobodys = vec![
+        op("caller", json!("anonymous")),
+        op("scope", json!("none")),
+        op("replay", json!("safe")),
+    ];
+    let of_a_turn = vec![
+        op("planes", json!(["turn"])),
+        op("kernel_only", Value::Null),
+    ];
+    let a_read = vec![
+        op("effect", json!("read")),
+        op("replay", json!("safe")),
+        op("recorded", json!(false)),
+    ];
+    let signed_for = vec![op("fresh", json!("credential_sharing"))];
+    let asked_for = vec![op("requestable", json!(true))];
+    // The schema has no word for what its reader holds a text to.
+    let by_hand = json!([
+        { "why": "a title of one sign", "args": { "thread": "thr_1", "title": "!" }, "expect": "refused" },
+        { "why": "no title", "args": { "thread": "thr_1" }, "expect": "accepted" }
+    ]);
+    for changes in [
+        nobodys,
+        of_a_turn,
+        a_read,
+        signed_for,
+        asked_for,
+        vec![op("cases", by_hand)],
+    ] {
+        let said = format!("{changes:?}");
+        assert_eq!(problems(planted(changes)), "", "{said}");
+    }
+}
+
+/// A rule nobody planted a violation of is one nobody has seen refuse.
+#[test]
+fn every_rule_has_a_violation_planted() {
+    let said = |planted: Vec<Planted>| -> BTreeSet<&str> {
+        planted.into_iter().map(|(.., said)| said).collect()
+    };
+    let of_a_name = [
+        "the kernel alone sends this: it needs kernel_only: true",
+        "its answer holds a secret that is said once: it needs replay: never",
+    ];
+    let mut operations = said(of_operations());
+    operations.extend(of_a_name);
+    assert_eq!(
+        operations,
+        OF_OPERATIONS.iter().map(|(why, _)| *why).collect()
+    );
+    let mut streams = said(of_streams());
+    streams.insert("the kernel alone reads this: it needs kernel_only: true");
+    assert_eq!(streams, OF_STREAMS.iter().map(|(why, _)| *why).collect());
+}
+
+/// Whatever the schema requires is missed by its name and at its place, and
+/// so is `kernel_only` wherever a kernel could forward.
+#[test]
+fn a_field_that_is_left_out_is_never_guessed() {
+    let schema = schema();
+    let mut missed = 0;
+    for (at, declaration) in [(OP, "Operation"), (STREAM, "Stream")] {
+        let required = &schema["$defs"][declaration]["required"];
+        let mut required: Vec<&str> = required
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for named in ["planes", "caller", "scope", "summary"] {
+            assert!(required.contains(&named), "{declaration} requires {named}");
+        }
+        required.push("kernel_only");
+        for field in required {
+            let refused = problems(planted(vec![(format!("{at}/{field}"), Value::Null)]));
+            let said = format!("thread.yaml at {at}: \"{field}\" is a required property");
+            assert!(
+                refused.lines().any(|line| line == said),
+                "{field}: {refused}"
+            );
+            missed += 1;
+        }
+    }
+    // Every one that decides who may call or what a lost answer means.
+    assert_eq!(missed, 10 + 10);
+    let operation = schema["$defs"]["Operation"]["required"].to_string();
+    for named in ["effect", "replay", "args", "answers", "words"] {
+        assert!(operation.contains(named), "{named}");
+    }
+}
+
+/// A word that is none of a field's own is refused where it stands.
+#[test]
+fn a_field_has_one_of_its_own_words() {
+    for (at, member, word) in [
+        (OP, "effect", json!("delete")),
+        (OP, "planes", json!(["outside"])),
+        (OP, "planes", json!([])),
+        (OP, "planes", json!(["external", "external"])),
+        (OP, "caller", json!("admin")),
+        (OP, "scope", json!("org")),
+        (OP, "fresh", json!("always")),
+        (OP, "replay", json!("idempotent")),
+        (OP, "reduces_authority", json!("yes")),
+        (OP, "recorded", json!("true")),
+        (OP, "kernel_only", json!("no")),
+        (OP, "requestable", json!(1)),
+        (OP, "cli", json!("codex")),
+        (OP, "mcp", json!("off")),
+        (STREAM, "lane", json!("fast")),
+        (STREAM, "kind", json!("table")),
+        (STREAM, "replay_window", json!({ "items": 10_001 })),
+        (STREAM, "replay_window", json!({ "days": 1 })),
+        (STREAM, "caller", json!("frame")),
+        (STREAM, "scope", json!("thread:own")),
+    ] {
+        let refused = problems(planted(vec![(format!("{at}/{member}"), word.clone())]));
+        let place = format!("thread.yaml at {at}/{member}");
+        assert!(refused.contains(&place), "{member} {word}: {refused}");
+    }
+    let refused = problems(planted(vec![op("retention", json!(30))]));
+    assert!(refused.contains("'retention' was unexpected"), "{refused}");
+}
+
+/// What a type is not, said where it stands and by what it lacks.
+#[test]
+fn a_type_that_is_not_closed_and_bounded_is_refused() {
+    let at = "/operations/thread.rename/args/properties/title";
+    let text = |more: Value| {
+        let mut text = json!({ "type": "string", "maxLength": 9 });
+        for (name, value) in more.as_object().unwrap() {
+            text[name] = value.clone();
+        }
+        text
+    };
+    for (kind, said) in [
+        (
+            json!({ "type": "string" }),
+            "\"maxLength\" is a required property",
+        ),
+        (
+            json!({ "type": "integer", "minimum": 0 }),
+            "\"maximum\" is a required property",
+        ),
+        (
+            json!({ "type": "integer", "maximum": 0 }),
+            "\"minimum\" is a required property",
+        ),
+        (
+            json!({ "type": "integer", "minimum": -9007199254740992_i64, "maximum": 0 }),
+            "less than the minimum",
+        ),
+        (
+            json!({ "type": "integer", "minimum": 0, "maximum": 9007199254740992_i64 }),
+            "greater than the maximum",
+        ),
+        (
+            list(&json!({ "type": "string" })),
+            "\"maxLength\" is a required property",
+        ),
+        (
+            json!({ "type": "array", "items": { "type": "boolean" } }),
+            "\"maxItems\" is a required property",
+        ),
+        (
+            json!({ "type": "object" }),
+            "\"additionalProperties\" is a required property",
+        ),
+        (
+            json!({ "type": "object", "additionalProperties": true }),
+            "false was expected",
+        ),
+        (
+            json!({ "type": "object", "additionalProperties": false, "patternProperties": {} }),
+            "'patternProperties' was unexpected",
+        ),
+        (
+            json!({ "x-document": {} }),
+            "\"maxBytes\" is a required property",
+        ),
+        (
+            text(json!({ "maxLength": 1_048_577 })),
+            "greater than the maximum",
+        ),
+        (
+            text(json!({ "maxLength": 1e30 })),
+            "greater than the maximum",
+        ),
+        (text(json!({ "minLength": -1 })), "less than the minimum"),
+        (
+            text(json!({ "pattern": "^a$" })),
+            "'pattern' was unexpected",
+        ),
+        (
+            text(json!({ "x-rust": "prima::EntryId" })),
+            "\"examples\" is a required property",
+        ),
+        (json!({ "type": "null" }), "\"null\" is not one of"),
+        (
+            json!({ "type": ["string", "null"], "maxLength": 9 }),
+            "is not one of",
+        ),
+        (json!({ "type": "number" }), "\"number\" is not one of"),
+        (json!({}), "\"type\" is a required property"),
+        (
+            json!({ "type": "string", "enum": [] }),
+            "has less than 1 item",
+        ),
+        (
+            json!({ "type": "string", "enum": ["a", "a"] }),
+            "non-unique elements",
+        ),
+        (
+            json!({ "type": "string", "enum": ["a b"] }),
+            "does not match",
+        ),
+        (
+            json!({ "type": "string", "enum": ["self"] }),
+            "is not allowed",
+        ),
+        (json!({ "oneOf": [] }), "has less than 2 items"),
+        (json!({ "$ref": "#/$defs/title" }), "does not match"),
+        (json!({ "$ref": "https://example.com/a" }), "does not match"),
+        (
+            json!({ "$ref": "#/$defs/ThreadRef", "maxLength": 4 }),
+            "'maxLength' was unexpected",
+        ),
+    ] {
+        let refused = problems(planted(vec![title(kind.clone())]));
+        let lines: Vec<&str> = refused.lines().filter(|line| line.contains(at)).collect();
+        assert!(
+            lines.iter().any(|line| line.contains(said)),
+            "{kind}: {refused}"
+        );
+    }
+}
+
+/// What the schema passes and whoever reads the file would lose.
+#[test]
+fn a_name_or_a_number_nobody_would_read_is_refused() {
+    let mut twice = case(&json!({ "type": "boolean" }));
+    twice["oneOf"][1] = twice["oneOf"][0].clone();
+    let lost = json!({
+        "type": "object", "additionalProperties": false, "required": ["held", "gone"],
+        "properties": { "held": { "type": "boolean" } }
+    });
+    let other = json!({ "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["a"],
+          "properties": { "b": { "type": "boolean" } } },
+        { "type": "object", "additionalProperties": false, "required": ["c"],
+          "properties": { "c": { "type": "boolean" } } }
+    ] });
+    for (why, change, said) in [
+        (
+            "a fraction",
+            title(json!({ "type": "string", "maxLength": 80.0 })),
+            "/title/maxLength: 80.0 is written as a fraction",
+        ),
+        (
+            "a required name",
+            title(lost),
+            "/title: requires gone, and has no such property",
+        ),
+        (
+            "a case's other name",
+            title(other),
+            "/title/oneOf/0: requires a, and has no such property",
+        ),
+        (
+            "two cases of a name",
+            title(twice),
+            "/title: has two cases of the name plain",
+        ),
+        (
+            "no properties",
+            op("args/properties", Value::Null),
+            "/args: requires thread, and has no such property",
+        ),
+    ] {
+        let refused = problems(planted(vec![change]));
+        assert!(refused.contains(said), "{why}: {refused}");
+    }
+    // A case's own arguments are a call's: they may say anything.
+    let odd = json!([{
+        "why": "a fraction", "expect": "refused",
+        "args": { "thread": 0.5, "type": "object", "required": ["x"] }
+    }]);
+    assert_eq!(problems(planted(vec![op("cases", odd)])), "");
+}
+
+#[test]
+fn a_family_is_its_owners_and_its_names_are_its_own() {
+    for (why, changes, said) in [
+        (
+            "another owner's",
+            vec![("/owner".into(), json!("opus"))],
+            "opus does not own this family",
+        ),
+        (
+            "nobody's",
+            vec![("/owner".into(), json!("prima"))],
+            "\"prima\" is not one of",
+        ),
+        (
+            "no owner",
+            vec![("/owner".into(), Value::Null)],
+            "\"owner\" is a required property",
+        ),
+        (
+            "no family",
+            vec![("/family".into(), Value::Null)],
+            "\"family\" is a required property",
+        ),
+        (
+            "another family",
+            vec![("/family".into(), json!("run"))],
+            "declares another family",
+        ),
+        (
+            "nothing in it",
+            vec![
+                ("/operations".into(), Value::Null),
+                ("/streams".into(), Value::Null),
+            ],
+            "is not valid under any of the schemas",
+        ),
+        (
+            "an operation of another family",
+            vec![(
+                "/operations/run.start".into(),
+                base()["operations"]["thread.rename"].clone(),
+            )],
+            "run.start is not of this family",
+        ),
+        (
+            "a stream of another family",
+            vec![(
+                "/streams/run.events".into(),
+                base()["streams"]["thread.events"].clone(),
+            )],
+            "run.events is not of this family",
+        ),
+        (
+            "an operation and a stream of one name",
+            vec![(
+                "/operations/thread.events".into(),
+                base()["operations"]["thread.rename"].clone(),
+            )],
+            "thread.events is both an operation and a stream",
+        ),
+        (
+            "a reference to nothing",
+            vec![stream("item/$ref", json!("#/$defs/Lost"))],
+            "$defs has no Lost",
+        ),
+        (
+            "a type nothing refers to",
+            vec![("/$defs/Spare".into(), json!({ "type": "boolean" }))],
+            "nothing refers to $defs' Spare",
+        ),
+        (
+            "a type that holds itself",
+            vec![(
+                "/$defs/Event/properties/at".into(),
+                json!({ "$ref": "#/$defs/Event" }),
+            )],
+            "$defs' Event holds itself",
+        ),
+        (
+            "an example out of bounds",
+            vec![("/$defs/ThreadRef/examples".into(), json!(["thr_123456789"]))],
+            "an example is outside its bounds",
+        ),
+        (
+            "a least past its most",
+            vec![title(
+                json!({ "type": "string", "minLength": 5, "maxLength": 4 }),
+            )],
+            "minLength is past maxLength",
+        ),
+        (
+            "a least number past its most",
+            vec![title(
+                json!({ "type": "integer", "minimum": 5, "maximum": 4 }),
+            )],
+            "minimum is past maximum",
+        ),
+        (
+            "more items than there may be",
+            vec![title(json!({
+                "type": "array", "minItems": 5, "maxItems": 4, "items": { "type": "boolean" }
+            }))],
+            "minItems is past maxItems",
+        ),
+        (
+            "a type of Rust's own name",
+            vec![
+                ("/$defs/String".into(), json!({ "type": "boolean" })),
+                title(json!({ "$ref": "#/$defs/String" })),
+            ],
+            "String: the generated code has a type of this name",
+        ),
+    ] {
+        let refused = problems(planted(changes));
+        assert!(refused.contains(said), "{why}: {refused}");
+    }
+    let operation = &base()["operations"]["thread.rename"];
+    for name in [
+        "thread",
+        "Thread.rename",
+        "thread.re-name",
+        "thread.a.b",
+        "thread.",
+        "thread.self",
+    ] {
+        let refused = problems(planted(vec![(
+            format!("/operations/{name}"),
+            operation.clone(),
+        )]));
+        assert!(
+            refused.contains("thread.yaml at /operations"),
+            "{name}: {refused}"
+        );
+    }
+}
+
+/// `words` are plain text, one line of it.
+#[test]
+fn words_are_plain_text() {
+    for (member, words) in [
+        ("words/title", "<b>Rename</b>"),
+        ("words/title", ""),
+        ("words/sentence", "One line\nand another"),
+        ("words/labels/title", "A bell\u{7}"),
+        ("summary", "Another\u{2028}line"),
+        ("summary", "a tab\there"),
+    ] {
+        let refused = problems(planted(vec![op(member, json!(words))]));
+        let place = format!("thread.yaml at {OP}/{member}");
+        assert!(refused.contains(&place), "{words:?}: {refused}");
+    }
+    let whole = "Every sentence’s — words, “quoted” and in 日本語.";
+    assert_eq!(
+        problems(planted(vec![op("words/sentence", json!(whole))])),
+        ""
+    );
+}
+
+/// The example of the contracts' own document, whole where it elides.
+#[test]
+fn the_documents_example_is_a_family() {
+    let share = r##"
+family: share
+owner: sanctum
+operations:
+  share.create:
+    summary: Let someone else use something of yours.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: credential_sharing
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: subject, kind: share_subject }
+    args:
+      type: object
+      additionalProperties: false
+      required: [subject, audience]
+      properties:
+        subject:  { $ref: "#/$defs/Subject" }
+        audience: { $ref: "#/$defs/Audience" }
+    answers:
+      shared:
+        type: object
+        additionalProperties: false
+        required: [id, subject, audience]
+        properties:
+          id: { $ref: "#/$defs/ShareId" }
+          subject: { $ref: "#/$defs/Subject" }
+          audience: { $ref: "#/$defs/Audience" }
+    words:
+      title: Share this
+      sentence: They can use it. It stays yours, and you can stop sharing at any time.
+      labels: { subject: What, audience: Shared with }
+  share.list:
+    summary: What you share, and what is shared with you.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    cli: true
+    mcp: true
+    args: { type: object, additionalProperties: false }
+    answers:
+      shares:
+        type: object
+        additionalProperties: false
+        required: [shares]
+        properties:
+          shares: { type: array, maxItems: 100, items: { $ref: "#/$defs/ShareId" } }
+    words: { title: Shares }
+streams:
+  share.changes:
+    summary: What becomes of what you share.
+    subject: { type: object, additionalProperties: false }
+    item: { $ref: "#/$defs/ShareChange" }
+    lane: bulk
+    kind: journal
+    replay_window: { items: 500 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+$defs:
+  ShareId: { type: string, minLength: 1, maxLength: 40 }
+  Subject:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [entry]
+        properties: { entry: { type: string, maxLength: 200 } }
+      - type: object
+        additionalProperties: false
+        required: [credential]
+        properties: { credential: { type: string, maxLength: 40 } }
+  Audience: { type: string, enum: [person, thread, everyone] }
+  ShareChange:
+    type: object
+    additionalProperties: false
+    required: [share]
+    properties: { share: { $ref: "#/$defs/ShareId" } }
+"##;
+    let file = load::yaml("share.yaml", share).unwrap();
+    let families = load::read(&schema(), &[("share".to_owned(), file)]).unwrap();
+    let list = &families[0].operations[1];
+    // What is left out is what the document says it is.
+    assert_eq!(list.name, "share.list");
+    assert!(!list.requestable && list.recorded && list.fresh.is_none());
+    assert_eq!(list.reduces_authority, "false");
+}
+
+/// `prima::id::AthanorId` is `prima::AthanorId`, and no contract may say
+/// so: what is decided by a type's name is decided by the one it has.
+#[test]
+fn a_type_of_prima_has_one_path_and_is_on_the_list() {
+    let at = "/operations/thread.rename/args/properties/title";
+    let of = |rust: &str| {
+        problems(planted(vec![title(json!({
+            "type": "string", "maxLength": 40, "x-rust": rust, "examples": ["ent_1"]
+        }))]))
+    };
+    for rust in [
+        "prima::id::AthanorId",
+        "prima::ScopeId",
+        "prima::id::ScopeId",
+        "prima::id::EntryId",
+        "::prima::AthanorId",
+        "prima::AthanorID",
+        "prima::Secret",
+        "sanctum::Found",
+        // An object's, and this is a text.
+        "prima::dest::Destination",
+        "String",
+    ] {
+        let refused = of(rust);
+        assert!(
+            refused.contains(&format!("thread.yaml at {at}")),
+            "{rust}: {refused}"
+        );
+    }
+    assert_eq!(of("prima::EntryId"), "");
+    assert!(of("prima::AthanorId").contains("names an athanor"));
+}
+
+/// The object around a case is how the case is spelled. A mark on it is
+/// one nothing would read, so there is none.
+#[test]
+fn a_mark_on_a_cases_own_object_is_refused() {
+    let at = "/operations/thread.rename/args/properties/title";
+    for (mark, value) in [
+        ("x-sealed", json!(true)),
+        ("x-rust", json!("prima::dest::Destination")),
+    ] {
+        for place in ["", "/items"] {
+            let mut case = json!({
+                "type": "object", "additionalProperties": false, "required": ["kept"],
+                "properties": { "kept": { "type": "string", "maxLength": 9 } }
+            });
+            let plain = json!({
+                "type": "object", "additionalProperties": false, "required": ["plain"],
+                "properties": { "plain": { "type": "boolean" } }
+            });
+            let held = |case: &Value| {
+                let cases = json!({ "oneOf": [plain.clone(), case.clone()] });
+                if place.is_empty() {
+                    cases
+                } else {
+                    json!({ "type": "array", "maxItems": 2, "items": cases })
+                }
+            };
+            let mut unmarked = base();
+            *unmarked.pointer_mut(at).unwrap() = held(&case);
+            assert_eq!(problems(unmarked), "", "{mark}{place}");
+            case[mark] = value.clone();
+            let mut marked = base();
+            *marked.pointer_mut(at).unwrap() = held(&case);
+            let refused = problems(marked);
+            let marked = format!("thread.yaml at {at}{place}/oneOf/1/{mark}: ");
+            assert!(refused.contains(&marked), "{mark}{place}: {refused}");
+        }
+    }
+}
+
+#[test]
+fn an_owner_past_its_ceiling_is_refused() {
+    for (owner, families, ceiling) in OWNERS {
+        let holding = |count: usize| {
+            let mut family = Family::read(&base());
+            family.name = families[0].to_owned();
+            family.owner = owner.to_owned();
+            let operation = Operation {
+                name: format!("{}.rename", family.name),
+                ..family.operations[0].clone()
+            };
+            family.operations = vec![operation; count];
+            family.streams.clear();
+            family.defs.remove("Event");
+            catalog(&[family])
+        };
+        assert_eq!(holding(ceiling), [] as [String; 0], "{owner}");
+        let past = holding(ceiling + 1);
+        assert!(
+            past[0].ends_with(&format!("its ceiling is {ceiling}")),
+            "{past:?}"
+        );
+    }
+}
+
+#[test]
+fn an_admission_route_belongs_to_one_entry() {
+    let table = json!({
+        "doors": [{ "route": "POST /mcp" }],
+        "entries": [
+            { "name": "A", "routes": ["GET /a"] },
+            { "name": "B", "routes": ["GET /a", "POST /mcp"] }
+        ]
+    });
+    assert_eq!(admission(&table).len(), 2);
+}
+
+#[test]
+fn a_member_given_twice_is_refused() {
+    for text in [
+        "a: 1\na: 2\n",
+        "operations:\n  a.b: { effect: read }\n  a.b: { effect: write }\n",
+    ] {
+        let refused = load::yaml("a.yaml", text).unwrap_err();
+        assert!(refused.contains("duplicate"), "{refused}");
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "comment": "The vectors this workspace holds to and has no copy of: every JSON file of folder, which other programs read where it is. contracts/gen (tests/contracts/carried.rs) holds this list to the folder, and to every part of the workspace that reads one. groups are the files by what they pin, each by its name without .json, and read_by the parts that are held to a group's files: a part that reads one and is not named is refused, so that whoever moves a file knows everyone who reads it. redrawn are those whose wire this workspace has a shape of its own for, which none of it takes on: no file of theirs is brought along. beside are what is in folder and is no vector.",
+  "folder": "tests/fixtures",
+  "groups": [
+    {"pins": "What the control plane and Locus say to each other", "read_by": ["crates/prima", "crates/opus", "crates/compendium"], "files": ["authority_wire", "guest_error", "host_api", "instance_wire", "keeper_protocol", "locus_pool", "locus_roles", "locus_settings", "locus_test_control", "runner_control", "runner_relay", "wire_json", "worker_api", "worker_auth"]},
+    {"pins": "Builds, programs and their drivers", "read_by": ["crates/prima", "crates/opus"], "files": ["brain_wire", "browser_frames", "locus_backends", "locus_builds", "program_logins"]},
+    {"pins": "Entries, reagents and pages", "read_by": ["crates/prima", "crates/compendium", "crates/aqua-core", "crates/aqua", "web/prism"], "files": ["canvas_shape", "cards_stream", "entry_refs", "feed", "json_form", "layout", "model_chat", "prose_links", "reagent_features", "tincture_wire"]},
+    {"pins": "Identity and devices", "read_by": ["crates/prima", "crates/sanctum", "web/prism", "scripts/v2"], "files": ["addresses", "app_sign_in", "confirm_words", "confirmation", "confirmation_pending", "device", "device_cert", "device_unlock", "directory_wire", "identity", "invitation_qr", "login_directory", "recovery_code", "registry_wire", "sign_in"]},
+    {"pins": "The machine and the link", "read_by": ["crates/prima", "crates/cyfrd", "enterprise"], "files": ["access", "desktop-process", "link", "link_code", "release_manifest", "restore_barrier"]},
+    {"pins": "What an agent speaks", "read_by": ["crates/prima", "crates/emissary", "contracts/gen"], "files": ["mcp_wire"]},
+    {"pins": "What the command line is generated from", "read_by": [], "files": ["operation_contract"]}
+  ],
+  "redrawn": ["cards_stream", "login_directory", "operation_contract", "tincture_wire"],
+  "beside": ["residue-canary.go"]
+}

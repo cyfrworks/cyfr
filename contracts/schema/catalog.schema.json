@@ -29,9 +29,25 @@
     }
   },
   "$defs": {
-    "Word": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
-    "Name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z][a-z0-9_]{0,31}$" },
-    "Text": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\n<>]*$" },
+    "Word": {
+      "description": "One lowercase word, and none that Rust lets no name be.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "not": { "enum": ["crate", "self", "super"] }
+    },
+    "Name": {
+      "description": "`family.action`, two such words.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z][a-z0-9_]{0,31}$",
+      "not": { "pattern": "\\.(crate|self|super)$" }
+    },
+    "Text": {
+      "description": "Plain text for a person: one line, and no markup.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029<>]*$"
+    },
     "Planes": {
       "type": "array",
       "minItems": 1,
@@ -40,6 +56,38 @@
     },
     "Caller": { "enum": ["anonymous", "person", "key", "any"] },
     "Scope": { "enum": ["athanor", "shared", "thread", "home", "none"] },
+    "Fresh": {
+      "description": "The confirmation table: each change that needs its person's signature, by the word its record names it with. No home turns a row off.",
+      "enum": [
+        "channel_pairing",
+        "credential_entry",
+        "credential_issuance",
+        "credential_sharing",
+        "disk_removal",
+        "pairing_readmission",
+        "pairing_revocation",
+        "platform_admin_marking",
+        "program_definition",
+        "question_always_any",
+        "restore_reenable"
+      ]
+    },
+    "Cases": {
+      "description": "Calls written by hand, for what a type's own reader holds a value to and no schema says. Each is an example beside the generated ones.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["why", "args", "expect"],
+        "properties": {
+          "why": { "$ref": "#/$defs/Text" },
+          "args": { "type": "object" },
+          "expect": { "enum": ["accepted", "refused"] }
+        }
+      }
+    },
     "Operation": {
       "type": "object",
       "additionalProperties": false,
@@ -54,7 +102,7 @@
         "scope": { "$ref": "#/$defs/Scope" },
         "kernel_only": { "type": "boolean" },
         "requestable": { "type": "boolean", "default": false },
-        "fresh": { "enum": ["credential_entry", "channel_pairing"] },
+        "fresh": { "$ref": "#/$defs/Fresh" },
         "replay": { "enum": ["safe", "keyed", "never"] },
         "reduces_authority": { "enum": [true, false, "by_card"], "default": false },
         "recorded": { "type": "boolean", "default": true },
@@ -75,9 +123,12 @@
           "minProperties": 1,
           "propertyNames": { "$ref": "#/$defs/Word" },
           "additionalProperties": {
-            "anyOf": [{ "$ref": "#/$defs/Object" }, { "$ref": "#/$defs/Ref" }]
+            "if": { "required": ["$ref"] },
+            "then": { "$ref": "#/$defs/Ref" },
+            "else": { "$ref": "#/$defs/Object" }
           }
         },
+        "cases": { "$ref": "#/$defs/Cases" },
         "words": {
           "type": "object",
           "additionalProperties": false,
@@ -115,22 +166,68 @@
         "planes": { "$ref": "#/$defs/Planes" },
         "caller": { "$ref": "#/$defs/Caller" },
         "scope": { "$ref": "#/$defs/Scope" },
-        "kernel_only": { "type": "boolean" }
+        "kernel_only": { "type": "boolean" },
+        "cases": { "$ref": "#/$defs/Cases" }
       }
     },
     "Type": {
-      "description": "The part of JSON Schema a contract is written in. Every object is closed, and every text, number and list is bounded.",
-      "anyOf": [
-        { "$ref": "#/$defs/Ref" },
-        { "$ref": "#/$defs/Object" },
-        { "$ref": "#/$defs/String" },
-        { "$ref": "#/$defs/Enum" },
-        { "$ref": "#/$defs/Integer" },
-        { "$ref": "#/$defs/Boolean" },
-        { "$ref": "#/$defs/List" },
-        { "$ref": "#/$defs/Document" },
-        { "$ref": "#/$defs/OneOf" }
+      "description": "The part of JSON Schema a contract is written in. Every object is closed, and every text, number and list is bounded. Which one a type is decides what it is held to.",
+      "type": "object",
+      "if": { "required": ["$ref"] },
+      "then": { "$ref": "#/$defs/Ref" },
+      "else": {
+        "if": { "required": ["x-document"] },
+        "then": { "$ref": "#/$defs/Document" },
+        "else": {
+          "if": { "required": ["oneOf"] },
+          "then": { "$ref": "#/$defs/OneOf" },
+          "else": { "$ref": "#/$defs/Plain" }
+        }
+      }
+    },
+    "Plain": {
+      "description": "A type by its `type`.",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["object", "string", "integer", "boolean", "array"] } },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "object" } } },
+          "then": { "$ref": "#/$defs/Object" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } }, "required": ["enum"] },
+          "then": { "$ref": "#/$defs/Enum" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } }, "not": { "required": ["enum"] } },
+          "then": { "$ref": "#/$defs/String" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "integer" } } },
+          "then": { "$ref": "#/$defs/Integer" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "boolean" } } },
+          "then": { "$ref": "#/$defs/Boolean" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "array" } } },
+          "then": { "$ref": "#/$defs/List" }
+        }
       ]
+    },
+    "Least": { "type": "integer", "minimum": 0, "maximum": 1048576 },
+    "Most": {
+      "description": "No call holds more than 1 MiB, so nothing in one does.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "Whole": {
+      "description": "A number every language here holds exactly.",
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
     },
     "Ref": {
       "type": "object",
@@ -141,7 +238,7 @@
     "Object": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "additionalProperties", "properties"],
+      "required": ["type", "additionalProperties"],
       "properties": {
         "type": { "const": "object" },
         "additionalProperties": { "const": false },
@@ -161,8 +258,8 @@
       "required": ["type", "maxLength"],
       "properties": {
         "type": { "const": "string" },
-        "minLength": { "type": "integer", "minimum": 0 },
-        "maxLength": { "type": "integer", "minimum": 1 },
+        "minLength": { "$ref": "#/$defs/Least" },
+        "maxLength": { "$ref": "#/$defs/Most" },
         "x-rust": { "$ref": "#/$defs/RustText" },
         "examples": { "type": "array", "minItems": 1, "items": { "type": "string" } }
       },
@@ -178,8 +275,12 @@
         "prima::FrameId",
         "prima::HomeId",
         "prima::MessageId",
+        "prima::OfferId",
         "prima::PersonId",
+        "prima::RestoreId",
         "prima::RunId",
+        "prima::SessionId",
+        "prima::ShareId",
         "prima::SharedThreadId",
         "prima::StandingId",
         "prima::ThreadId",
@@ -201,7 +302,11 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" }
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+            "not": { "pattern": "^[Ss][Ee][Ll][Ff]$" }
+          }
         }
       }
     },
@@ -211,8 +316,8 @@
       "required": ["type", "minimum", "maximum"],
       "properties": {
         "type": { "const": "integer" },
-        "minimum": { "type": "integer", "minimum": -9007199254740991 },
-        "maximum": { "type": "integer", "maximum": 9007199254740991 }
+        "minimum": { "$ref": "#/$defs/Whole" },
+        "maximum": { "$ref": "#/$defs/Whole" }
       }
     },
     "Boolean": {
@@ -228,8 +333,8 @@
       "properties": {
         "type": { "const": "array" },
         "items": { "$ref": "#/$defs/Type" },
-        "minItems": { "type": "integer", "minimum": 0 },
-        "maxItems": { "type": "integer", "minimum": 1 }
+        "minItems": { "$ref": "#/$defs/Least" },
+        "maxItems": { "$ref": "#/$defs/Most" }
       }
     },
     "Document": {
@@ -242,7 +347,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["maxBytes"],
-          "properties": { "maxBytes": { "type": "integer", "minimum": 1 } }
+          "properties": { "maxBytes": { "$ref": "#/$defs/Most" } }
         }
       }
     },
