@@ -40,6 +40,10 @@ fn text_of(path: &Path) -> String {
 
 /// The document `text` spells. It is never dropped: dropping one takes as
 /// much stack as reading it, on whichever thread did.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads the deepest vector on a thread with the stack for it, and waits for it: no release build has this"
+)]
 fn parse(text: &str) -> Result<&'static Value, serde_json::Error> {
     let read = || {
         let mut reader = serde_json::Deserializer::from_str(text);

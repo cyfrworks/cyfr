@@ -23,7 +23,6 @@ mod http;
 mod intake;
 mod keyring;
 mod log;
-mod mask;
 mod policy;
 mod process;
 mod request;

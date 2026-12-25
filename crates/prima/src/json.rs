@@ -638,12 +638,69 @@ pub(crate) fn write_text(text: &str, hex: Hex, out: &mut String) {
 }
 
 /// The shortest digits that read back as `value`, its sign aside, and how
-/// many of them come before the point.
+/// many of them come before the point. Where two numbers of that many
+/// digits read back and are as near to it, they are the even one's: the
+/// choice of ECMAScript (ECMA-262, `Number::toString`) and of the carried
+/// writers.
 fn shortest(value: f64) -> (String, i32) {
-    let shortest = format!("{:e}", value.abs());
-    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
-    let digits = mantissa.chars().filter(char::is_ascii_digit).collect();
-    (digits, exponent.parse::<i32>().unwrap_or_default() + 1)
+    let value = value.abs();
+    // The standard library's shortest digits are the nearest too, and of a
+    // tie the greater.
+    let nearest = format!("{value:e}");
+    let (mantissa, exponent) = nearest.split_once('e').unwrap_or((&nearest, "0"));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let point = exponent.parse::<i32>().unwrap_or_default() + 1;
+    let digits = even_of_a_tie(value, &digits, point).unwrap_or(digits);
+    (digits, point)
+}
+
+/// The even neighbour of `digits`, where `value` is exactly halfway between
+/// the two and the neighbour reads back as `value` in as many digits. None
+/// where `digits` are already the ones to write.
+fn even_of_a_tie(value: f64, digits: &str, point: i32) -> Option<String> {
+    let count = i32::try_from(digits.len()).ok()?;
+    let nearest: u128 = digits.parse().ok()?;
+    if nearest.is_multiple_of(2) {
+        return None;
+    }
+    // `value` is `nearest` times ten to this power, nearly, and exactly
+    // `odd` times two to `power`.
+    let ten = point - count;
+    let bits = value.to_bits();
+    let (fraction, biased) = (bits & ((1 << 52) - 1), (bits >> 52) & 0x7ff);
+    let (mantissa, power) = match biased {
+        0 => (fraction, -1074),
+        biased => (fraction | 1 << 52, i32::try_from(biased).ok()? - 1075),
+    };
+    if mantissa == 0 {
+        return None;
+    }
+    let zeros = mantissa.trailing_zeros();
+    let (odd, power) = (
+        u128::from(mantissa >> zeros),
+        power + i32::try_from(zeros).ok()?,
+    );
+    let five = 5u128.checked_pow(ten.unsigned_abs());
+    [nearest - 1, nearest + 1]
+        .into_iter()
+        .find(|even| {
+            // Halfway is `nearest + even` halves of ten to that power, an odd
+            // count of them: twice `value` is as many only where the powers of
+            // two agree and the odd parts do.
+            let halves = nearest + even;
+            let is_halfway = power + 1 == ten
+                && five.is_some_and(|five| {
+                    if ten >= 0 {
+                        halves.checked_mul(five) == Some(odd)
+                    } else {
+                        odd.checked_mul(five) == Some(halves)
+                    }
+                });
+            is_halfway
+                && even.to_string().len() == digits.len()
+                && format!("{even}e{ten}").parse() == Ok(value)
+        })
+        .map(|even| even.to_string())
 }
 
 fn zeros(count: i32) -> String {
@@ -1086,6 +1143,35 @@ mod tests {
         // Past a double's range, on the way in as well.
         assert!(serde_json::from_str::<Float>("1e999").is_err());
         assert_eq!(read(b"1e999"), Err(Unreadable::Number));
+    }
+
+    #[test]
+    fn a_number_halfway_between_two_spellings_is_written_as_the_even_one() {
+        // Each of the first five, given by its bits, is exactly halfway
+        // between two numbers of as few digits, and both read back as it:
+        // a count of quarters or of eighths that ends in .25, .75, .125
+        // and .375. What ECMAScript writes (Node's `JSON.stringify`) and
+        // what the carried writers write (Erlang's shortest form) are the
+        // same digits, the even ones. The last two are halfway between
+        // nothing.
+        for (bits, written) in [
+            (0x4314_3ff3_c1cb_0959, "1424953923781206.2"),
+            (0x431a_7b82_cfd4_f705, "1863537789320641.2"),
+            (0x431a_7b82_cfd4_f707, "1863537789320641.8"),
+            (0x42e4_e085_0009_c104, "183636292816392.12"),
+            (0x42e4_e085_0009_c10c, "183636292816392.38"),
+            (0x4314_3ff3_c1cb_095a, "1424953923781206.5"),
+            (0x4011_6666_6666_6666, "4.35"),
+        ] {
+            let value: f64 = f64::from_bits(bits);
+            for (value, written) in [(value, written.to_owned()), (-value, format!("-{written}"))] {
+                let value = Value::Float(Float::new(value).unwrap());
+                assert_eq!(crate::jcs::canonical(&value), Ok(written.clone()));
+                assert_eq!(write(&value), written);
+                // And they are the number's own.
+                assert_eq!(read(written.as_bytes()), Ok(value));
+            }
+        }
     }
 
     #[test]

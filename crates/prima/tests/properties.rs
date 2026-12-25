@@ -4,9 +4,10 @@
 //! What holds for any input: no parser panics, a codec reads back what it
 //! wrote, an order is an order, what a turn has read only grows, and no
 //! cut of a text lets a secret through.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::cmp::Ordering;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use ipnet::IpNet;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme, Target};
@@ -17,10 +18,14 @@ use prima::form::{Function, Type};
 use prima::json::{self, Document, Float, MAX_SAFE_INTEGER, Value};
 use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
-use prima::teller::{Control, Flow, Frame, FrameKind, Template};
+use prima::teller::{
+    Answer, Binding, Control, CredentialKind, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
+    IntakeKey, Job, MAX_FRAME_BYTES, OauthBinding, Opening, Placement, RequestHead, Sealed,
+    SendLimits, TellerRefusal, Template, VERSION, WireRefusal,
+};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, HomeId, PersonId, RunId, ScopeId, ScopeSet,
-    SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs, secret,
+    Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, PersonId, RunId, ScopeId,
+    ScopeSet, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs, secret,
 };
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
@@ -115,9 +120,24 @@ proptest! {
     }
 
     #[test]
-    fn no_frame_head_panics(head in any::<[u8; 5]>()) {
-        if let Ok((_, length)) = FrameKind::read(head) {
-            prop_assert!(length <= prima::teller::MAX_FRAME_BYTES);
+    fn a_frame_head_names_a_kind_and_a_length_within_the_bound(
+        // Half of them a length within this wire's bound: any four bytes
+        // are one all but never.
+        length in prop_oneof![0..=MAX_FRAME_BYTES as u32, any::<u32>()],
+    ) {
+        let [a, b, c, d] = length.to_be_bytes();
+        for kind in 0..=u8::MAX {
+            let known = match kind {
+                b'c' => Some(FrameKind::Control),
+                b'd' => Some(FrameKind::Data),
+                _ => None,
+            };
+            let expected = match known {
+                None => Err(WireRefusal::UnknownKind),
+                Some(_) if length as usize > MAX_FRAME_BYTES => Err(WireRefusal::TooLarge),
+                Some(kind) => Ok((kind, length as usize)),
+            };
+            prop_assert_eq!(FrameKind::read([a, b, c, d, kind]), expected, "{}", kind);
         }
     }
 
@@ -190,6 +210,50 @@ proptest! {
     }
 
     #[test]
+    fn a_canonical_number_is_the_nearest_of_its_length_and_of_two_as_near_the_even_one(
+        // An odd count of halves, quarters, eighths and so on, large
+        // enough that a double holds few of its decimals: two spellings of
+        // one length are often both the number's. And an odd count of
+        // quarters from 2^50 to 2^51, where the two are always as near.
+        (odd, halvings) in prop_oneof![
+            ((1u64 << 45..1 << 52).prop_map(|n| n * 2 + 1), 1u32..=6),
+            (1u64 << 50..1 << 51, any::<bool>())
+                .prop_map(|(whole, is_three)| (whole * 4 + if is_three { 3 } else { 1 }, 2)),
+        ],
+        is_negative in any::<bool>(),
+    ) {
+        let size = odd as f64 / f64::from(1u32 << halvings);
+        let value = if is_negative { -size } else { size };
+        let written = jcs::canonical(&Value::Float(Float::new(value).unwrap())).unwrap();
+        let spelled = written.trim_start_matches('-');
+        prop_assert_eq!(written.starts_with('-'), is_negative);
+        let (whole, decimals) = spelled.split_once('.').unwrap_or((spelled, ""));
+        let digits: u128 = format!("{whole}{decimals}").parse().unwrap();
+        let places = u32::try_from(decimals.len()).unwrap();
+        // How far `digits` is from the number, in units both are whole in:
+        // the number is `odd` over two to the `halvings`, and `digits`
+        // over ten to the `places`.
+        let away = |digits: u128| {
+            (u128::from(odd) * 10u128.pow(places)).abs_diff(digits << halvings)
+        };
+        for other in [digits - 1, digits + 1] {
+            let is_the_numbers_too = other.to_string().len() == digits.to_string().len()
+                && format!("{other}e-{places}").parse() == Ok(size);
+            if is_the_numbers_too {
+                prop_assert!(away(digits) <= away(other), "{} is nearer than {}", other, written);
+                prop_assert!(
+                    away(digits) < away(other) || digits.is_multiple_of(2),
+                    "{} is as near as {} and even",
+                    other,
+                    written
+                );
+            }
+        }
+        // And what the wires write is the same digits.
+        prop_assert_eq!(json::write(&Value::Float(Float::new(value).unwrap())), written);
+    }
+
+    #[test]
     fn a_written_document_reads_back_as_itself(value in document()) {
         let written = json::write(&value);
         let read = json::read(written.as_bytes());
@@ -219,15 +283,21 @@ proptest! {
     }
 
     #[test]
-    fn a_frame_reads_back(data in vec(any::<u8>(), 1..512), acked in any::<u64>()) {
+    fn a_frame_reads_back(
+        data in vec(any::<u8>(), 1..512),
+        // As many counts a double holds as counts it does not.
+        acked in prop_oneof![0..=MAX_SAFE_INTEGER, MAX_SAFE_INTEGER + 1..=u64::MAX],
+    ) {
         for frame in [Frame::Data(data), Frame::from(Flow::Ack { bytes: acked })] {
-            let Ok(written) = frame.write() else {
+            let written = frame.write();
+            if matches!(frame, Frame::Control(_)) && acked > MAX_SAFE_INTEGER {
                 // A count no double holds has no canonical form, and no
                 // credit comes near one.
-                prop_assert!(acked > MAX_SAFE_INTEGER);
+                prop_assert_eq!(written, Err(WireRefusal::Malformed));
                 continue;
-            };
-            let (head, payload) = written.split_at(prima::teller::FRAME_HEAD_BYTES);
+            }
+            let written = written.unwrap();
+            let (head, payload) = written.split_at(FRAME_HEAD_BYTES);
             let (kind, length) = FrameKind::read(head.try_into().unwrap()).unwrap();
             prop_assert_eq!(length, payload.len());
             prop_assert_eq!(Frame::read(kind, payload.to_vec()), Ok(frame));
@@ -235,11 +305,236 @@ proptest! {
     }
 
     #[test]
-    fn a_control_frame_is_read_from_the_bytes_it_is_written_in_alone(bytes in nearly_a_document()) {
-        if let Ok(control) = Control::decode(&bytes) {
-            prop_assert_eq!(control.encode().map(String::into_bytes), Ok(bytes));
+    fn a_control_frame_reads_back(control in control()) {
+        let payload = control.encode().unwrap();
+        prop_assert_eq!(Control::decode(payload.as_bytes()), Ok(control.clone()));
+        let frame = Frame::Control(Box::new(control));
+        let written = frame.write().unwrap();
+        let (head, payload) = written.split_at(FRAME_HEAD_BYTES);
+        let (kind, length) = FrameKind::read(head.try_into().unwrap()).unwrap();
+        prop_assert_eq!((kind, length), (FrameKind::Control, payload.len()));
+        prop_assert_eq!(Frame::read(kind, payload.to_vec()), Ok(frame));
+    }
+
+    #[test]
+    fn a_control_frame_is_read_from_the_bytes_it_is_written_in_alone(
+        control in control(),
+        at in any::<prop::sample::Index>(),
+        byte in any::<u8>(),
+    ) {
+        let written = control.encode().unwrap().into_bytes();
+        // One byte of it changed is refused, or is another frame's own
+        // bytes: a letter of a text changed for another.
+        let mut changed = written.clone();
+        let at = at.index(changed.len());
+        changed[at] = byte;
+        if let Ok(read) = Control::decode(&changed) {
+            prop_assert_eq!(read.encode().map(String::into_bytes), Ok(changed));
+        }
+        // The same document spelled another way is refused: a space after
+        // its first brace, and its last member given twice.
+        let mut spaced = written.clone();
+        spaced.insert(1, b' ');
+        prop_assert_eq!(Control::decode(&spaced), Err(WireRefusal::Malformed));
+        let mut padded = written;
+        padded.push(b'\n');
+        prop_assert_eq!(Control::decode(&padded), Err(WireRefusal::Malformed));
+    }
+
+    #[test]
+    fn a_greeting_at_another_version_is_refused_as_that(
+        home in any::<[u8; 10]>().prop_map(HomeId::mint),
+        version in "[a-z/0-9-]{0,16}",
+    ) {
+        prop_assume!(version != VERSION);
+        for greeting in [
+            Control::Job(Job::Hello { v: version.clone(), home, opening: None }),
+            Control::Answer(Answer::Hello {
+                v: version.clone(),
+                floor: None,
+                intake: IntakeKey { kid: "k".into(), public_key: "p".into() },
+            }),
+        ] {
+            let payload = greeting.encode().unwrap();
+            prop_assert_eq!(Control::decode(payload.as_bytes()), Err(WireRefusal::UnknownVersion));
         }
     }
+}
+
+/// A count a canonical document holds.
+fn count() -> impl Strategy<Value = u64> {
+    prop_oneof![0..=4u64, 0..=MAX_SAFE_INTEGER]
+}
+
+fn generation() -> impl Strategy<Value = Generation> {
+    (1..=MAX_SAFE_INTEGER).prop_map(|n| Generation::new(n).unwrap())
+}
+
+/// Any text, a quote and a letter past ASCII among it.
+fn said() -> impl Strategy<Value = String> {
+    prop_oneof!["[a-z0-9:/._-]{0,16}", "\\PC{0,8}"]
+}
+
+fn headers() -> impl Strategy<Value = Vec<(String, String)>> {
+    vec((said(), said()), 0..3)
+}
+
+fn binding() -> impl Strategy<Value = Binding> {
+    let kind = select(vec![
+        CredentialKind::ApiKey,
+        CredentialKind::Bundle,
+        CredentialKind::Oauth,
+        CredentialKind::OauthClient,
+        CredentialKind::Registry,
+        CredentialKind::Chat,
+        CredentialKind::Signing,
+    ]);
+    let oauth = (said(), said()).prop_map(|(token_endpoint, client_id)| OauthBinding {
+        token_endpoint,
+        client_id,
+    });
+    (
+        any::<[[u8; 10]; 3]>(),
+        count(),
+        kind,
+        destination(),
+        any::<bool>(),
+        proptest::option::of(oauth),
+    )
+        .prop_map(
+            |(random, revision, kind, destination, disclosable, oauth)| Binding {
+                home: HomeId::mint(random[0]),
+                athanor: AthanorId::mint(1, random[1]),
+                entry: EntryId::mint(2, random[2]),
+                revision,
+                kind,
+                destination,
+                disclosable,
+                oauth,
+            },
+        )
+}
+
+fn placement() -> impl Strategy<Value = Placement> {
+    let template = ("[a-zA-Z /]{0,8}", "[a-z/]{0,8}")
+        .prop_map(|(before, after)| Template::parse(&format!("{before}{{}}{after}")).unwrap());
+    (said(), template, 0..3u8).prop_map(|(name, template, place)| match place {
+        0 => Placement::Header { name, template },
+        1 => Placement::Query { name, template },
+        _ => Placement::Path { template },
+    })
+}
+
+fn job() -> impl Strategy<Value = Job> {
+    let opening = (any::<[u8; 10]>(), generation()).prop_map(|(random, generation)| Opening {
+        activation: Activation::mint(3, random),
+        generation,
+    });
+    let hello =
+        (any::<[u8; 10]>(), proptest::option::of(opening)).prop_map(|(home, opening)| Job::Hello {
+            v: VERSION.to_owned(),
+            home: HomeId::mint(home),
+            opening,
+        });
+    let sealed = (said(), said(), said()).prop_map(|(kid, enc, ciphertext)| Sealed {
+        kid,
+        enc,
+        ciphertext,
+    });
+    let seal =
+        (generation(), binding(), sealed).prop_map(|(generation, binding, sealed)| Job::Seal {
+            generation,
+            binding,
+            sealed,
+        });
+    let head = (select(METHODS.to_vec()), said(), headers()).prop_map(|(method, url, headers)| {
+        RequestHead {
+            method,
+            url,
+            headers,
+        }
+    });
+    let address = (any::<u128>(), any::<u32>(), any::<u16>(), any::<bool>()).prop_map(
+        |(v6, v4, port, is_v6)| {
+            let address = if is_v6 {
+                IpAddr::V6(Ipv6Addr::from(v6))
+            } else {
+                IpAddr::V4(Ipv4Addr::from(v4))
+            };
+            SocketAddr::new(address, port)
+        },
+    );
+    let limits =
+        (count(), count(), count()).prop_map(|(request, response, timeout_ms)| SendLimits {
+            request_bytes: request,
+            response_bytes: response,
+            timeout_ms,
+        });
+    let send = (
+        generation(),
+        binding(),
+        said(),
+        head,
+        address,
+        placement(),
+        limits,
+    )
+        .prop_map(
+            |(generation, binding, envelope, head, address, placement, limits)| Job::Send {
+                generation,
+                binding: Box::new(binding),
+                envelope: Envelope(envelope),
+                head,
+                address,
+                placement,
+                limits,
+            },
+        );
+    prop_oneof![hello, seal, send]
+}
+
+fn answer() -> impl Strategy<Value = Answer> {
+    let why = select(vec![
+        TellerRefusal::Malformed,
+        TellerRefusal::UnknownVersion,
+        TellerRefusal::StaleGeneration,
+        TellerRefusal::OtherHome,
+        TellerRefusal::BindingMismatch,
+        TellerRefusal::KindRefused,
+        TellerRefusal::DestinationMismatch,
+        TellerRefusal::AddressRefused,
+        TellerRefusal::HeaderRefused,
+        TellerRefusal::TooLarge,
+        TellerRefusal::Timeout,
+        TellerRefusal::TlsFailed,
+        TellerRefusal::ConnectFailed,
+        TellerRefusal::Unmaskable,
+        TellerRefusal::Internal,
+    ]);
+    prop_oneof![
+        (proptest::option::of(generation()), said(), said()).prop_map(
+            |(floor, kid, public_key)| Answer::Hello {
+                v: VERSION.to_owned(),
+                floor,
+                intake: IntakeKey { kid, public_key },
+            }
+        ),
+        said().prop_map(|envelope| Answer::Sealed {
+            envelope: Envelope(envelope)
+        }),
+        (any::<u16>(), headers()).prop_map(|(status, headers)| Answer::Head { status, headers }),
+        why.prop_map(|why| Answer::Refused { why }),
+    ]
+}
+
+/// Every kind of control frame, each as this wire writes it.
+fn control() -> impl Strategy<Value = Control> {
+    prop_oneof![
+        3 => job().prop_map(Control::Job),
+        3 => answer().prop_map(Control::Answer),
+        1 => Just(Control::Flow(Flow::End)),
+        1 => count().prop_map(|bytes| Control::Flow(Flow::Ack { bytes })),
+    ]
 }
 
 /// Text near an id's: a prefix, and 36 characters most of which a UUID
@@ -249,8 +544,10 @@ fn nearly_an_id() -> impl Strategy<Value = String> {
         "usr", "ath", "sth", "thr", "exec", "turn", "ent", "card",
     ]);
     let exact = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}";
+    let of_the_variant = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
     let near = "[0-9a-fA-F-]{34,38}";
-    (prefix, prop_oneof![exact, near]).prop_map(|(prefix, tail)| format!("{prefix}_{tail}"))
+    (prefix, prop_oneof![of_the_variant, exact, near])
+        .prop_map(|(prefix, tail)| format!("{prefix}_{tail}"))
 }
 
 macro_rules! each_id_reads_only_what_it_writes {
@@ -277,7 +574,21 @@ proptest! {
             prop_assert_eq!(scope.to_string(), text.clone());
         }
         if let Ok(thread) = ThreadRef::parse(&text) {
-            prop_assert_eq!(thread.to_string(), text);
+            prop_assert_eq!(thread.to_string(), text.clone());
+        }
+        // Whatever kind reads it, it is a UUID of version 7 and of RFC
+        // 9562's variant: the two characters that say so.
+        let is_read = [
+            PersonId::parse(&text).is_ok(),
+            RunId::parse(&text).is_ok(),
+            CardId::parse(&text).is_ok(),
+            ScopeId::parse(&text).is_ok(),
+            ThreadRef::parse(&text).is_ok(),
+        ];
+        if is_read.contains(&true) {
+            let uuid = text.rsplit('_').next().unwrap().as_bytes();
+            prop_assert_eq!(uuid[14], b'7');
+            prop_assert!(matches!(uuid[19], b'8' | b'9' | b'a' | b'b'), "{}", text);
         }
     }
 
@@ -583,9 +894,10 @@ proptest! {
         let unlisted = net::judge(address, Reach { own: &own, private_host: false });
         let listed = net::judge(address, Reach { own: &own, private_host: true });
         prop_assert_ne!(unlisted, Verdict::Private);
-        match unlisted {
-            Verdict::Refused(Blocked::Private) => prop_assert_eq!(listed, Verdict::Private),
-            other => prop_assert_eq!(listed, other),
+        if unlisted == Verdict::Refused(Blocked::Private) {
+            prop_assert_eq!(listed, Verdict::Private);
+        } else {
+            prop_assert_eq!(listed, unlisted);
         }
         // And what a home calls its own is never dialed, listed or not.
         if own.iter().any(|net| net.contains(&address)) {
@@ -730,7 +1042,7 @@ fn hex(bytes: &[u8], upper: bool) -> String {
 /// hexadecimal.
 fn known_forms(credential: &str) -> Vec<String> {
     let mut forms = vec![credential.to_owned()];
-    if credential.len() >= prima::mask::MIN_ENCODED_BYTES {
+    if credential.chars().count() >= prima::mask::MIN_ENCODED_CHARS {
         let padded = b64::encode(credential.as_bytes());
         let url = padded.replace('+', "-").replace('/', "_");
         forms.extend([
@@ -784,6 +1096,20 @@ fn cut_up<'t>(text: &'t [u8], cuts: &[prop::sample::Index]) -> Vec<&'t [u8]> {
     pieces
 }
 
+/// What a stream lets out of a text given to it in `pieces`, each
+/// beginning of which is a beginning of `in_one`, where one is given: what
+/// is out stays out.
+fn streamed(forms: &Forms, pieces: &[&[u8]], in_one: Option<&[u8]>) -> Vec<u8> {
+    let mut stream = forms.stream();
+    let mut out = Vec::new();
+    for piece in pieces {
+        out.extend(stream.push(piece));
+        assert!(in_one.is_none_or(|in_one| in_one.starts_with(&out)));
+    }
+    out.extend(stream.finish());
+    out
+}
+
 proptest! {
     #[test]
     fn no_cut_of_a_text_lets_a_credential_through(
@@ -792,26 +1118,23 @@ proptest! {
     ) {
         let secrets: Vec<&str> = credentials.iter().map(String::as_str).collect();
         let forms = Forms::of_credentials(&secrets);
+        // By either rule: the whole text searched form by form, and a
+        // stream gone through once.
         let whole = forms.whole(text.as_bytes());
+        let in_one = streamed(&forms, &[text.as_bytes()], None);
         for form in credentials.iter().flat_map(|credential| known_forms(credential)) {
-            prop_assert!(!contains(&whole, form.as_bytes()), "{:?} in {:?}", form, whole);
+            for masked in [&whole, &in_one] {
+                prop_assert!(!contains(masked, form.as_bytes()), "{:?} in {:?}", form, masked);
+            }
         }
-
-        let mut stream = forms.stream();
-        let mut out = Vec::new();
-        for piece in cut_up(text.as_bytes(), &cuts) {
-            out.extend(stream.push(piece));
-            // What is out stays out: it is the beginning of the whole.
-            prop_assert!(whole.starts_with(&out));
-        }
-        out.extend(stream.finish());
-        prop_assert_eq!(&out, &whole);
+        let in_pieces = streamed(&forms, &cut_up(text.as_bytes(), &cuts), Some(&in_one));
+        prop_assert_eq!(&in_pieces, &in_one);
 
         // Stopped short, what is held is masked and never let out.
         let mut stream = forms.stream();
         let pushed = stream.push(text.as_bytes());
-        prop_assert!(whole.starts_with(&pushed));
-        let end = if pushed.len() < whole.len() { MASK.as_bytes() } else { b"" };
+        prop_assert!(in_one.starts_with(&pushed));
+        let end = if pushed.len() < in_one.len() { MASK.as_bytes() } else { b"" };
         prop_assert_eq!(stream.cut(), end);
     }
 
@@ -831,6 +1154,7 @@ proptest! {
             Forms::of_session_values(&[&inner, &outer]),
         ] {
             prop_assert_eq!(forms.whole(text.as_bytes()), masked.as_bytes());
+            prop_assert_eq!(streamed(&forms, &[text.as_bytes()], None), masked.as_bytes());
         }
     }
 
@@ -864,22 +1188,49 @@ proptest! {
         let named: Vec<&str> = values.iter().map(String::as_str).collect();
         let forms = Forms::of_session_values(&named);
         let whole = forms.whole(text.as_bytes());
+        let in_one = streamed(&forms, &[text.as_bytes()], None);
         for value in &values {
             let last = value.rsplit(' ').next().unwrap();
             for form in [value.as_str(), last] {
                 if form.len() >= prima::mask::MIN_SESSION_VALUE_BYTES {
-                    prop_assert!(!contains(&whole, form.as_bytes()), "{:?} in {:?}", form, whole);
+                    for masked in [&whole, &in_one] {
+                        prop_assert!(!contains(masked, form.as_bytes()), "{:?} in {:?}", form, masked);
+                    }
                 }
             }
         }
-        let mut stream = forms.stream();
-        let mut out = Vec::new();
-        for piece in cut_up(text.as_bytes(), &cuts) {
-            out.extend(stream.push(piece));
-            prop_assert!(whole.starts_with(&out));
+        let in_pieces = streamed(&forms, &cut_up(text.as_bytes(), &cuts), Some(&in_one));
+        prop_assert_eq!(in_pieces, in_one);
+    }
+
+    #[test]
+    fn the_whole_text_is_masked_one_form_after_another_as_the_carried_masker_does(
+        // Values cut from one text, so that they overlap in it, and that
+        // text among others of its letters.
+        (values, text) in ("[ab]{12,16}", vec((0usize..5, 8usize..=10), 1..4)).prop_flat_map(
+            |(base, cuts)| {
+                let values: Vec<String> = cuts
+                    .into_iter()
+                    .map(|(from, length)| base[from..(from + length).min(base.len())].to_owned())
+                    .collect();
+                let piece = prop_oneof![Just(base), select(values.clone()), "[ab]{0,3}"];
+                (Just(values), vec(piece, 0..5).prop_map(|pieces| pieces.concat()))
+            },
+        ),
+    ) {
+        // The carried rule, written out apart: the longest value first, of
+        // two as long the one given first, each everywhere before the next.
+        let mut ordered: Vec<&String> = Vec::new();
+        for value in &values {
+            if !ordered.contains(&value) {
+                ordered.push(value);
+            }
         }
-        out.extend(stream.finish());
-        prop_assert_eq!(out, whole);
+        ordered.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        let expected = ordered.iter().fold(text.clone(), |text, value| text.replace(*value, MASK));
+        let named: Vec<&str> = values.iter().map(String::as_str).collect();
+        let forms = Forms::of_session_values(&named);
+        prop_assert_eq!(String::from_utf8(forms.whole(text.as_bytes())), Ok(expected));
     }
 
     #[test]

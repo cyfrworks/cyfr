@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# Fuzz targets for every parser of Prima that reads bytes from outside, and
-# for the masker, which no cut of a text may get a secret past. Each target
-# holds its parser to what the property suite holds it to
-# (`../tests/properties.rs`), for as long as it is left running:
+# Fuzz targets for every parser of Prima that reads bytes from outside, for
+# the masker, which no cut of a text may get a secret past, and for what
+# opens and verifies under a key. Each target holds what it reads to what
+# the property suite holds it to (`../tests/properties.rs`), for as long as
+# it is left running:
 #
 #   cargo install cargo-fuzz
 #   cd crates/prima && cargo +nightly fuzz run json -- -max_total_time=300
@@ -37,8 +38,29 @@ prima = { path = ".." }
 serde_json = "1.0.157"
 
 [[bin]]
+name = "b64"
+path = "fuzz_targets/b64.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "confirm"
+path = "fuzz_targets/confirm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "dest"
 path = "fuzz_targets/dest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "digest"
+path = "fuzz_targets/digest.rs"
 test = false
 doc = false
 bench = false
@@ -65,8 +87,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "identity"
+path = "fuzz_targets/identity.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "json"
 path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "locus"
+path = "fuzz_targets/locus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mac"
+path = "fuzz_targets/mac.rs"
 test = false
 doc = false
 bench = false
@@ -79,8 +122,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "model"
+path = "fuzz_targets/model.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "net"
 path = "fuzz_targets/net.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "refusal"
+path = "fuzz_targets/refusal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seal"
+path = "fuzz_targets/seal.rs"
 test = false
 doc = false
 bench = false

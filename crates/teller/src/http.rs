@@ -17,6 +17,7 @@ use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1;
 use hyper::header::{CONTENT_ENCODING, HeaderValue, TRANSFER_ENCODING};
 use hyper::{HeaderMap, Request, Response, StatusCode};
+use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
 use prima::teller::{MAX_FRAME_BYTES, TellerRefusal};
 use rustls::ClientConfig;
@@ -30,7 +31,6 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 
-use crate::mask::{Mask, Stream};
 use crate::request::Ready;
 
 /// The request's body on its way from the home to the upstream. It holds no
@@ -183,7 +183,7 @@ impl From<TellerRefusal> for Failed {
 pub(crate) struct Sending<'a, F> {
     pub(crate) ready: Ready,
     pub(crate) upload: Upload,
-    pub(crate) mask: &'a Mask,
+    pub(crate) mask: &'a Forms,
     pub(crate) tls: Arc<ClientConfig>,
     pub(crate) response_bytes: u64,
     /// Asked once the connection is made, before a byte of the request goes
@@ -282,7 +282,7 @@ fn is_encoded(headers: &HeaderMap) -> bool {
 
 /// The head with the credential masked, and without what framed the body
 /// on its way here.
-fn answer(mask: &Mask, status: StatusCode, headers: &HeaderMap) -> Said {
+fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Said {
     let headers = headers
         .iter()
         .filter(|(name, _)| !FRAMING_HEADERS.contains(&name.as_str()))
@@ -301,11 +301,11 @@ fn answer(mask: &Mask, status: StatusCode, headers: &HeaderMap) -> Said {
 
 async fn relay(
     mut body: Incoming,
-    mask: &Mask,
+    mask: &Forms,
     limit: u64,
     tell: &mpsc::Sender<Said>,
 ) -> Result<(), Failed> {
-    let mut stream = Stream::new(mask);
+    let mut stream = mask.stream();
     let mut taken = 0;
     while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
         let Ok(piece) = frame.map_err(|_| Failed::Cut)?.into_data() else {
@@ -321,7 +321,7 @@ async fn relay(
             said(tell, Said::Data(bytes)).await?;
         }
     }
-    let bytes = stream.end();
+    let bytes = stream.finish();
     if !bytes.is_empty() {
         said(tell, Said::Data(bytes)).await?;
     }

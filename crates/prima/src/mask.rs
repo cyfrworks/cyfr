@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A secret taken out of what is shown: the forms it is looked for in, and
-//! a matcher that masks each of them whole wherever the text was cut.
+//! the two ways a text is searched for them.
 //!
 //! There are two rules for what is looked for, and a caller names which:
 //!
@@ -13,10 +13,25 @@
 //!   wire masks it (`locus_backends.json`): each value and its last word,
 //!   as they are.
 //!
-//! The matcher is the same for both. At each byte it takes the longest form
-//! that begins there, so a form that holds another is masked whole, and it
-//! lets out no byte that could still begin one: what comes out of a stream
-//! is what comes out of the whole text.
+//! How a text is searched depends on whether all of it is there:
+//!
+//! - `Forms::whole` has the whole text. It takes the forms one at a time,
+//!   the longest first by its bytes and those of one length in the order
+//!   they were given, and masks a form everywhere it is found before it
+//!   looks for the next. This is the carried maskers' rule for a text
+//!   (`locusbackends.Mask`), to the byte.
+//! - `Forms::stream` has the text piece by piece and goes through it once.
+//!   At each byte it takes the longest form that begins there, and it lets
+//!   out no byte that could still begin one, so what it lets out does not
+//!   depend on where the pieces were cut. This is the carried maskers' rule
+//!   for an output that is still being written (`locusbackends.Masker`).
+//!
+//! Either way a form that is in the text is not in what comes out, and a
+//! form that holds another is masked whole. The two part only where two
+//! forms overlap without one holding the other. Of `cdefgh1234` and
+//! `abcdefgh12`, given in that order, `abcdefgh1234` holds both: `whole`
+//! masks the one given first and leaves `ab[REDACTED]`, and a stream masks
+//! the one that begins first and leaves `[REDACTED]34`.
 //!
 //! Masking keeps an accident from being shown. It is no boundary: code that
 //! means to pass a secret on encodes it some other way.
@@ -24,15 +39,14 @@
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::b64;
-use crate::json::{Hex, write_text};
 use crate::secret::Secret;
 
 /// What stands where a form was.
 pub const MASK: &str = "[REDACTED]";
 
-/// A credential shorter than this is looked for as it is and in no
-/// encoding: its encodings are too short to tell from anything else.
-pub const MIN_ENCODED_BYTES: usize = 4;
+/// A credential of fewer characters than this is looked for as it is and
+/// in no encoding: its encodings are too short to tell from anything else.
+pub const MIN_ENCODED_CHARS: usize = 4;
 
 /// A session's value shorter than this is not looked for at all.
 pub const MIN_SESSION_VALUE_BYTES: usize = 8;
@@ -68,6 +82,62 @@ const PERCENT: [Percent; 4] = [
     },
 ];
 
+/// How one writer of JSON spells a text between its quotes. Each escapes a
+/// quote, a backslash and a control character, and beyond those:
+struct Json {
+    /// Every character past ASCII, as its UTF-16 in `\u` escapes.
+    ascii_only: bool,
+    /// `/` as `\/`.
+    solidus: bool,
+    /// `<`, `>`, `&`, U+2028 and U+2029, which a page would read.
+    html: bool,
+    /// The case of an escape's digits.
+    digits: &'static [u8; 16],
+}
+
+/// A writer that escapes no more than it must, in either case of digits
+/// (a script's `JSON.stringify` and `serde_json`, and the carried writers);
+/// one that writes ASCII alone, in either (Python's `json`, Jackson); Go's
+/// `encoding/json`; and PHP's `json_encode`.
+const JSON: [Json; 6] = [
+    Json {
+        ascii_only: false,
+        solidus: false,
+        html: false,
+        digits: LOWER,
+    },
+    Json {
+        ascii_only: false,
+        solidus: false,
+        html: false,
+        digits: UPPER,
+    },
+    Json {
+        ascii_only: true,
+        solidus: false,
+        html: false,
+        digits: LOWER,
+    },
+    Json {
+        ascii_only: true,
+        solidus: false,
+        html: false,
+        digits: UPPER,
+    },
+    Json {
+        ascii_only: false,
+        solidus: false,
+        html: true,
+        digits: LOWER,
+    },
+    Json {
+        ascii_only: true,
+        solidus: true,
+        html: false,
+        digits: LOWER,
+    },
+];
+
 /// The most bytes one byte of a credential takes in any form: `\u0000`.
 const LONGEST_ENCODING: usize = 6;
 
@@ -86,22 +156,51 @@ fn hex(byte: u8, digits: &[u8; 16]) -> [u8; 2] {
     ]
 }
 
-/// `credential` between the quotes of a JSON string, as a writer that
-/// escapes no more than it must spells it.
-fn json_content(credential: &str, hex: Hex) -> Vec<u8> {
-    let mut quoted = String::with_capacity(credential.len() * LONGEST_ENCODING + 2);
-    write_text(credential, hex, &mut quoted);
-    let mut quoted = quoted.into_bytes();
-    let content = quoted[1..quoted.len() - 1].to_vec();
-    quoted.zeroize();
-    content
+/// `credential` between the quotes of a JSON string, as `writer` spells
+/// it, in one buffer that never moves.
+fn json_content(credential: &str, writer: &Json) -> Vec<u8> {
+    let mut out = Vec::with_capacity(credential.len() * LONGEST_ENCODING);
+    let escaped = |unit: u16, out: &mut Vec<u8>| {
+        let [high, low] = unit.to_be_bytes();
+        out.extend(b"\\u");
+        out.extend(hex(high, writer.digits));
+        out.extend(hex(low, writer.digits));
+    };
+    for character in credential.chars() {
+        match character {
+            '"' => out.extend(b"\\\""),
+            '\\' => out.extend(b"\\\\"),
+            '\u{8}' => out.extend(b"\\b"),
+            '\t' => out.extend(b"\\t"),
+            '\n' => out.extend(b"\\n"),
+            '\u{c}' => out.extend(b"\\f"),
+            '\r' => out.extend(b"\\r"),
+            '/' if writer.solidus => out.extend(b"\\/"),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' if writer.html => {
+                character
+                    .encode_utf16(&mut [0; 2])
+                    .iter()
+                    .for_each(|unit| escaped(*unit, &mut out));
+            }
+            '\0'..='\u{1f}' => escaped(character as u16, &mut out),
+            character if writer.ascii_only && !character.is_ascii() => {
+                character
+                    .encode_utf16(&mut [0; 2])
+                    .iter()
+                    .for_each(|unit| escaped(*unit, &mut out));
+            }
+            character => out.extend(character.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    out
 }
 
-/// Every form of one credential.
+/// Every form of one credential, in the order they are tried in where two
+/// are as long.
 fn encodings(credential: &str, forms: &mut Vec<Vec<u8>>) {
     let raw = credential.as_bytes();
     forms.push(raw.to_vec());
-    if raw.len() < MIN_ENCODED_BYTES {
+    if credential.chars().count() < MIN_ENCODED_CHARS {
         return;
     }
     let padded = Zeroizing::new(b64::encode(raw).into_bytes());
@@ -131,17 +230,32 @@ fn encodings(credential: &str, forms: &mut Vec<Vec<u8>>) {
             })
         }));
     }
-    forms.extend([Hex::Lower, Hex::Upper].map(|hex| json_content(credential, hex)));
+    forms.extend(JSON.iter().map(|writer| json_content(credential, writer)));
 }
 
-/// What is looked for, the longest first.
+/// Where `form` is in `text`, from the left and no place over another.
+fn places(text: &[u8], form: &[u8]) -> Vec<usize> {
+    let mut places = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..]
+        .windows(form.len())
+        .position(|part| part == form)
+    {
+        places.push(from + at);
+        from += at + form.len();
+    }
+    places
+}
+
+/// What is looked for, the longest first and those of one length in the
+/// order they were given.
 pub struct Forms(Secret<Vec<Vec<u8>>>);
 
 impl Forms {
-    /// Each credential as it is and, for one of `MIN_ENCODED_BYTES` or
-    /// more: in base64 of either alphabet with its padding and without, in
-    /// hexadecimal of either case, as the content of a JSON string, and
-    /// percent encoded as a URL and as a form.
+    /// Each credential as it is and, for one of `MIN_ENCODED_CHARS`
+    /// characters or more: in base64 of either alphabet with its padding
+    /// and without, in hexadecimal of either case, as the content of a JSON
+    /// string, and percent encoded as a URL and as a form.
     pub fn of_credentials(credentials: &[&str]) -> Self {
         let mut forms = Vec::new();
         for credential in credentials {
@@ -169,34 +283,53 @@ impl Forms {
         Self::settled(forms)
     }
 
-    /// The forms in the one order they are tried in, each once and none
-    /// empty: an empty form would be found between any two bytes.
-    fn settled(mut forms: Vec<Vec<u8>>) -> Self {
-        forms.retain(|form| !form.is_empty());
-        forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        forms.dedup_by(|later, kept| {
-            let is_same = later == kept;
-            if is_same {
-                later.zeroize();
+    /// The forms in the one order they are tried in, each once, as it was
+    /// first given, and none empty: an empty form would be found between
+    /// any two bytes.
+    fn settled(forms: Vec<Vec<u8>>) -> Self {
+        let mut kept: Vec<Vec<u8>> = Vec::with_capacity(forms.len());
+        for mut form in forms {
+            if form.is_empty() || kept.contains(&form) {
+                form.zeroize();
+            } else {
+                kept.push(form);
             }
-            is_same
-        });
-        Self(Secret::new(forms))
+        }
+        // The order given is kept among those of one length.
+        kept.sort_by_key(|form| std::cmp::Reverse(form.len()));
+        Self(Secret::new(kept))
     }
 
     fn forms(&self) -> &[Vec<u8>] {
         self.0.expose_secret()
     }
 
-    /// `bytes` with every form masked.
+    /// `bytes` with every form masked, one form after another: each is
+    /// masked everywhere it is found before the next is looked for.
     pub fn whole(&self, bytes: &[u8]) -> Vec<u8> {
-        let mut stream = self.stream();
-        let mut out = stream.push(bytes);
-        out.extend(stream.finish());
-        out
+        let mut text = Zeroizing::new(bytes.to_vec());
+        for form in self.forms() {
+            let places = places(&text, form);
+            if places.is_empty() {
+                continue;
+            }
+            // Of the size it ends at: a text that is not masked yet is in
+            // no buffer that was let go of unzeroed.
+            let size = text.len() - places.len() * form.len() + places.len() * MASK.len();
+            let mut masked = Zeroizing::new(Vec::with_capacity(size));
+            let mut from = 0;
+            for at in places {
+                masked.extend(&text[from..at]);
+                masked.extend(MASK.as_bytes());
+                from = at + form.len();
+            }
+            masked.extend(&text[from..]);
+            text = masked;
+        }
+        std::mem::take(&mut *text)
     }
 
-    /// Masks a text as it comes.
+    /// Masks a text as it comes, in one pass.
     pub fn stream(&self) -> Stream<'_> {
         Stream {
             forms: self,
@@ -215,9 +348,10 @@ impl Forms {
     }
 }
 
-/// One text, masked piece by piece. What it lets out does not depend on
-/// where the pieces were cut: bytes that could still begin a form are held
-/// until the next piece, or the end, says what they are.
+/// One text, masked piece by piece: at each byte the longest form that
+/// begins there. What it lets out does not depend on where the pieces were
+/// cut: bytes that could still begin a form are held until the next piece,
+/// or the end, says what they are.
 pub struct Stream<'a> {
     forms: &'a Forms,
     held: Zeroizing<Vec<u8>>,
@@ -433,6 +567,14 @@ mod tests {
         assert!(!Forms::of_credentials(&[]).is_in_name("x-tok"));
     }
 
+    /// What a stream lets out of a text cut into `pieces`.
+    fn streamed<'p>(forms: &Forms, pieces: impl Iterator<Item = &'p [u8]>) -> Vec<u8> {
+        let mut stream = forms.stream();
+        let mut out: Vec<u8> = pieces.flat_map(|piece| stream.push(piece)).collect();
+        out.extend(stream.finish());
+        out
+    }
+
     /// Whatever the pieces, the same bytes are let out, and none of them
     /// before it is known not to begin a form.
     #[test]
@@ -445,27 +587,95 @@ mod tests {
                 &encoded[..3],
                 &credential[..2]
             );
-            let whole = forms.whole(body.as_bytes());
-            assert!(!String::from_utf8_lossy(&whole).contains(credential));
+            let body = body.as_bytes();
+            let in_one = streamed(&forms, [body].into_iter());
+            assert!(!String::from_utf8_lossy(&in_one).contains(credential));
             for size in 1..=body.len() {
-                let mut stream = forms.stream();
-                let mut out = Vec::new();
-                for piece in body.as_bytes().chunks(size) {
-                    out.extend(stream.push(piece));
-                }
-                out.extend(stream.finish());
-                assert_eq!(out, whole, "{credential} in pieces of {size}");
+                let out = streamed(&forms, body.chunks(size));
+                assert_eq!(out, in_one, "{credential} in pieces of {size}");
             }
             for cut in 0..=body.len() {
-                let (head, tail) = body.as_bytes().split_at(cut);
+                let (head, tail) = body.split_at(cut);
                 let mut stream = forms.stream();
                 let mut out = stream.push(head);
-                assert!(whole.starts_with(&out), "{credential} cut at {cut}");
+                assert!(in_one.starts_with(&out), "{credential} cut at {cut}");
                 out.extend(stream.push(tail));
                 out.extend(stream.finish());
-                assert_eq!(out, whole, "{credential} cut at {cut}");
+                assert_eq!(out, in_one, "{credential} cut at {cut}");
             }
         }
+    }
+
+    /// Where two values overlap and neither holds the other, the whole
+    /// text is masked as the carried masker masks one
+    /// (`locusbackends.Mask`): the longest value first and, of two as long,
+    /// the one given first. A stream masks the one that begins first, as
+    /// the carried stream does (`locusbackends.Masker`). The carried
+    /// vector gives the two values in the one order both rules agree on.
+    #[test]
+    fn of_two_values_that_overlap_the_whole_text_masks_the_one_given_first() {
+        let text = "abcdefgh1234";
+        let in_pieces = |forms: &Forms, text: &str| {
+            String::from_utf8(streamed(forms, text.as_bytes().chunks(5))).unwrap()
+        };
+        let as_the_vector_has_them = Forms::of_session_values(&["abcdefgh12", "cdefgh1234"]);
+        assert_eq!(masked(&as_the_vector_has_them, text), "[REDACTED]34");
+        assert_eq!(in_pieces(&as_the_vector_has_them, text), "[REDACTED]34");
+
+        let the_other_way = Forms::of_session_values(&["cdefgh1234", "abcdefgh12"]);
+        assert_eq!(masked(&the_other_way, text), "ab[REDACTED]");
+        assert_eq!(in_pieces(&the_other_way, text), "[REDACTED]34");
+
+        // A longer value goes first wherever it was given.
+        for values in [["cdefgh12345", "abcdefgh12"], ["abcdefgh12", "cdefgh12345"]] {
+            let forms = Forms::of_session_values(&values);
+            assert_eq!(masked(&forms, "abcdefgh12345"), "ab[REDACTED]");
+            assert_eq!(in_pieces(&forms, "abcdefgh12345"), "[REDACTED]345");
+        }
+        // Credentials are held to the same two rules.
+        let credentials = Forms::of_credentials(&["cdefgh1234", "abcdefgh12"]);
+        assert_eq!(masked(&credentials, text), "ab[REDACTED]");
+        assert_eq!(in_pieces(&credentials, text), "[REDACTED]34");
+    }
+
+    #[test]
+    fn a_credential_of_few_characters_is_masked_as_it_is_however_many_bytes_it_takes() {
+        // Two characters in four bytes: base64 `w6nDqQ==`, hexadecimal
+        // `c3a9c3a9`.
+        let forms = Forms::of_credentials(&["éé"]);
+        let encoded = "w6nDqQ== w6nDqQ c3a9c3a9 %C3%A9%C3%A9 \\u00e9\\u00e9";
+        assert_eq!(
+            masked(&forms, &format!("éé {encoded}")),
+            format!("[REDACTED] {encoded}")
+        );
+        // Four characters are encoded, in four bytes or in more.
+        for (credential, encoded) in [("abcd", "YWJjZA=="), ("éééé", "w6nDqcOpw6k=")] {
+            let forms = Forms::of_credentials(&[credential]);
+            assert_eq!(
+                masked(&forms, &format!("{credential} {encoded}")),
+                "[REDACTED] [REDACTED]"
+            );
+        }
+    }
+
+    #[test]
+    fn a_credential_is_found_as_each_writer_of_json_spells_it() {
+        // `café`, a slash, a tag and a face, as a script's
+        // `JSON.stringify`, Python's `json.dumps`, a writer of capitals,
+        // Go's `json.Marshal` and PHP's `json_encode` each write it.
+        let forms = Forms::of_credentials(&["café/<😀>"]);
+        for spelled in [
+            "café/<😀>",
+            "caf\\u00e9/<\\ud83d\\ude00>",
+            "caf\\u00E9/<\\uD83D\\uDE00>",
+            "café/\\u003c😀\\u003e",
+            "caf\\u00e9\\/<\\ud83d\\ude00>",
+        ] {
+            let shown = masked(&forms, &format!("{{\"key\":\"{spelled}\"}}"));
+            assert_eq!(shown, "{\"key\":\"[REDACTED]\"}", "{spelled}");
+        }
+        let forms = Forms::of_credentials(&["café"]);
+        assert_eq!(masked(&forms, "\"caf\\u00e9\""), "\"[REDACTED]\"");
     }
 
     #[test]
