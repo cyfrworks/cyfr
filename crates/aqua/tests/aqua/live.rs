@@ -19,21 +19,23 @@ use prima::chat::Platform;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit};
 use prima::teller::{Answer, Envelope};
-use prima::{Class, GateRejection, Ingress, Refusal, StandingId, ThreadId, ThreadRef};
+use prima::{Class, GateRejection, Generation, Ingress, Refusal, StandingId, ThreadId, ThreadRef};
 use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
     VaultPut,
 };
 use sanctum::testing::{self, Account, Directory, FakeCustody, LiveGate, Parts, alice, bob};
 use sanctum::{
-    Admitted, Caller, Foundation, Outcome, Pairing, RawCall, RawSubject, SessionToken, SignInAnswer,
+    Admitted, Caller, Foundation, Outcome, Pairing, RawCall, RawSubject, SessionToken,
+    SignInAnswer, TurnClaim,
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::turns::{
-    Home, Meanwhile, ended, home_of, in_a_word, lines, reads_a_page, says, until_it_waits, waiting,
+    Home, Meanwhile, ended, held_up, home_of, in_a_word, lines, reads_a_page, says, until_it_waits,
+    waiting,
 };
 
 const ORIGIN: &str = "https://home.example";
@@ -57,7 +59,14 @@ fn live(runs: Scripted) -> (Home, FakeCustody) {
 /// The folder of a home that is kept in a file, and what holds it open.
 struct Kept {
     folder: PathBuf,
-    _lease: LeaseKeeper,
+    lease: Option<LeaseKeeper>,
+}
+
+impl Kept {
+    /// Closes the home, so that it can be opened again.
+    async fn closes(&mut self) {
+        self.lease.take().unwrap().release().await.unwrap();
+    }
 }
 
 impl Drop for Kept {
@@ -70,19 +79,29 @@ impl Drop for Kept {
 /// The same in a file, as `cyfrd` opens one: its writer is a thread of its
 /// own, with a queue for each lane.
 fn live_in_a_file(runs: Scripted) -> (Home, Kept) {
+    let folder = a_folder();
+    let (home, lease) = opened(&folder, runs);
+    let lease = Some(lease);
+    (home, Kept { folder, lease })
+}
+
+fn a_folder() -> PathBuf {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let nth = MADE.fetch_add(1, Ordering::Relaxed);
     let name = format!("aqua-{}-{nth}", std::process::id());
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
+}
+
+/// The home in `folder`, opened, and what holds it open.
+fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
     let mut kept = None;
     let home = home_of(runs, parts(&FakeCustody::default()), |parts| {
-        let opened = opening_in(&folder, None, &parts.domains(), &parts.clock);
+        let opened = opening_in(folder, None, &parts.domains(), &parts.clock);
         let opened = opened.unwrap_or_else(|why| panic!("{why:?}"));
         kept = Some(opened.lease);
         Foundation::new(opened.store, opened.cap).open(parts.ports())
     });
-    let _lease = kept.unwrap();
-    (home, Kept { folder, _lease })
+    (home, kept.unwrap())
 }
 
 async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
@@ -549,4 +568,52 @@ async fn what_a_revoked_chat_was_starting_is_ended_by_its_persons_stop() {
     home.carry().await;
     let brain = home.runs.view(home.runs.started()[0].run).unwrap();
     assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
+}
+
+#[tokio::test]
+async fn a_stopped_turn_opens_nothing_in_a_home_that_is_opened_again() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(Ok(RunState::Running));
+    let (home, mut kept) = live_in_a_file(script.clone());
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let (goes_on, waits) = held_up();
+    let (is_there, there) = oneshot::channel();
+    let held: Meanwhile = Box::new(move || {
+        Box::pin(async move {
+            is_there.send(()).unwrap();
+            waits.unwrap()().await;
+        })
+    });
+    home.meanwhile([Some(held)]);
+    let mut carried = home.carried().unwrap();
+    until(&mut carried, there).await;
+    let admitted = stop(&home, &me, thread).await;
+    let stopped = home.aqua.stop(admitted).await.unwrap();
+    let ThreadStopAnswer::Stopped { turn } = stopped else {
+        panic!("it was going on")
+    };
+    let person = me.person().unwrap();
+    let refuses = async |home: &Home| {
+        for fence in 1..=6 {
+            let step = TurnClaim::new(turn, Generation::new(fence).unwrap(), person, None);
+            assert_eq!(home.fetches(&Caller::Turn(step)).await, Err(Class::Stale));
+        }
+        let [brain] = &script.started()[..] else {
+            panic!("only the brain runs")
+        };
+        let state = script.view(brain.run).unwrap().state;
+        assert_eq!(state, RunState::Ended(RunEnd::Stopped));
+    };
+    refuses(&home).await;
+
+    // The home closes before anyone heard which run was started.
+    drop((carried, goes_on));
+    kept.closes().await;
+    drop(home);
+    let (home, lease) = opened(&kept.folder, script.clone());
+    kept.lease = Some(lease);
+    home.aqua.settle().await.unwrap();
+    refuses(&home).await;
 }

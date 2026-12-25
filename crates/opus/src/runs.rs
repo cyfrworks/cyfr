@@ -14,7 +14,7 @@ use prima::{
     Actor, CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, RunId, ScopeId,
     ScopeSet, Seq, b64,
 };
-use sanctum::{Admitted, CallKey, Repeat};
+use sanctum::{Admitted, Repeat};
 
 use crate::locus::{LocusClient, attempt_id, execution_id, now_ms, random};
 use crate::ops::RunStart;
@@ -162,7 +162,7 @@ impl Runs<'_> {
             Engine::Locus => {
                 let found = self.opus.sanctum.store().read(move |tx| {
                     let rows = op.read(tx)?;
-                    let found = rows::by_key(&rows, &keyed(op.key()))?;
+                    let found = rows::by_key(&rows, &keyed(op.person(), op.key().key()))?;
                     found.ok_or(Repeat::<RunStart>::unanswerable())
                 });
                 found.await
@@ -224,6 +224,24 @@ impl Runs<'_> {
         }
     }
 
+    /// Ends the run `person` asked for under `key`, if one was started, as
+    /// `end` does: for whoever asked, and ends what it was for before it was
+    /// answered which run that is. A start that has not committed by then is
+    /// refused by whatever ended.
+    pub fn end_by_key(
+        &self,
+        tx: &AthanorTx<'_, '_>,
+        person: PersonId,
+        key: &str,
+    ) -> Result<(), Refusal> {
+        let found = match &self.opus.engine {
+            Engine::Locus => rows::by_key(tx, &keyed(person, key))?,
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(script) => script.by_key(tx.scope(), person, key),
+        };
+        found.map_or(Ok(()), |run| self.end(tx, run))
+    }
+
     /// Tells every run of the athanor of `tx` that waits at `card` what its
     /// person answered, in the transaction that heard of it. The call that
     /// waited is made again, and decided then.
@@ -241,8 +259,8 @@ impl Runs<'_> {
 }
 
 /// The key a run was asked for under, as its row holds it.
-fn keyed(key: &CallKey) -> String {
-    format!("{}/{}", key.person(), key.key())
+fn keyed(person: PersonId, key: &str) -> String {
+    format!("{person}/{key}")
 }
 
 /// The document a runner calls a reagent's function with.
@@ -290,7 +308,7 @@ impl Opus {
             let person = op.person();
             let claim_until = tx.now().0 + CLAIM_MS;
             rows::assign(&athanor, id, &opening, (person, standing), claim_until)?;
-            let key = op.key().map(keyed);
+            let key = op.key().map(|key| keyed(key.person(), key.key()));
             rows::admit(&athanor, id, &runnable.entry, &args.function, key)?;
             athanor.signal(RUN_STARTED);
             Ok(Admission {
@@ -328,6 +346,14 @@ impl Opus {
         let endpoint = self.locus.endpoint().map_err(failed)?;
         let boot = self.locus.boot().await.map_err(failed)?;
         let store = self.sanctum.store();
+        // Whatever it was for may have ended meanwhile, and it with that.
+        let given_out = store.write(Lane::Normal, move |tx| {
+            let attempt = rows::attempt(&tx.home::<OpusTables>(), id)?;
+            Ok::<_, Refusal>(attempt.is_some_and(|attempt| !attempt.ended))
+        });
+        if !given_out.await.map_err(failed)? {
+            return Ok(());
+        }
         let home = store.home();
         let fence = Generation::FIRST.get();
         let attempt = Attempt {

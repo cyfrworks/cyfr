@@ -30,9 +30,8 @@ pub struct Fences;
 
 impl Fences {
     /// Whether `turn` is one of `rows` and `fence` is the step it has open:
-    /// not one that landed, was taken over, or never was. A turn that ended
-    /// while a step of it was being called has one more, by which Aqua ends
-    /// what that call started.
+    /// not one that landed, was taken over, or never was. A turn that has
+    /// ended has none, and never will.
     pub fn holds(
         &self,
         rows: &AthanorRead<'_, '_>,

@@ -9,24 +9,23 @@
 
 use std::future::Future;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::Arc;
 use std::task::Poll;
 
 use aqua_core::{BrainEnd, StopReason, ToolCall, ToolOutcome, TurnEvent, heard};
-use arca::{AthanorRead, AthanorTx, Head, Lane, Store};
+use arca::{AthanorRead, AthanorTx, Head, Lane, Store, WriteTx};
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::task::{Exit, Token};
 use prima::{
-    Class, Generation, OpName, Operation as _, Reason, Refusal, RunId, ScopeSet, StandingId,
+    Class, Generation, OpName, Operation as _, Reason, Refusal, RunId, ScopeSet, Stage, StandingId,
 };
 use sanctum::{Caller, RawCall, Sanctum, TurnClaim};
 use serde_json::value::RawValue;
-use tokio::sync::oneshot;
 
 use crate::brain;
-use crate::hand::{Doing, Hand, Held};
+use crate::hand::{Doing, Hand};
 use crate::tables::EVENTS;
 use crate::turns::{self, BEING_STOPPED, Carrying, Landed, Open, Turns, Work};
 
@@ -79,8 +78,13 @@ impl Engine {
         self.sanctum.store()
     }
 
-    pub(crate) fn turns<'r, 't, 'x>(&'r self, rows: &'r AthanorTx<'t, 'x>) -> Turns<'r, 't, 'x> {
+    pub(crate) fn turns<'r, 't, 'x>(
+        &'r self,
+        tx: &'r WriteTx<'x>,
+        rows: &'r AthanorTx<'t, 'x>,
+    ) -> Turns<'r, 't, 'x> {
         Turns {
+            tx,
             rows,
             opus: &self.opus,
             hand: &self.hand,
@@ -140,18 +144,8 @@ impl Engine {
             let Some(Some(open)) = open.await? else {
                 return Ok(());
             };
-            let calling = Doing::Calling(id, open.seq);
-            let Some(held) = self.hand.take_alone(calling) else {
-                // Whoever carried this on before had it called. It is read
-                // again once it is known what that started.
-                either(self.hand.done(calling), token.cancelled()).await;
-                if token.is_cancelled() {
-                    return Ok(());
-                }
-                continue;
-            };
             let open = Arc::new(open);
-            let Some(events) = self.does(turn, &open, held, token).await? else {
+            let Some(events) = self.does(turn, &open, token).await? else {
                 return Ok(());
             };
             match self.lands(turn, &open, events, token).await? {
@@ -220,7 +214,7 @@ impl Engine {
             .await
     }
 
-    /// The same, for ending something. It is written before what waits to be
+    /// The same, for ending the turn. It is written before what waits to be
     /// done, and takes nothing but the person's place in the home: what a
     /// standing started is ended when that standing acts no more.
     async fn end<T: Send + 'static>(
@@ -244,7 +238,7 @@ impl Engine {
         let written = self.store().write(lane, move |tx| {
             let (sanctum, step) = (&engine.sanctum, turn.step(fence));
             let grant = sanctum.enter_execution(tx, turn.person, step, standing)?;
-            f(&engine.turns(&tx.athanor(&grant)))
+            f(&engine.turns(tx, &tx.athanor(&grant)))
         });
         unless_over(written.await)
     }
@@ -255,7 +249,6 @@ impl Engine {
         &self,
         turn: &Arc<Carrying>,
         open: &Arc<Open>,
-        calling: Held,
         token: &Token,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
         let (name, raw) = match &open.work {
@@ -270,25 +263,7 @@ impl Engine {
         };
         let came = match (name, raw) {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
-            (Ok(name), Ok(raw)) => match open.run {
-                // It was started before whoever did this started over.
-                Some(run) => {
-                    drop(calling);
-                    self.ended(turn, open, run, token).await?
-                }
-                None => {
-                    let call = Call {
-                        turn: turn.clone(),
-                        open: open.clone(),
-                        name,
-                        raw,
-                        started: OnceLock::new(),
-                        calling: Mutex::new(Some(calling)),
-                        tells: Mutex::new(None),
-                    };
-                    self.calls(call, token).await?
-                }
-            },
+            (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
         };
         Ok(came.map(|came| match &open.work {
             Work::Brain(_) => brain_said(came),
@@ -296,72 +271,25 @@ impl Engine {
         }))
     }
 
-    /// Has `call` made. One that starts a run is answered by the run's end.
-    async fn calls(&self, mut call: Call, token: &Token) -> Result<Option<Came>, Refusal> {
-        let (told, tells) = oneshot::channel();
-        call.tells = Mutex::new(Some(told));
-        let (turn, open) = (call.turn.clone(), call.open.clone());
-        self.call(call);
-        Ok(match either(tells, token.cancelled()).await {
-            Some(Ok(Called::Started(run))) => self.ended(&turn, &open, run, token).await?,
-            Some(Ok(Called::Answered(answer))) => Some(Came::Answered(answer)),
-            Some(Ok(Called::Refused(why))) => Some(Came::Refused(why)),
-            Some(Ok(Called::Over) | Err(_)) | None => None,
-        })
-    }
-
-    /// Makes `call` in the background. Whoever wanted it may be gone before
-    /// it is answered, and the turn may have ended: what it started is
-    /// written down all the same, or ended.
-    fn call(&self, call: Call) {
-        let (engine, call) = (self.clone(), Arc::new(call));
-        let work = move |_: Token| {
-            let (engine, call) = (engine.clone(), call.clone());
-            let made = async move {
-                match engine.makes(&call).await {
-                    Err(why) => Exit::Fault(why.reason),
-                    Ok(called) => {
-                        call.is_over(called);
-                        Exit::Done
-                    }
-                }
-            };
-            Box::pin(made) as prima::task::BoxFuture<'static, Exit>
-        };
-        self.sanctum.tasks().run("aqua.call", Box::new(work));
-    }
-
-    /// Makes `call`, unless it was made and only what it started is not
-    /// written down. While it fails, a run may go on that nobody knows of:
-    /// it is tried again.
-    async fn makes(&self, call: &Call) -> Result<Called, Refusal> {
-        let (turn, open) = (&call.turn, &call.open);
-        let called = match call.started.get() {
-            Some(run) => Called::Started(*run),
-            None => self.asks(call).await,
-        };
-        let Called::Started(run) = called else {
-            // Nothing is on its way from here on.
-            call.is_made();
-            self.closes(call, None).await?;
-            return Ok(called);
-        };
-        let run = *call.started.get_or_init(|| run);
-        let of = open.clone();
-        let noted = self.write(turn, open.fence, move |turns| turns.note(&of, run));
-        match noted.await {
-            Ok(Some(())) => Ok(called),
-            Err(why) if may_pass(&why) => Err(why),
-            // The turn is over, or may not go on.
-            Ok(None) | Err(_) => {
-                self.closes(call, Some(run)).await?;
-                Ok(Called::Over)
-            }
+    /// Makes a call as the step `open`, by its name. One that starts a run
+    /// is answered by the run's end.
+    ///
+    /// Whoever does this may be gone before the call is answered, and the
+    /// turn may have ended. What it started is ended with the turn all the
+    /// same, by the key it was asked for under.
+    async fn calls(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        name: OpName,
+        raw: RawCall,
+        token: &Token,
+    ) -> Result<Option<Came>, Refusal> {
+        if let Some(run) = open.run {
+            // It was started before whoever did this started over.
+            return self.ended(turn, open, run, token).await;
         }
-    }
-
-    async fn asks(&self, call: &Call) -> Called {
-        let (turn, open) = (&call.turn, &call.open);
+        let starts = name == RunStart::NAME;
         let step = Caller::Turn(TurnClaim::new(
             turn.turn,
             open.fence,
@@ -370,36 +298,32 @@ impl Engine {
         ));
         let raw = RawCall {
             idem: Some(open.idem.clone()),
-            ..call.raw.clone()
+            ..raw
         };
         let gate = self.sanctum.gate();
-        let answer = gate.dispatch(&step, call.name.clone(), raw);
-        match answer.await {
-            Err(why) => Called::Refused(why.refusal().clone()),
-            Ok(answer) if call.name != RunStart::NAME => Called::Answered(answer),
-            Ok(answer) => match serde_json::from_str(answer.get()) {
-                Ok(RunStartAnswer::Started { run }) => Called::Started(run),
-                Err(_) => Called::Refused(UNREADABLE),
-            },
-        }
-    }
-
-    /// Ends `run`, which nobody wrote down, and closes the turn that ended
-    /// while it was being started. Whoever has lost their place in the home
-    /// has no run that goes on either, which is Opus's to see to.
-    async fn closes(&self, call: &Call, run: Option<RunId>) -> Result<(), Refusal> {
-        let at = call.open.fence;
-        // The turn is still at the step, or its end was the next thing.
-        for fence in [Some(at), at.next()].into_iter().flatten() {
-            let of = call.open.clone();
-            let closed = self.end(&call.turn, fence, move |turns| turns.close(&of, run));
-            match closed.await {
-                Ok(_) => {}
-                Err(why) if why.class == Class::Unauthenticated => {}
-                Err(why) => return Err(why),
+        let answer = either(gate.dispatch(&step, name, raw), token.cancelled());
+        let answer = match answer.await {
+            None => return Ok(None),
+            Some(Ok(answer)) => answer,
+            Some(Err(why)) if is_being_made(why.refusal()) => {
+                return Err(why.refusal().clone());
             }
+            Some(Err(why)) => return Ok(Some(Came::Refused(why.refusal().clone()))),
+        };
+        if !starts {
+            return Ok(Some(Came::Answered(answer)));
         }
-        Ok(())
+        let started = serde_json::from_str(answer.get());
+        let Ok(RunStartAnswer::Started { run }) = started else {
+            return Ok(Some(Came::Refused(UNREADABLE)));
+        };
+        let of = open.clone();
+        let noted = self.write(turn, open.fence, move |turns| turns.note(&of, run));
+        match noted.await? {
+            Some(()) => self.ended(turn, open, run, token).await,
+            // The turn has ended, and the run with it.
+            None => Ok(None),
+        }
     }
 
     /// How `run` ended, once it has.
@@ -438,42 +362,10 @@ impl Engine {
     }
 }
 
-/// One call of a step, until what came of it is written down.
-struct Call {
-    turn: Arc<Carrying>,
-    open: Arc<Open>,
-    name: OpName,
-    raw: RawCall,
-    /// The run it started.
-    started: OnceLock<RunId>,
-    calling: Mutex<Option<Held>>,
-    /// Who waits for it, if they still do.
-    tells: Mutex<Option<oneshot::Sender<Called>>>,
-}
-
-impl Call {
-    /// Whatever it started is written down, or there is nothing to write.
-    fn is_made(&self) {
-        *self.calling.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
-    fn is_over(&self, called: Called) {
-        self.is_made();
-        let mut tells = self.tells.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(tells) = tells.take() {
-            // Whoever wanted it may be gone.
-            let _ = tells.send(called);
-        }
-    }
-}
-
-/// What a call was answered at once.
-enum Called {
-    Started(RunId),
-    Answered(Box<RawValue>),
-    Refused(Refusal),
-    /// It started what nobody wants any more, and that was ended.
-    Over,
+/// Whether the Gate refused a call since the same one is being answered: it
+/// was made before whoever makes it now started over.
+fn is_being_made(why: &Refusal) -> bool {
+    why.stage == Stage::Once && why.class == Class::Unavailable
 }
 
 /// Whether the same thing may well be done a little later.

@@ -79,9 +79,8 @@ CREATE TABLE aqua_steps (
     idem TEXT NOT NULL,
     -- The run it started.
     run_id TEXT,
-    -- `dropped` is one the turn ended before. `leaving` is one that was
-    -- being called just then: whatever that started is still to be ended.
-    outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'done', 'leaving', 'dropped')),
+    -- `dropped` is one the turn ended before.
+    outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'done', 'dropped')),
     at INTEGER NOT NULL,
     PRIMARY KEY (athanor_id, turn_id, seq),
     FOREIGN KEY (athanor_id, turn_id) REFERENCES aqua_turns (athanor_id, turn_id)

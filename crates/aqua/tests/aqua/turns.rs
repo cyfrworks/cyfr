@@ -50,6 +50,8 @@ struct Owners {
     of: OnceLock<(Arc<Sanctum>, Arc<Opus>)>,
     /// For the next calls, in order: none for one that is only answered.
     meanwhile: Mutex<VecDeque<Option<Meanwhile>>>,
+    /// The same, before Opus has said which run it started.
+    within: Mutex<VecDeque<Option<Meanwhile>>>,
     /// The same, before the Gate has the call.
     before: Mutex<VecDeque<Option<Meanwhile>>>,
 }
@@ -57,11 +59,13 @@ struct Owners {
 impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         assert_eq!(call.name.as_str(), "run.start");
-        let (sanctum, opus) = self.of.get().expect("a home has its owners");
+        let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
         let (first, repeat) = (opus.clone(), opus.clone());
         let meanwhile = self.meanwhile.lock().unwrap().pop_front().flatten();
+        let within = self.within.lock().unwrap().pop_front().flatten();
         let before = self.before.lock().unwrap().pop_front().flatten();
-        Box::pin(async move {
+        // A roster makes a call whether or not whoever asked still waits.
+        let made = tokio::spawn(async move {
             if let Some(before) = before {
                 before().await;
             }
@@ -69,7 +73,15 @@ impl Handlers for Owners {
             let outcome = gate.answer::<RunStart>(
                 &call.caller,
                 call.raw,
-                |call| Box::pin(async move { RunHandlers::start(&*first, call).await }),
+                |call| {
+                    Box::pin(async move {
+                        let started = RunHandlers::start(&*first, call).await;
+                        if let Some(within) = within {
+                            within().await;
+                        }
+                        started
+                    })
+                },
                 |call| Box::pin(async move { repeat.start_repeat(call).await }),
             );
             let outcome = outcome.await;
@@ -77,7 +89,8 @@ impl Handlers for Owners {
                 meanwhile().await;
             }
             outcome
-        })
+        });
+        Box::pin(async { made.await.unwrap() })
     }
 
     fn subscribe(&self, asked: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
@@ -130,7 +143,7 @@ impl ExecutionFences for Steps {
 }
 
 /// The turns a home was handed to carry on, each to be started as often as a
-/// test likes. A call of a step is made at once, by nobody the test holds.
+/// test likes.
 #[derive(Default)]
 struct Handed(Mutex<Vec<Work>>);
 
@@ -140,13 +153,8 @@ impl Tasks for Handed {
     }
 
     fn run(&self, name: &'static str, work: Work) {
-        match name {
-            "aqua.turn" => self.0.lock().unwrap().push(work),
-            "aqua.call" => {
-                tokio::spawn(async move { while work(Token::default()).await != Exit::Done {} });
-            }
-            name => unreachable!("{name}"),
-        }
+        assert_eq!(name, "aqua.turn");
+        self.0.lock().unwrap().push(work);
     }
 }
 
@@ -255,6 +263,22 @@ impl Home {
     /// What happens as the next calls come, before the Gate has them.
     pub(crate) fn before(&self, next: impl IntoIterator<Item = Option<Meanwhile>>) {
         self.owners.before.lock().unwrap().extend(next);
+    }
+
+    /// What happens in the next calls once Opus has started the run, and
+    /// before the Gate has written down that the call was answered.
+    fn within(&self, next: impl IntoIterator<Item = Option<Meanwhile>>) {
+        self.owners.within.lock().unwrap().extend(next);
+    }
+
+    /// Whether `caller` is let start a run.
+    pub(crate) async fn fetches(&self, caller: &Caller) -> Result<(), Class> {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let key = format!("fetch-{}", MADE.fetch_add(1, Ordering::Relaxed));
+        let args = json!({ "entry": "r:local.http", "function": "api#read", "input": {} });
+        let name = OpName::parse("run.start").unwrap();
+        let called = self.sanctum.gate().dispatch(caller, name, raw(&args, &key));
+        called.await.map(drop).map_err(|why| why.class())
     }
 
     async fn stop(&self, who: PersonId, thread: ThreadId) -> Result<ThreadStopAnswer, Refusal> {
@@ -514,12 +538,7 @@ async fn only_the_step_a_turn_is_at_may_call() {
     let id = turn(&home, thread).await;
     let calls = async |who, fence: u64| {
         let claim = TurnClaim::new(id, Generation::new(fence).unwrap(), who, None);
-        let step = Caller::Turn(claim);
-        let args = json!({ "entry": "r:local.http", "function": "api#read", "input": {} });
-        let name = OpName::parse("run.start").unwrap();
-        let gate = home.sanctum.gate();
-        let called = gate.dispatch(&step, name, raw(&args, "k"));
-        called.await.map(drop).map_err(|why| why.class())
+        home.fetches(&Caller::Turn(claim)).await
     };
     // One it was at before, one it has not come to, and another person.
     for (who, fence) in [(me(), 1), (me(), 3), (people().seated[1], 2)] {
@@ -761,19 +780,18 @@ async fn whoever_is_late_with_a_step_neither_lands_it_nor_ends_the_turn_for_anot
     // the first carries the turn on to the step after.
     let ahead = first.clone();
     let (went, is_ahead) = oneshot::channel();
+    let (goes_on, waits) = held_up();
     let goes_ahead: Meanwhile = Box::new(move || {
         Box::pin(async move {
+            goes_on.send(()).unwrap();
             assert_eq!(until_it_waits(&mut *ahead.lock().await).await, None);
             went.send(()).unwrap();
         })
     });
-    let (goes_on, waits) = held_up();
     home.meanwhile([waits, Some(goes_ahead)]);
     home.answers(0, &reads_a_page()).await;
     assert_eq!(until_it_waits(&mut *first.lock().await).await, None);
     let mut late = work(Token::default());
-    assert_eq!(until_it_waits(&mut late).await, None);
-    goes_on.send(()).unwrap();
     assert_eq!(until_it_waits(&mut late).await, None);
     is_ahead.await.unwrap();
     assert_eq!(until_it_waits(&mut late).await, Some(Exit::Done));
@@ -800,59 +818,152 @@ async fn whoever_is_late_with_a_step_neither_lands_it_nor_ends_the_turn_for_anot
     assert_eq!(home.read(me(), thread).await, lines(read));
 }
 
-#[tokio::test]
-async fn a_run_nobody_waited_for_is_ended_with_its_turn() {
-    // Whoever carried the turn on is dropped, or told to leave off, while
-    // the run is being started. The turn is stopped after that is written
-    // down, or before.
-    for (dropped, stopped_first) in [(true, true), (true, false), (false, true), (false, false)] {
-        let home = home(Scripted::default().then(Ok(RunState::Running)));
-        let thread = home.say("k1", "Hi").await;
+/// Where a run's start is held up when its turn ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// The Gate does not have the call yet.
+    Asked,
+    /// It has started, and nobody has heard which run that is.
+    Made,
+}
+
+impl Home {
+    /// Holds the next run's start up there, until what is answered here is
+    /// told to go on.
+    fn holds_up(&self, start: Start) -> oneshot::Sender<()> {
         let (goes_on, waits) = held_up();
-        home.meanwhile([waits]);
-        let (canceller, token) = Token::new();
-        let mut carried = home.begun().unwrap()(token);
+        match start {
+            Start::Asked => self.before([waits]),
+            Start::Made => self.meanwhile([waits]),
+        }
+        goes_on
+    }
+
+    /// What became of the first run, if one was started.
+    fn first(&self) -> Option<RunState> {
+        let started = self.runs.started();
+        started
+            .first()
+            .map(|it| self.runs.view(it.run).unwrap().state)
+    }
+}
+
+const STOPPED: RunState = RunState::Ended(RunEnd::Stopped);
+
+#[tokio::test]
+async fn a_stop_ends_what_is_being_started_and_the_turn_opens_nothing_after() {
+    for (start, there) in [
+        (Start::Asked, true),
+        (Start::Made, true),
+        (Start::Made, false),
+    ] {
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(Ok(RunState::Running));
+        let home = home(script);
+        let thread = home.say("k1", "Hi").await;
+        let id = turn(&home, thread).await;
+        let goes_on = home.holds_up(start);
+        let mut carried = home.carried().unwrap();
         assert_eq!(until_it_waits(&mut carried).await, None);
-        assert_eq!(home.runs.started().len(), 1);
-        if dropped {
-            drop(carried);
-        } else {
-            canceller.cancel();
+        assert_eq!(home.fence(me(), id).await, Some(2));
+        // Whether whoever carries it on is still there or not.
+        let carried = there.then_some(carried);
+
+        let stopped = home.stop(me(), thread).await.unwrap();
+        assert_eq!(stopped, ThreadStopAnswer::Stopped { turn: id });
+        // At once, in the stop's own transaction, and not when it is heard
+        // of.
+        let ended = (start == Start::Made).then_some(STOPPED);
+        assert_eq!(home.first(), ended);
+        for goes_on in [None, Some(goes_on)] {
+            if let Some(goes_on) = goes_on {
+                goes_on.send(()).unwrap();
+                home.settles().await;
+            }
+            for fence in 1..=6 {
+                let step = TurnClaim::new(id, Generation::new(fence).unwrap(), me(), None);
+                assert_eq!(home.fetches(&Caller::Turn(step)).await, Err(Class::Stale));
+            }
+        }
+        if let Some(carried) = carried {
             assert_eq!(carried.await, Exit::Done);
         }
-        let mut stop: BoxFuture<'_, _> = Box::pin(home.stop(me(), thread));
-        if stopped_first {
-            assert!(until_it_waits(&mut stop).await.is_some());
-            goes_on.send(()).unwrap();
-        } else {
-            goes_on.send(()).unwrap();
-            home.settles().await;
-            assert!(until_it_waits(&mut stop).await.is_some());
-        }
-        home.settles().await;
-        let run = home.runs.view(home.run(0)).unwrap();
-        assert_eq!(run.state, RunState::Ended(RunEnd::Stopped));
-        // And the turn is over for good.
-        let turn = turn(&home, thread).await;
-        assert_eq!(home.fence(me(), turn).await, None);
+        assert_eq!(home.first(), ended);
+        assert_eq!(home.fence(me(), id).await, None);
+        let read = lines([(1, "person: Hi"), (3, "Stopped")]);
+        assert_eq!(home.read(me(), thread).await, read);
     }
 }
 
 #[tokio::test]
-async fn an_ended_turn_opens_nothing_but_the_end_of_what_it_was_starting() {
+async fn a_message_after_whoever_carried_the_turn_is_gone_is_answered_and_ends_its_run() {
+    for start in [Start::Asked, Start::Made] {
+        let mut script = Scripted::default();
+        if start == Start::Made {
+            script = script.then(Ok(RunState::Running));
+        }
+        let home = home(script.then(ended(&says("Hello."))));
+        let thread = home.say("k1", "Hi").await;
+        let goes_on = home.holds_up(start);
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        drop(carried);
+
+        home.say("k2", "Still there?").await;
+        let ended = (start == Start::Made).then_some(STOPPED);
+        assert_eq!(home.first(), ended);
+        goes_on.send(()).unwrap();
+        home.settles().await;
+        assert_eq!(home.first(), ended);
+        home.carry().await;
+        let read = [
+            (1, "person: Hi"),
+            (3, "person: Still there?"),
+            (4, "Stopped"),
+            (6, "aqua: Hello."),
+            (7, "Answered"),
+        ];
+        assert_eq!(home.read(me(), thread).await, lines(read));
+    }
+}
+
+#[tokio::test]
+async fn a_turn_told_to_leave_off_while_a_run_is_being_started_leaves_it_to_its_end() {
     let home = home(Scripted::default().then(Ok(RunState::Running)));
     let thread = home.say("k1", "Hi").await;
-    let (goes_on, waits) = held_up();
-    home.meanwhile([waits]);
-    let mut carried = home.carried().unwrap();
+    let goes_on = home.holds_up(Start::Made);
+    let (canceller, token) = Token::new();
+    let mut carried = home.begun().unwrap()(token);
     assert_eq!(until_it_waits(&mut carried).await, None);
-    let turn = turn(&home, thread).await;
-    assert_eq!(home.fence(me(), turn).await, Some(2));
-    home.stop(me(), thread).await.unwrap();
-    assert_eq!(home.fence(me(), turn).await, Some(3));
-    goes_on.send(()).unwrap();
+    canceller.cancel();
     assert_eq!(carried.await, Exit::Done);
-    assert_eq!(home.fence(me(), turn).await, None);
+    goes_on.send(()).unwrap();
+    home.settles().await;
+    assert_eq!(home.first(), Some(RunState::Running));
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(home.first(), Some(STOPPED));
+}
+
+#[tokio::test]
+async fn a_call_still_being_made_is_waited_for_by_whoever_starts_over() {
+    let home = home(Scripted::default().then(ended(&says("Hello."))));
+    let thread = home.say("k1", "Hi").await;
+    let work = home.begun().unwrap();
+    let (goes_on, waits) = held_up();
+    home.within([waits]);
+    let mut carried = work(Token::default());
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    drop(carried);
+    // It is given another start each time it says it cannot go on.
+    let fault = Exit::Fault(Reason::new("call_in_progress"));
+    assert_eq!(work(Token::default()).await, fault);
+    goes_on.send(()).unwrap();
+    home.settles().await;
+    assert_eq!(work(Token::default()).await, Exit::Done);
+    assert_eq!(home.runs.started().len(), 1);
+    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+    assert_eq!(home.read(me(), thread).await, read);
 }
 
 #[tokio::test]

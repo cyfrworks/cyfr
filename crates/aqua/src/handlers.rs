@@ -55,7 +55,7 @@ fn receive(
     let id = Messages::post(&rows, call, message)?;
     let said = posted(&rows, id)?;
     let turn = match said.thread {
-        ThreadRef::Own(thread) => engine.turns(&rows).begin(thread)?,
+        ThreadRef::Own(thread) => engine.turns(tx, &rows).begin(thread)?,
         ThreadRef::Shared(_) => None,
     };
     Ok((sent(&said), turn))
@@ -92,20 +92,26 @@ impl MessageHandlers for Aqua {
 impl ThreadHandlers for Aqua {
     fn stop(&self, call: Admitted<ThreadStop>) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
         let engine = self.engine.clone();
-        // No answer lands from here on until this is written or refused,
-        // and it is written before whatever else waits to be.
-        let stopping = Doing::Stopping(call.person(), call.args().thread);
-        let stopping = engine.hand.take(stopping);
-        Box::pin(self.engine.store().write(Lane::Control, move |tx| {
-            let _stopping = stopping;
-            let rows = tx.athanor(&call.enter(tx)?);
-            let thread = call.args().thread;
-            messages::holds(&rows, thread)?;
-            let stopped = engine.turns(&rows).stop(thread)?;
-            Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
-                ThreadStopAnswer::Stopped { turn }
-            }))
-        }))
+        Box::pin(async move {
+            let (person, thread) = (call.person(), call.args().thread);
+            // An answer that is being committed is first, and the stop comes
+            // after it. From here on none is, until this is written or
+            // refused; and it is written before whatever else waits to be.
+            let stopping = Doing::Stopping(person, thread);
+            let committing = Doing::Committing(person, thread);
+            let stopping = engine.hand.take_after(stopping, committing).await;
+            let store = self.engine.store();
+            let stopped = store.write(Lane::Control, move |tx| {
+                let _stopping = stopping;
+                let rows = tx.athanor(&call.enter(tx)?);
+                messages::holds(&rows, thread)?;
+                let stopped = engine.turns(tx, &rows).stop(thread)?;
+                Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
+                    ThreadStopAnswer::Stopped { turn }
+                }))
+            });
+            stopped.await
+        })
     }
 
     fn events(
