@@ -29,7 +29,7 @@ use prima::net::{self, Blocked, Verdict};
 use prima::seal::sealed_len;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Actor, Class, EntryRef, Generation, Reason, Refusal, RunId, ScopeId, b64};
-use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind};
+use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind, To};
 use sanctum::{Attach, Execution, Sanctum};
 
 use crate::core::{self, Asked, Standing, Url};
@@ -900,6 +900,11 @@ impl Opus {
             let kind = LineKind::Credential {
                 need: need.name.clone(),
                 destination,
+                to: To {
+                    method: verb,
+                    host: asked.name().to_owned(),
+                    path: asked.path().to_owned(),
+                },
             };
             let fact = |label: &str, value: &str, untrusted| Fact {
                 label: label.to_owned(),

@@ -29,7 +29,7 @@ use prima::{
     OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, Stream, ThreadRef,
     TurnId,
 };
-use sanctum::cards::{Checked, Fact, Line, LineKind};
+use sanctum::cards::{Checked, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
@@ -1523,6 +1523,11 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: to(host),
+            to: To {
+                method: Method::Post,
+                host: host.to_owned(),
+                path: "/v1/chat".to_owned(),
+            },
         },
         ..http(run, person, number, "the reagent")
     };
@@ -1591,6 +1596,51 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
         (envelope.0.as_str(), body.as_slice()),
         (SEALED, b"{}".as_slice())
     );
+}
+
+#[tokio::test]
+async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    // The manifest reads and writes anywhere at the host.
+    let destination = Destination {
+        hosts: vec![HostPattern::parse("api.example.com").unwrap()],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Get, Method::Post],
+        paths: Vec::new(),
+    };
+    let line = |number, method, path: &str| Line {
+        kind: LineKind::Credential {
+            need: "openai".to_owned(),
+            destination: destination.clone(),
+            to: To {
+                method,
+                host: "api.example.com".to_owned(),
+                path: path.to_owned(),
+            },
+        },
+        ..http(run, person, number, "the reagent")
+    };
+    // Its person's key only writes, and only under one path.
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, key).await;
+
+    let card = asked_card(home.checks(line(1, Method::Post, "/v1/chat")).await);
+    answer(home.says(&me, card, "allow_always").await);
+    for (number, path) in [(1, "/v1/chat"), (2, "/v1/embeddings")] {
+        let checked = home.checks(line(number, Method::Post, path)).await;
+        assert!(matches!(checked, Checked::Allowed(_)), "{path}");
+    }
+    // What was always allowed is no more than the key covers.
+    for (number, method, path) in [(3, Method::Get, "/v1/chat"), (4, Method::Post, "/v2/chat")] {
+        assert_eq!(
+            refused(home.checks(line(number, method, path)).await),
+            "no_credential_fits"
+        );
+    }
 }
 
 #[tokio::test]

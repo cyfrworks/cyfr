@@ -22,7 +22,7 @@ use prima::{
     Actor, CardId, Class, GateRejection, Generation, HomeId, OpDecl, OpName, Operation, Plane,
     Refusal, ScopeId, Stage, StandingId, StreamName, ThreadRef, TurnId,
 };
-use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind};
+use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind, To};
 use sanctum::ops::{
     ChannelPair, ChannelPairAnswer, ChannelPairArgs, SystemCards, SystemSettle, VaultPut,
     VaultPutAnswer,
@@ -671,6 +671,11 @@ async fn an_allowed_line_sends_its_credential_once() {
     let kind = LineKind::Credential {
         need: "api_key".to_owned(),
         destination: to_example(),
+        to: To {
+            method: Method::Post,
+            host: "api.example.com".to_owned(),
+            path: "/v1/chat".to_owned(),
+        },
     };
     let lines = vec![line(1, kind.clone()), line(2, kind.clone()), line(3, kind)];
     let mut allowed = Vec::new();

@@ -17,7 +17,7 @@ use prima::teller::{
     SendLimits, TellerRefusal, Template, VERSION,
 };
 use prima::{Activation, Actor, Class, Generation, HomeId, Refusal};
-use sanctum::cards::{Allowed, Checked, Line, LineKind};
+use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
 use sanctum::testing::{AllowGate, Parts, people};
 use sanctum::{Attach, Custody, Floor, Sanctum};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -235,6 +235,11 @@ async fn allowed(socket: &Path) -> (Sanctum, Allowed) {
     let kind = LineKind::Credential {
         need: "api_key".to_owned(),
         destination: to_example(),
+        to: To {
+            method: Method::Post,
+            host: "api.example.com".to_owned(),
+            path: "/v1/chat".to_owned(),
+        },
     };
     let cards = sanctum.cards();
     let decide = move |tx: &arca::WriteTx<'_>| cards.check(tx, line(1, kind));

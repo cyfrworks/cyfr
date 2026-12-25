@@ -7,6 +7,7 @@
 use arca::{Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, WriteTx};
 use prima::chat::Platform;
 use prima::confirm::{Detail, Preview, Record, Reference};
+use prima::dest::Target;
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
@@ -624,11 +625,24 @@ fn named(
 ) -> Result<(String, Option<EntryRow>), Refusal> {
     match kind {
         LineKind::Http { host } => Ok((format!("http:{host}"), None)),
-        LineKind::Credential { need, destination } => {
+        LineKind::Credential {
+            need,
+            destination,
+            to,
+        } => {
+            // Its person may have bound it to less than the manifest asks
+            // for: it fits every request it covers, and no other.
+            let target = Target {
+                scheme: destination.scheme,
+                host: &to.host,
+                port: destination.port,
+                method: to.method,
+                path: &to.path,
+            };
             let fits = |entry: &EntryRow| {
                 entry.live
                     && entry.kind == CredentialKind::ApiKey
-                    && destination.is_within(&entry.destination)
+                    && entry.destination.covers(&target)
             };
             let entries: Vec<_> = rows.entries(athanor)?.into_iter().filter(fits).collect();
             let wanted = entries.iter().position(|entry| entry.name == *need);
