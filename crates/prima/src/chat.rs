@@ -21,6 +21,15 @@ pub enum Platform {
     Telegram,
 }
 
+impl Platform {
+    /// What a person calls it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Telegram => "Telegram",
+        }
+    }
+}
+
 /// How a platform's messages arrive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Transport {

@@ -6,12 +6,22 @@
 //! `contracts/admission.json` says the same, and a test holds the two
 //! together.
 
+use hyper::Method;
 use prima::AdmissionEntry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Verb {
     Get,
     Post,
+}
+
+impl Verb {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+        }
+    }
 }
 
 /// A way in for operations.
@@ -52,6 +62,65 @@ pub struct Route {
     pub admission: Admission,
 }
 
+impl Route {
+    /// Whether what it serves is shown in a sandboxed frame of the kernel's.
+    /// Nothing else opens inside another page.
+    pub fn opens_in_a_frame(&self) -> bool {
+        self.path.starts_with("/_app/") || self.path.starts_with("/_t/")
+    }
+
+    /// What `path` has where this route's names stand, in order, or none
+    /// when it is not one of its paths.
+    fn holds<'p>(&self, path: &'p str) -> Option<Vec<&'p str>> {
+        let (mut held, mut rest) = (Vec::new(), path);
+        let mut pattern = self.path;
+        while let Some((before, named)) = pattern.split_once(['<', '*']) {
+            rest = rest.strip_prefix(before)?;
+            let Some((_, after)) = named.split_once('>') else {
+                // The last `*`.
+                return (!rest.is_empty()).then(|| {
+                    held.push(rest);
+                    held
+                });
+            };
+            // One segment, as far as what follows the name in it.
+            let segment = rest.split('/').next().unwrap_or_default();
+            let suffix = after.split(['/', '<', '*']).next().unwrap_or_default();
+            let name = segment.strip_suffix(suffix)?;
+            if name.is_empty() {
+                return None;
+            }
+            held.push(name);
+            rest = &rest[name.len()..];
+            pattern = after;
+        }
+        (rest == pattern).then_some(held)
+    }
+}
+
+/// Which route a request is for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found<'p> {
+    /// It, and what the path has where its names stand.
+    Route(&'static Route, Vec<&'p str>),
+    /// The path is one that answers another verb: that one.
+    OtherVerb(&'static str),
+    None,
+}
+
+pub fn find<'p>(method: &Method, path: &'p str) -> Found<'p> {
+    let mut other = Found::None;
+    for route in &ROUTES {
+        if let Some(held) = route.holds(path) {
+            if method.as_str() == route.verb.name() {
+                return Found::Route(route, held);
+            }
+            other = Found::OtherVerb(route.verb.name());
+        }
+    }
+    other
+}
+
 const fn entry(verb: Verb, path: &'static str, entry: AdmissionEntry) -> Route {
     Route {
         verb,
@@ -68,7 +137,7 @@ const fn door(verb: Verb, path: &'static str, door: Door) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 9] = [
+pub static ROUTES: [Route; 9] = [
     entry(Verb::Get, "/", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/login", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/_k/<hash>.js", AdmissionEntry::ShellAssets),
@@ -97,13 +166,7 @@ mod tests {
 
     #[test]
     fn the_routes_are_the_contracts_own() {
-        let spelled = |route: &Route| {
-            let verb = match route.verb {
-                Verb::Get => "GET",
-                Verb::Post => "POST",
-            };
-            format!("{verb} {}", route.path)
-        };
+        let spelled = |route: &Route| format!("{} {}", route.verb.name(), route.path);
         let table = contracts_json("admission.json");
         let mut held = BTreeSet::new();
         for entry in table["entries"].as_array().unwrap() {
@@ -138,6 +201,57 @@ mod tests {
             .collect();
         assert_eq!(ours, held);
         assert_eq!(ours.len(), ROUTES.len());
+    }
+
+    #[test]
+    fn a_request_finds_the_one_route_its_path_is_of() {
+        let found = |path| match find(&Method::GET, path) {
+            Found::Route(route, held) => Some((route.path, held)),
+            Found::OtherVerb(_) | Found::None => None,
+        };
+        for (path, route, held) in [
+            ("/", "/", vec![]),
+            ("/login", "/login", vec![]),
+            ("/_k/ab12.js", "/_k/<hash>.js", vec!["ab12"]),
+            ("/_app/ab/app.js", "/_app/<hash>/*", vec!["ab", "app.js"]),
+            ("/_app/ab/a/b.js", "/_app/<hash>/*", vec!["ab", "a/b.js"]),
+            (
+                "/_t/frm_1/x.css",
+                "/_t/<frame_id>/*",
+                vec!["frm_1", "x.css"],
+            ),
+            ("/sync", "/sync", vec![]),
+        ] {
+            assert_eq!(found(path), Some((route, held)), "{path}");
+        }
+        for path in [
+            "",
+            "//",
+            "/login/",
+            "/logins",
+            "/_k/.js",
+            "/_k/ab12",
+            "/_k/a/b.js",
+            "/_app/ab",
+            "/_app/ab/",
+            "/_app//app.js",
+            "/_t/",
+            "/sync/x",
+            "/host/v1/attach",
+        ] {
+            assert_eq!(find(&Method::GET, path), Found::None, "{path}");
+        }
+        let call = find(&Method::POST, "/api/v2/call/message.send");
+        assert!(matches!(call, Found::Route(_, held) if held == ["message.send"]));
+        assert_eq!(find(&Method::GET, "/mcp"), Found::OtherVerb("POST"));
+        assert_eq!(find(&Method::HEAD, "/"), Found::OtherVerb("GET"));
+    }
+
+    #[test]
+    fn only_the_two_lower_rings_open_in_a_frame() {
+        let framed = ROUTES.iter().filter(|route| route.opens_in_a_frame());
+        let paths: Vec<_> = framed.map(|route| route.path).collect();
+        assert_eq!(paths, ["/_app/<hash>/*", "/_t/<frame_id>/*"]);
     }
 
     #[test]

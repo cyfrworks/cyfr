@@ -33,7 +33,7 @@ use sanctum::Sanctum;
 
 pub use builds::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 pub use entries::{Entries, EntryView, Need, Runnable};
-pub use frames::{FrameFile, FramePolicy, Frames, SdkScript};
+pub use frames::{FrameFile, FramePolicy, Frames, SdkScript, content_type};
 pub use manifest::MAX_MANIFEST_BYTES;
 pub use seed::{SHIPPED, Seed, Shipped};
 

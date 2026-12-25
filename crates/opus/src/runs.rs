@@ -111,6 +111,34 @@ pub enum RunEnd {
     Uncertain,
 }
 
+impl RunEnd {
+    /// What its function returned, or why whoever asked for it has nothing.
+    pub fn returned(self) -> Result<Value, Refusal> {
+        const STOPPED: Refusal = Refusal::new(
+            Class::Cancelled,
+            Reason::new("run_stopped"),
+            "This was stopped before it was done.",
+        );
+        const LAPSED: Refusal = Refusal::new(
+            Class::Cancelled,
+            Reason::new("run_lapsed"),
+            "Nobody was there to allow this.",
+        );
+        const NOT_KNOWN: Refusal = Refusal::new(
+            Class::Uncertain,
+            Reason::new("run_uncertain"),
+            "It is not known what came of this.",
+        );
+        match self {
+            Self::Completed(returned) => Ok(returned),
+            Self::Failed(why) => Err(why),
+            Self::Stopped => Err(STOPPED),
+            Self::Lapsed => Err(LAPSED),
+            Self::Uncertain => Err(NOT_KNOWN),
+        }
+    }
+}
+
 /// A run as its person sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunView {

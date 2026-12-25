@@ -23,7 +23,7 @@ const NOT_FOUND: Refusal = Refusal::new(
 
 /// The content type a file of this name is served as, or none for a file no
 /// frame is served. The list is fixed, and a manifest adds nothing to it.
-pub(crate) fn content_type(path: &str) -> Option<&'static str> {
+pub fn content_type(path: &str) -> Option<&'static str> {
     let (_, extension) = path.rsplit_once('.')?;
     Some(match extension {
         "html" => "text/html; charset=utf-8",

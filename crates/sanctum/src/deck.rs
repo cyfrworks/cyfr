@@ -5,6 +5,7 @@
 //! with what, and what becomes of it.
 
 use arca::{Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, WriteTx};
+use prima::chat::Platform;
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
@@ -213,7 +214,7 @@ const fn words(fresh: Fresh) -> (&'static str, &'static str, &'static str) {
 /// What a chat app is called to a person, by the word a call names it with.
 fn platform_name(word: &str) -> Option<&'static str> {
     match word {
-        "telegram" => Some("Telegram"),
+        "telegram" => Some(Platform::Telegram.name()),
         _ => None,
     }
 }

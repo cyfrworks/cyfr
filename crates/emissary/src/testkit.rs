@@ -2,9 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A home's operations by name, with answers a test recorded: every surface
-//! is tested without the domains behind them.
+//! is tested without the domains behind them. And a build of Prism's, for a
+//! test that has none.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
@@ -115,4 +118,64 @@ impl Handlers for ScriptedRoster {
         });
         Box::pin(async { opened.ok_or(NOT_SCRIPTED) })
     }
+}
+
+/// A folder of a test's own, gone when this is.
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // A test that failed is already on its way out.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A build of Prism's as `web/prism/build.mjs` leaves one, with a word or two
+/// where each file's own would be.
+pub fn prism() -> Folder {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let nth = MADE.fetch_add(1, Ordering::Relaxed);
+    let name = format!("cyfr-prism-{}-{nth}", std::process::id());
+    let folder = Folder(std::env::temp_dir().join(name));
+    let app = "_app/a1b2c3d4e5f60718";
+    let files = [
+        (
+            "manifest.json".to_owned(),
+            r#"{
+              "kernel": {
+                "document": "index.html", "account_directory": "{{account_directory}}",
+                "script": "_k/0123456789abcdef.js", "gzip_bytes": 1, "source_lines": 1
+              },
+              "sdk": { "script": "_k/fedcba9876543210.js", "gzip_bytes": 1 },
+              "app": {
+                "hash": "a1b2c3d4e5f60718", "root": "_app/a1b2c3d4e5f60718/",
+                "files": ["app.css", "app.js", "index.html"]
+              }
+            }"#,
+        ),
+        (
+            "index.html".to_owned(),
+            r#"<!doctype html>
+<html lang="en" data-account-directory="{{account_directory}}"><head></head><body></body></html>
+"#,
+        ),
+        ("_k/0123456789abcdef.js".to_owned(), "\"the kernel\";"),
+        ("_k/fedcba9876543210.js".to_owned(), "\"the SDK\";"),
+        (format!("{app}/app.css"), "p{}"),
+        (format!("{app}/app.js"), "\"the application\";"),
+        (format!("{app}/index.html"), "<!doctype html><p>"),
+    ];
+    for (name, text) in files {
+        let path = folder.0.join(name);
+        let within = path.parent().expect("it is below the folder");
+        std::fs::create_dir_all(within).expect("a test's folder is made");
+        std::fs::write(path, text).expect("a test's file is written");
+    }
+    folder
 }
