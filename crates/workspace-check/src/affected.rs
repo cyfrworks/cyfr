@@ -37,17 +37,48 @@ const READ_BY: [(&str, &[&str]); 4] = [
 /// one too, and `lane::of_a_contract` says which are.
 const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
-/// The suites that run a part of Prism, V2's table of the command line and
-/// each carried part: whether it reads the wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 7] = [
+/// The suites that run a part of Prism, V2's table of the command line, each
+/// carried part, the stand-in for the hosting daemon and a home's two
+/// programs as they are deployed: whether it reads the wires, and its own
+/// files.
+const SUITES: [(&str, bool, &[&str]); 10] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
+    (
+        "prism-rings",
+        false,
+        &[
+            "web/prism/kernel/src/",
+            "web/prism/kernel/static/",
+            "web/prism/kernel/test/",
+            "scripts/v2/rings.sh",
+        ],
+    ),
     ("prism-app", false, &["web/prism/app/"]),
     ("prism-sdk", false, &["web/prism/sdk/"]),
     ("cli-table", false, &["apps/codex/internal/ops/"]),
     ("keeper", true, &["apps/locus/"]),
     ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
     ("codex", true, &["apps/codex/"]),
+    ("hostd", false, &["scripts/v2/measure/hosting/"]),
+    (
+        "stack",
+        false,
+        &[
+            "Dockerfile.cyfrd",
+            "crates/cyfrd/",
+            "crates/teller/",
+            "deploy/v2/",
+            "scripts/v2/stack-smoke.sh",
+        ],
+    ),
 ];
+
+/// What the generator writes for each family into `cyfrd`: another entry of
+/// a table, which its own tests hold, and no other program.
+const ROSTER: &str = "crates/cyfrd/src/gen/";
+/// The same of the kernel's allowlist: the kernel's own tests hold it, and
+/// no ring is another's for it.
+const ALLOWED: &str = "web/prism/kernel/src/gen/";
 
 /// The table alone is checked by its own suite.
 const TABLE: &str = "apps/codex/internal/ops/v2/";
@@ -124,6 +155,9 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
         .filter(move |(name, reads_wires, places)| {
             if path.starts_with(TABLE) {
                 return *name == "cli-table";
+            }
+            if path.starts_with(ROSTER) || path.starts_with(ALLOWED) && *name == "prism-rings" {
+                return false;
             }
             (shared && name.starts_with("prism-"))
                 || (*reads_wires && is_in(&WIRES))
@@ -222,11 +256,24 @@ mod tests {
             // An operation's own files are no wire.
             ("contracts/generated/mcp/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
+            ("web/prism/kernel/src/frames.ts", "prism-kernel prism-rings"),
+            ("web/prism/kernel/src/gen/allow/thread.ts", "prism-kernel"),
+            ("scripts/v2/rings.sh", "prism-rings"),
+            ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
+            ("scripts/v2/measure/measure.py", ""),
+            ("crates/teller/src/process.rs", "stack"),
+            ("crates/cyfrd/src/listen.rs", "stack"),
+            ("crates/cyfrd/src/gen/roster/thread.rs", ""),
+            ("Dockerfile.cyfrd.dockerignore", "stack"),
+            ("deploy/v2/prepare.sh", "stack"),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
-            ("web/prism/package.json", "prism-app prism-kernel prism-sdk"),
+            (
+                "web/prism/package.json",
+                "prism-app prism-kernel prism-rings prism-sdk",
+            ),
             (
                 "web/prism/test/rings.test.ts",
-                "prism-app prism-kernel prism-sdk",
+                "prism-app prism-kernel prism-rings prism-sdk",
             ),
         ] {
             assert_eq!(of(&[path])[2], suites, "{path}");

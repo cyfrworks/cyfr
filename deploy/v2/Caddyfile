@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# What ends TLS for a home whose address is a domain: every request goes to
+# the home's own socket, with the name and the scheme it came by. CYFR_HOST
+# is the name, one of listeners.home.hosts in the home's description. For
+# localhost the certificate is Caddy's own authority's, and for a domain it
+# is had over ACME.
+{
+	# Quoted, so that none is an empty argument and registers no address.
+	email "{$CADDY_ACME_EMAIL}"
+}
+
+{$CYFR_HOST:localhost} {
+	reverse_proxy unix//run/cyfr-edge/http.sock
+}

@@ -14,6 +14,11 @@
 //! cargo test -p opus --test locus -- --ignored
 //! ```
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 mod support;
 
 use std::net::{IpAddr, SocketAddr, UdpSocket};

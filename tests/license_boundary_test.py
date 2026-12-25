@@ -43,8 +43,9 @@ LABEL_FROM = "after the last FROM line"
 LABEL_FAIR = "the Fair Source image's stage"
 LABEL_SELECTOR = "the release selector"
 DEPENDS = "an Apache-2.0 file that depends on an FSL zone"
+SHOWS_STALE = "a SHOWS entry is no longer needed"
 REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM,
-           LABEL_FAIR, LABEL_SELECTOR, DEPENDS]
+           LABEL_FAIR, LABEL_SELECTOR, DEPENDS, SHOWS_STALE]
 
 # A checkout that passes: checked files outside the zones, one in each, both
 # images, and a prose mention.
@@ -408,6 +409,21 @@ CASES = [
      [("README.md", EXAMPLE_STALE)]),
 ]
 
+# A file that has a path into a zone to show, and what else it may have. As
+# above, but for SHOWS: (case, changes, SHOWS, the refusals expected).
+SHOWING = "crates/x/src/lib.rs"
+SHOWN = 'const CASE: &str = "../../../enterprise/a.rs";\n'
+SHOW_CASES = [
+    ("a path into the zone that is named in SHOWS", {SHOWING: SHOWN}, {(SHOWING, "../../../enterprise/a.rs"): "a case"}, []),
+    ("the same path in another file", {SHOWING: SHOWN, "crates/y/src/lib.rs": SHOWN}, {(SHOWING, "../../../enterprise/a.rs"): "a case"},
+     [("crates/y/src/lib.rs", DEPENDS)]),
+    ("another path in the file that is named", {SHOWING: SHOWN + 'include!("../../../enterprise/b.rs");\n'},
+     {(SHOWING, "../../../enterprise/a.rs"): "a case"}, [(SHOWING, DEPENDS)]),
+    ("a SHOWS entry whose file no longer shows it", {SHOWING: "const CASE: &str = \"\";\n"},
+     {(SHOWING, "../../../enterprise/a.rs"): "a case"}, [(SHOWING, SHOWS_STALE)]),
+    ("a SHOWS entry whose file is gone", {}, {("crates/gone.rs", "../../enterprise/a.rs"): "a case"}, [("crates/gone.rs", SHOWS_STALE)]),
+]
+
 FAILED = []
 
 
@@ -439,11 +455,13 @@ def reason(message):
 def main():
     scratch = tempfile.mkdtemp(prefix="cyfr-license-boundary-test.")
     try:
-        found = lb.check(checkout(scratch, {}), not_checked={}, examples={})
+        found = lb.check(checkout(scratch, {}), not_checked={}, examples={}, shows={})
         report("the small checkout passes", found == [], found)
-        for name, changes, not_checked, examples, expected in CASES:
+        cases = [(*case[:4], {}, case[4]) for case in CASES]
+        cases += [(name, changes, {}, {}, shows, expected) for name, changes, shows, expected in SHOW_CASES]
+        for name, changes, not_checked, examples, shows, expected in cases:
             root = checkout(scratch, changes)
-            found = sorted((path, reason(message)) for path, message in lb.check(root, not_checked=not_checked, examples=examples))
+            found = sorted((path, reason(message)) for path, message in lb.check(root, not_checked=not_checked, examples=examples, shows=shows))
             outcome = "passes" if not expected else "refused: " + "; ".join(f"{p}: {r}" for p, r in expected)
             report(f"{name}: {outcome}", found == sorted(expected), f"found {found}")
         root = checkout(scratch, {"apps/locus/line4.css": f"\n\n\n/* {FSL} */\n"})
@@ -451,7 +469,7 @@ def main():
         report("the command exits 1 with an error line naming the file",
                run.returncode == 1 and f"::error file=apps/locus/line4.css::{OUTSIDE}" in run.stdout, run.stdout)
         run = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, cwd=ROOT)
-        report("the real checkout passes, NOT_CHECKED and EXAMPLES exact", run.returncode == 0 and run.stdout == "", run.stdout)
+        report("the real checkout passes, NOT_CHECKED, EXAMPLES and SHOWS exact", run.returncode == 0 and run.stdout == "", run.stdout)
     finally:
         shutil.rmtree(scratch)
     print(f"{len(FAILED)} failed" if FAILED else "all passed")

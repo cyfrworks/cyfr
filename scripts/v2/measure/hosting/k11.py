@@ -155,7 +155,7 @@ def rollups(pids, reader):
     """Each process's smaps_rollup, in bytes, which takes the right to trace
     it, and its command line."""
     script = 'for p; do echo "pid $p"; tr "\\0" " " </proc/$p/cmdline; echo; cat /proc/$p/smaps_rollup || exit 1; done'
-    text = run("docker", "run", "--rm", "--network", "none", "--pid", "host", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",
+    text = run("docker", "run", "--rm", "--user", "0:0", "--network", "none", "--pid", "host", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",
                "--security-opt", "apparmor=unconfined", reader, "sh", "-c", script, "sh", *map(str, pids)).stdout
     found = {}
     for part in re.split(r"^pid ", text, flags=re.M)[1:]:

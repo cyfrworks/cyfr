@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The licence boundary from this side of it: what V2 is made of is
+//! Apache-2.0, and none of it is, names or is built from the hosting
+//! application, which is not. The headers are scripts/ci/license-boundary.py's.
+
+use std::path::Path;
+
+use toml::Value;
+
+use crate::manifest::{Member, Workspace};
+
+const APACHE: &str = "Apache-2.0";
+
+/// Where the hosting application is.
+const APART: [&str; 2] = ["enterprise/", "apps/enterprise/"];
+
+/// All of V2 that is neither, but for this crate, which names both.
+const OURS: [&str; 7] = [
+    "Cargo.toml",
+    "Dockerfile.cyfrd",
+    "contracts",
+    "crates",
+    "deploy/v2",
+    "web/prism",
+    "wit",
+];
+const THIS: &str = "crates/workspace-check";
+
+/// What a build leaves, or fetches.
+const MADE: [&str; 4] = ["target", "node_modules", "dist", "data"];
+
+pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
+    let mut broken = Vec::new();
+    for member in &workspace.members {
+        let at = format!("{}/", member.folder);
+        if APART.iter().any(|apart| at.starts_with(apart)) {
+            broken.push(format!(
+                "{} is of the hosting application, and no crate of this workspace",
+                member.folder
+            ));
+        }
+        let license = license(workspace, member);
+        if license != Some(APACHE) {
+            broken.push(format!(
+                "{} is under {}, and every crate of this workspace under {APACHE}",
+                member.name,
+                license.unwrap_or("no licence")
+            ));
+        }
+    }
+    let mut read = 0;
+    for path in OURS {
+        naming(&workspace.root, path, &mut read, &mut broken)?;
+    }
+    if read == 0 {
+        return Err("no file of V2 was found, so none was read".to_owned());
+    }
+    Ok(broken)
+}
+
+fn license<'a>(workspace: &'a Workspace, member: &'a Member) -> Option<&'a str> {
+    let given = member.manifest.get("package")?.get("license")?;
+    if given.get("workspace").and_then(Value::as_bool) == Some(true) {
+        let shared = workspace.manifest.get("workspace")?.get("package")?;
+        return shared.get("license")?.as_str();
+    }
+    given.as_str()
+}
+
+/// Reads each file at `path` or under it, but for prose, which may say what
+/// is where, and says which names the hosting application's folder.
+fn naming(
+    root: &Path,
+    path: &str,
+    read: &mut usize,
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
+    let at = root.join(path);
+    if path == THIS || path.ends_with(".md") || at.is_symlink() {
+        return Ok(());
+    }
+    if at.is_dir() {
+        let wrong = |why| format!("{path}: {why}");
+        for entry in std::fs::read_dir(&at).map_err(wrong)? {
+            let name = entry.map_err(wrong)?.file_name();
+            let name = name.to_string_lossy();
+            if !MADE.contains(&&*name) {
+                naming(root, &format!("{path}/{name}"), read, broken)?;
+            }
+        }
+        return Ok(());
+    }
+    if !at.is_file() {
+        return Ok(());
+    }
+    let bytes = std::fs::read(&at).map_err(|why| format!("{path}: {why}"))?;
+    *read += 1;
+    let text = String::from_utf8_lossy(&bytes);
+    for (line, said) in text.lines().enumerate() {
+        if names(said) {
+            broken.push(format!(
+                "{path}:{} names the hosting application's folder",
+                line + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `line` has `enterprise/` as a folder, or the end of `apps/enterprise`.
+fn names(line: &str) -> bool {
+    line.contains("apps/enterprise")
+        || line.match_indices(APART[0]).any(|(at, _)| {
+            let before = line[..at].chars().next_back();
+            !before.is_some_and(|it| it.is_alphanumeric() || "-_".contains(it))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    const ROOT: &str = "[workspace]\nmembers = ['crates/arca']\n\
+        [workspace.package]\nlicense = 'Apache-2.0'\n";
+    const MANIFEST: &str = "[package]\nname = 'arca'\nlicense.workspace = true\n";
+
+    fn of(root: &str, files: &[(&str, &str)]) -> Vec<String> {
+        let scratch = Scratch::new("apart");
+        scratch.write("Cargo.toml", root);
+        scratch.write("crates/arca/Cargo.toml", MANIFEST);
+        for (path, text) in files {
+            scratch.write(path, text);
+        }
+        broken(&Workspace::read(&scratch.0).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn every_crate_is_under_the_one_licence() {
+        assert_eq!(of(ROOT, &[]), [] as [String; 0]);
+        for (license, said) in [
+            ("license = 'FSL-1.1-Apache-2.0'", "FSL-1.1-Apache-2.0"),
+            ("license = 'MIT'", "MIT"),
+            ("", "no licence"),
+        ] {
+            let manifest = MANIFEST.replace("license.workspace = true", license);
+            assert_eq!(
+                of(ROOT, &[("crates/arca/Cargo.toml", &manifest)]),
+                [format!(
+                    "arca is under {said}, and every crate of this workspace under Apache-2.0"
+                )]
+            );
+        }
+        let shared = ROOT.replace("Apache-2.0", "MIT");
+        assert_eq!(of(&shared, &[]).len(), 1);
+    }
+
+    #[test]
+    fn no_crate_is_the_hosting_applications() {
+        for folder in ["enterprise/hostd", "apps/enterprise/x"] {
+            let root = ROOT.replace("crates/arca", folder);
+            let manifest = format!("{folder}/Cargo.toml");
+            let said = of(&root, &[(&manifest, MANIFEST)]);
+            let word =
+                format!("{folder} is of the hosting application, and no crate of this workspace");
+            assert!(said.contains(&word), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_names_its_folder() {
+        for (path, text) in [
+            (
+                "crates/arca/src/lib.rs",
+                "include!(\"../../../enterprise/a.rs\");",
+            ),
+            ("crates/arca/src/lib.rs", "#[path = \"enterprise/a.rs\"]"),
+            (
+                "web/prism/app/src/main.ts",
+                "import \"../../../../apps/enterprise/a\";",
+            ),
+            ("contracts/catalog/a.yaml", "x: enterprise/a.yaml"),
+            ("deploy/v2/files", "apps/enterprise"),
+            ("Dockerfile.cyfrd", "COPY enterprise/ enterprise/"),
+        ] {
+            assert_eq!(
+                of(ROOT, &[(path, text)]),
+                [format!("{path}:1 names the hosting application's folder")]
+            );
+        }
+        for (path, text) in [
+            ("crates/arca/README.md", "Not enterprise/."),
+            (
+                "crates/arca/src/lib.rs",
+                "// An enterprise. free-enterprise/x",
+            ),
+            ("web/prism/node_modules/x/a.js", "enterprise/"),
+            ("crates/workspace-check/src/apart.rs", "enterprise/"),
+            ("apps/enterprise/x.ex", "enterprise/"),
+        ] {
+            assert!(of(ROOT, &[(path, text)]).is_empty(), "{path}");
+        }
+    }
+}

@@ -45,6 +45,7 @@ holds each rule to a case, and runs this on the checkout itself.
    - names the application :enterprise in a mix.exs, or takes in a module of
      Enterprise's by alias, import, require or use (.ex: a test's own .exs
      may show one that is refused).
+   A path that a file must show as an example is in SHOWS, which is exact.
 
 What it deliberately does not do: it reads no comment or string for a
 header, so one below line five, or after code, is missing; for rule 6 a
@@ -91,6 +92,11 @@ EXAMPLES = {}
 DEPENDENTS = ("crates/", "web/", "apps/", "contracts/")
 READ_TYPES = (".go", "go.mod", "go.work", ".rs", ".toml", ".json", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts",
               ".tsx", ".css", ".ex", ".exs", ".yaml", ".yml")
+# Paths into a zone that a file must show as an example, by the file and the
+# path, with why. Any other path of that file's is refused as ever.
+SHOWS = {
+    ("crates/workspace-check/src/apart.rs", "../../../enterprise/a.rs"): "a case of workspace-check's own, which refuses it too",
+}
 # The one thing in a zone that has a name of its own to be asked for by.
 GO_MODULE = "github.com/cyfrworks/cyfr/enterprise"
 # What of a Go file is no code, each to its end: a comment, and a string.
@@ -252,13 +258,18 @@ def dependencies(path, text, folders):
     return sorted(found.items())
 
 
-def check_dependencies(root):
-    errors = []
+def check_dependencies(root, shows):
+    errors, shown = [], set()
     for path in tracked(root):
         if not path.startswith(DEPENDENTS) or path.startswith(ZONES) or not path.endswith(READ_TYPES):
             continue
         for n, what in dependencies(path, "\n".join(lines_of(root, path) or []), list(bases(root, path))):
+            if (path, what) in shows:
+                shown.add((path, what))
+                continue
             errors.append((path, f"an Apache-2.0 file that depends on an FSL zone ({', '.join(ZONES)}), line {n}: {what}"))
+    for path, what in sorted(set(shows) - shown):
+        errors.append((path, f"a SHOWS entry is no longer needed, the file shows no {what} ({shows[path, what]})"))
     return errors
 
 
@@ -339,10 +350,10 @@ def selector_breaches(lines, last_set, last_from, finals):
     return breaches
 
 
-def check(root, not_checked=None, examples=None):
+def check(root, not_checked=None, examples=None, shows=None):
     """Every breach in the checkout at ROOT, as (path, message)."""
     errors = check_files(root, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
-    errors += check_dependencies(root)
+    errors += check_dependencies(root, SHOWS if shows is None else shows)
     for dockerfile in SHIPPING:
         errors += check_label(root, dockerfile)
     return errors

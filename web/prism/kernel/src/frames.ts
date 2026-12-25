@@ -5,11 +5,13 @@
 // application's and never inside it. A frame gets its files by its path and
 // everything else over the one port the kernel hands it; the kernel reads
 // each message's shape, answers what is its own, and carries the rest to
-// the home as that frame's, where the frame's own row decides.
+// the home as that frame's, where the frame's own row decides. A call that
+// is not carried is refused to the frame that made it, and says why.
 
+import { mayRequest } from "./allow.ts";
 import { el } from "./dom.ts";
 import { refused } from "./sync.ts";
-import { type Rect, type ToApp, isFrameId, readFromFrame, readToFrame } from "./wire/port.ts";
+import { type Rect, type ToApp, count, isFrameId, isObject, readFromFrame, readToFrame } from "./wire/port.ts";
 
 interface Open {
   frame: HTMLIFrameElement;
@@ -32,8 +34,7 @@ export class Frames {
 
   /** Frames are made in `stage`, where the application's own frame is. */
   constructor(stage: HTMLElement, carrier: Carrier) {
-    this.#stage = stage;
-    this.#carrier = carrier;
+    [this.#stage, this.#carrier] = [stage, carrier];
   }
 
   /** Opens the frame the home made a row for. False for a page that is not that frame's. */
@@ -102,16 +103,22 @@ export class Frames {
   }
 
   #heard(frameId: string, data: unknown): void {
+    const open = this.#open.get(frameId);
+    if (!open) return;
+    const refuse = (id: unknown, refusal: ReturnType<typeof refused>) => void (count(id) && open.port.postMessage({ t: "result", id, refusal }));
     const message = readFromFrame(data);
-    if (!message) return;
-    if (message.t === "verb") {
+    if (!message) {
+      refuse(isObject(data) ? data.id : undefined, refused("invalid_argument", "malformed", "That is no message of a tincture's."));
+    } else if (message.t === "verb") {
       if (message.verb === "close") this.close(frameId);
       else this.#carrier.tell({ t: "frame_verb", frame_id: frameId, verb: message.verb, args: message.args });
+    } else if (message.t === "request" && (open.frame.hidden || !mayRequest(message.operation))) {
+      // An app asks only for what the catalog lets an app ask, and only while its person can see it. Nothing else reaches the home.
+      refuse(message.id, refused("forbidden", open.frame.hidden ? "hidden" : "not_requestable", "An app may not ask for that."));
     } else if (this.#carrier.send(frameId, message)) {
-      this.#open.get(frameId)?.asked.add(message.id);
+      open.asked.add(message.id);
     } else {
-      const refusal = refused("unavailable", "not_sent", "This could not be sent to your CYFR.");
-      this.#open.get(frameId)?.port.postMessage({ t: "result", id: message.id, refusal });
+      refuse(message.id, refused("unavailable", "not_sent", "This could not be sent to your CYFR."));
     }
   }
 }

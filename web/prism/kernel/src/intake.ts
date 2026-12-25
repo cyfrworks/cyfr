@@ -29,11 +29,7 @@ export interface Destination {
 }
 
 /** What the person typed beside the secret. */
-export interface Credential {
-  name: string;
-  kind: "api_key" | "chat";
-  destination: Destination;
-}
+export type Credential = { name: string; kind: "api_key" | "chat"; destination: Destination };
 
 const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
 

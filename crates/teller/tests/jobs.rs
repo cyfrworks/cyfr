@@ -4,6 +4,11 @@
 //! Whole jobs: a home at one end of a real socket and, where one is asked,
 //! an upstream of the test's own at the end of a real TLS connection.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 mod support;
 
 use std::net::SocketAddr;
@@ -429,6 +434,33 @@ fn a_key_goes_out_in_its_header_and_never_comes_back() {
             assert!(sent.head.contains(&format!("\r\n{line}\r\n")), "{line}");
         }
         assert_eq!(sent.body, b"{\"model\":\"m\"}");
+    });
+}
+
+/// A key whose own text runs into its hexadecimal: `abc6` and then
+/// `61626336`, sharing the `6`. The head and the body mask the one that
+/// begins first, and neither leaves the key's beginning before a mask.
+#[test]
+fn a_key_that_overlaps_its_own_encoding_is_masked_alike_in_the_head_and_the_body() {
+    run(async {
+        let authority = Authority::new();
+        let said = "abc61626336";
+        let text = format!(
+            "HTTP/1.1 200 OK\r\nx-echo: {said}\r\ncontent-length: {}\r\n\r\n{said}",
+            said.len()
+        );
+        let server = answering(&authority, "api.openai.com", &text).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let envelope = rig.keep(&binding(), "{\"value\":\"abc6\"}").await;
+        let job = with(send_job(OPENAI, &[]), |job| job.envelope = envelope);
+        let reply = rig.send(job, b"{}").await;
+        assert_eq!(reply.end, Heard::Whole);
+        let (_, headers) = reply.head.unwrap();
+        assert_eq!(
+            headers,
+            [("x-echo".to_owned(), "[REDACTED]1626336".to_owned())]
+        );
+        assert_eq!(reply.body, b"[REDACTED]1626336");
     });
 }
 

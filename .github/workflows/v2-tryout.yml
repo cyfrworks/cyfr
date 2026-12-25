@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 try-out
+
+# Has CYFR's own try-out home run what was just merged. v2-full.yml calls it
+# for a merge that passed, and nothing else does.
+#
+# It is no release and can be taken for none: the image goes to that home's
+# machine by SSH and to no registry, so there is nothing `cyfr update` or
+# anybody else could ask for, and this may write no package. release.yml alone
+# publishes, for a tag.
+#
+# It runs once the repository has:
+#   variables   CYFR_V2_TRYOUT_HOST        user@host
+#               CYFR_V2_TRYOUT_FOLDER      the home's folder there
+#               CYFR_V2_TRYOUT_HOST_KEYS   the host's keys, as known_hosts has
+#   secret      CYFR_V2_TRYOUT_KEY         the key that opens it
+# and scripts/v2/tryout.sh says what makes that folder a try-out home. With
+# some of them and not all it fails before anything is built.
+
+on:
+  workflow_call:
+    secrets:
+      key:
+        description: The key that opens the try-out host
+        required: true
+
+permissions:
+  contents: read
+
+# One at a time, in the order they came: a home is not changed by two.
+concurrency:
+  group: v2-tryout
+  cancel-in-progress: false
+
+env:
+  IMAGE: cyfr-v2-tryout:${{ github.sha }}
+  TRYOUT_HOST: ${{ vars.CYFR_V2_TRYOUT_HOST }}
+  TRYOUT_FOLDER: ${{ vars.CYFR_V2_TRYOUT_FOLDER }}
+  TRYOUT_HOST_KEYS: ${{ vars.CYFR_V2_TRYOUT_HOST_KEYS }}
+
+jobs:
+  deploy:
+    name: Build, prove and run it
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that all its settings are there
+        env:
+          TRYOUT_KEY: ${{ secrets.key }}
+        run: scripts/v2/tryout.sh --check
+
+      # A later merge brings this one with it, by its own run.
+      - name: Check that main has not moved on
+        id: main
+        run: |
+          set -euo pipefail
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          [ "$tip" = "$GITHUB_SHA" ] && still=true || still=false
+          echo "main is at $tip"
+          echo "still=$still" >>"$GITHUB_OUTPUT"
+
+      - name: Compile the image
+        if: steps.main.outputs.still == 'true'
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      # What is run there is what was proved here, by its id.
+      - name: Test this image as it is deployed
+        if: steps.main.outputs.still == 'true'
+        run: |
+          docker tag cyfrd:ci "$IMAGE"
+          scripts/v2/stack-smoke.sh --image "$IMAGE"
+
+      - name: Set the try-out home to it
+        if: steps.main.outputs.still == 'true'
+        env:
+          TRYOUT_KEY: ${{ secrets.key }}
+        run: |
+          set -euo pipefail
+          scripts/v2/tryout.sh "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"

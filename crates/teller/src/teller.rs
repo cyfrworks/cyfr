@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use prima::mask::Forms;
 use prima::teller::{
     Answer, Binding, Control, Envelope, Flow, Frame, IntakeKey, Job, MAX_FRAME_BYTES, Owed,
     Placement, RequestHead, Sealed, SendLimits, TellerRefusal, VERSION, WireRefusal,
@@ -21,7 +22,6 @@ use crate::folder::Folder;
 use crate::http::{Failed, Said, Sending, Upload};
 use crate::keyring::Keyring;
 use crate::log::{Entry, Outcome};
-use crate::mask::Mask;
 use crate::policy::Policy;
 use crate::request::Ready;
 use crate::wire::{Gone, Home, Turn};
@@ -182,7 +182,7 @@ impl Teller {
 
     /// Every rule a request is held to, in order: the opening, the
     /// envelope, and then the request itself.
-    fn ready(&self, job: &Send) -> Result<(Ready, Mask), TellerRefusal> {
+    fn ready(&self, job: &Send) -> Result<(Ready, Forms), TellerRefusal> {
         let secret: Secret<Vec<u8>> =
             self.admitted(job.binding.home, job.generation, |keyring| {
                 envelope::open(keyring, &job.binding, &job.envelope)
@@ -203,7 +203,7 @@ impl Teller {
             address: self.upstream.unwrap_or(ready.address),
             ..ready
         };
-        Ok((ready, Mask::of(credential)))
+        Ok((ready, Forms::of_credentials(&[credential])))
     }
 
     /// Does the one job `stream` brings.

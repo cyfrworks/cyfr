@@ -42,12 +42,17 @@ pub struct Member {
 #[derive(Debug)]
 pub struct Dependency {
     pub kind: Kind,
+    /// What the manifest calls it, as its features do.
+    pub name: String,
     /// The package's own name, whatever the manifest calls it.
     pub package: String,
     /// The folder of a dependency given by its path.
     pub folder: Option<String>,
     /// The member's and the workspace's together.
     pub features: BTreeSet<String>,
+    /// Whether it has its own default features, as it does unless whoever
+    /// gives its version says otherwise.
+    pub defaults: bool,
 }
 
 impl Workspace {
@@ -190,8 +195,12 @@ impl Dependency {
         let text = |field: &str| source.get(field).and_then(Value::as_str);
         let mut features: BTreeSet<String> = strings(source.get("features")).into_iter().collect();
         features.extend(strings(given.get("features")));
+        let defaults = |from: &Value| from.get("default-features").and_then(Value::as_bool);
         Ok(Self {
             kind,
+            name: name.to_owned(),
+            // A member turns the workspace's on, and does not turn them off.
+            defaults: defaults(source).unwrap_or(true) || defaults(given) == Some(true),
             package: text("package").unwrap_or(name).to_owned(),
             folder: text("path").map(|path| joined(from, path)).transpose()?,
             features,
@@ -270,6 +279,7 @@ mod tests {
         assert_eq!(prima.folder.as_deref(), Some("crates/prima"));
         assert_eq!(prima.features, ["a", "b"].map(str::to_owned).into());
         assert_eq!(dependency(arca, "real").kind, Kind::Development);
+        assert_eq!(dependency(arca, "real").name, "other");
         let sibling = dependency(arca, "sibling");
         assert_eq!(sibling.folder.as_deref(), Some("crates/prima"));
         assert_eq!(sibling.kind, Kind::Build);
@@ -278,6 +288,31 @@ mod tests {
             "arca"
         );
         assert!(workspace.holding("crates/arcade/src/lib.rs").is_none());
+    }
+
+    #[test]
+    fn default_features_are_had_unless_they_are_turned_off_where_the_version_is() {
+        let has = |shared: &str, own: &str| {
+            let scratch = Scratch::new("defaults");
+            let root = "[workspace]\nmembers = ['a']\n[workspace.dependencies]\n";
+            scratch.write("Cargo.toml", &format!("{root}{shared}\n"));
+            let member = format!("[package]\nname = 'a'\n[dependencies]\n{own}\n");
+            scratch.write("a/Cargo.toml", &member);
+            Workspace::read(&scratch.0).unwrap().members[0].dependencies[0].defaults
+        };
+        let off = "x = { version = '1', default-features = false }";
+        assert!(has("", "x = '1'"));
+        assert!(!has("", off));
+        assert!(has("x = '1'", "x.workspace = true"));
+        assert!(!has(off, "x.workspace = true"));
+        assert!(has(
+            "x = '1'",
+            "x = { workspace = true, default-features = false }"
+        ));
+        assert!(has(
+            off,
+            "x = { workspace = true, default-features = true }"
+        ));
     }
 
     #[test]

@@ -4,16 +4,15 @@
 name: V2 kernel fortress
 
 # What a change that could mint authority has to pass besides
-# v2-fast-product.yml: the whole workspace, a release's own build of it, and
-# each carried part whose own files, vectors or world of reagents changed.
+# v2-fast-product.yml: the whole workspace, a release's own build of it, the
+# hosting daemon, and each suite of v2-suites.yml whose own files, vectors or
+# world of reagents changed. After the merge v2-full.yml runs them all.
 #
 # No path is filtered here. `workspace-check lane` says whether a change is
 # one, any path it does not know makes it one, and so does the label
 # `fortress`. No label makes it less.
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
@@ -21,12 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: v2-fortress-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: v2-fortress-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 env:
-  # A pull request's checkout is its merge, and a push to main is one: the
-  # first parent is what the change is from.
+  # A pull request's checkout is its merge: the first parent is what the
+  # change is from.
   BASE: HEAD^1
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
@@ -41,17 +40,15 @@ jobs:
       suites: ${{ steps.change.outputs.suites }}
     # The linker main's cache was built with (v2-fast-product.yml): with
     # another, Cargo builds everything again.
-    env: &linker
+    env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
 
-      - &rust
-        name: Set up the Rust release rust-toolchain.toml names
+      - name: Set up the Rust release rust-toolchain.toml names
         run: |
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
@@ -59,8 +56,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
       # What main last built of this lockfile with this release of Rust.
-      - &cargo-cache
-        name: Set out Cargo's cache
+      - name: Set out Cargo's cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -90,137 +86,12 @@ jobs:
           { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
 
-  workspace:
-    name: The whole workspace
+  suites:
+    name: The suites
     needs: classify
-    if: needs.classify.outputs.lane == 'fortress'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env: *linker
-    steps:
-      - *checkout
-      - *rust
-      - *cargo-cache
-
-      - name: Lint every crate
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      - name: Compile every test
-        run: cargo test --locked --workspace --no-run
-
-      - name: Test every crate
-        run: cargo test --locked --workspace
-
-      - name: Compile what a release has
-        run: cargo check --locked --release -p cyfrd -p teller
-
-      - name: Check that no crate builds for a release with its test doubles
-        run: scripts/v2/release-guards.sh
-
-  # Go, and no crate of the workspace's: any change that is one for this lane
-  # has it, as the workspace's own tests.
-  enterprise:
-    name: The hosting daemon
-    needs: classify
-    if: needs.classify.outputs.lane == 'fortress'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: enterprise
-    steps:
-      - *checkout
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: enterprise/go.mod
-          cache-dependency-path: enterprise/go.sum
-
-      - name: Lint the daemon
-        run: go vet ./...
-
-      - name: Test the daemon, and have it wake twenty homes at once
-        run: go test -race -count=1 ./...
-
-      # Only root gives each home users of its own, and only there is it seen
-      # that none of them reads what is another's.
-      - name: Test the daemon as root, each home as its own users
-        run: sudo env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" "GOCACHE=$(go env GOCACHE)" go test -count=1 ./internal/homes/... ./test/...
-
-  keeper:
-    name: Carried, the keeper
-    needs: classify
-    if: contains(needs.classify.outputs.suites, 'keeper')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/locus/keeper
-    steps:
-      - *checkout
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/locus/keeper/go.mod
-          cache-dependency-path: apps/locus/keeper/go.sum
-
-      - name: Set up squashfs-tools and bubblewrap, which its device's tests run
-        run: |
-          ../../../scripts/ci/retry.sh sudo apt-get update
-          ../../../scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends squashfs-tools bubblewrap
-
-      - name: Lint the keeper
-        run: go vet ./...
-
-      - name: Test the keeper
-        run: go test -count=1 ./...
-
-  runner:
-    name: Carried, the runner
-    needs: classify
-    if: contains(needs.classify.outputs.suites, 'runner')
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - *checkout
-      - *rust
-
-      # test.yml keeps this cache; it is only read here.
-      - name: Set out the runner's cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            _build/runner
-          key: ${{ runner.os }}-amd64-runner-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
-
-      - name: Test the runner
-        run: scripts/runner.sh check
-
-  codex:
-    name: Carried, the command line
-    needs: classify
-    # The table alone is v2-fast-product.yml's.
-    if: contains(needs.classify.outputs.suites, 'codex')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/codex
-    steps:
-      - *checkout
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/codex/go.mod
-          cache-dependency-path: apps/codex/go.sum
-
-      - name: Lint the command line as V2 builds it
-        run: go vet -tags cyfr_v2 ./...
-
-      - name: Test the command line as V2 builds it
-        run: go test -tags cyfr_v2 -count=1 ./...
+    if: needs.classify.outputs.lane == 'fortress' || needs.classify.outputs.suites != ''
+    uses: ./.github/workflows/v2-suites.yml
+    with:
+      # The whole workspace is the lane's own, and so is the hosting daemon,
+      # which is no crate of it.
+      suites: ${{ needs.classify.outputs.lane == 'fortress' && 'workspace enterprise ' || '' }}${{ needs.classify.outputs.suites }}

@@ -19,6 +19,11 @@ impl Changes {
     /// `files`, or without them every file the working tree adds, modifies
     /// or deletes since the branch left `revision`, those Git does not
     /// track yet among them.
+    ///
+    /// A branch whose commits leave every file as it was is a change of
+    /// none, and that is known of it. It is nothing to judge when no file
+    /// was named, or when nothing was committed since `revision`: then
+    /// nothing was compared.
     pub fn read(
         root: &Path,
         revision: Option<&str>,
@@ -35,7 +40,11 @@ impl Changes {
             }
             (None, None) => BTreeSet::new(),
         };
-        if paths.is_empty() {
+        let compared = match (&base, files) {
+            (Some(base), None) => *base != git(root, &["rev-parse", "HEAD"])?.trim(),
+            _ => false,
+        };
+        if paths.is_empty() && !compared {
             return Err("nothing is changed, so there is nothing to judge".to_owned());
         }
         for path in &paths {

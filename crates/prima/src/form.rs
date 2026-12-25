@@ -135,10 +135,14 @@ impl Type {
                 Self::Variant(cases.collect::<Result<_, _>>()?)
             }
             "result" => {
+                // Both cases are named, one that holds nothing as `null`,
+                // and nothing else is.
+                let cases = of.as_object().filter(|cases| cases.len() == 2);
                 let case = |name: &str| {
+                    let ty = cases.and_then(|cases| cases.get(name));
                     Ok(Case {
                         name: name.to_owned(),
-                        ty: maybe(of.get(name))?,
+                        ty: maybe(Some(ty.ok_or(Formless::Malformed)?))?,
                     })
                 };
                 Self::Variant(vec![case("ok")?, case("err")?])
@@ -567,5 +571,34 @@ mod tests {
         };
         assert!(nested(MAX_DEPTH - 1).is_ok());
         assert_eq!(nested(MAX_DEPTH), Err(Formless::Malformed));
+    }
+
+    #[test]
+    fn a_result_names_its_two_cases_and_nothing_else() {
+        let read = |notation: &str| Type::read(&json::read(notation.as_bytes()).unwrap());
+        let case = |name: &str, ty| super::Case {
+            name: name.to_owned(),
+            ty,
+        };
+        assert_eq!(
+            read(r#"{"result":{"ok":null,"err":"string"}}"#),
+            Ok(Type::Variant(vec![
+                case("ok", None),
+                case("err", Some(Type::Text))
+            ]))
+        );
+        for notation in [
+            r#"{"result":false}"#,
+            r#"{"result":null}"#,
+            r#"{"result":"bool"}"#,
+            r#"{"result":[]}"#,
+            r#"{"result":{}}"#,
+            r#"{"result":{"ok":null}}"#,
+            r#"{"result":{"err":null}}"#,
+            r#"{"result":{"ok":null,"err":null,"more":null}}"#,
+            r#"{"result":{"ok":null,"error":null}}"#,
+        ] {
+            assert_eq!(read(notation), Err(Formless::Malformed), "{notation}");
+        }
     }
 }

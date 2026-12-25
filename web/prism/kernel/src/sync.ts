@@ -3,39 +3,25 @@
 
 // The one socket to the home, `/sync`: calls and their answers, streams
 // with their credit and cursors, the frames of open tinctures, and the
-// home's word that the session is over. A socket that closes or falls
-// silent is opened again, and what was asked is asked again as it was.
+// home's word that the session is over. The home writes on three lanes:
+// lane 0 (`system`) carries the cards and needs no credit, and lanes 1
+// (`interactive`) and 2 (`bulk`) send each item against credit the reader
+// gave. A socket that closes or falls silent is opened again, and what was
+// asked is asked again as it was, lane 0 first.
 
 import { utf8 } from "./bytes.ts";
+import { count, isObject, place } from "./wire/port.ts";
 import { type Call, type Rejection, readRejection } from "./wire/rejection.ts";
 
-export interface Socket {
-  send(text: string): void;
-  close(): void;
-}
-
+export type Socket = { send(text: string): void; close(): void };
 /** What a socket tells whoever opened it. */
-export interface Heard {
-  open(): void;
-  message(data: unknown): void;
-  close(): void;
-}
-
+export type Heard = { open(): void; message(data: unknown): void; close(): void };
 /** Opens a socket to the home. */
 export type Dial = (heard: Heard) => Socket;
+export type Clock = { after(ms: number, run: () => void): unknown; cancel(timer: unknown): void };
 
-export interface Clock {
-  after(ms: number, run: () => void): unknown;
-  cancel(timer: unknown): void;
-}
-
-/** What a session's kernel is told first. */
-export interface Ready {
-  activation: string;
-  session_expires: number;
-  /** The bundle the application loads from. */
-  app: string;
-}
+/** What a session's kernel is told first. `app` is the bundle the application loads from. */
+export type Ready = { activation: string; session_expires: number; app: string };
 
 export interface Hooks {
   ready(ready: Ready): void;
@@ -49,10 +35,7 @@ export type Outcome = { ok: unknown } | { refusal: Rejection };
 export type Seq = string | number;
 
 /** Who hears a stream. */
-export interface Listener {
-  ev(seq: Seq, data: unknown): void;
-  end(reason: string): void;
-}
+export type Listener = { ev(seq: Seq, data: unknown): void; end(reason: string): void };
 
 interface Asked {
   call: Call;
@@ -66,7 +49,7 @@ interface Stream {
   stream: string;
   args: unknown;
   cursor?: Seq;
-  /** What the home may still send. Lane 0 has none and needs none. */
+  /** What the home may still send on lane 1 or 2. Lane 0 has none and needs none. */
   credit?: number;
   on: Listener;
 }
@@ -75,6 +58,8 @@ interface Stream {
 export const FRAME_BYTES = 256 * 1024;
 /** How long nothing may come in before the socket is taken for gone. */
 export const SILENCE_MS = 10_000;
+/** The most credit a stream has at once: what the home counts it in. */
+export const CREDIT = 0xffff_ffff;
 const FIRST_RETRY_MS = 250;
 const LAST_RETRY_MS = 8_000;
 
@@ -83,8 +68,19 @@ export function refused(cls: Rejection["class"] & string, reason: string, messag
   return { class: cls, reason, message, stage: "surface" } as Rejection;
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+// JSON writes half of a surrogate pair as an escape of its own, and the home reads no such text.
+const HALF = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f]/;
+
+/** `frame` as the text the home takes, or nothing: what JSON has no text for, text no home reads, or more than a frame holds. */
+function written(frame: object): string | undefined {
+  try {
+    const text = JSON.stringify(frame);
+    return HALF.test(text) || utf8(text).length > FRAME_BYTES ? undefined : text;
+  } catch {
+    return undefined;
+  }
+}
+const unsendable = () => refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.");
 
 export class Sync {
   #socket: Socket | undefined;
@@ -95,16 +91,16 @@ export class Sync {
   #retry = FIRST_RETRY_MS;
   #silence: unknown;
   #again: unknown;
+  #steady: unknown;
   readonly #calls = new Map<number, Asked>();
   readonly #streams = new Map<number, Stream>();
   readonly #dial: Dial;
   readonly #hooks: Hooks;
   readonly #clock: Clock;
+  readonly #random: () => number;
 
-  constructor(dial: Dial, hooks: Hooks, clock: Clock) {
-    this.#dial = dial;
-    this.#hooks = hooks;
-    this.#clock = clock;
+  constructor(dial: Dial, hooks: Hooks, clock: Clock, random: () => number = Math.random) {
+    [this.#dial, this.#hooks, this.#clock, this.#random] = [dial, hooks, clock, random];
   }
 
   /** Opens the socket, and keeps one open until `stop` or the home's revoke. */
@@ -135,9 +131,8 @@ export class Sync {
    */
   call(op: string, args: object, idem: string, confirmation?: string, once = false): Promise<Outcome> {
     const call: Call = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
-    if (utf8(JSON.stringify(call)).length > FRAME_BYTES) {
-      return Promise.resolve({ refusal: refused("invalid_argument", "too_large", "That is more than one request holds.") });
-    }
+    if (this.#stopped) return Promise.resolve({ refusal: refused("unauthenticated", "no_session", "You are signed out.") });
+    if (!written(call)) return Promise.resolve({ refusal: unsendable() });
     return new Promise((done) => {
       const asked: Asked = { call, done, once, sent: false };
       this.#calls.set(call.id, asked);
@@ -145,9 +140,14 @@ export class Sync {
     });
   }
 
-  /** Opens a stream. With no `credit` it is one of lane 0, which needs none. */
-  sub(stream: string, args: unknown, on: Listener, credit?: number, cursor?: Seq): number {
+  /**
+   * Opens a stream. With no `credit` it is one of lane 0, which needs none.
+   * One the home could not be asked for, now or with a later cursor, is not
+   * held: there is no number for it.
+   */
+  sub(stream: string, args: unknown, on: Listener, credit?: number, cursor?: Seq): number | undefined {
     const id = this.#next++;
+    if (!written({ t: "sub", id, stream, args, cursor: "18446744073709551615", credit: CREDIT })) return undefined;
     const held: Stream = { stream, args, on };
     if (credit !== undefined) held.credit = credit;
     if (cursor !== undefined) held.cursor = cursor;
@@ -163,16 +163,15 @@ export class Sync {
   credit(id: number, n: number): void {
     const stream = this.#streams.get(id);
     if (stream?.credit === undefined) return;
-    stream.credit += n;
+    stream.credit = Math.min(stream.credit + n, CREDIT);
     if (this.#ready) this.#send({ t: "credit", id, n });
   }
 
   /** Carries a frame's message to the home. False when it was not sent. */
   frame(frameId: string, msg: unknown): boolean {
-    const frame = { t: "frame", frame_id: frameId, msg };
-    if (!this.#ready || utf8(JSON.stringify(frame)).length > FRAME_BYTES) return false;
-    this.#send(frame);
-    return true;
+    const text = this.#ready ? written({ t: "frame", frame_id: frameId, msg }) : undefined;
+    if (text !== undefined) this.#socket?.send(text);
+    return text !== undefined;
   }
 
   #connect(): void {
@@ -192,6 +191,8 @@ export class Sync {
       },
     });
     this.#socket = socket;
+    // One that never opens is given up as one that fell silent is.
+    this.#heard();
   }
 
   #heard(): void {
@@ -200,8 +201,7 @@ export class Sync {
   }
 
   #drop(): void {
-    this.#clock.cancel(this.#silence);
-    this.#clock.cancel(this.#again);
+    for (const timer of [this.#silence, this.#again, this.#steady]) this.#clock.cancel(timer);
     const socket = this.#socket;
     this.#socket = undefined;
     this.#ready = false;
@@ -217,7 +217,8 @@ export class Sync {
     }
     this.#hooks.connected(false);
     if (this.#stopped) return;
-    this.#again = this.#clock.after(this.#retry, () => this.#connect());
+    // Between half the wait and all of it: kernels a home dropped together do not all come back at once.
+    this.#again = this.#clock.after(this.#retry * (0.5 + this.#random() / 2), () => this.#connect());
     this.#retry = Math.min(this.#retry * 2, LAST_RETRY_MS);
   }
 
@@ -231,14 +232,7 @@ export class Sync {
   }
 
   #subscribe(id: number, { stream, args, cursor, credit }: Stream): void {
-    this.#send({
-      t: "sub",
-      id,
-      stream,
-      args,
-      ...(cursor === undefined ? {} : { cursor }),
-      ...(credit === undefined ? {} : { credit }),
-    });
+    this.#send({ t: "sub", id, stream, args, ...(cursor === undefined ? {} : { cursor }), ...(credit === undefined ? {} : { credit }) });
   }
 
   #read(text: string): void {
@@ -256,10 +250,13 @@ export class Sync {
         if (typeof activation !== "string" || typeof session_expires !== "number" || typeof app !== "string") return;
         this.#activation = activation;
         this.#ready = true;
-        this.#retry = FIRST_RETRY_MS;
+        // Only a socket that held is a reason to come back quickly after the next one is lost.
+        this.#steady = this.#clock.after(SILENCE_MS, () => void (this.#retry = FIRST_RETRY_MS));
         this.#hooks.connected(true);
-        for (const [held, stream] of this.#streams) this.#subscribe(held, stream);
+        const streams = [...this.#streams];
+        for (const [held, stream] of streams) if (stream.credit === undefined) this.#subscribe(held, stream);
         for (const asked of this.#calls.values()) this.#ask(asked);
+        for (const [held, stream] of streams) if (stream.credit !== undefined) this.#subscribe(held, stream);
         this.#hooks.ready({ activation, session_expires, app });
         return;
       }
@@ -269,8 +266,13 @@ export class Sync {
       case "ev": {
         const stream = this.#streams.get(id);
         const seq = frame.seq;
-        if (!stream || (typeof seq !== "string" && typeof seq !== "number")) return;
-        if (stream.credit !== undefined) stream.credit = Math.max(0, stream.credit - 1);
+        if (!stream || !(count(seq) || place(seq)) || !("data" in frame)) return;
+        if (stream.credit === 0) {
+          // The home sends against credit alone. What comes past it is not the stream as it was asked for.
+          this.unsub(id);
+          return stream.on.end("gap");
+        }
+        if (stream.credit !== undefined) stream.credit--;
         stream.cursor = seq;
         stream.on.ev(seq, frame.data);
         return;
@@ -286,13 +288,14 @@ export class Sync {
         const asked = this.#calls.get(id);
         if (!asked) return;
         this.#calls.delete(id);
-        const refusal = readRejection(frame.refusal);
+        // An answer is what was done or why not. One that says both, or neither, says nothing: its card is no card.
+        const refusal = "ok" in frame ? undefined : readRejection(frame.refusal);
         if ("ok" in frame && !("refusal" in frame)) asked.done({ ok: frame.ok });
         else asked.done({ refusal: refusal ?? refused("corrupt", "unreadable_answer", "The answer could not be read.") });
         return;
       }
       case "frame":
-        if (typeof frame.frame_id === "string") this.#hooks.frame(frame.frame_id, frame.msg);
+        if (typeof frame.frame_id === "string" && "msg" in frame) this.#hooks.frame(frame.frame_id, frame.msg);
         return;
       case "revoke": {
         const reason = typeof frame.reason === "string" ? frame.reason : "revoked";

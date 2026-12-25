@@ -1,0 +1,19 @@
+error[E0308]: mismatched types
+ --> tests/ui/limit_of_nothing_as_ceiling.rs:9:38
+  |
+9 |     let _none = PlatformCeiling::new(0);
+  |                 -------------------- ^ expected `NonZero<u64>`, found integer
+  |                 |
+  |                 arguments to this function are incorrect
+  |
+  = note: expected struct `NonZero<u64>`
+               found type `{integer}`
+note: associated function defined here
+ --> src/limits.rs
+  |
+  |     pub const fn new(value: NonZeroU64) -> Self {
+  |                  ^^^
+help: consider calling `NonZero::new`
+  |
+9 |     let _none = PlatformCeiling::new(NonZero::new(0).unwrap());
+  |                                      +++++++++++++ ++++++++++
