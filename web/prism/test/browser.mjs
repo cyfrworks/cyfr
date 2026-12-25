@@ -26,10 +26,10 @@ export async function until(what, check, most = WAIT_MS) {
   }
 }
 
-/** Opens a browser with one page. */
-export async function browser() {
+/** Opens a browser with one page, started with `flags` beside its own. */
+export async function browser({ flags = [] } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", "about:blank"], {
+  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
     stdio: "ignore",
   });
   const port = await until("the browser's DevTools port", async () => {
@@ -48,6 +48,8 @@ export async function browser() {
   /** Every script context alive, by its session: where a frame's page runs. */
   const contexts = new Map();
   const troubles = [];
+  /** What the page's own sockets carried, in order: which way, and the text. */
+  const carried = [];
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
       const id = next++;
@@ -60,6 +62,7 @@ export async function browser() {
     await Promise.all([
       send("Runtime.enable", {}, sessionId),
       send("Log.enable", {}, sessionId),
+      send("Network.enable", {}, sessionId),
       send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
     ]).catch(() => {});
   }
@@ -79,6 +82,8 @@ export async function browser() {
     else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
     else if (method === "Runtime.executionContextsCleared") held?.clear();
     else if (method === "Runtime.exceptionThrown") troubles.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
+    else if (method === "Network.webSocketFrameReceived") carried.push({ sent: false, text: params.response.payloadData });
     else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
   };
 
@@ -111,6 +116,9 @@ export async function browser() {
 
   return {
     troubles,
+    carried,
+    /** Asks the browser itself something of the page. */
+    devtools: (method, params) => send(method, params, page),
     goto: (url) => send("Page.navigate", { url }, page),
     /** Makes the page's window `width` by `height`. */
     resize: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, page),

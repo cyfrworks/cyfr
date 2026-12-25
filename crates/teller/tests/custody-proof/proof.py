@@ -19,7 +19,7 @@ certificates. Then:
    carries every message. Idle, the teller exits 0; started again, it is
    cold and still refuses an older opening.
 3. Neither secret is anywhere in the home's memory or in what any part
-   wrote, in any form `inventory` lists. All of that memory was read, and
+   wrote, in any form `scan.mjs` lists. All of that memory was read, and
    each part's log was collected and is what that part had to say, line for
    line: the teller's has one for each job, in order. The same search finds
    the secrets in the browser's memory, so it would have found them in the
@@ -35,19 +35,16 @@ and removes all it made.
 """
 
 import argparse
-import base64
 import hashlib
 import json
 import os
 import pathlib
-import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -123,38 +120,8 @@ def certificates(folder):
     return (folder / "root.crt").read_text()
 
 
-def inventory(texts):
-    """Every form a secret could be held or written in, each by its name:
-    what both the memory and the logs are searched for."""
-    forms = {}
-    for name, text in texts.items():
-        raw = text.encode()
-        percent = urllib.parse.quote(text, safe="")
-        forms |= {
-            f"{name} as it is": raw,
-            f"{name} in UTF-16": text.encode("utf-16-le"),
-            f"{name} in hex": raw.hex().encode(),
-            f"{name} in upper-case hex": raw.hex().upper().encode(),
-            f"{name} percent encoded": percent.encode(),
-            f"{name} percent encoded in lower case": re.sub("%..", lambda found: found[0].lower(), percent).encode(),
-        }
-        # Base64 of a text that has the secret in it depends on how many
-        # bytes come before: these are the characters that are its own.
-        for before in range(3):
-            encoded = base64.b64encode(bytes(before) + raw).rstrip(b"=")
-            whole = encoded[[0, 2, 3][before] : len(encoded) - ((before + len(raw)) % 3 != 0)]
-            forms[f"{name} in base64 after {before}"] = whole
-            forms[f"{name} in URL base64 after {before}"] = whole.replace(b"+", b"-").replace(b"/", b"_")
-    return forms
-
-
 def held_in(written, forms):
     return [name for name, form in forms.items() if form in written]
-
-
-def is_whole(seen):
-    """Whether a search of a process's memory read all of it."""
-    return seen["mapped"] > 0 and seen["read"] == seen["mapped"] and seen["unread"] == []
 
 
 class Lines:
@@ -238,8 +205,15 @@ class Proof:
         """What of `forms` the first process of a container holds."""
         look = ["docker", "exec", "-i", "--user", "0", "--privileged", f"{self.name}-{role}", "node", "/proof/scan.mjs", "1"]
         seen = json.loads(run(*look, input=wanted(forms)).stdout)
-        proved(f"all {seen['mapped']} bytes of the {role}'s memory were read", is_whole(seen), seen)
+        proved(f"all {seen['mapped']} bytes of the {role}'s memory were read", seen["whole"], seen)
         return seen["found"]
+
+    def inventory(self, texts):
+        """Every form a secret could be held or written in, each by its name:
+        what both the memory and the logs are searched for."""
+        named = ["docker", "run", "--rm", "-i", *self.mounts, IMAGE, "node", "/proof/scan.mjs", "forms"]
+        forms = json.loads(run(*named, input=json.dumps(texts)).stdout)
+        return {name: bytes.fromhex(form) for name, form in forms.items()}
 
     def can_fail(self, forms):
         """Holds the two searches to cases that are made up."""
@@ -247,10 +221,13 @@ class Proof:
         seen = json.loads(run(*check, input=wanted(forms)).stdout)
         short = seen["short"]
         proved("a search that read 32 bytes of 4096 is not taken for a whole one", (short["read"], short["mapped"]) == (32, 4096)
-               and not is_whole(short), short)
-        proved("nor is one that failed half way", not is_whole(seen["failing"]), seen["failing"])
+               and not short["whole"], short)
+        proved("nor is one that failed half way", not seen["failing"]["whole"], seen["failing"])
         pieces = seen["pieces"]
-        proved("one that came in pieces is, and finds every form", is_whole(pieces) and pieces["found"] == sorted(forms), pieces)
+        proved("one that came in pieces is, and finds every form", pieces["whole"] and pieces["found"] == sorted(forms), pieces)
+        guarded = seen["guarded"]
+        proved("and one that stepped over a guard page alone", (guarded["whole"], guarded["guarded"]) == (True, 4096)
+               and guarded["found"] == sorted(forms), guarded)
         lost = [name for name, form in forms.items() if name not in held_in(b"a log " + form + b" goes on", forms)]
         proved("the search of a log finds every form", not lost, lost)
 
@@ -341,7 +318,7 @@ def prove(proof, runs):
     key = f"sk-proj-{secrets.token_urlsafe(36)}"
     token = f"{secrets.randbelow(10**10):010}:AA{secrets.token_urlsafe(25)}"
     proof.prepare(certificates(proof.scratch / "certificates"))
-    forms = inventory({"key": key, "token": token})
+    forms = proof.inventory({"key": key, "token": token})
     proof.can_fail(forms)
     proof.refuses_to_start()
 

@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A whole home in containers, each of its parts under a user of its own as
+// a deployment has them: `cyfrd`, `cyfr-teller` and the carried Locus as
+// they are built, the edge that ends TLS in front, and the world outside.
+// They share a network that leads nowhere else. `cyfrd` and Locus are one
+// machine on it, since Locus as a checkout builds it listens to its own
+// machine alone.
+
+import { spawn } from "node:child_process";
+import { X509Certificate, createHash, createHmac, randomBytes } from "node:crypto";
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { written } from "../../../crates/teller/tests/custody-proof/scan.mjs";
+import { until } from "../../../web/prism/test/browser.mjs";
+
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const IMAGE = "node:22-slim";
+export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
+const NAMES = ["home.test", "dir.test", "api.openai.com", "api.telegram.org", "wttr.in"];
+export const HOME = "abcdefghijklmnop";
+const SERVICE = "wrk_slice";
+/** Every part, by the name its log goes by. */
+export const PARTS = ["cyfrd", "teller", "locus", "world", "edge"];
+
+/** Runs a program to its end. One that fails ends the proof, unless `check` is false. */
+export async function run(command, args, { input, check = true, ...options } = {}) {
+  const child = spawn(command, args.map(String), { stdio: ["pipe", "pipe", "pipe"], ...options });
+  const [out, err] = [[], []];
+  child.stdout?.on("data", (piece) => out.push(piece));
+  child.stderr?.on("data", (piece) => err.push(piece));
+  child.stdin?.on("error", () => {});
+  child.stdin?.end(input);
+  const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
+  const done = { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) };
+  if (check && code !== 0) throw new Error(`${command} ${args.join(" ")}\nexit ${code}\n${done.stdout}${done.stderr}`);
+  return done;
+}
+const docker = (...args) => run("docker", args);
+const text = async (done) => (await done).stdout.toString().trim();
+
+/** The two programs as they are shipped, static; Prism; and Locus's runner and role. */
+async function build() {
+  const seen = { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] };
+  const triple = (await text(run("rustc", ["-vV"]))).match(/^host: (.*)$/m)[1];
+  const env = { ...process.env, RUSTFLAGS: "-C target-feature=+crt-static" };
+  await Promise.all([
+    run("cargo", ["build", "--locked", "--release", "-p", "cyfrd", "-p", "teller", "--bins", "--target", triple], { ...seen, env }),
+    run("npm", ["run", "build", "--prefix", "web/prism"], seen),
+    run("scripts/locus-bins.sh", ["build"], seen),
+  ]);
+  const { target_directory: target } = JSON.parse(await text(run("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: ROOT })));
+  const [runner, role] = (await text(run("scripts/locus-bins.sh", ["pair"], { cwd: ROOT }))).split("\n");
+  const release = join(target, triple, "release");
+  return { cyfrd: join(release, "cyfrd"), "cyfr-teller": join(release, "cyfr-teller"), runner, role };
+}
+
+/** An authority of the proof's own, and one certificate of its for every name. */
+async function certificates(folder) {
+  await mkdir(folder);
+  const openssl = (...args) => run("openssl", args, { cwd: folder });
+  const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
+  await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
+  await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", "/CN=home.test");
+  await writeFile(join(folder, "names"), `subjectAltName=${NAMES.map((name) => `DNS:${name}`).join(",")}\n`);
+  await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
+  const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
+  return {
+    root: await readFile(join(folder, "root.crt"), "utf8"),
+    /** How a browser names the one key it is to believe. */
+    spki: createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64"),
+  };
+}
+
+/** Builds and starts it all, and resolves once the home says it is ready. */
+export async function stack() {
+  const built = await build();
+  const name = `cyfr-slice-${process.pid}`;
+  const label = ["--label", `cyfr-slice=${name}`];
+  const scratch = await mkdtemp("/var/tmp/cyfr-slice-");
+
+  async function remove() {
+    for (const [listing, removing] of [[["ps", "-a"], ["rm", "-f"]], [["volume", "ls"], ["volume", "rm"]], [["network", "ls"], ["network", "rm"]]]) {
+      const ids = (await text(docker(...listing, "-q", "--filter", `label=cyfr-slice=${name}`))).split("\n").filter(Boolean);
+      if (ids.length > 0) await run("docker", [...removing, ...ids], { check: false });
+    }
+    await rm(scratch, { recursive: true, force: true });
+  }
+
+  try {
+    // Copies every user may read, whatever this one's umask is.
+    const files = {
+      built: Object.entries(built),
+      proof: ["world.mjs", "edge.mjs"].map((file) => [file, fileURLToPath(new URL(file, import.meta.url))]),
+    };
+    files.proof.push(["scan.mjs", join(ROOT, "crates/teller/tests/custody-proof/scan.mjs")]);
+    files.proof.push(["directory_wire.json", join(ROOT, "tests/fixtures/directory_wire.json")]);
+    for (const [folder, held] of Object.entries(files)) {
+      await mkdir(join(scratch, folder));
+      for (const [file, from] of held) {
+        await copyFile(from, join(scratch, folder, file));
+        await chmod(join(scratch, folder, file), 0o755);
+      }
+    }
+    await cp(join(ROOT, "web/prism/dist"), join(scratch, "prism"), { recursive: true });
+    await cp(join(ROOT, "seed"), join(scratch, "seed"), { recursive: true });
+    const { root, spki } = await certificates(join(scratch, "tls"));
+    await run("chmod", ["-R", "a+rX", scratch]);
+    const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);
+    const volume = (role, at) => ["-v", `${name}-${role}:${at}`];
+
+    // Any network of its own will do, as long as nothing has it yet.
+    let net;
+    for (let tries = 0; net === undefined; tries++) {
+      const [one, two] = randomBytes(2);
+      const made = await run("docker", ["network", "create", "--internal", ...label, "--subnet", `10.${one}.${two}.0/24`, `${name}-net`], { check: false });
+      if (made.code === 0) net = `10.${one}.${two}`;
+      else if (tries === 9) throw new Error(`no network: ${made.stderr}`);
+    }
+    const own = (last) => ["--network", `${name}-net`, "--ip", `${net}.${last}`];
+    const [world, edge] = [`${net}.2`, `${net}.3`];
+
+    const secret = randomBytes(32);
+    const description = {
+      version: 1,
+      home_id: HOME,
+      folder: "/home/cyfr",
+      teller: "/run/teller/teller.sock",
+      directory: "https://dir.test",
+      directory_roots: [root],
+      listeners: { home: { socket: "/run/home/http.sock", hosts: ["home.test"] } },
+      prism: "/prism",
+      seed: "/seed",
+      private_hosts: ["api.openai.com", "api.telegram.org", "wttr.in"],
+      status_fd: 5,
+      locus: { worker: "http://127.0.0.1:4200", service: SERVICE, host_api: "http://127.0.0.1:4300", host_bind: "127.0.0.1:4300", secret: secret.toString("hex") },
+    };
+    const policy = { private_hosts: ["api.openai.com", "api.telegram.org"], certificate_roots: [root] };
+
+    // What an operator does before anything starts. The folder of the
+    // teller's socket hands its group, the home's, to the socket in it.
+    const { cyfrd, teller } = USERS;
+    const volumes = [...volume("home", "/v/home"), ...volume("teller", "/v/teller"), ...volume("run-teller", "/v/run-teller"), ...volume("run-home", "/v/run-home")];
+    for (const role of ["home", "teller", "run-teller", "run-home"]) await docker("volume", "create", ...label, `${name}-${role}`);
+    const script = `
+      node -e 'const { policy, description } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description);'
+      chown -R ${teller}:${teller} /v/teller && chmod 0700 /v/teller
+      chown -R ${cyfrd}:${cyfrd} /v/home /v/run-home && chmod 0700 /v/home && chmod 0750 /v/run-home
+      chown ${teller}:${cyfrd} /v/run-teller && chmod 2770 /v/run-teller`;
+    await run("docker", ["run", "--rm", "-i", ...volumes, IMAGE, "sh", "-ec", script], { input: JSON.stringify({ policy, description }) });
+
+    /** Starts one part, which holds no right and writes in no place but its own. */
+    const start = (role, user, options, ...command) =>
+      docker("run", "-d", "--name", `${name}-${role}`, ...label, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", ...options, IMAGE, ...command);
+    const low = ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0"];
+    const key = createHmac("sha256", secret).update(`cyfr-locus/v1/runtime\n${SERVICE}`).digest("hex");
+    const locus = {
+      LOCUS_RUNTIME_SERVICE_ID: SERVICE,
+      LOCUS_RUNTIME_KEY: key,
+      LOCUS_RUNTIME_HOST_API_URL: description.locus.host_api,
+      LOCUS_RUNTIME_BIND: "127.0.0.1",
+      LOCUS_RUNTIME_PORT: 4200,
+      LOCUS_LOG_LEVEL: "warning",
+      LOCUS_LOG_FORMAT: "json",
+      SSL_CERT_FILE: "/tls/root.crt",
+      TMPDIR: "/tmp",
+    };
+    // Its standard input is its keeper's, and stays open. It is given its
+    // own settings and nothing of this container's.
+    await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner");
+    await Promise.all([
+      start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...NAMES.slice(1).flatMap((alias) => ["--network-alias", alias])], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
+      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "64m", "--memory-swap", "64m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
+      // Its status goes where its log does, on a descriptor of its own.
+      start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
+      // The daemon's own user, let in by the socket's group.
+      start("edge", `0:${cyfrd}`, [...own(3), ...low, ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
+    ]);
+
+    const steer = async (path, body = "") => (await fetch(`http://${world}:8080${path}`, { method: "POST", body })).json();
+    const whole = {
+      name,
+      flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
+      remove,
+      /** All a part wrote. */
+      async log(role) {
+        const { stdout, stderr } = await docker("logs", `${name}-${role}`);
+        return Buffer.concat([stdout, stderr]);
+      },
+      /** The world's requests so far, and what is done to it. */
+      asked: () => steer("/asked"),
+      release: () => steer("/release"),
+      telegram: (text) => steer("/telegram", JSON.stringify({ text })),
+      /** Who the first process of a part runs as: its real, effective, saved and file system users. */
+      async users(role) {
+        const status = await text(docker("exec", `${name}-${role}`, "cat", "/proc/1/status"));
+        return status.match(/^Uid:\s*(.*)$/m)[1].split(/\s+/).map(Number);
+      },
+      /** What of `wanted` the first process of a part holds in its memory, all of it read while it stands still. */
+      async memory(role, wanted) {
+        await docker("pause", `${name}-${role}`);
+        try {
+          const look = ["run", "--rm", "-i", "--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof"), IMAGE, "node", "/proof/scan.mjs", 1];
+          return JSON.parse(await text(run("docker", look, { input: written(wanted) })));
+        } finally {
+          await docker("unpause", `${name}-${role}`);
+        }
+      },
+      /** Every file of the home's folder, one after another. */
+      folder: async () => (await docker("run", "--rm", ...volume("home", "/v:ro"), IMAGE, "tar", "-C", "/v", "-cf", "-", ".")).stdout,
+      /** Asks the home to end, and answers what it ended with. */
+      async stop() {
+        await docker("kill", "--signal", "TERM", `${name}-cyfrd`);
+        return Number(await text(docker("wait", `${name}-cyfrd`)));
+      },
+      start: () => docker("start", `${name}-cyfrd`),
+      /** Waits until a part wrote `line` for the `times`th time. One that ended before it did never will. */
+      async says(role, line, times = 1) {
+        await until(`${line} by the ${role}`, async () => {
+          const running = await text(docker("inspect", "-f", "{{.State.Running}}", `${name}-${role}`));
+          if ((await whole.log(role)).toString().split(line).length > times) return true;
+          if (running !== "true") throw new Error(`the ${role} ended before it said ${line}`);
+          return false;
+        });
+      },
+    };
+    await Promise.all([whole.says("world", '"listening"'), whole.says("edge", '"listening"'), whole.says("locus", "runtime ready"), whole.says("cyfrd", '"t":"ready"')]).catch(async (why) => {
+      for (const role of PARTS) console.error(`── ${role}\n${await whole.log(role).catch(String)}`);
+      throw why;
+    });
+    return whole;
+  } catch (why) {
+    await remove();
+    throw why;
+  }
+}
+
+/** Which of `wanted` is in `bytes`. */
+export const heldIn = (bytes, wanted) => Object.keys(wanted).filter((form) => bytes.includes(wanted[form]));

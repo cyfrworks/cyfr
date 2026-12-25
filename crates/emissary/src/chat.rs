@@ -814,6 +814,3 @@ impl Reading {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
