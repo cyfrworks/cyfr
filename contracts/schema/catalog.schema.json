@@ -151,7 +151,7 @@
           "propertyNames": { "$ref": "#/$defs/Word" },
           "additionalProperties": { "$ref": "#/$defs/Type" }
         },
-        "x-rust": { "$ref": "#/$defs/RustType" },
+        "x-rust": { "$ref": "#/$defs/RustObject" },
         "x-sealed": { "description": "A secret, sealed before it left the kernel.", "const": true }
       }
     },
@@ -163,15 +163,33 @@
         "type": { "const": "string" },
         "minLength": { "type": "integer", "minimum": 0 },
         "maxLength": { "type": "integer", "minimum": 1 },
-        "x-rust": { "$ref": "#/$defs/RustType" },
+        "x-rust": { "$ref": "#/$defs/RustText" },
         "examples": { "type": "array", "minItems": 1, "items": { "type": "string" } }
       },
       "dependentRequired": { "x-rust": ["examples"] }
     },
-    "RustType": {
-      "description": "The type of Prima that reads this value, and holds it to more than its bounds.",
-      "type": "string",
-      "pattern": "^prima(::[a-z]+)?::[A-Z][A-Za-z]*$"
+    "RustText": {
+      "description": "The type of Prima that reads this text, and holds it to more than its bounds. Each is here by the one path a contract names it by: contracts-gen decides by it what an argument reaches, so another path to the same type is refused, and a new type is added on purpose.",
+      "enum": [
+        "prima::AthanorId",
+        "prima::CardId",
+        "prima::EntryId",
+        "prima::EntryRef",
+        "prima::FrameId",
+        "prima::HomeId",
+        "prima::MessageId",
+        "prima::PersonId",
+        "prima::RunId",
+        "prima::SharedThreadId",
+        "prima::StandingId",
+        "prima::ThreadId",
+        "prima::ThreadRef",
+        "prima::TurnId"
+      ]
+    },
+    "RustObject": {
+      "description": "The same for an object.",
+      "enum": ["prima::dest::Destination"]
     },
     "Enum": {
       "type": "object",
@@ -234,7 +252,7 @@
       "required": ["oneOf"],
       "properties": {
         "oneOf": {
-          "description": "One object of one member for each case, the member naming the case.",
+          "description": "One object of one member for each case, the member naming the case. The object is the case's spelling and no type: what a type says of itself is said of what the member holds.",
           "type": "array",
           "minItems": 2,
           "items": {
@@ -244,7 +262,9 @@
                 "required": ["required"],
                 "properties": {
                   "required": { "minItems": 1, "maxItems": 1 },
-                  "properties": { "minProperties": 1, "maxProperties": 1 }
+                  "properties": { "minProperties": 1, "maxProperties": 1 },
+                  "x-rust": false,
+                  "x-sealed": false
                 }
               }
             ]

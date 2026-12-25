@@ -9,16 +9,25 @@ pub(super) mod message {
     pub(super) use ::aqua::ops::message::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::aqua::ops::MessageHandlers> = owners.aqua.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::aqua::ops::MessageSend,
-                >(move |call| {
+        table
+            .keyed::<
+                ::aqua::ops::MessageSend,
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.send(call).await })
-                });
-        }
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.send(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.send_repeat(call).await })
+                    }
+                },
+            );
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {

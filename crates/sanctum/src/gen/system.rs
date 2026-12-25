@@ -73,6 +73,7 @@ pub mod system {
                 arg: "card",
                 kind: "card",
             }),
+            labels: &[],
         };
         type Args = SystemSettleArgs;
         type Answer = SystemSettleAnswer;
@@ -80,6 +81,7 @@ pub mod system {
             None
         }
     }
+    impl ::prima::op::Keyed for SystemSettle {}
     /// The cards that wait for you, and what became of them.
     pub struct SystemCards;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -277,6 +279,11 @@ pub mod system {
         fn settle(
             &self,
             call: ::sanctum::Admitted<SystemSettle>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SystemSettleAnswer, ::prima::Refusal>>;
+        /// What `settle` answered the same call before, from the caller's own rows.
+        fn settle_repeat(
+            &self,
+            call: ::sanctum::Repeat<SystemSettle>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemSettleAnswer, ::prima::Refusal>>;
         /// The cards that wait for you, and what became of them.
         fn cards(

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prima::task::BoxFuture;
 use prima::{MessageId, PersonId, Refusal, Seq, ThreadId, ThreadRef};
-use sanctum::testing::Listed;
-use sanctum::{Admitted, Event, Grant, Source};
+use sanctum::testing::{Listed, numbered};
+use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Source};
 
 use crate::ops::thread::{Author, PostedMessage, ThreadEvent};
 use crate::ops::{
@@ -21,8 +21,10 @@ use crate::ops::{
 #[derive(Default)]
 struct Kept {
     threads: BTreeMap<ThreadRef, Vec<ThreadEvent>>,
-    /// Each call by its key, and what it was answered.
-    sent: BTreeMap<String, MessageSendAnswer>,
+    /// How many messages there are in all of them.
+    posted: u64,
+    /// What each keyed call was answered.
+    sent: BTreeMap<CallKey, MessageSendAnswer>,
     replies: VecDeque<String>,
 }
 
@@ -55,16 +57,16 @@ impl ScriptedThreads {
         author: Author,
         body: String,
     ) -> (MessageId, Seq) {
+        let id = MessageId::mint(1, numbered(kept.posted));
+        kept.posted += 1;
         let events = kept.threads.entry(thread).or_default();
-        let number = events.len() + 1;
-        let id = MessageId::mint(number as u64, [0; 10]);
         events.push(ThreadEvent::Message(PostedMessage {
             at: 0,
             author,
             body,
             id,
         }));
-        (id, Seq(number as u64))
+        (id, Seq(events.len() as u64))
     }
 }
 
@@ -76,30 +78,36 @@ impl MessageHandlers for ScriptedThreads {
         let mut kept = self.kept();
         let person = call.person();
         let args = call.args();
-        let answered = call.idem().and_then(|key| kept.sent.get(key).cloned());
-        let answer = answered.unwrap_or_else(|| {
-            let thread = args.thread.unwrap_or(ThreadRef::Own(daily(person)));
-            let author = Author::Person(person);
-            let (message, seq) = Self::posted(&mut kept, thread, author, args.body.clone());
-            // Nobody's Aqua answers in a shared thread.
-            let reply = if matches!(thread, ThreadRef::Own(_)) {
-                kept.replies.pop_front()
-            } else {
-                None
-            };
-            if let Some(reply) = reply {
-                Self::posted(&mut kept, thread, Author::Aqua(person), reply);
-            }
-            MessageSendAnswer::Sent {
-                message,
-                seq: seq.0,
-                thread,
-            }
-        });
-        if let Some(key) = call.idem() {
-            kept.sent.insert(key.to_owned(), answer.clone());
+        let thread = args.thread.unwrap_or(ThreadRef::Own(daily(person)));
+        let author = Author::Person(person);
+        let (message, seq) = Self::posted(&mut kept, thread, author, args.body.clone());
+        // Nobody's Aqua answers in a shared thread.
+        let reply = if matches!(thread, ThreadRef::Own(_)) {
+            kept.replies.pop_front()
+        } else {
+            None
+        };
+        if let Some(reply) = reply {
+            Self::posted(&mut kept, thread, Author::Aqua(person), reply);
+        }
+        let answer = MessageSendAnswer::Sent {
+            message,
+            seq: seq.0,
+            thread,
+        };
+        if let Some(key) = call.key() {
+            kept.sent.insert(key.clone(), answer.clone());
         }
         Box::pin(async { Ok(answer) })
+    }
+
+    fn send_repeat(
+        &self,
+        call: Repeat<MessageSend>,
+    ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
+        let answered = self.kept().sent.get(call.key()).cloned();
+        let answer = answered.ok_or(Repeat::<MessageSend>::unanswerable());
+        Box::pin(async { answer })
     }
 }
 

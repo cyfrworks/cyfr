@@ -13,17 +13,31 @@ use prima::task::{BoxFuture, Tasks};
 use prima::{Catalog, EntryRef, OpName, Refusal, Seq, StreamName};
 
 use crate::custody::Custody;
-use crate::gate::{Caller, Outcome, RawCall, RawSubject, Subscription};
+use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 
 pub struct Ports {
     /// Every operation and stream of the home, from the generated roster.
     pub catalog: Catalog,
+    pub fences: Arc<dyn ExecutionFences>,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
     pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,
     pub tasks: Arc<dyn Tasks>,
+}
+
+/// Which attempt of a run and which step of a turn their owners hold open.
+/// A caller that says it is one is believed only by this.
+///
+/// It is asked when a call is decided and again in every transaction the
+/// call enters, so an effect commits only for the attempt or the step that
+/// is open as it commits.
+pub trait ExecutionFences: Send + Sync {
+    /// Whether `rows`, those of the person the caller names, hold
+    /// `execution` open at this very fence. One that ended, was taken over,
+    /// or is another person's is not.
+    fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal>;
 }
 
 /// What Compendium knows of an entry that the Gate asks.

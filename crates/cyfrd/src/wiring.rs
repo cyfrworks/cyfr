@@ -21,6 +21,7 @@ use sanctum::{Custody, Foundation, Ports, Sanctum};
 use crate::capture::CaptureBridge;
 use crate::description::Description;
 use crate::directory::PinnedDirectory;
+use crate::fences::OwnersFences;
 use crate::generated::roster::catalog;
 use crate::opening::Stop;
 use crate::roster::{Roster, mailbox};
@@ -60,6 +61,7 @@ pub(crate) fn home(
 
     let sanctum = Arc::new(base.open(Ports {
         catalog: catalog(),
+        fences: Arc::new(OwnersFences),
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
         handlers: Arc::new(sending),

@@ -13,7 +13,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::json::{self, Members, Value};
+use crate::json::{self, Float, Members, Value};
 use crate::object_only;
 
 /// Answers one request.
@@ -199,7 +199,7 @@ records! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_tokens: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        temperature: Option<f64>,
+        temperature: Option<Float>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         options: Option<Vec<Setting>>,
     }

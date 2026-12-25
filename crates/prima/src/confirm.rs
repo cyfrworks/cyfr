@@ -288,7 +288,7 @@ impl Preview {
         })
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         let mut members = Members::new();
         let mut put = |name: &str, value: Value| {
             members.insert(name.to_owned(), value);

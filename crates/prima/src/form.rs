@@ -10,7 +10,7 @@
 //! and every float a float.
 
 use crate::b64;
-use crate::json::{Members, Value};
+use crate::json::{Float, Members, Value};
 
 /// The most types nested in one another, which is WebAssembly's own bound.
 const MAX_DEPTH: usize = 100;
@@ -186,13 +186,8 @@ impl Type {
                 let read = integer.as_str().parse::<i128>();
                 same(read.is_ok_and(|read| (*min..=*max).contains(&read)))
             }
-            Self::F32 => float(value, |text| {
-                let read = text.parse::<f32>().ok()?;
-                read.is_finite().then_some(f64::from(read))
-            }),
-            Self::F64 => float(value, |text| {
-                text.parse::<f64>().ok().filter(|read| read.is_finite())
-            }),
+            Self::F32 => float(value, |text| Float::new(text.parse::<f32>().ok()?.into())),
+            Self::F64 => float(value, |text| Float::new(text.parse().ok()?)),
             Self::Char => same(text(|text| text.chars().count() == 1).is_some()),
             Self::Text => same(value.as_text().is_some()),
             Self::Bytes => same(text(|text| b64::decode(text).is_some()).is_some()),
@@ -274,13 +269,13 @@ fn fields(
 }
 
 /// A float by the text of a number, or one of the three that are none.
-fn float(value: &Value, read: impl Fn(&str) -> Option<f64>) -> Result<Value, Fault> {
+fn float(value: &Value, read: impl Fn(&str) -> Option<Float>) -> Result<Value, Fault> {
     let read = match value {
         Value::Text(text) if matches!(text.as_str(), "NaN" | "Infinity" | "-Infinity") => {
             return Ok(value.clone());
         }
         Value::Integer(integer) => read(integer.as_str()),
-        Value::Float(float) => read(&format!("{float:e}")),
+        Value::Float(float) => read(&format!("{:e}", float.get())),
         Value::Null | Value::Bool(_) | Value::Text(_) | Value::List(_) | Value::Object(_) => None,
     };
     read.map(Value::Float).ok_or(Fault::here())

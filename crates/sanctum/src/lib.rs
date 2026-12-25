@@ -50,13 +50,13 @@ pub use custody::{Attach, Attached, Custody, Floor};
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
-    Admitted, Caller, Execution, Gate, Grant, Outcome, PersonCaller, RawCall, RawSubject,
-    RunCaller, RunProof, Session, StandingCaller, Subscription, TurnCaller, TurnProof,
+    Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
+    RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
 pub use people::{Challenge, NewSession, People, SessionToken, SignInAnswer};
 pub use ports::{
-    DirectoryTransport, Dispatch, EntryFacts, FrameFacts, Handlers, Ports, Subscribe, ToolFacts,
-    ToolProxy,
+    DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
+    Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -72,12 +72,15 @@ struct Core {
     store: Store,
     cap: SecurityCap,
     judge: Box<dyn gate::Judge>,
+    fences: Arc<dyn ExecutionFences>,
+    at_work: gate::AtWork,
 }
 
 /// The first stage: the store and the capability, and no port. A declared
 /// restore runs here, before anything exists that it could take from.
 pub struct Foundation {
-    core: Core,
+    store: Store,
+    cap: SecurityCap,
 }
 
 /// What a restore did.
@@ -100,19 +103,13 @@ pub enum RestoreError {
 
 impl Foundation {
     pub fn new(store: Store, cap: SecurityCap) -> Self {
-        Self {
-            core: Core {
-                store,
-                cap,
-                judge: Box::new(gate::Live),
-            },
-        }
+        Self { store, cap }
     }
 
     /// How much each person may store.
     pub fn quota(&self) -> Arc<dyn arca::Quota> {
         Arc::new(people::StorageQuota {
-            store: self.core.store.clone(),
+            store: self.store.clone(),
         })
     }
 
@@ -124,7 +121,7 @@ impl Foundation {
     /// The second stage. It takes the foundation whole, so the capability
     /// has had one holder throughout.
     pub fn open(self, ports: Ports) -> Sanctum {
-        Sanctum::assemble(self.core, ports)
+        Sanctum::assemble(self, Box::new(gate::Live), ports)
     }
 }
 
@@ -140,8 +137,14 @@ pub struct Sanctum {
 }
 
 impl Sanctum {
-    fn assemble(core: Core, ports: Ports) -> Self {
-        let core = Arc::new(core);
+    fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
+        let core = Arc::new(Core {
+            store: base.store,
+            cap: base.cap,
+            judge,
+            fences: ports.fences,
+            at_work: gate::AtWork::default(),
+        });
         let gate = Gate::new(core.clone(), Arc::new(ports.catalog), ports.handlers);
         Self {
             core,

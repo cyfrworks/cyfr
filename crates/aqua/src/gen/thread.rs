@@ -58,6 +58,7 @@ pub mod thread {
                 arg: "thread",
                 kind: "thread",
             }),
+            labels: &[("thread", "Thread")],
         };
         type Args = ThreadStopArgs;
         type Answer = ThreadStopAnswer;

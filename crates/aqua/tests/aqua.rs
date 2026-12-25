@@ -3,15 +3,19 @@
 
 //! Aqua as another crate sees it.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use aqua::ops::thread::{Author, PostedMessage, ThreadEvent};
 use aqua::ops::{MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers};
 use aqua::testkit::{ScriptedThreads, daily};
 use arca::{EitherRead, ScopedRead};
-use prima::{Catalog, Class, PersonId, Refusal, ScopeId, Seq, SharedThreadId, Stage, ThreadRef};
+use prima::{
+    Catalog, Class, GateRejection, PersonId, Refusal, ScopeId, Seq, SharedThreadId, Stage,
+    ThreadRef,
+};
 use sanctum::testing::{self, AllowGate, Parts, Rights, athanor_of, people, person};
-use sanctum::{Grant, RawCall, RawSubject, Sanctum};
+use sanctum::{Caller, Grant, RawCall, RawSubject, Sanctum};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
@@ -23,15 +27,27 @@ fn home(gate: AllowGate) -> Sanctum {
     })
 }
 
-async fn send(threads: &ScriptedThreads, key: &str, args: serde_json::Value) -> MessageSendAnswer {
-    let sanctum = home(AllowGate::default());
+/// `who` says it under `key`, as the roster has it answered.
+async fn send(
+    sanctum: &Sanctum,
+    threads: &ScriptedThreads,
+    (who, key): (PersonId, &str),
+    args: serde_json::Value,
+) -> Result<MessageSendAnswer, GateRejection> {
     let raw = RawCall {
         idem: Some(key.to_owned()),
         ..RawCall::new(to_raw_value(&args).unwrap().into())
     };
-    let me = person(people().seated[0]);
-    let call = sanctum.gate().admit::<MessageSend>(&me, raw).await.unwrap();
-    threads.send(call).await.unwrap()
+    let (first, repeat) = (threads.clone(), threads.clone());
+    let caller = person(who);
+    let answer = sanctum.gate().answer::<MessageSend>(
+        &caller,
+        raw,
+        |call| Box::pin(async move { first.send(call).await }),
+        |call| Box::pin(async move { repeat.send_repeat(call).await }),
+    );
+    let answer = answer.await?;
+    Ok(serde_json::from_str(answer.get()).unwrap())
 }
 
 /// `person`'s subscription to `thread`.
@@ -40,9 +56,16 @@ async fn subscribed(
     person: PersonId,
     thread: ThreadRef,
 ) -> Result<Grant<ThreadEvents>, Refusal> {
+    opened(sanctum, &testing::person(person), thread).await
+}
+
+async fn opened(
+    sanctum: &Sanctum,
+    caller: &Caller,
+    thread: ThreadRef,
+) -> Result<Grant<ThreadEvents>, Refusal> {
     let subject = RawSubject(to_raw_value(&json!({ "thread": thread })).unwrap().into());
-    let caller = testing::person(person);
-    sanctum.gate().open::<ThreadEvents>(&caller, subject).await
+    sanctum.gate().open::<ThreadEvents>(caller, subject).await
 }
 
 async fn events(threads: &ScriptedThreads, thread: ThreadRef, after: u64) -> Vec<(u64, String)> {
@@ -68,13 +91,16 @@ async fn events(threads: &ScriptedThreads, thread: ThreadRef, after: u64) -> Vec
 
 #[tokio::test]
 async fn a_message_without_a_thread_goes_to_the_daily_one_and_is_answered() {
+    let sanctum = home(AllowGate::default());
     let threads = ScriptedThreads::default().replies("Hello.");
-    let own = ThreadRef::Own(daily(people().seated[0]));
-    let first = send(&threads, "k1", json!({ "body": "Hi" })).await;
+    let me = people().seated[0];
+    let own = ThreadRef::Own(daily(me));
+    let hi = async || send(&sanctum, &threads, (me, "k1"), json!({ "body": "Hi" })).await;
+    let first = hi().await.unwrap();
     let MessageSendAnswer::Sent { thread, seq, .. } = &first;
     assert_eq!((*thread, *seq), (own, 1));
     // The same call again is the same message.
-    assert_eq!(send(&threads, "k1", json!({ "body": "Hi" })).await, first);
+    assert_eq!(hi().await.unwrap(), first);
     let said = [(1, "person: Hi".to_owned()), (2, "aqua: Hello.".to_owned())];
     assert_eq!(events(&threads, own, 0).await, said);
     assert_eq!(events(&threads, own, 1).await, said[1..]);
@@ -84,11 +110,103 @@ async fn a_message_without_a_thread_goes_to_the_daily_one_and_is_answered() {
 async fn nobodys_aqua_answers_in_a_shared_thread() {
     let threads = ScriptedThreads::default().replies("Hello.");
     let shared = ThreadRef::Shared(people().thread);
-    send(&threads, "k1", json!({ "thread": shared, "body": "Hi" })).await;
+    let args = json!({ "thread": shared, "body": "Hi" });
+    let sanctum = home(AllowGate::default());
+    let sent = send(&sanctum, &threads, (people().seated[0], "k1"), args).await;
+    assert!(sent.is_ok());
     assert_eq!(
         events(&threads, shared, 0).await,
         [(1, "person: Hi".to_owned())]
     );
+}
+
+#[tokio::test]
+async fn two_people_who_say_the_same_under_one_key_each_said_it() {
+    let sanctum = home(AllowGate::default());
+    let threads = ScriptedThreads::default();
+    let [me, other, _] = people().seated;
+    let shared = ThreadRef::Shared(people().thread);
+    let hi = async |who, args| send(&sanctum, &threads, (who, "k1"), args).await.unwrap();
+    for (who, args) in [
+        (me, json!({ "body": "Hi" })),
+        (other, json!({ "body": "Hi" })),
+    ] {
+        let first = hi(who, args.clone()).await;
+        let MessageSendAnswer::Sent { thread, .. } = &first;
+        assert_eq!(*thread, ThreadRef::Own(daily(who)));
+        assert_eq!(hi(who, args).await, first);
+        assert_eq!(said_by(&sanctum, &threads, who).await, 1);
+    }
+
+    // In one thread they share too, where each message is one of its own.
+    let both = json!({ "thread": shared, "body": "Hi" });
+    let say = async |who, key| {
+        let sent = send(&sanctum, &threads, (who, key), both.clone()).await;
+        let MessageSendAnswer::Sent { message, seq, .. } = sent.unwrap();
+        (message.to_string(), seq)
+    };
+    let (mine, theirs) = (say(me, "k2").await, say(other, "k2").await);
+    assert_eq!((mine.1, theirs.1), (1, 2));
+    assert_eq!(say(me, "k2").await, mine);
+    assert_eq!(say(other, "k2").await, theirs);
+    let MessageSendAnswer::Sent { message, .. } = hi(me, json!({ "body": "Hi" })).await;
+    // No two messages of any threads have one id.
+    let ids = BTreeSet::from([mine.0, theirs.0, message.to_string()]);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(events(&threads, shared, 0).await.len(), 2);
+
+    // Another message under a key that was used is refused, and not said.
+    let changed = send(&sanctum, &threads, (me, "k1"), json!({ "body": "Ho" })).await;
+    assert_eq!(changed.unwrap_err().class(), Class::Conflict);
+    assert_eq!(said_by(&sanctum, &threads, me).await, 1);
+}
+
+/// How many messages `who` has in their Daily thread.
+async fn said_by(sanctum: &Sanctum, threads: &ScriptedThreads, who: PersonId) -> usize {
+    let own = ThreadRef::Own(daily(who));
+    let grant = subscribed(sanctum, who, own).await.unwrap();
+    let mut items = threads.events(grant, None).await.unwrap();
+    let mut said = 0;
+    while items.next().await.is_some() {
+        said += 1;
+    }
+    said
+}
+
+#[tokio::test]
+async fn signing_out_ends_the_threads_that_session_followed() {
+    let me = people().seated[0];
+    let sanctum = home(AllowGate::default());
+    let (phone, sign_out) = testing::signed_in(me);
+    let (laptop, _keep) = testing::signed_in(me);
+    let (phone, laptop) = (Caller::from(phone), Caller::from(laptop));
+    let of = async |caller: &Caller, thread| {
+        let grant = opened(&sanctum, caller, thread).await;
+        grant.map(Arc::new)
+    };
+    let threads = [
+        ThreadRef::Own(daily(me)),
+        ThreadRef::Shared(people().thread),
+    ];
+    let (mut here, mut there) = (Vec::new(), Vec::new());
+    for thread in threads {
+        here.push(of(&phone, thread).await.unwrap());
+        there.push(of(&laptop, thread).await.unwrap());
+    }
+    for grant in here.iter().chain(&there) {
+        assert!(scope(&sanctum, grant).await.is_ok());
+    }
+    sign_out.cancel();
+    for (grant, thread) in here.iter().zip(threads) {
+        assert!(grant.revoked().is_cancelled());
+        let refused = scope(&sanctum, grant).await.unwrap_err();
+        assert_eq!(refused.class, Class::Unauthenticated);
+        assert!(of(&phone, thread).await.is_err());
+    }
+    for grant in &there {
+        assert!(!grant.revoked().is_cancelled());
+        assert!(scope(&sanctum, grant).await.is_ok());
+    }
 }
 
 /// The scope `grant` reads, in a transaction of its home.

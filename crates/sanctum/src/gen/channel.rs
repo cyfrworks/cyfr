@@ -57,6 +57,7 @@ pub mod channel {
                 arg: "bot",
                 kind: "vault_entry",
             }),
+            labels: &[("bot", "Bot"), ("platform", "Chat app")],
         };
         type Args = ChannelPairArgs;
         type Answer = ChannelPairAnswer;
@@ -64,6 +65,7 @@ pub mod channel {
             None
         }
     }
+    impl ::prima::op::Keyed for ChannelPair {}
     #[derive(
         Clone,
         Copy,
@@ -85,6 +87,11 @@ pub mod channel {
         fn pair(
             &self,
             call: ::sanctum::Admitted<ChannelPair>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
+        /// What `pair` answered the same call before, from the caller's own rows.
+        fn pair_repeat(
+            &self,
+            call: ::sanctum::Repeat<ChannelPair>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `channel`.

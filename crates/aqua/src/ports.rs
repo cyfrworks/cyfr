@@ -5,9 +5,9 @@
 //! transaction it is given.
 
 use aqua_core::{CapturedMessage, CapturedTurn};
-use arca::{AthanorGrant, ReadTx, SeatCheck, WriteTx};
+use arca::{AthanorGrant, AthanorRead, ReadTx, SeatCheck, WriteTx};
 use opus::{PackMount, PackSource};
-use prima::{MessageId, Refusal, TurnId};
+use prima::{Generation, MessageId, Refusal, TurnId};
 
 /// The packs a person's program sessions see.
 pub struct Packs;
@@ -18,6 +18,22 @@ impl PackSource for Packs {
         tx: &ReadTx<'x>,
         grant: &AthanorGrant<'x>,
     ) -> Result<Vec<PackMount>, Refusal> {
+        todo!()
+    }
+}
+
+/// Which step of each turn is open, by Aqua's own rows.
+pub struct Fences;
+
+impl Fences {
+    /// Whether `turn` is one of `rows` and `fence` is the step it has open:
+    /// not one that landed, was taken over, or never was.
+    pub fn holds(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<bool, Refusal> {
         todo!()
     }
 }

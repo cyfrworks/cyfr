@@ -9,16 +9,25 @@ pub(super) mod system {
     pub(super) use ::sanctum::ops::system::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::SystemHandlers> = owners.sanctum.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::sanctum::ops::SystemSettle,
-                >(move |call| {
+        table
+            .keyed::<
+                ::sanctum::ops::SystemSettle,
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.settle(call).await })
-                });
-        }
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.settle(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.settle_repeat(call).await })
+                    }
+                },
+            );
         {
             let owner = owner.clone();
             table

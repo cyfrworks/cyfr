@@ -329,6 +329,13 @@ impl Writer<'_> {
             None => "None".to_owned(),
             Some(row) => format!("Some(::prima::op::Fresh::{})", pascal(row)),
         };
+        let labels: Vec<String> = op
+            .words
+            .labels
+            .iter()
+            .map(|(arg, label)| format!("({arg:?}, {label:?})"))
+            .collect();
+        let labels = labels.join(", ");
         let reduces = match op.reduces_authority.as_str() {
             "false" => "No",
             "true" => "Yes",
@@ -353,6 +360,7 @@ impl Writer<'_> {
                      cli: {cli},\n\
                      mcp: {mcp},\n\
                      resource: {resource},\n\
+                     labels: &[{labels}],\n\
                  }};\n\
                  type Args = {name}Args;\n\
                  type Answer = {name}Answer;\n\
@@ -372,6 +380,10 @@ impl Writer<'_> {
             mcp = op.mcp,
             thread = self.thread("args", "Args", &op.args),
         ));
+        if op.is_keyed() {
+            self.items
+                .push(format!("impl ::prima::op::Keyed for {name} {{}}"));
+        }
     }
 
     /// The method that says which thread the arguments name.
@@ -460,6 +472,14 @@ impl Writer<'_> {
                 op.summary,
                 ident(halves(&op.name).1),
             ));
+            if op.is_keyed() {
+                let action = halves(&op.name).1;
+                methods.push(format!(
+                    "/// What `{action}` answered the same call before, from the caller's own rows.\n\
+                     fn {action}_repeat(&self, call: ::sanctum::Repeat<{name}>)\n\
+                     -> ::prima::task::BoxFuture<'_, Result<{name}Answer, ::prima::Refusal>>;",
+                ));
+            }
         }
         for stream in &self.family.streams {
             let (name, item) = (pascal(&stream.name), &stream.item);

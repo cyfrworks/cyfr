@@ -20,13 +20,13 @@ use crate::mac::{self, Envelope, Field, FieldType, InvalidField, Key, is_value};
 use crate::seal::{self, IV_BYTES, Unsealable};
 use crate::secret::{Secret, eq_ct};
 
-const LABEL: &str = "cyfr-locus/v1/runtime";
-const ASSIGN: &str = "cyfr-locus/v1/runtime/assign";
-const DISPATCH: &str = "cyfr-locus/v1/runtime/dispatch";
-const DISPATCH_SEAL: &str = "cyfr-locus/v1/runtime/dseal";
-const ATTEMPT_CALL: &str = "cyfr-locus/v1/runtime/call";
-const ATTEMPT_SEAL: &str = "cyfr-locus/v1/runtime/seal";
-const ATTEMPT_KEYS: &str = "cyfr-locus/v1/runtime/attempt-keys";
+pub(super) const LABEL: &str = "cyfr-locus/v1/runtime";
+pub(super) const ASSIGN: &str = "cyfr-locus/v1/runtime/assign";
+pub(super) const DISPATCH: &str = "cyfr-locus/v1/runtime/dispatch";
+pub(super) const DISPATCH_SEAL: &str = "cyfr-locus/v1/runtime/dseal";
+pub(super) const ATTEMPT_CALL: &str = "cyfr-locus/v1/runtime/call";
+pub(super) const ATTEMPT_SEAL: &str = "cyfr-locus/v1/runtime/seal";
+pub(super) const ATTEMPT_KEYS: &str = "cyfr-locus/v1/runtime/attempt-keys";
 
 /// The attempt a run's keys are bound to, each id as the wire writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -222,12 +222,12 @@ const DISPATCH_FIELDS: [(&str, FieldType); 4] = [
     ("nonce", FieldType::Text),
 ];
 
-const REQUEST: Envelope = Envelope {
+pub(super) const REQUEST: Envelope = Envelope {
     label: LABEL,
     kind: "request",
     fields: &DISPATCH_FIELDS,
 };
-const REPORT: Envelope = Envelope {
+pub(super) const REPORT: Envelope = Envelope {
     label: LABEL,
     kind: "report",
     fields: &DISPATCH_FIELDS,

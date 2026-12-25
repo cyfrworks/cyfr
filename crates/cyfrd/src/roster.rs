@@ -15,11 +15,12 @@ use aqua::Aqua;
 use aqua_memory::AquaMemory;
 use compendium::Compendium;
 use opus::Opus;
+use prima::op::{Keyed, Replay};
 use prima::task::{BoxFuture, Tasks, Token};
 use prima::{Class, OpName, Operation, Reason, Refusal, Seq, Stage, Stream, StreamName};
 use sanctum::{
-    Admitted, Caller, Dispatch, Event, Gate, Grant, Handlers, Outcome, RawCall, RawSubject,
-    Sanctum, Source, Subscribe, Subscription,
+    Admitted, Caller, Dispatch, Event, Gate, Grant, Handlers, Outcome, RawCall, RawSubject, Repeat,
+    Sanctum, Source, Subscribe, Subscription, unrepeatable,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -103,6 +104,17 @@ type Open = Box<
         + Sync,
 >;
 
+/// What answers a call of `O` that the Gate let through as a `C`.
+pub(crate) trait Answers<C, O: Operation>:
+    Fn(C) -> BoxFuture<'static, Result<O::Answer, Refusal>> + Send + Sync + 'static
+{
+}
+
+impl<C, O: Operation, F> Answers<C, O> for F where
+    F: Fn(C) -> BoxFuture<'static, Result<O::Answer, Refusal>> + Send + Sync + 'static
+{
+}
+
 /// Each name and what answers it.
 pub(crate) struct Table {
     gate: Gate,
@@ -119,19 +131,37 @@ impl Table {
         }
     }
 
-    /// Answers `O` with `handle`: the Gate admits the call, `handle` takes
+    /// Answers `O` with `first`: the Gate admits the call, `first` takes
     /// what it admitted, and the Gate writes down how it ended.
-    pub(crate) fn operation<O: Operation>(
+    pub(crate) fn operation<O: Operation>(&mut self, first: impl Answers<Admitted<O>, O>) {
+        let keyed = O::DECL.replay == Replay::Keyed;
+        assert!(!keyed, "{} says what it answers a repeat", O::NAME);
+        self.answered(first, unrepeatable::<O>);
+    }
+
+    /// The same for one whose calls carry a key. `repeat` answers the same
+    /// call made again, from what `first` left.
+    pub(crate) fn keyed<O: Keyed>(
         &mut self,
-        handle: impl Fn(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>
-        + Send
-        + Sync
-        + 'static,
+        first: impl Answers<Admitted<O>, O>,
+        repeat: impl Answers<Repeat<O>, O>,
     ) {
-        let (gate, handle) = (self.gate.clone(), Arc::new(handle));
+        self.answered(first, repeat);
+    }
+
+    fn answered<O: Operation>(
+        &mut self,
+        first: impl Answers<Admitted<O>, O>,
+        repeat: impl Answers<Repeat<O>, O>,
+    ) {
+        let (gate, handles) = (self.gate.clone(), Arc::new((first, repeat)));
         let call: Call = Box::new(move |caller, raw| {
-            let (gate, handle) = (gate.clone(), handle.clone());
-            Box::pin(async move { gate.answer::<O>(&caller, raw, |call| handle(call)).await })
+            let (gate, handles) = (gate.clone(), handles.clone());
+            Box::pin(async move {
+                let (first, repeat) = &*handles;
+                let (first, repeat) = (|call| first(call), |call| repeat(call));
+                gate.answer::<O>(&caller, raw, first, repeat).await
+            })
         });
         let taken = self.operations.insert(O::NAME, call);
         assert!(taken.is_none(), "{} has two owners", O::NAME);
@@ -154,13 +184,9 @@ impl Table {
             let (gate, open) = (gate.clone(), open.clone());
             Box::pin(async move {
                 let grant = gate.open::<S>(&caller, subject).await?;
-                let revoked = grant.revoked().clone();
+                let ends = grant.ends().clone();
                 let items = open(grant, after).await?.into_json();
-                Ok(Subscription {
-                    decl: S::DECL,
-                    items,
-                    revoked,
-                })
+                Ok(Subscription::new(S::DECL, items, ends))
             })
         });
         let taken = self.streams.insert(S::NAME, subscribe);
@@ -252,7 +278,7 @@ mod tests {
     };
     use aqua::testkit::{ScriptedThreads, daily};
     use prima::Catalog;
-    use sanctum::testing::{AllowGate, Parts, people, person};
+    use sanctum::testing::{AllowGate, Parts, people, person, signed_in};
     use serde_json::json;
     use serde_json::value::to_raw_value;
 
@@ -291,11 +317,17 @@ mod tests {
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let threads = ScriptedThreads::default().replies("Hello.");
         let mut table = Table::new(sanctum.gate().clone());
-        let sends = threads.clone();
-        table.operation::<MessageSend>(move |call| {
-            let threads = sends.clone();
-            Box::pin(async move { threads.send(call).await })
-        });
+        let (sends, sent) = (threads.clone(), threads.clone());
+        table.keyed::<MessageSend>(
+            move |call| {
+                let threads = sends.clone();
+                Box::pin(async move { threads.send(call).await })
+            },
+            move |call| {
+                let threads = sent.clone();
+                Box::pin(async move { threads.send_repeat(call).await })
+            },
+        );
         // An operation that calls another by name before it answers.
         let gate = sanctum.gate().clone();
         table.operation::<ThreadStop>(move |call| {
@@ -356,6 +388,55 @@ mod tests {
             .gate()
             .dispatch(&me, named("thread.stop"), RawCall::new(raw(thread)));
         assert_eq!(stop.await.unwrap().get(), r#"{"idle":{}}"#);
+    }
+
+    #[tokio::test]
+    async fn a_call_by_name_made_again_is_answered_what_it_was() {
+        let (sanctum, _canceller) = home();
+        let [me, other, _] = people().seated;
+        let said = async |who, body: &str| {
+            let call = RawCall {
+                idem: Some("k1".to_owned()),
+                ..RawCall::new(raw(json!({ "body": body })))
+            };
+            let send = named("message.send");
+            sanctum.gate().dispatch(&person(who), send, call).await
+        };
+        let mine = said(me, "Hi").await.unwrap();
+        let theirs = said(other, "Hi").await.unwrap();
+        assert_ne!(mine.get(), theirs.get());
+        assert_eq!(said(me, "Hi").await.unwrap().get(), mine.get());
+        assert_eq!(said(other, "Hi").await.unwrap().get(), theirs.get());
+        let changed = said(me, "Ho").await.map(drop).unwrap_err();
+        assert_eq!(changed.class(), Class::Conflict);
+    }
+
+    #[tokio::test]
+    async fn a_stream_opened_by_name_ends_with_its_session() {
+        let (sanctum, _canceller) = home();
+        let me = people().seated[0];
+        let hi = RawCall::new(raw(json!({ "body": "Hi" })));
+        let (here, sign_out) = signed_in(me);
+        let (there, _keep) = signed_in(me);
+        let (here, there) = (Caller::from(here), Caller::from(there));
+        let send = named("message.send");
+        assert!(sanctum.gate().dispatch(&here, send, hi).await.is_ok());
+        let open = async |caller: &Caller| {
+            let events = StreamName::parse("thread.events").unwrap();
+            let subject = RawSubject(raw(json!({ "thread": daily(me) })));
+            let opened = sanctum.gate().subscribe(caller, events, subject, None);
+            opened.await.unwrap()
+        };
+        let (mut ended, mut kept) = (open(&here).await, open(&there).await);
+        assert!(ended.items.next().await.is_some());
+        assert_eq!(ended.ends.at, kept.ends.at);
+        assert!(ended.ends.at.is_some());
+        sign_out.cancel();
+        // There is another item, and it is not sent.
+        assert!(ended.ends.revoked.is_cancelled());
+        assert!(ended.items.next().await.is_none());
+        assert!(kept.items.next().await.is_some());
+        assert!(kept.items.next().await.is_some());
     }
 
     #[tokio::test]

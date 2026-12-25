@@ -5,13 +5,20 @@
 
 use prima::Refusal;
 use prima::task::BoxFuture;
-use sanctum::Admitted;
+use sanctum::{Admitted, Repeat};
 
 use crate::Compendium;
 use crate::ops::{FrameHandlers, FrameOpen, FrameOpenAnswer};
 
 impl FrameHandlers for Compendium {
     fn open(&self, call: Admitted<FrameOpen>) -> BoxFuture<'_, Result<FrameOpenAnswer, Refusal>> {
+        todo!()
+    }
+
+    fn open_repeat(
+        &self,
+        call: Repeat<FrameOpen>,
+    ) -> BoxFuture<'_, Result<FrameOpenAnswer, Refusal>> {
         todo!()
     }
 }

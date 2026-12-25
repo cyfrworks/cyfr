@@ -14,7 +14,7 @@ use prima::{
     StreamName,
 };
 use sanctum::testing::Listed;
-use sanctum::{Dispatch, Event, Handlers, Outcome, Source, Subscribe, Subscription};
+use sanctum::{Dispatch, Ends, Event, Handlers, Outcome, Source, Subscribe, Subscription};
 use serde_json::Value;
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -58,6 +58,7 @@ impl ScriptedRoster {
             cli: true,
             mcp: true,
             resource: None,
+            labels: &[],
         };
         let named = self.answers.keys().fold(Catalog::default(), |all, name| {
             all.listing(Box::leak(Box::new(decl(name))))
@@ -110,11 +111,7 @@ impl Handlers for ScriptedRoster {
                     data: Arc::from(raw(item)),
                 })
                 .collect();
-            Subscription {
-                decl,
-                items: Source::new(Listed(items)),
-                revoked: prima::task::Token::default(),
-            }
+            Subscription::new(decl, Source::new(Listed(items)), Ends::default())
         });
         Box::pin(async { opened.ok_or(NOT_SCRIPTED) })
     }

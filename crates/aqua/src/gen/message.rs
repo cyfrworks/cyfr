@@ -62,6 +62,7 @@ pub mod message {
             cli: true,
             mcp: true,
             resource: None,
+            labels: &[("body", "Message"), ("thread", "Thread")],
         };
         type Args = MessageSendArgs;
         type Answer = MessageSendAnswer;
@@ -69,12 +70,18 @@ pub mod message {
             args.thread
         }
     }
+    impl ::prima::op::Keyed for MessageSend {}
     /// What answers for `message`. `cyfrd` binds each method to its name.
     pub trait MessageHandlers: Send + Sync + 'static {
         /// Say something in a thread. In your own, your Aqua answers.
         fn send(
             &self,
             call: ::sanctum::Admitted<MessageSend>,
+        ) -> ::prima::task::BoxFuture<'_, Result<MessageSendAnswer, ::prima::Refusal>>;
+        /// What `send` answered the same call before, from the caller's own rows.
+        fn send_repeat(
+            &self,
+            call: ::sanctum::Repeat<MessageSend>,
         ) -> ::prima::task::BoxFuture<'_, Result<MessageSendAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `message`.

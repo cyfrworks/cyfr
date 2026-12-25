@@ -60,6 +60,7 @@ pub mod run {
                 arg: "entry",
                 kind: "entry",
             }),
+            labels: &[("entry", "Reagent"), ("function", "Function"), ("input", "With")],
         };
         type Args = RunStartArgs;
         type Answer = RunStartAnswer;
@@ -67,12 +68,18 @@ pub mod run {
             None
         }
     }
+    impl ::prima::op::Keyed for RunStart {}
     /// What answers for `run`. `cyfrd` binds each method to its name.
     pub trait RunHandlers: Send + Sync + 'static {
         /// Run a reagent.
         fn start(
             &self,
             call: ::sanctum::Admitted<RunStart>,
+        ) -> ::prima::task::BoxFuture<'_, Result<RunStartAnswer, ::prima::Refusal>>;
+        /// What `start` answered the same call before, from the caller's own rows.
+        fn start_repeat(
+            &self,
+            call: ::sanctum::Repeat<RunStart>,
         ) -> ::prima::task::BoxFuture<'_, Result<RunStartAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `run`.

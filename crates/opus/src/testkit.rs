@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use compendium::Compendium;
 use prima::json::Value;
 use prima::{Class, EntryRef, Reason, Refusal, RunId, ScopeId, ScopeSet};
-use sanctum::testing::{NoQuota, athanor_of};
-use sanctum::{Admitted, Sanctum};
+use sanctum::testing::{NoQuota, athanor_of, numbered};
+use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
 use crate::runs::{Engine, RunEnd, RunState, RunView};
@@ -31,6 +31,8 @@ struct Script {
     next: VecDeque<Result<RunState, Refusal>>,
     started: Vec<Started>,
     runs: BTreeMap<RunId, RunView>,
+    /// The run each keyed call started.
+    by_key: BTreeMap<CallKey, RunId>,
 }
 
 /// Runs that go as a test says. Each start takes the next state of the
@@ -82,8 +84,7 @@ impl Scripted {
         let mut script = self.script();
         let state = script.next.pop_front().unwrap_or(Err(UNSCRIPTED))?;
         let args = op.args();
-        let number = u8::try_from(script.started.len()).unwrap_or(u8::MAX);
-        let run = RunId::mint(1, [number; 10]);
+        let run = RunId::mint(1, numbered(script.started.len() as u64));
         script.started.push(Started {
             run,
             entry: args.entry.clone(),
@@ -98,7 +99,15 @@ impl Scripted {
             read_scopes: ScopeSet::from_iter([ScopeId::Athanor(athanor_of(op.person()))]),
         };
         script.runs.insert(run, view);
+        if let Some(key) = op.key() {
+            script.by_key.insert(key.clone(), run);
+        }
         Ok(run)
+    }
+
+    pub(crate) fn started_by(&self, op: &Repeat<RunStart>) -> Result<RunId, Refusal> {
+        let run = self.script().by_key.get(op.key()).copied();
+        run.ok_or(Repeat::<RunStart>::unanswerable())
     }
 
     /// An Opus whose runs go so.

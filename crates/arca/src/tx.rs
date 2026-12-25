@@ -96,6 +96,10 @@ pub trait Tx<'x>: Opened {
 
     /// The security tables as this transaction sees them.
     fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x>;
+
+    /// One person's rows as this transaction sees them, for whoever only
+    /// reads them whichever transaction it is.
+    fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
 }
 
 /// The writer's transaction. Its opening checked that this process holds
@@ -252,6 +256,13 @@ impl<'x> Tx<'x> for WriteTx<'x> {
     fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
         self.security(cap).read()
     }
+
+    fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
+        AthanorRead {
+            scope: ScopeId::Athanor(grant.athanor()),
+            _tx: PhantomData,
+        }
+    }
 }
 
 impl<'x> Tx<'x> for ReadTx<'x> {
@@ -261,6 +272,10 @@ impl<'x> Tx<'x> for ReadTx<'x> {
 
     fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
         self.security(cap)
+    }
+
+    fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
+        self.athanor(grant)
     }
 }
 
@@ -316,7 +331,7 @@ pub struct AthanorTx<'t, 'x> {
 /// One athanor's rows, read.
 pub struct AthanorRead<'t, 'x> {
     scope: ScopeId,
-    _tx: PhantomData<&'t ReadTx<'x>>,
+    _tx: PhantomData<(&'t (), Brand<'x>)>,
 }
 
 /// One shared thread's rows, written by someone who sits there. Every

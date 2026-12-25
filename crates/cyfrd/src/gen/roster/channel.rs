@@ -9,16 +9,25 @@ pub(super) mod channel {
     pub(super) use ::sanctum::ops::channel::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::ChannelHandlers> = owners.sanctum.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::sanctum::ops::ChannelPair,
-                >(move |call| {
+        table
+            .keyed::<
+                ::sanctum::ops::ChannelPair,
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.pair(call).await })
-                });
-        }
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.pair(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.pair_repeat(call).await })
+                    }
+                },
+            );
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {

@@ -140,10 +140,39 @@ pub enum Value {
     Null,
     Bool(bool),
     Integer(Integer),
-    Float(f64),
+    Float(Float),
     Text(String),
     List(Vec<Value>),
     Object(Members),
+}
+
+/// A number with a fraction or an exponent. It is finite: JSON spells no
+/// other, so none can be made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Float(f64);
+
+impl Float {
+    /// None for an infinity and for what is not a number.
+    pub fn new(value: f64) -> Option<Self> {
+        value.is_finite().then_some(Self(value))
+    }
+
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl Serialize for Float {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Float {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f64::deserialize(deserializer)?;
+        Self::new(value).ok_or_else(|| serde::de::Error::custom("not a finite number"))
+    }
 }
 
 /// An integer of any size a wire carries, by its decimal digits.
@@ -570,12 +599,10 @@ impl<'a> Reader<'a> {
         }
         // A zero raised to any power is zero, whatever its sign.
         if zero && !fraction {
-            return Ok(Value::Float(0.0));
+            return Ok(Value::Float(Float(0.0)));
         }
-        match spelled.parse::<f64>() {
-            Ok(value) if value.is_finite() => Ok(Value::Float(value)),
-            _ => Err(Unreadable::Number),
-        }
+        let value = spelled.parse().ok().and_then(Float::new);
+        value.map(Value::Float).ok_or(Unreadable::Number)
     }
 }
 
@@ -626,7 +653,7 @@ fn zeros(count: i32) -> String {
 /// `value` as a float of the wires: always with a point, and in whichever
 /// of its decimal and scientific forms is shorter, the decimal one of two as
 /// short. From 2^53 on, where a double skips integers, scientific.
-fn write_float(value: f64, out: &mut String) {
+fn write_float(Float(value): Float, out: &mut String) {
     if value.is_sign_negative() {
         out.push('-');
     }
@@ -661,7 +688,7 @@ fn write_float(value: f64, out: &mut String) {
 }
 
 /// `value` as ECMAScript writes a number (RFC 8785 §3.2.2.3).
-pub(crate) fn write_canonical_float(value: f64, out: &mut String) {
+pub(crate) fn write_canonical_float(Float(value): Float, out: &mut String) {
     if value == 0.0 {
         out.push('0');
         return;
@@ -956,31 +983,109 @@ mod tests {
     use super::*;
     use crate::testkit::{case_bytes, vectors};
 
-    /// Whether `value` is what the vector's own reader made of a document.
-    fn same(value: &Value, expected: &serde_json::Value) -> bool {
-        use serde_json::Value as Json;
-        match (value, expected) {
-            (Value::Null, Json::Null) => true,
-            (Value::Bool(a), Json::Bool(b)) => a == b,
-            // The test's own reader holds a longer integer as a double.
-            (Value::Integer(a), Json::Number(b)) => {
-                a.as_str() == b.to_string()
-                    || b.is_f64() && a.as_str().parse::<f64>().ok() == b.as_f64()
+    /// Whether `value` is what `expected` spells: an integer digit for
+    /// digit, whatever its length, and a float bit for bit. It is read a
+    /// level at a time, by its text and never by a number the test's own
+    /// reader would hold otherwise.
+    fn same(value: &Value, expected: &RawValue) -> bool {
+        let mut waiting = vec![(value, expected.to_owned())];
+        while let Some((value, expected)) = waiting.pop() {
+            let text = expected.get();
+            let same = match value {
+                Value::Null => text == "null",
+                Value::Bool(value) => text == if *value { "true" } else { "false" },
+                Value::Integer(value) => text == value.as_str(),
+                Value::Float(value) => {
+                    let spelled = text.contains(['.', 'e', 'E']);
+                    let read = text.parse().map(f64::to_bits);
+                    spelled && read == Ok(value.get().to_bits())
+                }
+                Value::Text(value) => {
+                    serde_json::from_str::<String>(text).is_ok_and(|text| text == *value)
+                }
+                Value::List(items) => {
+                    let Ok(expected) = serde_json::from_str::<Vec<Box<RawValue>>>(text) else {
+                        return false;
+                    };
+                    let same = items.len() == expected.len();
+                    waiting.extend(items.iter().zip(expected));
+                    same
+                }
+                Value::Object(members) => {
+                    type Expected = BTreeMap<String, Box<RawValue>>;
+                    let Ok(expected) = serde_json::from_str::<Expected>(text) else {
+                        return false;
+                    };
+                    let same = members.names().eq(expected.keys());
+                    waiting.extend(
+                        members
+                            .iter()
+                            .map(|(_, value)| value)
+                            .zip(expected.into_values()),
+                    );
+                    same
+                }
+            };
+            if !same {
+                return false;
             }
-            (Value::Float(a), Json::Number(b)) => {
-                b.is_f64() && b.as_f64().map(f64::to_bits) == Some(a.to_bits())
-            }
-            (Value::Text(a), Json::String(b)) => a == b,
-            (Value::List(a), Json::Array(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
-            }
-            (Value::Object(a), Json::Object(b)) => {
-                a.len() == b.len()
-                    && a.iter()
-                        .all(|(name, a)| b.get(name).is_some_and(|b| same(a, b)))
-            }
-            _ => false,
         }
+        true
+    }
+
+    #[test]
+    fn two_integers_a_double_takes_for_one_are_two() {
+        let raw = |text: &str| RawValue::from_string(text.to_owned()).unwrap();
+        let (one, other) = ("18446744073709551616", "18446744073709551617");
+        for (value, expected, held) in [
+            (one, one, true),
+            (one, other, false),
+            (
+                "[1,18446744073709551616]",
+                "[1,18446744073709551617]",
+                false,
+            ),
+            (
+                r#"{"a":18446744073709551616}"#,
+                r#"{"a":18446744073709551617}"#,
+                false,
+            ),
+            // Nor is an integer the float of the same value.
+            ("1", "1.0", false),
+            ("1.0", "1", false),
+            (r#"{"a":1,"b":2}"#, r#"{"b":2,"a":1}"#, true),
+            (r#"{"a":1}"#, r#"{"a":1,"b":2}"#, false),
+        ] {
+            let read = read(value.as_bytes()).unwrap();
+            assert_eq!(same(&read, &raw(expected)), held, "{value} {expected}");
+        }
+    }
+
+    #[test]
+    fn a_float_that_is_no_number_is_none() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            // So neither writer can be handed one.
+            assert_eq!(Float::new(value), None, "{value}");
+        }
+        for (value, wire, canonical) in [
+            (
+                f64::MAX,
+                "1.7976931348623157e308",
+                "1.7976931348623157e+308",
+            ),
+            (
+                f64::MIN,
+                "-1.7976931348623157e308",
+                "-1.7976931348623157e+308",
+            ),
+        ] {
+            let value = Value::Float(Float::new(value).unwrap());
+            assert_eq!(write(&value), wire);
+            assert_eq!(crate::jcs::canonical(&value).unwrap(), canonical);
+        }
+        // Past a double's range, on the way in as well.
+        assert!(serde_json::from_str::<Float>("1e999").is_err());
+        assert_eq!(read(b"1e999"), Err(Unreadable::Number));
     }
 
     #[test]
@@ -994,12 +1099,7 @@ mod tests {
                 continue;
             }
             let read = read.unwrap_or_else(|refused| panic!("{why}: {refused}"));
-            let expected = case["value"].get();
-            match serde_json::from_str(expected) {
-                Ok(expected) => assert!(same(&read, &expected), "{why}"),
-                // An integer past what the test's own reader holds.
-                Err(_) => assert_eq!(write(&read), expected, "{why}"),
-            }
+            assert!(same(&read, &case["value"]), "{why}");
         }
     }
 
@@ -1043,6 +1143,7 @@ mod tests {
             (-1.5e300, "-1.5e300"),
             (5e-324, "5.0e-324"),
         ] {
+            let value = Float::new(value).unwrap();
             let mut out = String::new();
             write_float(value, &mut out);
             assert_eq!(out, text);

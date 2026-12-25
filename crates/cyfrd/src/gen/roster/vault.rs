@@ -9,26 +9,35 @@ pub(super) mod vault {
     pub(super) use ::sanctum::ops::vault::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::VaultHandlers> = owners.sanctum.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::sanctum::ops::VaultIntake,
-                >(move |call| {
+        table
+            .operation::<
+                ::sanctum::ops::VaultIntake,
+            >({
+                let owner = owner.clone();
+                move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.intake(call).await })
-                });
-        }
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::sanctum::ops::VaultPut,
-                >(move |call| {
+                }
+            });
+        table
+            .keyed::<
+                ::sanctum::ops::VaultPut,
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.put(call).await })
-                });
-        }
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.put(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.put_repeat(call).await })
+                    }
+                },
+            );
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {

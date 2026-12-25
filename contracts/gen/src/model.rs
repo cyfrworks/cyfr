@@ -175,6 +175,12 @@ impl Family {
 }
 
 impl Operation {
+    /// Whether the same call under the same key is answered as it was
+    /// before.
+    pub fn is_keyed(&self) -> bool {
+        self.replay == "keyed"
+    }
+
     fn read(name: &str, value: &Value) -> Self {
         let words = &value["words"];
         Self {

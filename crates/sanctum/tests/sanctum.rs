@@ -3,19 +3,24 @@
 
 //! Sanctum as another crate sees it.
 
+#[path = "sanctum/rights.rs"]
+mod rights;
+
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use arca::{Lane, ScopedRead};
+use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
-use prima::task::Tasks;
+use prima::task::{BoxFuture, Tasks};
 use prima::teller::{
     Answer, IntakeKey, Job, MAX_IN_FLIGHT_BYTES, Placement, RequestHead, SendLimits, TellerRefusal,
     Template, VERSION,
 };
 use prima::{
     Actor, CardId, Class, GateRejection, Generation, HomeId, OpDecl, OpName, Operation, Plane,
-    Refusal, RunId, ScopeId, Stage, StandingId, StreamName, ThreadRef, TurnId,
+    Refusal, ScopeId, Stage, StandingId, StreamName, ThreadRef, TurnId,
 };
 use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind};
 use sanctum::ops::{
@@ -27,13 +32,13 @@ use sanctum::testing::{
     Rights, Signatures, people,
 };
 use sanctum::{
-    Admitted, Attach, Caller, Cleared, Execution, Grant, RawCall, RawSubject, RunProof, Sanctum,
-    TurnProof,
+    Admitted, Attach, Caller, Cleared, Grant, RawCall, RawSubject, Repeat, Sanctum, TurnClaim,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
 static_assertions::assert_not_impl_any!(Admitted<ChannelPair>: Clone);
+static_assertions::assert_not_impl_any!(Repeat<ChannelPair>: Clone);
 static_assertions::assert_not_impl_any!(Grant<SystemCards>: Clone);
 static_assertions::assert_not_impl_any!(Allowed: Clone, Default);
 static_assertions::assert_not_impl_any!(Confirmed: Clone, Default);
@@ -114,43 +119,11 @@ async fn arguments_are_held_to_their_schema_before_anyone_decides() {
 
 #[tokio::test]
 async fn an_operation_is_not_there_on_another_plane() {
-    let turn = Caller::turn(step());
+    let turn = TurnId::mint(1, [1; 10]);
+    let turn = Caller::Turn(TurnClaim::new(turn, Generation::FIRST, people().seated[0]));
     assert_eq!(turn.plane(), Plane::Turn);
     let why = refused(&turn, pair()).await;
     assert_eq!((why.class, why.stage), (Class::NotFound, Stage::Known));
-}
-
-/// The second step of a turn, as Aqua holds it open.
-fn step() -> TurnProof {
-    let (turn, second) = (TurnId::mint(1, [1; 10]), Generation::new(2).unwrap());
-    TurnProof::attest(turn, people().seated[0], second, Some(second)).unwrap()
-}
-
-#[test]
-fn an_execution_is_believed_only_while_its_owner_holds_it_open() {
-    let (first, second) = (Generation::FIRST, Generation::new(2).unwrap());
-    let (run, me) = (RunId::mint(1, [1; 10]), people().seated[0]);
-    let proof = RunProof::attest(run, me, second, Some(second)).unwrap();
-    // Its fence goes on with the call.
-    assert_eq!(
-        Caller::run(proof).execution(),
-        Some(Execution::Run {
-            run,
-            attempt: second
-        })
-    );
-    assert_eq!(testing::person(me).execution(), None);
-    for held in [None, Some(first)] {
-        let superseded = RunProof::attest(run, me, second, held).unwrap_err();
-        assert_eq!(
-            (superseded.class, superseded.stage),
-            (Class::Stale, Stage::Who)
-        );
-        let turn = TurnId::mint(1, [1; 10]);
-        assert!(TurnProof::attest(turn, me, second, held).is_err());
-    }
-    // One that was taken over does not come back as the later one.
-    assert!(RunProof::attest(run, me, first, Some(second)).is_err());
 }
 
 /// An operation that names itself `channel.pair`, declares exactly what it
@@ -303,7 +276,7 @@ async fn each_change_waits_for_a_card_of_its_own_and_is_made_with_it_once() {
         ..RawCall::new(turned.into())
     };
     let store = sanctum.store().clone();
-    let stored = gate.answer::<VaultPut>(&me, signed, move |call| {
+    let stores = move |call: Admitted<VaultPut>| -> BoxFuture<'static, _> {
         Box::pin(async move {
             let entry = call.args().entry;
             let used = store.write(Lane::Normal, move |tx| {
@@ -315,21 +288,30 @@ async fn each_change_waits_for_a_card_of_its_own_and_is_made_with_it_once() {
             assert_eq!(used.await?.unwrap_err().class, Class::Conflict);
             Ok(VaultPutAnswer::Stored { entry, revision: 1 })
         })
-    });
+    };
+    let stored = gate.answer::<VaultPut>(&me, signed, stores, |_| unreachable!("it is the first"));
     assert!(stored.await.is_ok());
 
     // Its answer was lost: the same call under its key is the one that was
     // made, and nobody signs twice for it.
     let count = signatures.raised().len();
-    let again = call("One", Some(one)).await.unwrap();
-    assert!(again.is_repeat());
+    let again = gate.answer::<VaultPut>(
+        &me,
+        put_with(put("One"), Some(one)),
+        |_| unreachable!("it was made"),
+        |call| {
+            let entry = call.args().entry;
+            Box::pin(async move { Ok(VaultPutAnswer::Stored { entry, revision: 1 }) })
+        },
+    );
+    assert!(again.await.is_ok());
     // Without the key it is another, and its signature is used up.
     let unkeyed = RawCall {
         confirmation: Some(one),
         ..raw(put("One"))
     };
     let unkeyed = gate.admit::<VaultPut>(&me, unkeyed).await.unwrap();
-    assert!(!unkeyed.is_repeat());
+    assert_eq!(unkeyed.key(), None);
     let used = sanctum.store().write(Lane::Normal, move |tx| {
         unkeyed.consume_confirmation(tx).map(drop)
     });
@@ -402,28 +384,23 @@ async fn every_decision_is_written_by_one_path_and_a_key_is_one_call() {
         idem: Some(key.to_owned()),
         ..raw(args)
     };
-    let paired = |call: Admitted<ChannelPair>| -> prima::task::BoxFuture<'static, _> {
+    let paired = |call: Admitted<ChannelPair>| -> BoxFuture<'static, _> {
         let answer: ChannelPairAnswer = serde_json::from_value(json!({
             "unpaired": {
                 "channel": StandingId::mint(1, [1; 10]), "code": "ABCDEFGH", "expires_at": 1
             }
         }))
         .unwrap();
-        assert_eq!(call.idem(), Some("k1"));
+        let key = call.key().unwrap();
+        assert_eq!((key.person(), key.key()), (people().seated[0], "k1"));
         Box::pin(async move { Ok(answer) })
     };
     // Admitted and answered.
-    let first = gate.answer::<ChannelPair>(&me, keyed("k1", pair()), paired);
+    let once =
+        |_: Repeat<ChannelPair>| -> BoxFuture<'static, _> { unreachable!("it is the first") };
+    let first = gate.answer::<ChannelPair>(&me, keyed("k1", pair()), paired, once);
     assert!(first.await.is_ok());
     assert_eq!(ended(), ("channel.pair".into(), Some(Ok(()))));
-    // Again under its key: the owner is told so, and nothing new is written.
-    let count = decisions.written().len();
-    let again = gate
-        .admit::<ChannelPair>(&me, keyed("k1", pair()))
-        .await
-        .unwrap();
-    assert!(again.is_repeat());
-    assert_eq!(decisions.written().len(), count);
     // Another call under the same key.
     let other = json!({ "platform": "telegram", "bot": BOT.replace("8798", "8799") });
     let taken = gate.admit::<ChannelPair>(&me, keyed("k1", other)).await;
@@ -433,31 +410,111 @@ async fn every_decision_is_written_by_one_path_and_a_key_is_one_call() {
         (Class::Conflict, Stage::Once)
     );
     assert_eq!(ended().1, Some(Err(Class::Conflict)));
-    // The key is its caller's alone.
-    let someone = testing::person(people().seated[1]);
-    let theirs = gate
-        .admit::<ChannelPair>(&someone, keyed("k1", pair()))
-        .await;
-    assert!(!theirs.unwrap().is_repeat());
+}
 
-    // Admitted, and its answer never written: it may have happened.
-    let lost = gate
-        .admit::<ChannelPair>(&me, keyed("k2", pair()))
-        .await
-        .unwrap();
-    assert!(!lost.is_repeat());
-    drop(lost);
-    let maybe = gate.admit::<ChannelPair>(&me, keyed("k2", pair())).await;
-    assert_eq!(maybe.map(drop).unwrap_err().class(), Class::Uncertain);
-    // Refused by its owner: refused so again, by the record alone.
-    let no = Refusal::new(Class::Conflict, prima::Reason::new("full"), "Full.");
-    let refused = no.clone();
-    let answer = gate.answer::<ChannelPair>(&me, keyed("k3", pair()), move |_| {
-        Box::pin(async { Err(refused) })
-    });
-    assert_eq!(answer.await.map(drop).unwrap_err().refusal(), &no);
-    let again = gate.admit::<ChannelPair>(&me, keyed("k3", pair())).await;
-    assert_eq!(again.map(drop).unwrap_err().refusal(), &no);
+/// Everything the vault's form asks for, spelled as its card shows it.
+#[tokio::test]
+async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
+    let (signatures, decisions) = (Signatures::default(), Decisions::default());
+    let gate = AllowGate {
+        signatures: Some(signatures.clone()),
+        decisions: decisions.clone(),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts::default());
+    let (gate, me) = (sanctum.gate(), testing::person(people().seated[0]));
+    let card = asked(gate.admit::<VaultPut>(&me, raw(put("My key"))).await);
+    let shown = signatures.preview(card).unwrap();
+    assert_eq!(shown.home.as_str(), testing::HOME);
+    assert_eq!(shown.athanor, testing::ATHANOR);
+    assert_eq!(shown.operation, VaultPut::NAME);
+    assert_eq!(shown.resource.as_deref(), Some(BOT));
+    let text = |text: &str| Detail::Text(text.to_owned());
+    let list = |item: &str| Detail::List(vec![item.to_owned()]);
+    let details = [
+        ("destination_hosts", list("api.example.com")),
+        ("destination_methods", list("POST")),
+        ("destination_paths", Detail::List(Vec::new())),
+        ("destination_port", text("443")),
+        ("destination_scheme", text("https")),
+        ("disclosable", text("no")),
+        ("kind", text("api_key")),
+        ("name", text("My key")),
+    ];
+    let details = details.map(|(name, detail)| (name.to_owned(), detail));
+    assert_eq!(shown.details, details.into());
+    let label = |name: &str| {
+        let label = shown.labels.iter().find(|(named, _)| named == name);
+        label.map(|(_, label)| label.as_str())
+    };
+    assert_eq!(label("name"), Some("Name"));
+    assert_eq!(
+        label("destination_hosts"),
+        Some("Where it may be sent: hosts")
+    );
+    // The secret is no part of it, and neither is what nobody has a word for.
+    let shown = prima::json::write(&shown.to_json());
+    assert!(!shown.contains("canary") && !shown.contains("revision"));
+
+    let card = asked(gate.admit::<ChannelPair>(&me, raw(pair())).await);
+    let shown = signatures.preview(card).unwrap();
+    assert_eq!(shown.resource.as_deref(), Some(BOT));
+    assert_eq!(shown.details["platform"], text("telegram"));
+
+    // What is written down of either is that it was asked, and how it ended.
+    let written = format!("{:?}", decisions.written());
+    for said in ["My key", "api.example.com", "canary", BOT, "telegram"] {
+        assert!(!written.contains(said), "{written}");
+    }
+    assert!(written.contains("ConfirmationRequired"), "{written}");
+}
+
+#[tokio::test]
+async fn nobody_is_asked_to_sign_what_a_card_cannot_show() {
+    let signatures = Signatures::default();
+    let gate = AllowGate {
+        signatures: Some(signatures.clone()),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts::default());
+    let me = testing::person(people().seated[0]);
+    let hidden = raw(put("My key\u{1b}[8m"));
+    let refused = sanctum.gate().admit::<VaultPut>(&me, hidden).await;
+    let why = refused.map(drop).unwrap_err();
+    assert_eq!(
+        (why.class(), why.stage()),
+        (Class::InvalidArgument, Stage::Fresh)
+    );
+    assert!(signatures.raised().is_empty());
+}
+
+#[tokio::test]
+async fn however_many_changes_wait_each_has_a_card_of_its_own() {
+    let signatures = Signatures::default();
+    let gate = AllowGate {
+        signatures: Some(signatures.clone()),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts::default());
+    let (gate, me) = (sanctum.gate(), testing::person(people().seated[0]));
+    let mut cards = BTreeSet::new();
+    for number in 0..600 {
+        let change = raw(put(&format!("Key {number}")));
+        cards.insert(asked(gate.admit::<VaultPut>(&me, change).await));
+    }
+    assert_eq!(cards.len(), 600);
+    // A signature is on one of them.
+    let last = signatures.raised()[599];
+    assert!(signatures.sign(last));
+    let signed = |name: &str| {
+        let change = RawCall {
+            confirmation: Some(last),
+            ..raw(put(name))
+        };
+        gate.admit::<VaultPut>(&me, change)
+    };
+    assert!(signed("Key 599").await.is_ok());
+    assert_eq!(asked(signed("Key 598").await), signatures.raised()[598]);
 }
 
 #[tokio::test]

@@ -158,7 +158,7 @@ pub struct CallFields {
     pub nonce: String,
 }
 
-const CALL: Envelope = Envelope {
+pub(super) const CALL: Envelope = Envelope {
     label: "cyfr-locus/v1/runtime",
     kind: "call",
     fields: &[
@@ -212,7 +212,7 @@ pub enum Half {
 }
 
 impl Half {
-    const fn label(self) -> &'static str {
+    pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Body => "cyfr-locus/v1/runtime/call-body",
             Self::Answer => "cyfr-locus/v1/runtime/call-answer",
@@ -816,7 +816,7 @@ pub const MAX_CHUNK_BYTES: usize = 32_768;
 /// The most bytes an error's sentence spans.
 pub const MAX_FRAME_MESSAGE_BYTES: usize = 512;
 
-const FRAME_LABEL: &str = "cyfr-locus/v1/runtime/frame-answer";
+pub(super) const FRAME_LABEL: &str = "cyfr-locus/v1/runtime/frame-answer";
 
 /// Why an answer of frames ends as an error, never as a shorter body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1068,6 +1068,22 @@ mod tests {
         members
     }
 
+    /// The callbacks whose arguments nothing here reads yet. Whoever writes
+    /// a reader takes its callback off this list, and the test that goes
+    /// through the calls fails until they do.
+    const DEFERRED_ARGUMENTS: [Callback; 9] = [
+        Callback::OauthToken,
+        Callback::Storage,
+        Callback::AdmitChild,
+        Callback::ToolCall,
+        Callback::ReleaseChild,
+        Callback::QuestionAsk,
+        Callback::QuestionWait,
+        Callback::SecretGet,
+        // Its own section, `events_report`, is unread too.
+        Callback::ReportEvents,
+    ];
+
     #[test]
     fn host_api_sections() {
         vectors("host_api").assert_sections(
@@ -1169,6 +1185,7 @@ mod tests {
             generation: integer(&standing["generation"]),
             member: text(&standing["member"]),
         };
+        let mut unread = Vec::new();
         for case in vectors.cases("calls") {
             let callback = Callback::from_name(text(&case["callback"])).unwrap();
             let fields = fields(&case["fields"]);
@@ -1194,18 +1211,23 @@ mod tests {
             assert_eq!(read.open(&keys.seal, Half::Answer, sealed), Err(Unsealable));
             let args = read_call(callback, body).unwrap();
             let read_args = match callback {
-                Callback::Attach => read_attach(&args).map(|token| {
-                    assert!(Assignment::read(&token).is_ok());
-                }),
-                Callback::Renew => read_renew(&args).map(drop),
-                Callback::Complete | Callback::Fail => read_outcome(callback, &args).map(drop),
-                Callback::PushDeltas => read_push_deltas(&args).map(drop),
-                Callback::TakeRate => read_take_rate(&args).map(drop),
-                Callback::FetchArtifact => read_fetch_artifact(&args).map(drop),
-                Callback::RecordDenial => read_record_denial(&args).map(drop),
-                Callback::EgressPin => read_egress_pin(&args).map(drop),
-                Callback::AttachedFetch => read_attached_fetch(&args).map(drop),
-                // Their arguments are not read here.
+                deferred if DEFERRED_ARGUMENTS.contains(&deferred) => {
+                    unread.push(deferred.name());
+                    None
+                }
+                Callback::Attach => {
+                    Some(read_attach(&args).is_some_and(|token| Assignment::read(&token).is_ok()))
+                }
+                Callback::Renew => Some(read_renew(&args).is_some()),
+                Callback::Complete | Callback::Fail => {
+                    Some(read_outcome(callback, &args).is_some())
+                }
+                Callback::PushDeltas => Some(read_push_deltas(&args).is_some()),
+                Callback::TakeRate => Some(read_take_rate(&args).is_some()),
+                Callback::FetchArtifact => Some(read_fetch_artifact(&args).is_some()),
+                Callback::RecordDenial => Some(read_record_denial(&args).is_some()),
+                Callback::EgressPin => Some(read_egress_pin(&args).is_some()),
+                Callback::AttachedFetch => Some(read_attached_fetch(&args).is_some()),
                 Callback::OauthToken
                 | Callback::Storage
                 | Callback::AdmitChild
@@ -1213,11 +1235,14 @@ mod tests {
                 | Callback::ReleaseChild
                 | Callback::QuestionAsk
                 | Callback::QuestionWait
-                | Callback::SecretGet
-                | Callback::RunnerExited
-                | Callback::ReportEvents => Some(()),
+                | Callback::SecretGet => panic!("{} has no reader", callback.name()),
+                // A worker service's own, which `report` and `events_report`
+                // hold.
+                Callback::RunnerExited | Callback::ReportEvents => {
+                    panic!("{} is no runner's call", callback.name())
+                }
             };
-            assert!(read_args.is_some(), "{}", callback.name());
+            assert_ne!(read_args, Some(false), "{}", callback.name());
 
             // As the home answers it.
             let mut answers = vec![case];
@@ -1239,6 +1264,14 @@ mod tests {
                 }
             }
         }
+        // Every callback without a reader is one that says so, and each was
+        // met: the list holds nothing that is read.
+        unread.sort_unstable();
+        unread.dedup();
+        let mut deferred = DEFERRED_ARGUMENTS.map(Callback::name).to_vec();
+        deferred.retain(|name| *name != Callback::ReportEvents.name());
+        deferred.sort_unstable();
+        assert_eq!(unread, deferred);
     }
 
     #[test]
@@ -1573,9 +1606,10 @@ mod tests {
             if case["seq"] == 0 {
                 reader = Frames::new(&keys.seal, text(&case["call_id"]));
                 writer = Frames::new(&keys.seal, text(&case["call_id"]));
-            } else if reader.seq != integer(&case["seq"]) {
-                continue;
             }
+            // Each frame is the next of its answer: one out of its place is
+            // never passed over.
+            assert_eq!(reader.seq, integer(&case["seq"]), "{case}");
             let read = reader
                 .read(&bytes[4..])
                 .unwrap_or_else(|why| panic!("{case}: {why:?}"));

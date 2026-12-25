@@ -9,16 +9,25 @@ pub(super) mod run {
     pub(super) use ::opus::ops::run::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::opus::ops::RunHandlers> = owners.opus.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::opus::ops::RunStart,
-                >(move |call| {
+        table
+            .keyed::<
+                ::opus::ops::RunStart,
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.start(call).await })
-                });
-        }
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.start(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.start_repeat(call).await })
+                    }
+                },
+            );
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {

@@ -61,6 +61,7 @@ pub mod frame {
                 arg: "entry",
                 kind: "entry",
             }),
+            labels: &[("entry", "Tincture")],
         };
         type Args = FrameOpenArgs;
         type Answer = FrameOpenAnswer;
@@ -68,12 +69,18 @@ pub mod frame {
             None
         }
     }
+    impl ::prima::op::Keyed for FrameOpen {}
     /// What answers for `frame`. `cyfrd` binds each method to its name.
     pub trait FrameHandlers: Send + Sync + 'static {
         /// Open a tincture.
         fn open(
             &self,
             call: ::sanctum::Admitted<FrameOpen>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FrameOpenAnswer, ::prima::Refusal>>;
+        /// What `open` answered the same call before, from the caller's own rows.
+        fn open_repeat(
+            &self,
+            call: ::sanctum::Repeat<FrameOpen>,
         ) -> ::prima::task::BoxFuture<'_, Result<FrameOpenAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `frame`.

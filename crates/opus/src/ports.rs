@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
-use prima::Refusal;
 use prima::task::BoxFuture;
+use prima::{Generation, Refusal, RunId};
 use sanctum::{ToolFacts, ToolProxy};
 
 use crate::locus::LocusClient;
@@ -31,6 +31,22 @@ pub trait PackSource: Send + Sync {
         tx: &ReadTx<'x>,
         grant: &AthanorGrant<'x>,
     ) -> Result<Vec<PackMount>, Refusal>;
+}
+
+/// Which attempt of each run is open, by Opus's own rows. It holds nothing.
+pub struct Fences;
+
+impl Fences {
+    /// Whether `run` is one of `rows` and `attempt` is the one it has open:
+    /// not one that ended, was taken over, or never was.
+    pub fn holds(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        run: RunId,
+        attempt: Generation,
+    ) -> Result<bool, Refusal> {
+        todo!()
+    }
 }
 
 /// The tools outside servers offer, as each last declared them.

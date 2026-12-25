@@ -5,7 +5,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll, Waker};
 
 use crate::refusal::Reason;
@@ -41,11 +41,33 @@ pub enum Exit {
 struct Shared {
     cancelled: bool,
     waiting: Vec<Waker>,
+    /// The tokens that are cancelled with this one, while anyone has them.
+    with: Vec<Weak<Mutex<Shared>>>,
+    /// Those that cancel this one. They are kept: nobody else may have one
+    /// that itself is cancelled with another.
+    of: Vec<Token>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     // Nothing panics while it holds this lock.
     shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Cancels a token, wakes who waits for it and does the same for every token
+/// cancelled with it.
+fn cancel(shared: &Mutex<Shared>) {
+    let (waiting, with) = {
+        let mut shared = lock(shared);
+        shared.cancelled = true;
+        (
+            std::mem::take(&mut shared.waiting),
+            std::mem::take(&mut shared.with),
+        )
+    };
+    waiting.into_iter().for_each(Waker::wake);
+    with.iter()
+        .filter_map(Weak::upgrade)
+        .for_each(|shared| cancel(&shared));
 }
 
 /// Tells a task to stop. Whoever holds the `Canceller` says when.
@@ -61,6 +83,24 @@ impl Token {
         (Canceller(token.0.clone()), token)
     }
 
+    /// A token that is cancelled as soon as this one or `other` is.
+    pub fn or(&self, other: &Self) -> Self {
+        let either = Self::default();
+        lock(&either.0).of = vec![self.clone(), other.clone()];
+        for of in [self, other] {
+            let mut shared = lock(&of.0);
+            if shared.cancelled {
+                drop(shared);
+                cancel(&either.0);
+            } else {
+                // Those nobody has any more are let go of here.
+                shared.with.retain(|with| with.strong_count() > 0);
+                shared.with.push(Arc::downgrade(&either.0));
+            }
+        }
+        either
+    }
+
     pub fn is_cancelled(&self) -> bool {
         lock(&self.0).cancelled
     }
@@ -73,12 +113,7 @@ impl Token {
 
 impl Canceller {
     pub fn cancel(&self) {
-        let waiting = {
-            let mut shared = lock(&self.0);
-            shared.cancelled = true;
-            std::mem::take(&mut shared.waiting)
-        };
-        waiting.into_iter().for_each(Waker::wake);
+        cancel(&self.0);
     }
 }
 
@@ -134,6 +169,57 @@ mod tests {
         assert_eq!(count.0.load(Ordering::Relaxed), 1);
         assert!(waiting.as_mut().poll(&mut cx).is_ready());
         assert!(token.clone().is_cancelled());
+    }
+
+    #[test]
+    fn a_token_of_two_ends_with_the_first_of_them() {
+        for first in [true, false] {
+            let ((one, of_one), (two, of_two)) = (Token::new(), Token::new());
+            let either = of_one.or(&of_two);
+            // And one made of it, as far as it goes.
+            let further = either.or(&Token::default());
+            let count = Arc::new(Count(AtomicUsize::new(0)));
+            let waker = Waker::from(count.clone());
+            let mut waiting = Box::pin(further.cancelled());
+            assert!(
+                waiting
+                    .as_mut()
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_pending()
+            );
+            assert!(!either.is_cancelled());
+            if first {
+                one.cancel()
+            } else {
+                two.cancel()
+            }
+            assert!(either.is_cancelled() && further.is_cancelled());
+            assert_eq!(count.0.load(Ordering::Relaxed), 1);
+            // The other one is not cancelled by it.
+            assert_ne!(of_one.is_cancelled(), of_two.is_cancelled());
+        }
+        let (canceller, over) = Token::new();
+        canceller.cancel();
+        assert!(Token::default().or(&over).is_cancelled());
+    }
+
+    #[test]
+    fn a_token_of_one_nobody_has_any_more_is_cancelled_all_the_same() {
+        let ((canceller, first), (_other, second)) = (Token::new(), Token::new());
+        let further = first.or(&second).or(&Token::default());
+        drop((first, second));
+        assert!(!further.is_cancelled());
+        canceller.cancel();
+        assert!(further.is_cancelled());
+    }
+
+    #[test]
+    fn a_long_lived_token_keeps_none_of_those_that_are_gone() {
+        let (_canceller, session) = Token::new();
+        for _ in 0..100 {
+            drop(session.or(&Token::default()));
+        }
+        assert!(lock(&session.0).with.len() <= 1);
     }
 
     #[test]

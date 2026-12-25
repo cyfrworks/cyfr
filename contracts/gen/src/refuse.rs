@@ -55,17 +55,19 @@ const OWNERS: [(&str, &[&str], usize); 5] = [
     ("aqua-memory", &["memory"], 3),
 ];
 
-/// The types of Prima that name a thread: either kind, the caller's own, and
-/// one they sit in.
+// The schema lists every type of Prima a contract may name, each by one path.
+
+/// Those that name a thread: either kind, the caller's own, and one they sit
+/// in.
 const THREAD_TYPES: [&str; 3] = [
     "prima::ThreadRef",
     "prima::ThreadId",
     "prima::SharedThreadId",
 ];
 
-/// The types of Prima that name an athanor. Which one a call reaches is its
-/// caller's own, and nothing a call says chooses it.
-const ATHANOR_TYPES: [&str; 2] = ["prima::AthanorId", "prima::ScopeId"];
+/// The one that names an athanor. Which one a call reaches is its caller's
+/// own, and nothing a call says chooses it.
+const ATHANOR_TYPE: &str = "prima::AthanorId";
 
 pub fn catalog(families: &[Family]) -> Vec<String> {
     let mut problems = Vec::new();
@@ -247,6 +249,13 @@ fn of_operation(family: &Family, op: &Operation) -> Vec<&'static str> {
                 .any(|name| op.args.field(name).is_none()),
             "words label an argument there is none of",
         ),
+        (
+            op.words.labels.keys().any(|name| {
+                let labelled = op.args.field(name);
+                labelled.is_some_and(|field| holds(family, &field.kind, &is_sealed))
+            }),
+            "words label a sealed secret: what has a label is shown to a person",
+        ),
     ];
     broken(rules)
         .into_iter()
@@ -339,11 +348,7 @@ fn names_two_threads(family: &Family, object: &Object) -> bool {
 }
 
 fn names_athanor(kind: &Type) -> bool {
-    let rust = match kind {
-        Type::Text { rust, .. } | Type::Object(Object { rust, .. }) => rust.as_deref(),
-        _ => None,
-    };
-    rust.is_some_and(|rust| ATHANOR_TYPES.contains(&rust))
+    matches!(kind, Type::Text { rust: Some(rust), .. } if rust == ATHANOR_TYPE)
 }
 
 fn is_sealed(kind: &Type) -> bool {
@@ -664,12 +669,12 @@ mod tests {
                 "names an athanor",
             ),
             (
-                "a scope, which may be one",
-                title(json!({
-                    "type": "string", "maxLength": 40, "x-rust": "prima::ScopeId",
-                    "examples": ["ath_1"]
-                })),
-                "names an athanor",
+                "a sealed secret with a label",
+                vec![
+                    (format!("{op}/caller"), json!("person")),
+                    (format!("{op}/args/properties/title"), sealed.clone()),
+                ],
+                "words label a sealed secret",
             ),
             (
                 "an athanor in a stream's subject",
@@ -818,6 +823,83 @@ mod tests {
             }
             let problems = problems(value);
             assert!(problems.contains(said), "{why}: {problems}");
+        }
+    }
+
+    /// `prima::id::AthanorId` is `prima::AthanorId`, and no contract may say
+    /// so: what is decided by a type's name is decided by the one it has.
+    #[test]
+    fn a_type_of_prima_has_one_path_and_is_on_the_list() {
+        let at = "/operations/thread.rename/args/properties/title";
+        let of = |rust: &str| {
+            let mut value = base();
+            let title = json!({
+                "type": "string", "maxLength": 40, "x-rust": rust, "examples": ["ath_1"]
+            });
+            *value.pointer_mut(at).unwrap() = title;
+            problems(value)
+        };
+        for rust in [
+            "prima::id::AthanorId",
+            "prima::ScopeId",
+            "prima::id::ScopeId",
+            "prima::id::EntryId",
+            "::prima::AthanorId",
+            "prima::AthanorID",
+            "prima::Secret",
+            "sanctum::Found",
+            // An object's, and this is a text.
+            "prima::dest::Destination",
+            "String",
+        ] {
+            let refused = of(rust);
+            assert!(
+                refused.contains(&format!("thread.yaml at {at}")),
+                "{rust}: {refused}"
+            );
+        }
+        assert_eq!(of("prima::EntryId"), "");
+        assert!(of("prima::AthanorId").contains("names an athanor"));
+    }
+
+    /// The object around a case is how the case is spelled. A mark on it is
+    /// one nothing would read, so there is none.
+    #[test]
+    fn a_mark_on_a_cases_own_object_is_refused() {
+        let at = "/operations/thread.rename/args/properties/title";
+        for (mark, value) in [
+            ("x-sealed", json!(true)),
+            ("x-rust", json!("prima::dest::Destination")),
+        ] {
+            for place in ["", "/items"] {
+                let mut case = json!({
+                    "type": "object", "additionalProperties": false, "required": ["kept"],
+                    "properties": { "kept": { "type": "string", "maxLength": 9 } }
+                });
+                let plain = json!({
+                    "type": "object", "additionalProperties": false, "required": ["plain"],
+                    "properties": { "plain": { "type": "boolean" } }
+                });
+                let held = |case: &Value| {
+                    let cases = json!({ "oneOf": [plain.clone(), case.clone()] });
+                    if place.is_empty() {
+                        cases
+                    } else {
+                        json!({ "type": "array", "maxItems": 2, "items": cases })
+                    }
+                };
+                let mut unmarked = base();
+                *unmarked.pointer_mut(at).unwrap() = held(&case);
+                assert_eq!(problems(unmarked), "", "{mark}{place}");
+                case[mark] = value.clone();
+                let mut marked = base();
+                *marked.pointer_mut(at).unwrap() = held(&case);
+                let refused = problems(marked);
+                assert!(
+                    refused.contains(&format!("thread.yaml at {at}: ")),
+                    "{mark}{place}: {refused}"
+                );
+            }
         }
     }
 

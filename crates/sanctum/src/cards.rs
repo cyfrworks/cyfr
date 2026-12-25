@@ -8,13 +8,19 @@
 //! `system.settle`, and which surface may give which verdict is decided
 //! here.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arca::WriteTx;
+use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::Destination;
 use prima::digest::Digest;
+use prima::identity::grammar::Home;
+use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
-use prima::{Actor, CardId, Generation, PersonId, Refusal, StandingId};
+use prima::{
+    Actor, CardId, Class, Generation, OpDecl, PersonId, Reason, Refusal, Stage, StandingId,
+};
 
 use crate::Core;
 
@@ -110,6 +116,115 @@ impl Confirmed {
     pub fn digest(&self) -> Digest {
         self.digest
     }
+}
+
+/// The arguments of a call that read, for as long as its card is made of
+/// them. Whoever makes the card keeps what it shows. Nothing else of the Gate
+/// does, and none of it is printed.
+#[derive(Clone, Copy)]
+pub(crate) struct Arguments<'a>(&'a Members);
+
+impl<'a> Arguments<'a> {
+    /// None when `args` is no object, which no operation's are.
+    pub(crate) fn of(args: &'a Value) -> Option<Self> {
+        args.as_object().map(Self)
+    }
+
+    pub(crate) fn get(self, name: &str) -> Option<&'a Value> {
+        self.0.get(name)
+    }
+}
+
+/// What its person is shown of a call of `decl` before they sign for it: the
+/// resource it is on and every argument the catalog gives a label, with
+/// nothing left out and nothing said of the others. An argument that holds
+/// others is shown as each of them.
+pub(crate) fn preview(
+    home: Home,
+    athanor: String,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Preview, Unconfirmable> {
+    let mut details = BTreeMap::new();
+    let mut labels = Vec::new();
+    for (name, label) in decl.labels {
+        if let Some(value) = asked.get(name) {
+            show(name, label, value, &mut details, &mut labels);
+        }
+    }
+    let resource = decl.resource.as_ref();
+    let preview = Preview {
+        home,
+        athanor,
+        operation: decl.name.clone(),
+        resource: resource.and_then(|of| asked.get(of.arg)).and_then(said),
+        details,
+        labels,
+        known: false,
+    };
+    // Held to what a record may show as whoever reads it holds it.
+    Preview::read(&preview.to_json())
+}
+
+/// A value of one line, or none for a list, an object and `null`.
+fn said(value: &Value) -> Option<String> {
+    match value {
+        // Nothing at all is not a line anyone would see.
+        Value::Text(text) if text.is_empty() => Some("\"\"".to_owned()),
+        Value::Text(text) => Some(text.clone()),
+        Value::Bool(yes) => Some(if *yes { "yes" } else { "no" }.to_owned()),
+        Value::Integer(_) | Value::Float(_) => Some(json::write(value)),
+        Value::Null | Value::List(_) | Value::Object(_) => None,
+    }
+}
+
+fn show(
+    name: &str,
+    label: &str,
+    value: &Value,
+    details: &mut BTreeMap<String, Detail>,
+    labels: &mut Vec<(String, String)>,
+) {
+    let detail = match value {
+        // Left out, as far as anyone can tell.
+        Value::Null => return,
+        Value::Object(members) => {
+            for (member, value) in members.iter() {
+                let (name, label) = (format!("{name}_{member}"), format!("{label}: {member}"));
+                show(&name, &label, value, details, labels);
+            }
+            return;
+        }
+        // An item that is no line of its own is shown as it is written.
+        Value::List(items) => {
+            let line = |item: &Value| said(item).unwrap_or_else(|| json::write(item));
+            Detail::List(items.iter().map(line).collect())
+        }
+        Value::Text(_) | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {
+            Detail::Text(said(value).unwrap_or_default())
+        }
+    };
+    details.insert(name.to_owned(), detail);
+    labels.push((name.to_owned(), label.to_owned()));
+}
+
+/// What a call is answered whose card could not show it: nobody is asked to
+/// sign for what they cannot see.
+pub(crate) fn unshowable(why: &Unconfirmable) -> Refusal {
+    let message = match why {
+        Unconfirmable::TooLong(_) => "This is too long to be shown before it is confirmed.",
+        Unconfirmable::NotShown(_) => "This holds characters that cannot be shown.",
+        Unconfirmable::Invalid(_)
+        | Unconfirmable::InvalidRpId
+        | Unconfirmable::PreviewMismatch
+        | Unconfirmable::SecretInPreview => "This cannot be shown before it is confirmed.",
+    };
+    Refusal::new(
+        Class::InvalidArgument,
+        Reason::new("confirmation_not_shown"),
+        message,
+    )
+    .at(Stage::Fresh)
 }
 
 /// Why a card nobody settled goes away.

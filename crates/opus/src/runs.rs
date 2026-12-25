@@ -6,7 +6,7 @@
 use arca::{AthanorTx, ScopedRead};
 use prima::json::Value;
 use prima::{CardId, EntryRef, Refusal, RunId, ScopeSet, Seq};
-use sanctum::Admitted;
+use sanctum::{Admitted, Repeat};
 
 use crate::Opus;
 use crate::ops::RunStart;
@@ -65,12 +65,23 @@ pub struct Runs<'o> {
 }
 
 impl Runs<'_> {
-    /// Starts a run. It is on its way once this answers.
+    /// Starts a run. It is on its way once this answers, and its row holds
+    /// the key it was asked for under.
     pub async fn start(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
         match &self.opus.engine {
             Engine::Locus => todo!(),
             #[cfg(feature = "testkit")]
             Engine::Scripted(script) => script.start(&op),
+        }
+    }
+
+    /// The run this very call started when it was first made, by the key its
+    /// row holds. Nothing is started.
+    pub async fn started(&self, op: Repeat<RunStart>) -> Result<RunId, Refusal> {
+        match &self.opus.engine {
+            Engine::Locus => todo!(),
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(script) => script.started_by(&op),
         }
     }
 

@@ -4,9 +4,11 @@
 //! What a stream's owner answers with, and what a body in flight is read
 //! from.
 
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Token};
 use prima::{Reason, Refusal, Seq};
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -55,6 +57,35 @@ impl<T: Serialize + Send + 'static> Items<Event<Arc<RawValue>>> for AsJson<T> {
 impl<T: Serialize + Send + 'static> Source<Event<T>> {
     pub fn into_json(self) -> Source<Event<Arc<RawValue>>> {
         Source::new(AsJson(self))
+    }
+}
+
+/// A sequence that a token ends.
+struct Until<T> {
+    items: Source<T>,
+    ended: Token,
+}
+
+impl<T: Send> Items<T> for Until<T> {
+    fn next(&mut self) -> BoxFuture<'_, Option<T>> {
+        let Self { items, ended } = self;
+        Box::pin(async move {
+            let (mut over, mut next) = (pin!(ended.cancelled()), items.0.next());
+            // The end is looked at first: nothing is sent after it, however
+            // much there still is.
+            std::future::poll_fn(|cx| match over.as_mut().poll(cx) {
+                Poll::Ready(()) => Poll::Ready(None),
+                Poll::Pending => next.as_mut().poll(cx),
+            })
+            .await
+        })
+    }
+}
+
+impl<T: Send + 'static> Source<T> {
+    /// The same until `ended` is cancelled, and then no more.
+    pub fn until(self, ended: Token) -> Self {
+        Self::new(Until { items: self, ended })
     }
 }
 

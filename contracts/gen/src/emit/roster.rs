@@ -13,15 +13,32 @@ pub fn fragment(family: &Family) -> Result<String, String> {
     let handlers = format!("{}Handlers", pascal(&family.name));
     let mut bindings = Vec::new();
     for op in &family.operations {
-        bindings.push(format!(
-            "{{ let owner = owner.clone();\n\
-             table.operation::<::{owner}::ops::{name}>(move |call| {{\n\
-                 let owner = owner.clone();\n\
-                 Box::pin(async move {{ owner.{action}(call).await }})\n\
-             }}); }}",
-            name = pascal(&op.name),
-            action = halves(&op.name).1,
-        ));
+        let (name, action) = (pascal(&op.name), halves(&op.name).1);
+        let answered_by = |action: &str| {
+            format!(
+                "move |call| {{\n\
+                     let owner = owner.clone();\n\
+                     Box::pin(async move {{ owner.{action}(call).await }})\n\
+                 }}"
+            )
+        };
+        let first = answered_by(&ident(action));
+        bindings.push(if op.is_keyed() {
+            // Whoever answers a call under a key answers its repeat.
+            let repeat = answered_by(&format!("{action}_repeat"));
+            format!(
+                "table.keyed::<::{owner}::ops::{name}>(\n\
+                     {{ let owner = owner.clone(); {first} }},\n\
+                     {{ let owner = owner.clone(); {repeat} }},\n\
+                 );"
+            )
+        } else {
+            format!(
+                "table.operation::<::{owner}::ops::{name}>(\n\
+                     {{ let owner = owner.clone(); {first} }},\n\
+                 );"
+            )
+        });
     }
     for stream in &family.streams {
         bindings.push(format!(

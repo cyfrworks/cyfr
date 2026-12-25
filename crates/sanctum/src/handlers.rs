@@ -10,7 +10,7 @@ use crate::ops::{
     ChannelHandlers, ChannelPair, ChannelPairAnswer, SystemCards, SystemHandlers, SystemSettle,
     SystemSettleAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultPut, VaultPutAnswer,
 };
-use crate::{Admitted, Event, Grant, Sanctum, Source, ops};
+use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source, ops};
 
 impl VaultHandlers for Sanctum {
     fn intake(
@@ -23,6 +23,10 @@ impl VaultHandlers for Sanctum {
     fn put(&self, call: Admitted<VaultPut>) -> BoxFuture<'_, Result<VaultPutAnswer, Refusal>> {
         todo!()
     }
+
+    fn put_repeat(&self, call: Repeat<VaultPut>) -> BoxFuture<'_, Result<VaultPutAnswer, Refusal>> {
+        todo!()
+    }
 }
 
 impl ChannelHandlers for Sanctum {
@@ -32,12 +36,26 @@ impl ChannelHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<ChannelPairAnswer, Refusal>> {
         todo!()
     }
+
+    fn pair_repeat(
+        &self,
+        call: Repeat<ChannelPair>,
+    ) -> BoxFuture<'_, Result<ChannelPairAnswer, Refusal>> {
+        todo!()
+    }
 }
 
 impl SystemHandlers for Sanctum {
     fn settle(
         &self,
         call: Admitted<SystemSettle>,
+    ) -> BoxFuture<'_, Result<SystemSettleAnswer, Refusal>> {
+        todo!()
+    }
+
+    fn settle_repeat(
+        &self,
+        call: Repeat<SystemSettle>,
     ) -> BoxFuture<'_, Result<SystemSettleAnswer, Refusal>> {
         todo!()
     }

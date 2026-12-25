@@ -192,6 +192,9 @@ pub struct OpDecl {
     pub cli: bool,
     pub mcp: bool,
     pub resource: Option<Resource>,
+    /// What each argument a person is shown is called to them, by its name.
+    /// One that is not here is shown to nobody.
+    pub labels: &'static [(&'static str, &'static str)],
 }
 
 /// A stream as its catalog file declares it.
@@ -337,6 +340,11 @@ pub trait Operation: Send + Sync + 'static {
     /// reaches. None where they name none.
     fn thread(args: &Self::Args) -> Option<ThreadRef>;
 }
+
+/// An operation whose caller asks again under its key when an answer is
+/// lost, and is answered what it was before. Its owner says what that was
+/// from its own rows, and does nothing twice.
+pub trait Keyed: Operation {}
 
 /// One stream of the catalog, as `Operation` is one operation.
 pub trait Stream: Send + Sync + 'static {
@@ -499,6 +507,7 @@ mod tests {
             cli: false,
             mcp: false,
             resource: None,
+            labels: &[],
         }
     );
     // The same name and the very same declaration.

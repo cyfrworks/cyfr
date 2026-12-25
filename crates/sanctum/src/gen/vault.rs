@@ -55,6 +55,7 @@ pub mod vault {
             cli: false,
             mcp: false,
             resource: None,
+            labels: &[],
         };
         type Args = VaultIntakeArgs;
         type Answer = VaultIntakeAnswer;
@@ -129,6 +130,12 @@ pub mod vault {
                 arg: "entry",
                 kind: "vault_entry",
             }),
+            labels: &[
+                ("destination", "Where it may be sent"),
+                ("disclosable", "Whether code may see it"),
+                ("kind", "Kind"),
+                ("name", "Name"),
+            ],
         };
         type Args = VaultPutArgs;
         type Answer = VaultPutAnswer;
@@ -136,6 +143,7 @@ pub mod vault {
             None
         }
     }
+    impl ::prima::op::Keyed for VaultPut {}
     #[derive(
         Clone,
         Copy,
@@ -185,6 +193,11 @@ pub mod vault {
         fn put(
             &self,
             call: ::sanctum::Admitted<VaultPut>,
+        ) -> ::prima::task::BoxFuture<'_, Result<VaultPutAnswer, ::prima::Refusal>>;
+        /// What `put` answered the same call before, from the caller's own rows.
+        fn put_repeat(
+            &self,
+            call: ::sanctum::Repeat<VaultPut>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultPutAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `vault`.

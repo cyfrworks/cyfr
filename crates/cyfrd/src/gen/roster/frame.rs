@@ -9,16 +9,25 @@ pub(super) mod frame {
     pub(super) use ::compendium::ops::frame::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::compendium::ops::FrameHandlers> = owners.compendium.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::compendium::ops::FrameOpen,
-                >(move |call| {
+        table
+            .keyed::<
+                ::compendium::ops::FrameOpen,
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.open(call).await })
-                });
-        }
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.open(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.open_repeat(call).await })
+                    }
+                },
+            );
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {

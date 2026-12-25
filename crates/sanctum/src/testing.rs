@@ -7,12 +7,15 @@
 //! A handler is written against `Admitted` once. What differs between a test
 //! and a home is who decided.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::testkit::{Clock, clock, opening};
-use arca::{Quota, SecurityRead, StandingRev, WallTime, WriteTx};
+use arca::{AthanorRead, Quota, ScopedRead, SecurityRead, StandingRev, WallTime, WriteTx};
+use prima::confirm::Preview;
 use prima::digest::Digest;
+use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
 use prima::teller::{
@@ -20,22 +23,25 @@ use prima::teller::{
     MAX_FRAME_BYTES, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Ingress, OpDecl,
-    Operation, PersonId, Reason, Refusal, Revision, SessionId, SharedThreadId, Stage, StreamDecl,
+    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
+    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
+    SharedThreadId, Stage, StreamDecl, TurnId,
 };
 
-use crate::cards::{Allowed, Attachable, Checked, Confirmed, Line, LineKind};
+use crate::cards::{
+    Allowed, Arguments, Attachable, Checked, Confirmed, Line, LineKind, preview, unshowable,
+};
 use crate::custody::{Courier, NOT_ITS_ANSWER, Reply};
 use crate::gate::{
-    Admission, Caller, Decided, Ended, Found, Judge, Met, Named, PersonCaller, RawCall, Reach,
-    RecordId, Recorded, Session, StandingCaller,
+    Admission, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named,
+    PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::ports::{
-    DirectoryTransport, Dispatch, EntryFacts, FrameFacts, Handlers, Ports, Subscribe, ToolFacts,
-    ToolProxy,
+    DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
+    Subscribe, ToolFacts, ToolProxy,
 };
 use crate::source::{Items, Source};
-use crate::{Admitted, Core, Custody, Outcome, Sanctum, Subscription};
+use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
 
 const REV: StandingRev = StandingRev(Revision(1));
 
@@ -80,6 +86,15 @@ pub fn athanor_of(person: PersonId) -> AthanorId {
     AthanorId::parse(&text).expect("an id under another prefix is an id")
 }
 
+/// The random part of the `number`th id a test makes of a kind: another for
+/// every number there is.
+pub fn numbered(number: u64) -> [u8; 10] {
+    let mut bytes = [0; 10];
+    // The first of them are where an id says its version.
+    bytes[2..].copy_from_slice(&number.to_be_bytes());
+    bytes
+}
+
 /// `person`, signed in on this machine.
 pub fn person(person: PersonId) -> Caller {
     signed_in(person).0.into()
@@ -90,12 +105,11 @@ pub const SESSION_MS: u64 = 60 * 60 * 1_000;
 
 /// `person` in a session of their own, and what ends it before its time.
 pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
-    let text = person
-        .to_string()
-        .replacen(PersonId::PREFIX, SessionId::PREFIX, 1);
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let number = MADE.fetch_add(1, Ordering::Relaxed);
     let (canceller, revoked) = Token::new();
     let session = Session {
-        id: SessionId::parse(&text).expect("an id under another prefix is an id"),
+        id: SessionId::mint(1, numbered(number)),
         expires_at: WallTime(arca::testkit::EPOCH.0 + SESSION_MS),
         revoked,
     };
@@ -180,6 +194,57 @@ impl Taken {
     }
 }
 
+/// The attempts and the steps a test holds open, each its person's. Clones
+/// are the same ones, and none is open until a test says so.
+#[derive(Clone, Default)]
+pub struct Fences(Arc<Mutex<Open>>);
+
+type Open = BTreeMap<(ScopeId, Holder), Generation>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Holder {
+    Run(RunId),
+    Turn(TurnId),
+}
+
+impl Holder {
+    fn of(execution: Execution) -> (Self, Generation) {
+        match execution {
+            Execution::Run { run, attempt } => (Self::Run(run), attempt),
+            Execution::Turn { turn, fence } => (Self::Turn(turn), fence),
+        }
+    }
+}
+
+impl Fences {
+    /// `execution` is the one open for `person`, in the place of any other
+    /// attempt of its run or step of its turn.
+    pub fn open(&self, person: PersonId, execution: Execution) {
+        let (holder, fence) = Holder::of(execution);
+        let scope = ScopeId::Athanor(athanor_of(person));
+        lock(&self.0).insert((scope, holder), fence);
+    }
+
+    /// The run or the turn of `execution` ends.
+    pub fn end(&self, person: PersonId, execution: Execution) {
+        let (holder, _) = Holder::of(execution);
+        let scope = ScopeId::Athanor(athanor_of(person));
+        lock(&self.0).remove(&(scope, holder));
+    }
+}
+
+impl ExecutionFences for Fences {
+    fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        let (holder, fence) = Holder::of(execution);
+        Ok(lock(&self.0).get(&(rows.scope(), holder)) == Some(&fence))
+    }
+}
+
+/// Where a test's home is reached, as its cards say.
+pub const HOME: &str = "https://home.example";
+/// What everyone of `people()` calls their athanor.
+pub const ATHANOR: &str = "Household";
+
 /// The confirmations a test's Gate asked for, and what a test signed.
 /// Clones are the same cards.
 #[derive(Clone, Default)]
@@ -191,6 +256,7 @@ struct Raised {
     person: PersonId,
     named: Named,
     digest: Digest,
+    preview: Preview,
     state: Signing,
 }
 
@@ -216,10 +282,23 @@ impl Signatures {
         lock(&self.0).iter().map(|it| it.card).collect()
     }
 
+    /// What the person is shown on `card`.
+    pub fn preview(&self, card: CardId) -> Option<Preview> {
+        let cards = lock(&self.0);
+        let raised = cards.iter().find(|it| it.card == card);
+        raised.map(|it| it.preview.clone())
+    }
+
     /// Whether `met` is the very call its card was signed for, used or not.
     /// One that is not signed yet is asked for again by the same card, and
     /// any other call by a card of its own.
-    fn hold(&self, person: PersonId, met: &Met<'_>) -> Result<(), GateRejection> {
+    fn hold(
+        &self,
+        person: PersonId,
+        decl: &'static OpDecl,
+        met: &Met<'_>,
+        asked: Arguments<'_>,
+    ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
         let same =
             |it: &&Raised| it.person == person && it.named == met.named && it.digest == met.digest;
@@ -234,13 +313,16 @@ impl Signatures {
         if let Some(open) = waiting.find(|it| it.state == Signing::Open) {
             return Err(GateRejection::confirm(open.card));
         }
-        let number = u8::try_from(cards.len()).unwrap_or(u8::MAX);
-        let card = CardId::mint(1, [number; 10]);
+        let home = Home::parse(HOME).expect("a test's home is one");
+        let preview =
+            preview(home, ATHANOR.to_owned(), decl, asked).map_err(|why| unshowable(&why))?;
+        let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,
             person,
             named: met.named.clone(),
             digest: met.digest,
+            preview,
             state: Signing::Open,
         });
         Err(GateRejection::confirm(card))
@@ -283,19 +365,6 @@ struct Row {
     ended: Option<Result<(), Refusal>>,
 }
 
-const KEY_TAKEN: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("idempotency_key_reused"),
-    "This call's key was used for another.",
-)
-.at(Stage::Once);
-const NOT_KNOWN: Refusal = Refusal::new(
-    Class::Uncertain,
-    Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
-)
-.at(Stage::Once);
-
 impl Decisions {
     pub fn written(&self) -> Vec<Written> {
         lock(&self.0)
@@ -314,7 +383,12 @@ impl Decisions {
             .collect()
     }
 
-    fn record(&self, met: &Met<'_>, decided: &Decided<'_>) -> Result<Recorded, GateRejection> {
+    fn record(
+        &self,
+        core: &Core,
+        met: &Met<'_>,
+        decided: &Decided<'_>,
+    ) -> Result<Recorded, GateRejection> {
         let mut rows = lock(&self.0);
         let mut row = Row {
             person: met.caller.person(),
@@ -328,23 +402,25 @@ impl Decisions {
             Decided::Refused(why) => Err(why.refusal().clone()),
             Decided::Admitted(_) => {
                 let of_its_key =
-                    |it: &&Row| it.admitted && it.person == row.person && it.idem == row.idem;
-                let earlier = rows.iter().find(of_its_key).filter(|_| row.idem.is_some());
-                match earlier {
+                    |it: &Row| it.admitted && it.person == row.person && it.idem == row.idem;
+                let earlier = rows.iter().position(of_its_key).filter(|_| met.once);
+                match earlier.and_then(|at| Some((RecordId(at as u64), rows.get(at)?))) {
                     None => Ok(()),
-                    Some(it) if it.named != row.named || it.digest != row.digest => Err(KEY_TAKEN),
-                    Some(Row { ended: None, .. }) => Err(NOT_KNOWN),
-                    Some(Row {
-                        ended: Some(Err(why)),
-                        ..
-                    }) => Err(why.clone()),
-                    Some(_) => {
-                        let at = rows
-                            .iter()
-                            .position(|it| of_its_key(&it))
-                            .unwrap_or_default();
-                        return Ok(Recorded::Again(RecordId(at as u64)));
+                    Some((_, it)) if it.named != row.named || it.digest != row.digest => {
+                        Err(KEY_TAKEN)
                     }
+                    Some((record, Row { ended: None, .. })) if core.at_work.has(record) => {
+                        Err(STILL_AT_WORK)
+                    }
+                    Some((_, Row { ended: None, .. })) => Err(NOT_KNOWN),
+                    Some((
+                        _,
+                        Row {
+                            ended: Some(Err(why)),
+                            ..
+                        },
+                    )) => Err(why.clone()),
+                    Some(_) => return Ok(Recorded::Again),
                 }
             }
         };
@@ -354,7 +430,9 @@ impl Decisions {
         let record = RecordId(rows.len() as u64 - 1);
         match (decided, written) {
             // Whoever refused it says so. This wrote it down.
-            (Decided::Refused(_), _) | (_, Ok(())) => Ok(Recorded::First(Some(record))),
+            (Decided::Refused(_), _) => Ok(Recorded::First(None)),
+            // At work before anyone else can read the row.
+            (Decided::Admitted(_), Ok(())) => Ok(Recorded::First(Some(core.at_work.begin(record)))),
             (Decided::Admitted(_), Err(why)) => Err(why.into()),
         }
     }
@@ -429,16 +507,25 @@ impl Judge for Allow {
     fn admit<'a>(
         &'a self,
         _core: &'a Core,
+        _decl: &'static OpDecl,
+        met: &'a Met<'a>,
+    ) -> BoxFuture<'a, Result<Found, Refusal>> {
+        let found = self.found(met);
+        Box::pin(async { found })
+    }
+
+    fn fresh<'a>(
+        &'a self,
+        _core: &'a Core,
         decl: &'static OpDecl,
         met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, GateRejection>> {
-        let admitted = self.found(met).map_err(GateRejection::from);
-        let signed = admitted.and_then(|found| {
-            if let (Some(signatures), true) = (&self.signatures, decl.fresh.is_some()) {
-                signatures.hold(found.person, met)?;
-            }
-            Ok(found)
-        });
+        found: &'a Found,
+        asked: Arguments<'a>,
+    ) -> BoxFuture<'a, Result<(), GateRejection>> {
+        let signed = match &self.signatures {
+            None => Ok(()),
+            Some(signatures) => signatures.hold(found.person, decl, met, asked),
+        };
         Box::pin(async { signed })
     }
 
@@ -460,11 +547,11 @@ impl Judge for Allow {
 
     fn record<'a>(
         &'a self,
-        _core: &'a Core,
+        core: &'a Core,
         met: &'a Met<'a>,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let recorded = self.decisions.record(met, &decided);
+        let recorded = self.decisions.record(core, met, &decided);
         Box::pin(async { recorded })
     }
 
@@ -502,7 +589,7 @@ impl Judge for Allow {
     ) -> Result<Confirmed, Refusal> {
         let (person, digest) = match &self.signatures {
             // Where nobody signs, every change is one its caller confirmed.
-            None => (admission.found.person, admission.digest),
+            None => (admission.basis.found.person, admission.digest),
             Some(signatures) => signatures.spend(admission.confirmation).ok_or(NOT_SIGNED)?,
         };
         Ok(Confirmed { person, digest })
@@ -561,7 +648,18 @@ impl Judge for Refuse {
         _core: &'a Core,
         _decl: &'static OpDecl,
         _met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, GateRejection>> {
+    ) -> BoxFuture<'a, Result<Found, Refusal>> {
+        Box::pin(async { Err(self.why.clone()) })
+    }
+
+    fn fresh<'a>(
+        &'a self,
+        _core: &'a Core,
+        _decl: &'static OpDecl,
+        _met: &'a Met<'a>,
+        _found: &'a Found,
+        _asked: Arguments<'a>,
+    ) -> BoxFuture<'a, Result<(), GateRejection>> {
         Box::pin(async { Err(self.why.clone().into()) })
     }
 
@@ -576,11 +674,11 @@ impl Judge for Refuse {
 
     fn record<'a>(
         &'a self,
-        _core: &'a Core,
+        core: &'a Core,
         met: &'a Met<'a>,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let recorded = self.decisions.record(met, &decided);
+        let recorded = self.decisions.record(core, met, &decided);
         Box::pin(async { recorded })
     }
 
@@ -659,13 +757,19 @@ impl AllowGate {
         }))
     }
 
-    /// One admitted call of `O` by `caller`, in a home of its own.
+    /// One admitted call of `O` by `caller`, in a home of its own. An attempt
+    /// or a step that calls is open in it.
     pub async fn admit<O: Operation>(caller: &Caller, args: &O::Args) -> Admittance<O>
     where
         O::Args: serde::Serialize,
     {
+        let fences = Fences::default();
+        if let (Some(person), Some(execution)) = (caller.person(), caller.execution()) {
+            fences.open(person, execution);
+        }
         let sanctum = Self::default().sanctum(Parts {
             catalog: Catalog::default().with::<O>(),
+            fences: Arc::new(fences),
             ..Parts::default()
         });
         let raw = RawCall::of(args).expect("a test's arguments are written");
@@ -692,6 +796,8 @@ pub struct Parts {
     /// (`ops::declare`).
     pub catalog: Catalog,
     pub handlers: Arc<dyn Handlers>,
+    /// No attempt and no step is open, until a test gives its own.
+    pub fences: Arc<dyn ExecutionFences>,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
     pub directory: Arc<dyn DirectoryTransport>,
@@ -705,6 +811,7 @@ impl Default for Parts {
             clock: clock(),
             catalog: crate::ops::declare(Catalog::default()),
             handlers: Arc::new(Nothing),
+            fences: Arc::new(Fences::default()),
             entries: Arc::new(Nothing),
             tools: Arc::new(Nothing),
             directory: Arc::new(Nothing),
@@ -719,6 +826,7 @@ impl Parts {
     pub fn ports(self) -> Ports {
         Ports {
             catalog: self.catalog,
+            fences: self.fences,
             entries: self.entries,
             tools: self.tools,
             handlers: self.handlers,
@@ -730,14 +838,8 @@ impl Parts {
 
     fn assemble(self, judge: Box<dyn Judge>) -> Sanctum {
         let opening = opening(&self.clock);
-        Sanctum::assemble(
-            Core {
-                store: opening.store,
-                cap: opening.cap,
-                judge,
-            },
-            self.ports(),
-        )
+        let base = Foundation::new(opening.store, opening.cap);
+        Sanctum::assemble(base, judge, self.ports())
     }
 }
 

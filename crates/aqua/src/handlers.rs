@@ -5,7 +5,7 @@
 
 use prima::task::BoxFuture;
 use prima::{Refusal, Seq};
-use sanctum::{Admitted, Event, Grant, Source};
+use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::Aqua;
 use crate::ops::thread::ThreadEvent;
@@ -18,6 +18,13 @@ impl MessageHandlers for Aqua {
     fn send(
         &self,
         call: Admitted<MessageSend>,
+    ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
+        todo!()
+    }
+
+    fn send_repeat(
+        &self,
+        call: Repeat<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         todo!()
     }

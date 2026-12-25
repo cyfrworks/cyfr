@@ -20,6 +20,7 @@ mod capture;
 mod conformance;
 mod description;
 mod directory;
+mod fences;
 #[path = "gen.rs"]
 mod generated;
 mod opening;

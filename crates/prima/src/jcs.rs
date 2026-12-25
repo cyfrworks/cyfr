@@ -73,7 +73,7 @@ fn write(value: &Value, out: &mut String) -> Result<(), Inexact> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::read;
+    use crate::json::{Float, read};
 
     fn canonical_of(text: &str) -> Result<String, Inexact> {
         canonical(&read(text.as_bytes()).unwrap())
@@ -122,7 +122,7 @@ mod tests {
             (0xbecbf647612f3696, "-0.0000033333333333333333"),
         ] {
             let mut out = String::new();
-            write_canonical_float(f64::from_bits(bits), &mut out);
+            write_canonical_float(Float::new(f64::from_bits(bits)).unwrap(), &mut out);
             assert_eq!(out, text, "{bits:x}");
         }
     }

@@ -9,16 +9,16 @@ pub(super) mod thread {
     pub(super) use ::aqua::ops::thread::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::aqua::ops::ThreadHandlers> = owners.aqua.clone();
-        {
-            let owner = owner.clone();
-            table
-                .operation::<
-                    ::aqua::ops::ThreadStop,
-                >(move |call| {
+        table
+            .operation::<
+                ::aqua::ops::ThreadStop,
+            >({
+                let owner = owner.clone();
+                move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.stop(call).await })
-                });
-        }
+                }
+            });
         {
             let owner = owner.clone();
             table
