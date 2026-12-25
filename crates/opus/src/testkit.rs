@@ -5,6 +5,7 @@
 //! Locus behind them.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, ScopedRead, Store};
@@ -15,8 +16,9 @@ use sanctum::testing::{NoQuota, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
+use crate::ports::Names;
 use crate::runs::{Engine, RunEnd, RunState, RunView};
-use crate::{LocusClient, Opus, PackMount, PackSource};
+use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
 
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +121,7 @@ impl Scripted {
             function: args.function.clone(),
             state,
             read_scopes: ScopeSet::from_iter([scope]),
+            uncertain_posts: Vec::new(),
         };
         script.runs.insert(run, (scope, view));
         if let Some(key) = op.key() {
@@ -169,5 +172,86 @@ impl PackSource for NoPacks {
         _grant: &arca::AthanorGrant<'x>,
     ) -> Result<Vec<PackMount>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+/// The hosts a test's runs may name, each with the addresses it is at, in
+/// the order it answers them. Any other name has none. Clones are the same
+/// hosts, and remember what was looked up.
+#[derive(Clone, Default)]
+pub struct Hosts {
+    at: BTreeMap<String, Vec<IpAddr>>,
+    looked_up: Arc<Mutex<Vec<String>>>,
+    /// The hosts whose lookup waits to be let go, each with what lets it.
+    held: BTreeMap<String, Arc<tokio::sync::Semaphore>>,
+}
+
+impl Hosts {
+    pub fn at(mut self, host: &str, address: IpAddr) -> Self {
+        self.at.entry(host.to_owned()).or_default().push(address);
+        self
+    }
+
+    /// A lookup of `host` waits until `release` lets it go, as a resolver
+    /// that is slow to answer makes it wait.
+    pub fn holding(mut self, host: &str) -> Self {
+        let held = Arc::new(tokio::sync::Semaphore::new(0));
+        self.held.insert(host.to_owned(), held);
+        self
+    }
+
+    /// Lets one lookup of `host` that waits, or the next one, go on.
+    pub fn release(&self, host: &str) {
+        if let Some(held) = self.held.get(host) {
+            held.add_permits(1);
+        }
+    }
+
+    /// Every name looked up so far, in order.
+    pub fn looked_up(&self) -> Vec<String> {
+        let looked_up = self.looked_up.lock();
+        looked_up.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// An Opus on the Locus at `endpoint`, which finds hosts here and
+    /// nowhere else.
+    pub fn opus(
+        self,
+        sanctum: Arc<Sanctum>,
+        compendium: Arc<Compendium>,
+        endpoint: LocusEndpoint,
+    ) -> Opus {
+        let locus = Arc::new(LocusClient::new(Some(endpoint)));
+        let built = Opus::new(
+            sanctum,
+            compendium,
+            locus,
+            Arc::new(NoPacks),
+            Arc::new(NoQuota),
+        );
+        Opus {
+            names: Arc::new(self),
+            ..built
+        }
+    }
+}
+
+impl Names for Hosts {
+    fn lookup<'a>(&'a self, host: &'a str) -> prima::task::BoxFuture<'a, Vec<IpAddr>> {
+        let looked_up = self.looked_up.lock();
+        looked_up
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(host.to_owned());
+        let found = self.at.get(host).cloned().unwrap_or_default();
+        let held = self.held.get(host).cloned();
+        Box::pin(async move {
+            if let Some(held) = held {
+                // Never closed: it is let go, or waits.
+                if let Ok(let_go) = held.acquire().await {
+                    let_go.forget();
+                }
+            }
+            found
+        })
     }
 }
