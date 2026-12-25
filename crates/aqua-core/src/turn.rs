@@ -140,6 +140,17 @@ pub struct TurnBudget {
 #[serde(transparent)]
 pub struct Transcript(pub Vec<Message>);
 
+impl Transcript {
+    /// The same without its oldest question and all that came of it, or none
+    /// when only one is left.
+    pub fn shorter(&self) -> Option<Self> {
+        let asks = |message: &Message| matches!(message, Message::Person { .. });
+        let mut questions = (0..).zip(&self.0).filter(|(_, message)| asks(message));
+        let (next, _) = questions.nth(1)?;
+        Some(Self(self.0[next..].to_vec()))
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Message {
@@ -412,6 +423,31 @@ pub fn step(state: &TurnState, event: TurnEvent) -> (TurnState, Vec<Decision>) {
 }
 
 impl TurnState {
+    /// What the turn did, in a sentence or two, and not what was said in it.
+    pub fn summary(&self) -> String {
+        let made = self.transcript.0.iter().flat_map(|message| match message {
+            Message::Aqua { calls, .. } => calls.as_slice(),
+            Message::Person { .. } | Message::Tool { .. } => &[],
+        });
+        let mut made: Vec<_> = made.map(|call| call.operation.as_str()).collect();
+        made.sort_unstable();
+        made.dedup();
+        let ended = match &self.phase {
+            Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => "Goes on.",
+            Phase::Ended(EndReason::Answered) => "Answered.",
+            Phase::Ended(EndReason::Stopped) => "Was stopped.",
+            Phase::Ended(EndReason::Waiting) => "Waits for its person.",
+            Phase::Ended(EndReason::Budget) => "Ran out of what it may spend.",
+            Phase::Ended(EndReason::Timeout) => "Ran out of time.",
+            Phase::Ended(EndReason::Failed(_)) => "Failed.",
+        };
+        if made.is_empty() {
+            ended.to_owned()
+        } else {
+            format!("Called {}. {ended}", made.join(", "))
+        }
+    }
+
     fn take(&mut self, event: TurnEvent) -> Vec<Decision> {
         // The first end that is committed stands, whatever comes after it.
         if let Phase::Ended(_) = self.phase {
@@ -851,6 +887,25 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_is_shortened_a_question_at_a_time() {
+        let answer = |body: &str| Message::Aqua {
+            body: body.to_owned(),
+            calls: vec![],
+        };
+        let whole = [
+            answer("0"),
+            person("a"),
+            answer("1"),
+            person("b"),
+            answer("2"),
+        ];
+        let shorter = Transcript(whole.to_vec()).shorter().unwrap();
+        assert_eq!(shorter.0, whole[3..]);
+        assert_eq!(shorter.shorter(), None);
+        assert_eq!(Transcript::default().shorter(), None);
+    }
+
+    #[test]
     fn arguments_that_are_no_object_are_none() {
         for args in ["", "{", "[1]", "null"] {
             let malformed = ToolCall {
@@ -861,6 +916,14 @@ mod tests {
             assert_eq!(why.class, Class::InvalidArgument, "{args}");
         }
         assert!(call("c1").document().is_ok());
+    }
+
+    #[test]
+    fn a_turn_says_what_it_did_and_how_it_ended() {
+        let call = TurnEvent::BrainToolCall(call("c1"));
+        let (state, _) = after(asked(), [call, came("c1", scope(1)), said("Hello.")]);
+        assert_eq!(state.summary(), "Called run.start. Answered.");
+        assert_eq!(step(&asked(), STOP).0.summary(), "Was stopped.");
     }
 
     #[test]

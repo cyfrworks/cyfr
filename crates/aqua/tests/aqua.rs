@@ -3,6 +3,9 @@
 
 //! Aqua as another crate sees it.
 
+#[path = "aqua/turns.rs"]
+mod turns;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
