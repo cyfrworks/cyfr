@@ -9,19 +9,21 @@
 //! that no standing answer covers waits at a card of Sanctum's.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{Lane, WriteTx};
+use arca::{Lane, ReadTx, Store, Tx, WriteTx};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::locus::host_api::{
-    AttachedRequest, Callback, End, Pin, PinPurpose, PinRequest, read_attach, read_attached_fetch,
-    read_egress_pin, read_fetch_artifact, read_outcome, read_push_deltas, read_record_denial,
-    read_renew, read_runner_exited, read_take_rate,
+    AttachedRequest, Callback, End, MAX_ANSWER_BYTES, Pin, PinPurpose, PinRequest, read_attach,
+    read_attached_fetch, read_egress_pin, read_fetch_artifact, read_outcome, read_push_deltas,
+    read_record_denial, read_renew, read_runner_exited, read_take_rate,
 };
 use prima::locus::worker::{Assignment, TokenRefusal};
 use prima::net::{self, Blocked, Reach, Verdict};
+use prima::seal::sealed_len;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Actor, Class, Reason, Refusal, RunId, ScopeId, Seq, b64};
 use sanctum::Attach;
@@ -31,7 +33,7 @@ use crate::Opus;
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
 use crate::locus::{now_ms, random, read_attempt_id};
-use crate::rows::{self, Claim, Run, WAKE};
+use crate::rows::{Claim, Closed, Run, Table};
 use crate::runs::{LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, RunEvent};
 use crate::tables::OpusTables;
 
@@ -64,9 +66,14 @@ const GUEST_REFUSED: Refusal = Refusal::new(
     "It could not be called that way.",
 );
 
-/// The attempt a verified call is of.
+/// The attempt a verified call is of, in the opening that answers it.
 #[derive(Clone)]
 struct Of {
+    table: Arc<Table>,
+    store: Store,
+    /// The opening and the generation the call's header named.
+    member: String,
+    generation: u64,
     scope: ScopeId,
     run: RunId,
     fence: u64,
@@ -74,9 +81,23 @@ struct Of {
 }
 
 impl Of {
-    /// `f` over the run, while the attempt is live and its runner's. One
-    /// that only claims the attempt has not attached yet.
-    fn live<T>(&self, claiming: bool, f: impl FnOnce(&mut Run) -> T) -> Result<T, &'static str> {
+    /// `f` over the run, in a transaction of the opening the call named,
+    /// while the attempt is live and its runner's. One that only claims the
+    /// attempt has not attached yet.
+    ///
+    /// The transaction is the proof that this process still holds the home:
+    /// a call that comes after it is lost reaches no row.
+    fn live<'x, T>(
+        &self,
+        _tx: &impl Tx<'x>,
+        claiming: bool,
+        f: impl FnOnce(&mut Run) -> T,
+    ) -> Result<T, &'static str> {
+        let named = self.store.activation().to_string() == self.member
+            && self.store.generation().get() == self.generation;
+        if !named {
+            return Err(LOST);
+        }
         let held = |run: &mut Run| {
             if run.ended() {
                 return Err(ENDED);
@@ -90,8 +111,64 @@ impl Of {
             }
             Ok(f(run))
         };
-        rows::of(self.scope, self.run, held).unwrap_or(Err(LOST))
+        self.table
+            .of(self.scope, self.run, held)
+            .unwrap_or(Err(LOST))
     }
+}
+
+/// One use of `bucket` of the run's rate, in the window its manifest names.
+/// False when the window's count is spent.
+fn take(run: &mut Run, bucket: &str, now: u64) -> bool {
+    let limits = &run.runnable.limits;
+    let window = prima::locus::authority::parse_duration(&limits.rate_window);
+    let window = window
+        .and_then(|ms| u64::try_from(ms).ok())
+        .unwrap_or(60_000);
+    let most = limits.rate_requests;
+    let (began, count) = run.rates.entry(bucket.to_owned()).or_insert((now, 0));
+    if now.saturating_sub(*began) >= window {
+        (*began, *count) = (now, 0);
+    }
+    *count += 1;
+    *count <= most
+}
+
+/// The address a request is pinned to, among those `judged`: one that may
+/// be reached, and an IPv4 one where there is one, since the island's guard
+/// forwards nothing else from the role.
+fn chosen(judged: &[(IpAddr, Verdict)]) -> Option<IpAddr> {
+    let reached =
+        |(_, verdict): &&(IpAddr, Verdict)| matches!(verdict, Verdict::Public | Verdict::Private);
+    let mut reached = judged.iter().filter(reached).map(|(address, _)| *address);
+    let first = reached.next()?;
+    Some(if first.is_ipv4() {
+        first
+    } else {
+        reached.find(IpAddr::is_ipv4).unwrap_or(first)
+    })
+}
+
+/// Whether a reagent of `bytes` bytes reaches its runner: `fetch_artifact`
+/// answers it as base64 in one sealed answer, which the keeper reads to a
+/// bound.
+pub(crate) fn deliverable(bytes: usize) -> bool {
+    let encoded = bytes.div_ceil(3) * 4;
+    // The answer's own members around it.
+    sealed_len(encoded + 64) <= MAX_ANSWER_BYTES
+}
+
+/// What an attached request is admitted with.
+struct Admitted {
+    allowed: Allowed,
+    placement: prima::teller::Placement,
+    limits: prima::locus::authority::Limits,
+}
+
+/// What an attached request's decision came to.
+enum Attaching {
+    Go(Box<Admitted>),
+    Answered(Answer),
 }
 
 /// The name a refusal by a guarded call's number carries.
@@ -164,9 +241,25 @@ impl Opus {
         self.sanctum.store().write(Lane::Normal, f).await
     }
 
+    /// One snapshot.
+    async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&ReadTx<'_>) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        self.sanctum.store().read(f).await
+    }
+
+    /// `f`'s answer, made in a transaction of the writer. Where none can be
+    /// had, the call is answered as one the home could not take.
+    async fn answered(&self, f: impl FnOnce(&WriteTx<'_>) -> Answer + Send + 'static) -> Answer {
+        let answered = self.write(move |tx| Ok(f(tx))).await;
+        answered.unwrap_or_else(|_| Answer::refused("unavailable"))
+    }
+
     /// Answers one verified call of a runner.
     pub(crate) async fn host_call(&self, call: Call) -> Answer {
-        let home = self.sanctum.store().home();
+        let store = self.sanctum.store();
+        let home = store.home();
         let attempt = &call.fields.attempt;
         let named = read_attempt_id(home, &attempt.attempt);
         let scope = prima::locus::instance::decode(&attempt.athanor_id).ok();
@@ -179,6 +272,10 @@ impl Opus {
             return Answer::refused(LOST);
         }
         let of = Of {
+            table: self.rows.clone(),
+            store: store.clone(),
+            member: call.fields.member.clone(),
+            generation: attempt.generation,
             scope,
             run,
             fence,
@@ -186,21 +283,38 @@ impl Opus {
         };
         let args = &call.args;
         let unread = || Answer::refused("malformed");
+        let live = |answer: Answer| {
+            let at = of.clone();
+            self.answered(move |tx| match at.live(tx, false, |_| ()) {
+                Ok(()) => answer,
+                Err(why) => Answer::refused(why),
+            })
+        };
         match call.callback {
             Callback::Attach => match read_attach(args) {
-                Some(token) => self.attach(&of, &call, &token),
+                Some(token) => self.attach(of, &call, &token).await,
                 None => unread(),
             },
             Callback::Renew => match read_renew(args) {
-                Some(attempts) => self.renew(&of, &call, &attempts),
+                Some(attempts) => {
+                    let own = attempt.attempt.clone();
+                    self.answered(move |tx| Self::renew(tx, &of, &own, &attempts))
+                        .await
+                }
                 None => unread(),
             },
             Callback::FetchArtifact => match read_fetch_artifact(args) {
-                Some(digest) => self.fetch_artifact(&of, digest),
+                Some(digest) => {
+                    self.answered(move |tx| Self::fetch_artifact(tx, &of, digest))
+                        .await
+                }
                 None => unread(),
             },
             Callback::TakeRate => match read_take_rate(args) {
-                Some(bucket) => self.take_rate(&of, bucket),
+                Some(bucket) => {
+                    self.answered(move |tx| Self::take_rate(tx, &of, &bucket))
+                        .await
+                }
                 None => unread(),
             },
             Callback::EgressPin => match read_egress_pin(args) {
@@ -221,52 +335,50 @@ impl Opus {
             },
             Callback::Complete | Callback::Fail => match read_outcome(call.callback, args) {
                 Some(outcome) if outcome.attempt == attempt.attempt => {
-                    self.close(of, outcome.end).await
+                    let posted = json::write(&Value::Object(args.clone()));
+                    let posted = Digest::of(posted.as_bytes());
+                    self.close(of, posted, outcome.end).await
                 }
                 _ => unread(),
             },
             Callback::RecordDenial => match read_record_denial(args) {
                 Some(denial) => {
                     let event = object([("denied", denial.kind.as_str().into())]);
-                    self.push_deltas(of, vec![json::write(&event)]).await;
-                    Answer::Ok(Value::Bool(true))
+                    match self.push_deltas(of, vec![json::write(&event)]).await {
+                        Answer::Ok(_) => Answer::Ok(Value::Bool(true)),
+                        refused => refused,
+                    }
                 }
                 None => unread(),
             },
-            Callback::ReleaseChild => self.answer_live(&of, Answer::Ok(Value::Bool(true))),
+            Callback::ReleaseChild => live(Answer::Ok(Value::Bool(true))).await,
             // Neither reagent this release runs declares storage, a secret
             // it may read, a question, a child or a tool, and what a
             // manifest does not declare is refused without asking.
-            Callback::Storage => self.answer_live(
-                &of,
-                Answer::guest("storage_denied", "No storage is declared."),
-            ),
-            Callback::SecretGet => self.secret_get(&of, args),
-            Callback::OauthToken => {
-                self.answer_live(&of, Answer::guest("denied", "No provider is declared."))
+            Callback::Storage => {
+                live(Answer::guest("storage_denied", "No storage is declared.")).await
             }
+            Callback::SecretGet => {
+                let field = args.get("field").and_then(Value::as_text);
+                let field = field.unwrap_or_default().to_owned();
+                self.answered(move |tx| Self::secret_get(tx, &of, &field))
+                    .await
+            }
+            Callback::OauthToken => live(Answer::guest("denied", "No provider is declared.")).await,
             Callback::AdmitChild | Callback::ToolCall => {
-                self.answer_live(&of, Answer::guest("denied", "Nothing to call is declared."))
+                live(Answer::guest("denied", "Nothing to call is declared.")).await
             }
             Callback::QuestionAsk => {
                 let none = object([("none", "invalid".into())]);
-                self.answer_live(&of, Answer::Ok(object([("answer", none)])))
+                live(Answer::Ok(object([("answer", none)]))).await
             }
             // A worker service's reports come under its own key.
             Callback::RunnerExited | Callback::ReportEvents => unread(),
         }
     }
 
-    /// `answer`, to an attempt that is live.
-    fn answer_live(&self, of: &Of, answer: Answer) -> Answer {
-        match of.live(false, |_| ()) {
-            Ok(()) => answer,
-            Err(why) => Answer::refused(why),
-        }
-    }
-
     /// The runner claims the attempt its assignment names.
-    fn attach(&self, of: &Of, call: &Call, token: &prima::locus::worker::Token) -> Answer {
+    async fn attach(&self, of: Of, call: &Call, token: &prima::locus::worker::Token) -> Answer {
         let Ok(endpoint) = self.locus.endpoint() else {
             return Answer::refused("unavailable");
         };
@@ -284,46 +396,43 @@ impl Opus {
         if assignment.attempt != call.fields.attempt || assignment.boot != call.fields.boot {
             return Answer::refused("malformed");
         }
-        let runner = of.runner.clone();
-        let claimed = rows::of(of.scope, of.run, |run| {
-            if run.ended() {
-                return Err(ENDED);
+        self.answered(move |tx| {
+            let runner = of.runner.clone();
+            let claimed = of.live(tx, true, |run| match &run.claim {
+                Claim::Attached { .. } => {}
+                Claim::Assigned => run.claim = Claim::Attached { runner },
+            });
+            match claimed {
+                Ok(()) => Answer::Ok(object([])),
+                // Another runner holds the claim.
+                Err(LOST) if of.claimed_by_another(tx) => Answer::refused("replayed"),
+                Err(why) => Answer::refused(why),
             }
-            if run.fence.get() != of.fence {
-                return Err(LOST);
-            }
-            match &run.claim {
-                Claim::Attached { runner: holder } if *holder != runner => Err("replayed"),
-                Claim::Assigned | Claim::Attached { .. } => {
-                    run.claim = Claim::Attached { runner };
-                    Ok(())
-                }
-            }
-        });
-        match claimed.unwrap_or(Err(LOST)) {
-            Ok(()) => Answer::Ok(object([])),
-            Err(why) => Answer::refused(why),
-        }
+        })
+        .await
     }
 
     /// The attempts a runner still holds: its own until its lease's new
     /// end, and any other lost.
-    fn renew(&self, of: &Of, call: &Call, attempts: &[String]) -> Answer {
-        if let Err(why) = of.live(false, |_| ()) {
+    fn renew(tx: &WriteTx<'_>, of: &Of, own: &str, attempts: &[String]) -> Answer {
+        if let Err(why) = of.live(tx, false, |_| ()) {
             return Answer::refused(why);
         }
         let lease = object([("lease_until", (now_ms() + LEASE_MS).into())]);
         let held = attempts.iter().map(|attempt| {
-            let own = *attempt == call.fields.attempt.attempt;
-            let answer = if own { lease.clone() } else { LOST.into() };
+            let answer = if attempt == own {
+                lease.clone()
+            } else {
+                LOST.into()
+            };
             (attempt.clone(), answer)
         });
         Answer::Ok(Value::Object(held.collect()))
     }
 
     /// The bytes of the reagent the run was admitted with.
-    fn fetch_artifact(&self, of: &Of, digest: Digest) -> Answer {
-        let bytes = of.live(false, |run| {
+    fn fetch_artifact(tx: &WriteTx<'_>, of: &Of, digest: Digest) -> Answer {
+        let bytes = of.live(tx, false, |run| {
             (run.runnable.artifact.digest == digest).then(|| run.reagent.clone())
         });
         match bytes {
@@ -333,25 +442,9 @@ impl Opus {
         }
     }
 
-    /// One use of a bucket of the run's rate, in the window its manifest
-    /// names.
-    fn take_rate(&self, of: &Of, bucket: String) -> Answer {
-        let now = now_ms();
-        let taken = of.live(false, |run| {
-            let limits = &run.runnable.limits;
-            let window = prima::locus::authority::parse_duration(&limits.rate_window);
-            let window = window
-                .and_then(|ms| u64::try_from(ms).ok())
-                .unwrap_or(60_000);
-            let most = limits.rate_requests;
-            let (began, count) = run.rates.entry(bucket.clone()).or_insert((now, 0));
-            if now.saturating_sub(*began) >= window {
-                (*began, *count) = (now, 0);
-            }
-            *count += 1;
-            *count <= most
-        });
-        match taken {
+    /// One use of a bucket of the run's rate.
+    fn take_rate(tx: &WriteTx<'_>, of: &Of, bucket: &str) -> Answer {
+        match of.live(tx, false, |run| take(run, bucket, now_ms())) {
             Ok(true) => Answer::Ok(Value::Bool(true)),
             Ok(false) => Answer::guest("rate_limited", &format!("The rate for {bucket} is spent.")),
             Err(why) => Answer::refused(why),
@@ -374,7 +467,7 @@ impl Opus {
             let standing = core::standing(run.lines.get(&ask_no), digest);
             (standing, run.person, run.runnable.manifest)
         };
-        let (standing, principal, manifest) = match of.live(false, read) {
+        let (standing, principal, manifest) = match of.live(tx, false, read) {
             Ok(read) => read,
             Err(why) => return Ok(Decided::Answered(Answer::refused(why))),
         };
@@ -407,7 +500,7 @@ impl Opus {
                 Decided::Answered(by_number("line_denied", ask_no)),
             ),
         };
-        let written = of.live(false, |run| {
+        let written = of.live(tx, false, |run| {
             run.lines.insert(ask_no, core::Line { digest, state });
             run.park();
         });
@@ -447,38 +540,44 @@ impl Opus {
             PinPurpose::Stream => ("stream", None),
             PinPurpose::Redirect { from } => ("redirect", Some(from.clone())),
         };
-        let pinned = from.clone();
-        let policy = of.live(false, |run| {
-            let egress = &run.runnable.egress;
-            let reached = egress.schemes.iter().any(|scheme| scheme == url.scheme)
-                && net::domain_allowed(url.name(), &egress.domains);
-            let came_from = pinned.map(|from| run.pins.get(&from).cloned());
-            (reached, came_from)
-        });
-        match policy {
-            Err(why) => return Answer::refused(why),
-            Ok((false, _)) => return Answer::refused("domain"),
-            Ok((true, Some(None))) => return Answer::refused("malformed"),
-            // A hop elsewhere would carry the request's credentials there.
-            Ok((true, Some(Some(first)))) if !first.same_origin(&url) => {
-                return Answer::refused("redirect_credentials");
-            }
-            Ok((true, _)) => {}
-        }
         let ask_no = request.ask_no;
-        let bound = format!("{purpose}\n{}\n{}", from.unwrap_or_default(), url.form());
+        let bound = format!(
+            "{purpose}\n{}\n{}",
+            from.clone().unwrap_or_default(),
+            url.form()
+        );
         let digest = Digest::of(bound.as_bytes());
-        let kind = LineKind::Http {
-            host: url.name().to_owned(),
-        };
-        let facts = vec![Fact {
-            label: "Address".to_owned(),
-            value: url.host.clone(),
-            untrusted: true,
-        }];
-        let (sanctum, at) = (self.sanctum.clone(), of.clone());
-        let decided =
-            self.write(move |tx| Self::decide(&sanctum, tx, &at, ask_no, digest, kind, facts));
+        let (sanctum, at, asked) = (self.sanctum.clone(), of.clone(), url.clone());
+        let decided = self.write(move |tx| {
+            let policy = at.live(tx, false, |run| {
+                let egress = &run.runnable.egress;
+                let reached = egress.schemes.iter().any(|scheme| scheme == asked.scheme)
+                    && net::domain_allowed(asked.name(), &egress.domains);
+                let came_from = from.map(|from| run.pins.get(&from).cloned());
+                (reached, came_from)
+            });
+            let refused = |error| Ok(Decided::Answered(Answer::refused(error)));
+            match policy {
+                Err(why) => return refused(why),
+                Ok((false, _)) => return refused("domain"),
+                Ok((true, Some(None))) => return refused("malformed"),
+                // A hop elsewhere would carry the request's credentials
+                // there.
+                Ok((true, Some(Some(first)))) if !first.same_origin(&asked) => {
+                    return refused("redirect_credentials");
+                }
+                Ok((true, _)) => {}
+            }
+            let kind = LineKind::Http {
+                host: asked.name().to_owned(),
+            };
+            let facts = vec![Fact {
+                label: "Address".to_owned(),
+                value: asked.host.clone(),
+                untrusted: true,
+            }];
+            Self::decide(&sanctum, tx, &at, ask_no, digest, kind, facts)
+        });
         let held = match decided.await {
             // The permission of a request that carries nothing is used here.
             Ok(Decided::Go(_, held)) => held,
@@ -490,10 +589,7 @@ impl Opus {
             Some(pin) => pin,
             None => {
                 let judged = self.judged(&url).await;
-                let allowed = |(_, verdict): &&(IpAddr, Verdict)| {
-                    matches!(verdict, Verdict::Public | Verdict::Private)
-                };
-                let Some((address, _)) = judged.iter().find(allowed) else {
+                let Some(address) = chosen(&judged) else {
                     return Answer::refused(blocked(&judged));
                 };
                 let Ok(id) = random::<9>() else {
@@ -504,29 +600,34 @@ impl Opus {
                     ask_no,
                     scheme: url.scheme.to_owned(),
                     host: url.host.clone(),
-                    address: SocketAddr::new(*address, url.port),
+                    address: SocketAddr::new(address, url.port),
                     expires_at: now_ms() + PIN_MS,
                 }
             }
         };
-        let (kept, spends) = (pin.clone(), request.recheck);
-        let written = of.live(false, move |run| {
-            run.pins.insert(kept.id.clone(), url);
-            if let Some(line) = run.lines.get_mut(&ask_no) {
-                line.state = match spends {
-                    true => Asked::Spent,
-                    false => Asked::Allowed(Some(kept)),
-                };
+        let spends = request.recheck;
+        self.answered(move |tx| {
+            let kept = pin.clone();
+            let written = of.live(tx, false, move |run| {
+                run.pins.insert(kept.id.clone(), url);
+                if let Some(line) = run.lines.get_mut(&ask_no) {
+                    line.state = match spends {
+                        true => Asked::Spent,
+                        false => Asked::Allowed(Some(kept)),
+                    };
+                }
+            });
+            match written {
+                Ok(()) => Answer::Ok(pin.to_json()),
+                Err(why) => Answer::refused(why),
             }
-        });
-        match written {
-            Ok(()) => Answer::Ok(pin.to_json()),
-            Err(why) => Answer::refused(why),
-        }
+        })
+        .await
     }
 
     /// A request whose credential the home attaches: decided, and then
     /// sent by the teller with the key in the place its manifest names.
+    /// Nothing is looked up before its person has allowed it.
     async fn attached_fetch(&self, of: Of, request: AttachedRequest) -> Answer {
         let call_id = request.call_id.clone();
         let named = |answer: Answer| answer.with("call_id", call_id.as_str().into());
@@ -544,62 +645,6 @@ impl Opus {
             return named(Answer::refused("malformed"));
         };
         let method = method_name(request.method);
-        let connection = request.connection.clone();
-        let read = of.live(false, |run| {
-            let runnable = &run.runnable;
-            let need = runnable.needs.iter().find(|need| need.name == connection);
-            let reached = runnable.egress.allows(url.scheme, url.name(), method);
-            (
-                need.cloned(),
-                reached,
-                runnable.egress.methods.clone(),
-                runnable.limits.clone(),
-            )
-        });
-        let (need, reached, methods, limits) = match read {
-            Ok(read) => read,
-            Err(why) => return named(Answer::refused(why)),
-        };
-        let attached = need.and_then(|need| Some((need.attach.clone()?, need)));
-        let Some((placement, need)) = attached else {
-            let message = "No credential is declared under that name.";
-            return named(Answer::guest("connection_not_granted", message));
-        };
-        // Where the key may go is what its manifest names and nothing more.
-        let hosts = need
-            .hosts
-            .iter()
-            .filter_map(|host| HostPattern::parse(host).ok());
-        let destination = Destination {
-            hosts: hosts.collect(),
-            scheme: Scheme::Https,
-            port: 443,
-            methods: methods.iter().filter_map(|name| method_of(name)).collect(),
-            paths: Vec::new(),
-        };
-        let target = Target {
-            scheme: Scheme::Https,
-            host: url.name(),
-            port: url.port,
-            method: request.method,
-            path: url.path(),
-        };
-        if !reached || url.scheme != "https" || !destination.covers(&target) {
-            let message = "The credential is not sent there.";
-            return named(Answer::guest("domain_blocked", message));
-        }
-        let judged = self.judged(&url).await;
-        let public = |(_, verdict): &&(IpAddr, Verdict)| *verdict == Verdict::Public;
-        let Some((address, _)) = judged.iter().find(public) else {
-            let kind = match blocked(&judged) {
-                "resolution" => "dns_error",
-                _ => "private_ip_blocked",
-            };
-            return named(Answer::guest(
-                kind,
-                "That address is not one CYFR sends to.",
-            ));
-        };
         let ask_no = request.ask_no;
         let mut bound = format!(
             "attached\n{}\n{method}\n{}\n{}\n",
@@ -612,43 +657,122 @@ impl Opus {
         }
         bound.push_str(&Digest::of(&request.body).to_string());
         let digest = Digest::of(bound.as_bytes());
-        let kind = LineKind::Credential {
-            need: need.name.clone(),
-            destination,
-        };
-        let fact = |label: &str, value: &str, untrusted| Fact {
-            label: label.to_owned(),
-            value: value.to_owned(),
-            untrusted,
-        };
-        let facts = vec![
-            fact("Credential", &need.name, false),
-            fact("Address", &url.host, true),
-        ];
-        let (sanctum, at) = (self.sanctum.clone(), of.clone());
+        let (sanctum, at, asked) = (self.sanctum.clone(), of.clone(), url.clone());
+        let (connection, verb) = (request.connection.clone(), request.method);
         let decided = self.write(move |tx| {
-            let decided = Self::decide(&sanctum, tx, &at, ask_no, digest, kind, facts)?;
-            // The permission is used by the request it was given for, and
-            // its number answers nothing more.
-            if let Decided::Go(Some(_), _) = &decided {
-                let spent = at.live(false, |run| {
-                    run.holds_credential = true;
-                    if let Some(line) = run.lines.get_mut(&ask_no) {
-                        line.state = Asked::Spent;
-                    }
-                });
-                if let Err(why) = spent {
-                    return Ok(Decided::Answered(Answer::refused(why)));
-                }
+            let read = at.live(tx, false, |run| {
+                let runnable = &run.runnable;
+                let need = runnable.needs.iter().find(|need| need.name == connection);
+                let reached = runnable.egress.allows(asked.scheme, asked.name(), method);
+                let (methods, limits) = (runnable.egress.methods.clone(), runnable.limits.clone());
+                (
+                    need.cloned(),
+                    reached,
+                    methods,
+                    limits,
+                    runnable.entry.to_string(),
+                )
+            });
+            let answered = |answer| Ok(Attaching::Answered(answer));
+            let (need, reached, methods, limits, entry) = match read {
+                Ok(read) => read,
+                Err(why) => return answered(Answer::refused(why)),
+            };
+            let attached = need.and_then(|need| Some((need.attach.clone()?, need)));
+            let Some((placement, need)) = attached else {
+                let message = "No credential is declared under that name.";
+                return answered(Answer::guest("connection_not_granted", message));
+            };
+            // Where the key may go is what its manifest names and nothing
+            // more.
+            let hosts = need.hosts.iter();
+            let destination = Destination {
+                hosts: hosts
+                    .filter_map(|host| HostPattern::parse(host).ok())
+                    .collect(),
+                scheme: Scheme::Https,
+                port: 443,
+                methods: methods.iter().filter_map(|name| method_of(name)).collect(),
+                paths: Vec::new(),
+            };
+            let target = Target {
+                scheme: Scheme::Https,
+                host: asked.name(),
+                port: asked.port,
+                method: verb,
+                path: asked.path(),
+            };
+            if !reached || asked.scheme != "https" || !destination.covers(&target) {
+                let message = "The credential is not sent there.";
+                return answered(Answer::guest("domain_blocked", message));
             }
-            Ok(decided)
+            let kind = LineKind::Credential {
+                need: need.name.clone(),
+                destination,
+            };
+            let fact = |label: &str, value: &str, untrusted| Fact {
+                label: label.to_owned(),
+                value: value.to_owned(),
+                untrusted,
+            };
+            let facts = vec![
+                fact("Credential", &need.name, false),
+                fact("Address", &asked.host, true),
+            ];
+            let allowed = match Self::decide(&sanctum, tx, &at, ask_no, digest, kind, facts)? {
+                Decided::Go(Some(allowed), _) => allowed,
+                // A permission is not kept from one call to the next.
+                Decided::Go(None, _) => return answered(by_number("spent", ask_no)),
+                Decided::Answered(answer) => return answered(answer),
+            };
+            // The permission is used by the request it was given for: its
+            // number answers nothing more, and the request is one of the
+            // run's rate, which the keeper leaves to the home to count.
+            let bucket = format!("http:{entry}");
+            let admitted = at.live(tx, false, |run| {
+                if let Some(line) = run.lines.get_mut(&ask_no) {
+                    line.state = Asked::Spent;
+                }
+                let within = take(run, &bucket, now_ms());
+                run.holds_credential |= within;
+                within
+            });
+            match admitted {
+                Ok(true) => Ok(Attaching::Go(Box::new(Admitted {
+                    allowed,
+                    placement,
+                    limits,
+                }))),
+                Ok(false) => {
+                    let message = format!("The rate for {bucket} is spent.");
+                    answered(Answer::guest("rate_limited", &message))
+                }
+                Err(why) => answered(Answer::refused(why)),
+            }
         });
-        let allowed = match decided.await {
-            Ok(Decided::Go(Some(allowed), _)) => allowed,
-            // A permission is not kept from one call to the next.
-            Ok(Decided::Go(None, _)) => return named(by_number("spent", ask_no)),
-            Ok(Decided::Answered(answer)) => return named(answer),
+        let admitted = match decided.await {
+            Ok(Attaching::Go(admitted)) => *admitted,
+            Ok(Attaching::Answered(answer)) => return named(answer),
             Err(_) => return named(Answer::refused("unavailable")),
+        };
+        let Admitted {
+            allowed,
+            placement,
+            limits,
+        } = admitted;
+        // Allowed, and only now looked up. The teller dials what the home
+        // pins: a public address, or a private one of a host the operator
+        // listed.
+        let judged = self.judged(&url).await;
+        let Some(address) = chosen(&judged) else {
+            let kind = match blocked(&judged) {
+                "resolution" => "dns_error",
+                _ => "private_ip_blocked",
+            };
+            return named(Answer::guest(
+                kind,
+                "That address is not one CYFR sends to.",
+            ));
         };
         let timeout = prima::locus::authority::parse_duration(&limits.timeout);
         let attach = Attach {
@@ -657,7 +781,7 @@ impl Opus {
                 url: url.form(),
                 headers: request.headers,
             },
-            address: SocketAddr::new(*address, url.port),
+            address: SocketAddr::new(address, url.port),
             placement,
             limits: SendLimits {
                 request_bytes: limits.max_request_size,
@@ -686,21 +810,24 @@ impl Opus {
         };
         let until = tokio::time::Instant::now() + Duration::from_millis(wait.min(MAX_WAIT_MS));
         loop {
-            let settled = WAKE.notified();
+            let settled = of.table.wake.notified();
             tokio::pin!(settled);
             // Whatever is settled from here on wakes this wait.
             settled.as_mut().enable();
-            let state = of.live(false, |run| {
-                run.lines.get(&ask_no).map(|line| line.state.clone())
+            let at = of.clone();
+            let state = self.read(move |tx| {
+                let line = |run: &mut Run| run.lines.get(&ask_no).map(|line| line.state.clone());
+                Ok(at.live(tx, false, line))
             });
-            let answer = match state {
-                Err(why) => return Answer::refused(why),
-                Ok(None) => return Answer::refused(LOST),
-                Ok(Some(Asked::Open(_))) => None,
-                Ok(Some(Asked::Answered { allowed: false } | Asked::Denied)) => Some("denied"),
-                Ok(Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)) => {
-                    Some("allowed")
-                }
+            let answer = match state.await {
+                Err(_) => return Answer::refused("unavailable"),
+                Ok(Err(why)) => return Answer::refused(why),
+                Ok(Ok(None)) => return Answer::refused(LOST),
+                Ok(Ok(Some(Asked::Open(_)))) => None,
+                Ok(Ok(Some(Asked::Answered { allowed: false } | Asked::Denied))) => Some("denied"),
+                Ok(Ok(Some(
+                    Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent,
+                ))) => Some("allowed"),
             };
             if let Some(answer) = answer {
                 return Answer::Ok(object([("answer", answer.into())]));
@@ -713,14 +840,10 @@ impl Opus {
 
     /// What a field's value is answered: none of this release's reagents
     /// may read one.
-    fn secret_get(&self, of: &Of, args: &Members) -> Answer {
-        let field = args
-            .get("field")
-            .and_then(Value::as_text)
-            .unwrap_or_default();
-        let attached = of.live(false, |run| {
-            let needs = run.runnable.needs.iter();
-            needs.into_iter().any(|need| need.attach.is_some())
+    fn secret_get(tx: &WriteTx<'_>, of: &Of, field: &str) -> Answer {
+        let attached = of.live(tx, false, |run| {
+            let mut needs = run.runnable.needs.iter();
+            needs.any(|need| need.attach.is_some())
         });
         match attached {
             Ok(true) => Answer::guest("disclosure_refused", field),
@@ -731,8 +854,8 @@ impl Opus {
 
     /// Adds what the run said to its events, in order, and answers each.
     async fn push_deltas(&self, of: Of, events: Vec<String>) -> Answer {
-        let said = self.write(move |tx| {
-            let replies = of.live(false, |run| {
+        self.answered(move |tx| {
+            let replies = of.live(tx, false, |run| {
                 let reply = |event: String| {
                     let read =
                         (event.len() <= MAX_EVENT_BYTES).then(|| json::read(event.as_bytes()));
@@ -754,57 +877,59 @@ impl Opus {
                 events.into_iter().map(reply).collect::<Vec<_>>()
             });
             tx.home::<OpusTables>().signal(RUN_EVENTS);
-            Ok(replies)
-        });
-        match said.await {
-            Ok(Ok(replies)) => {
-                let replies = replies.iter().map(|reply| reply.as_str().into());
-                Answer::Ok(Value::List(replies.collect()))
+            match replies {
+                Ok(replies) => {
+                    let replies = replies.iter().map(|reply| reply.as_str().into());
+                    Answer::Ok(Value::List(replies.collect()))
+                }
+                Err(why) => Answer::refused(why),
             }
-            Ok(Err(why)) => Answer::refused(why),
-            Err(_) => Answer::refused("unavailable"),
-        }
+        })
+        .await
     }
 
-    /// Ends the run as its attempt closed.
-    async fn close(&self, of: Of, end: End) -> Answer {
-        let closed = self.write(move |tx| {
-            let closed = of.live(false, |run| {
+    /// Ends the run as its attempt closed. The same close posted again,
+    /// when its answer was lost on the way, is answered as it was.
+    async fn close(&self, of: Of, posted: Digest, end: End) -> Answer {
+        self.answered(move |tx| {
+            if let Some(answer) = of.closed_as(tx, posted) {
+                return answer;
+            }
+            let closed = of.live(tx, false, |run| {
                 let most = run.runnable.limits.max_response_size;
                 let (end, answer) = match end {
                     End::Completed { output } if json::write(&output).len() as u64 > most => {
                         let message = "the output exceeds the node's response size";
-                        let failed = Answer::refused("failed").with("message", message.into());
-                        (RunEnd::Failed(TOO_LARGE), failed)
+                        let fields = [("message".to_owned(), Value::from(message))];
+                        (RunEnd::Failed(TOO_LARGE), Err(("failed", fields.into())))
                     }
-                    End::Completed { output } => {
-                        (RunEnd::Completed(output.clone()), Answer::Ok(output))
-                    }
+                    End::Completed { output } => (RunEnd::Completed(output.clone()), Ok(output)),
                     // It was stopped, and what it did by then is not known.
                     End::Failed {
                         error,
                         abandoned: true,
-                    } => (RunEnd::Uncertain, Answer::Ok(error.as_str().into())),
-                    End::Failed { error, .. } => (
-                        RunEnd::Failed(GUEST_FAILED),
-                        Answer::Ok(error.as_str().into()),
-                    ),
-                    End::Refused { error } => (
-                        RunEnd::Failed(GUEST_REFUSED),
-                        Answer::Ok(error.as_str().into()),
-                    ),
+                    } => (RunEnd::Uncertain, Ok(error.as_str().into())),
+                    End::Failed { error, .. } => {
+                        (RunEnd::Failed(GUEST_FAILED), Ok(error.as_str().into()))
+                    }
+                    End::Refused { error } => {
+                        (RunEnd::Failed(GUEST_REFUSED), Ok(error.as_str().into()))
+                    }
                 };
                 run.end(end);
+                run.closed = Some(Closed {
+                    outcome: posted,
+                    answer: answer.clone(),
+                });
                 answer
             });
             tx.home::<OpusTables>().signal(RUN_ENDED);
-            Ok(closed)
-        });
-        match closed.await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(why)) => Answer::refused(why),
-            Err(_) => Answer::refused("unavailable"),
-        }
+            match closed {
+                Ok(answer) => recorded(answer),
+                Err(why) => Answer::refused(why),
+            }
+        })
+        .await
     }
 
     /// What a worker service reports of its runners.
@@ -819,19 +944,97 @@ impl Opus {
             return Ok(());
         }
         let exited = read_runner_exited(args).ok_or("malformed")?;
-        let store = self.sanctum.store();
-        if exited.member != store.activation().to_string() {
-            return Err("member_mismatch");
-        }
-        let home = store.home();
+        let store = self.sanctum.store().clone();
+        let table = self.rows.clone();
         let ended = self.write(move |tx| {
+            // The opening it reports to is the one that answers, as this
+            // transaction finds it.
+            if exited.member != store.activation().to_string() {
+                return Ok(Err("member_mismatch"));
+            }
+            let home = store.home();
             let attempts = exited.attempts.iter();
             for (run, fence) in attempts.filter_map(|attempt| read_attempt_id(home, attempt)) {
-                rows::exited(run, fence, &exited.runner, RunEnd::Failed(RUNNER_EXITED));
+                table.exited(run, fence, &exited.runner, RunEnd::Failed(RUNNER_EXITED));
             }
             tx.home::<OpusTables>().signal(RUN_ENDED);
-            Ok(())
+            Ok(Ok(()))
         });
-        ended.await.map_err(|_| "unavailable")
+        ended.await.map_err(|_| "unavailable")?
+    }
+}
+
+/// The answer a close was given.
+fn recorded(answer: Result<Value, (&'static str, Members)>) -> Answer {
+    match answer {
+        Ok(value) => Answer::Ok(value),
+        Err((error, fields)) => Answer::Refused { error, fields },
+    }
+}
+
+impl Of {
+    /// Whether the attempt is held by a runner that is not this call's.
+    fn claimed_by_another<'x>(&self, _tx: &impl Tx<'x>) -> bool {
+        let other = |run: &mut Run| match &run.claim {
+            Claim::Attached { runner } => *runner != self.runner && run.fence.get() == self.fence,
+            Claim::Assigned => false,
+        };
+        self.table.of(self.scope, self.run, other) == Some(true)
+    }
+
+    /// What this very close was answered when it was first posted, by the
+    /// runner that closed the attempt. Any other close of an ended run is
+    /// answered as one that ended.
+    fn closed_as<'x>(&self, _tx: &impl Tx<'x>, posted: Digest) -> Option<Answer> {
+        let same = |run: &mut Run| {
+            let closed = run.closed.as_ref()?;
+            let its_runner =
+                matches!(&run.claim, Claim::Attached { runner } if *runner == self.runner);
+            let same = closed.outcome == posted && run.fence.get() == self.fence && its_runner;
+            same.then(|| closed.answer.clone())
+        };
+        let answer = self.table.of(self.scope, self.run, same)??;
+        Some(recorded(answer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reagent_is_run_only_if_its_bytes_fit_the_answer_that_carries_them() {
+        // The larger of the two shipped.
+        assert!(deliverable(775_824));
+        // Sealed base64 of base64: nine bytes carried for every sixteen.
+        let most = (0..MAX_ANSWER_BYTES)
+            .rev()
+            .find(|bytes| deliverable(*bytes));
+        let most = most.unwrap();
+        assert!((2_900_000..3_000_000).contains(&most), "{most}");
+        assert!(!deliverable(most + 3));
+        assert!(!deliverable(16 * 1024 * 1024));
+    }
+
+    #[test]
+    fn a_request_is_pinned_to_an_ipv4_address_it_may_reach_before_any_other() {
+        let address = |text: &str| text.parse::<IpAddr>().unwrap();
+        let (four, six) = (address("93.184.215.14"), address("2606:4700::1111"));
+        let refused = Verdict::Refused(Blocked::Loopback);
+        assert_eq!(chosen(&[]), None);
+        assert_eq!(chosen(&[(address("127.0.0.1"), refused)]), None);
+        assert_eq!(
+            chosen(&[(six, Verdict::Public), (four, Verdict::Public)]),
+            Some(four)
+        );
+        assert_eq!(
+            chosen(&[(four, Verdict::Private), (six, Verdict::Public)]),
+            Some(four)
+        );
+        assert_eq!(chosen(&[(six, Verdict::Public)]), Some(six));
+        assert_eq!(
+            chosen(&[(four, refused), (six, Verdict::Public)]),
+            Some(six)
+        );
     }
 }

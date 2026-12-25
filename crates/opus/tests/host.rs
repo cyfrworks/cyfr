@@ -16,7 +16,9 @@ use prima::teller::{Answer, Job, Placement};
 use prima::{CardId, Class};
 use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
-use support::{BOOT, Home, Reply, Runner, SERVICE, Started, Worker, public, report, value};
+use support::{
+    BOOT, Home, Reply, Runner, SERVICE, Started, Worker, connection, listed, public, report, value,
+};
 
 const HTTP: &str = "r:local.http";
 const OPENAI: &str = "r:local.openai";
@@ -29,7 +31,13 @@ fn card() -> CardId {
 /// A home whose guarded calls go as `lines` say, with the hosts a test
 /// names, and the worker service it starts runs on.
 async fn home(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker) {
-    let worker = Worker::serve().await;
+    let mut worker = Worker::serve().await;
+    let home = beside(&mut worker, lines, custody).await;
+    (home, worker)
+}
+
+/// Another opening on the same worker service, with the same hosts.
+async fn beside(worker: &mut Worker, lines: Vec<LineAnswer>, custody: FakeCustody) -> Home {
     let hosts = Hosts::default()
         .at("page.test", "10.1.2.3".parse().unwrap())
         .at("unlisted.test", "10.1.2.4".parse().unwrap())
@@ -38,8 +46,15 @@ async fn home(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker) {
         .at("api.openai.com", public())
         .at("example.com", public());
     let private = ["page.test", "loopback.test", "metadata.test"];
-    let home = Home::open(&worker.url, NOWHERE, lines, hosts, &private, custody).await;
-    (home, worker)
+    Home::open(
+        &worker.url,
+        NOWHERE,
+        lines,
+        hosts,
+        listed(&private),
+        custody,
+    )
+    .await
 }
 
 /// A run of `entry`, started and attached by a runner.
@@ -134,7 +149,15 @@ async fn a_run_asked_for_again_under_its_key_is_the_one_that_was_started() {
 async fn a_home_without_a_locus_refuses_to_run_and_one_whose_locus_is_gone_ends_the_run() {
     // Nothing listens where its worker service should be.
     let hosts = Hosts::default();
-    let gone = Home::open(NOWHERE, NOWHERE, vec![], hosts, &[], FakeCustody::default()).await;
+    let gone = Home::open(
+        NOWHERE,
+        NOWHERE,
+        vec![],
+        hosts,
+        listed(&[]),
+        FakeCustody::default(),
+    )
+    .await;
     let run = gone.start(HTTP, "api#fetch", json!({})).await;
     let ended = gone.run(run).await.unwrap().state;
     assert!(
@@ -486,11 +509,11 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
         .await;
     assert_eq!(spent.refused().0, "spent");
     // The key is attached and never read.
-    let secret = runner.call(
+    let read = runner.call(
         Callback::SecretGet,
         r#"{"ask_no":2,"field":"OPENAI_API_KEY"}"#,
     );
-    assert!(secret.await.refused().1.contains("disclosure_refused"));
+    assert!(read.await.refused().1.contains("disclosure_refused"));
     assert_eq!(home.custody.asked().len(), 1);
 }
 
@@ -630,4 +653,389 @@ async fn a_run_s_rate_is_its_manifest_s() {
         .await;
     assert_eq!(other.ok(), value("true"));
     let _: IpAddr = public();
+}
+
+fn completed(runner: &Runner, status: u16) -> String {
+    format!(
+        r#"{{"outcome":{{"attempt":"{}","execution_id":"{}","fence":1,"output":{{"ok":{{"status":{status}}}}},
+        "status":"completed","uncertain":[]}}}}"#,
+        runner.attempt.attempt, runner.attempt.execution_id
+    )
+}
+
+#[tokio::test]
+async fn a_run_is_its_own_opening_s_and_no_other_opening_reaches_it() {
+    let lines = || vec![LineAnswer::Ask(card()), LineAnswer::Allow];
+    let (first, mut worker) = home(lines(), FakeCustody::default()).await;
+    // Another opening with the same people, the same ids and the same card.
+    let second = beside(&mut worker, lines(), FakeCustody::default()).await;
+    let (run, started, mut runner) = attached(&first, &mut worker, HTTP, "api#fetch").await;
+    assert_eq!(second.run(run).await, None);
+    assert!(first.holds(run).await);
+
+    // A call that arrives at an opening that did not start the run finds
+    // no attempt there, whatever its keys: it claims nothing, reads nothing
+    // and pins nothing.
+    let mut late = Runner::of(&second.opus, &started, "run_one");
+    assert_eq!(late.attach(&started).await.refused().0, "lost");
+    let digest = started.assignment.reagent.digest;
+    let artifact = format!(r#"{{"digest":"{digest}"}}"#);
+    for (callback, args) in [
+        (
+            Callback::Renew,
+            format!(r#"{{"attempts":["{}"]}}"#, late.attempt.attempt),
+        ),
+        (Callback::FetchArtifact, artifact),
+        (Callback::EgressPin, pin(1, "https://example.com/")),
+        (Callback::Complete, completed(&late, 200)),
+    ] {
+        assert_eq!(
+            late.call(callback, &args).await.refused().0,
+            "lost",
+            "{callback:?}"
+        );
+    }
+    assert_eq!(first.run(run).await.unwrap().state, RunState::Running);
+
+    // A card settled in one opening answers nothing in another.
+    let url = "https://example.com/";
+    assert_eq!(
+        runner
+            .call(Callback::EgressPin, &pin(1, url))
+            .await
+            .refused()
+            .0,
+        "asked"
+    );
+    second.settle(card(), true).await;
+    let wait = |ms: u64| format!(r#"{{"ask_no":1,"max_wait_ms":{ms}}}"#);
+    let waited = runner.call(Callback::QuestionWait, &wait(20)).await.ok();
+    assert_eq!(waited, value(r#"{"pending":true}"#));
+    first.settle(card(), true).await;
+    let waited = runner.call(Callback::QuestionWait, &wait(20)).await.ok();
+    assert_eq!(waited, value(r#"{"answer":"allowed"}"#));
+
+    // Its worker service's report ends it in its own opening alone.
+    let exited = format!(
+        r#"{{"attempts":["{}"],"member":"{}","runner":"run_one"}}"#,
+        runner.attempt.attempt, runner.member
+    );
+    report(&second.opus, Callback::RunnerExited, &exited).await;
+    assert_eq!(first.run(run).await.unwrap().state, RunState::Running);
+    report(&first.opus, Callback::RunnerExited, &exited).await;
+    assert!(matches!(
+        first.run(run).await.unwrap().state,
+        RunState::Ended(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_close_whose_answer_was_lost_is_answered_again_as_it_was() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let outcome = completed(&runner, 200);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    for _ in 0..3 {
+        assert_eq!(runner.call(Callback::Complete, &outcome).await.ok(), output);
+    }
+    let ended = RunState::Ended(RunEnd::Completed(output));
+    assert_eq!(home.run(run).await.unwrap().state, ended);
+    // Another outcome is no repeat of it, and neither is another runner's.
+    let other = runner
+        .call(Callback::Complete, &completed(&runner, 500))
+        .await;
+    assert_eq!(other.refused().0, "ended");
+    assert_eq!(home.run(run).await.unwrap().state, ended);
+
+    let (run, started, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let failed = format!(
+        r#"{{"outcome":{{"abandoned":false,"attempt":"{}","error":"boom","execution_id":"{}","fence":1,
+        "status":"failed","uncertain":[]}}}}"#,
+        runner.attempt.attempt, runner.attempt.execution_id
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            runner.call(Callback::Fail, &failed).await.ok(),
+            value(r#""boom""#)
+        );
+    }
+    let mut stranger = Runner::of(&home.opus, &started, "run_two");
+    assert_eq!(
+        stranger.call(Callback::Fail, &failed).await.refused().0,
+        "ended"
+    );
+    assert!(matches!(
+        home.run(run).await.unwrap().state,
+        RunState::Ended(RunEnd::Failed(_))
+    ));
+}
+
+#[tokio::test]
+async fn whoever_waits_for_a_run_is_told_when_it_could_not_be_dispatched() {
+    let hosts = Hosts::default();
+    let gone = Home::open(
+        NOWHERE,
+        NOWHERE,
+        vec![],
+        hosts,
+        listed(&[]),
+        FakeCustody::default(),
+    )
+    .await;
+    let ended = gone.sanctum.store().signal(opus::RUN_ENDED);
+    assert!(!ended.has_changed().unwrap());
+    let run = gone.start(HTTP, "api#fetch", json!({})).await;
+    assert!(ended.has_changed().unwrap());
+    assert!(matches!(
+        gone.run(run).await.unwrap().state,
+        RunState::Ended(_)
+    ));
+}
+
+#[tokio::test]
+async fn nothing_is_looked_up_for_a_credential_before_its_person_allows_it() {
+    let denied = prima::Refusal::new(Class::Forbidden, prima::Reason::new("line_denied"), "No.");
+    let lines = vec![LineAnswer::Ask(card()), LineAnswer::Refuse(denied)];
+    let (home, mut worker) = home(lines, FakeCustody::default()).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let asked = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert_eq!(asked.refused().0, "asked");
+    assert!(home.hosts.looked_up().is_empty());
+    home.settle(card(), false).await;
+    let denied = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_TWO, ""))
+        .await;
+    assert_eq!(denied.refused().0, "line_denied");
+    assert!(home.hosts.looked_up().is_empty());
+    assert!(home.custody.asked().is_empty());
+}
+
+fn call_id(number: u8) -> String {
+    prima::b64::encode_url(&[number; 16])
+}
+
+#[tokio::test]
+async fn a_request_with_a_credential_is_one_of_the_run_s_rate() {
+    // The model reagent's manifest allows a hundred requests a minute.
+    let head = || Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let custody = (0..99).fold(FakeCustody::default(), |custody, _| {
+        custody.answers(Ok(head()))
+    });
+    let (home, mut worker) = home(vec![LineAnswer::Allow; 101], custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    // The keeper counts a request without a credential in the same bucket.
+    let rate = r#"{"bucket":"http:r:local.openai:2.0.3"}"#;
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.ok(),
+        value("true")
+    );
+    for number in 1..=99 {
+        let request = models(number, &call_id(number as u8), "");
+        let sent = runner.call(Callback::AttachedFetch, &request).await;
+        assert!(matches!(sent, Reply::Frames(_)), "request {number}");
+    }
+    let spent = runner
+        .call(Callback::AttachedFetch, &models(100, &call_id(100), ""))
+        .await;
+    assert!(spent.refused().1.contains("rate_limited"));
+    assert_eq!(home.custody.asked().len(), 99);
+    // Its lookup came after it was allowed, once for each request sent.
+    assert_eq!(home.hosts.looked_up().len(), 99);
+}
+
+/// A home whose operator listed `private` and whose own network is `own`.
+async fn reaching(
+    hosts: Hosts,
+    private: &[&str],
+    own: &str,
+    custody: FakeCustody,
+) -> (Home, Worker) {
+    let worker = Worker::serve().await;
+    let egress = opus::EgressPolicy {
+        own: vec![own.parse().unwrap()],
+        ..listed(private)
+    };
+    let lines = vec![LineAnswer::Allow; 8];
+    let home = Home::open(&worker.url, NOWHERE, lines, hosts, egress, custody).await;
+    (home, worker)
+}
+
+#[tokio::test]
+async fn a_request_is_pinned_to_an_address_the_island_can_reach() {
+    let six: IpAddr = "2606:4700::1111".parse().unwrap();
+    let hosts = Hosts::default()
+        // Its IPv6 address comes first, and the island's guard forwards
+        // none.
+        .at("dual.test", six)
+        .at("dual.test", public())
+        .at("six.test", six)
+        .at("mixed.test", "10.7.7.7".parse().unwrap())
+        .at("mixed.test", public())
+        .at("ours.test", "10.1.2.9".parse().unwrap());
+    let private = ["ours.test"];
+    let (home, mut worker) = reaching(hosts, &private, "10.1.2.8/29", FakeCustody::default()).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let mut pinned =
+        async |ask_no, url: &str| runner.call(Callback::EgressPin, &pin(ask_no, url)).await;
+    let dual = pinned(1, "https://dual.test/").await.ok();
+    assert_eq!(
+        dual.get("ip").unwrap().as_text(),
+        Some(public().to_string().as_str())
+    );
+    assert_eq!(dual.get("family").unwrap(), &value("4"));
+    // With no IPv4 address it is pinned to what it has.
+    let only = pinned(2, "https://six.test/").await.ok();
+    assert_eq!(only.get("ip").unwrap().as_text(), Some("2606:4700::1111"));
+    assert_eq!(only.get("family").unwrap(), &value("6"));
+    // An address it may not reach is passed over for one it may.
+    let mixed = pinned(3, "https://mixed.test/").await.ok();
+    assert_eq!(
+        mixed.get("ip").unwrap().as_text(),
+        Some(public().to_string().as_str())
+    );
+    // The home's own network is reached by nobody, listed or not.
+    assert_eq!(pinned(4, "http://ours.test/").await.refused().0, "denied");
+    assert_eq!(pinned(5, "http://10.1.2.9/").await.refused().0, "denied");
+}
+
+#[tokio::test]
+async fn a_credential_goes_to_a_private_address_only_of_a_host_the_operator_listed() {
+    let stand_in: IpAddr = "10.9.9.9".parse().unwrap();
+    let hosts = || Hosts::default().at("api.openai.com", stand_in);
+    let function = "model:chat/chat@1.0.0#models";
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+
+    // Listed, as an operator lists a stand-in on its own network.
+    let custody = FakeCustody::default().answers(Ok(head));
+    let (home, mut worker) = reaching(hosts(), &["api.openai.com"], "10.1.2.8/29", custody).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let sent = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert!(matches!(sent, Reply::Frames(_)), "{sent:?}");
+    let asked: [(Job, Vec<u8>); 1] = home.custody.asked().try_into().ok().unwrap();
+    let [(Job::Send { address, .. }, _)] = asked else {
+        panic!("one request is sent")
+    };
+    assert_eq!(address, std::net::SocketAddr::new(stand_in, 443));
+
+    // Unlisted, the teller is handed nothing.
+    let (home, mut worker) = reaching(hosts(), &[], "10.1.2.8/29", FakeCustody::default()).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let refused = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert!(refused.refused().1.contains("private_ip_blocked"));
+    assert!(home.custody.asked().is_empty());
+    // And the home's own network is no stand-in's, listed or not.
+    let (home, mut worker) = reaching(
+        hosts(),
+        &["api.openai.com"],
+        "10.9.9.0/24",
+        FakeCustody::default(),
+    )
+    .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let refused = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    assert!(refused.refused().1.contains("private_ip_blocked"));
+    assert!(home.custody.asked().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_stalls_is_ended_at_its_deadline() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let hosts = Hosts::default();
+    let home = Home::open(
+        NOWHERE,
+        NOWHERE,
+        vec![],
+        hosts,
+        listed(&[]),
+        FakeCustody::default(),
+    )
+    .await;
+    let ended_after = async |sent: &str| {
+        let mut stream = connection(&home.opus);
+        stream.get_mut().write_all(sent.as_bytes()).await.unwrap();
+        let began = tokio::time::Instant::now();
+        // The test keeps its end open, and writes no more.
+        let mut answered = String::new();
+        stream.read_to_string(&mut answered).await.unwrap();
+        (began.elapsed().as_secs(), answered)
+    };
+    // Half a head, and a head whose header never ends.
+    for stalled in [
+        "POST /host/v1/renew HT",
+        "POST /host/v1/renew HTTP/1.1\r\nx-cyfr-auth: v1",
+    ] {
+        assert_eq!(
+            ended_after(stalled).await,
+            (10, String::new()),
+            "{stalled:?}"
+        );
+    }
+    // Nothing at all is given no longer.
+    assert_eq!(ended_after("").await, (10, String::new()));
+}
+
+/// What the home answers `request` on a connection of its own, to its end.
+async fn raw(home: &Home, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = connection(&home.opus);
+    stream
+        .get_mut()
+        .write_all(request.as_bytes())
+        .await
+        .unwrap();
+    let mut answered = String::new();
+    let read = stream.read_to_string(&mut answered);
+    let read = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
+    read.expect("the home ends the connection").unwrap();
+    answered
+}
+
+#[tokio::test]
+async fn a_call_whose_framing_says_two_things_is_refused_and_its_connection_ended() {
+    let (home, _worker) = home(vec![], FakeCustody::default()).await;
+    let post = "POST /host/v1/renew HTTP/1.1\r\nx-cyfr-auth: v1 kind=call\r\n";
+    for framing in [
+        "content-length: 1\r\ncontent-length: 1\r\n",
+        "content-length: 1\r\ntransfer-encoding: chunked\r\n",
+        "transfer-encoding: chunked\r\n",
+        "transfer-encoding: gzip\r\n",
+        "content-length: 1 \r\ncontent-length: 2\r\n",
+        "",
+    ] {
+        let answered = raw(&home, &format!("{post}{framing}\r\nx")).await;
+        assert!(
+            answered.starts_with("HTTP/1.1 411 "),
+            "{framing:?}: {answered}"
+        );
+        assert!(answered.contains("connection: close"));
+    }
+    // What is no request is answered nothing at all.
+    for broken in [
+        "POST /host/v1/renew HTTP/1.0\r\n\r\n",
+        "POST /host/v1/renew HTTP/1.1\nx-cyfr-auth: v1\n\n",
+        "POST /host/v1/renew HTTP/1.1\r\nx cyfr auth: v1\r\n\r\n",
+        "POST /host/v1/renew HTTP/1.1\r\nx-cyfr-auth: v1\r\n folded\r\n\r\n",
+    ] {
+        assert_eq!(raw(&home, broken).await, "", "{broken:?}");
+    }
+    // One answer to a connection: what comes behind a call is never read.
+    let two = "POST /host/v1/nothing HTTP/1.1\r\ncontent-length: 0\r\n\r\n".repeat(2);
+    let answered = raw(&home, &two).await;
+    assert_eq!(answered.matches("HTTP/1.1 404 ").count(), 1);
 }

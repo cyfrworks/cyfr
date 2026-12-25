@@ -11,18 +11,19 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use prima::digest::Digest;
 use prima::json::{Members, Value};
 use prima::locus::envelope::{AUTH_HEADER, MAX_BODY_BYTES, write_error, write_ok};
 use prima::locus::host_api::{
-    CallFields, Callback, FRAMES_CONTENT_TYPE, Frame, Frames, Half, MAX_CHUNK_BYTES,
-    MAX_FRAME_MESSAGE_BYTES, Standing, read_call,
+    CallFields, Callback, FRAMES_CONTENT_TYPE, Frame, Frames, Half, MAX_ANSWER_BYTES,
+    MAX_CHUNK_BYTES, MAX_FRAME_MESSAGE_BYTES, Standing, read_call,
 };
 use prima::locus::worker::{AttemptKeys, Dispatch, DispatchKind};
 use prima::mac::WINDOW_MS;
 use sanctum::Attached;
-use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, BufReader};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::Opus;
 use crate::locus::http::{self, Broken, Chunked, Head};
@@ -107,35 +108,51 @@ impl Nonces {
 
 const JSON: &str = "application/json";
 
-/// Answers every call that comes over `connection`, one after another.
+/// How long the other side has to send a call's head, then its body, and
+/// to take each piece of its answer. They bound the wire alone: how long a
+/// call may take to decide is its own.
+const HEAD_WITHIN: Duration = Duration::from_secs(10);
+const BODY_WITHIN: Duration = Duration::from_secs(30);
+const WRITE_WITHIN: Duration = Duration::from_secs(30);
+
+/// `io`, or `Broken` when it is not done in time.
+async fn within<T>(
+    limit: Duration,
+    io: impl Future<Output = Result<T, Broken>>,
+) -> Result<T, Broken> {
+    tokio::time::timeout(limit, io).await.map_err(|_| Broken)?
+}
+
+/// Answers the one call that comes over `connection`, and ends it: a
+/// runner's calls each come on a connection of their own.
 pub(crate) async fn serve<C>(opus: &Opus, connection: C)
 where
     C: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let (read, mut write) = tokio::io::split(connection);
     let mut read = BufReader::new(read);
-    while let Ok(Some(head)) = http::read_head(&mut read).await {
-        match one(opus, &head, &mut read, &mut write).await {
-            Ok(true) => {}
-            Ok(false) | Err(Broken) => return,
-        }
+    if let Ok(Some(head)) = within(HEAD_WITHIN, http::read_head(&mut read)).await {
+        // Whatever became of it, nothing more is read here.
+        let _ = one(opus, &head, &mut read, &mut write).await;
     }
+    let _ = within(WRITE_WITHIN, async {
+        write.shutdown().await.map_err(|_| Broken)
+    })
+    .await;
 }
 
-/// Refuses in the clear and ends the connection: a body may be left
-/// unread on it.
-async fn refuse<W: AsyncWrite + Unpin>(
-    to: &mut W,
-    status: u16,
-    error: &str,
-) -> Result<bool, Broken> {
+/// Refuses in the clear: a body may be left unread behind it.
+async fn refuse<W: AsyncWrite + Unpin>(to: &mut W, status: u16, error: &str) -> Result<(), Broken> {
     let body = write_error(error, &Members::new());
-    http::write_answer(to, status, JSON, body.as_bytes(), false).await?;
-    Ok(false)
+    within(
+        WRITE_WITHIN,
+        http::write_answer(to, status, JSON, body.as_bytes()),
+    )
+    .await
 }
 
-/// Answers one call, and says whether the connection takes another.
-async fn one<R, W>(opus: &Opus, head: &Head, read: &mut R, write: &mut W) -> Result<bool, Broken>
+/// Answers one call.
+async fn one<R, W>(opus: &Opus, head: &Head, read: &mut R, write: &mut W) -> Result<(), Broken>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -170,7 +187,7 @@ where
         if !opus.nonces.fresh(&dispatch.boot, &dispatch.nonce, now) {
             return refuse(write, 401, "replayed").await;
         }
-        let body = http::read_exactly(read, length).await?;
+        let body = within(BODY_WITHIN, http::read_exactly(read, length)).await?;
         if Digest::of(&body) != named {
             return refuse(write, 401, "bad_mac").await;
         }
@@ -182,8 +199,8 @@ where
             Ok(()) => write_ok(&Value::Bool(true)),
             Err(error) => write_error(error, &Members::new()),
         };
-        http::write_answer(write, 200, JSON, answer.as_bytes(), head.keeps()).await?;
-        return Ok(head.keeps());
+        let written = http::write_answer(write, 200, JSON, answer.as_bytes());
+        return within(WRITE_WITHIN, written).await;
     }
 
     let store = opus.sanctum.store();
@@ -203,7 +220,7 @@ where
     {
         return refuse(write, 401, "replayed").await;
     }
-    let body = http::read_exactly(read, length).await?;
+    let body = within(BODY_WITHIN, http::read_exactly(read, length)).await?;
     if Digest::of(&body) != named {
         return refuse(write, 401, "bad_mac").await;
     }
@@ -227,15 +244,22 @@ where
         Answer::Ok(value) => write_ok(&value),
         Answer::Refused { error, fields } => write_error(error, &fields),
         Answer::Frames { call_id, sent } => {
-            frames(write, &keys, &call_id, sent).await?;
-            return Ok(true);
+            return frames(write, &keys, &call_id, sent).await;
         }
     };
-    let iv = random().map_err(|_| Broken)?;
-    let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
-    let sealed = sealed.map_err(|_| Broken)?;
-    http::write_answer(write, 200, "text/plain", sealed.as_bytes(), head.keeps()).await?;
-    Ok(head.keeps())
+    let seal = |plain: &str| {
+        let iv = random().map_err(|_| Broken)?;
+        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
+        sealed.map_err(|_| Broken)
+    };
+    let mut sealed = seal(&plain)?;
+    // The keeper reads an answer to a bound, and takes one past it for none:
+    // it is told so in an answer it can read.
+    if sealed.len() > MAX_ANSWER_BYTES {
+        sealed = seal(&write_error("too_large", &Members::new()))?;
+    }
+    let written = http::write_answer(write, 200, "text/plain", sealed.as_bytes());
+    within(WRITE_WITHIN, written).await
 }
 
 /// What a guest is told of a response that broke off.
@@ -250,7 +274,7 @@ async fn frames<W: AsyncWrite + Unpin>(
     sent: Result<Attached, NotSent>,
 ) -> Result<(), Broken> {
     let mut frames = Frames::new(&keys.seal, call_id);
-    let mut out = Chunked::begin(to, FRAMES_CONTENT_TYPE).await?;
+    let mut out = within(WRITE_WITHIN, Chunked::begin(to, FRAMES_CONTENT_TYPE)).await?;
     let mut sealed = |frame: Frame| {
         let iv = random().map_err(|_| Broken)?;
         frames.write(&frame, &iv).map_err(|_| Broken)
@@ -267,19 +291,29 @@ async fn frames<W: AsyncWrite + Unpin>(
         }
     };
     match sent {
-        Err(why) => out.piece(&sealed(error(why.kind, &why.message))?).await?,
+        Err(why) => {
+            within(
+                WRITE_WITHIN,
+                out.piece(&sealed(error(why.kind, &why.message))?),
+            )
+            .await?
+        }
         Ok(mut response) => {
             let head = Frame::Head {
                 status: response.status,
                 headers: response.headers,
             };
-            out.piece(&sealed(head)?).await?;
+            within(WRITE_WITHIN, out.piece(&sealed(head)?)).await?;
             let mut last = Frame::End;
             while let Some(piece) = response.body.next().await {
                 match piece {
                     Ok(bytes) => {
                         for chunk in bytes.chunks(MAX_CHUNK_BYTES) {
-                            out.piece(&sealed(Frame::Chunk(chunk.to_vec()))?).await?;
+                            within(
+                                WRITE_WITHIN,
+                                out.piece(&sealed(Frame::Chunk(chunk.to_vec()))?),
+                            )
+                            .await?;
                         }
                     }
                     Err(why) => {
@@ -288,10 +322,10 @@ async fn frames<W: AsyncWrite + Unpin>(
                     }
                 }
             }
-            out.piece(&sealed(last)?).await?;
+            within(WRITE_WITHIN, out.piece(&sealed(last)?)).await?;
         }
     }
-    out.end().await
+    within(WRITE_WITHIN, out.end()).await
 }
 
 #[cfg(test)]
@@ -301,11 +335,13 @@ mod tests {
     #[test]
     fn a_nonce_is_fresh_once_for_its_caller_until_two_windows_have_passed() {
         let nonces = Nonces::default();
-        assert!(nonces.fresh("one", "n", 1_000));
-        assert!(!nonces.fresh("one", "n", 1_001));
+        let drawn = prima::b64::encode_url(&random::<9>().unwrap());
+        let fresh = |who: &str, at: u64| nonces.fresh(who, &drawn, at);
+        assert!(fresh("one", 1_000));
+        assert!(!fresh("one", 1_001));
         // Another caller's is its own.
-        assert!(nonces.fresh("other", "n", 1_001));
-        assert!(!nonces.fresh("one", "n", 1_001 + 2 * WINDOW_MS));
-        assert!(nonces.fresh("one", "n", 1_002 + 4 * WINDOW_MS));
+        assert!(fresh("other", 1_001));
+        assert!(!fresh("one", 1_001 + 2 * WINDOW_MS));
+        assert!(fresh("one", 1_002 + 4 * WINDOW_MS));
     }
 }

@@ -68,11 +68,16 @@ pub(crate) fn now_ms() -> u64 {
     since.map_or(0, |since| since.as_millis() as u64)
 }
 
-/// Bytes nobody can guess: an IV, a nonce, the random part of an id.
+/// Bytes nobody can guess: an IV, a nonce, the random part of an id. Every
+/// one of them is the system's own.
 pub(crate) fn random<const N: usize>() -> Result<[u8; N], Refusal> {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|_| NO_ENTROPY)?;
-    Ok(bytes)
+    let mut drawn = Vec::with_capacity(N + 8);
+    while drawn.len() < N {
+        let word = getrandom::u64().map_err(|_| NO_ENTROPY)?;
+        drawn.extend(word.to_le_bytes());
+    }
+    drawn.truncate(N);
+    drawn.try_into().map_err(|_| NO_ENTROPY)
 }
 
 /// A run's id as the wire writes it under this home.
@@ -109,6 +114,9 @@ impl LocusClient {
     /// Posts `body` as `callback`, signed with the service's dispatch key.
     async fn ask(&self, callback: Callback, boot: &str, body: &str) -> Option<(u16, Vec<u8>)> {
         let endpoint = self.endpoint.as_ref()?;
+        if body.len() > MAX_BODY_BYTES {
+            return None;
+        }
         // Its listener is reached in the clear, on the island's own network.
         let base = envelope::base_url(&endpoint.worker)?;
         let authority = base.strip_prefix("http://")?;
@@ -163,7 +171,13 @@ impl LocusClient {
 
     /// Starts an attempt on the service whose start is `boot`.
     pub(crate) async fn start(&self, boot: &str, start: &Start) -> Dispatched {
-        match self.ask(Callback::Start, boot, &start.body()).await {
+        let body = start.body();
+        // What the service would not read is not sent.
+        if body.len() > MAX_BODY_BYTES {
+            let too_large = prima::locus::worker::Refused::Named("too_large".to_owned());
+            return Dispatched::Refused(too_large);
+        }
+        match self.ask(Callback::Start, boot, &body).await {
             Some((status, body)) => read_dispatched(status, &body),
             None => Dispatched::Lost,
         }

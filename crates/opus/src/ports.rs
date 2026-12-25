@@ -54,7 +54,9 @@ pub trait PackSource: Send + Sync {
     ) -> Result<Vec<PackMount>, Refusal>;
 }
 
-/// Which attempt of each run is open, by Opus's own rows. It holds nothing.
+/// Which attempt of each run is open, by Opus's own rows. It holds nothing:
+/// handed an athanor's rows and nothing that names their opening, it finds
+/// a run in the table of the open store that started it.
 pub struct Fences;
 
 impl Fences {
@@ -66,9 +68,9 @@ impl Fences {
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        let open = rows::of(rows.scope(), run, |run| {
-            !run.ended() && run.fence == attempt
-        });
+        let table = rows::owning(run);
+        let open = |run: &mut rows::Run| !run.ended() && run.fence == attempt;
+        let open = table.and_then(|table| table.of(rows.scope(), run, open));
         Ok(open == Some(true))
     }
 }

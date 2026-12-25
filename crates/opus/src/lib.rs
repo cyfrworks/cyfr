@@ -52,6 +52,8 @@ pub struct Opus {
     #[expect(dead_code, reason = "a run stores no blob in this release")]
     quota: Arc<dyn Quota>,
     engine: runs::Engine,
+    /// The runs of this opening.
+    rows: Arc<rows::Table>,
     /// Where a host's name is looked up.
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
@@ -66,7 +68,9 @@ impl Opus {
         packs: Arc<dyn PackSource>,
         quota: Arc<dyn Quota>,
     ) -> Self {
+        let rows = rows::of(sanctum.store());
         Self {
+            rows,
             sanctum,
             compendium,
             locus,

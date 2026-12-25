@@ -20,7 +20,7 @@ use crate::rows::{self, NOT_FOUND, Version};
 /// Where entries are read from: the athanor's own rows.
 #[derive(Clone)]
 pub(crate) enum Shelf {
-    Stored,
+    Stored(Arc<rows::Table>),
     /// A test's list.
     #[cfg(feature = "testkit")]
     Listed(Arc<BTreeMap<EntryRef, Listed>>),
@@ -95,13 +95,17 @@ pub struct Entries<'c> {
 impl Entries<'_> {
     /// The version `rows` hold of `entry`. A scope that holds none and an
     /// entry that never was are refused alike.
-    fn stored(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Arc<Version>, Refusal> {
-        rows::find(rows.scope(), entry).ok_or(NOT_FOUND)
+    fn stored(
+        table: &rows::Table,
+        rows: &impl ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<Arc<Version>, Refusal> {
+        table.find(rows.scope(), entry).ok_or(NOT_FOUND)
     }
 
     pub fn inspect(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<EntryView, Refusal> {
         match self.shelf {
-            Shelf::Stored => Ok(Self::stored(rows, entry)?.view()),
+            Shelf::Stored(table) => Ok(Self::stored(table, rows, entry)?.view()),
             #[cfg(feature = "testkit")]
             Shelf::Listed(listed) => {
                 let listed = listed.get(entry).ok_or(NOT_FOUND)?;
@@ -122,8 +126,8 @@ impl Entries<'_> {
     /// The reagent at the version named, or at the active one.
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
         match self.shelf {
-            Shelf::Stored => {
-                let version = Self::stored(rows, entry)?;
+            Shelf::Stored(table) => {
+                let version = Self::stored(table, rows, entry)?;
                 let bytes = version.reagent.as_ref().ok_or(NOT_FOUND)?;
                 let manifest = &version.manifest;
                 Ok(Runnable {
@@ -150,7 +154,7 @@ impl Entries<'_> {
     /// The bytes of a reagent `rows` hold, by what they hash to.
     pub fn artifact(&self, rows: &impl ScopedRead, digest: Digest) -> Result<Arc<[u8]>, Refusal> {
         match self.shelf {
-            Shelf::Stored => rows::reagent(rows.scope(), digest).ok_or(NOT_FOUND),
+            Shelf::Stored(table) => table.reagent(rows.scope(), digest).ok_or(NOT_FOUND),
             // A test's list names its reagents' bytes and holds none.
             #[cfg(feature = "testkit")]
             Shelf::Listed(_) => Err(NOT_FOUND),
@@ -165,9 +169,10 @@ impl Entries<'_> {
         entry: &EntryRef,
     ) -> Result<FramePolicy, Refusal> {
         match self.shelf {
-            Shelf::Stored => {
+            Shelf::Stored(table) => {
                 let tincture = entry.kind == EntryKind::Tincture;
-                let version = tincture.then(|| Self::stored(rows, entry)).transpose()?;
+                let version = tincture.then(|| Self::stored(table, rows, entry));
+                let version = version.transpose()?;
                 version.and_then(|it| it.frame_policy()).ok_or(NOT_FOUND)
             }
             #[cfg(feature = "testkit")]

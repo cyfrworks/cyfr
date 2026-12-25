@@ -11,7 +11,9 @@ use sanctum::{EntryFacts, FrameFacts};
 
 use crate::rows;
 
-/// What the Gate asks of an entry.
+/// What the Gate asks of an entry. It is handed an athanor's rows and
+/// nothing that names their opening, so it answers from the one open store
+/// that holds them.
 pub struct Facts;
 
 impl EntryFacts for Facts {
@@ -20,7 +22,8 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        let version = rows::find(rows.scope(), entry);
+        let table = rows::holding(rows.scope())?;
+        let version = table.and_then(|table| table.find(rows.scope(), entry));
         Ok(version.map(|version| version.manifest.digest))
     }
 
@@ -29,7 +32,8 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        let version = rows::find(rows.scope(), entry);
+        let table = rows::holding(rows.scope())?;
+        let version = table.and_then(|table| table.find(rows.scope(), entry));
         let policy = version.and_then(|version| version.frame_policy());
         Ok(policy.map(|policy| FrameFacts {
             manifest: policy.manifest(),

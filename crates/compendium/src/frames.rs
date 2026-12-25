@@ -10,7 +10,6 @@ use prima::{Class, EntryRef, FrameId, Reason, Refusal};
 use sanctum::{FrameContext, Sanctum};
 
 use crate::entries::Shelf;
-use crate::rows;
 
 /// What a frame is told of a file it does not have, of a frame that ended
 /// and of one that never was.
@@ -117,11 +116,12 @@ impl FramePolicy {
     /// The `Content-Security-Policy` its files are served under, for the
     /// frame at `origin`.
     ///
-    /// A frame loads from its own path and the kernel's SDK, and connects
-    /// to nothing: whatever it reads or does goes over its one port.
-    pub fn content_security_policy(&self, origin: &str, frame: FrameId) -> String {
+    /// A frame loads from its own path and the one script that is the
+    /// kernel's SDK, and connects to nothing: whatever it reads or does
+    /// goes over its one port.
+    pub fn content_security_policy(&self, origin: &str, frame: FrameId, sdk: &SdkScript) -> String {
         let own = format!("{origin}/_t/{frame}/");
-        let sdk = format!("{origin}/_k/");
+        let sdk = format!("{origin}{}", sdk.0);
         [
             "default-src 'none'".to_owned(),
             format!("script-src {own} {sdk}"),
@@ -135,6 +135,24 @@ impl FramePolicy {
             format!("sandbox {}", self.sandbox),
         ]
         .join("; ")
+    }
+}
+
+/// The path the home serves this release's SDK script at: `/_k/<hash>.js`,
+/// named by what the script hashes to. A frame's policy allows that one
+/// script and nothing else below `/_k/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SdkScript(String);
+
+impl SdkScript {
+    /// The path `path` spells, or none when it is not one script's.
+    pub fn parse(path: &str) -> Option<Self> {
+        let hash = path.strip_prefix("/_k/")?.strip_suffix(".js")?;
+        let named = (1..=128).contains(&hash.len())
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+        named.then(|| Self(path.to_owned()))
     }
 }
 
@@ -159,14 +177,14 @@ impl Frames<'_> {
         let store = self.sanctum.store();
         let entered = store.read(move |tx| sanctum.frames().enter(tx, frame));
         let open = entered.await.map_err(|_| NOT_FOUND)?;
-        self.serve(&open, path)
+        self.of_frame(&open, path)
     }
 
     /// The file at `path` of the version `frame` was opened of. A frame's
     /// row names that version, and the path reads nothing else.
-    pub fn serve(&self, frame: &FrameContext, path: &str) -> Result<FrameFile, Refusal> {
+    fn of_frame(&self, frame: &FrameContext, path: &str) -> Result<FrameFile, Refusal> {
         let version = match self.shelf {
-            Shelf::Stored => rows::of_frame(&frame.entry, frame.manifest),
+            Shelf::Stored(table) => table.of_frame(&frame.entry, frame.manifest),
             // A test's list holds no file.
             #[cfg(feature = "testkit")]
             Shelf::Listed(_) => None,
@@ -179,5 +197,15 @@ impl Frames<'_> {
             bytes: stored.bytes.to_vec(),
             policy,
         })
+    }
+}
+
+#[cfg(feature = "testkit")]
+impl Frames<'_> {
+    /// What `file` serves a frame whose row is `frame`, for a test that has
+    /// no Sanctum to open one in. A home serves a frame through `file`
+    /// alone, which reads the row itself.
+    pub fn serve(&self, frame: &FrameContext, path: &str) -> Result<FrameFile, Refusal> {
+        self.of_frame(frame, path)
     }
 }

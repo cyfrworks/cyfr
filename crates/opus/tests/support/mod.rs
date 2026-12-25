@@ -185,20 +185,22 @@ pub struct Home {
     pub sanctum: Arc<Sanctum>,
     pub opus: Arc<Opus>,
     pub custody: FakeCustody,
+    /// Where its hosts are, and what it looked up.
+    pub hosts: Hosts,
     pub me: PersonId,
 }
 
 impl Home {
     /// One on the Locus whose worker service is at `worker` and whose
     /// runners call back at `host_api`. Guarded calls are answered as
-    /// `lines` say, hosts are where `hosts` say, and `private` are the
-    /// hosts the operator listed.
+    /// `lines` say, hosts are where `hosts` say, and `egress` is what the
+    /// operator said of them.
     pub async fn open(
         worker: &str,
         host_api: &str,
         lines: Vec<LineAnswer>,
         hosts: Hosts,
-        private: &[&str],
+        egress: EgressPolicy,
         custody: FakeCustody,
     ) -> Self {
         let sanctum = Arc::new(AllowGate::lines(lines).sanctum(Parts {
@@ -222,16 +224,14 @@ impl Home {
             service: SERVICE.to_owned(),
             host_api: host_api.to_owned(),
             root: root(),
-            egress: EgressPolicy {
-                private_hosts: private.iter().map(|host| (*host).to_owned()).collect(),
-                own: Vec::new(),
-            },
+            egress,
         };
-        let opus = Arc::new(hosts.opus(sanctum.clone(), compendium, endpoint));
+        let opus = Arc::new(hosts.clone().opus(sanctum.clone(), compendium, endpoint));
         Self {
             sanctum,
             opus,
             custody,
+            hosts,
             me,
         }
     }
@@ -357,10 +357,19 @@ pub struct Runner {
     pub runner: String,
     pub member: String,
     pub keys: AttemptKeys,
-    stream: BufReader<tokio::io::DuplexStream>,
+    /// The home it calls, each call on a connection of its own.
+    opus: Arc<Opus>,
     /// Which of a test's runners it is: no two present one nonce.
     id: u64,
     calls: u64,
+}
+
+/// A connection `opus` serves, as the island's network would bring it.
+pub fn connection(opus: &Arc<Opus>) -> BufReader<tokio::io::DuplexStream> {
+    let (here, there) = tokio::io::duplex(1 << 20);
+    let serving = opus.clone();
+    tokio::spawn(async move { serving.serve_host(there).await });
+    BufReader::new(here)
 }
 
 static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -368,9 +377,6 @@ static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 impl Runner {
     /// The runner `started` is given to, on a connection `opus` serves.
     pub fn of(opus: &Arc<Opus>, started: &Started, runner: &str) -> Self {
-        let (here, there) = tokio::io::duplex(1 << 20);
-        let serving = opus.clone();
-        tokio::spawn(async move { serving.serve_host(there).await });
         let keys = root()
             .attempt_keys(&started.assignment.attempt)
             .ok()
@@ -382,7 +388,7 @@ impl Runner {
             runner: runner.to_owned(),
             member: started.assignment.member.clone(),
             keys,
-            stream: BufReader::new(here),
+            opus: opus.clone(),
             id: MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             calls: 0,
         }
@@ -417,7 +423,8 @@ impl Runner {
     ) -> Reply {
         let args = value(args);
         let body = envelope::write_request(callback.name(), args.as_object().unwrap());
-        let iv = [self.calls as u8; 12];
+        let mut iv = [0; 12];
+        getrandom::fill(&mut iv).unwrap();
         let seal = &self.keys.seal;
         let mut sealed = fields
             .seal(seal, Half::Body, body.as_bytes(), &iv)
@@ -433,12 +440,12 @@ impl Runner {
             callback.route(),
             sealed.len()
         );
-        self.stream
-            .get_mut()
-            .write_all(request.as_bytes())
-            .await
-            .unwrap();
-        let (first, headers, body) = message(&mut self.stream).await.expect("an answer");
+        let mut stream = connection(&self.opus);
+        let posted = stream.get_mut().write_all(request.as_bytes());
+        posted.await.unwrap();
+        let (first, headers, body) = message(&mut stream).await.expect("an answer");
+        // The home ends the connection with its one answer.
+        assert!(message(&mut stream).await.is_none());
         let status: u16 = first.split(' ').nth(1).unwrap().parse().unwrap();
         let framed = headers.iter().any(|(name, value)| {
             name == "content-type" && value == prima::locus::host_api::FRAMES_CONTENT_TYPE
@@ -476,9 +483,6 @@ impl Runner {
 
 /// A report of a worker service, signed as one signs it, posted to `opus`.
 pub async fn report(opus: &Arc<Opus>, callback: Callback, args: &str) -> (u16, String) {
-    let (here, there) = tokio::io::duplex(1 << 16);
-    let serving = opus.clone();
-    tokio::spawn(async move { serving.serve_host(there).await });
     let body = envelope::write_request(callback.name(), value(args).as_object().unwrap());
     let dispatch = Dispatch {
         service: SERVICE.to_owned(),
@@ -499,7 +503,7 @@ pub async fn report(opus: &Arc<Opus>, callback: Callback, args: &str) -> (u16, S
         callback.route(),
         body.len()
     );
-    let mut stream = BufReader::new(here);
+    let mut stream = connection(opus);
     stream
         .get_mut()
         .write_all(request.as_bytes())
@@ -508,6 +512,15 @@ pub async fn report(opus: &Arc<Opus>, callback: Callback, args: &str) -> (u16, S
     let (first, _, body) = message(&mut stream).await.unwrap();
     let status = first.split(' ').nth(1).unwrap().parse().unwrap();
     (status, String::from_utf8(body).unwrap())
+}
+
+/// What the operator said of egress: these hosts are private ones it
+/// listed, and none of the home's own networks is named.
+pub fn listed(private: &[&str]) -> EgressPolicy {
+    EgressPolicy {
+        private_hosts: private.iter().map(|host| (*host).to_owned()).collect(),
+        own: Vec::new(),
+    }
 }
 
 /// An address the one rule calls public, which nothing here dials.

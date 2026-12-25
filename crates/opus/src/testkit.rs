@@ -174,15 +174,25 @@ impl PackSource for NoPacks {
     }
 }
 
-/// The hosts a test's runs may name, each with the addresses it is at. Any
-/// other name has none.
+/// The hosts a test's runs may name, each with the addresses it is at, in
+/// the order it answers them. Any other name has none. Clones are the same
+/// hosts, and remember what was looked up.
 #[derive(Clone, Default)]
-pub struct Hosts(BTreeMap<String, Vec<IpAddr>>);
+pub struct Hosts {
+    at: BTreeMap<String, Vec<IpAddr>>,
+    looked_up: Arc<Mutex<Vec<String>>>,
+}
 
 impl Hosts {
     pub fn at(mut self, host: &str, address: IpAddr) -> Self {
-        self.0.entry(host.to_owned()).or_default().push(address);
+        self.at.entry(host.to_owned()).or_default().push(address);
         self
+    }
+
+    /// Every name looked up so far, in order.
+    pub fn looked_up(&self) -> Vec<String> {
+        let looked_up = self.looked_up.lock();
+        looked_up.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// An Opus on the Locus at `endpoint`, which finds hosts here and
@@ -210,7 +220,11 @@ impl Hosts {
 
 impl Names for Hosts {
     fn lookup<'a>(&'a self, host: &'a str) -> prima::task::BoxFuture<'a, Vec<IpAddr>> {
-        let found = self.0.get(host).cloned().unwrap_or_default();
+        let looked_up = self.looked_up.lock();
+        looked_up
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(host.to_owned());
+        let found = self.at.get(host).cloned().unwrap_or_default();
         Box::pin(async { found })
     }
 }

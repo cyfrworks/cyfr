@@ -17,7 +17,7 @@ use sanctum::{Admitted, Repeat};
 use crate::Opus;
 use crate::locus::{attempt_id, execution_id, now_ms, random};
 use crate::ops::RunStart;
-use crate::rows::{self, Claim, Run};
+use crate::rows::{Claim, Run};
 
 /// Rises when a run is started.
 pub const RUN_STARTED: Head = Head::new("opus.run.started");
@@ -50,6 +50,11 @@ pub(crate) const RUNNER_EXITED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("runner_exited"),
     "What ran this stopped before it was done.",
+);
+const UNDELIVERABLE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("reagent_too_large"),
+    "This reagent is too large to be run.",
 );
 const REFUSED_BY_LOCUS: Refusal = Refusal::new(
     Class::Unavailable,
@@ -126,9 +131,11 @@ impl Runs<'_> {
     pub async fn started(&self, op: Repeat<RunStart>) -> Result<RunId, Refusal> {
         match &self.opus.engine {
             Engine::Locus => {
+                let rows = self.opus.rows.clone();
                 let found = self.opus.sanctum.store().read(move |tx| {
                     let scope = op.read(tx)?.scope();
-                    rows::by_key(scope, op.key()).ok_or(Repeat::<RunStart>::unanswerable())
+                    rows.by_key(scope, op.key())
+                        .ok_or(Repeat::<RunStart>::unanswerable())
                 });
                 found.await
             }
@@ -140,7 +147,7 @@ impl Runs<'_> {
     /// The run, or none of this scope's.
     pub fn get(&self, rows: &impl ScopedRead, id: RunId) -> Result<Option<RunView>, Refusal> {
         match &self.opus.engine {
-            Engine::Locus => Ok(rows::of(rows.scope(), id, |run| run.view())),
+            Engine::Locus => Ok(self.opus.rows.of(rows.scope(), id, |run| run.view())),
             #[cfg(feature = "testkit")]
             Engine::Scripted(script) => Ok(script.of(rows.scope(), id)),
         }
@@ -158,7 +165,7 @@ impl Runs<'_> {
             later.cloned().collect()
         };
         match &self.opus.engine {
-            Engine::Locus => rows::of(rows.scope(), id, said).ok_or(NOT_FOUND),
+            Engine::Locus => self.opus.rows.of(rows.scope(), id, said).ok_or(NOT_FOUND),
             // A scripted run says nothing.
             #[cfg(feature = "testkit")]
             Engine::Scripted(script) => {
@@ -173,7 +180,7 @@ impl Runs<'_> {
     pub fn end(&self, tx: &AthanorTx<'_, '_>, id: RunId) -> Result<(), Refusal> {
         match &self.opus.engine {
             Engine::Locus => {
-                let stopped = rows::of(tx.scope(), id, |run| {
+                let stopped = self.opus.rows.of(tx.scope(), id, |run| {
                     let live = !run.ended();
                     run.end(RunEnd::Stopped);
                     live
@@ -196,11 +203,11 @@ impl Runs<'_> {
 }
 
 impl Runs<'_> {
-    /// Tells every run that waits at `card` what its person answered, in
+    /// Tells every run of this opening that waits at `card` what its person answered, in
     /// the transaction that heard of it. The call that waited is made
     /// again, and decided then.
     pub fn card_settled(&self, tx: &WriteTx<'_>, card: CardId, allowed: bool) {
-        rows::settle(card, allowed);
+        self.opus.rows.settle(card, allowed);
         tx.home::<crate::tables::OpusTables>().signal(RUN_EVENTS);
     }
 }
@@ -224,7 +231,7 @@ impl Opus {
     async fn admit(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
         self.locus.endpoint()?;
         let id = RunId::mint(now_ms(), random()?);
-        let compendium = self.compendium.clone();
+        let (compendium, rows) = (self.compendium.clone(), self.rows.clone());
         let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
             let grant = op.enter(tx)?;
             let athanor = tx.athanor(&grant);
@@ -235,8 +242,11 @@ impl Opus {
             let entries = compendium.entries();
             let runnable = entries.runnable(&athanor, &args.entry)?;
             let reagent = entries.artifact(&athanor, runnable.artifact.digest)?;
+            if !crate::host::deliverable(reagent.len()) {
+                return Err(UNDELIVERABLE);
+            }
             let scope = athanor.scope();
-            rows::insert(Run {
+            rows.insert(Run {
                 id,
                 scope,
                 person: op.person(),
@@ -252,6 +262,7 @@ impl Opus {
                 events: Vec::new(),
                 rates: BTreeMap::new(),
                 holds_credential: false,
+                closed: None,
             });
             athanor.signal(RUN_STARTED);
             Ok(Admission {
@@ -261,7 +272,14 @@ impl Opus {
         });
         let Admission { scope, input } = admitted.await?;
         if let Err(why) = self.dispatch(scope, id, input).await {
-            rows::of(scope, id, |run| run.end(why));
+            // Whoever waits for it is told it ended, as of any other end.
+            let rows = self.rows.clone();
+            let ended = self.sanctum.store().write(Lane::Normal, move |tx| {
+                rows.of(scope, id, |run| run.end(why));
+                tx.home::<crate::tables::OpusTables>().signal(RUN_ENDED);
+                Ok::<_, Refusal>(())
+            });
+            ended.await?;
         }
         Ok(id)
     }
@@ -275,7 +293,7 @@ impl Opus {
         let store = self.sanctum.store();
         let home = store.home();
         let read = |run: &mut Run| (run.person, run.runnable.clone(), run.fence.get());
-        let (person, runnable, fence) = rows::of(scope, id, read).ok_or(failed(NOT_FOUND))?;
+        let (person, runnable, fence) = self.rows.of(scope, id, read).ok_or(failed(NOT_FOUND))?;
         let attempt = Attempt {
             athanor_id: format!("{home}/{scope}"),
             execution_id: execution_id(home, id),

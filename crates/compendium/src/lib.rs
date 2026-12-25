@@ -33,7 +33,7 @@ use sanctum::Sanctum;
 
 pub use builds::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 pub use entries::{Entries, EntryView, Need, Runnable};
-pub use frames::{FrameFile, FramePolicy, Frames};
+pub use frames::{FrameFile, FramePolicy, Frames, SdkScript};
 pub use manifest::MAX_MANIFEST_BYTES;
 pub use seed::{SHIPPED, Seed, Shipped};
 
@@ -51,11 +51,12 @@ pub struct Compendium {
 
 impl Compendium {
     pub fn new(sanctum: Arc<Sanctum>, builds: Arc<dyn BuildRunner>, quota: Arc<dyn Quota>) -> Self {
+        let shelf = entries::Shelf::Stored(rows::of(sanctum.store()));
         Self {
             sanctum,
             builds,
             quota,
-            shelf: entries::Shelf::Stored,
+            shelf,
         }
     }
 
@@ -71,8 +72,8 @@ impl Compendium {
     }
 
     /// The entries a release ships, and loading them into an athanor.
-    pub fn seed(&self) -> Seed {
-        Seed { _private: () }
+    pub fn seed(&self) -> Seed<'_> {
+        Seed { shelf: &self.shelf }
     }
 
     /// Settles what the last opening left undone. It runs before the Gate

@@ -30,7 +30,7 @@ use prima::teller::{Answer, Job, Placement};
 use prima::{CardId, RunId, Secret};
 use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
-use support::{Home, SERVICE, public};
+use support::{Home, SERVICE, listed, public};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
@@ -226,7 +226,7 @@ async fn both_shipped_reagents_run_on_the_carried_locus() {
         &host_url,
         lines,
         hosts,
-        &["standin.test"],
+        listed(&["standin.test"]),
         custody,
     )
     .await;

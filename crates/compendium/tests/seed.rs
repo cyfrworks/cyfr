@@ -222,12 +222,24 @@ async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone
     assert!(http.is_some() && gone.is_none());
 
     let frame = FrameId::mint(1, [7; 10]);
-    let policy = policy.content_security_policy("https://home.example", frame);
+    // The SDK is one script, named by its hash: nothing else of the
+    // kernel's is a frame's to load.
+    for unread in [
+        "/_k/",
+        "/_k/a/b.js",
+        "/_k/abc.css",
+        "/_t/abc.js",
+        "/_k/../x.js",
+    ] {
+        assert_eq!(compendium::SdkScript::parse(unread), None, "{unread}");
+    }
+    let sdk = compendium::SdkScript::parse("/_k/3f9a0c.js").unwrap();
+    let policy = policy.content_security_policy("https://home.example", frame, &sdk);
     let own = format!("https://home.example/_t/{frame}/");
     assert_eq!(
         policy,
         format!(
-            "default-src 'none'; script-src {own} https://home.example/_k/; style-src {own}; \
+            "default-src 'none'; script-src {own} https://home.example/_k/3f9a0c.js; style-src {own}; \
              img-src {own} data: blob:; font-src {own}; connect-src 'none'; frame-src 'none'; \
              form-action 'none'; base-uri 'none'; sandbox allow-scripts"
         )
@@ -280,10 +292,18 @@ async fn a_frame_is_served_the_files_of_its_version_and_nothing_else() {
 
 /// A seed folder of a test's own, holding one reagent.
 fn folder(name: &str, component: &[u8]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("cyfr-seed-{}-{name}", std::process::id()));
-    let version = root.join("entries/local/r").join(name).join("1.0.0");
+    release("first", name, "1.0.0", component)
+}
+
+/// The seed folder of the release `release`, holding one reagent at
+/// `version`.
+fn release(release: &str, name: &str, version: &str, component: &[u8]) -> PathBuf {
+    let process = std::process::id();
+    let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{release}-{name}"));
+    let version = root.join("entries/local/r").join(name).join(version);
     std::fs::create_dir_all(&version).unwrap();
-    let manifest = format!(r#"{{"name":"{name}","publisher":"local","version":"1.0.0"}}"#);
+    let named = version.file_name().unwrap().to_str().unwrap();
+    let manifest = format!(r#"{{"name":"{name}","publisher":"local","version":"{named}"}}"#);
     std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
     std::fs::write(version.join("reagent.wasm"), component).unwrap();
     root
@@ -304,7 +324,7 @@ async fn a_stored_version_never_changes_in_any_athanor() {
     assert_eq!(home.fill(athanor(7), vec![first.clone()]).await, Ok(1));
     assert_eq!(home.fill(athanor(8), vec![first]).await, Ok(1));
 
-    let changed = folder("fixed", b"\0asm\x0d\0\x01\0 two");
+    let changed = release("second", "fixed", "1.0.0", b"\0asm\x0d\0\x01\0 two");
     let changed = home.compendium.seed().read(&changed, &named).unwrap();
     for athanor in [athanor(7), athanor(9)] {
         let refused = home.fill(athanor, vec![changed.clone()]).await.unwrap_err();
@@ -334,4 +354,73 @@ fn bytes_that_are_no_component_and_a_manifest_of_another_entry_are_not_read() {
 
 fn seed_root_of_none() -> PathBuf {
     std::env::temp_dir().join("cyfr-seed-of-none")
+}
+
+#[tokio::test]
+async fn two_copies_of_one_version_with_other_bytes_fill_nothing() {
+    let home = Home::new();
+    let seed = home.compendium.seed();
+    let named = entry("r:local.twice:1.0.0");
+    let one = seed.read(
+        &release("one", "twice", "1.0.0", b"\0asm\x0d\0\x01\0 one"),
+        &named,
+    );
+    let other = seed.read(
+        &release("other", "twice", "1.0.0", b"\0asm\x0d\0\x01\0 other"),
+        &named,
+    );
+    let (one, other) = (one.unwrap(), other.unwrap());
+    let beside = seed.read(
+        &folder("beside", b"\0asm\x0d\0\x01\0"),
+        &entry("r:local.beside:1.0.0"),
+    );
+    // Neither of the two is stored, and nothing that came with them.
+    let batch = vec![beside.unwrap(), one.clone(), other];
+    let refused = home.fill(athanor(10), batch).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_immutable");
+    let held = home.read(athanor(10), |compendium, rows| {
+        let entries = compendium.entries();
+        let missing = |named: &str| entries.inspect(rows, &entry(named)).is_err();
+        Ok(missing("r:local.twice:1.0.0") && missing("r:local.beside:1.0.0"))
+    });
+    assert_eq!(held.await, Ok(true));
+    // The same copy twice is one version.
+    assert_eq!(home.fill(athanor(10), vec![one.clone(), one]).await, Ok(2));
+}
+
+#[tokio::test]
+async fn a_fill_never_changes_the_version_an_athanor_runs() {
+    let home = Home::new();
+    let seed = home.compendium.seed();
+    let version = |version: &str| {
+        let named = entry(&format!("r:local.kept:{version}"));
+        let root = release(
+            version,
+            "kept",
+            version,
+            format!("\0asm\x0d\0\x01\0 {version}").as_bytes(),
+        );
+        seed.read(&root, &named).unwrap()
+    };
+    assert_eq!(home.fill(athanor(11), vec![version("1.0.0")]).await, Ok(1));
+    // A later release ships a newer version: it is held, and offered.
+    assert_eq!(home.fill(athanor(11), vec![version("1.1.0")]).await, Ok(1));
+    let read = home.read(athanor(11), |compendium, rows| {
+        let entries = compendium.entries();
+        let active = entries.runnable(rows, &entry("r:local.kept"))?.entry;
+        let newer = entries.runnable(rows, &entry("r:local.kept:1.1.0"))?.entry;
+        Ok((active, newer))
+    });
+    let (active, newer) = read.await.unwrap();
+    assert_eq!(active, entry("r:local.kept:1.0.0"));
+    assert_eq!(newer, entry("r:local.kept:1.1.0"));
+    // An athanor that runs none of it runs the one it is filled with.
+    assert_eq!(home.fill(athanor(12), vec![version("1.1.0")]).await, Ok(1));
+    let fresh = home.read(athanor(12), |compendium, rows| {
+        Ok(compendium
+            .entries()
+            .runnable(rows, &entry("r:local.kept"))?
+            .entry)
+    });
+    assert_eq!(fresh.await, Ok(entry("r:local.kept:1.1.0")));
 }

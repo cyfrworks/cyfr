@@ -18,9 +18,10 @@ use prima::entry::EntryKind;
 use prima::{Class, EntryRef, Reason, Refusal};
 
 use crate::entries::EntryView;
+use crate::entries::Shelf;
 use crate::frames::content_type;
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, is_page_path};
-use crate::rows::{self, Stored, Version};
+use crate::rows::{Stored, Version};
 
 /// The seed entries this release loads into an athanor.
 pub const SHIPPED: [&str; 3] = [
@@ -142,11 +143,11 @@ fn digest_of(files: &BTreeMap<String, Stored>) -> Digest {
     Digest::of(listing.as_bytes())
 }
 
-pub struct Seed {
-    pub(crate) _private: (),
+pub struct Seed<'c> {
+    pub(crate) shelf: &'c Shelf,
 }
 
-impl Seed {
+impl Seed<'_> {
     /// The version `entry` names, from the release's seed folder `root`,
     /// under `entries/<namespace>/<kind>/<name>/<version>`.
     pub fn read(&self, root: &Path, entry: &EntryRef) -> Result<Shipped, Refusal> {
@@ -208,8 +209,10 @@ impl Seed {
         SHIPPED.iter().map(read).collect()
     }
 
-    /// Stores each of `shipped` in the athanor of `tx` and makes it the
-    /// version that runs there. A version stored before with other bytes
+    /// Stores each of `shipped` in the athanor of `tx`, and makes it the
+    /// version that runs there where the athanor runs none of that entry:
+    /// the version a person runs is never changed under them. A version
+    /// stored before with other bytes, or given twice with other bytes,
     /// refuses the whole fill.
     pub fn fill(
         &self,
@@ -217,7 +220,12 @@ impl Seed {
         shipped: &[Shipped],
     ) -> Result<Vec<EntryView>, Refusal> {
         let versions: Vec<_> = shipped.iter().map(|it| it.0.clone()).collect();
-        rows::activate(tx.scope(), &versions)?;
+        match self.shelf {
+            Shelf::Stored(table) => table.fill(tx.scope(), &versions)?,
+            // A test's list is what it was made with.
+            #[cfg(feature = "testkit")]
+            Shelf::Listed(_) => return Err(MISSING),
+        }
         let view = |version: &Arc<Version>| EntryView {
             entry: version.manifest.entry.clone(),
             manifest: version.manifest.digest,
