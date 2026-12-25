@@ -7,10 +7,11 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use arca::{Lane, ScopedRead, Store};
 use compendium::Compendium;
 use prima::json::Value;
 use prima::{Class, EntryRef, Reason, Refusal, RunId, ScopeId, ScopeSet};
-use sanctum::testing::{NoQuota, athanor_of, numbered};
+use sanctum::testing::{NoQuota, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
@@ -30,13 +31,17 @@ pub struct Started {
 struct Script {
     next: VecDeque<Result<RunState, Refusal>>,
     started: Vec<Started>,
-    runs: BTreeMap<RunId, RunView>,
+    /// Each run, and the scope its row would be in.
+    runs: BTreeMap<RunId, (ScopeId, RunView)>,
     /// The run each keyed call started.
     by_key: BTreeMap<CallKey, RunId>,
 }
 
 /// Runs that go as a test says. Each start takes the next state of the
 /// script, and is refused once there is none.
+///
+/// A call is held to its right as Opus's own is: it starts a run, and finds
+/// the one it started, in a transaction it can still enter.
 #[derive(Clone, Default)]
 pub struct Scripted(Arc<Mutex<Script>>);
 
@@ -59,7 +64,7 @@ impl Scripted {
 
     /// Ends a run that was started, as a run ends by itself.
     pub fn ends(&self, run: RunId, end: RunEnd) {
-        if let Some(view) = self.script().runs.get_mut(&run) {
+        if let Some((_, view)) = self.script().runs.get_mut(&run) {
             // The first end stands.
             if !matches!(view.state, RunState::Ended(_)) {
                 view.state = RunState::Ended(end);
@@ -72,15 +77,32 @@ impl Scripted {
         self.script().started.clone()
     }
 
+    /// A run, whoever's it is.
     pub fn view(&self, run: RunId) -> Option<RunView> {
-        self.script().runs.get(&run).cloned()
+        self.script().runs.get(&run).map(|(_, view)| view.clone())
     }
 
-    pub(crate) fn stop(&self, run: RunId) {
-        self.ends(run, RunEnd::Stopped);
+    /// The run, or none of this scope's.
+    pub(crate) fn of(&self, scope: ScopeId, run: RunId) -> Option<RunView> {
+        let script = self.script();
+        let found = script.runs.get(&run).filter(|(of, _)| *of == scope);
+        found.map(|(_, view)| view.clone())
     }
 
-    pub(crate) fn start(&self, op: &Admitted<RunStart>) -> Result<RunId, Refusal> {
+    pub(crate) async fn start(
+        &self,
+        store: &Store,
+        op: Admitted<RunStart>,
+    ) -> Result<RunId, Refusal> {
+        let script = self.clone();
+        let started = store.write(Lane::Normal, move |tx| {
+            let grant = op.enter(tx)?;
+            script.starts(tx.athanor(&grant).scope(), &op)
+        });
+        started.await
+    }
+
+    fn starts(&self, scope: ScopeId, op: &Admitted<RunStart>) -> Result<RunId, Refusal> {
         let mut script = self.script();
         let state = script.next.pop_front().unwrap_or(Err(UNSCRIPTED))?;
         let args = op.args();
@@ -96,18 +118,28 @@ impl Scripted {
             entry: args.entry.clone(),
             function: args.function.clone(),
             state,
-            read_scopes: ScopeSet::from_iter([ScopeId::Athanor(athanor_of(op.person()))]),
+            read_scopes: ScopeSet::from_iter([scope]),
         };
-        script.runs.insert(run, view);
+        script.runs.insert(run, (scope, view));
         if let Some(key) = op.key() {
             script.by_key.insert(key.clone(), run);
         }
         Ok(run)
     }
 
-    pub(crate) fn started_by(&self, op: &Repeat<RunStart>) -> Result<RunId, Refusal> {
-        let run = self.script().by_key.get(op.key()).copied();
-        run.ok_or(Repeat::<RunStart>::unanswerable())
+    pub(crate) async fn started_by(
+        &self,
+        store: &Store,
+        op: Repeat<RunStart>,
+    ) -> Result<RunId, Refusal> {
+        let script = self.clone();
+        let found = store.read(move |tx| {
+            let scope = op.read(tx)?.scope();
+            let run = script.script().by_key.get(op.key()).copied();
+            let run = run.filter(|run| script.of(scope, *run).is_some());
+            run.ok_or(Repeat::<RunStart>::unanswerable())
+        });
+        found.await
     }
 
     /// An Opus whose runs go so.

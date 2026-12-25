@@ -71,7 +71,7 @@ impl Runs<'_> {
         match &self.opus.engine {
             Engine::Locus => todo!(),
             #[cfg(feature = "testkit")]
-            Engine::Scripted(script) => script.start(&op),
+            Engine::Scripted(script) => script.start(self.opus.sanctum.store(), op).await,
         }
     }
 
@@ -81,7 +81,7 @@ impl Runs<'_> {
         match &self.opus.engine {
             Engine::Locus => todo!(),
             #[cfg(feature = "testkit")]
-            Engine::Scripted(script) => script.started_by(&op),
+            Engine::Scripted(script) => script.started_by(self.opus.sanctum.store(), op).await,
         }
     }
 
@@ -90,7 +90,7 @@ impl Runs<'_> {
         match &self.opus.engine {
             Engine::Locus => todo!(),
             #[cfg(feature = "testkit")]
-            Engine::Scripted(script) => Ok(script.view(id)),
+            Engine::Scripted(script) => Ok(script.of(rows.scope(), id)),
         }
     }
 
@@ -111,7 +111,9 @@ impl Runs<'_> {
             Engine::Locus => todo!(),
             #[cfg(feature = "testkit")]
             Engine::Scripted(script) => {
-                script.stop(id);
+                if script.of(tx.scope(), id).is_some() {
+                    script.ends(id, RunEnd::Stopped);
+                }
                 Ok(())
             }
         }

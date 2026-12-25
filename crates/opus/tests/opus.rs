@@ -5,79 +5,31 @@
 
 use std::sync::Arc;
 
-use arca::Lane;
+use arca::{AthanorTx, Lane};
 use compendium::testkit::Shelf;
-use opus::ops::{RunHandlers, RunStart, RunStartAnswer, RunStartArgs};
+use opus::ops::{RunHandlers, RunStart, RunStartAnswer};
 use opus::testkit::Scripted;
-use opus::{Opus, RunEnd, RunState};
+use opus::{Opus, RunEnd, RunState, Runs};
 use prima::json::Value;
 use prima::task::{BoxFuture, Token};
 use prima::testkit::contracts_json;
 use prima::{AdmissionEntry, Catalog, Class, Generation, PersonId, Refusal, RunId, TurnId};
-use sanctum::testing::{Admittance, AllowGate, Parts, athanor_of, people, person};
-use sanctum::{Admitted, Caller, Execution, Outcome, RawCall, Repeat, TurnClaim};
+use sanctum::testing::{self, AllowGate, Fences, Parts, athanor_of, people, person};
+use sanctum::{Admitted, Caller, Execution, Outcome, RawCall, Repeat, Sanctum, TurnClaim};
 use serde_json::json;
 use serde_json::value::to_raw_value;
-
-fn opus(script: &Scripted) -> (Arc<sanctum::Sanctum>, Opus) {
-    let sanctum = Arc::new(AllowGate::default().sanctum(Parts {
-        catalog: opus::ops::declare(Catalog::default()),
-        ..Parts::default()
-    }));
-    let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
-    let opus = script.opus(sanctum.clone(), compendium);
-    (sanctum, opus)
-}
 
 fn fetch(url: &str) -> serde_json::Value {
     json!({ "entry": "r:local.http", "function": "api#fetch", "input": { "url": url } })
 }
 
-/// As a step of a turn starts one.
-async fn start() -> Admitted<RunStart> {
-    let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-    let caller = Caller::Turn(TurnClaim::new(turn, fence, people().seated[0]));
-    let args: RunStartArgs = serde_json::from_value(fetch("https://example.com")).unwrap();
-    let Admittance { call, .. } = AllowGate::admit::<RunStart>(&caller, &args).await;
-    // The step that asked is known by its fence as far as the run it starts.
-    assert_eq!(call.execution(), Some(Execution::Turn { turn, fence }));
-    call
-}
-
-#[tokio::test]
-async fn a_scripted_run_goes_as_the_test_says() {
-    let done = RunEnd::Completed(Value::from("a page"));
-    let script = Scripted::default().then(Ok(RunState::Running));
-    let (sanctum, opus) = opus(&script);
-    let RunStartAnswer::Started { run } = RunHandlers::start(&opus, start().await).await.unwrap();
-    assert_eq!(script.started()[0].function, "api#fetch");
-    assert_eq!(
-        script.started()[0].input.get("url").unwrap().as_text(),
-        Some("https://example.com")
-    );
-    assert_eq!(script.view(run).unwrap().state, RunState::Running);
-
-    script.ends(run, done.clone());
-    // Ending what has ended changes nothing.
-    let opus = Arc::new(opus);
-    let state = sanctum.store().write(Lane::Normal, move |tx| {
-        let grant = arca::testkit::athanor(tx, athanor_of(people().seated[0]));
-        let rows = tx.athanor(&grant);
-        opus.runs().end(&rows, run)?;
-        Ok::<_, Refusal>(opus.runs().get(&rows, run)?.map(|view| view.state))
-    });
-    assert_eq!(state.await, Ok(Some(RunState::Ended(done))));
-
-    let (_, opus) = self::opus(&script);
-    let past = opus.runs().start(start().await).await;
-    assert_eq!(past.unwrap_err().class, Class::Unavailable);
-}
-
 /// A home whose Opus starts runs as `script` says, and answers by the Gate.
 struct Home {
-    sanctum: Arc<sanctum::Sanctum>,
+    sanctum: Arc<Sanctum>,
     opus: Arc<Opus>,
     script: Scripted,
+    /// The turns that are open in it.
+    fences: Fences,
 }
 
 type Answer = BoxFuture<'static, Result<RunStartAnswer, Refusal>>;
@@ -102,12 +54,53 @@ impl Home {
         let script = (0..runs).fold(Scripted::default(), |script, _| {
             script.then(Ok(RunState::Running))
         });
-        let (sanctum, opus) = opus(&script);
+        let fences = Fences::default();
+        let sanctum = Arc::new(AllowGate::default().sanctum(Parts {
+            catalog: opus::ops::declare(Catalog::default()),
+            fences: Arc::new(fences.clone()),
+            ..Parts::default()
+        }));
+        let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
         Self {
+            opus: Arc::new(script.opus(sanctum.clone(), compendium)),
             sanctum,
-            opus: Arc::new(opus),
             script,
+            fences,
         }
+    }
+
+    /// `f` in a transaction that holds the rows of `who`.
+    async fn among<T: Send + 'static>(
+        &self,
+        who: PersonId,
+        f: impl FnOnce(&Runs<'_>, &AthanorTx<'_, '_>) -> Result<T, Refusal> + Send + 'static,
+    ) -> T {
+        let opus = self.opus.clone();
+        let done = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(who));
+            f(&opus.runs(), &tx.athanor(&grant))
+        });
+        done.await.unwrap()
+    }
+
+    /// `run.start` by `caller`, where `meanwhile` happens after the Gate let
+    /// the call through and before Opus has it, whether it is the first or a
+    /// repeat.
+    async fn overtaken(&self, caller: &Caller, call: RawCall, meanwhile: impl Fn()) -> Class {
+        let (first, repeat) = (self.opus.clone(), self.opus.clone());
+        let answer = self.sanctum.gate().answer::<RunStart>(
+            caller,
+            call,
+            |call| {
+                meanwhile();
+                Box::pin(async move { RunHandlers::start(&*first, call).await })
+            },
+            |call| {
+                meanwhile();
+                Box::pin(async move { RunHandlers::start_repeat(&*repeat, call).await })
+            },
+        );
+        answer.await.map(drop).unwrap_err().class()
     }
 
     fn again(&self) -> impl FnOnce(Repeat<RunStart>) -> Answer {
@@ -117,22 +110,124 @@ impl Home {
 
     /// `run.start` by `who`, as the roster has it answered.
     async fn start(&self, who: PersonId, call: RawCall) -> Outcome {
+        self.start_by(&person(who), call).await
+    }
+
+    async fn start_by(&self, caller: &Caller, call: RawCall) -> Outcome {
         let opus = self.opus.clone();
         let first =
             |call| -> Answer { Box::pin(async move { RunHandlers::start(&*opus, call).await }) };
-        self.started(who, call, first).await
+        self.started(caller, call, first).await
     }
 
     /// The same, with `first` in the place of Opus's own handler.
     async fn started(
         &self,
-        who: PersonId,
+        caller: &Caller,
         call: RawCall,
         first: impl FnOnce(Admitted<RunStart>) -> Answer,
     ) -> Outcome {
         let gate = self.sanctum.gate();
-        gate.answer::<RunStart>(&person(who), call, first, self.again())
+        gate.answer::<RunStart>(caller, call, first, self.again())
             .await
+    }
+}
+
+#[tokio::test]
+async fn a_scripted_run_goes_as_the_test_says() {
+    let done = RunEnd::Completed(Value::from("a page"));
+    let home = Home::starting(1);
+    let [me, other, _] = people().seated;
+    // As a step of a turn starts one: it is known by its fence as far as the
+    // run it starts.
+    let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+    let caller = Caller::Turn(TurnClaim::new(turn, fence, me));
+    let step = Execution::Turn { turn, fence };
+    home.fences.open(me, step);
+    let gate = home.sanctum.gate();
+    let start = || gate.admit::<RunStart>(&caller, keyed("k1", "https://example.com"));
+    let call = start().await.unwrap();
+    assert_eq!(call.execution(), Some(step));
+    let started = RunHandlers::start(&*home.opus, call).await;
+    let RunStartAnswer::Started { run } = started.unwrap();
+    assert_eq!(home.script.started()[0].function, "api#fetch");
+    assert_eq!(
+        home.script.started()[0].input.get("url").unwrap().as_text(),
+        Some("https://example.com")
+    );
+
+    // It is among its person's runs and nobody else's, who cannot end it.
+    let theirs = home.among(other, move |runs, rows| {
+        runs.end(rows, run)?;
+        runs.get(rows, run)
+    });
+    assert_eq!(theirs.await, None);
+    let mine = home.among(me, move |runs, rows| runs.get(rows, run)).await;
+    assert_eq!(mine.unwrap().state, RunState::Running);
+
+    home.script.ends(run, done.clone());
+    // Ending what has ended changes nothing.
+    let ended = home.among(me, move |runs, rows| {
+        runs.end(rows, run)?;
+        runs.get(rows, run)
+    });
+    assert_eq!(ended.await.unwrap().state, RunState::Ended(done));
+
+    // Past its script it starts none.
+    let past = home.start(me, keyed("k2", "https://example.com")).await;
+    assert_eq!(past.map(drop).unwrap_err().class(), Class::Unavailable);
+}
+
+#[tokio::test]
+async fn opus_neither_starts_nor_answers_once_its_caller_signed_out() {
+    let home = Home::starting(1);
+    let me = people().seated[0];
+    let call = |key| keyed(key, "https://example.com");
+    let signed_out = async |key| {
+        let (caller, sign_out) = testing::signed_in(me);
+        let signs_out = || sign_out.cancel();
+        home.overtaken(&caller.into(), call(key), signs_out).await
+    };
+    assert_eq!(signed_out("k1").await, Class::Unauthenticated);
+    assert!(home.script.started().is_empty());
+    // What the script had for it is still there for the next.
+    let started = run(home.start(me, call("k2")).await);
+    assert_eq!(signed_out("k2").await, Class::Unauthenticated);
+    // Signed in again, they are told.
+    assert_eq!(run(home.start(me, call("k2")).await), started);
+    assert_eq!(home.script.started().len(), 1);
+}
+
+#[tokio::test]
+async fn opus_neither_starts_nor_answers_once_the_turn_that_asked_has_ended() {
+    let me = people().seated[0];
+    let turn = TurnId::mint(1, [1; 10]);
+    let step = |fence| Execution::Turn { turn, fence };
+    let (first, second) = (Generation::FIRST, Generation::new(2).unwrap());
+    let caller = Caller::Turn(TurnClaim::new(turn, first, me));
+    for ends in [true, false] {
+        let home = Home::starting(1);
+        let fences = home.fences.clone();
+        let over = || {
+            if ends {
+                fences.end(me, step(first));
+            } else {
+                // Its next step has begun, or another opening took it over.
+                fences.open(me, step(second));
+            }
+        };
+        let call = |key| keyed(key, "https://example.com");
+        fences.open(me, step(first));
+        let class = home.overtaken(&caller, call("k1"), over).await;
+        assert_eq!(class, Class::Stale);
+        assert!(home.script.started().is_empty());
+
+        fences.open(me, step(first));
+        let started = home.start_by(&caller, call("k2")).await;
+        assert!(started.is_ok());
+        let class = home.overtaken(&caller, call("k2"), over).await;
+        assert_eq!(class, Class::Stale);
+        assert_eq!(home.script.started().len(), 1);
     }
 }
 
@@ -165,6 +260,7 @@ async fn a_run_asked_for_while_it_is_being_started_is_not_started_again() {
     let home = Home::starting(2);
     let me = people().seated[0];
     let call = || keyed("k1", "https://example.com");
+    let caller = person(me);
     let (go, held) = Token::new();
     let opus = home.opus.clone();
     let slow = |call| -> Answer {
@@ -179,7 +275,7 @@ async fn a_run_asked_for_while_it_is_being_started_is_not_started_again() {
         go.cancel();
         answered.map(drop).unwrap_err().class()
     };
-    let (first, second) = tokio::join!(home.started(me, call(), slow), second);
+    let (first, second) = tokio::join!(home.started(&caller, call(), slow), second);
     assert_eq!(second, Class::Unavailable);
     assert_eq!(run(home.start(me, call()).await), run(first));
     assert_eq!(home.script.started().len(), 1);
@@ -191,6 +287,7 @@ async fn a_run_whose_start_was_interrupted_or_refused_is_not_started_again() {
     let me = people().seated[0];
     let call = || keyed("k1", "https://example.com");
     let opus = home.opus.clone();
+    let caller = person(me);
     let stuck = |call| -> Answer {
         Box::pin(async move {
             let _ = RunHandlers::start(&*opus, call).await;
@@ -199,7 +296,7 @@ async fn a_run_whose_start_was_interrupted_or_refused_is_not_started_again() {
     };
     tokio::select! {
         biased;
-        _ = home.started(me, call(), stuck) => unreachable!("it never answers"),
+        _ = home.started(&caller, call(), stuck) => unreachable!("it never answers"),
         () = async {} => {}
     }
     let again = home.start(me, call()).await.map(drop).unwrap_err();

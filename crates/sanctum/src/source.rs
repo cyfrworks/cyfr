@@ -6,12 +6,14 @@
 
 use std::pin::pin;
 use std::sync::Arc;
-use std::task::Poll;
+use std::task::{Poll, ready};
 
-use prima::task::{BoxFuture, Token};
+use prima::task::BoxFuture;
 use prima::{Reason, Refusal, Seq};
 use serde::Serialize;
 use serde_json::value::RawValue;
+
+use crate::gate::Ends;
 
 /// Items in order, one for each asking.
 pub trait Items<T>: Send {
@@ -60,22 +62,25 @@ impl<T: Serialize + Send + 'static> Source<Event<T>> {
     }
 }
 
-/// A sequence that a token ends.
+/// A sequence that ends with the right it is read by.
 struct Until<T> {
     items: Source<T>,
-    ended: Token,
+    ends: Ends,
 }
 
 impl<T: Send> Items<T> for Until<T> {
     fn next(&mut self) -> BoxFuture<'_, Option<T>> {
-        let Self { items, ended } = self;
+        let Self { items, ends } = self;
         Box::pin(async move {
-            let (mut over, mut next) = (pin!(ended.cancelled()), items.0.next());
-            // The end is looked at first: nothing is sent after it, however
-            // much there still is.
-            std::future::poll_fn(|cx| match over.as_mut().poll(cx) {
-                Poll::Ready(()) => Poll::Ready(None),
-                Poll::Pending => next.as_mut().poll(cx),
+            let (mut revoked, mut next) = (pin!(ends.revoked.cancelled()), items.0.next());
+            std::future::poll_fn(|cx| {
+                if revoked.as_mut().poll(cx).is_ready() || ends.have_come() {
+                    return Poll::Ready(None);
+                }
+                let item = ready!(next.as_mut().poll(cx));
+                // Asked again: the end may have come while the item was
+                // looked for, and nothing goes out after it.
+                Poll::Ready(item.filter(|_| !ends.have_come()))
             })
             .await
         })
@@ -83,9 +88,11 @@ impl<T: Send> Items<T> for Until<T> {
 }
 
 impl<T: Send + 'static> Source<T> {
-    /// The same until `ended` is cancelled, and then no more.
-    pub fn until(self, ended: Token) -> Self {
-        Self::new(Until { items: self, ended })
+    /// The same until `ends` come: no item goes out after. Whoever waits for
+    /// one is told at once that the right is gone. Nobody wakes them at the
+    /// session's own end, which is looked at when there is an item.
+    pub(crate) fn until(self, ends: Ends) -> Self {
+        Self::new(Until { items: self, ends })
     }
 }
 

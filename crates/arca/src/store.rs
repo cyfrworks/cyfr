@@ -138,7 +138,7 @@ impl Store {
         E: From<StoreError> + Send + 'static,
     {
         let _ = lane;
-        let tx = WriteTx::begin(self.0.opening, (self.0.now)());
+        let tx = WriteTx::begin(self.0.opening, self.now());
         let answer = f(&tx)?;
         for head in tx.into_raised() {
             self.head(head).send_modify(|count| *count += 1);
@@ -153,7 +153,7 @@ impl Store {
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
-        f(&ReadTx::begin(self.0.opening, (self.0.now)()))
+        f(&ReadTx::begin(self.0.opening, self.now()))
     }
 
     /// Hands `consumer` the next record it has not passed, in a transaction
@@ -190,6 +190,11 @@ impl Store {
 
     pub fn home(&self) -> HomeId {
         self.0.home
+    }
+
+    /// The time, as a transaction opened now has it.
+    pub fn now(&self) -> WallTime {
+        (self.0.now)()
     }
 
     /// Which opening this is.

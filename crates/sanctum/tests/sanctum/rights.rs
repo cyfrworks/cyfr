@@ -562,9 +562,13 @@ async fn signing_out_ends_what_that_session_opened_and_nothing_else() {
     assert!(!has_ended(&mut ending).await);
     assert!(scope(&sanctum, &on_phone).await.is_ok());
 
-    // Whoever waits for its next item is told in the moment.
-    let (ended, ()) = tokio::join!(ending.items.next(), async { sign_out.cancel() });
-    assert!(ended.is_none());
+    // Whoever waits for its next item is woken and told.
+    let waits = tokio::spawn(async move { ending.items.next().await.is_none() });
+    tokio::task::yield_now().await;
+    assert!(!waits.is_finished());
+    sign_out.cancel();
+    tokio::task::yield_now().await;
+    assert!(waits.is_finished() && waits.await.unwrap());
     assert!(on_phone.revoked().is_cancelled());
     let refused = scope(&sanctum, &on_phone).await.unwrap_err();
     assert_eq!(refused.class, Class::Unauthenticated);
@@ -669,4 +673,78 @@ async fn a_signature_is_used_only_while_the_right_stands() {
     let again = testing::person(people().seated[0]);
     assert_eq!(uses(signed(&again).await).await, Ok(()));
     assert_eq!(uses(signed(&again).await).await, Err(Class::Conflict));
+}
+
+/// A stream whose next item is there only after `meanwhile` has happened,
+/// in the very poll that finds it.
+struct Meanwhile<F>(Option<F>);
+
+fn item(seq: u64) -> Event<Arc<RawValue>> {
+    let data = to_raw_value(&json!({ "seq": seq })).unwrap().into();
+    Event {
+        seq: prima::Seq(seq),
+        data,
+    }
+}
+
+impl<F: FnOnce() + Send + 'static> Items<Event<Arc<RawValue>>> for Meanwhile<F> {
+    fn next(&mut self) -> BoxFuture<'_, Option<Event<Arc<RawValue>>>> {
+        let meanwhile = self.0.take();
+        Box::pin(async move {
+            // On its way, and not there yet.
+            tokio::task::yield_now().await;
+            meanwhile.map(|meanwhile| {
+                meanwhile();
+                item(1)
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_item_that_was_on_its_way_as_the_right_ended_is_not_sent() {
+    let me = people().seated[0];
+    let (parts, rights) = (Parts::default(), Rights::default());
+    let clock = parts.clock.clone();
+    let gate = AllowGate {
+        rights: rights.clone(),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(parts);
+    let sent = async |caller: &Caller, meanwhile: Box<dyn FnOnce() + Send>| {
+        let grant = cards(&sanctum, caller).await.unwrap();
+        let items = Source::new(Meanwhile(Some(meanwhile)));
+        let mut open = Subscription::new(SystemCards::DECL, items, grant.ends().clone());
+        open.items.next().await
+    };
+    let (caller, sign_out) = testing::signed_in(me);
+    let caller = Caller::from(caller);
+    assert_eq!(sent(&caller, Box::new(|| ())).await.unwrap().seq.0, 1);
+    let signs_out = Box::new(move || sign_out.cancel());
+    assert!(sent(&caller, signs_out).await.is_none());
+
+    // The session's own end, and the right's.
+    let caller = testing::person(me);
+    let expires = Box::new(move || clock.advance_ms(testing::SESSION_MS));
+    assert!(sent(&caller, expires).await.is_none());
+    let chat = testing::channel(StandingId::mint(1, [1; 10]), me);
+    assert!(sent(&chat, Box::new(|| ())).await.is_some());
+    let denies = Box::new(move || rights.deny(me));
+    assert!(sent(&chat, denies).await.is_none());
+}
+
+#[tokio::test]
+async fn what_is_left_to_send_when_a_session_ends_is_not_sent() {
+    let parts = Parts::default();
+    let clock = parts.clock.clone();
+    let sanctum = AllowGate::default().sanctum(parts);
+    let me = testing::person(people().seated[0]);
+    let grant = cards(&sanctum, &me).await.unwrap();
+    let items = Source::new(testing::Listed((1..=3).map(item).collect()));
+    let mut open = Subscription::new(SystemCards::DECL, items, grant.ends().clone());
+    assert!(open.items.next().await.is_some());
+    clock.advance_ms(testing::SESSION_MS - 1);
+    assert!(open.items.next().await.is_some());
+    clock.advance_ms(1);
+    assert!(open.items.next().await.is_none());
 }

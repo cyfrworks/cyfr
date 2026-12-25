@@ -8,8 +8,8 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{
-    Access, AthanorGrant, EitherRead, ReadTx, SeatCheck, SecurityRead, StandingRev, Tx, WallTime,
-    WriteTx,
+    Access, AthanorGrant, EitherRead, ReadTx, SeatCheck, SecurityRead, StandingRev, Store, Tx,
+    WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json;
@@ -972,6 +972,7 @@ impl Gate {
             // right does.
             revoked: session.map_or(revoked.clone(), |it| revoked.or(it.revoked())),
             at: session.map(Session::expires_at),
+            clock: Some(self.core.store.clone()),
         };
         Ok(Grant {
             subject,
@@ -1197,6 +1198,16 @@ pub struct Ends {
     pub revoked: Token,
     /// When its session ends by itself. None for one that has no session.
     pub at: Option<WallTime>,
+    /// The home whose time `at` is. None for one that never ends.
+    clock: Option<Store>,
+}
+
+impl Ends {
+    /// Whether either has come.
+    pub(crate) fn have_come(&self) -> bool {
+        let past = |(at, clock): (WallTime, &Store)| clock.now() >= at;
+        self.revoked.is_cancelled() || self.at.zip(self.clock.as_ref()).is_some_and(past)
+    }
 }
 
 /// One open subscription, to exactly what its subject named when it was
@@ -1261,12 +1272,13 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    /// `items` for as long as `ends` lets them go on. Whoever carries them
-    /// ends them at `ends.at`, by its own clock.
+    /// `items` for as long as `ends` lets them go on: none goes out once
+    /// they have come. Whoever carries a quiet stream closes it at `ends.at`,
+    /// by its own clock.
     pub fn new(decl: &'static StreamDecl, items: Source<Event<Arc<RawValue>>>, ends: Ends) -> Self {
         Self {
             decl,
-            items: items.until(ends.revoked.clone()),
+            items: items.until(ends.clone()),
             ends,
         }
     }

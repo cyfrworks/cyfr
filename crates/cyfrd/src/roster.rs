@@ -315,7 +315,7 @@ mod tests {
             ..Parts::default()
         };
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
-        let threads = ScriptedThreads::default().replies("Hello.");
+        let threads = ScriptedThreads::new(&sanctum).replies("Hello.");
         let mut table = Table::new(sanctum.gate().clone());
         let (sends, sent) = (threads.clone(), threads.clone());
         table.keyed::<MessageSend>(

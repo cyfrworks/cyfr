@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use aqua::ops::thread::{Author, PostedMessage, ThreadEvent};
-use aqua::ops::{MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers};
+use aqua::ops::{
+    MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
+};
 use aqua::testkit::{ScriptedThreads, daily};
 use arca::{EitherRead, ScopedRead};
 use prima::{
@@ -68,11 +70,14 @@ async fn opened(
     sanctum.gate().open::<ThreadEvents>(caller, subject).await
 }
 
-async fn events(threads: &ScriptedThreads, thread: ThreadRef, after: u64) -> Vec<(u64, String)> {
-    let sanctum = home(AllowGate::default());
-    let grant = subscribed(&sanctum, people().seated[0], thread)
-        .await
-        .unwrap();
+/// What `who` is sent of `thread` from after `after`.
+async fn events(
+    sanctum: &Sanctum,
+    threads: &ScriptedThreads,
+    who: PersonId,
+    (thread, after): (ThreadRef, u64),
+) -> Vec<(u64, String)> {
+    let grant = subscribed(sanctum, who, thread).await.unwrap();
     let mut items = threads.events(grant, Some(Seq(after))).await.unwrap();
     let mut read = Vec::new();
     while let Some(event) = items.next().await {
@@ -92,7 +97,7 @@ async fn events(threads: &ScriptedThreads, thread: ThreadRef, after: u64) -> Vec
 #[tokio::test]
 async fn a_message_without_a_thread_goes_to_the_daily_one_and_is_answered() {
     let sanctum = home(AllowGate::default());
-    let threads = ScriptedThreads::default().replies("Hello.");
+    let threads = ScriptedThreads::new(&sanctum).replies("Hello.");
     let me = people().seated[0];
     let own = ThreadRef::Own(daily(me));
     let hi = async || send(&sanctum, &threads, (me, "k1"), json!({ "body": "Hi" })).await;
@@ -102,28 +107,31 @@ async fn a_message_without_a_thread_goes_to_the_daily_one_and_is_answered() {
     // The same call again is the same message.
     assert_eq!(hi().await.unwrap(), first);
     let said = [(1, "person: Hi".to_owned()), (2, "aqua: Hello.".to_owned())];
-    assert_eq!(events(&threads, own, 0).await, said);
-    assert_eq!(events(&threads, own, 1).await, said[1..]);
+    let read = async |after| events(&sanctum, &threads, me, (own, after)).await;
+    assert_eq!(read(0).await, said);
+    assert_eq!(read(1).await, said[1..]);
 }
 
 #[tokio::test]
 async fn nobodys_aqua_answers_in_a_shared_thread() {
-    let threads = ScriptedThreads::default().replies("Hello.");
+    let sanctum = home(AllowGate::default());
+    let threads = ScriptedThreads::new(&sanctum).replies("Hello.");
     let shared = ThreadRef::Shared(people().thread);
     let args = json!({ "thread": shared, "body": "Hi" });
-    let sanctum = home(AllowGate::default());
-    let sent = send(&sanctum, &threads, (people().seated[0], "k1"), args).await;
+    let [me, other, _] = people().seated;
+    let sent = send(&sanctum, &threads, (me, "k1"), args).await;
     assert!(sent.is_ok());
-    assert_eq!(
-        events(&threads, shared, 0).await,
-        [(1, "person: Hi".to_owned())]
-    );
+    // Everyone who sits there reads the same.
+    for who in [me, other] {
+        let read = events(&sanctum, &threads, who, (shared, 0)).await;
+        assert_eq!(read, [(1, "person: Hi".to_owned())]);
+    }
 }
 
 #[tokio::test]
 async fn two_people_who_say_the_same_under_one_key_each_said_it() {
     let sanctum = home(AllowGate::default());
-    let threads = ScriptedThreads::default();
+    let threads = ScriptedThreads::new(&sanctum);
     let [me, other, _] = people().seated;
     let shared = ThreadRef::Shared(people().thread);
     let hi = async |who, args| send(&sanctum, &threads, (who, "k1"), args).await.unwrap();
@@ -135,7 +143,10 @@ async fn two_people_who_say_the_same_under_one_key_each_said_it() {
         let MessageSendAnswer::Sent { thread, .. } = &first;
         assert_eq!(*thread, ThreadRef::Own(daily(who)));
         assert_eq!(hi(who, args).await, first);
-        assert_eq!(said_by(&sanctum, &threads, who).await, 1);
+        assert_eq!(
+            events(&sanctum, &threads, who, (own(who), 0)).await.len(),
+            1
+        );
     }
 
     // In one thread they share too, where each message is one of its own.
@@ -153,24 +164,145 @@ async fn two_people_who_say_the_same_under_one_key_each_said_it() {
     // No two messages of any threads have one id.
     let ids = BTreeSet::from([mine.0, theirs.0, message.to_string()]);
     assert_eq!(ids.len(), 3);
-    assert_eq!(events(&threads, shared, 0).await.len(), 2);
+    let read = events(&sanctum, &threads, me, (shared, 0)).await;
+    assert_eq!(read.len(), 2);
 
     // Another message under a key that was used is refused, and not said.
     let changed = send(&sanctum, &threads, (me, "k1"), json!({ "body": "Ho" })).await;
     assert_eq!(changed.unwrap_err().class(), Class::Conflict);
-    assert_eq!(said_by(&sanctum, &threads, me).await, 1);
+    assert_eq!(events(&sanctum, &threads, me, (own(me), 0)).await.len(), 1);
 }
 
-/// How many messages `who` has in their Daily thread.
-async fn said_by(sanctum: &Sanctum, threads: &ScriptedThreads, who: PersonId) -> usize {
-    let own = ThreadRef::Own(daily(who));
-    let grant = subscribed(sanctum, who, own).await.unwrap();
-    let mut items = threads.events(grant, None).await.unwrap();
-    let mut said = 0;
-    while items.next().await.is_some() {
-        said += 1;
+/// Their Daily thread.
+fn own(who: PersonId) -> ThreadRef {
+    ThreadRef::Own(daily(who))
+}
+
+#[tokio::test]
+async fn what_one_person_says_to_their_aqua_is_read_by_nobody_else() {
+    let sanctum = home(AllowGate::default());
+    let threads = ScriptedThreads::new(&sanctum).replies("Hello.");
+    let [me, other, _] = people().seated;
+    let mine = json!({ "thread": own(me), "body": "Between us" });
+    let sent = send(&sanctum, &threads, (me, "k1"), mine.clone()).await;
+    assert!(sent.is_ok());
+    // By the very id of the thread: there is none of theirs.
+    for who in [other, people().administrator] {
+        let read = events(&sanctum, &threads, who, (own(me), 0)).await;
+        assert_eq!(read, []);
     }
-    said
+    // Nor does what they say to that id reach it.
+    let theirs = json!({ "thread": own(me), "body": "Let me in" });
+    let _ = send(&sanctum, &threads, (other, "k1"), theirs).await;
+    let read = events(&sanctum, &threads, me, (own(me), 0)).await;
+    let said = ["person: Between us", "aqua: Hello."].map(str::to_owned);
+    assert_eq!(read, Vec::from_iter((1..).zip(said)));
+}
+
+/// `caller` says it under `key`, and `meanwhile` happens after the Gate let
+/// the call through and before Aqua has it, whether it is the first or a
+/// repeat.
+async fn overtaken(
+    sanctum: &Sanctum,
+    threads: &ScriptedThreads,
+    (caller, key): (&Caller, &str),
+    args: serde_json::Value,
+    meanwhile: impl Fn(),
+) -> Class {
+    let raw = RawCall {
+        idem: Some(key.to_owned()),
+        ..RawCall::new(to_raw_value(&args).unwrap().into())
+    };
+    let (first, repeat) = (threads.clone(), threads.clone());
+    let answer = sanctum.gate().answer::<MessageSend>(
+        caller,
+        raw,
+        |call| {
+            meanwhile();
+            Box::pin(async move { first.send(call).await })
+        },
+        |call| {
+            meanwhile();
+            Box::pin(async move { repeat.send_repeat(call).await })
+        },
+    );
+    answer.await.map(drop).unwrap_err().class()
+}
+
+#[tokio::test]
+async fn aqua_neither_acts_nor_answers_once_its_caller_signed_out() {
+    let me = people().seated[0];
+    let sanctum = home(AllowGate::default());
+    let threads = ScriptedThreads::new(&sanctum);
+    for thread in [own(me), ThreadRef::Shared(people().thread)] {
+        let say = json!({ "thread": thread, "body": "Hi" });
+        let said = async || {
+            let read = events(&sanctum, &threads, me, (thread, 0)).await;
+            read.len()
+        };
+        let (unsaid, asked) = (format!("{thread} 1"), format!("{thread} 2"));
+
+        // Before it is said.
+        let (caller, sign_out) = testing::signed_in(me);
+        let caller = Caller::from(caller);
+        let signs_out = || sign_out.cancel();
+        let call = (&caller, &*unsaid);
+        let class = overtaken(&sanctum, &threads, call, say.clone(), signs_out).await;
+        assert_eq!(class, Class::Unauthenticated);
+        assert_eq!(said().await, 0);
+
+        // It was said, and is asked for again.
+        let first = send(&sanctum, &threads, (me, &asked), say.clone()).await;
+        let (caller, sign_out) = testing::signed_in(me);
+        let caller = Caller::from(caller);
+        let signs_out = || sign_out.cancel();
+        let call = (&caller, &*asked);
+        let class = overtaken(&sanctum, &threads, call, say.clone(), signs_out).await;
+        assert_eq!(class, Class::Unauthenticated);
+        assert_eq!(said().await, 1);
+        // Signed in again, they are told.
+        let again = send(&sanctum, &threads, (me, &asked), say).await;
+        assert_eq!(again.unwrap(), first.unwrap());
+        assert_eq!(said().await, 1);
+    }
+
+    // Nor does it stop what goes on, or read a thread out.
+    let (caller, sign_out) = testing::signed_in(me);
+    let caller = Caller::from(caller);
+    let stop = json!({ "thread": daily(me) });
+    let stop = RawCall::new(to_raw_value(&stop).unwrap().into());
+    let stop = sanctum.gate().admit::<ThreadStop>(&caller, stop).await;
+    let grant = opened(&sanctum, &caller, own(me)).await.unwrap();
+    sign_out.cancel();
+    let stopped = threads.stop(stop.unwrap()).await;
+    assert_eq!(stopped.unwrap_err().class, Class::Unauthenticated);
+    let read = threads.events(grant, None).await.map(drop);
+    assert_eq!(read.unwrap_err().class, Class::Unauthenticated);
+}
+
+#[tokio::test]
+async fn aqua_neither_acts_nor_answers_where_its_caller_sits_no_more() {
+    let me = people().seated[0];
+    let rights = Rights::default();
+    let sanctum = home(AllowGate {
+        rights: rights.clone(),
+        ..AllowGate::default()
+    });
+    let threads = ScriptedThreads::new(&sanctum);
+    let thread = people().thread;
+    let shared = ThreadRef::Shared(thread);
+    let say = json!({ "thread": shared, "body": "Hi" });
+    let first = send(&sanctum, &threads, (me, "k1"), say.clone()).await;
+    assert!(first.is_ok());
+    let caller = person(me);
+    for key in ["k1", "k2"] {
+        let leaves = || rights.unseat(me, thread);
+        let class = overtaken(&sanctum, &threads, (&caller, key), say.clone(), leaves).await;
+        assert_eq!(class, Class::NotFound);
+        rights.seat_again(me, thread);
+        let read = events(&sanctum, &threads, me, (shared, 0)).await;
+        assert_eq!(read.len(), 1);
+    }
 }
 
 #[tokio::test]
