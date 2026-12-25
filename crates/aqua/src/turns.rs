@@ -265,6 +265,13 @@ impl Turns<'_, '_, '_> {
         Ok(Some(id))
     }
 
+    /// Ends the turn `id`, which these rows were entered by, and begins the
+    /// one that answers what was said meanwhile.
+    pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<Option<Carrying>, Refusal> {
+        let turn = self.take(self.turn(id)?, None, vec![TurnEvent::Stop(why)])?;
+        self.begin(turn.thread)
+    }
+
     /// Writes down the run that does the step `of`, which the turn's end
     /// ends.
     pub(crate) fn note(&self, of: &Open, run: RunId) -> Result<(), Refusal> {

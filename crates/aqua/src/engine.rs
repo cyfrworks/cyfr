@@ -12,7 +12,7 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::Poll;
 
-use aqua_core::{BrainEnd, ToolCall, ToolOutcome, TurnEvent, heard};
+use aqua_core::{BrainEnd, StopReason, ToolCall, ToolOutcome, TurnEvent, heard};
 use arca::{AthanorRead, AthanorTx, Head, Lane, Store};
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{Opus, RunEnd, RunState};
@@ -100,14 +100,37 @@ impl Engine {
 
     async fn carry(&self, turn: &Arc<Carrying>, token: &Token) -> Exit {
         let _carries = self.hand.take(Doing::Carrying(turn.turn));
-        match self.steps(turn, token).await {
-            Err(why) if may_pass(&why) => Exit::Fault(why.reason),
-            // Whoever may enter the thread next ends what this leaves.
-            Ok(()) | Err(_) => {
-                turn.leave();
-                Exit::Done
-            }
+        // Before anything is read, so that a right that ends is either
+        // refused there or heard of here.
+        let revoked = self.sanctum.watch_execution(turn.person, turn.standing);
+        let over = match self.steps(turn, &token.or(&revoked)).await {
+            Err(why) if may_pass(&why) => return Exit::Fault(why.reason),
+            Err(why) if why.class != Class::Unauthenticated => Some(StopReason::Abandoned),
+            Ok(()) if !revoked.is_cancelled() => None,
+            Ok(()) | Err(_) => Some(StopReason::StandingEnded),
+        };
+        if let Some(over) = over
+            && let Err(why) = self.gives_up(turn, over).await
+        {
+            return Exit::Fault(why.reason);
         }
+        turn.leave();
+        Exit::Done
+    }
+
+    /// Ends `turn`, which may go on no more, and what it had going. One that
+    /// has ended stays as it did. The rows of somebody the home has let go
+    /// are opened by nothing, and stay as they are.
+    async fn gives_up(&self, turn: &Arc<Carrying>, why: StopReason) -> Result<(), Refusal> {
+        let id = turn.turn;
+        let ended = self.end(turn, turn.fence(), move |turns| turns.give_up(id, why));
+        match ended.await {
+            Ok(Some(Some(next))) => self.start(next),
+            Ok(Some(None) | None) => {}
+            Err(why) if why.class == Class::Unauthenticated => {}
+            Err(why) => return Err(why),
+        }
+        Ok(())
     }
 
     async fn steps(&self, turn: &Arc<Carrying>, token: &Token) -> Result<(), Refusal> {
@@ -193,18 +216,32 @@ impl Engine {
         fence: Generation,
         f: impl FnOnce(&Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<Option<T>, Refusal> {
-        self.write_under(turn, fence, turn.standing, f).await
+        self.write_in(Lane::Normal, turn, fence, turn.standing, f)
+            .await
     }
 
-    async fn write_under<T: Send + 'static>(
+    /// The same, for ending something. It is written before what waits to be
+    /// done, and takes nothing but the person's place in the home: what a
+    /// standing started is ended when that standing acts no more.
+    async fn end<T: Send + 'static>(
         &self,
+        turn: &Arc<Carrying>,
+        fence: Generation,
+        f: impl FnOnce(&Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<Option<T>, Refusal> {
+        self.write_in(Lane::Control, turn, fence, None, f).await
+    }
+
+    async fn write_in<T: Send + 'static>(
+        &self,
+        lane: Lane,
         turn: &Arc<Carrying>,
         fence: Generation,
         standing: Option<StandingId>,
         f: impl FnOnce(&Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<Option<T>, Refusal> {
         let (engine, turn) = (self.clone(), turn.clone());
-        let written = self.store().write(Lane::Normal, move |tx| {
+        let written = self.store().write(lane, move |tx| {
             let (sanctum, step) = (&engine.sanctum, turn.step(fence));
             let grant = sanctum.enter_execution(tx, turn.person, step, standing)?;
             f(&engine.turns(&tx.athanor(&grant)))
@@ -325,7 +362,12 @@ impl Engine {
 
     async fn asks(&self, call: &Call) -> Called {
         let (turn, open) = (&call.turn, &call.open);
-        let step = Caller::Turn(TurnClaim::new(turn.turn, open.fence, turn.person));
+        let step = Caller::Turn(TurnClaim::new(
+            turn.turn,
+            open.fence,
+            turn.person,
+            turn.standing,
+        ));
         let raw = RawCall {
             idem: Some(open.idem.clone()),
             ..call.raw.clone()
@@ -343,17 +385,14 @@ impl Engine {
     }
 
     /// Ends `run`, which nobody wrote down, and closes the turn that ended
-    /// while it was being started. That takes nothing but its person's place
-    /// in the home: neither the session nor the paired chat it was asked by
-    /// need still be there. Whoever has lost that place has no run that goes
-    /// on either, which is Opus's to see to.
+    /// while it was being started. Whoever has lost their place in the home
+    /// has no run that goes on either, which is Opus's to see to.
     async fn closes(&self, call: &Call, run: Option<RunId>) -> Result<(), Refusal> {
         let at = call.open.fence;
         // The turn is still at the step, or its end was the next thing.
         for fence in [Some(at), at.next()].into_iter().flatten() {
             let of = call.open.clone();
-            let closed =
-                self.write_under(&call.turn, fence, None, move |turns| turns.close(&of, run));
+            let closed = self.end(&call.turn, fence, move |turns| turns.close(&of, run));
             match closed.await {
                 Ok(_) => {}
                 Err(why) if why.class == Class::Unauthenticated => {}

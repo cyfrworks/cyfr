@@ -31,7 +31,4 @@ tokio = { workspace = true, features = ["sync"] }
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }
 aqua = { workspace = true, features = ["testkit"] }
-ed25519-dalek.workspace = true
-p256.workspace = true
-prima = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

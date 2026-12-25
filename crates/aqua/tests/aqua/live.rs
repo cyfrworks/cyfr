@@ -4,17 +4,12 @@
 //! A turn under Sanctum's own rows: what becomes of it when the session or
 //! the paired chat it was asked by, or its person's place in the home, ends.
 
-#[path = "../../../sanctum/tests/home/account.rs"]
-#[expect(dead_code, reason = "Sanctum's own tests do more with an account")]
-mod account;
-
 use std::future::poll_fn;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::task::Poll;
 
-use account::{Account, Directory, alice, bob};
 use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer};
 use arca::testkit::opening_in;
 use arca::{Lane, LeaseKeeper};
@@ -29,7 +24,7 @@ use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
     VaultPut,
 };
-use sanctum::testing::{self, FakeCustody, LiveGate, Parts};
+use sanctum::testing::{self, Account, Directory, FakeCustody, LiveGate, Parts, alice, bob};
 use sanctum::{
     Admitted, Caller, Foundation, Outcome, Pairing, RawCall, RawSubject, SessionToken, SignInAnswer,
 };
@@ -204,7 +199,7 @@ async fn answers(home: &Home, answer: &Value, carried: BoxFuture<'static, Exit>)
 }
 
 const ANSWERED: [(u64, &str); 3] = [(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")];
-const LEFT: [(u64, &str); 2] = [(1, "person: Hi"), (2, "Working")];
+const STOPPED: [(u64, &str); 2] = [(1, "person: Hi"), (3, "Stopped")];
 
 #[tokio::test]
 async fn signing_out_ends_the_session_and_not_the_turn_asked_in_it() {
@@ -223,8 +218,8 @@ async fn signing_out_ends_the_session_and_not_the_turn_asked_in_it() {
 }
 
 #[tokio::test]
-async fn a_person_the_home_let_go_has_no_turn_that_goes_on() {
-    for stays in [true, false] {
+async fn whoever_the_home_lets_go_has_nobody_waiting_on_a_turn() {
+    for archived in [true, false] {
         let script = Scripted::default()
             .then(Ok(RunState::Running))
             .then(Ok(RunState::Running));
@@ -233,38 +228,31 @@ async fn a_person_the_home_let_go_has_no_turn_that_goes_on() {
         say(&home, &me, "Hi").await;
         let mut carried = home.carried().unwrap();
         assert_eq!(until_it_waits(&mut carried).await, None);
-        if !stays {
-            testing::deny(&home.sanctum, me.person().unwrap()).await;
+        let person = me.person().unwrap();
+        if archived {
+            testing::archive(&home.sanctum, person).await;
+        } else {
+            testing::deny(&home.sanctum, person).await;
         }
-        home.answers(0, &reads_a_page()).await;
-        // Its brain asked for a page: who stays is got it.
-        let expected = if stays { None } else { Some(Exit::Done) };
-        assert_eq!(until_it_waits(&mut carried).await, expected);
-        assert_eq!(home.runs.started().len(), if stays { 2 } else { 1 });
+        // Nothing else happens in the home. Its rows are opened by nothing.
+        assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+        assert_eq!(home.runs.started().len(), 1);
     }
 }
 
 #[tokio::test]
-async fn a_turn_asked_by_a_chat_goes_on_only_while_the_chat_is_paired() {
-    for paired in [true, false] {
-        let (home, teller) = live(Scripted::default().then(Ok(RunState::Running)));
-        let (me, token) = signs_in(&home, &alice()).await;
-        let (channel, chat) = chat(&home, &teller, &me).await;
-        let thread = say(&home, &chat, "Hi").await;
-        let mut carried = home.carried().unwrap();
-        assert_eq!(until_it_waits(&mut carried).await, None);
-        if paired {
-            // It never was the browser's.
-            let people = home.sanctum.people();
-            people.sign_out(&token, ORIGIN).await.unwrap();
-        } else {
-            testing::stop(&home.sanctum, channel, true).await;
-        }
-        answers(&home, &says("Hello."), carried).await;
-        let (me, _) = signs_in(&home, &alice()).await;
-        let expected = if paired { lines(ANSWERED) } else { lines(LEFT) };
-        assert_eq!(read(&home, &me, thread).await, expected);
-    }
+async fn a_turn_asked_by_a_chat_is_none_of_the_browsers() {
+    let (home, teller) = live(Scripted::default().then(Ok(RunState::Running)));
+    let (me, token) = signs_in(&home, &alice()).await;
+    let (_, chat) = chat(&home, &teller, &me).await;
+    let thread = say(&home, &chat, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let people = home.sanctum.people();
+    people.sign_out(&token, ORIGIN).await.unwrap();
+    answers(&home, &says("Hello."), carried).await;
+    let (me, _) = signs_in(&home, &alice()).await;
+    assert_eq!(read(&home, &me, thread).await, lines(ANSWERED));
 }
 
 #[tokio::test]
@@ -288,10 +276,93 @@ async fn the_next_turn_goes_by_whoever_asked_what_it_answers() {
         (3, "person: Ho"),
         (4, "aqua: Hello."),
         (5, "Answered"),
-        (6, "Working"),
+        (7, "Stopped"),
     ];
     assert_eq!(read(&home, &me, thread).await, lines(expected));
     assert_eq!(home.runs.started().len(), 1);
+}
+
+#[tokio::test]
+async fn a_chat_that_is_paused_or_revoked_ends_the_turn_it_asked_for_and_its_run() {
+    for for_good in [true, false] {
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Hello yourself.")));
+        let (home, teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        let (channel, chat) = chat(&home, &teller, &me).await;
+        let thread = say(&home, &chat, "Hi").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        // Its person says something too, which waits for the turn's end.
+        say(&home, &me, "Hello").await;
+        assert!(home.begun().is_none());
+
+        // Nothing else happens in the home.
+        testing::stop(&home.sanctum, channel, for_good).await;
+        assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+        let brain = home.runs.view(home.runs.started()[0].run).unwrap();
+        assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
+        // What the chat did not ask is answered.
+        home.carry().await;
+        let expected = [
+            (1, "person: Hi"),
+            (3, "person: Hello"),
+            (4, "Stopped"),
+            (6, "aqua: Hello yourself."),
+            (7, "Answered"),
+        ];
+        assert_eq!(read(&home, &me, thread).await, lines(expected));
+    }
+}
+
+#[tokio::test]
+async fn a_chat_revoked_before_the_gate_has_its_call_gets_no_tool() {
+    for before_the_brain in [true, false] {
+        let script = Scripted::default()
+            .then(ended(&reads_a_page()))
+            .then(Ok(RunState::Running));
+        let (home, teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        let (channel, chat) = chat(&home, &teller, &me).await;
+        let thread = say(&home, &chat, "Hi").await;
+        // The turn has read its step, and the Gate has not seen the call.
+        let sanctum = home.sanctum.clone();
+        let revokes: Meanwhile =
+            Box::new(move || Box::pin(async move { testing::stop(&sanctum, channel, true).await }));
+        if before_the_brain {
+            home.before([Some(revokes)]);
+        } else {
+            home.before([None, Some(revokes)]);
+        }
+        home.carry().await;
+        let started = home.runs.started();
+        let functions: Vec<_> = started.iter().map(|run| run.function.as_str()).collect();
+        let brain = [prima::model::CHAT];
+        assert_eq!(functions, if before_the_brain { &[][..] } else { &brain });
+        assert_eq!(read(&home, &me, thread).await, lines(STOPPED));
+        // It was the Gate that refused.
+        let decided = testing::decided(&home.sanctum).await;
+        let refused = decided.iter().rfind(|it| it.named == "run.start").unwrap();
+        assert_eq!(refused.ended, Some(Err(Class::Unauthenticated)));
+    }
+}
+
+#[tokio::test]
+async fn a_chat_revoked_while_its_run_is_being_started_leaves_none() {
+    let (home, teller) = live(Scripted::default().then(Ok(RunState::Running)));
+    let (me, _) = signs_in(&home, &alice()).await;
+    let (channel, chat) = chat(&home, &teller, &me).await;
+    let thread = say(&home, &chat, "Hi").await;
+    let sanctum = home.sanctum.clone();
+    let revokes: Meanwhile =
+        Box::new(move || Box::pin(async move { testing::stop(&sanctum, channel, true).await }));
+    home.meanwhile([Some(revokes)]);
+    home.carry().await;
+    home.settles().await;
+    let brain = home.runs.view(home.runs.started()[0].run).unwrap();
+    assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
+    assert_eq!(read(&home, &me, thread).await, lines(STOPPED));
 }
 
 /// `me`'s stop of `thread`, let through and not yet made.
@@ -300,8 +371,6 @@ async fn stop(home: &Home, me: &Caller, thread: ThreadId) -> Admitted<ThreadStop
     let gate = home.sanctum.gate();
     gate.admit::<ThreadStop>(me, args).await.unwrap()
 }
-
-const STOPPED: [(u64, &str); 2] = [(1, "person: Hi"), (3, "Stopped")];
 
 /// A home in a file, and the turn of a message its brain answers at once,
 /// which nobody carries on yet.

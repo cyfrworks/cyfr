@@ -50,6 +50,8 @@ struct Owners {
     of: OnceLock<(Arc<Sanctum>, Arc<Opus>)>,
     /// For the next calls, in order: none for one that is only answered.
     meanwhile: Mutex<VecDeque<Option<Meanwhile>>>,
+    /// The same, before the Gate has the call.
+    before: Mutex<VecDeque<Option<Meanwhile>>>,
 }
 
 impl Handlers for Owners {
@@ -58,7 +60,11 @@ impl Handlers for Owners {
         let (sanctum, opus) = self.of.get().expect("a home has its owners");
         let (first, repeat) = (opus.clone(), opus.clone());
         let meanwhile = self.meanwhile.lock().unwrap().pop_front().flatten();
+        let before = self.before.lock().unwrap().pop_front().flatten();
         Box::pin(async move {
+            if let Some(before) = before {
+                before().await;
+            }
             let gate = sanctum.gate();
             let outcome = gate.answer::<RunStart>(
                 &call.caller,
@@ -244,6 +250,11 @@ impl Home {
     /// What happens in the next calls, between their start and their answer.
     pub(crate) fn meanwhile(&self, next: impl IntoIterator<Item = Option<Meanwhile>>) {
         self.owners.meanwhile.lock().unwrap().extend(next);
+    }
+
+    /// What happens as the next calls come, before the Gate has them.
+    pub(crate) fn before(&self, next: impl IntoIterator<Item = Option<Meanwhile>>) {
+        self.owners.before.lock().unwrap().extend(next);
     }
 
     async fn stop(&self, who: PersonId, thread: ThreadId) -> Result<ThreadStopAnswer, Refusal> {
@@ -502,7 +513,7 @@ async fn only_the_step_a_turn_is_at_may_call() {
     let thread = home.say("k1", "Hi").await;
     let id = turn(&home, thread).await;
     let calls = async |who, fence: u64| {
-        let claim = TurnClaim::new(id, Generation::new(fence).unwrap(), who);
+        let claim = TurnClaim::new(id, Generation::new(fence).unwrap(), who, None);
         let step = Caller::Turn(claim);
         let args = json!({ "entry": "r:local.http", "function": "api#read", "input": {} });
         let name = OpName::parse("run.start").unwrap();
@@ -894,8 +905,8 @@ async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
     let mut carried = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut carried).await, None);
     home.rights.deny(me());
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
     home.answers(0, &reads_a_page()).await;
-    assert_eq!(carried.await, Exit::Done);
     // Its brain asked for a page, and nobody got it or wrote that down.
     assert_eq!(home.runs.started().len(), 1);
     assert_eq!(home.fence(me(), turn).await, Some(2));
