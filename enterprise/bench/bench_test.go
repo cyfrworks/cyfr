@@ -18,7 +18,9 @@ package bench
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"slices"
@@ -127,7 +129,16 @@ func TestWhatAnOpenHomeHasOfMemory(t *testing.T) {
 	var private []int
 	for _, home := range n.Homes {
 		_, answer := visit(t, n, home)
-		private = append(private, privateKB(t, answer.PID))
+		kb, err := privateKB(answer.PID)
+		if errors.Is(err, fs.ErrPermission) {
+			// As root without CAP_SYS_PTRACE, of a home that is another user's.
+			t.Logf("private memory is not this test's to read, and is not said: %v", err)
+			return
+		}
+		if err != nil || kb == 0 {
+			t.Fatalf("%s has %d kB to itself, %v", home.Host, kb, err)
+		}
+		private = append(private, kb)
 	}
 	slices.Sort(private)
 	t.Logf("%d open homes, each this test's own program: private memory p50 %.1f MB, most %.1f MB",
@@ -135,26 +146,22 @@ func TestWhatAnOpenHomeHasOfMemory(t *testing.T) {
 }
 
 // privateKB is what the process has in memory that no other has too.
-func privateKB(t *testing.T, pid int) (sum int) {
-	t.Helper()
+func privateKB(pid int) (sum int, err error) {
 	text, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", pid))
 	if err != nil {
-		t.Fatal(err)
+		return 0, err
 	}
 	for line := range strings.Lines(string(text)) {
 		words := strings.Fields(line)
 		if len(words) == 3 && (words[0] == "Private_Clean:" || words[0] == "Private_Dirty:") {
 			kb, err := strconv.Atoi(words[1])
 			if err != nil {
-				t.Fatal(err)
+				return 0, err
 			}
 			sum += kb
 		}
 	}
-	if sum == 0 {
-		t.Errorf("process %d has nothing to itself", pid)
-	}
-	return sum
+	return sum, nil
 }
 
 // filesystem is what the folder is on, by name where it is a usual one.

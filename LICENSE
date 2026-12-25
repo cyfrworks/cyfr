@@ -6,13 +6,14 @@ CYFR's own code and documentation are licensed under the **Apache License
 Third parties' code and media in the tree, such as vendored libraries and
 fonts, keep the licenses they carry.
 
-The repository has one zone reserved for the **Functional Source License,
+The repository has two zones reserved for the **Functional Source License,
 Version 1.1, Apache 2.0 Future License** (FSL-1.1-Apache-2.0):
-`apps/enterprise/`, which holds the hosting application, the software
-that runs many CYFRs for others.
+`apps/enterprise/`, which holds the hosting application, and
+`enterprise/`, which holds the hosting daemon. Each is software that runs
+many CYFRs for others.
 
-The boundary is the application directory: CYFR's own code and
-documentation under `apps/enterprise/` is FSL-1.1-Apache-2.0, and
+The boundary is the directory: CYFR's own code and documentation under
+`apps/enterprise/` and under `enterprise/` are FSL-1.1-Apache-2.0, and
 everywhere else they are Apache-2.0. The source files
 `.github/workflows/license-lint.yml` checks carry an in-band
 `SPDX-License-Identifier` header (there is no `REUSE.toml`), and that

@@ -35,11 +35,11 @@ holds each rule to a case, and runs this on the checkout itself.
    `ARG CYFR_RELEASE=cyfr`. The two-licence value anywhere else fails.
 6. Nothing Apache-2.0 depends on a zone: no file of DEPENDENTS' folders,
    outside the zones, that is of READ_TYPES
-   - quotes a path that leads from its own folder, or a Rust file from its
-     crate's, into a zone, with or without a `file:`, `link:`, `portal:` or `workspace:`
-     before it: what Cargo.toml, a Rust include, package.json, tsconfig.json,
-     a JavaScript or TypeScript import, mix.exs or a contract's $ref would
-     reach one by;
+   - holds a path with a step back in it, quoted or not and whatever is
+     before it, that leads from its own folder, or a Rust file from its
+     crate's, into a zone: what Cargo.toml, a Rust include, package.json,
+     tsconfig.json, a JavaScript or TypeScript import, a stylesheet's url(),
+     mix.exs or a contract's $ref would reach one by;
    - imports GO_MODULE or a package of it (.go), or names it or a path into a
      zone in go.mod or go.work;
    - names the application :enterprise in a mix.exs, or takes in a module of
@@ -48,7 +48,7 @@ holds each rule to a case, and runs this on the checkout itself.
 
 What it deliberately does not do: it reads no comment or string for a
 header, so one below line five, or after code, is missing; for rule 6 a
-quoted path in a comment counts, and an Elixir module that is only called by
+path in a comment counts, and a Go import in one does not, and an Elixir module that is only called by
 its whole name does not, which Cyfr.BoundariesTest finds in what was
 compiled; it reads a Dockerfile
 stage only by its FROM line's name, so an inherited label does not count
@@ -93,10 +93,13 @@ READ_TYPES = (".go", "go.mod", "go.work", ".rs", ".toml", ".json", ".js", ".mjs"
               ".tsx", ".css", ".ex", ".exs", ".yaml", ".yml")
 # The one thing in a zone that has a name of its own to be asked for by.
 GO_MODULE = "github.com/cyfrworks/cyfr/enterprise"
-GO_IMPORTS = re.compile(r"^[ \t]*import[ \t]*(?:\(([^)]*)\)|([^\n(]*))", re.MULTILINE)
-GO_QUOTED = re.compile(r'"([^"\n]*)"|`([^`]*)`')
-QUOTED = re.compile(r"""\"((?:[^"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)'|`([^`\n]*)`""")
-PATH_SAID = re.compile(r"^(?:(?:file|link|portal|workspace):(?://)?)?/?(\.{1,2}/.*)$")
+# What of a Go file is no code, each to its end: a comment, and a string.
+GO_COMMENT = r"//[^\n]*|/\*.*?\*/"
+GO_STRING = r'"(?:[^"\\\n]|\\.)*"|`[^`]*`|\'(?:[^\'\\\n]|\\.)*\''
+GO_ASIDE = re.compile(f"({GO_COMMENT})|({GO_STRING})", re.DOTALL)
+GO_IMPORTS = re.compile(r"(?:^|;)[ \t]*import\b\s*(?:\(([^)]*)\)|([^\n;(]*))", re.MULTILINE)
+# A path, by the letters one has, whatever is before it and after it.
+PATH_SAID = re.compile(r"[\w.@~+*$%/-]+")
 ELIXIR_APP = re.compile(r"(?<![\w:]):enterprise\b")
 ELIXIR_TAKES = re.compile(r"^\s*(?:alias|import|require|use)[\s(]+Enterprise\b", re.MULTILINE)
 
@@ -204,6 +207,19 @@ def into_zone(folders, said):
     return any((os.path.normpath(os.path.join(folder, said)) + "/").startswith(ZONES) for folder in folders)
 
 
+def go_imports(text):
+    """What a Go file imports, each with where it is said."""
+    # Its comments are blank, and in its strings nothing looks like code; what
+    # is left is where it was.
+    blank = lambda said: re.sub(r"[^\n]", " ", said)
+    code = GO_ASIDE.sub(lambda m: blank(m.group()) if m.group(1) else m.group()[0] + blank(m.group()[1:-1]) + m.group()[-1], text)
+    for block in GO_IMPORTS.finditer(code):
+        part = 1 if block.group(1) is not None else 2
+        for one in re.finditer(r"([\"`])[\s]*\1", block.group(part)):
+            start, end = block.start(part) + one.start(), block.start(part) + one.end()
+            yield start, text[start + 1 : end - 1]
+
+
 def dependencies(path, text, folders):
     """What the file depends on in a zone, as (line, what), each found once."""
     found = {}
@@ -217,16 +233,16 @@ def dependencies(path, text, folders):
                     found.setdefault(n, word)
         return sorted(found.items())
     if path.endswith(".go"):
-        for block in GO_IMPORTS.finditer(text):
-            part = 1 if block.group(1) is not None else 2
-            for one in GO_QUOTED.finditer(re.sub(r"//[^\n]*", lambda m: " " * len(m.group()), block.group(part))):
-                said = one.group(1) or one.group(2) or ""
-                if go_module(said):
-                    found.setdefault(at(block.start(part) + one.start()), said)
-    for one in QUOTED.finditer(text):
-        path_said = PATH_SAID.match(next((g for g in one.groups() if g is not None), ""))
-        if path_said and into_zone(folders, path_said.group(1)):
-            found.setdefault(at(one.start()), one.group())
+        for start, said in go_imports(text):
+            if go_module(said):
+                found.setdefault(at(start), said)
+    for n, line in enumerate(text.splitlines(), 1):
+        if "enterprise" not in line:  # Which every path into a zone has in it.
+            continue
+        # JSON may have a slash as `\\/`.
+        for one in PATH_SAID.findall(line.replace("\\/", "/")):
+            if ".." in one.split("/") and into_zone(folders, one.lstrip("/")):
+                found.setdefault(n, one)
     if name == "mix.exs":
         for one in ELIXIR_APP.finditer(text):
             found.setdefault(at(one.start()), one.group())

@@ -64,7 +64,9 @@ type Answer struct {
 	Activation string
 	Generation int64
 	UID, GID   int
-	Groups     []int
+	// Session and Group are its session's number and its process group's.
+	Session, Group int
+	Groups         []int
 	// Status is its /proc/self/status, by name.
 	Status map[string]string
 
@@ -484,6 +486,7 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groups, _ := os.Getgroups()
+	session, _ := unix.Getsid(0)
 	status, _ := os.ReadFile("/proc/self/status")
 	about := map[string]string{}
 	for line := range strings.Lines(string(status)) {
@@ -493,7 +496,7 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(Answer{
 		Home: h.told.HomeID, PID: os.Getpid(), Activation: h.activation, Generation: h.generation,
-		UID: os.Getuid(), GID: os.Getgid(), Groups: groups, Status: about,
+		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: about,
 		Method: r.Method, Host: r.Host, URI: r.RequestURI, Header: r.Header, Body: string(body),
 	})
 }

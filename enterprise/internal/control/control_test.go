@@ -103,6 +103,33 @@ func TestAContractThatIsNotTheOneKnownDoesNotRead(t *testing.T) {
 			c["ends"] = bytes.Replace(c["ends"], []byte("true"), []byte("false"), 1)
 			c["ends"] = bytes.Replace(c["ends"], []byte(`"why":"stalled","code":70,"exit_line":false`), []byte(`"why":"stalled","code":70,"exit_line":true`), 1)
 		},
+		"the end that says exit by another name": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"drained"`), []byte(`"emptied"`), 1)
+		},
+		"an end the fake home has by another name": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"supervisor_gone"`), []byte(`"unheard"`), 1)
+		},
+		"an end that does not say whether it says exit": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"code":70,"exit_line":false`), []byte(`"code":70`), 1)
+		},
+		"null for whether it does": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"exit_line":false`), []byte(`"exit_line":null`), 1)
+		},
+		"a description that does not say whether it opens a home": func(c map[string]json.RawMessage) {
+			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"opens":false,`), nil, 1)
+		},
+		"null for whether that does": func(c map[string]json.RawMessage) {
+			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"opens":false`), []byte(`"opens":null`), 1)
+		},
+		"one that does not say whether it is hosted": func(c map[string]json.RawMessage) {
+			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"hosted":false,`), nil, 1)
+		},
+		"a user of whom it does not say whether they are let in": func(c map[string]json.RawMessage) {
+			c["home_socket"] = bytes.Replace(c["home_socket"], []byte(`,"let_in":false`), nil, 1)
+		},
+		"an end that is no object": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`[`), []byte(`["drained",`), 1)
+		},
 		"nobody who says exit": func(c map[string]json.RawMessage) {
 			c["ends"] = bytes.ReplaceAll(c["ends"], []byte("true"), []byte("false"))
 		},
@@ -120,8 +147,15 @@ func TestAContractThatIsNotTheOneKnownDoesNotRead(t *testing.T) {
 		},
 		"a section that is empty": func(c map[string]json.RawMessage) { c["lines"] = json.RawMessage("[]") },
 	} {
-		if parse(change) == nil {
-			t.Errorf("it reads with %s", what)
+		// The change is one, or nothing would be tested.
+		var changed bool
+		err := parse(func(c map[string]json.RawMessage) {
+			before := fmt.Sprintf("%s", c)
+			change(c)
+			changed = fmt.Sprintf("%s", c) != before
+		})
+		if err == nil || !changed {
+			t.Errorf("it reads with %s: changed: %v", what, changed)
 		}
 	}
 	// As text, since no map has a name twice.

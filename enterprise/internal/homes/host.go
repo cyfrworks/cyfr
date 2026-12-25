@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -131,9 +132,10 @@ func (h *Host) Start(row store.Home) (Process, error) {
 	for fd, file := range map[int]*os.File{control.DescriptionFD: description, control.ListenerFD: listener, control.StatusFD: said} {
 		cmd.ExtraFiles[fd-3] = file
 	}
-	// A group of its own: a terminal's interrupt is cyfr-hostd's alone, which
-	// then closes the homes, and what a home leaves behind is found by it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A session of its own, and with it a group: it has no terminal, whose
+	// interrupt is cyfr-hostd's alone, which then closes the homes, and what a
+	// home leaves behind is found by its group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if !h.OneUser {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(by.cyfrd), Gid: uint32(by.group)}
 	}
@@ -201,14 +203,19 @@ func listen(path string) (*os.File, error) {
 	return socket, nil
 }
 
+// Go opens the file of this machine's time zone the first time it writes a
+// local time, and leaves it open for whatever is started in that moment. Here
+// that is before any home can be. It opens nothing else so.
+func init() { _, _ = time.Now().Zone() }
+
+// starting has one home be started at a time.
+var starting sync.Mutex
+
 // start starts cmd with no way to a privilege it is not given, and with
 // nothing open that it is not handed.
 func start(cmd *exec.Cmd) error {
-	// What this process was itself started with may have been left open for
-	// whatever it starts.
-	if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
-		return fmt.Errorf("closing what a home is not handed: %w", err)
-	}
+	starting.Lock()
+	defer starting.Unlock()
 	started := make(chan error, 1)
 	go func() {
 		// A process has what the thread has that starts it. This one is given
@@ -216,6 +223,12 @@ func start(cmd *exec.Cmd) error {
 		runtime.LockOSThread()
 		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 			started <- fmt.Errorf("refusing new privileges: %w", err)
+			return
+		}
+		// What this process was itself started with may have been left open for
+		// whatever it starts. Last, so that little can be opened after it.
+		if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+			started <- fmt.Errorf("closing what a home is not handed: %w", err)
 			return
 		}
 		started <- cmd.Start()

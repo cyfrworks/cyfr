@@ -86,7 +86,7 @@ type Contract struct {
 	DescriptionsRefused []struct {
 		Names       string          `json:"names"`
 		Why         string          `json:"why"`
-		CameBy      int             `json:"came_by"`
+		CameBy      int             `json:"came_by,omitempty"`
 		Description json.RawMessage `json:"description"`
 	} `json:"descriptions_refused"`
 	DescriptionsUnread []struct {
@@ -154,6 +154,12 @@ func Parse(text []byte) (*Contract, error) {
 	return contract, contract.holds()
 }
 
+// fakeEnds are the ends the fake home has by itself, which it asks for by
+// name.
+var fakeEnds = []string{
+	"drained", "supervisor_gone", "stopped_before_open", "usage", "description_refused", "restore_barred", "corrupt", "panicked", "stalled",
+}
+
 // holds is whether what the contract says of one thing agrees with what it
 // says of another.
 func (c *Contract) holds() error {
@@ -170,7 +176,12 @@ func (c *Contract) holds() error {
 			return fmt.Errorf("a home that ends with %d, %s, said exit", end.Code, end.Why)
 		}
 	}
-	if says != 1 || !c.end("drained").ExitLine {
+	for _, why := range fakeEnds {
+		if !whys[why] {
+			return fmt.Errorf("the contract has no end that is %s", why)
+		}
+	}
+	if says != 1 || !c.SaysExit("drained") {
 		return errors.New("a home that drained is the one that says exit")
 	}
 	opens := 0
@@ -188,11 +199,16 @@ func (c *Contract) holds() error {
 }
 
 // named fails where an object of what was read has a name that is another
-// than the one it is read for in as: encoding/json takes one in capitals for
-// it too.
+// than the one it is read for in as, lacks one, or has null for what is no
+// pointer: encoding/json takes one in capitals for it too, and for the other
+// two what a field is before it is read, which is also something to say. A
+// name may be left out that is `omitempty` in as.
 func named(as reflect.Type, read any, at string) error {
 	switch as.Kind() {
 	case reflect.Pointer:
+		if read == nil {
+			return nil
+		}
 		return named(as.Elem(), read, at)
 	case reflect.Slice:
 		items, _ := read.([]any)
@@ -203,12 +219,24 @@ func named(as reflect.Type, read any, at string) error {
 		}
 	case reflect.Struct:
 		names := map[string]reflect.Type{}
+		members, isObject := read.(map[string]any)
+		if !isObject {
+			return fmt.Errorf("%s is no object", at)
+		}
 		for _, field := range reflect.VisibleFields(as) {
-			if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "" {
-				names[name] = field.Type
+			name, how, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "" {
+				continue
+			}
+			names[name] = field.Type
+			member, there := members[name]
+			if !there && how != "omitempty" {
+				return fmt.Errorf("%s has no %q", at, name)
+			}
+			if there && member == nil && field.Type.Kind() != reflect.Pointer {
+				return fmt.Errorf("%s has null for its %q", at, name)
 			}
 		}
-		members, _ := read.(map[string]any)
 		for name, member := range members {
 			as, known := names[name]
 			if !known {

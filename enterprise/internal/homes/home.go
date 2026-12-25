@@ -63,6 +63,9 @@ type life struct {
 	opened, dismissed, over chan struct{}
 	// stirred has the goroutine look at whether the home is quiet.
 	stirred chan struct{}
+	// deadline is when the home is to be open by, which its goroutine alone
+	// reads: its start is of that time too.
+	deadline time.Time
 
 	// These are the home's mu's. process is there once the home is open.
 	process Process
@@ -77,9 +80,9 @@ type life struct {
 	rests  bool
 	since  time.Time
 
-	// These are set before over is closed: why it did not end as it was told
-	// to, if it did not, and what to say to whom it did not open for.
-	why     error
+	// These are set before over is closed: how it ended, and what to say to
+	// whom it did not open for.
+	end     ending
 	refused *Refused
 }
 
@@ -311,30 +314,51 @@ func (h *Home) release() error {
 	return nil
 }
 
-// close drains the home, and answers once nothing of it is left. One that
-// cannot be written down as draining goes on as it was, unless it must end.
+// close drains the home, and answers once nothing of it is left and that is
+// written down. One that cannot be written down as draining goes on as it
+// was, unless it must end.
 func (h *Home) close(ctx context.Context, must bool) error {
 	h.mu.Lock()
 	h.stay()
 	now := h.life
-	var err error
-	switch {
-	case now == nil:
-	case now.gone:
-		now.told, err = true, errUnwritten
-	default:
-		err = h.dismiss(now, must)
+	if now == nil {
+		h.mu.Unlock()
+		return nil
 	}
+	if now.gone {
+		// How it ended is said by now, and nobody asks for it any more.
+		now.told = true
+		h.mu.Unlock()
+		return h.settle(now)
+	}
+	err := h.dismiss(now, must)
 	h.mu.Unlock()
-	if now == nil || err != nil {
+	if err != nil {
 		return err
 	}
 	select {
 	case <-now.over:
-		return now.why
+		return errors.Join(now.end.why, h.settle(now))
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// settle writes down the end of a life that is over, where that failed
+// before and nobody has since. Whether its operator has to see to the home is
+// in it too: a node that stops has this one more try, and the next node would
+// open a home that is written down as awake.
+func (h *Home) settle(now *life) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !now.gone {
+		return nil
+	}
+	if err := h.ended(now); err != nil {
+		return errors.Join(errUnwritten, err)
+	}
+	now.gone = false
+	return nil
 }
 
 // dismiss has the life end, which lets nobody in from here on. An open home
@@ -372,27 +396,23 @@ func (h *Home) live(now *life) {
 	default:
 		log.Warn("closed", "why", end.why, "then", end.then)
 	}
-	for first := true; ; first = false {
-		h.mu.Lock()
-		err := h.ended(now, end)
-		if first {
-			now.gone, now.why, now.refused = err != nil, errors.Join(end.why, err), h.shut()
-			if err != nil {
-				now.refused = errUnwritten
-				log.Error("a home stays shut until its end is written down", "why", err)
-			} else if now.refused == nil {
-				now.refused = &Refused{"the home did not open", soon}
-			}
-			close(now.over)
-		}
-		h.mu.Unlock()
-		if err == nil {
-			return
-		}
+	h.mu.Lock()
+	now.end = end
+	err := h.ended(now)
+	if now.gone, now.refused = err != nil, h.shut(); err != nil {
+		now.refused = errUnwritten
+		log.Error("a home stays shut until its end is written down", "why", err)
+	} else if now.refused == nil {
+		now.refused = &Refused{"the home did not open", soon}
+	}
+	close(now.over)
+	h.mu.Unlock()
+	for err != nil {
 		select {
 		case <-time.After(soon):
+			err = h.settle(now)
 		case <-h.node.stopped:
-			return // The next node reads the row as closed.
+			return // Whoever stops the node settles it.
 		}
 	}
 }
@@ -400,7 +420,8 @@ func (h *Home) live(now *life) {
 // ended has the home closed, and is what is done with it then. It is called
 // with mu, so that whoever closes the home or stops the node does so before
 // it, and is heeded here, or after it, and undoes what is done here.
-func (h *Home) ended(now *life, end ending) error {
+func (h *Home) ended(now *life) error {
+	end := now.end
 	err := h.to(Ended, func(store.State) error { return h.node.Rows.Closed(h.row.ID, end.said) })
 	if err != nil {
 		return err
@@ -464,6 +485,7 @@ type ending struct {
 // run starts the home's process and answers once it is gone.
 func (h *Home) run(now *life) (end ending) {
 	node, id, began := h.node, h.row.ID, time.Now()
+	now.deadline = began.Add(node.WakeWithin)
 	process, err := node.Machine.Start(h.row)
 	if err != nil {
 		return ending{then: control.BackOff, why: fmt.Errorf("it did not start: %w", err)}
@@ -479,7 +501,7 @@ func (h *Home) run(now *life) (end ending) {
 		answered   = make(chan error, 1)
 		lines      = process.Lines()
 		dismissed  = now.dismissed
-		awake      = time.NewTimer(node.WakeWithin)
+		awake      = time.NewTimer(time.Until(now.deadline))
 		quiet      = time.NewTimer(node.Quiet)
 		silent     <-chan time.Time
 		drained    <-chan time.Time
@@ -573,6 +595,10 @@ func (h *Home) run(now *life) (end ending) {
 		if end.then == control.Wait {
 			end.then = control.BackOff
 		}
+	case !told && opened.IsZero() && end.then == control.Wait:
+		// Whoever waited for it asks again, and would have it started each
+		// time: with 0 or not, it does not open.
+		end.then, end.why = control.BackOff, fmt.Errorf("it ended %s before it was open, and nobody told it to", exit)
 	case !told || end.then != control.Wait:
 		end.why = fmt.Errorf("it ended %s", exit)
 	}
@@ -581,11 +607,12 @@ func (h *Home) run(now *life) (end ending) {
 }
 
 // opens lets people in, unless it is too late for that: a home that was told
-// to end, or had its time, is not even written down as open.
+// to end, or had its time, is not even written down as open. Its time is up
+// by the clock, whether or not anybody has come to say so yet.
 func (h *Home) opens(now *life, process Process, activation string) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if now.late {
+	if now.late || !time.Now().Before(now.deadline) {
 		return false, nil
 	}
 	err := h.to(Answered, func(store.State) error { return h.node.Rows.Opened(h.row.ID, activation) })

@@ -107,6 +107,8 @@ type machine struct {
 	started chan *fake
 	starts  []func(*fake)
 	fails   error
+	// slow is how long it takes to start one.
+	slow time.Duration
 	// here is who is at the home's socket.
 	here atomic.Pointer[fake]
 }
@@ -123,6 +125,7 @@ func (m *machine) Unmake(store.Home) error {
 
 func (m *machine) Start(store.Home) (Process, error) {
 	m.did("start")
+	time.Sleep(m.slow)
 	if m.fails != nil {
 		return nil, m.fails
 	}
@@ -152,6 +155,8 @@ type fake struct {
 	exit    control.Exit
 	// away is a home that takes no connection.
 	away atomic.Bool
+	// dawdles has the node be long in looking once it has heard what there is.
+	dawdles atomic.Bool
 	// peer is the home's end of its last connection.
 	peer atomic.Pointer[net.Conn]
 	// dialed is what happens, once, to whoever is about to connect.
@@ -160,8 +165,15 @@ type fake struct {
 
 func (p *fake) Lines() <-chan control.Line { return p.lines }
 func (p *fake) Unheard() error             { return p.unheard }
-func (p *fake) Ended() <-chan struct{}     { return p.ended }
-func (p *fake) Exit() control.Exit         { return p.exit }
+
+// Ended is asked for each time the node looks at all there is of the home.
+func (p *fake) Ended() <-chan struct{} {
+	if len(p.lines) == 0 && p.dawdles.CompareAndSwap(true, false) {
+		time.Sleep(2 * WakeWithin)
+	}
+	return p.ended
+}
+func (p *fake) Exit() control.Exit { return p.exit }
 
 func (p *fake) Answers(ctx context.Context) error {
 	select {
@@ -616,7 +628,8 @@ func TestAHomeThatWasNotLetInIsTriedAgainByItself(t *testing.T) {
 // However often it is asked for, a home that cannot open is started as often
 // as its back-off has it.
 func TestRequestsForAHomeThatCannotOpenDoNotStartItEachTime(t *testing.T) {
-	for _, code := range []int{70, 75} {
+	// Nor does one that ends with 0, where nobody told it to.
+	for _, code := range []int{70, 75, 0} {
 		on(t, func(b bench) {
 			for range 6_000 {
 				b.refused()
@@ -1260,10 +1273,52 @@ func TestANodeThatStopsEndsWhatItCannotWriteOf(t *testing.T) {
 		if err := b.node.Stop(t.Context()); err == nil || !strings.Contains(err.Error(), "disk is full") {
 			t.Errorf("it stopped with %v", err)
 		}
-		b.did("row draining", "terminate", "row closed 7, not due")
+		// Its end once as it came, and once more as the node stops.
+		b.did("row draining", "terminate", "row closed 7, not due", "row closed 7, not due")
 		time.Sleep(time.Hour)
 		b.did()
 	})
+}
+
+// A home may have ended a moment before the node stops, and not be written
+// down as it did. Then that is made up for, or the node says that it was not.
+func TestANodeThatStopsWritesDownWhatWasNotYet(t *testing.T) {
+	for code, closed := range map[int]string{70: "row closed 0", 75: "row closed 0", 76: "row closed 0, reported", 78: "row closed 0, reported"} {
+		for _, mended := range []bool{true, false} {
+			synctest.Test(t, func(t *testing.T) {
+				b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, ends(code))
+				b.rows.breaks("row closed")
+				b.refused()
+				b.did("row waking", "start", closed)
+				if mended {
+					b.rows.breaks()
+				}
+				err := b.node.Stop(t.Context())
+				b.did(closed)
+				if mended && err != nil || !mended && !errors.Is(err, errUnwritten) {
+					t.Errorf("%d: it stopped with %v", code, err)
+				}
+				if mended {
+					b.is(store.Closed)
+				}
+				time.Sleep(time.Hour)
+				b.did()
+			})
+		}
+	}
+	// So does an operator who closes it, who need not wait for the next try.
+	on(t, func(b bench) {
+		b.rows.breaks("row closed")
+		b.refused()
+		b.rows.breaks()
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			b.Errorf("it closed with %v", err)
+		}
+		b.is(store.Closed)
+		b.take()
+		time.Sleep(time.Hour)
+		b.did()
+	}, ends(75))
 }
 
 // What a home says of being ready may come too late: when its time is up, or
@@ -1316,6 +1371,70 @@ func TestAHomeThatIsReadyTooLateIsNeverOpen(t *testing.T) {
 			b.Errorf("it did %v", did)
 		}
 	}, lives)
+}
+
+// The time a home has is counted from before it is started, and is up by the
+// clock: neither a start that takes long nor a node that is late to look
+// gives it more.
+func TestAHomeHasNoMoreTimeThanItIsGiven(t *testing.T) {
+	kept := func(b bench) {
+		b.Helper()
+		began := time.Now()
+		b.refused()
+		if did := b.take(); slices.ContainsFunc(did, func(one string) bool { return strings.HasPrefix(one, "row open") }) || !slices.Contains(did, "kill") {
+			b.Errorf("it did %v, in %s", did, time.Since(began))
+		}
+		b.is(store.Closed)
+	}
+	ready := func(after time.Duration) func(*fake) {
+		return func(p *fake) {
+			p.lines <- control.Line{Kind: control.Ready, Activation: "act"}
+			time.Sleep(after)
+			close(p.answers)
+			p.dies()
+		}
+	}
+	// Its start took all of it, or more, and it is ready at once.
+	for _, slow := range []time.Duration{WakeWithin, WakeWithin + time.Second, 10 * WakeWithin} {
+		on(t, func(b bench) {
+			b.machine.slow = slow
+			kept(b)
+			b.machine.slow = 0
+		}, ready(0))
+	}
+	// It took most of it, and the home would be in time by itself.
+	on(t, func(b bench) {
+		b.machine.slow = WakeWithin - time.Second
+		kept(b)
+		b.machine.slow = 0
+	}, ready(2*time.Second))
+	// It says nothing: what its start took is not given back to it.
+	on(t, func(b bench) {
+		b.machine.slow = WakeWithin - time.Second
+		began := time.Now()
+		kept(b)
+		if took := time.Since(began); took != WakeWithin {
+			b.Errorf("it had %s", took)
+		}
+		b.machine.slow = 0
+	}, (*fake).dies)
+	// It answered in time, and the node looks when that is up. Which it sees
+	// first then is anybody's guess, and makes no difference.
+	for range 20 {
+		on(t, kept, func(p *fake) {
+			p.opens()
+			p.dawdles.Store(true)
+			p.dies()
+		})
+	}
+	// A moment before, it is open.
+	on(t, func(b bench) {
+		b.machine.slow = WakeWithin - time.Second
+		b.enter().Leave()
+	}, func(p *fake) {
+		time.Sleep(time.Second - time.Millisecond)
+		lives(p)
+	})
 }
 
 // The home's next opening is at the socket of the last. A request that found

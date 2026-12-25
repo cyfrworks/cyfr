@@ -173,6 +173,11 @@ func TestAHomeHasNoMoreThanItIsGiven(t *testing.T) {
 	if answer.Status["NoNewPrivs"] != "1" {
 		t.Error("it may gain a privilege")
 	}
+	// With no session of whoever started the daemon it has no terminal of
+	// theirs, and by its group it is found with all it starts.
+	if answer.Session != answer.PID || answer.Group != answer.PID {
+		t.Errorf("process %d is of session %d and group %d", answer.PID, answer.Session, answer.Group)
+	}
 	if answer.Header.Get("X-Forwarded-Proto") != "https" || answer.Header.Get("X-Forwarded-For") != "127.0.0.1" {
 		t.Errorf("it is told %v", answer.Header)
 	}
@@ -527,9 +532,8 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 			}
 			n.unplant(home)
 			switch then {
-			case control.Wait:
-				n.ask(home.Host, "/")
-			case control.BackOff:
+			// Nobody told it to end, so 0 is no better than a fault.
+			case control.Wait, control.BackOff:
 				n.refused(home)
 				time.Sleep(time.Second)
 				n.ask(home.Host, "/")
@@ -659,6 +663,70 @@ func TestARequestThatIsHeldUpDoesNotReachTheHomeBeforeItIsOpen(t *testing.T) {
 		}
 	}
 	n.unplant(home)
+}
+
+// once is hostd.db as it is where the first end of a home cannot be written.
+type once struct {
+	homes.Rows
+	mu     sync.Mutex
+	failed map[string]bool
+}
+
+func (o *once) Closed(id string, said store.Said) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.failed[id] {
+		o.failed[id] = true
+		return errors.New("the disk is full")
+	}
+	return o.Rows.Closed(id, said)
+}
+
+// A home that only its operator opens is that for the next node too, whatever
+// could be written when it ended and however soon this one stops.
+func TestAHomeThatRefusedIsItsOperatorsForTheNextNodeToo(t *testing.T) {
+	t.Parallel()
+	var config homes.Config
+	n := start(t, 2, func(c *homes.Config, _ *homes.Host) {
+		config = *c
+		c.Rows = &once{Rows: c.Rows, failed: map[string]bool{}}
+	})
+	for i, why := range []string{"claim_lost", "rolled_back"} { // 76 and 78
+		n.plant(n.Homes[i], "end "+why)
+		n.refused(n.Homes[i])
+	}
+	n.Halt()
+
+	rows, err := store.New(filepath.Join(n.Root, "hostd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	all, err := rows.Homes()
+	if err != nil || len(all) != 2 {
+		t.Fatalf("%v, %v", all, err)
+	}
+	config.Rows = rows
+	next, err := homes.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, home := range n.Homes {
+		if row := all[i]; row.State != store.Closed || !row.Reported {
+			t.Errorf("%s is written down as %+v", home.Host, row)
+		}
+		n.unplant(home)
+		var refused *homes.Refused
+		if _, err := next.Enter(t.Context(), home.Host); !errors.As(err, &refused) || refused.After != time.Minute {
+			t.Errorf("%s: whoever asks is told %v", home.Host, err)
+		}
+		if err := next.Open(t.Context(), home.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := next.Stop(t.Context()); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestAHomeThatFaultsTakesNoOtherWithIt(t *testing.T) {
