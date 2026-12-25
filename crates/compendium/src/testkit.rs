@@ -50,7 +50,7 @@ impl Shelf {
     pub fn compendium(self, sanctum: Arc<Sanctum>) -> Compendium {
         let built = Compendium::new(sanctum, Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         Compendium {
-            shelf: Kept::Listed(self.0),
+            shelf: Kept::Listed(Arc::new(self.0)),
             ..built
         }
     }

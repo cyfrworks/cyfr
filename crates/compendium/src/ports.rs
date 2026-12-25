@@ -4,10 +4,12 @@
 //! What Compendium answers for the crates below it. Each holds nothing, and
 //! reads through the transaction it is given.
 
-use arca::AthanorRead;
+use arca::{AthanorRead, ScopedRead};
 use prima::digest::Digest;
 use prima::{EntryRef, Refusal};
 use sanctum::{EntryFacts, FrameFacts};
+
+use crate::rows;
 
 /// What the Gate asks of an entry.
 pub struct Facts;
@@ -18,7 +20,8 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        todo!()
+        let version = rows::find(rows.scope(), entry);
+        Ok(version.map(|version| version.manifest.digest))
     }
 
     fn frame(
@@ -26,6 +29,14 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        todo!()
+        let version = rows::find(rows.scope(), entry);
+        let policy = version.and_then(|version| version.frame_policy());
+        Ok(policy.map(|policy| FrameFacts {
+            manifest: policy.manifest(),
+            invokes: policy.invokes().to_vec(),
+            // No tincture this release ships asks its person for an
+            // operation.
+            requests: Vec::new(),
+        }))
     }
 }

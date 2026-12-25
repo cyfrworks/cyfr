@@ -6,11 +6,6 @@
 //!
 //! Compendium parses what strangers wrote and runs none of it.
 #![forbid(unsafe_code)]
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "a signature whose body is `todo!()` uses neither its arguments nor its fields"
-)]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("compendium's `testkit` feature is for tests: a release build must not enable it");
@@ -19,9 +14,12 @@ mod builds;
 mod entries;
 mod frames;
 mod handlers;
+mod manifest;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
+mod rows;
+mod seed;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
@@ -36,13 +34,17 @@ use sanctum::Sanctum;
 pub use builds::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 pub use entries::{Entries, EntryView, Need, Runnable};
 pub use frames::{FrameFile, FramePolicy, Frames};
+pub use manifest::MAX_MANIFEST_BYTES;
+pub use seed::{SHIPPED, Seed, Shipped};
 
 /// Compendium's tables, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTables>();
 
 pub struct Compendium {
     sanctum: Arc<Sanctum>,
+    #[expect(dead_code, reason = "nothing orders a build in this release")]
     builds: Arc<dyn BuildRunner>,
+    #[expect(dead_code, reason = "a shipped entry is charged to nobody")]
     quota: Arc<dyn Quota>,
     shelf: entries::Shelf,
 }
@@ -68,14 +70,18 @@ impl Compendium {
         }
     }
 
-    /// Settles what the last opening left undone. It runs before the Gate
-    /// opens.
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        todo!()
+    /// The entries a release ships, and loading them into an athanor.
+    pub fn seed(&self) -> Seed {
+        Seed { _private: () }
     }
 
-    /// Starts Compendium's own consumers.
-    pub fn start(&self) {
-        todo!()
+    /// Settles what the last opening left undone. It runs before the Gate
+    /// opens. No build is left running: nothing here starts one.
+    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
+        Box::pin(async { Ok(()) })
     }
+
+    /// Starts Compendium's own consumers. It has none: an athanor is filled
+    /// by whoever makes it (`Seed::fill`).
+    pub fn start(&self) {}
 }
