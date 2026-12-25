@@ -92,16 +92,17 @@ pub(crate) fn admit(
 }
 
 impl Lease {
-    /// The row that gives the home to `claim`, after `row`.
-    pub(crate) fn taken(row: Option<&Self>, claim: Claim, here: &Here) -> Self {
-        Self {
+    /// The row that gives the home to `claim`, after `row`. There is none
+    /// where a clock shows a time after which a lease has no end.
+    pub(crate) fn taken(row: Option<&Self>, claim: Claim, here: &Here) -> Option<Self> {
+        Some(Self {
             holder: Some(claim.activation),
             generation: claim.generation,
-            fence: row.map_or(0, |row| row.fence) + 1,
+            fence: row.map_or(0, |row| row.fence).checked_add(1)?,
             boot_id: here.boot_id.clone(),
-            expires_boot_ms: here.boot_ms + LEASE_MS,
-            expires_wall_ms: here.wall_ms + LEASE_MS,
-        }
+            expires_boot_ms: here.boot_ms.checked_add(LEASE_MS)?,
+            expires_wall_ms: here.wall_ms.checked_add(LEASE_MS)?,
+        })
     }
 
     /// Whether another may take it. The lock is let go of when its process
@@ -130,23 +131,23 @@ impl Lease {
         self.expires_boot_ms.saturating_sub(MARGIN_MS)
     }
 
-    /// The same row, held from `here` on.
-    pub(crate) fn renewed(&self, here: &Here) -> Self {
-        Self {
-            fence: self.fence + 1,
-            expires_boot_ms: here.boot_ms + LEASE_MS,
-            expires_wall_ms: here.wall_ms + LEASE_MS,
+    /// The same row, held from `here` on, or none as for `taken`.
+    pub(crate) fn renewed(&self, here: &Here) -> Option<Self> {
+        Some(Self {
+            fence: self.fence.checked_add(1)?,
+            expires_boot_ms: here.boot_ms.checked_add(LEASE_MS)?,
+            expires_wall_ms: here.wall_ms.checked_add(LEASE_MS)?,
             ..self.clone()
-        }
+        })
     }
 
     /// The same row, held by nobody.
-    pub(crate) fn released(&self) -> Self {
-        Self {
+    pub(crate) fn released(&self) -> Option<Self> {
+        Some(Self {
             holder: None,
-            fence: self.fence + 1,
+            fence: self.fence.checked_add(1)?,
             ..self.clone()
-        }
+        })
     }
 }
 
@@ -177,7 +178,7 @@ mod tests {
     }
 
     fn held(of: u64) -> Lease {
-        Lease::taken(None, claim(1, of), &here(0, true))
+        Lease::taken(None, claim(1, of), &here(0, true)).unwrap()
     }
 
     #[test]
@@ -190,7 +191,7 @@ mod tests {
         assert_eq!(ask(Some(&held(4)), Some(4), false), Ok(generation(5)));
         // One that let go is no different.
         assert_eq!(
-            ask(Some(&held(4).released()), Some(4), false),
+            ask(held(4).released().as_ref(), Some(4), false),
             Ok(generation(5))
         );
         let back = |row, floor| {
@@ -233,7 +234,7 @@ mod tests {
         assert!(!ask(rebooted(row.expires_wall_ms - 1)));
         assert!(ask(rebooted(row.expires_wall_ms)));
         assert_eq!(
-            admit(Some(&row.released()), None, false, &here(1, false)),
+            admit(row.released().as_ref(), None, false, &here(1, false)),
             Ok(generation(2))
         );
         // A file nobody has a row in is being made by whoever has the lock.
@@ -251,6 +252,27 @@ mod tests {
         let ask = |boot_ms| admit(Some(&row), None, false, &here(boot_ms, false));
         assert_eq!(ask(LEASE_MS - 1), Err(Denied::Held));
         assert_eq!(ask(LEASE_MS), Ok(generation(2)));
+    }
+
+    #[test]
+    fn a_lease_that_would_have_no_end_is_none() {
+        let last = u64::MAX - LEASE_MS;
+        let at = |boot_ms, wall_ms| Here {
+            boot_ms,
+            wall_ms,
+            ..here(0, true)
+        };
+        let ends = |here: &Here| {
+            let taken = Lease::taken(None, claim(1, 1), here);
+            let renewed = held(1).renewed(here);
+            assert_eq!(taken.is_some(), renewed.is_some());
+            taken.map(|row| (row.expires_boot_ms, row.expires_wall_ms))
+        };
+        assert_eq!(ends(&at(last, last)), Some((u64::MAX, u64::MAX)));
+        for late in [last + 1, u64::MAX] {
+            assert_eq!(ends(&at(0, late)), None);
+            assert_eq!(ends(&at(late, 0)), None);
+        }
     }
 
     /// Everything two openings can do, in every order: a step is one of
@@ -292,7 +314,7 @@ mod tests {
                             activation: Activation::mint(generation.get(), [who as u8; 10]),
                             generation,
                         };
-                        next.row = Some(Lease::taken(world.row.as_ref(), claim, &here));
+                        next.row = Lease::taken(world.row.as_ref(), claim, &here);
                         next.claims[who] = Some(claim);
                         next.owner = Some(who);
                         next.seen = Some(generation);
@@ -303,7 +325,7 @@ mod tests {
                         && row.held_by(claim, world.now)
                     {
                         assert_eq!(world.owner, Some(who), "renewed another's home");
-                        next.row = Some(row.renewed(&here));
+                        next.row = row.renewed(&here);
                     }
                 }
                 Act::Release => {
@@ -311,7 +333,7 @@ mod tests {
                         && row.held_by(claim, world.now)
                     {
                         assert_eq!(world.owner, Some(who), "let go of another's home");
-                        next.row = Some(row.released());
+                        next.row = row.released();
                         next.owner = None;
                     }
                 }

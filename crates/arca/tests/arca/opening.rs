@@ -48,6 +48,30 @@ async fn note(store: &Store, seq: i64) -> Result<(), StoreError> {
     done.await
 }
 
+/// Holds up the writer until what is answered first is dropped. It is at it
+/// by the time this answers.
+async fn held_up(
+    store: &Store,
+) -> (
+    std::sync::mpsc::Sender<()>,
+    tokio::task::JoinHandle<Result<(), StoreError>>,
+) {
+    let (free, held) = std::sync::mpsc::channel();
+    let (at_work, working) = tokio::sync::oneshot::channel();
+    let store = store.clone();
+    let stuck = tokio::spawn(async move {
+        let stuck = store.write(Lane::Normal, move |_| {
+            at_work.send(()).unwrap();
+            // An error is that it is let go.
+            let _ = held.recv();
+            Ok::<_, StoreError>(())
+        });
+        stuck.await
+    });
+    working.await.unwrap();
+    (free, stuck)
+}
+
 #[tokio::test]
 async fn every_opening_goes_on_from_the_last() {
     let (folder, clock) = (Folder::new(), testkit::clock());
@@ -235,18 +259,7 @@ async fn a_lease_is_renewed_until_the_time_to_take_it_for_lost_and_never_after()
 async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
     let (folder, clock) = (Folder::new(), testkit::clock());
     let mut opening = open(&folder, None, &clock).unwrap();
-    let (free, held) = std::sync::mpsc::channel::<()>();
-    let (at_work, working) = tokio::sync::oneshot::channel();
-    let store = opening.store.clone();
-    let stuck = tokio::spawn(async move {
-        let stuck = store.write(Lane::Normal, move |_| {
-            at_work.send(()).unwrap();
-            held.recv().unwrap();
-            Ok::<_, StoreError>(())
-        });
-        stuck.await
-    });
-    working.await.unwrap();
+    let (free, stuck) = held_up(&opening.store).await;
     let passes = async {
         // It waits by now, within its time.
         tokio::task::yield_now().await;
@@ -254,11 +267,72 @@ async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
     assert_eq!(renewed, Err(LeaseLost));
-    free.send(()).unwrap();
+    drop(free);
     // It had begun in time, and nobody else can have had the home since.
     assert_eq!(stuck.await.unwrap(), Ok(()));
     // The renewal that was still waiting renews nothing.
     assert_eq!(note(&opening.store, 1).await, Err(StoreError::NotOwner));
+}
+
+/// A renewal is good for as long as it says, and not from when its answer
+/// is read.
+#[tokio::test]
+async fn a_renewal_that_is_collected_too_late_is_none() {
+    for (passes, renewed) in [
+        (0, Ok(())),
+        (HELD_MS - 1, Ok(())),
+        (HELD_MS, Err(LeaseLost)),
+        (LEASE_MS + 1, Err(LeaseLost)),
+    ] {
+        let (folder, clock) = (Folder::new(), testkit::clock());
+        let mut opening = open(&folder, None, &clock).unwrap();
+        let store = opening.store.clone();
+        let (free, stuck) = held_up(&store).await;
+        let mut renewing = Box::pin(opening.lease.renew());
+        // It is asked for by now, and cannot be answered yet.
+        let asked = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(renewing.as_mut().poll(cx).is_pending())
+        });
+        assert!(asked.await);
+        drop(free);
+        stuck.await.unwrap().unwrap();
+        // This is done after it, so it was written by now.
+        note(&store, 1).await.unwrap();
+        clock.pass_ms(passes);
+        assert_eq!(renewing.await, renewed, "after {passes} ms");
+        let still = renewed.map_err(|LeaseLost| StoreError::NotOwner);
+        assert_eq!(note(&store, 2).await, still, "after {passes} ms");
+    }
+}
+
+/// Near its end, whoever waits for a renewal looks at the clock as soon as
+/// that is over. A busy machine may hold up one look, and not every one.
+#[tokio::test]
+async fn a_lost_lease_is_told_of_as_its_time_ends() {
+    use std::time::{Duration, Instant};
+    const LEFT_MS: u64 = 20;
+    let mut told = Vec::new();
+    for _ in 0..5 {
+        let (folder, clock) = (Folder::new(), testkit::clock());
+        let mut opening = open(&folder, None, &clock).unwrap();
+        clock.pass_ms(HELD_MS - LEFT_MS);
+        let (free, stuck) = held_up(&opening.store).await;
+        let ends = async {
+            tokio::time::sleep(Duration::from_millis(LEFT_MS)).await;
+            clock.pass_ms(LEFT_MS);
+            Instant::now()
+        };
+        let renews = async { (opening.lease.renew().await, Instant::now()) };
+        let ((renewed, at), over) = soon(async { tokio::join!(renews, ends) }).await;
+        drop(free);
+        stuck.await.unwrap().unwrap();
+        assert_eq!(renewed, Err(LeaseLost));
+        told.push(at.duration_since(over));
+        if told.iter().any(|late| *late < Duration::from_millis(120)) {
+            return;
+        }
+    }
+    panic!("each was told of late: {told:?}");
 }
 
 /// A renewal that cannot be written is tried again, and not for ever.
@@ -488,6 +562,27 @@ async fn a_lease_whose_numbers_are_spent_is_not_taken() {
         assert_eq!(refused, Some(OpenError::Failed(why)), "{column}");
         assert_eq!(files(&folder)["home.db"], before["home.db"], "{column}");
     }
+}
+
+/// A clock that shows the last time there is leaves none for a lease to end.
+#[tokio::test]
+async fn a_lease_that_would_have_no_end_is_not_taken() {
+    let spent = || {
+        let clock = testkit::clock();
+        clock.advance_ms(u64::MAX - testkit::EPOCH.0);
+        assert_eq!(clock.now().0, u64::MAX);
+        clock
+    };
+    let folder = Folder::new();
+    let refused = Some(OpenError::Failed(StoreError::Internal));
+    // Where there is no home yet, and where there is one.
+    assert_eq!(open(&folder, None, &spent()).err(), refused);
+    let first = open(&folder, None, &testkit::clock()).unwrap();
+    assert_eq!(first.standing, FileStanding::Fresh);
+    first.lease.release().await.unwrap();
+    assert_eq!(open(&folder, None, &spent()).err(), refused);
+    let next = open(&folder, None, &testkit::clock()).unwrap();
+    assert_eq!(next.store.generation().get(), 2);
 }
 
 /// The writer still writes a table whose index is gone.

@@ -146,6 +146,15 @@ pub(crate) fn unsigned(row: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<u
     read_back(u64::try_from(row.get::<_, i64>(at)?))
 }
 
+/// The lease to write, if it has an end. One without is refused as a number
+/// is that SQLite cannot keep.
+pub(crate) fn ending(lease: Option<Lease>) -> rusqlite::Result<Lease> {
+    lease.ok_or_else(|| {
+        let why = "the clock shows a time after which a lease has no end";
+        rusqlite::Error::ToSqlConversionFailure(why.into())
+    })
+}
+
 pub(crate) fn read_lease(db: &Db) -> rusqlite::Result<Option<Lease>> {
     db.row(
         "SELECT activation, generation, fence, boot_id, expires_boot_ms, expires_wall_ms \
@@ -224,8 +233,9 @@ impl Engine {
         let tx = WriteTx::begin(self);
         let worked = || {
             let keep = work(&tx);
-            // What it did between two statements took time as well.
-            if keep && self.db.late() {
+            // What it did between two statements took time as well, whatever
+            // it says that came of it.
+            if self.db.late() {
                 self.broken.replace(Some(StoreError::Timeout));
             }
             keep
@@ -502,13 +512,13 @@ impl Engine {
     }
 
     /// Writes the lease as `next` has it, and says until when it is held.
-    fn lease(&self, next: impl FnOnce(&Lease, Here) -> Lease) -> Result<u64, StoreError> {
+    fn lease(&self, next: impl FnOnce(&Lease, Here) -> Option<Lease>) -> Result<u64, StoreError> {
         self.begin("BEGIN IMMEDIATE")?;
         let here = here(&*self.times, false);
         let now = here.wall_ms;
         let written = read_lease(&self.db).and_then(|lease| {
             // `begin` read that there is one.
-            let lease = next(&read_back(lease.ok_or(()))?, here);
+            let lease = ending(next(&read_back(lease.ok_or(()))?, here))?;
             write_lease(&self.db, &lease)?;
             if lease.holder.is_none() {
                 let close = "UPDATE server_meta SET last_close = ? WHERE id = 1";

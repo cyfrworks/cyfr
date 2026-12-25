@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use crate::db::{Db, Site, failed};
 use crate::domain::DomainSpec;
 use crate::engine::{
-    Engine, Folder, Heads, Times, here, read_back, read_home, read_lease, write_lease,
+    Engine, Folder, Heads, Times, ending, here, read_back, read_home, read_lease, write_lease,
 };
 use crate::error::StoreError;
 use crate::guard::Names;
@@ -343,7 +343,9 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
         activation: Activation::mint(here.wall_ms, (terms.random)()),
         generation,
     };
-    write_lease(db, &Lease::taken(row, claim, &here)).map_err(stopped("leases"))?;
+    let lease = ending(Lease::taken(row, claim, &here));
+    let written = lease.and_then(|lease| write_lease(db, &lease));
+    written.map_err(stopped("leases"))?;
     let home = read_home(db).and_then(|home| read_back(home.ok_or(())));
     Ok(Taken {
         claim,
@@ -406,8 +408,9 @@ fn held(
             return Err(OpenError::Held.into());
         }
         step(db)?;
-        let lease = lease.renewed(&here(&*terms.times, false));
-        write_lease(db, &lease).map_err(stopped("leases"))?;
+        let lease = ending(lease.renewed(&here(&*terms.times, false)));
+        let written = lease.and_then(|lease| write_lease(db, &lease));
+        written.map_err(stopped("leases"))?;
         db.run("COMMIT", []).map_err(stopped("commit"))?;
         Ok(())
     });

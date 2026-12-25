@@ -106,27 +106,30 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
         Ok::<_, StoreError>(())
     });
     assert_eq!(soon(many).await, Err(StoreError::Timeout));
-    // SQLite sees nothing of this one, which says that all went well.
+    // SQLite sees nothing of this one's time, whatever it says of itself.
     const GREW: Head = Head::new("endless.grew");
     let heard = store.signal(GREW);
-    let slow = |waits: Duration| {
+    let slow = |waits: Duration, says: Result<(), StoreError>| {
         store.write(Lane::Normal, move |tx| {
             let rows = tx.home::<Endless>();
             rows.run(GROW, one)?;
             rows.signal(GREW);
             std::thread::sleep(waits);
-            Ok::<_, StoreError>(())
+            says
         })
     };
-    assert_eq!(
-        slow(Duration::from_millis(260)).await,
-        Err(StoreError::Timeout)
-    );
+    let failed = Err(StoreError::Unavailable);
+    for says in [Ok(()), failed.clone()] {
+        let late = slow(Duration::from_millis(260), says).await;
+        assert_eq!(late, Err(StoreError::Timeout));
+    }
     assert_eq!(*heard.borrow(), 0);
     let left = || store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
     assert_eq!(left().await, Ok(Some(Num(0))));
     // The control: the same in time.
-    assert_eq!(slow(Duration::ZERO).await, Ok(()));
+    assert_eq!(slow(Duration::ZERO, failed.clone()).await, failed);
+    assert_eq!(*heard.borrow(), 0);
+    assert_eq!(slow(Duration::ZERO, Ok(())).await, Ok(()));
     assert_eq!((left().await, *heard.borrow()), (Ok(Some(Num(1))), 1));
     opening.lease.release().await.unwrap();
 }

@@ -32,8 +32,8 @@ use crate::witness::SecurityCap;
 /// How long a transaction may run. A renewal of the lease waits for one at
 /// most, and has many times as long.
 const BUDGET: Duration = Duration::from_millis(250);
-/// How often whoever renews the lease looks at the clock while it waits, and
-/// how long it waits before it tries again.
+/// How often at least whoever renews the lease looks at the clock while it
+/// waits, and how long at most it waits before it tries again.
 const TICK: Duration = Duration::from_millis(250);
 
 /// Unix milliseconds, by the machine's clock.
@@ -390,7 +390,7 @@ impl LeaseKeeper {
             let renewed = loop {
                 // An alarm does not count while the machine sleeps, so the
                 // clock is read again and again.
-                match within(renewing.as_mut(), self.store.later(TICK)).await {
+                match within(renewing.as_mut(), self.tick()).await {
                     Some(renewed) => break renewed,
                     None => self.in_time()?,
                 };
@@ -398,12 +398,20 @@ impl LeaseKeeper {
             match renewed {
                 Ok(until) => {
                     self.until = until;
-                    return Ok(());
+                    // Whoever asked may come back to it long after.
+                    return self.in_time().map(drop);
                 }
                 Err(StoreError::NotOwner) => return Err(LeaseLost),
-                Err(_) => self.store.later(TICK).await,
+                Err(_) => self.tick().await,
             }
         }
+    }
+
+    /// Waits a while, and not past the time to take the home for lost.
+    async fn tick(&self) {
+        let left = self.until.saturating_sub(self.store.0.times.boot_ms());
+        let wait = TICK.min(Duration::from_millis(left));
+        self.store.later(wait).await;
     }
 
     /// The time, while the home is still taken for this opening's.
