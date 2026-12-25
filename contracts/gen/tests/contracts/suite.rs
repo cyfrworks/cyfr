@@ -6,12 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use contracts_gen::model::{Family, Operation};
+use contracts_gen::model::{Family, Operation, Stream};
 use contracts_gen::stub_home::{EXAMPLES, StubHome, TOOLS};
 use contracts_gen::{emit, load};
 use serde_json::Value;
 
-use crate::support::{files, read, text};
+use crate::support::{As, files, read, text};
 
 /// The golden family's folder.
 pub const GOLDEN: &str = "contracts/gen/tests/golden";
@@ -111,4 +111,36 @@ impl Suite {
             })
             .collect()
     }
+
+    /// Every stream, with its examples.
+    pub fn streams(&self) -> Vec<(&Stream, Value)> {
+        let families = self.home.families().iter();
+        families
+            .flat_map(|family| {
+                let mut file = self.examples(&family.name);
+                family.streams.iter().map(move |stream| {
+                    let examples = file["streams"][&stream.name].take();
+                    (stream, examples)
+                })
+            })
+            .collect()
+    }
+}
+
+pub fn is_on(planes: &[String], plane: &str) -> bool {
+    planes.iter().any(|it| it == plane)
+}
+
+/// Whether a caller of `class` may be `who`.
+pub fn admits(class: &str, who: As) -> bool {
+    match who {
+        As::Person => matches!(class, "person" | "any" | "anonymous"),
+        As::Key => matches!(class, "key" | "any" | "anonymous"),
+        As::Nobody => class == "anonymous",
+    }
+}
+
+/// Whether a person's kernel may read `stream`.
+pub fn is_open_to_a_kernel(stream: &Stream) -> bool {
+    is_on(&stream.planes, "external") && admits(&stream.caller, As::Person)
 }

@@ -146,9 +146,10 @@ fn entries(files: &[(String, String)]) -> Result<Entries, String> {
                 let mut value = value.clone();
                 value["owner"] = file["owner"].clone();
                 // A type is part of whatever holds it.
-                let mut within = Vec::new();
-                inline(&mut value, &file["$defs"], &mut within)
-                    .map_err(|why| format!("{name}: {why}"))?;
+                for schema in schemas(&mut value) {
+                    inline(schema, &file["$defs"], &mut Vec::new())
+                        .map_err(|why| format!("{name}: {why}"))?;
+                }
                 let kind = kind.trim_end_matches('s');
                 entries.insert(format!("{kind} {name}"), value);
             }
@@ -161,38 +162,58 @@ fn entries(files: &[(String, String)]) -> Result<Entries, String> {
 /// and what a revision long past holds is read before anything has judged it.
 const MAX_WITHIN: usize = 256;
 
+/// The types that an operation or a stream declares. What else it holds is
+/// words, and the arguments of its cases are a call's: whatever they say,
+/// `$ref` among it, they say to its reader.
+fn schemas(declared: &mut Value) -> Vec<&mut Value> {
+    let members = declared.as_object_mut().into_iter().flatten();
+    members
+        .flat_map(|(name, value)| match name.as_str() {
+            "args" | "subject" | "item" => vec![value],
+            "answers" => members_of(value),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn members_of(value: &mut Value) -> Vec<&mut Value> {
+    let members = value.as_object_mut().into_iter();
+    members.flat_map(|members| members.values_mut()).collect()
+}
+
 /// Puts each type in the place of its reference, through however many
-/// references it takes. `within` is what `value` is inside of: the types it
-/// was reached by, each by its name, and an empty one for each member or
-/// item. A reference that leads nowhere or back to itself is an error, and so
-/// is one that is too deep: what is not looked at is not unchanged.
-fn inline(value: &mut Value, defs: &Value, within: &mut Vec<String>) -> Result<(), String> {
+/// references it takes, in `kind` and in every type it holds. `within` is what
+/// `kind` is inside of: the types it was reached by, each by its name, and an
+/// empty one for each that holds the next in place. A reference that leads
+/// nowhere or back to itself is an error, and so is one that is too deep: what
+/// is not looked at is not unchanged.
+fn inline(kind: &mut Value, defs: &Value, within: &mut Vec<String>) -> Result<(), String> {
     let depth = within.len();
-    if depth > MAX_WITHIN {
-        return Err(format!("its types are more than {MAX_WITHIN} deep"));
-    }
-    while let Some(name) = value.get("$ref").and_then(Value::as_str) {
+    let enter = |within: &mut Vec<String>, name: String| {
+        within.push(name);
+        let deep = || format!("its types are more than {MAX_WITHIN} deep");
+        (within.len() <= MAX_WITHIN).then_some(()).ok_or_else(deep)
+    };
+    while let Some(name) = kind.get("$ref").and_then(Value::as_str) {
         let name = name.trim_start_matches("#/$defs/").to_owned();
         if within.contains(&name) {
             return Err(format!("$defs' {name} holds itself"));
         }
-        let kind = defs.get(&name);
-        *value = kind.ok_or_else(|| format!("$defs has no {name}"))?.clone();
-        within.push(name);
+        let named = defs.get(&name);
+        *kind = named.ok_or_else(|| format!("$defs has no {name}"))?.clone();
+        enter(within, name)?;
     }
-    within.push(String::new());
-    match value {
-        Value::Object(members) => {
-            for member in members.values_mut() {
-                inline(member, defs, within)?;
-            }
+    enter(within, String::new())?;
+    for (name, value) in kind.as_object_mut().into_iter().flatten() {
+        let held = match name.as_str() {
+            "properties" => members_of(value),
+            "items" => vec![value],
+            "oneOf" => value.as_array_mut().into_iter().flatten().collect(),
+            _ => Vec::new(),
+        };
+        for kind in held {
+            inline(kind, defs, within)?;
         }
-        Value::Array(items) => {
-            for item in items {
-                inline(item, defs, within)?;
-            }
-        }
-        _ => {}
     }
     within.truncate(depth);
     Ok(())
@@ -519,8 +540,79 @@ $defs:
         assert!(entries(&[whole]).is_ok());
     }
 
-    /// A folder of this test's own, removed when it ends.
+    /// A whole family, and one operation of it that takes a document.
+    const RUN: &str = r##"
+family: run
+owner: opus
+operations:
+  run.start:
+    summary: Run a reagent.
+    effect: execute
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    replay: keyed
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [kind, input]
+      properties:
+        kind: { type: string, enum: [one, two] }
+        input: { x-document: { maxBytes: 512 } }
+    answers:
+      started:
+        type: object
+        additionalProperties: false
+        required: [run]
+        properties: { run: { $ref: "#/$defs/Run" } }
+    words: { title: Run }
+$defs:
+  Run: { type: string, minLength: 1, maxLength: 41 }
+"##;
+
+    /// A repository of this test's own, removed when it ends, with `RUN`
+    /// committed on `main`.
     struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("contracts-gen-diff-{}-{name}", std::process::id());
+            let this = Self(std::env::temp_dir().join(name));
+            let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            std::fs::create_dir_all(this.0.join(CATALOG)).unwrap();
+            std::fs::create_dir_all(this.0.join(load::SCHEMA).parent().unwrap()).unwrap();
+            for path in [load::SCHEMA, ADMISSION] {
+                std::fs::copy(here.join(path), this.0.join(path)).unwrap();
+            }
+            this.holds(RUN);
+            this.git(&["init", "--quiet", "--initial-branch=main"]);
+            this.commits();
+            this
+        }
+
+        /// Has the one family say `text`.
+        fn holds(&self, text: &str) {
+            std::fs::write(self.0.join(CATALOG).join("run.yaml"), text).unwrap();
+        }
+
+        /// What the family changes since `main`.
+        fn since(&self) -> Result<Vec<String>, String> {
+            run(&self.0, "main").map(|said| said.lines().map(str::to_owned).collect())
+        }
+
+        fn git(&self, args: &[&str]) {
+            let own = ["-c", "user.name=test", "-c", "user.email=test@invalid"];
+            super::git(&self.0, &[&own, args].concat()).unwrap();
+        }
+
+        fn commits(&self) {
+            self.git(&["add", "--all"]);
+            self.git(&["commit", "--quiet", "--no-verify", "--message=x"]);
+        }
+    }
 
     impl Drop for Folder {
         fn drop(&mut self) {
@@ -528,44 +620,63 @@ $defs:
         }
     }
 
+    /// `RUN` with `from` as `to`.
+    fn changed(from: &str, to: &str) -> String {
+        assert_eq!(RUN.matches(from).count(), 1, "{from}");
+        RUN.replace(from, to)
+    }
+
+    const NONE: &str = "no operation, stream, admission entry or door changed";
+
+    /// A case's arguments are data. A member of theirs that is called as a
+    /// reference is leads nowhere, and what a type refers to is still
+    /// followed beside it.
+    #[test]
+    fn what_a_case_says_is_no_reference() {
+        let folder = Folder::new("cases");
+        let words = "    words: { title: Run }\n";
+        let with = |input: &str| {
+            let case = "- { why: a document that says anything, expect: accepted, args: ";
+            let cases = format!("    cases:\n      {case}{{ kind: one, input: {input} }} }}\n");
+            changed(words, &(cases + words))
+        };
+        for input in [
+            r#"{ "$ref": "literal data" }"#,
+            r##"{ "payload": { "$ref": "#/$defs/Run" } }"##,
+            r#"{ "payload": [{ "$ref": "literal data" }], "properties": { "a": { "$ref": 1 } } }"#,
+        ] {
+            folder.holds(&with(input));
+            let changed = ["other      changed  operation run.start  cases"];
+            assert_eq!(folder.since().unwrap(), changed, "{input}");
+        }
+        // Committed, it is a part of what the next change is from.
+        let committed = with(r#"{ "payload": { "$ref": "literal data" } }"#);
+        folder.holds(&committed);
+        folder.commits();
+        assert_eq!(folder.since().unwrap(), [NONE]);
+        folder.holds(&committed.replace("maxLength: 41", "maxLength: 42"));
+        let changed = ["other      changed  operation run.start  answers"];
+        assert_eq!(folder.since().unwrap(), changed);
+    }
+
     /// What `check` refuses, `diff` does not pass over: whatever routes a
     /// change by what this says would route one nobody has judged.
     #[test]
     fn a_catalog_that_is_refused_has_no_difference() {
-        let name = format!("contracts-gen-diff-{}", std::process::id());
-        let folder = Folder(std::env::temp_dir().join(name));
-        let root = &folder.0;
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for path in [load::SCHEMA, ADMISSION, "contracts/catalog/message.yaml"] {
-            let at = root.join(path);
-            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::copy(here.join(path), at).unwrap();
-        }
-        let git = |args: &[&str]| {
-            let own = ["-c", "user.name=test", "-c", "user.email=test@invalid"];
-            super::git(root, &[&own, args].concat()).unwrap()
-        };
-        git(&["init", "--quiet", "--initial-branch=main"]);
-        git(&["add", "--all"]);
-        git(&["commit", "--quiet", "--no-verify", "--message=x"]);
-        let none = "no operation, stream, admission entry or door changed\n";
-        assert_eq!(run(root, "main"), Ok(none.to_owned()));
-
-        let at = root.join("contracts/catalog/message.yaml");
-        let whole = std::fs::read_to_string(&at).unwrap();
+        let folder = Folder::new("refused");
+        assert_eq!(folder.since().unwrap(), [NONE]);
         for (from, to, said) in [
             ("    caller: any\n", "", "\"caller\" is a required property"),
             ("    mcp: true\n", "    mcp: false\n", "cli needs mcp"),
             // What the schema and the rules pass, and Rust cannot say.
             (
-                "body: { type: string, minLength: 1, maxLength: 32768 }",
-                "body: { type: string, enum: [to_1, to1] }",
-                "message.yaml does not make Rust",
+                "enum: [one, two]",
+                "enum: [to_1, to1]",
+                "run.yaml does not make Rust",
             ),
         ] {
-            assert!(whole.contains(from), "{from}");
-            std::fs::write(&at, whole.replace(from, to)).unwrap();
-            let refused = run(root, "main").unwrap_err();
+            folder.holds(&changed(from, to));
+            let refused = folder.since().unwrap_err();
             assert!(refused.contains(said), "{refused}");
         }
     }

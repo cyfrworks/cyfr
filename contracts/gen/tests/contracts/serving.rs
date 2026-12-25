@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use contracts_gen::stub_home::session::FRAME_BYTES;
 use contracts_gen::stub_home::sync::{FromHome, FromKernel, Hello, Pong};
 use contracts_gen::stub_home::websocket::Incoming;
 use contracts_gen::stub_home::{MAX_UNANSWERED, Pace, StubHome};
@@ -135,6 +136,69 @@ fn a_socket_that_never_says_hello_is_closed() {
     served.unwrap();
 }
 
+/// Sends one frame whose first byte is `head`, masked with nothing, which is a
+/// mask.
+fn sends(kernel: &mut Kernel, head: u8, piece: &[u8]) {
+    let mut frame = vec![head];
+    match piece.len() {
+        length @ 0..126 => frame.push(0x80 | length as u8),
+        length => {
+            frame.push(0x80 | 127);
+            frame.extend((length as u64).to_be_bytes());
+        }
+    }
+    frame.extend([0; 4]);
+    frame.extend(piece);
+    kernel.wire().write_all(&frame).unwrap();
+}
+
+/// A message of all the bytes one may have, in two pieces, with each control
+/// frame there is between them, from the least one to the most: none takes any
+/// of its room. One byte more is too many, whatever came between.
+#[test]
+fn a_message_at_its_most_is_heard_whole_whatever_comes_between() {
+    let home = home();
+    let served = home.while_served(|host| {
+        let call = r#"{"t":"call","id":1,"op":"message.gone","args":{},"idem":"k"}"#;
+        let of = |bytes: usize| call.to_owned() + &" ".repeat(bytes - call.len());
+        let ready = || {
+            let mut kernel = Kernel::connects(host, As::Person);
+            assert!(matches!(kernel.frame(), FromHome::Ready(_)));
+            kernel
+        };
+        let whole = of(FRAME_BYTES);
+        let (first, last) = whole.as_bytes().split_at(FRAME_BYTES - 1);
+        let (ping, pong) = (0x89, 0x8a);
+        let mut kernel = ready();
+        for between in [vec![], b"hi".to_vec(), b"ping".to_vec(), vec![b'p'; 125]] {
+            sends(&mut kernel, 0x01, first);
+            sends(&mut kernel, ping, &between);
+            sends(&mut kernel, pong, &between);
+            sends(&mut kernel, 0x80, last);
+            assert_eq!(kernel.next(), Some(Incoming::Pong), "{}", between.len());
+            let FromHome::Ret(ret) = kernel.frame() else {
+                panic!("a call is answered with a ret")
+            };
+            assert_eq!(ret.refusal.unwrap().reason, "not_offered_here");
+        }
+        let past = of(FRAME_BYTES + 1);
+        for between in [None, Some(ping), Some(pong)] {
+            let mut kernel = ready();
+            sends(&mut kernel, 0x01, first);
+            if let Some(head) = between {
+                sends(&mut kernel, head, b"hi");
+            }
+            sends(&mut kernel, 0x80, &past.as_bytes()[FRAME_BYTES - 1..]);
+            let mut next = kernel.next();
+            if next == Some(Incoming::Pong) {
+                next = kernel.next();
+            }
+            assert_eq!(next, Some(Incoming::Close(Some(1009))), "{between:?}");
+        }
+    });
+    served.unwrap();
+}
+
 /// A message in two pieces with a ping between them, as any client may send
 /// one: the ping is answered, and the message is read whole.
 #[test]
@@ -145,11 +209,8 @@ fn a_message_in_pieces_is_heard_whole() {
         assert!(matches!(kernel.frame(), FromHome::Ready(_)));
         let call = r#"{"t":"call","id":1,"op":"message.gone","args":{},"idem":"k"}"#;
         let (first, last) = call.as_bytes().split_at(17);
-        // Masked with nothing, which is a mask.
         for (head, piece) in [(0x01, first), (0x89, &b"there?"[..]), (0x80, last)] {
-            let length = u8::try_from(piece.len()).unwrap();
-            let frame = [&[head, 0x80 | length, 0, 0, 0, 0][..], piece].concat();
-            kernel.wire().write_all(&frame).unwrap();
+            sends(&mut kernel, head, piece);
         }
         assert_eq!(kernel.next(), Some(Incoming::Pong));
         let FromHome::Ret(ret) = kernel.frame() else {

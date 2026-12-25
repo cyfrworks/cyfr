@@ -73,6 +73,8 @@ const THREAD_TYPES: [&str; 3] = [
 /// The one that names an athanor. Which one a call reaches is its caller's
 /// own, and nothing a call says chooses it.
 const ATHANOR_TYPE: &str = "prima::AthanorId";
+/// What each of its ids begins with.
+const ATHANOR_PREFIX: &str = "ath_";
 
 /// What the kernel alone sends: whatever settles or reads a card, carries a
 /// secret, chooses who something is shared with or ends the session. A
@@ -617,38 +619,50 @@ fn names_two_threads(family: &Family, object: &Object) -> bool {
     threads(family, object).count() > 1
 }
 
-/// Whether an argument names an athanor. What names one is of the one type
-/// that does; what is only called one, a yes or no, names none.
+/// Whether an argument names an athanor: a text that is of the one type that
+/// does, that is called one, or whose own example is one. Without its type it
+/// is an id all the same, and nothing would hold it to its caller's own. What
+/// is no text names none, whatever it is called: a yes or no, or one of a few
+/// words.
 fn names_athanor(family: &Family, args: &Object) -> bool {
-    holds(
-        family,
-        &Type::Object(args.clone()),
-        &|kind| matches!(kind, Type::Text { rust: Some(rust), .. } if rust == ATHANOR_TYPE),
-    )
+    holds(family, "", &Type::Object(args.clone()), &|path, kind| {
+        let Type::Text { rust, examples, .. } = kind else {
+            return false;
+        };
+        let one = path.strip_suffix('s').unwrap_or(path);
+        rust.as_deref() == Some(ATHANOR_TYPE)
+            || one.ends_with("_athanor")
+            || one.ends_with("_athanor_id")
+            || examples.iter().any(|it| it.starts_with(ATHANOR_PREFIX))
+    })
 }
 
 /// Whether `kind`, or anything a value of it holds, is sealed.
 fn holds_secret(family: &Family, kind: &Type) -> bool {
     holds(
         family,
+        "",
         kind,
-        &|kind| matches!(kind, Type::Object(object) if object.sealed),
+        &|_, kind| matches!(kind, Type::Object(object) if object.sealed),
     )
 }
 
 /// Whether `found` is so of `kind` or of anything a value of it can hold:
 /// through every reference, member, item and case. There is no other way for
-/// a type to hold one, since the schema has no `anyOf` and no `allOf`.
-fn holds(family: &Family, kind: &Type, found: &dyn Fn(&Type) -> bool) -> bool {
+/// a type to hold one, since the schema has no `anyOf` and no `allOf`. Each is
+/// asked of with the names it is held by, from the outermost, each after a
+/// `_`: `athanor` and `id` in it are `_athanor_id`, as one name of the two is.
+fn holds(family: &Family, path: &str, kind: &Type, found: &dyn Fn(&str, &Type) -> bool) -> bool {
     let kind = family.resolved(kind);
-    found(kind)
+    let within = |name: &str, kind: &Type| holds(family, &format!("{path}_{name}"), kind, found);
+    found(path, kind)
         || match kind {
             Type::Object(object) => {
                 let mut fields = object.fields.iter();
-                fields.any(|field| holds(family, &field.kind, found))
+                fields.any(|field| within(&field.name, &field.kind))
             }
-            Type::List { items, .. } => holds(family, items, found),
-            Type::OneOf(cases) => cases.iter().any(|(_, kind)| holds(family, kind, found)),
+            Type::List { items, .. } => holds(family, path, items, found),
+            Type::OneOf(cases) => cases.iter().any(|(name, kind)| within(name, kind)),
             Type::Ref(_)
             | Type::Text { .. }
             | Type::Enum(_)

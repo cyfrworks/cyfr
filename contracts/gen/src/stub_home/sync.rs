@@ -112,8 +112,8 @@ frames! {
         id: u64,
         op: String,
         args: Box<RawValue>,
-        /// Its own key, the same when it asks again. An answer is lost with a
-        /// socket whatever was asked, so every call has one.
+        /// Its own key, which every call has. Whether it is made again under
+        /// it when its answer is lost is its operation's `replay` to say.
         idem: String,
         ;
         /// The card its person signed.

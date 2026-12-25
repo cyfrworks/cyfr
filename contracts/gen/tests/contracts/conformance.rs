@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use contracts_gen::model::{Family, Operation, Stream, Type};
+use contracts_gen::model::{Family, Operation, Type};
 use contracts_gen::shape;
 use contracts_gen::stub_home::session::{FRAME_BYTES, fits};
 use contracts_gen::stub_home::sync::{Call, FromHome, FromKernel, Place, Sub, Unsub};
@@ -22,7 +22,7 @@ use contracts_gen::stub_home::{
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
-use crate::suite::Suite;
+use crate::suite::{Suite, admits, is_on, is_open_to_a_kernel};
 use crate::support::{As, Http, Kernel, read, rejection};
 
 /// A rejection as one surface tells it. MCP has a word for its class and its
@@ -74,6 +74,9 @@ trait Surface {
         true
     }
 
+    /// Whether whoever calls by it can sign: a person, in a session.
+    fn signs(&self) -> bool;
+
     /// Whether it offers `op`, whoever asks for it.
     fn offers(&self, op: &Operation) -> bool {
         is_on(&op.planes, "external")
@@ -82,15 +85,15 @@ trait Surface {
     fn call(&mut self, made: &Made<'_>) -> Came;
 }
 
-fn is_on(planes: &[String], plane: &str) -> bool {
-    planes.iter().any(|it| it == plane)
-}
-
 struct InProcess<'h>(&'h StubHome, Caller);
 
 impl Surface for InProcess<'_> {
     fn name(&self) -> &'static str {
         "in process"
+    }
+
+    fn signs(&self) -> bool {
+        self.1 == Caller::Person
     }
 
     fn offers(&self, op: &Operation) -> bool {
@@ -108,6 +111,10 @@ struct OverHttp(Http, As);
 impl Surface for OverHttp {
     fn name(&self) -> &'static str {
         "HTTP"
+    }
+
+    fn signs(&self) -> bool {
+        self.1 == As::Person
     }
 
     fn call(&mut self, made: &Made<'_>) -> Came {
@@ -132,6 +139,10 @@ struct OverSync(Kernel, u64);
 impl Surface for OverSync {
     fn name(&self) -> &'static str {
         "/sync"
+    }
+
+    fn signs(&self) -> bool {
+        true
     }
 
     fn call(&mut self, made: &Made<'_>) -> Came {
@@ -185,6 +196,10 @@ fn refused_over_mcp(reply: &Value) -> Option<(Refused, Option<i64>)> {
 impl Surface for OverMcp {
     fn name(&self) -> &'static str {
         "MCP"
+    }
+
+    fn signs(&self) -> bool {
+        false
     }
 
     fn carries_beside(&self) -> bool {
@@ -256,15 +271,6 @@ fn surfaces(home: &StubHome, host: SocketAddr, who: As) -> Vec<Box<dyn Surface +
     surfaces
 }
 
-/// Whether a caller of `class` may be `who`.
-fn admits(class: &str, who: As) -> bool {
-    match who {
-        As::Person => matches!(class, "person" | "any" | "anonymous"),
-        As::Key => matches!(class, "key" | "any" | "anonymous"),
-        As::Nobody => class == "anonymous",
-    }
-}
-
 /// Every surface that offers `op` to someone it admits, the runs and turns
 /// that may call it among them.
 fn offering<'h>(
@@ -282,6 +288,26 @@ fn offering<'h>(
     all.retain(|surface| surface.offers(op));
     assert!(!all.is_empty(), "nobody may call {}", op.name);
     all
+}
+
+/// Whether a call of `op` by `surface` waits for a signature that nobody there
+/// can give.
+fn is_unsignable(op: &Operation, surface: &dyn Surface) -> bool {
+    op.fresh.is_some() && !surface.signs()
+}
+
+/// What such a call is refused with: its class, its step and its reason.
+const UNSIGNABLE: [&str; 3] = ["forbidden", "fresh", "confirmation_needs_session"];
+
+/// Whether `came` is a refusal of `class` at `stage` for `reason`, as far as
+/// its surface has a word for each.
+fn is_refused_with(came: &Came, [class, stage, reason]: [&str; 3]) -> bool {
+    came.as_ref().is_err_and(|why| {
+        let whole = why.whole.as_ref();
+        why.class == class
+            && !why.by_owner
+            && whole.is_none_or(|it| (&*it.stage, &*it.reason) == (stage, reason))
+    })
 }
 
 fn made<'c>(name: &'c str, args: &'c str) -> Made<'c> {
@@ -336,26 +362,37 @@ fn every_example_is_the_same_call_on_every_surface() {
     for suite in Suite::both() {
         let home = &suite.home;
         let mut calls = BTreeMap::<&'static str, usize>::new();
-        // Those that no frame carries, which a kernel does not send.
-        let mut too_long = BTreeSet::new();
+        // The surfaces by which someone asked who could not sign.
+        let mut unsigned = BTreeSet::new();
         let served = home.while_served(|host| {
             for (_, op, examples) in suite.operations() {
                 let mut surfaces = offering(home, host, op);
                 for case in examples["calls"].as_array().unwrap() {
                     let args = spelled(&case["args"]).to_string();
                     let why = format!("{}: {}", op.name, case["why"]);
-                    let mut first: Option<Came> = None;
+                    // Whoever can sign is answered, and whoever cannot is told
+                    // so: each alike.
+                    let mut firsts = BTreeMap::<bool, Came>::new();
                     for surface in &mut surfaces {
                         let on = surface.name();
+                        // What no frame holds a kernel does not send: it has
+                        // HTTP for that.
                         if on == "/sync" && args.len() + 256 > FRAME_BYTES {
-                            assert_eq!(case["expect"], "refused", "{why}: no kernel can send it");
-                            too_long.insert(why.clone());
                             continue;
                         }
                         let (heard, waited, came) =
                             through(home, surface.as_mut(), &op.name, &args);
                         *calls.entry(on).or_default() += 1;
+                        let is_unsignable = is_unsignable(op, surface.as_ref());
                         match (case["expect"].as_str().unwrap(), &came) {
+                            ("accepted", _) if is_unsignable => {
+                                assert!(
+                                    is_refused_with(&came, UNSIGNABLE),
+                                    "{why}, {on}: {came:?}"
+                                );
+                                assert!(heard.is_empty() && !waited, "{why}, {on}");
+                                unsigned.insert(on);
+                            }
                             ("accepted", Ok(_)) => {
                                 let given = Heard {
                                     name: op.name.clone(),
@@ -376,8 +413,10 @@ fn every_example_is_the_same_call_on_every_surface() {
                                 panic!("{why}, {on}: {expected}, and came {came:?}")
                             }
                         }
-                        match &first {
-                            None => first = Some(came),
+                        match firsts.get(&is_unsignable) {
+                            None => {
+                                firsts.insert(is_unsignable, came);
+                            }
                             Some(first) => assert!(is_alike(&came, first), "{why}, {on}: {came:?}"),
                         }
                     }
@@ -389,17 +428,21 @@ fn every_example_is_the_same_call_on_every_surface() {
         for on in ["in process", "HTTP", "/sync", "MCP"] {
             assert!(calls(on) >= 30, "{}: {on}, {}", suite.name, calls(on));
         }
-        // A document at its most is as long as a frame may be.
-        let expected: &[&str] = match suite.name {
-            "the catalog" => &[r#"run.start: "input a member given its most""#],
-            _ => &[],
-        };
-        assert_eq!(
-            too_long.iter().collect::<Vec<_>>(),
-            expected,
-            "{}",
-            suite.name
-        );
+        // Someone asked who could not sign wherever the family lets one.
+        let expected = suite.operations().into_iter().flat_map(|(_, op, _)| {
+            let external = is_on(&op.planes, "external");
+            let by_key = external && matches!(&*op.caller, "key" | "any" | "anonymous");
+            let within = is_on(&op.planes, "run") || is_on(&op.planes, "turn");
+            [
+                (by_key || within).then_some("in process"),
+                by_key.then_some("HTTP"),
+                (by_key && op.mcp).then_some("MCP"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|_| op.fresh.is_some())
+        });
+        assert_eq!(unsigned, expected.collect(), "{}", suite.name);
     }
 }
 
@@ -558,6 +601,7 @@ fn every_answer_is_the_same_on_every_surface() {
         for (_, op, examples) in suite.operations() {
             let args = least(&examples);
             let mut surfaces = offering(home, host, op);
+            surfaces.retain(|surface| !is_unsignable(op, surface.as_ref()));
             for (answer, sizes) in examples["answers"].as_object().unwrap() {
                 for size in ["least", "most"] {
                     let whole = spelled(&sizes[size]).to_string();
@@ -601,7 +645,7 @@ fn refused_for(op: &Operation, surface: &dyn Surface, who: As) -> Option<[&'stat
         return Some(["not_found", "known", "not_offered_here"]);
     }
     if admits(&op.caller, who) {
-        return None;
+        return is_unsignable(op, surface).then_some(UNSIGNABLE);
     }
     Some(if who == As::Nobody {
         ["unauthenticated", "who", "not_signed_in"]
@@ -645,9 +689,17 @@ fn who_may_not_is_told_so_by_the_same_step() {
         // A run and a turn are offered what is on their plane, and no more.
         for (_, op, examples) in suite.operations() {
             for caller in [Caller::Run, Caller::Turn] {
-                let came = home.call(caller, &made(&op.name, &least(&examples)));
-                let offered = is_on(&op.planes, caller.plane());
-                assert_eq!(came.is_ok(), offered, "{} by {caller:?}", op.name);
+                let mut own = InProcess(home, caller);
+                let came = own.call(&made(&op.name, &least(&examples)));
+                let on = format!("{} by {caller:?}", op.name);
+                if !own.offers(op) {
+                    let not_offered = ["not_found", "known", "not_offered_here"];
+                    assert!(is_refused_with(&came, not_offered), "{on}: {came:?}");
+                } else if is_unsignable(op, &own) {
+                    assert!(is_refused_with(&came, UNSIGNABLE), "{on}: {came:?}");
+                } else {
+                    assert!(came.is_ok(), "{on}: {came:?}");
+                }
             }
         }
         home.heard();
@@ -674,6 +726,9 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
         let mut signed_for = 0;
         let operations = suite.operations().into_iter();
         for (_, op, examples) in operations.filter(|(_, op, _)| op.fresh.is_some()) {
+            if !admits(&op.caller, As::Person) {
+                continue;
+            }
             let args = least(&examples);
             // The same call but for one space is another.
             let other = args.replacen('{', "{ ", 1);
@@ -695,11 +750,32 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
                 assert_eq!(home.heard(), [], "{}, {}", op.name, surface.name());
                 signed_for += 1;
             }
-            // A key has no person beside it who could sign.
-            let why = home.call(Caller::Key, &made(&op.name, &args)).unwrap_err();
-            assert_eq!(why.class, "forbidden");
+            // Whoever has no person beside them to sign is not let on by the
+            // card of one who has.
+            let card = home.call(Caller::Person, &made(&op.name, &args));
+            let card = card.unwrap_err().card.unwrap();
+            for caller in [Caller::Key, Caller::Turn] {
+                let mut own = InProcess(home, caller);
+                let came = own.call(&Made {
+                    confirmation: Some(&card),
+                    ..made(&op.name, &args)
+                });
+                let class = if own.offers(op) {
+                    "forbidden"
+                } else {
+                    "not_found"
+                };
+                assert_eq!(came.unwrap_err().class, class, "{} by {caller:?}", op.name);
+            }
+            assert_eq!(home.heard(), [], "{}", op.name);
         }
-        assert!(signed_for >= 3, "{}: {signed_for}", suite.name);
+        // In process, over HTTP and over the socket.
+        let signable = suite.operations().into_iter();
+        let signable = signable
+            .filter(|(_, op, _)| op.fresh.is_some() && admits(&op.caller, As::Person))
+            .count();
+        assert_eq!(signed_for, 3 * signable, "{}", suite.name);
+        assert!(signable > 0 || suite.name != "the catalog");
     });
 }
 
@@ -714,9 +790,9 @@ fn a_call_is_done_once_under_its_key_on_whichever_surface() {
             let key = format!("k{at}");
             let mut surfaces = offering(home, host, op);
             surfaces.retain(|surface| surface.carries_beside());
-            // A turn has no session to sign in.
-            if op.fresh.is_some() {
-                surfaces.retain(|surface| surface.name() != "in process");
+            surfaces.retain(|surface| !is_unsignable(op, surface.as_ref()));
+            if surfaces.is_empty() {
+                continue;
             }
             let asks = |surface: &mut dyn Surface, args: &str| {
                 let mut keyed = Made {
@@ -843,16 +919,10 @@ fn what_the_gate_does_not_read_is_no_call_on_any_surface() {
     served.unwrap();
 }
 
-/// Whether a person's kernel may read `stream`.
-fn is_open_to_a_kernel(stream: &Stream) -> bool {
-    is_on(&stream.planes, "external") && admits(&stream.caller, As::Person)
-}
-
 /// Each stream's subjects are read or refused as they say, and its items come
 /// at their least and their most, as far as a frame holds one.
 #[test]
 fn every_stream_opens_in_process_and_over_the_socket_alike() {
-    let mut unsent = BTreeSet::new();
     for suite in Suite::both() {
         let home = &suite.home;
         let served = home.while_served(|host| {
@@ -901,8 +971,8 @@ fn every_stream_opens_in_process_and_over_the_socket_alike() {
                         let mut seq = 0;
                         for size in ["least", "most"] {
                             let declared = spelled(&examples["items"][size]).to_string();
+                            // One that no frame holds is never sent.
                             if !fits(&declared) {
-                                unsent.insert(format!("{} {size}", stream.name));
                                 continue;
                             }
                             let FromHome::Ev(ev) = kernel.frame() else {
@@ -920,8 +990,6 @@ fn every_stream_opens_in_process_and_over_the_socket_alike() {
         });
         served.unwrap();
     }
-    // A card may be declared longer than a frame, and then is never sent.
-    assert_eq!(unsent, BTreeSet::from(["system.cards most".to_owned()]));
 }
 
 /// What an agent is told of a tool is what the tool is: its schemas take

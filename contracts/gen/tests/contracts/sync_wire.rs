@@ -13,10 +13,13 @@ use contracts_gen::stub_home::session::{
     Saying, Session, fits,
 };
 use contracts_gen::stub_home::sync::{FromHome, FromKernel, VERSION};
-use contracts_gen::stub_home::{CLASSES, Caller, Held, MAX_UNANSWERED, Opening, Pace, StubHome};
+use contracts_gen::stub_home::{
+    CLASSES, Caller, Held, MAX_UNANSWERED, Opening, Pace, StubHome, spelled,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::suite::{Suite, is_open_to_a_kernel};
 use crate::support::{read, root};
 
 #[derive(Deserialize)]
@@ -553,7 +556,9 @@ fn a_bound_that_is_passed_closes_the_socket() {
     let sub = |id: usize| format!(r#"{{"t":"sub","id":{id},"stream":"system.cards","args":{{}}}}"#);
     for id in 1..=MAX_STREAMS {
         session.heard(&sub(id));
-        assert_eq!(all(&mut session).len(), 1);
+        let said = all(&mut session);
+        let is_item = |it: &Saying| matches!(it, Saying::Text(it) if it.contains(r#""t":"ev""#));
+        assert!(!said.is_empty() && said.iter().all(is_item), "{said:?}");
     }
     let one_more = MAX_STREAMS + 1;
     session.heard(&sub(one_more));
@@ -585,44 +590,77 @@ fn a_session_has_so_many_sockets() {
     assert!(matches!(opens().1[..], [Saying::Text(_)]));
 }
 
+/// A person's socket that has said hello and been told so.
+fn greeted(home: &StubHome) -> Session<'_> {
+    let mut session = Session::new(home, Caller::Person);
+    session.heard(r#"{"t":"hello","v":1}"#);
+    assert_eq!(all(&mut session).len(), 1);
+    session
+}
+
 /// Neither end sends what the other would not take: an item no frame holds is
 /// one its reader has to fetch, and an answer that none does is a refusal.
 #[test]
 fn no_frame_of_a_homes_is_past_the_bound() {
-    let home = StubHome::read(&root()).unwrap();
-    let ready = || {
-        let mut session = Session::new(&home, Caller::Person);
-        session.heard(r#"{"t":"hello","v":1}"#);
-        assert_eq!(all(&mut session).len(), 1);
-        session
-    };
-    // Every stream as it is by default, at its most.
-    let mut session = ready();
-    for (at, family) in home.families().iter().enumerate() {
-        for stream in &family.streams {
-            let args = json!({ "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798" });
-            let args = if stream.scope == "thread" {
-                args
-            } else {
-                json!({})
-            };
-            let sub =
-                json!({ "t": "sub", "id": at, "stream": stream.name, "args": args, "credit": 9 });
-            session.heard(&sub.to_string());
-            let said = all(&mut session);
-            assert!(!said.is_empty(), "{}", stream.name);
-            for saying in said {
-                let Saying::Text(text) = saying else {
-                    panic!("{}: {saying:?}", stream.name)
-                };
-                assert!(
-                    text.len() <= FRAME_BYTES && text.contains(r#""t":"ev""#),
-                    "{text:.80}"
-                );
+    // Every stream as it is by default, at its most, by every subject there is
+    // of it. A kernel's own person may not read them all.
+    let (mut sent, mut refused) = (BTreeSet::new(), BTreeSet::new());
+    for suite in Suite::both() {
+        let mut session = greeted(&suite.home);
+        let mut id = 0;
+        for (stream, examples) in suite.streams() {
+            for case in examples["subjects"].as_array().unwrap() {
+                id += 1;
+                let sub = json!({
+                    "t": "sub", "id": id, "stream": stream.name,
+                    "args": spelled(&case["args"]), "credit": 9
+                });
+                session.heard(&sub.to_string());
+                let said = all(&mut session);
+                let why = format!("{}: {}", stream.name, case["why"]);
+                let is_read = case["expect"] == "accepted" && is_open_to_a_kernel(stream);
+                if !is_read {
+                    let end = json!({ "t": "end", "id": id, "reason": "refused" });
+                    let [Saying::Text(text)] = &said[..] else {
+                        panic!("{why}: {said:?}")
+                    };
+                    assert_eq!(serde_json::from_str::<Value>(text).unwrap(), end, "{why}");
+                    if case["expect"] == "accepted" {
+                        refused.insert(stream.name.clone());
+                    }
+                    continue;
+                }
+                assert!(!said.is_empty(), "{why}");
+                for saying in said {
+                    let Saying::Text(text) = saying else {
+                        panic!("{why}: {saying:?}")
+                    };
+                    assert!(text.len() <= FRAME_BYTES, "{why}: {}", text.len());
+                    let Some(FromHome::Ev(ev)) = FromHome::read(&text) else {
+                        panic!("{why}: {text:.80}")
+                    };
+                    assert_eq!(ev.id, id, "{why}");
+                }
+                sent.insert(stream.name.clone());
+                session.heard(&json!({ "t": "unsub", "id": id }).to_string());
             }
         }
     }
+    for name in [
+        "system.cards",
+        "thread.events",
+        "note.sound",
+        "note.changes",
+    ] {
+        assert!(sent.contains(name), "{name}: {sent:?}");
+    }
+    // A key's alone, and a turn's.
+    for name in ["note.words", "note.tags"] {
+        assert!(refused.contains(name), "{name}: {refused:?}");
+    }
 
+    let home = StubHome::read(&root()).unwrap();
+    let ready = || greeted(&home);
     // One byte more than an item may be, between two that are not.
     let of = |bytes: usize| format!(r#""{}""#, "x".repeat(bytes - 2));
     let most = (0..FRAME_BYTES)

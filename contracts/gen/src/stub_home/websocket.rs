@@ -15,6 +15,8 @@ const TEXT: u8 = 0x1;
 const CLOSE: u8 = 0x8;
 const PING: u8 = 0x9;
 const PONG: u8 = 0xa;
+/// The most a control frame carries (RFC 6455 §5.5).
+const MAX_CONTROL_BYTES: usize = 125;
 /// What a client masks with. Nothing stands between this end and that one
 /// that a mask would keep from reading.
 const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
@@ -164,13 +166,15 @@ impl<R: Read> Reader<R> {
                 length => u64::from(length),
             };
             let is_control = opcode & 0x8 != 0;
-            if is_control && (!last || length > 125) {
-                return Err(PROTOCOL);
-            }
-            // Before any room is made for it.
-            let held = self.text.as_ref().map_or(0, Vec::len);
             let length = usize::try_from(length).unwrap_or(usize::MAX);
-            if length > FRAME_BYTES - held {
+            // Each is held to its bound before any room is made for it. What
+            // comes between the pieces of a message is no piece of it, and
+            // takes none of its room.
+            if is_control {
+                if !last || length > MAX_CONTROL_BYTES {
+                    return Err(PROTOCOL);
+                }
+            } else if length > FRAME_BYTES - self.text.as_ref().map_or(0, Vec::len) {
                 return Err(Broken::Refused(Closing::TooLarge));
             }
             let mask = if is_masked { self.bytes()? } else { [0; 4] };
@@ -275,6 +279,24 @@ mod tests {
         ] {
             assert_eq!(wire.hears(), Ok(expected));
         }
+        // Whatever comes between them, up to the most a control frame has.
+        for (between, text) in [(0, FRAME_BYTES), (2, FRAME_BYTES), (125, FRAME_BYTES)] {
+            for opcode in [PING, PONG] {
+                let mut wire = Vec::new();
+                write(&mut wire, End::Client, TEXT, &vec![b'x'; text - 1]).unwrap();
+                write(&mut wire, End::Client, FIN | opcode, &vec![b'p'; between]).unwrap();
+                write(&mut wire, End::Client, FIN, b"x").unwrap();
+                let mut wire = Reader::new(&wire[..], End::Server);
+                assert!(matches!(
+                    wire.hears(),
+                    Ok(Incoming::Ping(_) | Incoming::Pong)
+                ));
+                assert_eq!(wire.hears(), Ok(Incoming::Text("x".repeat(text))));
+            }
+        }
+        let mut long = Vec::new();
+        write(&mut long, End::Client, FIN | PING, &[b'p'; 126]).unwrap();
+        assert_eq!(Reader::new(&long[..], End::Server).hears(), Err(PROTOCOL));
         // The pieces of one are held to its bound together.
         let mut wire = Vec::new();
         write(&mut wire, End::Client, TEXT, &[b'x'; FRAME_BYTES]).unwrap();

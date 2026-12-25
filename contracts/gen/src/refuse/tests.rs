@@ -555,6 +555,59 @@ fn what_contradicts_itself_is_refused() {
     }
 }
 
+/// An athanor's id is one without its type too: by what it is called, however
+/// it is held, and by what its own example is. An operation and a stream are
+/// held to it alike.
+#[test]
+fn a_text_that_is_an_athanors_id_is_refused_whatever_its_type() {
+    let named = "an argument names an athanor: a call reaches its caller's own and no other";
+    let mut id = athanor();
+    id.as_object_mut().unwrap().remove("x-rust");
+    let mut bare = id.clone();
+    bare.as_object_mut().unwrap().remove("examples");
+    let nested = json!({
+        "type": "object", "additionalProperties": false, "required": ["id"],
+        "properties": { "id": bare }
+    });
+    for (name, kind) in [
+        ("athanor", &bare),
+        ("athanor_id", &bare),
+        ("athanor_id", &id),
+        ("target_athanor", &bare),
+        ("target_athanor_id", &bare),
+        ("athanors", &list(&bare)),
+        ("athanor_ids", &list(&bare)),
+        ("athanor", &nested),
+        ("athanor", &list(&nested)),
+        (
+            "to",
+            &json!({
+                "type": "object", "additionalProperties": false, "properties": { "athanor": bare }
+            }),
+        ),
+        // It is called something else, and says itself what it is.
+        ("whose", &id),
+        ("whose", &list(&case(&id))),
+    ] {
+        let place = format!("properties/{name}");
+        let refused = problems(planted(vec![op(&format!("args/{place}"), kind.clone())]));
+        assert_eq!(
+            said_of(&refused, "thread.rename"),
+            [named],
+            "{name}: {kind}"
+        );
+        let refused = problems(planted(vec![stream(
+            &format!("subject/{place}"),
+            kind.clone(),
+        )]));
+        assert_eq!(
+            said_of(&refused, "thread.events"),
+            [named],
+            "{name}: {kind}"
+        );
+    }
+}
+
 /// The rules that are of an operation's name, on the operation that has it.
 #[test]
 fn what_the_kernel_alone_sends_is_declared_so() {
@@ -822,7 +875,26 @@ fn what_does_not_contradict_itself_is_not_refused() {
     ];
     // What is only called an athanor names none, and a refusal's word may be
     // what somebody answered.
-    let called_one = vec![op("args/properties/athanor", json!({ "type": "boolean" }))];
+    let called_one = vec![
+        op("args/properties/athanor", json!({ "type": "boolean" })),
+        op(
+            "args/properties/own_athanor_id",
+            json!({ "type": "boolean" }),
+        ),
+        op(
+            "args/properties/athanor_name",
+            json!({ "type": "string", "maxLength": 80 }),
+        ),
+        op(
+            "args/properties/which_athanor",
+            json!({ "type": "string", "enum": ["own", "shared"] }),
+        ),
+        stream("subject/properties/athanor", json!({ "type": "boolean" })),
+        stream(
+            "subject/properties/athanors",
+            json!({ "type": "integer", "minimum": 0, "maximum": 9 }),
+        ),
+    ];
     let answers_no = vec![op(
         "answers/denied",
         json!({ "type": "object", "additionalProperties": false }),

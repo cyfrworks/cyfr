@@ -130,12 +130,13 @@ operations:
       erased: { type: object, additionalProperties: false }
     words: { title: Erase, labels: { note: Note } }
 
-  # Signed for, and answered once.
+  # Signed for, and answered once. A key and a turn may ask, and neither has a
+  # person beside it who could sign.
   note.publish:
     summary: Show a note to everyone here.
     effect: external
-    planes: [external]
-    caller: person
+    planes: [external, turn]
+    caller: any
     scope: home
     fresh: credential_sharing
     kernel_only: true
