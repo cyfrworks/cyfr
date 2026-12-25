@@ -18,7 +18,7 @@ use crate::ops::{
     ThreadStopAnswer,
 };
 use crate::tables::{MESSAGE, MessageRow};
-use crate::turns::Carrying;
+use crate::turns::Begun;
 use crate::{Aqua, events};
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
@@ -42,7 +42,7 @@ fn receive(
     engine: &Engine,
     tx: &WriteTx<'_>,
     call: &Admitted<MessageSend>,
-) -> Result<(MessageSendAnswer, Option<Carrying>), Refusal> {
+) -> Result<(MessageSendAnswer, Option<Begun>), Refusal> {
     let message = NewMessage {
         body: call.args().body.clone(),
     };

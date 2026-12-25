@@ -174,7 +174,8 @@ mod tests {
                 match goes {
                     Goes::Through => Ok(()),
                     Goes::Back => Err(StoreError::Unavailable),
-                    Goes::Down => panic!("a defect"),
+                    // A panic that says nothing.
+                    Goes::Down => std::panic::resume_unwind(Box::new(())),
                 }
             });
             let mut written = Box::pin(written);

@@ -439,6 +439,35 @@ async fn once<T>(work: &mut BoxFuture<'_, T>) {
 }
 
 #[tokio::test]
+async fn whoever_is_gone_carries_nothing_on_though_what_they_asked_is_still_read() {
+    let sees = asks().await - 2;
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Hello.")));
+    let (home, _kept) = live_in_a_file(script);
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let (reads, goes_on) = home.steps.holds_up(sees);
+    let mut carried = home.carried().unwrap();
+    until(&mut carried, reads).await;
+    // Its run is being looked at.
+    drop(carried);
+    say(&home, &me, "Still there?").await;
+    let brain = home.runs.view(home.runs.started()[0].run).unwrap();
+    assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
+    goes_on.send(()).unwrap();
+    home.carry().await;
+    let expected = [
+        (1, "person: Hi"),
+        (3, "person: Still there?"),
+        (4, "Stopped"),
+        (6, "aqua: Hello."),
+        (7, "Answered"),
+    ];
+    holds(&home, &me, thread, &lines(expected)).await;
+}
+
+#[tokio::test]
 async fn a_stop_that_waits_for_the_writer_with_the_reply_is_written_first() {
     let last = asks().await - 1;
     let (home, _kept, me, thread, mut carried) = asked().await;

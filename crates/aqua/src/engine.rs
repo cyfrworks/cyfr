@@ -9,7 +9,7 @@
 
 use std::future::Future;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
 use aqua_core::{BrainEnd, StopReason, ToolCall, ToolOutcome, TurnEvent, heard};
@@ -27,7 +27,7 @@ use serde_json::value::RawValue;
 use crate::brain;
 use crate::hand::{Doing, Hand};
 use crate::tables::EVENTS;
-use crate::turns::{self, BEING_STOPPED, Carrying, Landed, Open, Turns, Work};
+use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Work};
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
@@ -92,18 +92,30 @@ impl Engine {
     }
 
     /// Carries `turn` on in the background.
-    pub(crate) fn start(&self, turn: Carrying) {
-        let (engine, turn) = (self.clone(), Arc::new(turn));
+    pub(crate) fn start(&self, turn: Begun) {
+        let Begun { carrying, held } = turn;
+        // It is somebody's until one who carries it on is through with it,
+        // however often that takes another start.
+        let begun = Arc::new(Mutex::new(Some(held)));
+        let (engine, turn) = (self.clone(), Arc::new(carrying));
         let work = move |token: Token| {
-            let (engine, turn) = (engine.clone(), turn.clone());
-            let carried = async move { engine.carry(&turn, &token).await };
+            let (engine, turn, begun) = (engine.clone(), turn.clone(), begun.clone());
+            // And that one's for as long as they are there, and no longer.
+            let carries = engine.hand.take(Doing::Carrying(turn.turn));
+            let carried = async move {
+                let _carries = carries;
+                let exit = engine.carry(&turn, &token).await;
+                if exit == Exit::Done {
+                    *begun.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                }
+                exit
+            };
             Box::pin(carried) as prima::task::BoxFuture<'static, Exit>
         };
         self.sanctum.tasks().run("aqua.turn", Box::new(work));
     }
 
     async fn carry(&self, turn: &Arc<Carrying>, token: &Token) -> Exit {
-        let _carries = self.hand.take(Doing::Carrying(turn.turn));
         // Before anything is read, so that a right that ends is either
         // refused there or heard of here.
         let revoked = self.sanctum.watch_execution(turn.person, turn.standing);
@@ -118,7 +130,6 @@ impl Engine {
         {
             return Exit::Fault(why.reason);
         }
-        turn.leave();
         Exit::Done
     }
 

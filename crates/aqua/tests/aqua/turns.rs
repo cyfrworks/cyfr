@@ -764,10 +764,11 @@ async fn a_step_two_carry_on_lands_once() {
     assert_eq!(home.read(me(), thread).await, read);
 }
 
-/// Something that happens in a call once the test says so.
+/// Something that happens in a call once the test says so, or has no more to
+/// say.
 pub(crate) fn held_up() -> (oneshot::Sender<()>, Option<Meanwhile>) {
     let (goes_on, waits) = oneshot::channel();
-    let meanwhile: Meanwhile = Box::new(move || Box::pin(async move { waits.await.unwrap() }));
+    let meanwhile: Meanwhile = Box::new(move || Box::pin(async move { drop(waits.await) }));
     (goes_on, Some(meanwhile))
 }
 

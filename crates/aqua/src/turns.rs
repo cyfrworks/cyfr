@@ -40,8 +40,14 @@ pub(crate) struct Carrying {
     pub(crate) standing: Option<StandingId>,
     /// Of the step it is at.
     fence: Mutex<Generation>,
-    /// Until whoever carries it on first is through with it.
-    begun: Mutex<Option<Held>>,
+}
+
+/// A turn that has begun, and what keeps it somebody's until it is carried
+/// on. Only what carries it on keeps that: a transaction that is still to
+/// be done, or is being done, may outlive whoever asked for it.
+pub(crate) struct Begun {
+    pub(crate) carrying: Carrying,
+    pub(crate) held: Held,
 }
 
 impl Carrying {
@@ -60,12 +66,6 @@ impl Carrying {
             turn: self.turn,
             fence,
         }
-    }
-
-    /// Whoever carried it on is through with it. Another who does goes on.
-    pub(crate) fn leave(&self) {
-        let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
-        *begun = None;
     }
 }
 
@@ -103,7 +103,7 @@ pub(crate) enum Landed {
     /// At its next, of this fence.
     At(Generation),
     /// It ended, and the turn that answers what was said meanwhile began.
-    Ended(Option<Carrying>),
+    Ended(Option<Begun>),
 }
 
 pub(crate) enum Work {
@@ -170,7 +170,7 @@ pub(crate) struct Turns<'r, 't, 'x> {
 impl Turns<'_, '_, '_> {
     /// Begins a turn that answers what `thread` holds unanswered, unless one
     /// goes on there: that one's end begins the next.
-    pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Carrying>, Refusal> {
+    pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
         let last = self.last(thread)?;
         let answered = last.as_ref().map_or(Seq(0), |turn| turn.asked);
         if let Some(turn) = last.filter(|turn| turn.live) {
@@ -216,18 +216,17 @@ impl Turns<'_, '_, '_> {
             },
         };
         self.add(&turn)?;
-        let begun = self.hand.take(Doing::Carrying(turn.id));
+        let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = Carrying {
             turn: turn.id,
             thread,
             person: question.person,
             standing: question.standing,
             fence: Mutex::new(turn.fence),
-            begun: Mutex::new(Some(begun)),
         };
         let turn = self.take(turn, None, vec![TurnEvent::UserMessage(told(question))])?;
         carrying.comes_to(turn.fence);
-        Ok(Some(carrying))
+        Ok(Some(Begun { carrying, held }))
     }
 
     /// Says what the step `of` came to, and begins the next turn if this
@@ -264,7 +263,7 @@ impl Turns<'_, '_, '_> {
 
     /// Ends the turn `id`, which these rows were entered by, and begins the
     /// one that answers what was said meanwhile.
-    pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<Option<Carrying>, Refusal> {
+    pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<Option<Begun>, Refusal> {
         let turn = self.take(self.turn(id)?, None, vec![TurnEvent::Stop(why)])?;
         self.begin(turn.thread)
     }
