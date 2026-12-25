@@ -6,6 +6,7 @@
 pub(super) mod system {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::sanctum::ops::system::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::SystemHandlers> = owners.sanctum.clone();
         {
@@ -28,5 +29,10 @@ pub(super) mod system {
                     Box::pin(async move { owner.cards(grant, after).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::SystemSettle>().await;
+        held.stream::<::sanctum::ops::SystemCards>().await;
     }
 }

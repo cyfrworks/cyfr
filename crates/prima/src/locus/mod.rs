@@ -10,4 +10,5 @@ pub mod authority;
 pub mod envelope;
 pub mod host_api;
 pub mod instance;
+pub mod pool;
 pub mod worker;

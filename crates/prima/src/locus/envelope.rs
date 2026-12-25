@@ -92,7 +92,6 @@ pub fn write_error(error: &str, fields: &Members) -> String {
     let error = Value::from(error);
     let fields = fields
         .iter()
-        .map(|(name, value)| (name.as_str(), value))
         .filter(|(name, _)| !matches!(*name, "v" | "error"));
     versioned([("error", &error)].into_iter().chain(fields))
 }

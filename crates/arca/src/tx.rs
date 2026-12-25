@@ -12,7 +12,7 @@ use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::domain::{Change, Domain, Query};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
-use crate::store::WallTime;
+use crate::store::{OpeningId, WallTime};
 use crate::witness::{AthanorGrant, Brand, PurgeCap, SeatCheck, SecurityCap};
 
 /// A value bound to a statement or read from a column.
@@ -79,13 +79,18 @@ pub trait Record: Sized {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Changed(pub u64);
 
-mod sealed {
+pub(crate) mod sealed {
     pub trait Sealed {}
+
+    /// Which opening a transaction is of.
+    pub trait Opened {
+        fn opening(&self) -> crate::store::OpeningId;
+    }
 }
-use sealed::Sealed;
+use sealed::{Opened, Sealed};
 
 /// A transaction that reads: the writer's, or a snapshot.
-pub trait Tx<'x>: Sealed {
+pub trait Tx<'x>: Opened {
     /// When it began. It is read once.
     fn now(&self) -> WallTime;
 
@@ -102,6 +107,7 @@ pub trait Tx<'x>: Sealed {
 /// let tx = arca::WriteTx {};
 /// ```
 pub struct WriteTx<'x> {
+    opening: OpeningId,
     now: WallTime,
     /// What to signal once it commits.
     raised: RefCell<Vec<Head>>,
@@ -110,13 +116,15 @@ pub struct WriteTx<'x> {
 
 /// One snapshot of the home, for reading.
 pub struct ReadTx<'x> {
+    opening: OpeningId,
     now: WallTime,
     _brand: Brand<'x>,
 }
 
 impl WriteTx<'_> {
-    pub(crate) fn begin(now: WallTime) -> Self {
+    pub(crate) fn begin(opening: OpeningId, now: WallTime) -> Self {
         Self {
+            opening,
             now,
             raised: RefCell::default(),
             _brand: PhantomData,
@@ -129,8 +137,9 @@ impl WriteTx<'_> {
 }
 
 impl ReadTx<'_> {
-    pub(crate) fn begin(now: WallTime) -> Self {
+    pub(crate) fn begin(opening: OpeningId, now: WallTime) -> Self {
         Self {
+            opening,
             now,
             _brand: PhantomData,
         }
@@ -155,7 +164,18 @@ impl<'x> WriteTx<'x> {
         }
     }
 
-    pub fn security(&self, _cap: &SecurityCap) -> SecurityTx<'_, 'x> {
+    /// `D`'s own rows of the home: a cursor, a chat platform's offset. They
+    /// are nobody's, so nothing is shown to reach them but `D`, which its
+    /// own crate alone can name.
+    pub fn home<D: Domain>(&self) -> HomeTx<'_, 'x, D> {
+        HomeTx {
+            tx: self,
+            domain: PhantomData,
+        }
+    }
+
+    pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x> {
+        cap.holds(self.opening);
         SecurityTx { tx: self }
     }
 
@@ -194,7 +214,16 @@ impl<'x> ReadTx<'x> {
         }
     }
 
-    pub fn security(&self, _cap: &SecurityCap) -> SecurityRead<'_, 'x> {
+    /// `D`'s own rows of the home.
+    pub fn home<D: Domain>(&self) -> HomeRead<'_, 'x, D> {
+        HomeRead {
+            _tx: PhantomData,
+            domain: PhantomData,
+        }
+    }
+
+    pub fn security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
+        cap.holds(self.opening);
         SecurityRead { _tx: PhantomData }
     }
 
@@ -203,16 +232,25 @@ impl<'x> ReadTx<'x> {
     }
 }
 
-impl Sealed for WriteTx<'_> {}
-impl Sealed for ReadTx<'_> {}
+impl Opened for WriteTx<'_> {
+    fn opening(&self) -> OpeningId {
+        self.opening
+    }
+}
+
+impl Opened for ReadTx<'_> {
+    fn opening(&self) -> OpeningId {
+        self.opening
+    }
+}
 
 impl<'x> Tx<'x> for WriteTx<'x> {
     fn now(&self) -> WallTime {
         self.now
     }
 
-    fn read_security(&self, _cap: &SecurityCap) -> SecurityRead<'_, 'x> {
-        SecurityRead { _tx: PhantomData }
+    fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
+        self.security(cap).read()
     }
 }
 
@@ -226,7 +264,8 @@ impl<'x> Tx<'x> for ReadTx<'x> {
     }
 }
 
-/// Reading one scope's rows: an athanor's or a shared thread's, alike.
+/// Reading one scope's rows: an athanor's or a shared thread's, alike. It
+/// names the scope it reads and writes nothing.
 pub trait ScopedRead: Sealed {
     fn scope(&self) -> ScopeId;
 
@@ -293,6 +332,45 @@ pub struct SharedRead<'t, 'x> {
     scope: ScopeId,
     person: PersonId,
     _tx: PhantomData<&'t ReadTx<'x>>,
+}
+
+/// One scope's rows, read, whichever kind it is.
+pub enum EitherRead<'t, 'x> {
+    Athanor(AthanorRead<'t, 'x>),
+    Shared(SharedRead<'t, 'x>),
+}
+
+impl Sealed for EitherRead<'_, '_> {}
+
+impl ScopedRead for EitherRead<'_, '_> {
+    fn scope(&self) -> ScopeId {
+        match self {
+            Self::Athanor(rows) => rows.scope(),
+            Self::Shared(rows) => rows.scope(),
+        }
+    }
+
+    fn one<D: Domain, R: Record>(
+        &self,
+        query: &'static Query<D>,
+        params: impl Params,
+    ) -> Result<Option<R>, StoreError> {
+        match self {
+            Self::Athanor(rows) => rows.one(query, params),
+            Self::Shared(rows) => rows.one(query, params),
+        }
+    }
+
+    fn many<D: Domain, R: Record>(
+        &self,
+        query: &'static Query<D>,
+        params: impl Params,
+    ) -> Result<Vec<R>, StoreError> {
+        match self {
+            Self::Athanor(rows) => rows.many(query, params),
+            Self::Shared(rows) => rows.many(query, params),
+        }
+    }
 }
 
 impl<'x> SharedTx<'_, 'x> {
@@ -427,6 +505,59 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
         todo!()
     }
 
+    pub fn signal(&self, head: Head) {
+        self.tx.raise(head);
+    }
+}
+
+/// `D`'s own rows of the home, written. Its statements name the tables it
+/// declared `Home`, and no tenant's.
+pub struct HomeTx<'t, 'x, D> {
+    tx: &'t WriteTx<'x>,
+    domain: PhantomData<fn() -> D>,
+}
+
+/// `D`'s own rows of the home, read.
+pub struct HomeRead<'t, 'x, D> {
+    _tx: PhantomData<&'t ReadTx<'x>>,
+    domain: PhantomData<fn() -> D>,
+}
+
+macro_rules! home_read {
+    ($($name:ident),+) => {$(
+        impl<D: Domain> $name<'_, '_, D> {
+            /// The one row the query finds, or none.
+            pub fn one<R: Record>(
+                &self,
+                query: &'static Query<D>,
+                params: impl Params,
+            ) -> Result<Option<R>, StoreError> {
+                todo!()
+            }
+
+            pub fn many<R: Record>(
+                &self,
+                query: &'static Query<D>,
+                params: impl Params,
+            ) -> Result<Vec<R>, StoreError> {
+                todo!()
+            }
+        }
+    )+};
+}
+
+home_read!(HomeTx, HomeRead);
+
+impl<D: Domain> HomeTx<'_, '_, D> {
+    pub fn run(
+        &self,
+        change: &'static Change<D>,
+        params: impl Params,
+    ) -> Result<Changed, StoreError> {
+        todo!()
+    }
+
+    /// Tells whoever watches `head` to look again, once this commits.
     pub fn signal(&self, head: Head) {
         self.tx.raise(head);
     }

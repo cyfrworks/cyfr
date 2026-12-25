@@ -54,7 +54,22 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "card_01a09fee-045b-770b-b745-a62792bb8798",
+            9007199254740991,
+            {
+              "$repeat": [
+                "a",
+                16384
+              ]
+            },
+            "sign"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
         },
         {
           "args": {
@@ -84,12 +99,39 @@
         },
         {
           "args": {
+            "card": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "revision": 0,
+            "verdict": "deny"
+          },
+          "expect": "refused",
+          "why": "card one character past its most"
+        },
+        {
+          "args": {
+            "card": "card_01a09fee-045b-770b-b745-a62792bb8798a",
+            "revision": 0,
+            "verdict": "deny"
+          },
+          "expect": "refused",
+          "why": "card its example drawn out past its most"
+        },
+        {
+          "args": {
             "card": "x",
             "revision": 0,
             "verdict": "deny"
           },
           "expect": "refused",
           "why": "card of another kind"
+        },
+        {
+          "args": {
+            "card": 1,
+            "revision": 0,
+            "verdict": "deny"
+          },
+          "expect": "refused",
+          "why": "card a number"
         },
         {
           "args": {
@@ -134,6 +176,15 @@
           },
           "expect": "refused",
           "why": "revision a fraction"
+        },
+        {
+          "args": {
+            "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
+            "revision": "0",
+            "verdict": "deny"
+          },
+          "expect": "refused",
+          "why": "revision a text"
         },
         {
           "args": {
@@ -197,6 +248,16 @@
         {
           "args": {
             "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
+            "revision": 0,
+            "signed": 1,
+            "verdict": "deny"
+          },
+          "expect": "refused",
+          "why": "signed a number"
+        },
+        {
+          "args": {
+            "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
             "revision": 0
           },
           "expect": "refused",
@@ -228,6 +289,17 @@
           },
           "expect": "refused",
           "why": "verdict none of its words"
+        },
+        {
+          "args": {
+            "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
+            "revision": 0,
+            "verdict": {
+              "deny": null
+            }
+          },
+          "expect": "refused",
+          "why": "verdict an object of its word"
         }
       ]
     }
@@ -307,7 +379,12 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
         }
       ]
     }

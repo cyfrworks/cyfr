@@ -55,8 +55,17 @@ const OWNERS: [(&str, &[&str], usize); 5] = [
     ("aqua-memory", &["memory"], 3),
 ];
 
-/// The types of Prima that name a thread.
-const THREAD_TYPES: [&str; 2] = ["prima::ThreadRef", "prima::SharedThreadId"];
+/// The types of Prima that name a thread: either kind, the caller's own, and
+/// one they sit in.
+const THREAD_TYPES: [&str; 3] = [
+    "prima::ThreadRef",
+    "prima::ThreadId",
+    "prima::SharedThreadId",
+];
+
+/// The types of Prima that name an athanor. Which one a call reaches is its
+/// caller's own, and nothing a call says chooses it.
+const ATHANOR_TYPES: [&str; 2] = ["prima::AthanorId", "prima::ScopeId"];
 
 pub fn catalog(families: &[Family]) -> Vec<String> {
     let mut problems = Vec::new();
@@ -197,7 +206,7 @@ fn of_operation(family: &Family, op: &Operation) -> Vec<&'static str> {
             "requestable needs a caller that may be a person, who approves it",
         ),
         (
-            keys && holds_sealed(family, &op.args),
+            keys && holds(family, &Type::Object(op.args.clone()), &is_sealed),
             "an operation that takes a sealed secret needs caller: person",
         ),
         (!op.recorded && !read, "recorded: false is for a read alone"),
@@ -215,8 +224,16 @@ fn of_operation(family: &Family, op: &Operation) -> Vec<&'static str> {
             "fresh needs the external plane: nobody else can sign",
         ),
         (
-            matches!(op.scope.as_str(), "shared" | "thread") && !names_thread(family, &op.args),
+            is_unplaced(family, &op.scope, &op.args),
             "a thread's scope needs an argument that names the thread",
+        ),
+        (
+            names_two_threads(family, &op.args),
+            "a call reaches one thread, and two arguments name one",
+        ),
+        (
+            holds(family, &Type::Object(op.args.clone()), &names_athanor),
+            "an argument names an athanor: a call reaches its caller's own and no other",
         ),
         (resource == Some(None), "resource names no argument"),
         (
@@ -253,9 +270,24 @@ fn of_stream(family: &Family, stream: &Stream) -> Vec<&'static str> {
             "kernel_only needs the external plane",
         ),
         (
-            matches!(stream.scope.as_str(), "shared" | "thread")
-                && !names_thread(family, &stream.subject),
+            is_unplaced(family, &stream.scope, &stream.subject),
             "a thread's scope needs an argument that names the thread",
+        ),
+        (
+            names_two_threads(family, &stream.subject),
+            "a call reaches one thread, and two arguments name one",
+        ),
+        (
+            holds(
+                family,
+                &Type::Object(stream.subject.clone()),
+                &names_athanor,
+            ),
+            "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            holds(family, &Type::Object(stream.subject.clone()), &is_sealed),
+            "a stream's subject holds a sealed secret",
         ),
         (
             stream.kind != "journal" && stream.replay_items > 0,
@@ -276,20 +308,67 @@ fn broken<const N: usize>(rules: [(bool, &'static str); N]) -> Vec<&'static str>
         .collect()
 }
 
-fn names_thread(family: &Family, object: &Object) -> bool {
-    object.fields.iter().any(|field| {
-        matches!(
-            family.resolved(&field.kind),
-            Type::Text { rust: Some(rust), .. } if THREAD_TYPES.contains(&rust.as_str())
-        )
-    })
+/// The type of Prima by which `kind` names a thread, or none.
+pub fn thread_type<'a>(family: &'a Family, kind: &'a Type) -> Option<&'a str> {
+    match family.resolved(kind) {
+        Type::Text {
+            rust: Some(rust), ..
+        } if THREAD_TYPES.contains(&rust.as_str()) => Some(rust),
+        _ => None,
+    }
 }
 
-fn holds_sealed(family: &Family, object: &Object) -> bool {
-    object.sealed
-        || object.fields.iter().any(|field| {
-            matches!(family.resolved(&field.kind), Type::Object(inner) if holds_sealed(family, inner))
-        })
+/// How many arguments name a thread.
+fn threads<'a>(family: &'a Family, object: &'a Object) -> impl Iterator<Item = &'a str> {
+    let fields = object.fields.iter();
+    fields.filter_map(|field| thread_type(family, &field.kind))
+}
+
+/// Whether a thread's scope is declared and no argument can name a thread of
+/// it: one of the caller's own is no shared one.
+fn is_unplaced(family: &Family, scope: &str, object: &Object) -> bool {
+    match scope {
+        "thread" => threads(family, object).next().is_none(),
+        "shared" => threads(family, object).all(|kind| kind == "prima::ThreadId"),
+        _ => false,
+    }
+}
+
+fn names_two_threads(family: &Family, object: &Object) -> bool {
+    threads(family, object).count() > 1
+}
+
+fn names_athanor(kind: &Type) -> bool {
+    let rust = match kind {
+        Type::Text { rust, .. } | Type::Object(Object { rust, .. }) => rust.as_deref(),
+        _ => None,
+    };
+    rust.is_some_and(|rust| ATHANOR_TYPES.contains(&rust))
+}
+
+fn is_sealed(kind: &Type) -> bool {
+    matches!(kind, Type::Object(object) if object.sealed)
+}
+
+/// Whether `found` is so of `kind` or of anything a value of it can hold:
+/// through every reference, member, item and case.
+fn holds(family: &Family, kind: &Type, found: &dyn Fn(&Type) -> bool) -> bool {
+    let kind = family.resolved(kind);
+    found(kind)
+        || match kind {
+            Type::Object(object) => object
+                .fields
+                .iter()
+                .any(|field| holds(family, &field.kind, found)),
+            Type::List { items, .. } => holds(family, items, found),
+            Type::OneOf(cases) => cases.iter().any(|(_, kind)| holds(family, kind, found)),
+            Type::Ref(_)
+            | Type::Text { .. }
+            | Type::Enum(_)
+            | Type::Integer { .. }
+            | Type::Boolean
+            | Type::Document { .. } => false,
+        }
 }
 
 fn of_object(object: &Object) -> Vec<&'static str> {
@@ -433,6 +512,30 @@ mod tests {
         let sealed = json!({
             "type": "object", "additionalProperties": false, "x-sealed": true, "properties": {}
         });
+        let athanor = json!({
+            "type": "string", "maxLength": 40, "x-rust": "prima::AthanorId", "examples": ["ath_1"]
+        });
+        // One of three ways a value holds another.
+        let member = |held: &Value| {
+            json!({
+                "type": "object", "additionalProperties": false, "properties": { "held": held }
+            })
+        };
+        let list = |held: &Value| json!({ "type": "array", "maxItems": 4, "items": held });
+        let case = |held: &Value| {
+            json!({ "oneOf": [
+                {
+                    "type": "object", "additionalProperties": false, "required": ["plain"],
+                    "properties": { "plain": { "type": "boolean" } }
+                },
+                {
+                    "type": "object", "additionalProperties": false, "required": ["held"],
+                    "properties": { "held": held }
+                }
+            ] })
+        };
+        let title = |held: Value| vec![(format!("{op}/args/properties/title"), held)];
+        let subject = "/streams/thread.events/subject/properties/title";
         /// Why, each path and what is put there (nothing removes it), and
         /// what the refusal says.
         type Case = (&'static str, Vec<(String, Value)>, &'static str);
@@ -511,8 +614,81 @@ mod tests {
             ),
             (
                 "a sealed secret from any caller",
-                vec![(format!("{op}/args/properties/title"), sealed)],
+                title(sealed.clone()),
                 "needs caller: person",
+            ),
+            (
+                "one in an object",
+                title(member(&sealed)),
+                "needs caller: person",
+            ),
+            (
+                "one in a list",
+                title(list(&sealed)),
+                "needs caller: person",
+            ),
+            (
+                "one in a case",
+                title(case(&sealed)),
+                "needs caller: person",
+            ),
+            (
+                "one in a case in a list in an object",
+                title(member(&list(&case(&sealed)))),
+                "needs caller: person",
+            ),
+            (
+                "one by way of a type in a list",
+                vec![
+                    ("/$defs/Kept".into(), sealed.clone()),
+                    (
+                        format!("{op}/args/properties/title"),
+                        list(&json!({ "$ref": "#/$defs/Kept" })),
+                    ),
+                ],
+                "needs caller: person",
+            ),
+            (
+                "one in a stream's subject",
+                vec![(subject.into(), list(&sealed))],
+                "subject holds a sealed secret",
+            ),
+            (
+                "an athanor as an argument",
+                title(athanor.clone()),
+                "names an athanor",
+            ),
+            (
+                "one in a case in a list",
+                title(list(&case(&athanor))),
+                "names an athanor",
+            ),
+            (
+                "a scope, which may be one",
+                title(json!({
+                    "type": "string", "maxLength": 40, "x-rust": "prima::ScopeId",
+                    "examples": ["ath_1"]
+                })),
+                "names an athanor",
+            ),
+            (
+                "an athanor in a stream's subject",
+                vec![(subject.into(), member(&athanor))],
+                "names an athanor",
+            ),
+            (
+                "two threads",
+                title(json!({ "$ref": "#/$defs/ThreadRef" })),
+                "two arguments name one",
+            ),
+            (
+                "a shared thread's scope and a thread of the caller's own",
+                vec![
+                    (format!("{op}/scope"), json!("shared")),
+                    ("/streams/thread.events/scope".into(), json!("shared")),
+                    ("/$defs/ThreadRef/x-rust".into(), json!("prima::ThreadId")),
+                ],
+                "a thread's scope needs an argument",
             ),
             (
                 "an unrecorded write",

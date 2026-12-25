@@ -45,7 +45,15 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "telegram"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
         },
         {
           "args": {
@@ -72,11 +80,35 @@
         },
         {
           "args": {
+            "bot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "bot one character past its most"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798a",
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "bot its example drawn out past its most"
+        },
+        {
+          "args": {
             "bot": "x",
             "platform": "telegram"
           },
           "expect": "refused",
           "why": "bot of another kind"
+        },
+        {
+          "args": {
+            "bot": 1,
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "bot a number"
         },
         {
           "args": {
@@ -108,6 +140,16 @@
           },
           "expect": "refused",
           "why": "platform none of its words"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": {
+              "telegram": null
+            }
+          },
+          "expect": "refused",
+          "why": "platform an object of its word"
         }
       ]
     }

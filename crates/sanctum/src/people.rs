@@ -12,7 +12,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Ingress, Refusal};
 
 use crate::Core;
-use crate::gate::Caller;
+use crate::gate::PersonCaller;
 use crate::ports::DirectoryTransport;
 
 /// What an account's key signs to say who it is, here and now.
@@ -61,13 +61,15 @@ impl People {
         todo!()
     }
 
-    /// The person a session is of, at the address it was opened at.
+    /// The person a session is of, at the address it was opened at, with the
+    /// session itself: its id, when it ends and what is cancelled when it
+    /// ends before that.
     pub async fn session(
         &self,
         token: &SessionToken,
         origin: &str,
         ingress: Ingress,
-    ) -> Result<Caller, Refusal> {
+    ) -> Result<PersonCaller, Refusal> {
         todo!()
     }
 }

@@ -7,8 +7,9 @@ pub mod vault {
     /// The key a new secret is sealed to, and whose vault it goes in.
     pub struct VaultIntake;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct VaultIntakeArgs {}
+    ::prima::object_only!(VaultIntakeArgs);
     impl ::std::fmt::Debug for VaultIntakeArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("VaultIntakeArgs")
@@ -20,7 +21,7 @@ pub mod vault {
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum VaultIntakeAnswer {
         #[serde(rename = "intake")]
         Intake {
@@ -30,6 +31,7 @@ pub mod vault {
             public_key: String,
         },
     }
+    ::prima::object_only!(VaultIntakeAnswer);
     impl ::std::fmt::Debug for VaultIntakeAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("VaultIntakeAnswer")
@@ -56,11 +58,14 @@ pub mod vault {
         };
         type Args = VaultIntakeArgs;
         type Answer = VaultIntakeAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     /// Store a credential, or replace what one holds.
     pub struct VaultPut;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct VaultPutArgs {
         pub destination: ::prima::dest::Destination,
         pub disclosable: bool,
@@ -70,6 +75,7 @@ pub mod vault {
         pub revision: u64,
         pub sealed: Sealed,
     }
+    ::prima::object_only!(VaultPutArgs);
     impl ::std::fmt::Debug for VaultPutArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("VaultPutArgs")
@@ -78,6 +84,7 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultPutArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::Bounded::check(&self.destination)?;
+            ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             ::prima::op::check_integer(
                 "revision",
@@ -90,11 +97,12 @@ pub mod vault {
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum VaultPutAnswer {
         #[serde(rename = "stored")]
         Stored { entry: ::prima::EntryId, revision: u64 },
     }
+    ::prima::object_only!(VaultPutAnswer);
     impl ::std::fmt::Debug for VaultPutAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("VaultPutAnswer")
@@ -124,6 +132,9 @@ pub mod vault {
         };
         type Args = VaultPutArgs;
         type Answer = VaultPutAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     #[derive(
         Clone,
@@ -134,19 +145,22 @@ pub mod vault {
         ::serde::Deserialize,
         ::serde::Serialize
     )]
+    #[serde(remote = "Self")]
     pub enum CredentialKind {
         #[serde(rename = "api_key")]
         ApiKey,
         #[serde(rename = "chat")]
         Chat,
     }
+    ::prima::name_only!(CredentialKind);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Sealed {
         pub ciphertext: String,
         pub enc: String,
         pub kid: String,
     }
+    ::prima::object_only!(Sealed);
     impl ::std::fmt::Debug for Sealed {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("Sealed")
@@ -172,6 +186,10 @@ pub mod vault {
             &self,
             call: ::sanctum::Admitted<VaultPut>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultPutAnswer, ::prima::Refusal>>;
+    }
+    /// Adds every operation and stream of `vault`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<VaultIntake>().with::<VaultPut>()
     }
 }
 pub use vault::{

@@ -12,9 +12,9 @@ use opus::testkit::Scripted;
 use opus::{Opus, RunEnd, RunState};
 use prima::json::Value;
 use prima::testkit::contracts_json;
-use prima::{AdmissionEntry, Class, Refusal, TurnId};
-use sanctum::testing::{AllowGate, Parts, athanor_of, people};
-use sanctum::{Admitted, Caller, TurnProof};
+use prima::{AdmissionEntry, Class, Generation, Refusal, TurnId};
+use sanctum::testing::{Admittance, AllowGate, Parts, athanor_of, people};
+use sanctum::{Admitted, Caller, Execution, TurnProof};
 use serde_json::json;
 
 fn opus(script: &Scripted) -> (Arc<sanctum::Sanctum>, Opus) {
@@ -26,16 +26,16 @@ fn opus(script: &Scripted) -> (Arc<sanctum::Sanctum>, Opus) {
 
 /// As a step of a turn starts one.
 async fn start() -> Admitted<RunStart> {
-    let turn = TurnProof {
-        turn: TurnId::mint(1, [1; 10]),
-        fence: 1,
-        person: people().seated[0],
-    };
+    let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+    let proof = TurnProof::attest(turn, people().seated[0], fence, Some(fence)).unwrap();
     let args: RunStartArgs = serde_json::from_value(json!({
         "entry": "r:local.http", "function": "api#fetch", "input": { "url": "https://example.com" }
     }))
     .unwrap();
-    AllowGate::admit::<RunStart>(&Caller::turn(turn), &args).await
+    let Admittance { call, .. } = AllowGate::admit::<RunStart>(&Caller::turn(proof), &args).await;
+    // The step that asked is known by its fence as far as the run it starts.
+    assert_eq!(call.execution(), Some(Execution::Turn { turn, fence }));
+    call
 }
 
 #[tokio::test]

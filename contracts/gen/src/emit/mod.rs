@@ -218,6 +218,7 @@ mod tests {
                 "web/prism/kernel/src/gen/allow/message.ts",
             ]
         );
+        assert_eq!(of("run").len(), 7);
         // On no command line and offered over no MCP: nothing in either.
         assert_eq!(
             of("thread"),

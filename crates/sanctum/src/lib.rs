@@ -50,14 +50,15 @@ pub use custody::{Attach, Attached, Custody, Floor};
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
-    Admitted, Caller, Gate, Grant, Outcome, PersonCaller, RawCall, RawSubject, RunCaller, RunProof,
-    StandingCaller, Subscription, TurnCaller, TurnProof,
+    Admitted, Caller, Execution, Gate, Grant, Outcome, PersonCaller, RawCall, RawSubject,
+    RunCaller, RunProof, Session, StandingCaller, Subscription, TurnCaller, TurnProof,
 };
 pub use people::{Challenge, NewSession, People, SessionToken, SignInAnswer};
 pub use ports::{
     DirectoryTransport, Dispatch, EntryFacts, FrameFacts, Handlers, Ports, Subscribe, ToolFacts,
     ToolProxy,
 };
+pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use reactions::{Entered, Reactions};
 pub use source::{Event, Items, Source};
@@ -131,14 +132,26 @@ impl Foundation {
 pub struct Sanctum {
     core: Arc<Core>,
     gate: Gate,
-    ports: Ports,
+    entries: Arc<dyn EntryFacts>,
+    tools: Arc<dyn ToolProxy>,
+    directory: Arc<dyn DirectoryTransport>,
+    custody: Custody,
+    tasks: Arc<dyn Tasks>,
 }
 
 impl Sanctum {
     fn assemble(core: Core, ports: Ports) -> Self {
         let core = Arc::new(core);
-        let gate = Gate::new(core.clone(), ports.handlers.clone());
-        Self { core, gate, ports }
+        let gate = Gate::new(core.clone(), Arc::new(ports.catalog), ports.handlers);
+        Self {
+            core,
+            gate,
+            entries: ports.entries,
+            tools: ports.tools,
+            directory: ports.directory,
+            custody: ports.custody,
+            tasks: ports.tasks,
+        }
     }
 
     /// The handle every domain keeps its own rows through.
@@ -160,7 +173,7 @@ impl Sanctum {
 
     /// The teller's one client.
     pub fn custody(&self) -> &Custody {
-        &self.ports.custody
+        &self.custody
     }
 
     pub fn flow(&self) -> Flow {
@@ -168,11 +181,11 @@ impl Sanctum {
     }
 
     pub fn frames(&self) -> Frames {
-        Frames::new(self.core.clone(), self.ports.entries.clone())
+        Frames::new(self.core.clone(), self.entries.clone())
     }
 
     pub fn people(&self) -> People {
-        People::new(self.core.clone(), self.ports.directory.clone())
+        People::new(self.core.clone(), self.directory.clone())
     }
 
     pub fn reactions(&self) -> Reactions {
@@ -185,7 +198,7 @@ impl Sanctum {
 
     /// What starts work a caller does not wait for.
     pub fn tasks(&self) -> &Arc<dyn Tasks> {
-        &self.ports.tasks
+        &self.tasks
     }
 
     /// Settles what the last opening left undone. It runs before the Gate

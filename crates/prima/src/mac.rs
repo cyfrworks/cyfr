@@ -120,22 +120,37 @@ impl Unverified {
 }
 
 /// A header of its envelope's grammar whose MAC is not checked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unchecked {
+pub struct Unchecked<'h> {
     /// Each field's value, in the envelope's order.
-    values: Vec<String>,
+    values: Vec<Field<'h>>,
     body: Digest,
-    mac: String,
+    mac: &'h str,
 }
 
-impl Unchecked {
-    pub fn text(&self, index: usize) -> &str {
-        &self.values[index]
+/// How many fields it has and never its MAC.
+impl std::fmt::Debug for Unchecked<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an unchecked header of {} fields", self.values.len())
+    }
+}
+
+impl<'h> Unchecked<'h> {
+    /// The text of the field at `index`, or malformed when its envelope has
+    /// no such field or declares it an integer.
+    pub fn text(&self, index: usize) -> Result<&'h str, Unverified> {
+        match self.values.get(index) {
+            Some(Field::Text(text)) => Ok(text),
+            Some(Field::Integer(_)) | None => Err(Unverified::Malformed),
+        }
     }
 
-    /// The integer at `index`, which the grammar held to one.
-    pub fn integer(&self, index: usize) -> u64 {
-        self.values[index].parse().unwrap_or_default()
+    /// The integer of the field at `index`, or malformed when its envelope
+    /// has no such field or declares it a text.
+    pub fn integer(&self, index: usize) -> Result<u64, Unverified> {
+        match self.values.get(index) {
+            Some(Field::Integer(value)) => Ok(*value),
+            Some(Field::Text(_)) | None => Err(Unverified::Malformed),
+        }
     }
 
     /// The hash the header names as its body's.
@@ -179,7 +194,7 @@ impl Envelope {
 
     /// Reads a header by its grammar: `v1`, then the kind, every field, the
     /// body's hash and the MAC, each once and in any order.
-    pub fn parse(&self, header: &str) -> Result<Unchecked, Unverified> {
+    pub fn parse<'h>(&self, header: &'h str) -> Result<Unchecked<'h>, Unverified> {
         let mut tokens = header.split(' ');
         match tokens.next() {
             Some("v1") => {}
@@ -189,7 +204,7 @@ impl Envelope {
         let mut kind = None;
         let mut body = None;
         let mut mac = None;
-        let mut values: Vec<Option<&str>> = vec![None; self.fields.len()];
+        let mut values: Vec<Option<&'h str>> = vec![None; self.fields.len()];
         for token in tokens {
             let (name, value) = token.split_once('=').ok_or(Unverified::Malformed)?;
             let slot = match name {
@@ -200,7 +215,7 @@ impl Envelope {
                     .fields
                     .iter()
                     .position(|(field, _)| *field == name)
-                    .map(|index| &mut values[index])
+                    .and_then(|index| values.get_mut(index))
                     .ok_or(Unverified::Malformed)?,
             };
             if !is_value(value) || slot.replace(value).is_some() {
@@ -215,8 +230,8 @@ impl Envelope {
             .iter()
             .zip(values)
             .map(|((_, kind), value)| match kind {
-                FieldType::Text => value.map(str::to_owned),
-                FieldType::Integer => value.filter(|value| is_integer(value)).map(str::to_owned),
+                FieldType::Text => value.map(Field::Text),
+                FieldType::Integer => value.and_then(integer).map(Field::Integer),
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(Unverified::Malformed)?;
@@ -226,8 +241,7 @@ impl Envelope {
         // A MAC is 43 characters of the URL alphabet.
         let mac = mac
             .filter(|mac| b64::decode_url_carried(mac).is_some_and(|bytes| bytes.len() == 32))
-            .ok_or(Unverified::Malformed)?
-            .to_owned();
+            .ok_or(Unverified::Malformed)?;
         Ok(Unchecked { values, body, mac })
     }
 
@@ -236,22 +250,13 @@ impl Envelope {
     pub fn verify(
         &self,
         key: &Key,
-        header: &Unchecked,
+        header: &Unchecked<'_>,
         ts: u64,
         now: u64,
     ) -> Result<(), Unverified> {
         self.within_window(ts, now)?;
-        let fields: Vec<Field<'_>> = self
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(index, (_, kind))| match kind {
-                FieldType::Text => Field::Text(header.text(index)),
-                FieldType::Integer => Field::Integer(header.integer(index)),
-            })
-            .collect();
         let canonical = self
-            .canonical(&fields, &header.body.hex())
+            .canonical(&header.values, &header.body.hex())
             .map_err(|_| Unverified::Malformed)?;
         if eq_ct(
             tag(key, canonical.as_bytes()).as_bytes(),
@@ -283,10 +288,39 @@ fn is_decimal(text: &str) -> bool {
         && (text == "0" || !text.starts_with('0'))
 }
 
-/// Decimal, up to 2^53 − 1.
-fn is_integer(text: &str) -> bool {
+/// The integer `text` spells in decimal, up to 2^53 − 1.
+fn integer(text: &str) -> Option<u64> {
     is_decimal(text)
-        && text
-            .parse::<u64>()
-            .is_ok_and(|value| value <= MAX_SAFE_INTEGER)
+        .then(|| text.parse::<u64>().ok())
+        .flatten()
+        .filter(|value| *value <= MAX_SAFE_INTEGER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENVELOPE: Envelope = Envelope {
+        label: "test/v1",
+        kind: "one",
+        fields: &[("name", FieldType::Text), ("ts", FieldType::Integer)],
+    };
+
+    #[test]
+    fn a_field_is_read_as_what_its_envelope_declares() {
+        let key = Secret::new([7; 32]);
+        let header = ENVELOPE
+            .sign(&key, &[Field::Text("a"), Field::Integer(5)], b"body")
+            .unwrap();
+        let read = ENVELOPE.parse(&header).unwrap();
+        assert_eq!((read.text(0), read.integer(1)), (Ok("a"), Ok(5)));
+        for wrong in [read.text(1).err(), read.text(2).err()] {
+            assert_eq!(wrong, Some(Unverified::Malformed));
+        }
+        for wrong in [read.integer(0).err(), read.integer(2).err()] {
+            assert_eq!(wrong, Some(Unverified::Malformed));
+        }
+        assert_eq!(ENVELOPE.verify(&key, &read, 5, 5), Ok(()));
+        assert!(!format!("{read:?}").contains(read.mac));
+    }
 }

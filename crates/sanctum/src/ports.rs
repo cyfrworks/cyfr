@@ -10,12 +10,14 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
-use prima::{EntryRef, OpName, Refusal, Seq, StreamName};
+use prima::{Catalog, EntryRef, OpName, Refusal, Seq, StreamName};
 
 use crate::custody::Custody;
 use crate::gate::{Caller, Outcome, RawCall, RawSubject, Subscription};
 
 pub struct Ports {
+    /// Every operation and stream of the home, from the generated roster.
+    pub catalog: Catalog,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
     pub handlers: Arc<dyn Handlers>,

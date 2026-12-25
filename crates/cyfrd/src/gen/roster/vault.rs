@@ -6,6 +6,7 @@
 pub(super) mod vault {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::sanctum::ops::vault::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::VaultHandlers> = owners.sanctum.clone();
         {
@@ -28,5 +29,10 @@ pub(super) mod vault {
                     Box::pin(async move { owner.put(call).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::VaultIntake>().await;
+        held.operation::<::sanctum::ops::VaultPut>().await;
     }
 }

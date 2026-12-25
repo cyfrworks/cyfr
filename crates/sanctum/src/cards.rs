@@ -49,11 +49,15 @@ pub struct Line {
 
 /// One labelled fact on a card. What an outsider wrote is `untrusted`, and
 /// shown as text that may say anything.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Fact {
     pub label: String,
     pub value: String,
     pub untrusted: bool,
+}
+
+prima::lengths_only! {
+    Fact { label, value }
 }
 
 /// What is decided of a line.
@@ -90,6 +94,7 @@ pub(crate) struct Attachable {
 }
 
 /// A person signed for this change, and the signature is used up.
+#[derive(Debug)]
 #[must_use]
 pub struct Confirmed {
     pub(crate) person: PersonId,

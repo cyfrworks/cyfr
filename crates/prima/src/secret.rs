@@ -69,6 +69,30 @@ pub fn eq_ct(a: &[u8], b: &[u8]) -> bool {
     a.ct_eq(b).into()
 }
 
+/// `Debug` for a type that holds what somebody wrote or a machine answered:
+/// its name and how long each such field is, and nothing any of them says.
+///
+/// ```
+/// struct Note {
+///     body: String,
+/// }
+/// prima::lengths_only! { Note { body } }
+/// let note = Note { body: "between us".to_owned() };
+/// assert_eq!(format!("{note:?}"), "Note { body: 10, .. }");
+/// ```
+#[macro_export]
+macro_rules! lengths_only {
+    ($($name:ident { $($field:ident),+ $(,)? })+) => {$(
+        impl ::core::fmt::Debug for $name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field.len()))+
+                    .finish_non_exhaustive()
+            }
+        }
+    )+};
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::{Debug, Display};

@@ -4,6 +4,7 @@
 //! SHA-256 digests, written `sha256:<hex>`.
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::Digest as _;
@@ -11,10 +12,26 @@ use sha2::Sha256;
 
 use crate::jcs;
 use crate::json::Value;
+use crate::secret::eq_ct;
 
-/// What some bytes hash to.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// What some bytes hash to. Two are compared in constant time: a digest a
+/// caller presents is held to the one that is kept.
+#[derive(Clone, Copy)]
 pub struct Digest([u8; 32]);
+
+impl PartialEq for Digest {
+    fn eq(&self, other: &Self) -> bool {
+        eq_ct(&self.0, &other.0)
+    }
+}
+
+impl Eq for Digest {}
+
+impl Hash for Digest {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
 
 /// Text that is no digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +60,11 @@ impl Digest {
     pub fn parse(text: &str) -> Result<Self, InvalidDigest> {
         let digits = text.strip_prefix("sha256:").ok_or(InvalidDigest)?;
         decode_hex(digits).map(Self).ok_or(InvalidDigest)
+    }
+
+    /// The digest whose bytes these are, from a wire that carries them bare.
+    pub(crate) const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {

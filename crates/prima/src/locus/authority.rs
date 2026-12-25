@@ -56,9 +56,12 @@ pub struct Refused;
 
 fn exactly<'a>(value: &'a Value, names: &[&str]) -> Result<&'a Members, Refused> {
     let members = value.as_object().ok_or(Refused)?;
-    let known =
-        members.len() == names.len() && names.iter().all(|name| members.contains_key(*name));
+    let known = members.len() == names.len() && names.iter().all(|name| members.contains_key(name));
     known.then_some(members).ok_or(Refused)
+}
+
+fn member<'a>(members: &'a Members, name: &str) -> Result<&'a Value, Refused> {
+    members.get(name).ok_or(Refused)
 }
 
 fn count(value: &Value) -> Result<u64, Refused> {
@@ -87,16 +90,16 @@ impl Limits {
                 "timeout",
             ],
         )?;
-        let rate = exactly(&limits["rate_limit"], &["requests", "window"])?;
+        let rate = exactly(member(limits, "rate_limit")?, &["requests", "window"])?;
         Ok(Self {
-            max_concurrent_tasks: count(&limits["max_concurrent_tasks"])?,
-            max_memory_bytes: count(&limits["max_memory_bytes"])?,
-            max_request_size: count(&limits["max_request_size"])?,
-            max_response_size: count(&limits["max_response_size"])?,
-            rate_requests: count(&rate["requests"])?,
+            max_concurrent_tasks: count(member(limits, "max_concurrent_tasks")?)?,
+            max_memory_bytes: count(member(limits, "max_memory_bytes")?)?,
+            max_request_size: count(member(limits, "max_request_size")?)?,
+            max_response_size: count(member(limits, "max_response_size")?)?,
+            rate_requests: count(member(rate, "requests")?)?,
             // No window counts nothing.
-            rate_window: duration(&rate["window"], 1)?,
-            timeout: duration(&limits["timeout"], 0)?,
+            rate_window: duration(member(rate, "window")?, 1)?,
+            timeout: duration(member(limits, "timeout")?, 0)?,
         })
     }
 
@@ -145,8 +148,8 @@ impl Egress {
     fn read(value: &Value) -> Result<Self, Refused> {
         let members = value.as_object().ok_or(Refused)?;
         let mut egress = Self::default();
-        for (name, value) in members {
-            let list = match name.as_str() {
+        for (name, value) in members.iter() {
+            let list = match name {
                 "domains" => &mut egress.domains,
                 "methods" => &mut egress.methods,
                 "schemes" => &mut egress.schemes,
@@ -195,8 +198,8 @@ impl Authority {
         let node = if cursor.as_text() == Some("unbound") {
             None
         } else {
-            let name = exactly(cursor, &["bound"])?["bound"].as_text();
-            Some(name.ok_or(Refused)?.to_owned())
+            let name = member(exactly(cursor, &["bound"])?, "bound")?;
+            Some(name.as_text().ok_or(Refused)?.to_owned())
         };
         let limits = match &node {
             None => Limits::default(),

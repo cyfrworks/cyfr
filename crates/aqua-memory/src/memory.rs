@@ -6,19 +6,24 @@
 use arca::{AthanorRead, SharedRead};
 use prima::{Refusal, ScopeId, ScopeSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RecallQuery {
     pub words: String,
     pub limit: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MemoryHit {
     pub text: String,
     /// Where it was learned.
     pub learned_in: ScopeId,
     /// Everything it was written from. Whoever loads it has read these too.
     pub source_scopes: ScopeSet,
+}
+
+prima::lengths_only! {
+    RecallQuery { words }
+    MemoryHit { text }
 }
 
 pub struct Memory;

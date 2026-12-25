@@ -13,16 +13,20 @@
 //! }
 //! ```
 //!
-//! and none is made without Sanctum's capability:
+//! and none is made without Sanctum's capability, which nobody else makes:
 //!
 //! ```compile_fail,E0451
-//! let cap = arca::SecurityCap { _private: () };
+//! fn forge(of: arca::SecurityCap) -> arca::SecurityCap {
+//!     arca::SecurityCap { ..of }
+//! }
 //! ```
 
 use std::marker::PhantomData;
 
 use prima::{AthanorId, PersonId, Revision, ScopeId, SharedThreadId};
 
+use crate::store::OpeningId;
+use crate::tx::sealed::Opened as _;
 use crate::tx::{Tx, WriteTx};
 
 /// Ties a value to one transaction. The lifetime is invariant, so no other
@@ -30,15 +34,25 @@ use crate::tx::{Tx, WriteTx};
 pub(crate) type Brand<'x> = PhantomData<fn(&'x ()) -> &'x ()>;
 
 /// Permission to mint witnesses and to open the security tables. A home's
-/// opening holds the only one, and hands it to Sanctum.
+/// opening holds the only one, and hands it to Sanctum. It is good in that
+/// opening's transactions, and using it in another's is a defect that ends
+/// the task.
 pub struct SecurityCap {
-    _private: (),
+    opening: OpeningId,
 }
 
 impl SecurityCap {
-    /// The one an opening makes.
-    pub(crate) fn new() -> Self {
-        Self { _private: () }
+    /// The one `opening` makes.
+    pub(crate) fn of(opening: OpeningId) -> Self {
+        Self { opening }
+    }
+
+    /// Holds a transaction of `opening` to be one this is good in.
+    pub(crate) fn holds(&self, opening: OpeningId) {
+        assert!(
+            self.opening == opening,
+            "a security capability was used in another opening's transaction"
+        );
     }
 }
 
@@ -67,12 +81,13 @@ pub struct AthanorGrant<'x> {
 impl<'x> AthanorGrant<'x> {
     /// Says so. The caller read the standing in `tx` first.
     pub fn mint(
-        _cap: &SecurityCap,
-        _tx: &impl Tx<'x>,
+        cap: &SecurityCap,
+        tx: &impl Tx<'x>,
         athanor: AthanorId,
         access: Access,
         standing: StandingRev,
     ) -> Self {
+        cap.holds(tx.opening());
         Self {
             athanor,
             access,
@@ -106,12 +121,13 @@ pub struct SeatCheck<'x> {
 impl<'x> SeatCheck<'x> {
     /// Says so. The caller read the seat in `tx` first.
     pub fn mint(
-        _cap: &SecurityCap,
-        _tx: &impl Tx<'x>,
+        cap: &SecurityCap,
+        tx: &impl Tx<'x>,
         thread: SharedThreadId,
         person: PersonId,
         standing: StandingRev,
     ) -> Self {
+        cap.holds(tx.opening());
         Self {
             thread,
             person,
@@ -143,7 +159,8 @@ pub struct PurgeCap<'x> {
 
 impl<'x> PurgeCap<'x> {
     /// Says so. The caller read in `tx` that the scope is being erased.
-    pub fn mint(_cap: &SecurityCap, _tx: &WriteTx<'x>, scope: ScopeId) -> Self {
+    pub fn mint(cap: &SecurityCap, tx: &WriteTx<'x>, scope: ScopeId) -> Self {
+        cap.holds(tx.opening());
         Self {
             scope,
             _brand: PhantomData,

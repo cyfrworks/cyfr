@@ -5,12 +5,15 @@
 //! generated into their owning crates from `contracts/catalog/`; these are
 //! the traits they implement and the declaration the Gate reads.
 
+use std::any::TypeId;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::id::ThreadRef;
 use crate::json::Document;
 
 /// The most bytes a catalog name spans.
@@ -227,10 +230,22 @@ pub enum Bound {
     NotObject,
 }
 
-/// Arguments that check themselves against their schema's bounds, once
-/// `serde` has read their shape.
+/// Arguments that check themselves against every bound of their schema,
+/// once `serde` has read their shape. One that is a type of Prima's is held
+/// to the schema's length as well as to that type's grammar.
 pub trait Bounded {
     fn check(&self) -> Result<(), OutOfBounds>;
+}
+
+/// The bounds of a text that is one of Prima's types, by the text it is
+/// written as.
+pub fn check_written(
+    field: &'static str,
+    value: &impl fmt::Display,
+    min: usize,
+    max: usize,
+) -> Result<(), OutOfBounds> {
+    check_text(field, &value.to_string(), min, max)
 }
 
 /// Characters, as JSON Schema counts a string's length.
@@ -310,20 +325,104 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
-/// One operation of the catalog.
+/// One operation of the catalog. Generated code implements it, and a type
+/// is an operation of a home only when the home's `Catalog` holds it.
 pub trait Operation: Send + Sync + 'static {
     const NAME: OpName;
     const DECL: &'static OpDecl;
     type Args: DeserializeOwned + Bounded + Send;
     type Answer: Serialize + Send;
+
+    /// The thread the arguments name, whose rows a call of a thread's scope
+    /// reaches. None where they name none.
+    fn thread(args: &Self::Args) -> Option<ThreadRef>;
 }
 
-/// One stream of the catalog.
+/// One stream of the catalog, as `Operation` is one operation.
 pub trait Stream: Send + Sync + 'static {
     const NAME: StreamName;
     const DECL: &'static StreamDecl;
     type Subject: DeserializeOwned + Bounded + Send;
     type Item: Serialize + Send;
+
+    /// The thread the subject names, whose rows the stream reads. None where
+    /// it names none.
+    fn thread(subject: &Self::Subject) -> Option<ThreadRef>;
+}
+
+/// Every operation and stream a home answers, each with the one type that
+/// is it. `cyfrd` fills it from the generated roster, and the Gate admits
+/// nothing else: a type that calls itself an operation, even under the name
+/// and the declaration of one that is, is not found.
+#[derive(Default)]
+pub struct Catalog {
+    operations: BTreeMap<OpName, (TypeId, &'static OpDecl)>,
+    streams: BTreeMap<StreamName, (TypeId, &'static StreamDecl)>,
+}
+
+impl Catalog {
+    /// Adds `O`, whose name nothing here has. For generated code.
+    pub fn with<O: Operation>(mut self) -> Self {
+        let taken = self
+            .operations
+            .insert(O::NAME, (TypeId::of::<O>(), O::DECL));
+        assert!(taken.is_none(), "{} is declared twice", O::NAME);
+        self
+    }
+
+    /// Adds `S`, whose name nothing here has. For generated code.
+    pub fn with_stream<S: Stream>(mut self) -> Self {
+        let taken = self.streams.insert(S::NAME, (TypeId::of::<S>(), S::DECL));
+        assert!(taken.is_none(), "{} is declared twice", S::NAME);
+        self
+    }
+
+    /// Adds a name that no type is of, for a surface's test: it is found and
+    /// nothing is admitted under it.
+    #[cfg(feature = "testkit")]
+    pub fn listing(mut self, decl: &'static OpDecl) -> Self {
+        let held = (TypeId::of::<()>(), decl);
+        self.operations.insert(decl.name.clone(), held);
+        self
+    }
+
+    /// The same for a stream.
+    #[cfg(feature = "testkit")]
+    pub fn listing_stream(mut self, decl: &'static StreamDecl) -> Self {
+        let held = (TypeId::of::<()>(), decl);
+        self.streams.insert(decl.name.clone(), held);
+        self
+    }
+
+    /// Whether `O` is the operation of its name.
+    pub fn holds<O: Operation>(&self) -> bool {
+        let held = self.operations.get(&O::NAME);
+        held.is_some_and(|(of, _)| *of == TypeId::of::<O>())
+    }
+
+    /// Whether `S` is the stream of its name.
+    pub fn holds_stream<S: Stream>(&self) -> bool {
+        let held = self.streams.get(&S::NAME);
+        held.is_some_and(|(of, _)| *of == TypeId::of::<S>())
+    }
+
+    pub fn operation(&self, name: &OpName) -> Option<&'static OpDecl> {
+        self.operations.get(name).map(|(_, decl)| *decl)
+    }
+
+    pub fn stream(&self, name: &StreamName) -> Option<&'static StreamDecl> {
+        self.streams.get(name).map(|(_, decl)| *decl)
+    }
+
+    /// Every operation, by the order of its name.
+    pub fn operations(&self) -> impl Iterator<Item = &'static OpDecl> {
+        self.operations.values().map(|(_, decl)| *decl)
+    }
+
+    /// Every stream, by the order of its name.
+    pub fn streams(&self) -> impl Iterator<Item = &'static StreamDecl> {
+        self.streams.values().map(|(_, decl)| *decl)
+    }
 }
 
 #[cfg(test)]
@@ -355,6 +454,74 @@ mod tests {
         );
     }
 
+    struct Real;
+    struct Posing;
+
+    #[derive(serde::Deserialize)]
+    struct Anything {}
+
+    impl Bounded for Anything {
+        fn check(&self) -> Result<(), OutOfBounds> {
+            Ok(())
+        }
+    }
+
+    macro_rules! operation {
+        ($name:ident, $decl:expr) => {
+            impl Operation for $name {
+                const NAME: OpName = OpName::declared("test.act");
+                const DECL: &'static OpDecl = $decl;
+                type Args = Anything;
+                type Answer = ();
+
+                fn thread(_args: &Anything) -> Option<ThreadRef> {
+                    None
+                }
+            }
+        };
+    }
+
+    operation!(
+        Real,
+        &OpDecl {
+            name: Self::NAME,
+            owner: "test",
+            effect: Effect::Read,
+            planes: &[Plane::External],
+            caller: CallerClass::Any,
+            scope: ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: Replay::Safe,
+            reduces_authority: Reduces::No,
+            recorded: false,
+            cli: false,
+            mcp: false,
+            resource: None,
+        }
+    );
+    // The same name and the very same declaration.
+    operation!(Posing, Real::DECL);
+
+    #[test]
+    fn a_catalog_holds_a_type_and_not_what_it_says_of_itself() {
+        let catalog = Catalog::default().with::<Real>();
+        assert!(catalog.holds::<Real>());
+        assert!(!catalog.holds::<Posing>());
+        assert!(!Catalog::default().holds::<Real>());
+        assert_eq!(catalog.operation(&Real::NAME).unwrap().owner, "test");
+        assert!(catalog.operation(&OpName::declared("test.other")).is_none());
+        assert_eq!(catalog.operations().count(), 1);
+        assert_eq!(catalog.streams().count(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "test.act is declared twice")]
+    fn a_name_has_one_type() {
+        let _ = Catalog::default().with::<Real>().with::<Posing>();
+    }
+
     #[test]
     fn text_is_bounded_in_characters() {
         assert_eq!(check_text("a", "éé", 2, 2), Ok(()));
@@ -368,6 +535,12 @@ mod tests {
             Bound::TooShort
         );
         assert_eq!(check_text("a", "", 1, 9).unwrap_err().rule, Bound::TooShort);
+        let id = crate::id::RunId::mint(1, [1; 10]);
+        assert_eq!(check_written("a", &id, 41, 41), Ok(()));
+        assert_eq!(
+            check_written("a", &id, 0, 40).unwrap_err().rule,
+            Bound::TooLong
+        );
         assert_eq!(
             check_integer("a", -1, 0, 9).unwrap_err().rule,
             Bound::TooSmall

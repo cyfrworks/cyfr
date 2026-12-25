@@ -4,7 +4,7 @@
 //! Compendium for another crate's tests: entries a test lists, and builds
 //! that answer at once.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use arca::AthanorRead;
@@ -93,7 +93,7 @@ impl EntryFacts for Facts {
 /// Builds that end at once: each source tree has the artifact or the
 /// refusal a test gave it.
 #[derive(Default)]
-pub struct FakeBuilds(BTreeMap<Digest, Result<Vec<u8>, BuildRefusal>>);
+pub struct FakeBuilds(HashMap<Digest, Result<Vec<u8>, BuildRefusal>>);
 
 impl FakeBuilds {
     pub fn builds(mut self, sources: Digest, made: Result<Vec<u8>, BuildRefusal>) -> Self {

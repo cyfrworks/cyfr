@@ -6,6 +6,7 @@
 pub(super) mod run {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::opus::ops::run::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::opus::ops::RunHandlers> = owners.opus.clone();
         {
@@ -18,5 +19,9 @@ pub(super) mod run {
                     Box::pin(async move { owner.start(call).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::opus::ops::RunStart>().await;
     }
 }

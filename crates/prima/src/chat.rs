@@ -7,6 +7,7 @@
 //! A bridge holds no credential. It names where a request goes, and
 //! `BridgeCx` has the channel's token attached on the way out.
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::dest::Method;
@@ -32,7 +33,7 @@ pub enum Transport {
 }
 
 /// One message a platform delivered. Its text is an outsider's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Inbound {
     /// The platform's own ids, as it writes them.
     pub chat: String,
@@ -42,11 +43,23 @@ pub struct Inbound {
     pub body: String,
 }
 
+impl fmt::Debug for Inbound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "an inbound message of {} bytes", self.body.len())
+    }
+}
+
 /// One message to a platform.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Outbound {
     pub chat: String,
     pub body: String,
+}
+
+impl fmt::Debug for Outbound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "an outbound message of {} bytes", self.body.len())
+    }
 }
 
 /// What a platform said of a message it took.
@@ -56,9 +69,15 @@ pub struct Delivered {
 }
 
 /// A platform's delivery as it was posted, its signature verified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RawPush {
     pub body: Vec<u8>,
+}
+
+impl fmt::Debug for RawPush {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a delivery of {} bytes", self.body.len())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +97,7 @@ pub enum BridgeError {
 
 /// One request a bridge makes of its platform. The token goes where
 /// `placement` says and appears nowhere else.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BridgeRequest {
     pub method: Method,
     pub url: String,
@@ -87,10 +106,22 @@ pub struct BridgeRequest {
     pub placement: Placement,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl fmt::Debug for BridgeRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a {:?} of {} bytes", self.method, self.body.len())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct BridgeResponse {
     pub status: u16,
     pub body: Vec<u8>,
+}
+
+impl fmt::Debug for BridgeResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a {} of {} bytes", self.status, self.body.len())
+    }
 }
 
 /// What the gateway does for a bridge.
@@ -158,4 +189,55 @@ pub trait ChatBridge: Send + Sync {
         cx: &'a BridgeCx,
         out: Outbound,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::teller::Template;
+
+    #[test]
+    fn nothing_a_bridge_carries_prints_what_it_says() {
+        let said = || "between us".to_owned();
+        let inbound = Inbound {
+            chat: "1".into(),
+            user: "2".into(),
+            message: "3".into(),
+            body: said(),
+        };
+        let outbound = Outbound {
+            chat: "1".into(),
+            body: said(),
+        };
+        let push = RawPush {
+            body: said().into_bytes(),
+        };
+        let request = BridgeRequest {
+            method: Method::Post,
+            url: "https://api.telegram.org/between us".into(),
+            headers: vec![("x".into(), said())],
+            body: said().into_bytes(),
+            placement: Placement::Path {
+                template: Template::parse("/bot{}/sendMessage").unwrap(),
+            },
+        };
+        let response = BridgeResponse {
+            status: 200,
+            body: said().into_bytes(),
+        };
+        for shown in [
+            format!("{inbound:?}"),
+            format!("{outbound:?}"),
+            format!("{push:?}"),
+            format!("{request:?}"),
+            format!("{response:?}"),
+        ] {
+            // The bytes of a body are no way around it.
+            assert!(
+                !shown.contains("between") && !shown.contains("98, 101"),
+                "{shown}"
+            );
+            assert!(shown.contains("10 bytes"), "{shown}");
+        }
+    }
 }

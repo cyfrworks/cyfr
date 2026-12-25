@@ -3,12 +3,14 @@
 
 //! Build orders, and the port one is run through.
 
+use std::fmt;
+
 use prima::digest::Digest;
 use prima::task::BoxFuture;
 
 /// One build: sources in, one artifact out. The same order twice is the
 /// same build.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BuildOrder {
     /// Of the source tree.
     pub sources: Digest,
@@ -17,7 +19,7 @@ pub struct BuildOrder {
 }
 
 /// What a build made. It is checked like anything else a stranger sends.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BuildOutput {
     pub artifact: Vec<u8>,
     /// As the builder reported it.
@@ -25,7 +27,7 @@ pub struct BuildOutput {
     pub log: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BuildRefusal {
     /// The sources do not build. The log says why.
     Failed { log: String },
@@ -41,6 +43,23 @@ pub enum BuildRefusal {
 pub struct Toolchain {
     pub name: String,
     pub digest: Digest,
+}
+
+prima::lengths_only! {
+    BuildOrder { files }
+    BuildOutput { artifact, log }
+}
+
+/// Which refusal it is. A log can hold the sources.
+impl fmt::Debug for BuildRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed { log } => write!(f, "failed with a log of {} bytes", log.len()),
+            Self::Unavailable => f.write_str("unavailable"),
+            Self::UnknownToolchain => f.write_str("unknown toolchain"),
+            Self::PastLimit => f.write_str("past its limit"),
+        }
+    }
 }
 
 /// Runs build orders on Locus. Opus implements it.

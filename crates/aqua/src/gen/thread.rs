@@ -7,10 +7,11 @@ pub mod thread {
     /// Stop what your Aqua is doing in a thread of yours.
     pub struct ThreadStop;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ThreadStopArgs {
         pub thread: ::prima::ThreadId,
     }
+    ::prima::object_only!(ThreadStopArgs);
     impl ::std::fmt::Debug for ThreadStopArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("ThreadStopArgs")
@@ -18,17 +19,19 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for ThreadStopArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ThreadStopAnswer {
         #[serde(rename = "idle")]
         Idle {},
         #[serde(rename = "stopped")]
         Stopped { turn: ::prima::TurnId },
     }
+    ::prima::object_only!(ThreadStopAnswer);
     impl ::std::fmt::Debug for ThreadStopAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("ThreadStopAnswer")
@@ -58,14 +61,18 @@ pub mod thread {
         };
         type Args = ThreadStopArgs;
         type Answer = ThreadStopAnswer;
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Own(args.thread))
+        }
     }
     /// What is said and done in a thread, in order.
     pub struct ThreadEvents;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ThreadEventsSubject {
         pub thread: ::prima::ThreadRef,
     }
+    ::prima::object_only!(ThreadEventsSubject);
     impl ::std::fmt::Debug for ThreadEventsSubject {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("ThreadEventsSubject")
@@ -73,6 +80,7 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for ThreadEventsSubject {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
         }
     }
@@ -91,14 +99,19 @@ pub mod thread {
         };
         type Subject = ThreadEventsSubject;
         type Item = ThreadEvent;
+        fn thread(subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            Some(subject.thread)
+        }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum Author {
         #[serde(rename = "person")]
         Person(::prima::PersonId),
         #[serde(rename = "aqua")]
         Aqua(::prima::PersonId),
     }
+    ::prima::object_only!(Author);
     impl ::std::fmt::Debug for Author {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("Author")
@@ -107,20 +120,25 @@ pub mod thread {
     impl ::prima::op::Bounded for Author {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
-                Self::Person(_) => {}
-                Self::Aqua(_) => {}
+                Self::Person(held) => {
+                    ::prima::op::check_written("person", held, 40, 40)?;
+                }
+                Self::Aqua(held) => {
+                    ::prima::op::check_written("aqua", held, 40, 40)?;
+                }
             }
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct PostedMessage {
         pub at: u64,
         pub author: Author,
         pub body: String,
         pub id: ::prima::MessageId,
     }
+    ::prima::object_only!(PostedMessage);
     impl ::std::fmt::Debug for PostedMessage {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("PostedMessage")
@@ -131,16 +149,19 @@ pub mod thread {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             ::prima::op::Bounded::check(&self.author)?;
             ::prima::op::check_text("body", &self.body, 0, 32768)?;
+            ::prima::op::check_written("id", &self.id, 40, 40)?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ThreadEvent {
         #[serde(rename = "message")]
         Message(PostedMessage),
         #[serde(rename = "turn")]
         Turn(TurnChange),
     }
+    ::prima::object_only!(ThreadEvent);
     impl ::std::fmt::Debug for ThreadEvent {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("ThreadEvent")
@@ -168,6 +189,7 @@ pub mod thread {
         ::serde::Deserialize,
         ::serde::Serialize
     )]
+    #[serde(remote = "Self")]
     pub enum TurnChangeState {
         #[serde(rename = "working")]
         Working,
@@ -180,12 +202,14 @@ pub mod thread {
         #[serde(rename = "failed")]
         Failed,
     }
+    ::prima::name_only!(TurnChangeState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct TurnChange {
         pub id: ::prima::TurnId,
         pub state: TurnChangeState,
     }
+    ::prima::object_only!(TurnChange);
     impl ::std::fmt::Debug for TurnChange {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("TurnChange")
@@ -193,6 +217,7 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for TurnChange {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("id", &self.id, 41, 41)?;
             Ok(())
         }
     }
@@ -212,6 +237,10 @@ pub mod thread {
             '_,
             Result<::sanctum::Source<::sanctum::Event<ThreadEvent>>, ::prima::Refusal>,
         >;
+    }
+    /// Adds every operation and stream of `thread`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<ThreadStop>().with_stream::<ThreadEvents>()
     }
 }
 pub use thread::{

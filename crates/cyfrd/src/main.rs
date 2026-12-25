@@ -12,6 +12,9 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("cyfrd's `testkit` feature is for tests: a release build must not enable it");
 
+#[cfg(test)]
+#[path = "../../build/index.rs"]
+mod build_index;
 mod capture;
 #[cfg(test)]
 mod conformance;

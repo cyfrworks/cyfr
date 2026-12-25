@@ -28,13 +28,23 @@ impl Reactions {
         Self { core }
     }
 
-    pub fn enter<'x>(&self, tx: &WriteTx<'x>, record: &Delivered) -> Result<Entered<'x>, Refusal> {
+    /// Where a consumer of `record` may work, in the transaction it was
+    /// handed the record in.
+    pub fn enter<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        record: &Delivered<'x>,
+    ) -> Result<Entered<'x>, Refusal> {
         todo!()
     }
 
     /// For a consumer of a `…purging` record, once `tx` shows the scope is
     /// being erased.
-    pub fn purge<'x>(&self, tx: &WriteTx<'x>, record: &Delivered) -> Result<PurgeCap<'x>, Refusal> {
+    pub fn purge<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        record: &Delivered<'x>,
+    ) -> Result<PurgeCap<'x>, Refusal> {
         todo!()
     }
 }

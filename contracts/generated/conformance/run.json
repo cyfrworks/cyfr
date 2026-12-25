@@ -44,7 +44,16 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "r:local.http",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            {}
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
         },
         {
           "args": {
@@ -74,12 +83,39 @@
         },
         {
           "args": {
+            "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "function": "a",
+            "input": {}
+          },
+          "expect": "refused",
+          "why": "entry one character past its most"
+        },
+        {
+          "args": {
+            "entry": "r:local.httpaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "function": "a",
+            "input": {}
+          },
+          "expect": "refused",
+          "why": "entry its example drawn out past its most"
+        },
+        {
+          "args": {
             "entry": "x",
             "function": "a",
             "input": {}
           },
           "expect": "refused",
           "why": "entry of another kind"
+        },
+        {
+          "args": {
+            "entry": 1,
+            "function": "a",
+            "input": {}
+          },
+          "expect": "refused",
+          "why": "entry a number"
         },
         {
           "args": {
@@ -128,6 +164,15 @@
         {
           "args": {
             "entry": "r:local.http",
+            "function": 1,
+            "input": {}
+          },
+          "expect": "refused",
+          "why": "function a number"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
             "function": "a"
           },
           "expect": "refused",
@@ -159,6 +204,22 @@
           },
           "expect": "refused",
           "why": "input a list"
+        },
+        {
+          "args": {
+            "entry": "r:local.http",
+            "function": "a",
+            "input": {
+              "a": {
+                "$repeat": [
+                  "a",
+                  262144
+                ]
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "input a member given its most"
         }
       ]
     }

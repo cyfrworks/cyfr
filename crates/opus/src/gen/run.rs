@@ -7,12 +7,13 @@ pub mod run {
     /// Run a reagent.
     pub struct RunStart;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct RunStartArgs {
         pub entry: ::prima::EntryRef,
         pub function: String,
         pub input: ::prima::json::Document,
     }
+    ::prima::object_only!(RunStartArgs);
     impl ::std::fmt::Debug for RunStartArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("RunStartArgs")
@@ -20,17 +21,19 @@ pub mod run {
     }
     impl ::prima::op::Bounded for RunStartArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
             ::prima::op::check_document("input", &self.input, 262144)?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RunStartAnswer {
         #[serde(rename = "started")]
         Started { run: ::prima::RunId },
     }
+    ::prima::object_only!(RunStartAnswer);
     impl ::std::fmt::Debug for RunStartAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("RunStartAnswer")
@@ -51,8 +54,8 @@ pub mod run {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
+            cli: true,
+            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -60,6 +63,9 @@ pub mod run {
         };
         type Args = RunStartArgs;
         type Answer = RunStartAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     /// What answers for `run`. `cyfrd` binds each method to its name.
     pub trait RunHandlers: Send + Sync + 'static {
@@ -68,6 +74,10 @@ pub mod run {
             &self,
             call: ::sanctum::Admitted<RunStart>,
         ) -> ::prima::task::BoxFuture<'_, Result<RunStartAnswer, ::prima::Refusal>>;
+    }
+    /// Adds every operation and stream of `run`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<RunStart>()
     }
 }
 pub use run::{RunHandlers, RunStart, RunStartAnswer, RunStartArgs};

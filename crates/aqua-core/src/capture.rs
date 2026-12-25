@@ -14,7 +14,7 @@ pub enum MessageKind {
     Aqua,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapturedMessage {
     pub id: MessageId,
@@ -25,7 +25,7 @@ pub struct CapturedMessage {
     pub source_scopes: ScopeSet,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapturedTurn {
     pub id: TurnId,
@@ -34,4 +34,9 @@ pub struct CapturedTurn {
     pub text: String,
     /// Everything it drew on.
     pub source_scopes: ScopeSet,
+}
+
+prima::lengths_only! {
+    CapturedMessage { text }
+    CapturedTurn { text }
 }

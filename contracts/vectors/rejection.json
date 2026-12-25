@@ -1,0 +1,34 @@
+{
+  "comment": "What a call that was not done is answered, on every surface of a home that carries JSON: the refusal's class, reason, message and stage, and, exactly when the class is confirmation_required, the card its person settles first. crates/prima (GateRejection) writes and reads it, crates/emissary (src/sync.rs) writes it in a /sync ret, and Prism's kernel (web/prism/kernel/src/wire/rejection.ts) reads it there. classes and stages are every one there is, in order. confirm is the one a card's id makes. rejections are read and written back as they are, each with the card it names or null. refused are none, each with why. rets are answers and rejections as the ret frame of /sync, and calls the frames a kernel makes one with, each the frame's text byte for byte: a call that was answered with a card is made again the same, naming it.",
+  "classes": ["unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal"],
+  "stages": ["surface", "known", "shaped", "who", "whose", "where", "may", "room", "fresh", "once", "recorded", "handler"],
+  "confirm": {"card": "card_01a09fee-045b-770b-b745-a62792bb8798", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045b-770b-b745-a62792bb8798"}},
+  "rejections": [
+    {"why": "a change that waits for its person's signature", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045c-770b-b745-a62792bb8799"}, "card": "card_01a09fee-045c-770b-b745-a62792bb8799"},
+    {"why": "a refusal of the operation's owner", "rejection": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler"}, "card": null},
+    {"why": "a refusal before anyone was asked", "rejection": {"class": "not_found", "reason": "not_offered_here", "message": "There is no such operation here.", "stage": "known"}, "card": null}
+  ],
+  "refused": [
+    {"why": "a confirmation that names no card", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh"}},
+    {"why": "a card with another refusal", "rejection": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler", "card": "card_01a09fee-045b-770b-b745-a62792bb8798"}},
+    {"why": "a card that is no card's id", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "ent_01a09fee-045b-770b-b745-a62792bb8798"}},
+    {"why": "a card that is null", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": null}},
+    {"why": "a card that is null with another refusal", "rejection": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler", "card": null}},
+    {"why": "a class there is none of", "rejection": {"class": "denied", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler"}},
+    {"why": "a stage there is none of", "rejection": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "later"}},
+    {"why": "a member it has none of", "rejection": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler", "details": {}}},
+    {"why": "no message", "rejection": {"class": "conflict", "reason": "revision_moved", "stage": "handler"}},
+    {"why": "its members by their places", "rejection": ["conflict", "revision_moved", "Someone changed this since you read it.", "handler"]},
+    {"why": "no object", "rejection": null}
+  ],
+  "rets": [
+    {"why": "an answer", "id": 7, "ok": {"sent": {"seq": 1}}, "frame": "{\"t\":\"ret\",\"id\":7,\"ok\":{\"sent\":{\"seq\":1}}}"},
+    {"why": "a change that waits for a card", "id": 8, "refusal": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045b-770b-b745-a62792bb8798"}, "frame": "{\"t\":\"ret\",\"id\":8,\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\",\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}"},
+    {"why": "a refusal", "id": 9, "refusal": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler"}, "frame": "{\"t\":\"ret\",\"id\":9,\"refusal\":{\"class\":\"conflict\",\"reason\":\"revision_moved\",\"message\":\"Someone changed this since you read it.\",\"stage\":\"handler\"}}"}
+  ],
+  "calls": [
+    {"why": "a call", "id": 1, "op": "vault.put", "args": "{\"entry\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\",\"revision\":1}", "idem": null, "confirmation": null, "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"vault.put\",\"args\":{\"entry\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\",\"revision\":1}}"},
+    {"why": "a call under a key", "id": 7, "op": "vault.put", "args": "{\"entry\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\",\"revision\":1}", "idem": "k1", "confirmation": null, "frame": "{\"t\":\"call\",\"id\":7,\"op\":\"vault.put\",\"args\":{\"entry\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\",\"revision\":1},\"idem\":\"k1\"}"},
+    {"why": "the same call again, under its key, with the card its person signed", "id": 8, "op": "vault.put", "args": "{\"entry\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\",\"revision\":1}", "idem": "k1", "confirmation": "card_01a09fee-045b-770b-b745-a62792bb8798", "frame": "{\"t\":\"call\",\"id\":8,\"op\":\"vault.put\",\"args\":{\"entry\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\",\"revision\":1},\"idem\":\"k1\",\"confirmation\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}"}
+  ]
+}

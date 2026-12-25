@@ -5,14 +5,14 @@
 
 use aqua_core::NewMessage;
 use arca::SharedTx;
-use prima::{MessageId, Refusal, TurnId};
+use prima::{Generation, MessageId, Refusal, TurnId};
 use sanctum::Cleared;
 
 /// The step of a turn that speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenStep {
     pub(crate) turn: TurnId,
-    pub(crate) fence: u64,
+    pub(crate) fence: Generation,
     pub(crate) seq: u64,
 }
 

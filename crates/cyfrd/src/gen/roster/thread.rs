@@ -6,6 +6,7 @@
 pub(super) mod thread {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::aqua::ops::thread::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::aqua::ops::ThreadHandlers> = owners.aqua.clone();
         {
@@ -28,5 +29,10 @@ pub(super) mod thread {
                     Box::pin(async move { owner.events(grant, after).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::aqua::ops::ThreadStop>().await;
+        held.stream::<::aqua::ops::ThreadEvents>().await;
     }
 }

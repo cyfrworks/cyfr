@@ -12,6 +12,13 @@
     unused_variables,
     reason = "a signature whose body is `todo!()` uses none of them"
 )]
+#![cfg_attr(
+    not(feature = "testkit"),
+    expect(
+        dead_code,
+        reason = "what `Store::open` makes, whose body is `todo!()`, only a test makes"
+    )
+)]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("arca's `testkit` feature is for tests: a release build must not enable it");
@@ -35,12 +42,16 @@ pub use domain::{
     TableScope,
 };
 pub use error::StoreError;
-pub use event::{ConsumerSpec, Delivered, Head, OutboxRecord, RecordKind};
+pub use event::{
+    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Reaction,
+    RecordKind, unheard,
+};
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, WallTime,
 };
 pub use tx::{
-    AthanorRead, AthanorTx, Changed, Params, PurgeTx, Purged, ReadTx, Record, Row, ScopedRead,
-    ScopedTx, SecurityRead, SecurityTx, SharedRead, SharedTx, Tx, Value, WriteTx,
+    AthanorRead, AthanorTx, Changed, EitherRead, HomeRead, HomeTx, Params, PurgeTx, Purged, ReadTx,
+    Record, Row, ScopedRead, ScopedTx, SecurityRead, SecurityTx, SharedRead, SharedTx, Tx, Value,
+    WriteTx,
 };
 pub use witness::{Access, AthanorGrant, PurgeCap, SeatCheck, SecurityCap, StandingRev};

@@ -7,7 +7,7 @@ pub mod system {
     /// Answer a card.
     pub struct SystemSettle;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct SystemSettleArgs {
         pub card: ::prima::CardId,
         pub revision: u64,
@@ -19,6 +19,7 @@ pub mod system {
         pub signed: Option<String>,
         pub verdict: Verdict,
     }
+    ::prima::object_only!(SystemSettleArgs);
     impl ::std::fmt::Debug for SystemSettleArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("SystemSettleArgs")
@@ -26,6 +27,7 @@ pub mod system {
     }
     impl ::prima::op::Bounded for SystemSettleArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("card", &self.card, 41, 41)?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
@@ -39,11 +41,12 @@ pub mod system {
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum SystemSettleAnswer {
         #[serde(rename = "settled")]
         Settled { card: ::prima::CardId, revision: u64, verdict: Verdict },
     }
+    ::prima::object_only!(SystemSettleAnswer);
     impl ::std::fmt::Debug for SystemSettleAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("SystemSettleAnswer")
@@ -73,12 +76,16 @@ pub mod system {
         };
         type Args = SystemSettleArgs;
         type Answer = SystemSettleAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     /// The cards that wait for you, and what became of them.
     pub struct SystemCards;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct SystemCardsSubject {}
+    ::prima::object_only!(SystemCardsSubject);
     impl ::std::fmt::Debug for SystemCardsSubject {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("SystemCardsSubject")
@@ -104,6 +111,9 @@ pub mod system {
         };
         type Subject = SystemCardsSubject;
         type Item = Card;
+        fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     #[derive(
         Clone,
@@ -114,12 +124,14 @@ pub mod system {
         ::serde::Deserialize,
         ::serde::Serialize
     )]
+    #[serde(remote = "Self")]
     pub enum CardKind {
         #[serde(rename = "line")]
         Line,
         #[serde(rename = "fresh_confirmation")]
         FreshConfirmation,
     }
+    ::prima::name_only!(CardKind);
     #[derive(
         Clone,
         Copy,
@@ -129,6 +141,7 @@ pub mod system {
         ::serde::Deserialize,
         ::serde::Serialize
     )]
+    #[serde(remote = "Self")]
     pub enum CardState {
         #[serde(rename = "open")]
         Open,
@@ -141,8 +154,9 @@ pub mod system {
         #[serde(rename = "withdrawn")]
         Withdrawn,
     }
+    ::prima::name_only!(CardState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Card {
         pub card: ::prima::CardId,
         #[serde(
@@ -176,6 +190,7 @@ pub mod system {
         pub verdict: Option<Verdict>,
         pub verdicts: Vec<Verdict>,
     }
+    ::prima::object_only!(Card);
     impl ::std::fmt::Debug for Card {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("Card")
@@ -183,6 +198,7 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("card", &self.card, 41, 41)?;
             if let Some(value) = &self.deadline {
                 ::prima::op::check_integer(
                     "deadline",
@@ -213,12 +229,13 @@ pub mod system {
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Fact {
         pub label: String,
         pub untrusted: bool,
         pub value: String,
     }
+    ::prima::object_only!(Fact);
     impl ::std::fmt::Debug for Fact {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("Fact")
@@ -240,6 +257,7 @@ pub mod system {
         ::serde::Deserialize,
         ::serde::Serialize
     )]
+    #[serde(remote = "Self")]
     pub enum Verdict {
         #[serde(rename = "deny")]
         Deny,
@@ -252,6 +270,7 @@ pub mod system {
         #[serde(rename = "sign")]
         Sign,
     }
+    ::prima::name_only!(Verdict);
     /// What answers for `system`. `cyfrd` binds each method to its name.
     pub trait SystemHandlers: Send + Sync + 'static {
         /// Answer a card.
@@ -268,6 +287,10 @@ pub mod system {
             '_,
             Result<::sanctum::Source<::sanctum::Event<Card>>, ::prima::Refusal>,
         >;
+    }
+    /// Adds every operation and stream of `system`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<SystemSettle>().with_stream::<SystemCards>()
     }
 }
 pub use system::{

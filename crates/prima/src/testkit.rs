@@ -3,8 +3,9 @@
 
 //! Reading the contracts every implementation is held to, for tests.
 //!
-//! The carried vector files are read where every other reader of them does.
-//! The one path is `CARRIED_VECTORS`.
+//! The carried vector files are read where every other reader of them does:
+//! the one path is `CARRIED_VECTORS`. A wire this workspace alone speaks has
+//! its file in `contracts/vectors`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,7 +68,16 @@ pub struct Vectors {
 
 /// The carried file `<name>.json`.
 pub fn vectors(name: &str) -> Vectors {
-    let path = at_root(CARRIED_VECTORS).join(format!("{name}.json"));
+    vectors_in(at_root(CARRIED_VECTORS), name)
+}
+
+/// This workspace's own file `<name>.json`.
+pub fn own_vectors(name: &str) -> Vectors {
+    vectors_in(at_root(CONTRACTS).join("vectors"), name)
+}
+
+fn vectors_in(folder: PathBuf, name: &str) -> Vectors {
+    let path = folder.join(format!("{name}.json"));
     let sections = serde_json::from_str(&text_of(&path))
         .unwrap_or_else(|why| panic!("{}: {why}", path.display()));
     Vectors {

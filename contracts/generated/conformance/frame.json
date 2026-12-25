@@ -49,7 +49,14 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "t:local.weather-lookup"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
         },
         {
           "args": {},
@@ -72,10 +79,31 @@
         },
         {
           "args": {
+            "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "entry one character past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookupaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "entry its example drawn out past its most"
+        },
+        {
+          "args": {
             "entry": "x"
           },
           "expect": "refused",
           "why": "entry of another kind"
+        },
+        {
+          "args": {
+            "entry": 1
+          },
+          "expect": "refused",
+          "why": "entry a number"
         }
       ]
     }

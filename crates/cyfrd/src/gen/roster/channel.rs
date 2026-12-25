@@ -6,6 +6,7 @@
 pub(super) mod channel {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::sanctum::ops::channel::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::ChannelHandlers> = owners.sanctum.clone();
         {
@@ -18,5 +19,9 @@ pub(super) mod channel {
                     Box::pin(async move { owner.pair(call).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::ChannelPair>().await;
     }
 }

@@ -137,6 +137,8 @@ ids! {
     StandingId = "std";
     /// One open frame.
     FrameId = "frm";
+    /// One signed-in session of a person's browser.
+    SessionId = "ses";
     /// One opening of the home.
     Activation = "act";
     /// One declared restore.

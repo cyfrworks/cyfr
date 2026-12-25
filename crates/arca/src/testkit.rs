@@ -8,11 +8,14 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use prima::{Activation, AthanorId, Generation, HomeId, PersonId, Revision, SharedThreadId};
+use prima::{
+    Activation, AthanorId, Generation, HomeId, PersonId, Revision, ScopeId, Seq, SharedThreadId,
+};
 
-use crate::domain::{Shape, Statements};
-use crate::store::{FileStanding, Inner, LeaseKeeper, Opening, Store, WallTime};
-use crate::tx::Tx;
+use crate::domain::{Shape, Statements, TableScope};
+use crate::event::{Consumer, Delivered, OutboxRecord};
+use crate::store::{FileStanding, Inner, LeaseKeeper, Opening, OpeningId, Store, WallTime};
+use crate::tx::{Tx, WriteTx};
 use crate::witness::{Access, AthanorGrant, SeatCheck, SecurityCap, StandingRev};
 
 /// When a test's clock starts.
@@ -39,7 +42,9 @@ pub fn clock() -> Clock {
 /// A fresh home on `clock`.
 pub fn opening(clock: &Clock) -> Opening {
     let clock = clock.clone();
+    let opening = OpeningId::next();
     let store = Store::new(Inner {
+        opening,
         home: HomeId::mint([0; 10]),
         activation: Activation::mint(EPOCH.0, [0; 10]),
         generation: Generation::FIRST,
@@ -48,7 +53,7 @@ pub fn opening(clock: &Clock) -> Opening {
     });
     Opening {
         store,
-        cap: SecurityCap::new(),
+        cap: SecurityCap::of(opening),
         lease: LeaseKeeper { _private: () },
         standing: FileStanding::Fresh,
     }
@@ -63,12 +68,46 @@ const REV: StandingRev = StandingRev(Revision(1));
 
 /// A grant of `athanor` in `tx`.
 pub fn athanor<'x>(tx: &impl Tx<'x>, athanor: AthanorId) -> AthanorGrant<'x> {
-    AthanorGrant::mint(&SecurityCap::new(), tx, athanor, Access::Own, REV)
+    AthanorGrant::mint(
+        &SecurityCap::of(tx.opening()),
+        tx,
+        athanor,
+        Access::Own,
+        REV,
+    )
 }
 
 /// `person`'s seat in `thread`, in `tx`.
 pub fn seated<'x>(tx: &impl Tx<'x>, thread: SharedThreadId, person: PersonId) -> SeatCheck<'x> {
-    SeatCheck::mint(&SecurityCap::new(), tx, thread, person, REV)
+    SeatCheck::mint(&SecurityCap::of(tx.opening()), tx, thread, person, REV)
+}
+
+/// `record` as its consumer is handed it in `tx`: the home's first.
+pub fn delivered<'x>(
+    tx: &WriteTx<'x>,
+    scope: Option<ScopeId>,
+    record: OutboxRecord,
+) -> Delivered<'x> {
+    Delivered::of(tx, Seq(1), scope, record)
+}
+
+/// Fails unless `C`'s two tables are its domain's own, and the home's.
+pub fn check_consumer<C: Consumer>() {
+    use crate::domain::Domain as _;
+    for name in [C::SPEC.cursors, C::SPEC.parked] {
+        let table = C::Domain::TABLES.iter().find(|table| table.name == name);
+        assert_eq!(
+            table.map(|table| table.scope),
+            Some(TableScope::Home),
+            "{} keeps its place in {name}",
+            C::SPEC.name
+        );
+    }
+    assert!(
+        !C::SPEC.subscribes.is_empty(),
+        "{} hears nothing",
+        C::SPEC.name
+    );
 }
 
 /// Fails unless every table of `D` begins with its prefix, every column and

@@ -18,6 +18,8 @@ compile_error!("emissary's `testkit` feature is for tests: a release build must 
 
 mod chat;
 pub mod routes;
+pub mod sync;
+mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
@@ -31,6 +33,9 @@ use prima::chat::ChatBridge;
 use prima::task::Tasks;
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
+
+/// Emissary's table, for `Store::open`.
+pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::EmissaryTables>();
 
 /// A connection a listener accepted.
 pub trait AsyncConn: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
@@ -68,8 +73,9 @@ impl Emissary {
         todo!()
     }
 
-    /// Starts carrying every paired chat.
-    pub fn start(&self) {
+    /// Carries every paired chat, until it is told to stop. `cyfrd` runs it
+    /// as one long-lived task, beside `serve`'s one for each connection.
+    pub async fn run_chat(&self) {
         todo!()
     }
 

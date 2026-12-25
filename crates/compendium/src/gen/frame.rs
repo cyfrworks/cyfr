@@ -7,10 +7,11 @@ pub mod frame {
     /// Open a tincture.
     pub struct FrameOpen;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct FrameOpenArgs {
         pub entry: ::prima::EntryRef,
     }
+    ::prima::object_only!(FrameOpenArgs);
     impl ::std::fmt::Debug for FrameOpenArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("FrameOpenArgs")
@@ -18,11 +19,12 @@ pub mod frame {
     }
     impl ::prima::op::Bounded for FrameOpenArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum FrameOpenAnswer {
         #[serde(rename = "opened")]
         Opened {
@@ -32,6 +34,7 @@ pub mod frame {
             title: String,
         },
     }
+    ::prima::object_only!(FrameOpenAnswer);
     impl ::std::fmt::Debug for FrameOpenAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("FrameOpenAnswer")
@@ -61,6 +64,9 @@ pub mod frame {
         };
         type Args = FrameOpenArgs;
         type Answer = FrameOpenAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     /// What answers for `frame`. `cyfrd` binds each method to its name.
     pub trait FrameHandlers: Send + Sync + 'static {
@@ -69,6 +75,10 @@ pub mod frame {
             &self,
             call: ::sanctum::Admitted<FrameOpen>,
         ) -> ::prima::task::BoxFuture<'_, Result<FrameOpenAnswer, ::prima::Refusal>>;
+    }
+    /// Adds every operation and stream of `frame`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<FrameOpen>()
     }
 }
 pub use frame::{FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs};

@@ -39,7 +39,12 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
         }
       ]
     },
@@ -163,7 +168,56 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            {
+              "hosts": {
+                "$repeat": [
+                  [
+                    "api.example.com"
+                  ],
+                  16
+                ]
+              },
+              "methods": {
+                "$repeat": [
+                  [
+                    "OPTIONS"
+                  ],
+                  16
+                ]
+              },
+              "paths": {
+                "$repeat": [
+                  [
+                    "/v1"
+                  ],
+                  16
+                ]
+              },
+              "port": 65535,
+              "scheme": "http"
+            },
+            true,
+            "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "chat",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            9007199254740991,
+            {
+              "ciphertext": {
+                "$repeat": [
+                  "a",
+                  24576
+                ]
+              },
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
         },
         {
           "args": {
@@ -200,7 +254,18 @@
         },
         {
           "args": {
-            "destination": {},
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https",
+              "x_unknown": 1
+            },
             "disclosable": false,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
@@ -213,7 +278,1080 @@
             }
           },
           "expect": "refused",
-          "why": "destination empty"
+          "why": "destination with a member it does not have"
+        },
+        {
+          "args": {
+            "destination": [
+              {
+                "$repeat": [
+                  [
+                    "api.example.com"
+                  ],
+                  16
+                ]
+              },
+              {
+                "$repeat": [
+                  [
+                    "OPTIONS"
+                  ],
+                  16
+                ]
+              },
+              {
+                "$repeat": [
+                  [
+                    "/v1"
+                  ],
+                  16
+                ]
+              },
+              65535,
+              "http"
+            ],
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination as a list of its members"
+        },
+        {
+          "args": {
+            "destination": {
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": null,
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": {
+                "$repeat": [
+                  [
+                    "api.example.com"
+                  ],
+                  17
+                ]
+              },
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts one item past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": {},
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts an object"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                ""
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts with an item empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts with an item one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.comaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts with an item its example drawn out past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                1
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination hosts with an item a number"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": null,
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": {
+                "$repeat": [
+                  [
+                    "GET"
+                  ],
+                  17
+                ]
+              },
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods one item past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": {},
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods an object"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                ""
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods with an item empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "x_other"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods with an item none of its words"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                {
+                  "GET": null
+                }
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination methods with an item an object of its word"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": null,
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "accepted",
+          "why": "destination paths empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": {
+                "$repeat": [
+                  [
+                    "/v1"
+                  ],
+                  17
+                ]
+              },
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths one item past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": {},
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths an object"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                ""
+              ],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths with an item empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                {
+                  "$repeat": [
+                    "a",
+                    2049
+                  ]
+                }
+              ],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths with an item one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/v1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths with an item its example drawn out past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                1
+              ],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination paths with an item a number"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination port left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": null,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination port null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 0,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination port one below its least"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 65536,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination port one past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1.5,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination port a fraction"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": "1",
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination port a text"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination scheme left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": null
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination scheme null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": ""
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination scheme empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "x_other"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination scheme none of its words"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": {
+                "https": null
+              }
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination scheme an object of its word"
+        },
+        {
+          "args": {
+            "destination": "x",
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "destination a text"
         },
         {
           "args": {
@@ -389,6 +1527,60 @@
               "scheme": "https"
             },
             "disclosable": false,
+            "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "entry one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798a",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "entry its example drawn out past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
             "entry": "x",
             "kind": "api_key",
             "name": "a",
@@ -401,6 +1593,33 @@
           },
           "expect": "refused",
           "why": "entry of another kind"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": 1,
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "entry a number"
         },
         {
           "args": {
@@ -508,6 +1727,35 @@
           },
           "expect": "refused",
           "why": "kind none of its words"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": {
+              "api_key": null
+            },
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "kind an object of its word"
         },
         {
           "args": {
@@ -642,6 +1890,33 @@
           },
           "expect": "accepted",
           "why": "name at its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": 1,
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "name a number"
         },
         {
           "args": {
@@ -794,6 +2069,33 @@
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "kind": "api_key",
             "name": "a",
+            "revision": "1",
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "revision a text"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
             "revision": 1
           },
           "expect": "refused",
@@ -840,10 +2142,563 @@
             "kind": "api_key",
             "name": "a",
             "revision": 1,
-            "sealed": {}
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a",
+              "x_unknown": 1
+            }
           },
           "expect": "refused",
-          "why": "sealed empty"
+          "why": "sealed with a member it does not have"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": [
+              {
+                "$repeat": [
+                  "a",
+                  24576
+                ]
+              },
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "expect": "refused",
+          "why": "sealed as a list of its members"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed ciphertext left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": null,
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed ciphertext null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed ciphertext empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": {
+                "$repeat": [
+                  "a",
+                  24577
+                ]
+              },
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed ciphertext one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": {
+                "$repeat": [
+                  "a",
+                  24576
+                ]
+              },
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "accepted",
+          "why": "sealed ciphertext at its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": 1,
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed ciphertext a number"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed enc left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": null,
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed enc null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed enc empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed enc one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "a"
+            }
+          },
+          "expect": "accepted",
+          "why": "sealed enc at its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": 1,
+              "kid": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed enc a number"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed kid left out"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": null
+            }
+          },
+          "expect": "refused",
+          "why": "sealed kid null"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": ""
+            }
+          },
+          "expect": "refused",
+          "why": "sealed kid empty"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "expect": "refused",
+          "why": "sealed kid one character past its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "expect": "accepted",
+          "why": "sealed kid at its most"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": {
+              "ciphertext": "aaaaaaaaaaaaaaaaaaaaaa",
+              "enc": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kid": 1
+            }
+          },
+          "expect": "refused",
+          "why": "sealed kid a number"
+        },
+        {
+          "args": {
+            "destination": {
+              "hosts": [
+                "api.example.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [],
+              "port": 1,
+              "scheme": "https"
+            },
+            "disclosable": false,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "kind": "api_key",
+            "name": "a",
+            "revision": 1,
+            "sealed": "x"
+          },
+          "expect": "refused",
+          "why": "sealed a text"
         }
       ]
     }

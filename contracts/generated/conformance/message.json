@@ -48,7 +48,20 @@
             "x_unknown": 1
           },
           "expect": "refused",
-          "why": "an argument it does not have"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            {
+              "$repeat": [
+                "a",
+                32768
+              ]
+            },
+            "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
         },
         {
           "args": {},
@@ -95,6 +108,13 @@
         },
         {
           "args": {
+            "body": 1
+          },
+          "expect": "refused",
+          "why": "body a number"
+        },
+        {
+          "args": {
             "body": "a"
           },
           "expect": "accepted",
@@ -119,10 +139,34 @@
         {
           "args": {
             "body": "a",
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "body": "a",
             "thread": "x"
           },
           "expect": "refused",
           "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "body": "a",
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
         }
       ]
     }

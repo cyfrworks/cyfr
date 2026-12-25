@@ -3,7 +3,7 @@
 
 //! Canonical JSON (RFC 8785): the bytes that are signed, hashed and bound.
 
-use crate::json::{Hex, MAX_SAFE_INTEGER, Value, write_float, write_text};
+use crate::json::{Hex, MAX_SAFE_INTEGER, Value, write_canonical_float, write_text};
 
 /// A value with no canonical form: an integer a double does not hold
 /// exactly. It is refused and never rounded.
@@ -38,7 +38,7 @@ fn write(value: &Value, out: &mut String) -> Result<(), Inexact> {
             }
             out.push_str(value.as_str());
         }
-        Value::Float(value) => write_float(*value, out),
+        Value::Float(value) => write_canonical_float(*value, out),
         Value::Text(text) => write_text(text, Hex::Lower, out),
         Value::List(items) => {
             out.push('[');
@@ -122,7 +122,7 @@ mod tests {
             (0xbecbf647612f3696, "-0.0000033333333333333333"),
         ] {
             let mut out = String::new();
-            write_float(f64::from_bits(bits), &mut out);
+            write_canonical_float(f64::from_bits(bits), &mut out);
             assert_eq!(out, text, "{bits:x}");
         }
     }

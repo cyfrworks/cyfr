@@ -21,7 +21,6 @@ use sanctum::{
     Admitted, Caller, Dispatch, Event, Gate, Grant, Handlers, Outcome, RawCall, RawSubject,
     Sanctum, Source, Subscribe, Subscription,
 };
-use serde_json::value::to_raw_value;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::generated::roster::install;
@@ -44,11 +43,6 @@ const LOST: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
     "What was asked may or may not have happened.",
-);
-const UNWRITABLE: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("answer_unwritable"),
-    "Something went wrong.",
 );
 
 enum Letter {
@@ -75,7 +69,7 @@ impl Handlers for Sending {
                 .send(Letter::Call(call, answer))
                 .await
                 .map_err(|_| CLOSED)?;
-            answered.await.unwrap_or(Err(LOST))
+            answered.await.unwrap_or_else(|_| Err(LOST.into()))
         })
     }
 
@@ -126,7 +120,7 @@ impl Table {
     }
 
     /// Answers `O` with `handle`: the Gate admits the call, `handle` takes
-    /// what it admitted, and the answer is written.
+    /// what it admitted, and the Gate writes down how it ended.
     pub(crate) fn operation<O: Operation>(
         &mut self,
         handle: impl Fn(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>
@@ -137,11 +131,7 @@ impl Table {
         let (gate, handle) = (self.gate.clone(), Arc::new(handle));
         let call: Call = Box::new(move |caller, raw| {
             let (gate, handle) = (gate.clone(), handle.clone());
-            Box::pin(async move {
-                let admitted = gate.admit::<O>(&caller, raw).await?;
-                let answer = handle(admitted).await?;
-                to_raw_value(&answer).map_err(|_| UNWRITABLE)
-            })
+            Box::pin(async move { gate.answer::<O>(&caller, raw, |call| handle(call)).await })
         });
         let taken = self.operations.insert(O::NAME, call);
         assert!(taken.is_none(), "{} has two owners", O::NAME);
@@ -234,7 +224,7 @@ impl Roster {
                 Some(Letter::Call(call, answer)) => {
                     let outcome = match self.table.operations.get(&call.name) {
                         Some(handle) => handle(call.caller, call.raw),
-                        None => Box::pin(async { Err(UNKNOWN.at(Stage::Known)) }),
+                        None => Box::pin(async { Err(UNKNOWN.at(Stage::Known).into()) }),
                     };
                     // Whoever asked may be gone. The call is made all the
                     // same.
@@ -261,8 +251,10 @@ mod tests {
         MessageHandlers, MessageSend, ThreadEvents, ThreadHandlers, ThreadStop, ThreadStopAnswer,
     };
     use aqua::testkit::{ScriptedThreads, daily};
+    use prima::Catalog;
     use sanctum::testing::{AllowGate, Parts, people, person};
     use serde_json::json;
+    use serde_json::value::to_raw_value;
 
     use super::*;
 
@@ -292,6 +284,7 @@ mod tests {
     fn home() -> (Arc<Sanctum>, prima::task::Canceller) {
         let (sending, receiving) = mailbox();
         let parts = Parts {
+            catalog: aqua::ops::declare(Catalog::default()),
             handlers: Arc::new(sending),
             ..Parts::default()
         };
@@ -309,7 +302,8 @@ mod tests {
             let (gate, me) = (gate.clone(), person(call.person()));
             Box::pin(async move {
                 let body = RawCall::new(raw(json!({ "body": "Stop" })));
-                gate.dispatch(&me, named("message.send"), body).await?;
+                let sent = gate.dispatch(&me, named("message.send"), body).await;
+                sent.map_err(|why| why.refusal().clone())?;
                 Ok(ThreadStopAnswer::Idle {})
             })
         });
@@ -376,7 +370,7 @@ mod tests {
                 .await
                 .map(drop)
                 .unwrap_err();
-            (why.class, why.stage)
+            (why.class(), why.stage())
         };
         let unknown = refused("message.gone", json!({})).await;
         assert_eq!(unknown, (Class::NotFound, Stage::Known));
@@ -402,7 +396,7 @@ mod tests {
             }
         };
         assert!(
-            matches!(last.class, Class::Unavailable | Class::Uncertain),
+            matches!(last.class(), Class::Unavailable | Class::Uncertain),
             "{last:?}"
         );
     }

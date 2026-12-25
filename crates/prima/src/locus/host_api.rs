@@ -16,7 +16,7 @@ use crate::digest::Digest;
 use crate::json::{self, Members, Value, object};
 use crate::locus::envelope::{self, BodyRefusal, Retry};
 use crate::locus::worker::{Attempt, AttemptKeys, Token};
-use crate::mac::{Envelope, Field, FieldType, InvalidField, Key, Unverified, is_value};
+use crate::mac::{Envelope, Field, FieldType, InvalidField, Key, Unchecked, Unverified, is_value};
 use crate::seal::{self, IV_BYTES, Unsealable};
 
 /// The most bytes an answer spans.
@@ -238,6 +238,26 @@ impl CallFields {
         ]
     }
 
+    /// The call a header names.
+    fn named(read: &Unchecked<'_>) -> Result<Self, Unverified> {
+        let text = |index| read.text(index).map(str::to_owned);
+        Ok(Self {
+            attempt: Attempt {
+                athanor_id: text(0)?,
+                execution_id: text(1)?,
+                attempt: text(2)?,
+                fence: read.integer(3)?,
+                generation: read.integer(4)?,
+                service: text(5)?,
+            },
+            boot: text(6)?,
+            runner: text(7)?,
+            member: text(8)?,
+            ts: read.integer(9)?,
+            nonce: text(10)?,
+        })
+    }
+
     /// The header over `body`, which is the bytes posted: the sealed ones.
     pub fn sign(&self, call: &Key, body: &[u8]) -> Result<String, InvalidField> {
         CALL.sign(call, &self.fields(), body)
@@ -253,22 +273,7 @@ impl CallFields {
         keys_of: impl FnOnce(&Attempt) -> Result<AttemptKeys, InvalidField>,
     ) -> Result<(Self, AttemptKeys, Digest), CallRefusal> {
         let read = CALL.parse(header).map_err(CallRefusal::Header)?;
-        let text = |index| read.text(index).to_owned();
-        let fields = Self {
-            attempt: Attempt {
-                athanor_id: text(0),
-                execution_id: text(1),
-                attempt: text(2),
-                fence: read.integer(3),
-                generation: read.integer(4),
-                service: text(5),
-            },
-            boot: text(6),
-            runner: text(7),
-            member: text(8),
-            ts: read.integer(9),
-            nonce: text(10),
-        };
+        let fields = Self::named(&read).map_err(CallRefusal::Header)?;
         let keys =
             keys_of(&fields.attempt).map_err(|_| CallRefusal::Header(Unverified::Malformed))?;
         CALL.verify(&keys.call, &read, fields.ts, now)
@@ -315,7 +320,7 @@ pub fn read_call(callback: Callback, body: &[u8]) -> Result<Members, BodyRefusal
 
 /// Exactly these members, each of the kind its reader takes.
 fn only<const N: usize>(args: &Members, names: [&str; N]) -> Option<()> {
-    (args.len() == N && names.iter().all(|name| args.contains_key(*name))).then_some(())
+    (args.len() == N && names.iter().all(|name| args.contains_key(name))).then_some(())
 }
 
 fn text(args: &Members, name: &str) -> Option<String> {
@@ -362,13 +367,25 @@ pub fn read_fetch_artifact(args: &Members) -> Option<Digest> {
 }
 
 /// One event a guest emitted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Delta {
     pub execution_id: String,
     pub attempt: String,
     pub fence: u64,
     /// The event, as JSON text.
     pub event: String,
+}
+
+/// Whose it is and never what it says.
+impl std::fmt::Debug for Delta {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "an event of {} bytes from {}",
+            self.event.len(),
+            self.execution_id
+        )
+    }
 }
 
 /// `push_deltas`: events in the order they were emitted.
@@ -388,10 +405,17 @@ pub fn read_push_deltas(args: &Members) -> Option<Vec<Delta>> {
 }
 
 /// `record_denial`: a request the worker service itself refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Denial {
     pub kind: String,
     pub message: String,
+}
+
+/// Its sentence can name what a guest asked for.
+impl std::fmt::Debug for Denial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a denial {} of {} bytes", self.kind, self.message.len())
+    }
 }
 
 pub fn read_record_denial(args: &Members) -> Option<Denial> {
@@ -403,7 +427,7 @@ pub fn read_record_denial(args: &Members) -> Option<Denial> {
 }
 
 /// How an attempt closed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum End {
     /// The function returned, whatever case its result holds.
     Completed { output: Value },
@@ -412,6 +436,20 @@ pub enum End {
     Failed { error: String, abandoned: bool },
     /// The call itself was refused before anything of the reagent ran.
     Refused { error: String },
+}
+
+/// Which end it is, and how long what it says is.
+impl std::fmt::Debug for End {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Completed { output } => write!(f, "completed with {output:?}"),
+            Self::Failed { error, abandoned } => {
+                let how = if *abandoned { "abandoned" } else { "failed" };
+                write!(f, "{how} in {} bytes", error.len())
+            }
+            Self::Refused { error } => write!(f, "refused in {} bytes", error.len()),
+        }
+    }
 }
 
 /// A post whose effect the runner cannot know.
@@ -516,13 +554,25 @@ pub enum PinPurpose {
 }
 
 /// `egress_pin`: may this URL be requested, and at which address?
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PinRequest {
     pub ask_no: u64,
     pub purpose: PinPurpose,
     pub url: String,
     /// The worker service asks again about a pin its runner holds.
     pub recheck: bool,
+}
+
+/// A URL's query can carry what a log must not.
+impl std::fmt::Debug for PinRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "ask {} of a pin for a URL of {} bytes",
+            self.ask_no,
+            self.url.len()
+        )
+    }
 }
 
 fn is_pin_id(text: &str) -> bool {
@@ -666,7 +716,7 @@ pub fn read_attached_fetch(args: &Members) -> Option<AttachedRequest> {
     let body = match (args.get("body"), args.get("body_encoding")) {
         (None, None) => Vec::new(),
         (Some(Value::Text(body)), Some(Value::Text(encoding))) if encoding == "base64" => {
-            b64::decode(body)?
+            b64::decode_carried(body)?
         }
         _ => return None,
     };
@@ -1181,11 +1231,10 @@ mod tests {
                     Answer::Refused { error, fields } => write_error(&error, &fields),
                     Answer::Lost => panic!("{plain}"),
                 };
-                // A storage call's own answer keeps the order it was made in.
-                assert_eq!(written.len(), plain.len());
+                assert_eq!(written, plain, "{}", callback.name());
                 if let Some(sealed) = answer.get("answer_sealed").and_then(Json::as_str) {
                     let iv = iv(&answer["answer_iv_hex"]);
-                    let written = read.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
+                    let written = read.seal(&keys.seal, Half::Answer, written.as_bytes(), &iv);
                     assert_eq!(written.as_deref(), Ok(sealed));
                 }
             }
@@ -1389,13 +1438,21 @@ mod tests {
             let read =
                 read_attached_fetch(&args(&sent)).unwrap_or_else(|| panic!("{}", case["why"]));
             let expected = &case["request"];
-            assert_eq!(read.body, case_bytes(expected, "body_b64"));
-            assert_eq!(read.stream, expected["purpose"] == "stream");
-            assert_eq!(read.url, text(&expected["url"]));
-            assert_eq!(
-                read.headers.len(),
-                expected["headers"].as_array().unwrap().len()
-            );
+            let headers = expected["headers"].as_array().unwrap();
+            let expected = AttachedRequest {
+                ask_no: integer(&expected["ask_no"]),
+                call_id: text(&expected["call_id"]).into(),
+                connection: text(&expected["connection"]).into(),
+                method: method(text(&expected["method"])).unwrap(),
+                url: text(&expected["url"]).into(),
+                headers: headers
+                    .iter()
+                    .map(|pair| (text(&pair[0]).into(), text(&pair[1]).into()))
+                    .collect(),
+                body: case_bytes(expected, "body_b64"),
+                stream: expected["purpose"] == "stream",
+            };
+            assert!(read == expected, "{}", case["why"]);
         }
     }
 

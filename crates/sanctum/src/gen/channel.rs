@@ -7,11 +7,12 @@ pub mod channel {
     /// Let a chat reach your Aqua.
     pub struct ChannelPair;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ChannelPairArgs {
         pub bot: ::prima::EntryId,
         pub platform: Platform,
     }
+    ::prima::object_only!(ChannelPairArgs);
     impl ::std::fmt::Debug for ChannelPairArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("ChannelPairArgs")
@@ -19,15 +20,17 @@ pub mod channel {
     }
     impl ::prima::op::Bounded for ChannelPairArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("bot", &self.bot, 40, 40)?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ChannelPairAnswer {
         #[serde(rename = "unpaired")]
         Unpaired { channel: ::prima::StandingId, code: String, expires_at: u64 },
     }
+    ::prima::object_only!(ChannelPairAnswer);
     impl ::std::fmt::Debug for ChannelPairAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("ChannelPairAnswer")
@@ -57,6 +60,9 @@ pub mod channel {
         };
         type Args = ChannelPairArgs;
         type Answer = ChannelPairAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
     }
     #[derive(
         Clone,
@@ -67,10 +73,12 @@ pub mod channel {
         ::serde::Deserialize,
         ::serde::Serialize
     )]
+    #[serde(remote = "Self")]
     pub enum Platform {
         #[serde(rename = "telegram")]
         Telegram,
     }
+    ::prima::name_only!(Platform);
     /// What answers for `channel`. `cyfrd` binds each method to its name.
     pub trait ChannelHandlers: Send + Sync + 'static {
         /// Let a chat reach your Aqua.
@@ -78,6 +86,10 @@ pub mod channel {
             &self,
             call: ::sanctum::Admitted<ChannelPair>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
+    }
+    /// Adds every operation and stream of `channel`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<ChannelPair>()
     }
 }
 pub use channel::{ChannelHandlers, ChannelPair, ChannelPairAnswer, ChannelPairArgs};

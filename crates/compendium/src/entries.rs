@@ -3,22 +3,28 @@
 
 //! The entries an athanor holds, and what Opus needs to run one.
 
+#[cfg(feature = "testkit")]
 use std::collections::BTreeMap;
 
 use arca::{BlobRef, ScopedRead};
 use prima::digest::Digest;
 use prima::locus::authority::{Egress, Limits};
 use prima::teller::Placement;
-use prima::{Class, EntryRef, Reason, Refusal};
+#[cfg(feature = "testkit")]
+use prima::{Class, Reason};
+use prima::{EntryRef, Refusal};
 
 use crate::frames::FramePolicy;
 
-/// Where entries are read from: the athanor's own rows, or a test's list.
+/// Where entries are read from: the athanor's own rows.
 pub(crate) enum Shelf {
     Stored,
+    /// A test's list.
+    #[cfg(feature = "testkit")]
     Listed(BTreeMap<EntryRef, Listed>),
 }
 
+#[cfg(feature = "testkit")]
 #[derive(Clone, Default)]
 pub(crate) struct Listed {
     pub(crate) runnable: Option<Runnable>,
@@ -57,6 +63,7 @@ pub struct Runnable {
     pub needs: Vec<Need>,
 }
 
+#[cfg(feature = "testkit")]
 const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_found"),
@@ -77,6 +84,7 @@ impl Entries<'_> {
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
         match self.shelf {
             Shelf::Stored => todo!(),
+            #[cfg(feature = "testkit")]
             Shelf::Listed(listed) => listed
                 .get(entry)
                 .and_then(|it| it.runnable.clone())
@@ -93,6 +101,7 @@ impl Entries<'_> {
     ) -> Result<FramePolicy, Refusal> {
         match self.shelf {
             Shelf::Stored => todo!(),
+            #[cfg(feature = "testkit")]
             Shelf::Listed(listed) => listed
                 .get(entry)
                 .and_then(|it| it.frame.clone())

@@ -6,8 +6,10 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use prima::task::Token;
 use prima::{Activation, Generation, HomeId, RestoreId};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -15,7 +17,7 @@ use tokio::sync::watch;
 use crate::blob::{Blobs, Quota};
 use crate::domain::DomainSpec;
 use crate::error::StoreError;
-use crate::event::Head;
+use crate::event::{Consumer, Delivery, Head};
 use crate::tx::{ReadTx, WriteTx};
 use crate::witness::SecurityCap;
 
@@ -87,11 +89,23 @@ pub enum ReserveState {
     Depleted,
 }
 
+/// One opening of one file among all this process ever made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpeningId(u64);
+
+impl OpeningId {
+    pub(crate) fn next() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        Self(MADE.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The home's file, held by this process.
 #[derive(Clone)]
 pub struct Store(Arc<Inner>);
 
 pub(crate) struct Inner {
+    pub(crate) opening: OpeningId,
     pub(crate) home: HomeId,
     pub(crate) activation: Activation,
     pub(crate) generation: Generation,
@@ -124,7 +138,7 @@ impl Store {
         E: From<StoreError> + Send + 'static,
     {
         let _ = lane;
-        let tx = WriteTx::begin((self.0.now)());
+        let tx = WriteTx::begin(self.0.opening, (self.0.now)());
         let answer = f(&tx)?;
         for head in tx.into_raised() {
             self.head(head).send_modify(|count| *count += 1);
@@ -139,7 +153,21 @@ impl Store {
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
-        f(&ReadTx::begin((self.0.now)()))
+        f(&ReadTx::begin(self.0.opening, (self.0.now)()))
+    }
+
+    /// Hands `consumer` the next record it has not passed, in a transaction
+    /// that commits its reaction and its cursor together. One it fails at is
+    /// owed again, and after `MAX_FAILURES` in a row it is parked and passed.
+    pub async fn deliver<C: Consumer>(&self, consumer: &Arc<C>) -> Result<Delivery, StoreError> {
+        todo!()
+    }
+
+    /// Delivers every record `consumer` is owed, in their order, as they
+    /// come, until `token` is cancelled. A failure is tried again later and
+    /// later.
+    pub async fn consume<C: Consumer>(&self, consumer: Arc<C>, token: Token) {
+        todo!()
     }
 
     pub fn blobs(&self, quota: Arc<dyn Quota>) -> Blobs {

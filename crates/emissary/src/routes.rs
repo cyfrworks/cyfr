@@ -25,6 +25,17 @@ pub enum Door {
     Sync,
 }
 
+impl Door {
+    /// What comes in by it, as the contract says.
+    pub const fn serves(self) -> &'static str {
+        match self {
+            Self::Call => "one operation",
+            Self::Mcp => "one MCP message",
+            Self::Sync => "the one WebSocket",
+        }
+    }
+}
+
 /// What admits a request. A route without one is no route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Admission {
@@ -115,14 +126,14 @@ mod tests {
         for door in table["doors"].as_array().unwrap() {
             held.insert((
                 door["route"].as_str().unwrap().to_owned(),
-                "door".to_owned(),
+                door["serves"].as_str().unwrap().to_owned(),
             ));
         }
         let ours: BTreeSet<_> = ROUTES
             .iter()
             .map(|route| match route.admission {
                 Admission::Entry(entry) => (spelled(route), entry.name().to_owned()),
-                Admission::Door(_) => (spelled(route), "door".to_owned()),
+                Admission::Door(door) => (spelled(route), door.serves().to_owned()),
             })
             .collect();
         assert_eq!(ours, held);

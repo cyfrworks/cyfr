@@ -26,6 +26,10 @@ subtle.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
+# The two curves are the caller's to check (`identity::Verifier`): only the
+# vectors' own test does it here.
 [dev-dependencies]
+ed25519-dalek.workspace = true
+p256.workspace = true
 prima = { workspace = true, features = ["testkit"] }
 static_assertions.workspace = true

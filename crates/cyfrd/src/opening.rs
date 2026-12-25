@@ -17,13 +17,14 @@ use crate::description::Description;
 use crate::scope::Scope;
 use crate::wiring::{self, Home};
 
-/// Every domain that keeps rows, each after those whose rows it refers to.
+/// Every part that keeps rows, each after those whose rows it refers to.
 pub(crate) const DOMAINS: &[DomainSpec] = &[
     sanctum::DOMAIN,
     compendium::DOMAIN,
     opus::DOMAIN,
     aqua::DOMAIN,
     aqua_memory::DOMAIN,
+    emissary::DOMAIN,
 ];
 
 /// Why the process ends, for whoever starts it again.
@@ -136,7 +137,24 @@ pub(crate) async fn open(description: Description) -> Result<Home, Stop> {
 mod tests {
     use std::collections::BTreeSet;
 
+    use arca::TableScope;
+
     use super::*;
+
+    #[test]
+    fn every_record_has_a_consumer_and_every_consumer_a_record() {
+        assert_eq!(arca::unheard(DOMAINS), Vec::<String>::new());
+    }
+
+    #[test]
+    fn where_a_paired_chat_stands_is_the_homes_own_to_keep() {
+        let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
+        let held: Vec<_> = tables
+            .filter(|table| table.name == "emissary_bridge_cursors")
+            .map(|table| table.scope)
+            .collect();
+        assert_eq!(held, [TableScope::Home]);
+    }
 
     #[test]
     fn a_domain_comes_after_those_it_refers_to() {

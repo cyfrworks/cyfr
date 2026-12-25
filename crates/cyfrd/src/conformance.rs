@@ -4,14 +4,19 @@
 //! The generated examples, made as calls of the Gate: each is read or
 //! refused as `contracts/generated/conformance/` says.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use prima::testkit::contracts_json;
-use prima::{Class, Operation, Refusal, Stage, Stream};
+use prima::{Class, GateRejection, Operation, Stage, Stream};
 use sanctum::testing::{AllowGate, Parts, people, person};
-use sanctum::{RawCall, RawSubject, Sanctum};
+use sanctum::{Caller, RawCall, RawSubject, Sanctum};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::value::{RawValue, to_raw_value};
+
+use crate::generated::roster::{FAMILIES, catalog, examples as examples_of_all};
 
 /// `value` with each `{"$repeat": [what, times]}` written out.
 fn spelled(value: &Value) -> Value {
@@ -37,22 +42,36 @@ fn raw(value: &Value) -> Arc<RawValue> {
     to_raw_value(&spelled(value)).unwrap().into()
 }
 
+/// Every family's file of examples, by the generated roster's own list.
+fn families() -> impl Iterator<Item = &'static Value> {
+    let file = |family| contracts_json(&format!("{FOLDER}/{family}.json"));
+    FAMILIES.into_iter().map(file)
+}
+
+const FOLDER: &str = "generated/conformance";
+
+/// The names of every operation and of every stream that has examples.
+pub(crate) fn names() -> (BTreeSet<String>, BTreeSet<String>) {
+    let named = |kind: &str| {
+        let kinds = families().filter_map(|file| file[kind].as_object());
+        kinds.flat_map(|named| named.keys().cloned()).collect()
+    };
+    (named("operations"), named("streams"))
+}
+
 /// The examples of `name` in its family's file.
 fn examples(name: &str, kind: &str) -> &'static Value {
-    let family = name.split_once('.').unwrap().0;
-    let file = contracts_json(&format!("generated/conformance/{family}.json"));
-    let examples = &file[kind][name];
-    assert!(examples.is_object(), "{name} has no examples");
-    examples
+    let file = families().find(|file| file[kind].get(name).is_some());
+    &file.unwrap_or_else(|| panic!("{name} has no examples"))[kind][name]
 }
 
 /// Fails unless each case was read or refused as it expects.
-fn held(name: &str, case: &Value, read: Result<(), Refusal>) {
+fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
     let why = &case["why"];
     match (case["expect"].as_str().unwrap(), read) {
         ("accepted", Ok(())) => {}
-        ("refused", Err(refusal)) => {
-            let met = (refusal.class, refusal.stage);
+        ("refused", Err(rejection)) => {
+            let met = (rejection.class(), rejection.stage());
             assert_eq!(
                 met,
                 (Class::InvalidArgument, Stage::Shaped),
@@ -63,78 +82,99 @@ fn held(name: &str, case: &Value, read: Result<(), Refusal>) {
     }
 }
 
-async fn operation<O: Operation>(sanctum: &Sanctum) -> usize {
-    let me = person(people().seated[0]);
-    let cases = examples(O::NAME.as_str(), "operations")["calls"]
-        .as_array()
-        .unwrap();
-    for case in cases {
-        let admitted = sanctum
-            .gate()
-            .admit::<O>(&me, RawCall::new(raw(&case["args"])))
-            .await;
-        held(O::NAME.as_str(), case, admitted.map(drop));
+/// Fails unless what `sizes` declares, at its least and at its most, is
+/// read as a `T` and written back the same.
+fn written<T: DeserializeOwned + Serialize>(name: &str, sizes: &Value) {
+    for size in ["least", "most"] {
+        let declared = spelled(&sizes[size]);
+        let read: T = serde_json::from_value(declared.clone())
+            .unwrap_or_else(|why| panic!("{name} at its {size}: {why}"));
+        assert_eq!(serde_json::to_value(read).unwrap(), declared, "{name}");
     }
-    cases.len()
 }
 
-async fn stream<S: Stream>(sanctum: &Sanctum) -> usize {
-    let me = person(people().seated[0]);
-    let cases = examples(S::NAME.as_str(), "streams")["subjects"]
-        .as_array()
-        .unwrap();
-    for case in cases {
-        let opened = sanctum
-            .gate()
-            .open::<S>(&me, RawSubject(raw(&case["args"])))
-            .await;
-        held(S::NAME.as_str(), case, opened.map(drop));
+/// Holds each operation and stream to its examples. The generated roster
+/// calls it for every one there is.
+pub(crate) struct Examples {
+    sanctum: Sanctum,
+    caller: Caller,
+    /// Each name, and how many calls were made of it.
+    made: BTreeMap<String, usize>,
+}
+
+impl Examples {
+    pub(crate) async fn operation<O: Operation>(&mut self)
+    where
+        O::Answer: DeserializeOwned,
+    {
+        let name = O::NAME.to_string();
+        let examples = examples(&name, "operations");
+        let calls = examples["calls"].as_array().unwrap();
+        for case in calls {
+            let raw = RawCall::new(raw(&case["args"]));
+            let admitted = self.sanctum.gate().admit::<O>(&self.caller, raw).await;
+            held(&name, case, admitted.map(drop));
+        }
+        // What its owner answers is written as its declaration says.
+        for (case, sizes) in examples["answers"].as_object().unwrap() {
+            written::<O::Answer>(&format!("{name}: {case}"), sizes);
+        }
+        self.made.insert(name, calls.len());
     }
-    cases.len()
+
+    pub(crate) async fn stream<S: Stream>(&mut self)
+    where
+        S::Item: DeserializeOwned,
+    {
+        let name = S::NAME.to_string();
+        let examples = examples(&name, "streams");
+        let subjects = examples["subjects"].as_array().unwrap();
+        for case in subjects {
+            let subject = RawSubject(raw(&case["args"]));
+            let opened = self.sanctum.gate().open::<S>(&self.caller, subject).await;
+            held(&name, case, opened.map(drop).map_err(GateRejection::from));
+        }
+        written::<S::Item>(&name, &examples["items"]);
+        self.made.insert(name, subjects.len());
+    }
 }
 
 #[tokio::test]
 async fn every_example_is_read_or_refused_as_it_says() {
-    let sanctum = AllowGate::default().sanctum(Parts::default());
-    let made = [
-        operation::<sanctum::ops::VaultIntake>(&sanctum).await,
-        operation::<sanctum::ops::VaultPut>(&sanctum).await,
-        operation::<sanctum::ops::ChannelPair>(&sanctum).await,
-        operation::<sanctum::ops::SystemSettle>(&sanctum).await,
-        operation::<compendium::ops::FrameOpen>(&sanctum).await,
-        operation::<opus::ops::RunStart>(&sanctum).await,
-        operation::<aqua::ops::MessageSend>(&sanctum).await,
-        operation::<aqua::ops::ThreadStop>(&sanctum).await,
-        stream::<sanctum::ops::SystemCards>(&sanctum).await,
-        stream::<aqua::ops::ThreadEvents>(&sanctum).await,
-    ];
-    assert!(made.iter().all(|cases| *cases >= 3), "{made:?}");
+    let sanctum = AllowGate::default().sanctum(Parts {
+        catalog: catalog(),
+        ..Parts::default()
+    });
+    let mut held = Examples {
+        sanctum,
+        caller: person(people().seated[0]),
+        made: BTreeMap::new(),
+    };
+    examples_of_all(&mut held).await;
+    let (operations, streams) = names();
+    let made: BTreeSet<_> = held.made.keys().cloned().collect();
+    assert_eq!(made, operations.union(&streams).cloned().collect());
+    assert!(
+        held.made.values().all(|calls| *calls >= 4),
+        "{:?}",
+        held.made
+    );
 }
 
-/// What an owner answers is written as its declaration says, at its least
-/// and at its most.
+/// A family's file that the roster has no fragment for is one nobody holds
+/// anything to.
 #[test]
-fn every_answer_is_written_as_it_is_declared() {
-    fn written<A: serde::de::DeserializeOwned + serde::Serialize>(name: &str) {
-        for (case, sizes) in examples(name, "operations")["answers"].as_object().unwrap() {
-            for size in ["least", "most"] {
-                let declared = spelled(&sizes[size]);
-                let read: A = serde_json::from_value(declared.clone())
-                    .unwrap_or_else(|why| panic!("{name}: {case} at its {size}: {why}"));
-                assert_eq!(
-                    serde_json::to_value(read).unwrap(),
-                    declared,
-                    "{name}: {case}"
-                );
-            }
-        }
-    }
-    written::<sanctum::ops::VaultIntakeAnswer>("vault.intake");
-    written::<sanctum::ops::VaultPutAnswer>("vault.put");
-    written::<sanctum::ops::ChannelPairAnswer>("channel.pair");
-    written::<sanctum::ops::SystemSettleAnswer>("system.settle");
-    written::<compendium::ops::FrameOpenAnswer>("frame.open");
-    written::<opus::ops::RunStartAnswer>("run.start");
-    written::<aqua::ops::MessageSendAnswer>("message.send");
-    written::<aqua::ops::ThreadStopAnswer>("thread.stop");
+fn every_file_of_examples_is_a_familys() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../contracts/generated/conformance"
+    );
+    let files = std::fs::read_dir(folder).unwrap().map(|entry| {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        name.strip_suffix(".json").unwrap().to_owned()
+    });
+    assert_eq!(
+        files.collect::<BTreeSet<_>>(),
+        FAMILIES.map(str::to_owned).into()
+    );
 }

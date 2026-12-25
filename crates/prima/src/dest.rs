@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::op::{Bounded, OutOfBounds, check_integer, check_len};
+use crate::{name_only, object_only};
 
 /// The most hosts, methods or path prefixes one destination names.
 pub const MAX_LIST: usize = 16;
@@ -82,15 +83,18 @@ impl fmt::Display for HostPattern {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(remote = "Self", rename_all = "snake_case")]
 pub enum Scheme {
     Https,
     /// Only where a binding itself says so.
     Http,
 }
 
+name_only!(Scheme, Method);
+object_only!(Destination);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
+#[serde(remote = "Self", rename_all = "UPPERCASE")]
 pub enum Method {
     Get,
     Head,
@@ -166,7 +170,7 @@ text_serde!(PathPrefix);
 /// The requests a credential may be attached to. An empty list of hosts or
 /// methods covers nothing, and no paths means every path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct Destination {
     pub hosts: Vec<HostPattern>,
     pub scheme: Scheme,

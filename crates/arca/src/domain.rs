@@ -6,6 +6,8 @@
 
 use std::marker::PhantomData;
 
+use crate::event::{ConsumerSpec, RecordKind};
+
 /// Whose rows a table holds. A tenant's table begins its primary key with
 /// its owner's column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +75,8 @@ pub struct Statement {
 /// What a statement does. Arca writes the owner's part of each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Reads tenants' tables as `own_<table>` alone.
+    /// Reads tenants' tables as `own_<table>` alone, and the domain's own
+    /// `Home` tables by their names.
     Query { sql: &'static str },
     Search {
         index: &'static str,
@@ -148,6 +151,9 @@ pub struct DomainSpec {
     pub blobs: &'static [(&'static str, &'static str)],
     pub search: &'static [SearchIndex],
     pub statements: &'static [Statement],
+    /// The records its commits owe others.
+    pub emits: &'static [RecordKind],
+    pub consumers: &'static [ConsumerSpec],
 }
 
 impl DomainSpec {
@@ -160,7 +166,21 @@ impl DomainSpec {
             blobs: D::BLOBS,
             search: D::SEARCH,
             statements: D::ALL,
+            emits: &[],
+            consumers: &[],
         }
+    }
+
+    /// The same domain, which emits these kinds of record.
+    pub const fn emitting(mut self, emits: &'static [RecordKind]) -> Self {
+        self.emits = emits;
+        self
+    }
+
+    /// The same domain, with these consumers.
+    pub const fn consuming(mut self, consumers: &'static [ConsumerSpec]) -> Self {
+        self.consumers = consumers;
+        self
     }
 }
 

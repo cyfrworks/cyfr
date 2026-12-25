@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+use std::fmt;
+
 use prima::json::Document;
 use prima::{CardId, MessageId, Refusal, Revision, RunId, ScopeSet, SharedThreadId, ThreadRef};
 use serde::{Deserialize, Serialize};
@@ -94,7 +96,7 @@ pub struct TurnBudget {
 #[serde(transparent)]
 pub struct Transcript(pub Vec<Message>);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Message {
     Person { id: MessageId, body: String },
@@ -102,8 +104,26 @@ pub enum Message {
     Tool { call: CallId, outcome: ToolOutcome },
 }
 
+/// Whose it is and never what it says.
+impl fmt::Debug for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Person { id, body } => write!(f, "{id} of {} bytes", body.len()),
+            Self::Aqua { body, calls } => {
+                write!(
+                    f,
+                    "an answer of {} bytes and {} calls",
+                    body.len(),
+                    calls.len()
+                )
+            }
+            Self::Tool { call, .. } => write!(f, "what {call:?} came to"),
+        }
+    }
+}
+
 /// A message about to be posted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewMessage {
     pub body: String,
@@ -144,13 +164,22 @@ pub struct TurnState {
 pub struct Delta(pub String);
 
 /// How a brain's answer ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrainEnd {
     /// It said this, and is done.
     Said(String),
     /// It could not answer.
     Failed(Refusal),
+}
+
+impl fmt::Debug for BrainEnd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Said(body) => write!(f, "an answer of {} bytes", body.len()),
+            Self::Failed(why) => write!(f, "{why:?}"),
+        }
+    }
 }
 
 /// What a person decided of a card.
@@ -162,11 +191,16 @@ pub enum Settlement {
 }
 
 /// What a schedule says when it fires.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleNote {
     pub schedule: String,
     pub body: String,
+}
+
+prima::lengths_only! {
+    NewMessage { body }
+    ScheduleNote { body }
 }
 
 /// Who stopped a turn.

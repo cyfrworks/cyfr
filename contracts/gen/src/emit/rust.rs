@@ -4,14 +4,15 @@
 //! `crates/<owner>/src/gen/<family>.rs`: what the owner answers with, and
 //! the trait it implements to answer.
 
-use crate::model::{Family, Object, Operation, Stream, Type, halves, pascal};
+use crate::model::{Family, Field, Object, Operation, Stream, Type, halves, pascal};
+use crate::refuse::thread_type;
 
 /// Words Rust keeps for itself that a catalog may use as a name.
 const KEYWORDS: [&str; 12] = [
     "as", "enum", "fn", "for", "gen", "in", "match", "move", "ref", "type", "use", "where",
 ];
 
-fn ident(name: &str) -> String {
+pub fn ident(name: &str) -> String {
     if KEYWORDS.contains(&name) {
         format!("r#{name}")
     } else {
@@ -98,7 +99,9 @@ struct Writer<'a> {
     items: Vec<String>,
 }
 
-const DERIVES: &str = "#[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]";
+/// The two traits are `object_only!`'s, over what these derive.
+const DERIVES: &str = "#[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]\n\
+                       #[serde(remote = \"Self\", deny_unknown_fields)]";
 
 impl Writer<'_> {
     /// The Rust type of `kind`. One written in place of a reference is
@@ -155,9 +158,9 @@ impl Writer<'_> {
         match kind {
             Type::Object(object) => {
                 let fields = self.fields(name, object, "pub ");
-                self.items.push(format!(
-                    "{DERIVES}\n#[serde(deny_unknown_fields)]\npub struct {name} {{ {fields} }}"
-                ));
+                self.items
+                    .push(format!("{DERIVES}\npub struct {name} {{ {fields} }}"));
+                self.reads(name, "object_only");
                 self.closed_debug(name);
                 self.bounded(name, object);
             }
@@ -171,9 +174,11 @@ impl Writer<'_> {
                     .collect();
                 self.items.push(format!(
                     "#[derive(Clone, Copy, Debug, Eq, PartialEq, ::serde::Deserialize, ::serde::Serialize)]\n\
+                     #[serde(remote = \"Self\")]\n\
                      pub enum {name} {{ {} }}",
                     cases.join("\n")
                 ));
+                self.reads(name, "name_only");
             }
             Type::OneOf(cases) => {
                 let declared: Vec<String> = cases
@@ -188,6 +193,7 @@ impl Writer<'_> {
                     "{DERIVES}\npub enum {name} {{ {} }}",
                     declared.join("\n")
                 ));
+                self.reads(name, "object_only");
                 self.closed_debug(name);
                 let arms: Vec<String> = cases
                     .iter()
@@ -203,6 +209,11 @@ impl Writer<'_> {
             }
             other => unreachable!("{other:?} is not declared"),
         }
+    }
+
+    /// Has `name` read in the one form its schema has.
+    fn reads(&mut self, name: &str, by: &str) {
+        self.items.push(format!("::prima::{by}!({name});"));
     }
 
     /// `Debug` that names the type and shows nothing in it: what a call
@@ -270,7 +281,15 @@ impl Writer<'_> {
     fn check(&self, field: &str, place: Place<'_>, kind: &Type) -> Option<String> {
         let (at, by_ref, copied) = (place.at(), place.by_ref(), place.copied());
         match self.family.resolved(kind) {
-            Type::Text { rust: Some(_), .. } | Type::Enum(_) | Type::Boolean => None,
+            Type::Enum(_) | Type::Boolean => None,
+            Type::Text {
+                rust: Some(_),
+                min,
+                max,
+                ..
+            } => Some(format!(
+                "::prima::op::check_written({field:?}, {by_ref}, {min}, {max})?;"
+            )),
             Type::Text { min, max, .. } => Some(format!(
                 "::prima::op::check_text({field:?}, {by_ref}, {min}, {max})?;"
             )),
@@ -337,6 +356,7 @@ impl Writer<'_> {
                  }};\n\
                  type Args = {name}Args;\n\
                  type Answer = {name}Answer;\n\
+                 {thread}\n\
              }}",
             name_text = op.name,
             owner = self.family.owner,
@@ -350,7 +370,21 @@ impl Writer<'_> {
             recorded = op.recorded,
             cli = op.cli,
             mcp = op.mcp,
+            thread = self.thread("args", "Args", &op.args),
         ));
+    }
+
+    /// The method that says which thread the arguments name.
+    fn thread(&self, held: &str, kind: &str, object: &Object) -> String {
+        let named = object.fields.iter().find_map(|field| {
+            let kind = thread_type(self.family, &field.kind)?;
+            Some(named_thread(held, field, kind))
+        });
+        let (held, named) = match named {
+            Some(named) => (held.to_owned(), named),
+            None => (format!("_{held}"), "None".to_owned()),
+        };
+        format!("fn thread({held}: &Self::{kind}) -> Option<::prima::ThreadRef> {{ {named} }}")
     }
 
     fn answer(&mut self, name: &str, op: &Operation) {
@@ -368,9 +402,10 @@ impl Writer<'_> {
         }
         let name = format!("{name}Answer");
         self.items.push(format!(
-            "{DERIVES}\n#[serde(deny_unknown_fields)]\npub enum {name} {{ {} }}",
+            "{DERIVES}\npub enum {name} {{ {} }}",
             cases.join("\n")
         ));
+        self.reads(&name, "object_only");
         self.closed_debug(&name);
     }
 
@@ -399,6 +434,7 @@ impl Writer<'_> {
                  }};\n\
                  type Subject = {name}Subject;\n\
                  type Item = {item};\n\
+                 {thread}\n\
              }}",
             name_text = stream.name,
             owner = self.family.owner,
@@ -409,6 +445,7 @@ impl Writer<'_> {
             caller = pascal(&stream.caller),
             scope = pascal(&stream.scope),
             kernel_only = stream.kernel_only,
+            thread = self.thread("subject", "Subject", &stream.subject),
         ));
     }
 
@@ -439,6 +476,33 @@ impl Writer<'_> {
             pascal(family),
             methods.join("\n")
         ));
+        let operations = self.family.operations.iter().map(|op| ("with", &op.name));
+        let streams = self.family.streams.iter();
+        let declared: Vec<String> = operations
+            .chain(streams.map(|stream| ("with_stream", &stream.name)))
+            .map(|(with, name)| format!(".{with}::<{}>()", pascal(name)))
+            .collect();
+        self.items.push(format!(
+            "/// Adds every operation and stream of `{family}`.\n\
+             pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {{ catalog{} }}",
+            declared.join("")
+        ));
+    }
+}
+
+/// `field` of `held`, as whichever thread it names.
+fn named_thread(held: &str, field: &Field, kind: &str) -> String {
+    let at = format!("{held}.{}", ident(&field.name));
+    let named = match kind {
+        "prima::ThreadId" => "::prima::ThreadRef::Own",
+        "prima::SharedThreadId" => "::prima::ThreadRef::Shared",
+        _ if field.required => return format!("Some({at})"),
+        _ => return at,
+    };
+    if field.required {
+        format!("Some({named}({at}))")
+    } else {
+        format!("{at}.map({named})")
     }
 }
 
@@ -448,4 +512,77 @@ fn planes(planes: &[String]) -> String {
         .map(|plane| format!("::prima::Plane::{}", pascal(plane)))
         .collect();
     format!("&[{}]", named.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A stream whose subject is `subject`, as its owner's crate has it.
+    fn of_subject(subject: serde_json::Value) -> String {
+        let family = Family::read(&json!({
+            "family": "thread", "owner": "aqua",
+            "streams": { "thread.events": {
+                "summary": "What happens.", "subject": subject, "item": { "$ref": "#/$defs/Event" },
+                "lane": "bulk", "kind": "journal", "replay_window": { "items": 1 },
+                "planes": ["external"], "caller": "any", "scope": "thread", "kernel_only": false
+            } },
+            "$defs": { "Event": { "type": "object", "properties": {} } }
+        }));
+        fragment(&family).unwrap()
+    }
+
+    #[test]
+    fn a_type_of_primas_is_held_to_its_schemas_length_too() {
+        let entry = json!({ "type": "string", "minLength": 5, "maxLength": 50,
+            "x-rust": "prima::EntryRef", "examples": ["r:local.http"] });
+        let whole = of_subject(json!({
+            "type": "object", "required": ["entry", "each"], "properties": {
+                "entry": entry, "last": entry, "each": { "type": "array", "maxItems": 3, "items": entry }
+            }
+        }));
+        let whole: String = whole.split_whitespace().collect();
+        for check in [
+            r#"check_written("entry",&self.entry,5,50)?;"#,
+            r#"ifletSome(value)=&self.last{::prima::op::check_written("last",value,5,50)?;}"#,
+            r#"foritemin&self.each{::prima::op::check_written("each",item,5,50)?;}"#,
+        ] {
+            assert!(whole.contains(check), "{check}\n{whole}");
+        }
+    }
+
+    #[test]
+    fn a_subject_says_which_thread_it_names() {
+        for (rust, required, said) in [
+            ("ThreadRef", true, "Some(subject.at)"),
+            ("ThreadRef", false, "subject.at"),
+            (
+                "ThreadId",
+                true,
+                "Some(::prima::ThreadRef::Own(subject.at))",
+            ),
+            (
+                "SharedThreadId",
+                false,
+                "subject.at.map(::prima::ThreadRef::Shared)",
+            ),
+        ] {
+            let required = if required { json!(["at"]) } else { json!([]) };
+            let whole = of_subject(json!({
+                "type": "object", "required": required, "properties": { "at": {
+                    "type": "string", "maxLength": 40, "x-rust": format!("prima::{rust}")
+                } }
+            }));
+            let whole: String = whole.split_whitespace().collect();
+            let said = format!("->Option<::prima::ThreadRef>{{{said}}}");
+            assert!(whole.contains(&said), "{said}\n{whole}");
+        }
+        let none = of_subject(json!({ "type": "object", "properties": {} }));
+        assert!(
+            none.contains("fn thread(_subject: &Self::Subject)"),
+            "{none}"
+        );
+    }
 }

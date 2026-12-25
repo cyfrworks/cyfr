@@ -6,6 +6,7 @@
 pub(super) mod frame {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::compendium::ops::frame::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::compendium::ops::FrameHandlers> = owners.compendium.clone();
         {
@@ -18,5 +19,9 @@ pub(super) mod frame {
                     Box::pin(async move { owner.open(call).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::compendium::ops::FrameOpen>().await;
     }
 }

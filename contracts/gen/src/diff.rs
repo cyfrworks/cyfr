@@ -32,8 +32,15 @@ fn operation_fields() -> [(&'static str, Value); 7] {
     ]
 }
 
-/// Every operation, stream and admission entry of one catalog, by name.
+/// Every operation, stream, admission entry and door of one catalog, by
+/// name. A door is its route, and what it serves is all there is of it.
 type Entries = BTreeMap<String, Value>;
+
+/// What the name of an admission entry, of a door and of a whole file begins
+/// with.
+const ENTRY: &str = "admission ";
+const DOOR: &str = "door ";
+const FILE: &str = "file ";
 
 pub fn run(root: &Path, revision: &str) -> Result<String, String> {
     let now = entries(&worktree(root)?)?;
@@ -118,9 +125,14 @@ fn entries(files: &[(String, String)]) -> Result<Entries, String> {
     for (name, text) in files {
         let file = yaml(name, text)?;
         if name == ADMISSION {
-            for entry in file["entries"].as_array().into_iter().flatten() {
-                let name = entry["name"].as_str().unwrap_or_default();
-                entries.insert(format!("admission {name}"), entry.clone());
+            // Any change of this file is authority's, one that touches no
+            // entry and no door among them.
+            entries.insert(format!("{FILE}{name}"), json!(text));
+            for (list, kind, key) in [("entries", ENTRY, "name"), ("doors", DOOR, "route")] {
+                for entry in file[list].as_array().into_iter().flatten() {
+                    let name = entry[key].as_str().unwrap_or_default();
+                    entries.insert(format!("{kind}{name}"), entry.clone());
+                }
             }
             continue;
         }
@@ -161,6 +173,16 @@ fn report(then: &Entries, now: &Entries) -> String {
     let names: BTreeSet<&String> = then.keys().chain(now.keys()).collect();
     for name in names {
         match (then.get(name), now.get(name)) {
+            (then, now) if name.starts_with(FILE) => {
+                let how = match (then, now) {
+                    (None, _) => "added    ",
+                    (_, None) => "removed  ",
+                    _ => "changed  ",
+                };
+                if then != now {
+                    authority.push(format!("{how}{name}"));
+                }
+            }
             (None, Some(added)) => {
                 authority.push(format!("added    {name}  {}", stated(name, added)))
             }
@@ -178,7 +200,7 @@ fn report(then: &Entries, now: &Entries) -> String {
         }
     }
     if authority.is_empty() && other.is_empty() {
-        return "no operation, stream or admission entry changed\n".to_owned();
+        return "no operation, stream, admission entry or door changed\n".to_owned();
     }
     let line = |kind: &str, said: &String| format!("{kind:<9}  {said}\n");
     let authority = authority.iter().map(|said| line("authority", said));
@@ -187,10 +209,10 @@ fn report(then: &Entries, now: &Entries) -> String {
         .collect()
 }
 
-/// The fields that decide, and what each is when it is left out. All of an
-/// admission entry decides.
+/// The fields that decide, and what each is when it is left out. All of the
+/// admission table decides: it is what lets a stranger's bytes in.
 fn deciding(name: &str, entry: &Value) -> Vec<(String, Value)> {
-    if name.starts_with("admission ") {
+    if name.starts_with(ENTRY) || name.starts_with(DOOR) {
         return entry
             .as_object()
             .into_iter()
@@ -225,7 +247,7 @@ fn stated(name: &str, entry: &Value) -> String {
     deciding(name, entry)
         .into_iter()
         .map(|(name, default)| (field(entry, &name, &default), name))
-        .filter(|(value, name)| !value.is_null() && name != "name")
+        .filter(|(value, name)| !value.is_null() && name != "name" && name != "route")
         .map(|(value, name)| format!("{name}={}", shown(&value)))
         .collect::<Vec<_>>()
         .join(" ")
@@ -272,7 +294,10 @@ operations:
 $defs:
   ThreadId: { type: string, maxLength: 40 }
 ";
-    const TABLE: &str = r#"{ "entries": [{ "name": "SignIn", "origin": "browser" }] }"#;
+    const TABLE: &str = r#"{
+        "doors": [{ "route": "POST /mcp", "serves": "mcp" }],
+        "entries": [{ "name": "SignIn", "origin": "browser" }]
+    }"#;
 
     fn of(catalog: &str, table: &str) -> Entries {
         let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
@@ -311,7 +336,7 @@ $defs:
         );
         assert_eq!(
             report(&of(THREAD, TABLE), &of(&spelled, TABLE)),
-            "no operation, stream or admission entry changed\n"
+            "no operation, stream, admission entry or door changed\n"
         );
     }
 
@@ -328,16 +353,26 @@ $defs:
     fn added_and_removed_are_authority() {
         let (none, some) = (Entries::new(), of(THREAD, TABLE));
         let added = since(&none, &some);
-        assert_eq!(added.len(), 2);
+        assert_eq!(added.len(), 4);
         assert!(
             added
                 .iter()
                 .all(|line| line.starts_with("authority  added    ")),
             "{added:?}"
         );
-        assert!(added[1].contains("caller=any"), "{added:?}");
+        assert_eq!(added[1], "authority  added    door POST /mcp  serves=mcp");
+        assert_eq!(
+            added[2],
+            "authority  added    file contracts/admission.json"
+        );
+        assert!(added[3].contains("caller=any"), "{added:?}");
         let removed = since(&some, &none);
-        assert_eq!(removed[1], "authority  removed  operation thread.stop");
+        assert_eq!(removed[1], "authority  removed  door POST /mcp");
+        assert_eq!(
+            removed[2],
+            "authority  removed  file contracts/admission.json"
+        );
+        assert_eq!(removed[3], "authority  removed  operation thread.stop");
     }
 
     #[test]
@@ -345,7 +380,35 @@ $defs:
         let machine = TABLE.replace("browser", "machine");
         assert_eq!(
             since(&of(THREAD, TABLE), &of(THREAD, &machine)),
-            ["authority  changed  admission SignIn  origin: browser -> machine"]
+            [
+                "authority  changed  admission SignIn  origin: browser -> machine",
+                "authority  changed  file contracts/admission.json",
+            ]
+        );
+        // No entry and no door is another, and the file is.
+        assert_eq!(
+            since(&of(THREAD, TABLE), &of(THREAD, &format!("{TABLE}\n"))),
+            ["authority  changed  file contracts/admission.json"]
+        );
+    }
+
+    #[test]
+    fn a_door_decides_whole() {
+        let since_table = |table: &str| since(&of(THREAD, TABLE), &of(THREAD, table));
+        assert_eq!(
+            since_table(&TABLE.replace(r#""mcp" }"#, r#""sync" }"#)),
+            [
+                "authority  changed  door POST /mcp  serves: mcp -> sync",
+                "authority  changed  file contracts/admission.json",
+            ]
+        );
+        assert_eq!(
+            since_table(&TABLE.replace("POST /mcp", "POST /mcp2")),
+            [
+                "authority  removed  door POST /mcp",
+                "authority  added    door POST /mcp2  serves=mcp",
+                "authority  changed  file contracts/admission.json",
+            ]
         );
     }
 }

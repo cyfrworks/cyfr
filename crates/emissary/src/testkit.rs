@@ -7,8 +7,12 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
 use prima::task::BoxFuture;
-use prima::{Class, OpName, Reason, Refusal, Seq, StreamDecl, StreamName};
+use prima::{
+    Catalog, Class, GateRejection, OpDecl, OpName, Plane, Reason, Refusal, Seq, StreamDecl,
+    StreamName,
+};
 use sanctum::testing::Listed;
 use sanctum::{Dispatch, Event, Handlers, Outcome, Source, Subscribe, Subscription};
 use serde_json::Value;
@@ -23,16 +27,43 @@ const NOT_SCRIPTED: Refusal = Refusal::new(
 /// Answers each operation and stream as told, and remembers what was asked.
 #[derive(Default)]
 pub struct ScriptedRoster {
-    answers: BTreeMap<OpName, Result<Value, Refusal>>,
+    answers: BTreeMap<OpName, Result<Value, GateRejection>>,
     streams: BTreeMap<StreamName, (&'static StreamDecl, Vec<Value>)>,
     called: Mutex<Vec<(OpName, String)>>,
 }
 
 impl ScriptedRoster {
-    pub fn answers(mut self, name: &str, answer: Result<Value, Refusal>) -> Self {
+    pub fn answers(mut self, name: &str, answer: Result<Value, GateRejection>) -> Self {
         self.answers
             .insert(OpName::parse(name).expect("a catalog name"), answer);
         self
+    }
+
+    /// Every name it answers, for the Gate in front of it. What answers them
+    /// is in no crate a surface may name, so none has a type.
+    pub fn catalog(&self) -> Catalog {
+        let decl = |name: &OpName| OpDecl {
+            name: name.clone(),
+            owner: "scripted",
+            effect: Effect::Write,
+            planes: &[Plane::External, Plane::Run, Plane::Turn],
+            caller: CallerClass::Any,
+            scope: ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: Replay::Keyed,
+            reduces_authority: Reduces::No,
+            recorded: true,
+            cli: true,
+            mcp: true,
+            resource: None,
+        };
+        let named = self.answers.keys().fold(Catalog::default(), |all, name| {
+            all.listing(Box::leak(Box::new(decl(name))))
+        });
+        let streams = self.streams.values();
+        streams.fold(named, |all, (decl, _)| all.listing_stream(decl))
     }
 
     /// `items`, numbered from 1.
@@ -60,7 +91,7 @@ impl Handlers for ScriptedRoster {
             .answers
             .get(&call.name)
             .cloned()
-            .unwrap_or(Err(NOT_SCRIPTED));
+            .unwrap_or_else(|| Err(NOT_SCRIPTED.into()));
         let asked = (call.name, call.raw.args.get().to_owned());
         self.called
             .lock()

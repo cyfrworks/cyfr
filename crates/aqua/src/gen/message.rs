@@ -7,7 +7,7 @@ pub mod message {
     /// Say something in a thread. In your own, your Aqua answers.
     pub struct MessageSend;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct MessageSendArgs {
         pub body: String,
         #[serde(
@@ -17,6 +17,7 @@ pub mod message {
         )]
         pub thread: Option<::prima::ThreadRef>,
     }
+    ::prima::object_only!(MessageSendArgs);
     impl ::std::fmt::Debug for MessageSendArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("MessageSendArgs")
@@ -25,15 +26,19 @@ pub mod message {
     impl ::prima::op::Bounded for MessageSendArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("body", &self.body, 1, 32768)?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(deny_unknown_fields)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum MessageSendAnswer {
         #[serde(rename = "sent")]
         Sent { message: ::prima::MessageId, seq: u64, thread: ::prima::ThreadRef },
     }
+    ::prima::object_only!(MessageSendAnswer);
     impl ::std::fmt::Debug for MessageSendAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             f.write_str("MessageSendAnswer")
@@ -60,6 +65,9 @@ pub mod message {
         };
         type Args = MessageSendArgs;
         type Answer = MessageSendAnswer;
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            args.thread
+        }
     }
     /// What answers for `message`. `cyfrd` binds each method to its name.
     pub trait MessageHandlers: Send + Sync + 'static {
@@ -68,6 +76,10 @@ pub mod message {
             &self,
             call: ::sanctum::Admitted<MessageSend>,
         ) -> ::prima::task::BoxFuture<'_, Result<MessageSendAnswer, ::prima::Refusal>>;
+    }
+    /// Adds every operation and stream of `message`.
+    pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
+        catalog.with::<MessageSend>()
     }
 }
 pub use message::{MessageHandlers, MessageSend, MessageSendAnswer, MessageSendArgs};

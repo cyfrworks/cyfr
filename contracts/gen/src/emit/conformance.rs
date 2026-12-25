@@ -66,38 +66,87 @@ pub fn fragment(family: &Family) -> String {
     }))
 }
 
+/// A value that is or is not one of a type, and what it is.
+struct Edge {
+    why: String,
+    value: Value,
+    accepted: bool,
+}
+
+impl Edge {
+    fn new(why: impl Into<String>, value: Value, accepted: bool) -> Self {
+        Self {
+            why: why.into(),
+            value,
+            accepted,
+        }
+    }
+
+    /// The same inside `name`, whose holder `hold` makes around it.
+    fn within(self, name: &str, hold: impl Fn(Value) -> Value) -> Self {
+        Self {
+            why: format!("{name} {}", self.why),
+            value: hold(self.value),
+            accepted: self.accepted,
+        }
+    }
+}
+
 fn cases(family: &Family, args: &Object) -> Vec<Value> {
-    let least = object(family, args, Size::Least);
-    let mut cases = vec![
-        json!({ "why": "well formed", "args": least, "expect": "accepted" }),
-        json!({
-            "why": "every argument at its most",
-            "args": object(family, args, Size::Most),
-            "expect": "accepted"
-        }),
-        json!({ "why": "an argument it does not have", "args": with(&least, "x_unknown", json!(1)), "expect": "refused" }),
+    let whole = [
+        Edge::new("well formed", object(family, args, Size::Least), true),
+        Edge::new(
+            "every argument at its most",
+            object(family, args, Size::Most),
+            true,
+        ),
     ];
-    for field in &args.fields {
+    whole
+        .into_iter()
+        .chain(of_object(family, args))
+        .map(|edge| {
+            let expect = if edge.accepted { "accepted" } else { "refused" };
+            json!({ "why": edge.why, "args": edge.value, "expect": expect })
+        })
+        .collect()
+}
+
+/// What breaks one rule of an object, and what of each member does.
+fn of_object(family: &Family, object: &Object) -> Vec<Edge> {
+    let least = self::object(family, object, Size::Least);
+    let places = object.fields.iter();
+    let places: Vec<Value> = places
+        .map(|field| sample(family, &field.kind, Size::Most))
+        .collect();
+    let mut edges = vec![
+        Edge::new(
+            "with a member it does not have",
+            with(&least, "x_unknown", json!(1)),
+            false,
+        ),
+        // Every member is there and each is what it may be: a list all the
+        // same.
+        Edge::new("as a list of its members", json!(places), false),
+    ];
+    for field in &object.fields {
         let name = &field.name;
-        let mut say = |why: String, args: Value, accepted: bool| {
-            let expect = if accepted { "accepted" } else { "refused" };
-            cases.push(json!({ "why": why, "args": args, "expect": expect }));
-        };
-        say(
+        edges.push(Edge::new(
             format!("{name} left out"),
             without(&least, name),
             !field.required,
-        );
-        say(
+        ));
+        edges.push(Edge::new(
             format!("{name} null"),
             with(&least, name, Value::Null),
             false,
+        ));
+        edges.extend(
+            edges_of(family, &field.kind)
+                .into_iter()
+                .map(|edge| edge.within(name, |value| with(&least, name, value))),
         );
-        for (why, value, accepted) in edges(family, &field.kind) {
-            say(format!("{name} {why}"), with(&least, name, value), accepted);
-        }
     }
-    cases
+    edges
 }
 
 fn with(args: &Value, name: &str, value: Value) -> Value {
@@ -114,55 +163,112 @@ fn without(args: &Value, name: &str) -> Value {
     args
 }
 
-/// Values at and past the bounds of `kind`.
-fn edges(family: &Family, kind: &Type) -> Vec<(&'static str, Value, bool)> {
+/// Values at and past the bounds of `kind`, and of whatever it holds.
+fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
+    let refused = |why: &str, value: Value| Edge::new(why, value, false);
     match family.resolved(kind) {
-        // What Prima reads is of one length.
-        Type::Text { rust: Some(_), .. } => {
-            vec![
-                ("empty", json!(""), false),
-                ("of another kind", json!("x"), false),
-            ]
-        }
         Type::Text {
-            min, max, examples, ..
+            min,
+            max,
+            examples,
+            rust,
         } => {
             let mut edges = vec![
-                ("empty", json!(""), *min == 0),
-                ("one character past its most", repeat("a", max + 1), false),
+                Edge::new("empty", json!(""), *min == 0 && rust.is_none()),
+                refused("one character past its most", repeat("a", max + 1)),
             ];
-            if examples.is_empty() {
-                edges.push(("at its most", repeat("a", *max), true));
+            if let Some(example) = examples.first() {
+                // What it is written like, and too long.
+                let more = (max + 1).saturating_sub(example.chars().count() as u64);
+                let longer = format!("{example}{}", "a".repeat(to_usize(more)));
+                edges.push(refused(
+                    "its example drawn out past its most",
+                    json!(longer),
+                ));
+                // Prima's own types read what they write and nothing else.
+                if rust.is_some() {
+                    edges.push(refused("of another kind", json!("x")));
+                }
+            } else {
+                edges.push(Edge::new("at its most", repeat("a", *max), true));
+            }
+            edges.push(refused("a number", json!(1)));
+            edges
+        }
+        Type::Enum(values) => vec![
+            refused("empty", json!("")),
+            refused("none of its words", json!("x_other")),
+            refused("an object of its word", json!({ &values[0]: null })),
+        ],
+        Type::Integer { min, max } => vec![
+            refused("one below its least", json!(min - 1)),
+            refused("one past its most", json!(max + 1)),
+            refused("a fraction", json!(*min as f64 + 0.5)),
+            refused("a text", json!(min.to_string())),
+        ],
+        Type::Boolean => vec![refused("a text", json!("true"))],
+        Type::List { items, min, max } => {
+            let item = sample(family, items, Size::Least);
+            let mut edges = vec![
+                Edge::new("empty", json!([]), *min == 0),
+                refused(
+                    "one item past its most",
+                    json!({ "$repeat": [[item], max + 1] }),
+                ),
+                refused("an object", json!({})),
+            ];
+            // One item of the least there may be is wrong.
+            let others = to_usize(min.saturating_sub(1));
+            edges.extend(edges_of(family, items).into_iter().map(|edge| {
+                edge.within("with an item", |value| {
+                    let mut listed = vec![item.clone(); others];
+                    listed.push(value);
+                    json!(listed)
+                })
+            }));
+            edges
+        }
+        Type::Object(object) => {
+            let mut edges = of_object(family, object);
+            edges.push(refused("a text", json!("x")));
+            edges
+        }
+        Type::OneOf(cases) => {
+            let sampled =
+                |(name, kind): &(String, Type)| (name.clone(), sample(family, kind, Size::Least));
+            let mut edges = vec![
+                refused("empty", json!({})),
+                refused("none of its cases", json!({ "x_other": {} })),
+            ];
+            if let [first, second, ..] = &cases[..] {
+                let both = Map::from_iter([sampled(first), sampled(second)]);
+                edges.push(refused("two of its cases", both.into()));
+            }
+            for (name, kind) in cases {
+                edges.push(refused("a case by its name alone", json!(name)));
+                edges.extend(
+                    edges_of(family, kind)
+                        .into_iter()
+                        .map(|edge| edge.within(name, |value| json!({ name: value }))),
+                );
             }
             edges
         }
-        Type::Enum(_) => vec![
-            ("empty", json!(""), false),
-            ("none of its words", json!("x_other"), false),
+        Type::Document { max_bytes } => vec![
+            refused("a text", json!("{}")),
+            refused("a list", json!([])),
+            refused(
+                "a member given its most",
+                json!({ "a": repeat("a", *max_bytes) }),
+            ),
         ],
-        Type::Integer { min, max } => vec![
-            ("one below its least", json!(min - 1), false),
-            ("one past its most", json!(max + 1), false),
-            ("a fraction", json!(*min as f64 + 0.5), false),
-        ],
-        Type::Boolean => vec![("a text", json!("true"), false)],
-        Type::List { items, min, max } => {
-            let item = sample(family, items, Size::Least);
-            vec![
-                ("empty", json!([]), *min == 0),
-                (
-                    "one item past its most",
-                    json!({ "$repeat": [[item], max + 1] }),
-                    false,
-                ),
-            ]
-        }
-        Type::Object(_) | Type::OneOf(_) => vec![("empty", json!({}), false)],
-        Type::Document { .. } => {
-            vec![("a text", json!("{}"), false), ("a list", json!([]), false)]
-        }
         Type::Ref(_) => unreachable!("a resolved type is no reference"),
     }
+}
+
+/// A count of a contract's, which its schema bounds.
+fn to_usize(count: u64) -> usize {
+    usize::try_from(count).unwrap_or(usize::MAX)
 }
 
 fn repeat(text: &str, times: u64) -> Value {

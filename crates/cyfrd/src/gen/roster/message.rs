@@ -6,6 +6,7 @@
 pub(super) mod message {
     use std::sync::Arc;
     use super::{Owners, Table};
+    pub(super) use ::aqua::ops::message::declare;
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::aqua::ops::MessageHandlers> = owners.aqua.clone();
         {
@@ -18,5 +19,9 @@ pub(super) mod message {
                     Box::pin(async move { owner.send(call).await })
                 });
         }
+    }
+    #[cfg(test)]
+    pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::aqua::ops::MessageSend>().await;
     }
 }

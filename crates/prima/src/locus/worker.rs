@@ -15,6 +15,7 @@ use crate::digest::Digest;
 use crate::jcs;
 use crate::json::{self, Members, Value, object};
 use crate::locus::envelope::{self, Answer, Retry};
+use crate::locus::pool::Held;
 use crate::mac::{self, Envelope, Field, FieldType, InvalidField, Key, is_value};
 use crate::seal::{self, IV_BYTES, Unsealable};
 use crate::secret::{Secret, eq_ct};
@@ -277,10 +278,10 @@ impl Dispatch {
         let envelope = kind.envelope();
         let read = envelope.parse(header)?;
         let dispatch = Self {
-            service: read.text(0).to_owned(),
-            boot: read.text(1).to_owned(),
-            ts: read.integer(2),
-            nonce: read.text(3).to_owned(),
+            service: read.text(0)?.to_owned(),
+            boot: read.text(1)?.to_owned(),
+            ts: read.integer(2)?,
+            nonce: read.text(3)?.to_owned(),
         };
         if dispatch.ts.abs_diff(now) > mac::WINDOW_MS {
             return Err(mac::Unverified::OutsideWindow);
@@ -292,12 +293,18 @@ impl Dispatch {
 }
 
 /// What a start hands a worker service.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Start {
     pub assignment: Token,
     /// The JSON text the assignment's `input_digest` is of.
     pub input: String,
     pub sealed_keys: String,
+}
+
+impl std::fmt::Debug for Start {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a start with an input of {} bytes", self.input.len())
+    }
 }
 
 impl Start {
@@ -333,36 +340,61 @@ fn request(callback: Callback, args: &Value) -> String {
 pub enum Dispatched {
     Done,
     /// Nothing happened, and why.
-    Refused {
-        error: String,
-        keeper: Option<KeeperRefusal>,
-    },
+    Refused(Refused),
     /// No answer that says: it may have happened.
     Lost,
 }
 
+/// Why a worker service did not do what it was asked. It did nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// By the name of the rule: the request's header does not verify, or
+    /// what it asks is malformed or not there.
+    Named(String),
+    /// Its keeper starts no runner at all, and says why.
+    Keeper(KeeperRefusal),
+    /// Its keeper found no room for the runner, and says what holds the
+    /// memory.
+    NoMemory(Held),
+}
+
 /// Reads the answer of a start or a kill at its HTTP status. A 503 refuses
 /// a start only when it says why: anything else in its place is a lost
-/// answer.
+/// answer, a report of memory that does not read among them.
 pub fn read_dispatched(status: u16, body: &[u8]) -> Dispatched {
     match (status, envelope::read_answer(body)) {
         (200, Answer::Ok(Value::Bool(true))) => Dispatched::Done,
-        (200 | 401, Answer::Refused { error, .. }) => Dispatched::Refused {
-            error,
-            keeper: None,
-        },
+        (200 | 401, Answer::Refused { error, .. }) => Dispatched::Refused(Refused::Named(error)),
         (503, Answer::Refused { error, fields }) => {
-            let room = error == "no_memory" && fields.len() == 1 && fields.contains_key("held");
-            let keeper = (error == "unavailable")
-                .then(|| KeeperRefusal::read(&Value::Object(fields)))
-                .flatten();
-            if room || keeper.is_some() {
-                Dispatched::Refused { error, keeper }
-            } else {
-                Dispatched::Lost
-            }
+            let refused = match error.as_str() {
+                "no_memory" if fields.len() == 1 => fields
+                    .get("held")
+                    .and_then(Held::read)
+                    .map(Refused::NoMemory),
+                "unavailable" => KeeperRefusal::read(&Value::Object(fields)).map(Refused::Keeper),
+                _ => None,
+            };
+            refused.map_or(Dispatched::Lost, Dispatched::Refused)
         }
         _ => Dispatched::Lost,
+    }
+}
+
+/// What a status is answered: what the service holds, or its refusal of the
+/// request, or nothing that says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reported {
+    Status(Status),
+    Refused(String),
+    Lost,
+}
+
+/// Reads the answer of a status at its HTTP status.
+pub fn read_reported(status: u16, body: &[u8]) -> Reported {
+    match (status, envelope::read_answer(body)) {
+        (200, Answer::Ok(value)) => Status::read(&value).map_or(Reported::Lost, Reported::Status),
+        (200 | 401, Answer::Refused { error, .. }) => Reported::Refused(error),
+        _ => Reported::Lost,
     }
 }
 
@@ -436,8 +468,16 @@ impl Status {
 
 /// An assignment as it is handed over: `payload.mac`, both unpadded
 /// base64url.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Token(String);
+
+impl PartialEq for Token {
+    fn eq(&self, other: &Self) -> bool {
+        eq_ct(self.0.as_bytes(), other.0.as_bytes())
+    }
+}
+
+impl Eq for Token {}
 
 impl Token {
     /// Text that may be a token. `Assignment::verify` says whether it is.
@@ -1113,26 +1153,84 @@ mod tests {
                 dispatch(&case["fields"]).sign(DispatchKind::Request, &key, body.as_bytes());
             assert_eq!(header.as_deref(), Ok(text(&case["header"])));
 
+            let answer = text(&case["answer"]).as_bytes();
+            let refusals = case["refusals"].as_array().unwrap().iter().map(|refusal| {
+                let status = u16::try_from(integer(&refusal["status"])).unwrap();
+                (status, text(&refusal["answer"]).as_bytes())
+            });
             if case["callback"] == "status" {
-                let Answer::Ok(value) = envelope::read_answer(text(&case["answer"]).as_bytes())
-                else {
+                let Reported::Status(status) = read_reported(200, answer) else {
                     panic!("a status is answered")
                 };
-                assert!(Status::read(&value).is_some());
+                assert_eq!(status.service, text(auth.section("service")));
+                let read: Vec<_> = refusals
+                    .map(|(status, answer)| read_reported(status, answer))
+                    .collect();
+                let refused = |name: &str| Reported::Refused(name.into());
+                assert_eq!(
+                    read,
+                    ["bad_mac", "unknown_version", "replayed"].map(refused)
+                );
                 continue;
             }
-            let answer = read_dispatched(200, text(&case["answer"]).as_bytes());
-            assert_eq!(answer, Dispatched::Done);
-            for refusal in case["refusals"].as_array().unwrap() {
-                let status = u16::try_from(integer(&refusal["status"])).unwrap();
-                let body = text(&refusal["answer"]);
-                let read = read_dispatched(status, body.as_bytes());
-                // A 503 that does not say which refusal it is says nothing.
-                let vague = status == 503
-                    && !(body.contains(r#""reason":"memory_unavailable"}"#)
-                        || body.ends_with("}}"));
-                assert_eq!(read == Dispatched::Lost, vague, "{body}");
-            }
+            assert_eq!(read_dispatched(200, answer), Dispatched::Done);
+            let read: Vec<_> = refusals
+                .map(|(status, answer)| read_dispatched(status, answer))
+                .collect();
+            let refused = |name: &str| Dispatched::Refused(Refused::Named(name.into()));
+            let expected = if case["callback"] == "kill" {
+                ["not_found", "bad_mac", "unknown_version", "replayed"]
+                    .map(refused)
+                    .to_vec()
+            } else {
+                vec![
+                    refused("malformed"),
+                    Dispatched::Refused(Refused::Keeper(KeeperRefusal {
+                        reason: "memory_unavailable".into(),
+                        message: "writable-cgroups=true is missing".into(),
+                    })),
+                    // No reason, one of no code's shape, and one beside a
+                    // member more.
+                    Dispatched::Lost,
+                    Dispatched::Lost,
+                    Dispatched::Lost,
+                    Dispatched::Refused(Refused::NoMemory(Held {
+                        need: 41_943_040,
+                        free: 0,
+                        mine: vec![],
+                        others_bytes: 2_147_483_648,
+                    })),
+                    // A sentence beside the report, and nothing at all.
+                    Dispatched::Lost,
+                    Dispatched::Lost,
+                    refused("bad_mac"),
+                    refused("unknown_version"),
+                    refused("replayed"),
+                ]
+            };
+            assert_eq!(read, expected);
+        }
+    }
+
+    #[test]
+    fn a_report_of_memory_that_does_not_read_is_a_lost_answer() {
+        let answer = |held: &str| format!(r#"{{"v":4,"error":"no_memory","held":{held}}}"#);
+        let holding = r#"{"free":1,"mine":[HOLDING],"need":2,"others_bytes":3}"#;
+        let mine = answer(&holding.replace("HOLDING", r#"{"kind":"run","bytes":4}"#));
+        assert!(matches!(
+            read_dispatched(503, mine.as_bytes()),
+            Dispatched::Refused(Refused::NoMemory(Held { need: 2, .. }))
+        ));
+        for held in [
+            "{}".to_owned(),
+            "null".to_owned(),
+            r#"{"free":-1,"mine":[],"need":2,"others_bytes":3}"#.to_owned(),
+            r#"{"free":1,"mine":[],"need":2}"#.to_owned(),
+            holding.replace("HOLDING", r#"{"kind":"browser","bytes":4}"#),
+            holding.replace("HOLDING", r#"{"kind":"run","bytes":4,"athanor":"a"}"#),
+        ] {
+            let read = read_dispatched(503, answer(&held).as_bytes());
+            assert_eq!(read, Dispatched::Lost, "{held}");
         }
     }
 

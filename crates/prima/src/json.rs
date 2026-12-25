@@ -10,11 +10,16 @@
 //! value, and a member given twice. `read_carried` is the same but for the
 //! last: the carried Locus wires read a member given twice as its first
 //! (`wire_json.json`), and nothing else reads so.
+//!
+//! `write` is how every wire writes a document, a float as a float:
+//! `100.0`. The bytes a digest or a signature covers are `jcs::canonical`'s,
+//! which spells the same number `100`.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
+use serde::de::{DeserializeSeed, EnumAccess, IntoDeserializer as _, VariantAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
@@ -27,8 +32,106 @@ pub const MAX_DEPTH: usize = 4_096;
 /// The greatest integer every reader holds exactly: 2^53 − 1.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// An object's members by name.
-pub type Members = BTreeMap<String, Value>;
+/// An object's members, found by name. Each keeps the place it was given
+/// in, which only `write` reads: two objects of the same members are equal
+/// in any order.
+#[derive(Clone, Default)]
+pub struct Members {
+    by_name: BTreeMap<String, (usize, Value)>,
+    /// Past every place taken.
+    next: usize,
+}
+
+impl Members {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_name.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.by_name.get(name).map(|(_, value)| value)
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
+    }
+
+    /// Puts `value` last under `name`, or in the place of the value already
+    /// there, which is answered.
+    pub fn insert(&mut self, name: String, value: Value) -> Option<Value> {
+        match self.by_name.entry(name) {
+            Entry::Vacant(entry) => {
+                entry.insert((self.next, value));
+                self.next += 1;
+                None
+            }
+            Entry::Occupied(mut entry) => Some(std::mem::replace(&mut entry.get_mut().1, value)),
+        }
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<Value> {
+        self.by_name.remove(name).map(|(_, value)| value)
+    }
+
+    /// The names, in the order of their bytes.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.by_name.keys().map(String::as_str)
+    }
+
+    /// The members, in the order of their names' bytes.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.by_name
+            .iter()
+            .map(|(name, (_, value))| (name.as_str(), value))
+    }
+
+    /// The members in the order they were given.
+    fn as_given(&self) -> Vec<(&str, &Value)> {
+        let mut placed: Vec<_> = self.by_name.iter().collect();
+        placed.sort_unstable_by_key(|(_, (place, _))| *place);
+        placed
+            .into_iter()
+            .map(|(name, (_, value))| (name.as_str(), value))
+            .collect()
+    }
+}
+
+impl PartialEq for Members {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+/// How many there are and never their names: a document can carry what a
+/// log must not.
+impl fmt::Debug for Members {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "an object of {}", self.len())
+    }
+}
+
+impl FromIterator<(String, Value)> for Members {
+    fn from_iter<I: IntoIterator<Item = (String, Value)>>(members: I) -> Self {
+        let mut all = Self::new();
+        for (name, value) in members {
+            all.insert(name, value);
+        }
+        all
+    }
+}
+
+impl<const N: usize> From<[(String, Value); N]> for Members {
+    fn from(members: [(String, Value); N]) -> Self {
+        members.into_iter().collect()
+    }
+}
 
 /// One JSON value. An integer is kept whole and is never a float: `1.0` is
 /// no integer.
@@ -306,12 +409,10 @@ impl<'a> Reader<'a> {
                         value = Value::List(items);
                     }
                     Some(Open::Object(mut members, name)) => {
-                        match members.entry(name) {
-                            Entry::Vacant(entry) => {
-                                entry.insert(value);
-                            }
-                            Entry::Occupied(_) if self.first_wins => {}
-                            Entry::Occupied(_) => return Err(Unreadable::Duplicate),
+                        if !members.contains_key(&name) {
+                            members.insert(name, value);
+                        } else if !self.first_wins {
+                            return Err(Unreadable::Duplicate);
                         }
                         if self.take(b',') {
                             let name = self.name()?;
@@ -509,22 +610,67 @@ pub(crate) fn write_text(text: &str, hex: Hex, out: &mut String) {
     out.push('"');
 }
 
+/// The shortest digits that read back as `value`, its sign aside, and how
+/// many of them come before the point.
+fn shortest(value: f64) -> (String, i32) {
+    let shortest = format!("{:e}", value.abs());
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let digits = mantissa.chars().filter(char::is_ascii_digit).collect();
+    (digits, exponent.parse::<i32>().unwrap_or_default() + 1)
+}
+
+fn zeros(count: i32) -> String {
+    "0".repeat(usize::try_from(count).unwrap_or_default())
+}
+
+/// `value` as a float of the wires: always with a point, and in whichever
+/// of its decimal and scientific forms is shorter, the decimal one of two as
+/// short. From 2^53 on, where a double skips integers, scientific.
+fn write_float(value: f64, out: &mut String) {
+    if value.is_sign_negative() {
+        out.push('-');
+    }
+    if value == 0.0 {
+        out.push_str("0.0");
+        return;
+    }
+    let (digits, point) = shortest(value);
+    let count = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+    let (first, rest) = digits.split_at(1);
+    let rest = if rest.is_empty() { "0" } else { rest };
+    let scientific = format!("{first}.{rest}e{}", point - 1);
+    let exact = value.abs() < (MAX_SAFE_INTEGER + 1) as f64;
+    // Its length without spelling its zeros, of which there can be 323.
+    let length = if point <= 0 {
+        2 - point + count
+    } else if point >= count {
+        point + 2
+    } else {
+        count + 1
+    };
+    if !exact || usize::try_from(length).is_ok_and(|length| length > scientific.len()) {
+        out.push_str(&scientific);
+    } else if point <= 0 {
+        out.push_str(&format!("0.{}{digits}", zeros(-point)));
+    } else if point >= count {
+        out.push_str(&format!("{digits}{}.0", zeros(point - count)));
+    } else {
+        let (whole, rest) = digits.split_at(usize::try_from(point).unwrap_or_default());
+        out.push_str(&format!("{whole}.{rest}"));
+    }
+}
+
 /// `value` as ECMAScript writes a number (RFC 8785 §3.2.2.3).
-pub(crate) fn write_float(value: f64, out: &mut String) {
+pub(crate) fn write_canonical_float(value: f64, out: &mut String) {
     if value == 0.0 {
         out.push('0');
         return;
     }
-    // The shortest digits that read back as `value`, and its exponent.
-    let shortest = format!("{:e}", value.abs());
-    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let point = exponent.parse::<i32>().unwrap_or_default() + 1;
+    let (digits, point) = shortest(value);
     let count = i32::try_from(digits.len()).unwrap_or(i32::MAX);
     if value < 0.0 {
         out.push('-');
     }
-    let zeros = |n: i32| "0".repeat(usize::try_from(n).unwrap_or_default());
     if (count..=21).contains(&point) {
         out.push_str(&digits);
         out.push_str(&zeros(point - count));
@@ -541,8 +687,13 @@ pub(crate) fn write_float(value: f64, out: &mut String) {
     }
 }
 
-/// `value` as the wires write it: no space, members in the order of their
-/// names' bytes, and only what JSON requires escaped.
+/// The most members an object is written in the order of their names.
+const MAX_ORDERED_MEMBERS: usize = 32;
+
+/// `value` as the wires write it: no space, and only what JSON requires
+/// escaped. An object's members go in the order of their names' bytes, and
+/// those of one past `MAX_ORDERED_MEMBERS` in the order they were given, as
+/// the carried writers leave them: a document passed on keeps its bytes.
 pub fn write(value: &Value) -> String {
     let mut out = String::new();
     write_into(value, &mut out);
@@ -566,12 +717,10 @@ fn write_into(value: &Value, out: &mut String) {
             }
             out.push(']');
         }
-        Value::Object(members) => {
-            write_members(
-                members.iter().map(|(name, value)| (name.as_str(), value)),
-                out,
-            );
+        Value::Object(members) if members.len() > MAX_ORDERED_MEMBERS => {
+            write_members(members.as_given().into_iter(), out);
         }
+        Value::Object(members) => write_members(members.iter(), out),
     }
 }
 
@@ -590,6 +739,175 @@ pub(crate) fn write_members<'a>(
         write_into(value, out);
     }
     out.push('}');
+}
+
+/// Reads a struct from an object and from nothing else, and an enum's
+/// members likewise. A derived one also reads a list, each member by its
+/// place, and a name alone as an object of that one member: what is spelled
+/// two ways is refused.
+pub struct FromObject<D>(pub D);
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for FromObject<D> {
+    type Error = D::Error;
+
+    /// What a derived struct asks for.
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
+        self.0.deserialize_map(visitor)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, D::Error> {
+        self.0.deserialize_enum(name, variants, Cases(visitor))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        option unit unit_struct newtype_struct seq tuple tuple_struct map struct identifier
+        ignored_any
+    }
+}
+
+/// An enum's visitor, given each case's members as `FromObject` reads them.
+struct Cases<T>(T);
+
+impl<'de, V: Visitor<'de>> Visitor<'de> for Cases<V> {
+    type Value = V::Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.expecting(f)
+    }
+
+    fn visit_enum<A: EnumAccess<'de>>(self, access: A) -> Result<V::Value, A::Error> {
+        self.0.visit_enum(Cases(access))
+    }
+}
+
+impl<'de, A: EnumAccess<'de>> EnumAccess<'de> for Cases<A> {
+    type Error = A::Error;
+    type Variant = Cases<A::Variant>;
+
+    fn variant_seed<S: DeserializeSeed<'de>>(
+        self,
+        seed: S,
+    ) -> Result<(S::Value, Self::Variant), A::Error> {
+        let (name, held) = self.0.variant_seed(seed)?;
+        Ok((name, Cases(held)))
+    }
+}
+
+impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for Cases<A> {
+    type Error = A::Error;
+
+    fn unit_variant(self) -> Result<(), A::Error> {
+        self.0.unit_variant()
+    }
+
+    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<S::Value, A::Error> {
+        self.0.newtype_variant_seed(seed)
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, A::Error> {
+        self.0.tuple_variant(len, visitor)
+    }
+
+    fn struct_variant<V: Visitor<'de>>(
+        self,
+        _fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, A::Error> {
+        self.0.newtype_variant_seed(ObjectOf(visitor))
+    }
+}
+
+/// A visitor, as the seed of the object it reads.
+struct ObjectOf<V>(V);
+
+impl<'de, V: Visitor<'de>> DeserializeSeed<'de> for ObjectOf<V> {
+    type Value = V::Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<V::Value, D::Error> {
+        deserializer.deserialize_map(self.0)
+    }
+}
+
+/// Reads an enum of names from a text and from nothing else. A derived one
+/// also reads an object of that one name.
+pub struct FromName<D>(pub D);
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for FromName<D> {
+    type Error = D::Error;
+
+    /// What a derived enum asks for.
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
+        self.0.deserialize_str(Name(visitor))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
+        identifier ignored_any
+    }
+}
+
+struct Name<V>(V);
+
+impl<'de, V: Visitor<'de>> Visitor<'de> for Name<V> {
+    type Value = V::Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.expecting(f)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<V::Value, E> {
+        self.0.visit_enum(name.into_deserializer())
+    }
+}
+
+/// Makes a struct, or an enum whose cases hold something, one that is read
+/// from an object alone. Its derives carry `#[serde(remote = "Self")]`,
+/// which leaves the two traits to this.
+#[macro_export]
+macro_rules! object_only {
+    ($($name:ident),+ $(,)?) => {
+        $crate::read_only!(FromObject: $($name),+);
+    };
+}
+
+/// Makes an enum of names one that is read from a text alone, as
+/// `object_only!` does a struct.
+#[macro_export]
+macro_rules! name_only {
+    ($($name:ident),+ $(,)?) => {
+        $crate::read_only!(FromName: $($name),+);
+    };
+}
+
+/// For `object_only!` and `name_only!`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! read_only {
+    ($by:ident: $($name:ident),+) => {$(
+        impl<'de> ::serde::Deserialize<'de> for $name {
+            fn deserialize<D: ::serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> ::core::result::Result<Self, D::Error> {
+                $name::deserialize($crate::json::$by(deserializer))
+            }
+        }
+
+        impl ::serde::Serialize for $name {
+            fn serialize<S: ::serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                $name::serialize(self, serializer)
+            }
+        }
+    )+};
 }
 
 /// An argument whose schema leaves its shape open: any one document, read
@@ -697,11 +1015,6 @@ mod tests {
     #[test]
     fn wire_json_writes() {
         for case in vectors("wire_json").cases("writes") {
-            // Jason's own float form and its order past 32 members, which
-            // no other writer spells.
-            if case.get("go").is_some_and(|go| go == "unwritable") {
-                continue;
-            }
             let json = case["value_json"].as_str().unwrap();
             let value = read_carried(json.as_bytes()).unwrap();
             assert_eq!(
@@ -711,6 +1024,57 @@ mod tests {
                 case["why"]
             );
         }
+    }
+
+    #[test]
+    fn a_float_is_written_in_its_shorter_form() {
+        for (value, text) in [
+            (-0.0, "-0.0"),
+            (1e3, "1.0e3"),
+            (1200.0, "1.2e3"),
+            (99_999.0, "99999.0"),
+            (120_000.0, "1.2e5"),
+            (1e-3, "0.001"),
+            (1e-5, "1.0e-5"),
+            (0.0012, "0.0012"),
+            (0.000123, "1.23e-4"),
+            (9_007_199_254_740_991.0, "9007199254740991.0"),
+            (9_007_199_254_740_992.0, "9.007199254740992e15"),
+            (-1.5e300, "-1.5e300"),
+            (5e-324, "5.0e-324"),
+        ] {
+            let mut out = String::new();
+            write_float(value, &mut out);
+            assert_eq!(out, text);
+            assert_eq!(read(out.as_bytes()), Ok(Value::Float(value)));
+        }
+    }
+
+    #[test]
+    fn a_document_carried_on_keeps_what_it_says() {
+        // A float stays a float to its next reader, and is one number to a
+        // digest.
+        let read_back = |text: &str| write(&read_carried(text.as_bytes()).unwrap());
+        assert_eq!(
+            read_back(r#"{"temperature":1.0}"#),
+            r#"{"temperature":1.0}"#
+        );
+        let value = read(br#"{"temperature":1.0}"#).unwrap();
+        assert_eq!(
+            crate::jcs::canonical(&value).unwrap(),
+            r#"{"temperature":1}"#
+        );
+        let names = |count: usize| {
+            let member = |n: usize| format!("\"k{}\":{n}", count - n);
+            let members: Vec<_> = (0..count).map(member).collect();
+            format!("{{{}}}", members.join(","))
+        };
+        assert_eq!(read_back(&names(33)), names(33));
+        assert_ne!(read_back(&names(32)), names(32));
+        assert_eq!(
+            read(names(9).as_bytes()),
+            read(read_back(&names(9)).as_bytes())
+        );
     }
 
     #[test]
@@ -726,6 +1090,69 @@ mod tests {
         let nested = |depth: usize| [vec![b'['; depth], vec![b']'; depth]].concat();
         assert!(read(&nested(MAX_DEPTH)).is_ok());
         assert_eq!(read(&nested(MAX_DEPTH + 1)), Err(Unreadable::TooDeep));
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    struct Pair {
+        a: u8,
+        b: u8,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(remote = "Self", rename_all = "lowercase")]
+    enum Shape {
+        Whole { a: u8 },
+        Two(Pair),
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(remote = "Self", rename_all = "lowercase")]
+    enum Word {
+        Yes,
+        No,
+    }
+
+    crate::object_only!(Pair, Shape);
+    crate::name_only!(Word);
+
+    #[test]
+    fn a_struct_is_an_object_and_a_name_is_a_text() {
+        let pair = serde_json::from_str::<Pair>(r#"{"b":2,"a":1}"#).unwrap();
+        assert_eq!(pair, Pair { a: 1, b: 2 });
+        assert_eq!(serde_json::to_string(&pair).unwrap(), r#"{"a":1,"b":2}"#);
+        for text in [
+            "[1,2]",
+            r#"{"a":1}"#,
+            r#"{"a":1,"b":2,"c":3}"#,
+            r#"{"a":1,"a":1,"b":2}"#,
+        ] {
+            assert!(serde_json::from_str::<Pair>(text).is_err(), "{text}");
+        }
+        let whole = Shape::Whole { a: 1 };
+        for (text, shape) in [
+            (r#"{"whole":{"a":1}}"#, &whole),
+            (r#"{"two":{"a":1,"b":2}}"#, &Shape::Two(pair)),
+        ] {
+            assert_eq!(serde_json::from_str::<Shape>(text).unwrap(), *shape);
+            assert_eq!(serde_json::to_string(shape).unwrap(), text);
+        }
+        for text in [
+            r#"{"whole":[1]}"#,
+            r#"{"two":[1,2]}"#,
+            r#"{"whole":{"a":1},"two":{"a":1,"b":2}}"#,
+            r#""whole""#,
+        ] {
+            assert!(serde_json::from_str::<Shape>(text).is_err(), "{text}");
+        }
+        assert_eq!(serde_json::from_str::<Word>(r#""yes""#).unwrap(), Word::Yes);
+        assert_eq!(serde_json::to_string(&Word::No).unwrap(), r#""no""#);
+        for text in [r#"{"yes":null}"#, r#""maybe""#, "0", "null"] {
+            assert!(serde_json::from_str::<Word>(text).is_err(), "{text}");
+        }
+        // Inside a value read by its parts as much as from text.
+        let whole = serde_json::json!({ "two": [1, 2] });
+        assert!(serde_json::from_value::<Shape>(whole).is_err());
     }
 
     #[test]

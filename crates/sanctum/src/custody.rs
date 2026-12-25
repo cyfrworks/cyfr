@@ -3,6 +3,10 @@
 
 //! The teller's one client. What it is asked to do with a credential it
 //! takes an `Allowed` for, by value.
+//!
+//! What crosses the socket is `prima::teller`'s and nothing of this file's:
+//! both ends pass every frame through one `Exchange`, which has the order of
+//! a job, the end of each body and the credit each side has.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -18,7 +22,8 @@ use prima::{Class, Generation, HomeId, Reason, Refusal};
 use crate::cards::{Allowed, Attachable};
 use crate::source::Source;
 
-/// What answers a job: the teller's socket, or a test's script.
+/// What answers a job: the teller's socket, or a test's script. Either way
+/// the job, its body and the answer cross as frames.
 pub(crate) trait Courier: Send + Sync {
     /// The job's answer, and the body that follows a head.
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>>;
@@ -55,7 +60,7 @@ pub struct Floor {
 }
 
 /// One request to send with a credential placed in it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Attach {
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
@@ -63,6 +68,13 @@ pub struct Attach {
     pub placement: Placement,
     pub limits: SendLimits,
     pub body: Vec<u8>,
+}
+
+/// What is sent, and never what it says.
+impl std::fmt::Debug for Attach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} and a body of {} bytes", self.head, self.body.len())
+    }
 }
 
 /// The response, with the credential masked wherever it was.
@@ -164,7 +176,7 @@ impl Custody {
     }
 }
 
-const NOT_ITS_ANSWER: Refusal = Refusal::new(
+pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("teller_answer_unknown"),
     "Credentials cannot be used just now.",
