@@ -12,9 +12,16 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("measure", HERE / "measure.py")
-measure = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(measure)
+
+
+def script(name):
+    spec = importlib.util.spec_from_file_location(Path(name).stem, HERE / name)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+measure, bench, k11 = script("measure.py"), script("hosting/bench.py"), script("hosting/k11.py")
 
 TESTS = """\
    Compiling aqua v0.0.0 (/x/crates/aqua)
@@ -320,6 +327,79 @@ class Home(unittest.TestCase):
             path = Path(folder) / "kernel.js"
             path.write_bytes(b"x" * 1_000_000)
             self.assertRegex(self.say(measure.bundle_command, files=[str(path)]), r"^k9  1\.\d\d kB of 20, gzipped")
+
+
+class Hosting(unittest.TestCase):
+    def test_a_home_has_no_neighbour_but_another(self):
+        home, other = ({"place": f"/srv/homes/{name}"} for name in "ab")
+        for program, theirs in (("cyfrd", "teller"), ("teller", "home")):
+            alone = bench.attempts_of(program, home, None)
+            self.assertEqual(alone[f"reads {theirs}/"], ("EACCES", os.listdir, Path("/srv/homes/a") / theirs))
+            self.assertFalse([what for what in alone if "neighbour" in what])
+            beside = bench.attempts_of(program, home, other)
+            across = {what: attempt for what, attempt in beside.items() if what not in alone}
+            self.assertEqual(len(across), 5)
+            for wanted, _, path in across.values():
+                self.assertEqual((wanted, path.parts[:4]), ("EACCES", ("/", "srv", "homes", "b")))
+
+    def test_an_only_home_is_asked_for_its_two_users_alone(self):
+        home = {"place": "/srv/homes/a", "host": "a", "uid_cyfrd": 1, "uid_teller": 2, "home_gid": 3}
+        asked = []
+
+        def as_user(user, group, attempts):
+            asked.append((user, len(attempts)))
+            return [wanted for wanted, *_ in bench.attempts_of("cyfrd", home, None).values()]
+
+        with mock.patch.object(bench, "as_user", as_user), contextlib.redirect_stdout(io.StringIO()):
+            bench.isolation([home])
+        self.assertEqual(asked, [(1, 5), (2, 5)])
+
+    def cut_short(self, before_its_thread=False):
+        """What Compose is asked, in order, of a start that a signal ends once
+        Compose is under way, and of the removal after it. Or the signal comes
+        as the thread is started that asks it, which then runs all the same,
+        when the removal is over."""
+        made, order, late = threading.Event(), [], []
+        start = threading.Thread.start
+
+        def signalled(thread):
+            late.append(thread)
+            raise SystemExit(130)
+
+        def compose(locus, *args, check=True):
+            order.append(args[0])
+            if args[0] == "up":
+                made.wait(10)
+                order.append("up is over")
+            elif args[0] == "ps":
+                threading.Timer(0.2, made.set).start()
+                raise SystemExit(130)
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(k11.stack.Stack, "compose", compose), contextlib.redirect_stdout(io.StringIO()):
+            locus = k11.Locus("image", mock.Mock(worker_key=b"", container_url=""))
+            try:
+                with mock.patch.object(threading.Thread, "start", signalled if before_its_thread else start), self.assertRaises(SystemExit) as ended:
+                    locus.start_timed()
+                self.assertEqual(ended.exception.code, 130)
+            finally:
+                locus.down()
+            for thread in late:
+                thread.start()
+                thread.join()
+        return order
+
+    def test_a_start_that_is_cut_short_is_over_before_the_stack_is_removed(self):
+        # On CI a stack says its logs as it goes.
+        for ci, removal in (("", ["down"]), ("true", ["logs", "down"])):
+            with self.subTest(ci=ci), mock.patch.dict(os.environ, CI=ci):
+                order = self.cut_short()
+                self.assertEqual(sorted(order[:2]), ["ps", "up"])
+                self.assertEqual(order[2:], ["up is over", *removal])
+
+    def test_a_start_that_never_began_is_removed_and_does_not_begin_after(self):
+        with mock.patch.dict(os.environ, CI=""):
+            self.assertEqual(self.cut_short(before_its_thread=True), ["down"])
 
 
 if __name__ == "__main__":
