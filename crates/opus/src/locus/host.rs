@@ -23,7 +23,7 @@ use prima::locus::host_api::{
 use prima::locus::worker::{AttemptKeys, Dispatch, DispatchKind};
 use prima::mac::WINDOW_MS;
 use sanctum::Attached;
-use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::time::Instant;
 
 use crate::Opus;
@@ -251,7 +251,8 @@ where
             sent,
             until,
         } => {
-            return frames(write, &keys, &call_id, sent, until).await;
+            let told = frames(write, &keys, &call_id, sent, until);
+            return while_held(read, told).await;
         }
     };
     let seal = |plain: &str| {
@@ -267,6 +268,28 @@ where
     }
     let written = http::write_answer(write, 200, "text/plain", sealed.as_bytes());
     within(WRITE_WITHIN, written).await
+}
+
+/// Tells a runner a response, for as long as it holds its connection. One
+/// that was ended, for a turn its person stopped or for any reason, waits
+/// for none: what it asked for is let go of there and then, however long
+/// the other side would have been silent.
+async fn while_held<R: AsyncBufRead + Unpin>(
+    read: &mut R,
+    told: impl Future<Output = Result<(), Broken>>,
+) -> Result<(), Broken> {
+    let gone = async {
+        while let Ok(more) = read.fill_buf().await
+            && !more.is_empty()
+        {
+            let unasked = more.len();
+            read.consume(unasked);
+        }
+    };
+    tokio::select! {
+        told = told => told,
+        () = gone => Err(Broken),
+    }
 }
 
 /// What a guest is told of a response that broke off.
@@ -378,22 +401,50 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_response_that_stalls_is_ended_as_a_timeout_at_its_deadline() {
+    fn keys() -> (AttemptKeys, String) {
         let keys = AttemptKeys {
             call: prima::Secret::new(random().unwrap()),
             seal: prima::Secret::new(random().unwrap()),
         };
-        let call_id = prima::b64::encode_url(&random::<16>().unwrap());
-        let response = Attached {
+        (keys, prima::b64::encode_url(&random::<16>().unwrap()))
+    }
+
+    fn stalls() -> Attached {
+        Attached {
             status: 200,
             headers: Vec::new(),
             body: sanctum::Source::new(Stalls(Some(b"half".to_vec()))),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_response_is_let_go_of_once_its_runner_is_gone() {
+        use tokio::io::AsyncReadExt as _;
+        let (keys, call_id) = keys();
+        let began = Instant::now();
+        let until = began + Duration::from_secs(180);
+        let (mut runner, home) = tokio::io::duplex(4_096);
+        let (read, mut write) = tokio::io::split(home);
+        let mut read = BufReader::new(read);
+        let told = frames(&mut write, &keys, &call_id, Ok(stalls()), until);
+        let leaves = async {
+            // It is there while the other side is silent, and then it is not.
+            runner.read_exact(&mut [0; 16]).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            drop(runner);
         };
+        let (told, ()) = tokio::join!(while_held(&mut read, told), leaves);
+        assert_eq!(told, Err(Broken));
+        assert_eq!(began.elapsed().as_secs(), 20);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_response_that_stalls_is_ended_as_a_timeout_at_its_deadline() {
+        let (keys, call_id) = keys();
         let began = Instant::now();
         let until = began + Duration::from_secs(180);
         let mut written = Vec::new();
-        let done = frames(&mut written, &keys, &call_id, Ok(response), until).await;
+        let done = frames(&mut written, &keys, &call_id, Ok(stalls()), until).await;
         assert_eq!(done, Ok(()));
         assert_eq!(began.elapsed().as_secs(), 180);
 
