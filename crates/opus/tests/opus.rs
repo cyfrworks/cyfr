@@ -141,7 +141,7 @@ async fn a_scripted_run_goes_as_the_test_says() {
     // As a step of a turn starts one: it is known by its fence as far as the
     // run it starts.
     let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-    let caller = Caller::Turn(TurnClaim::new(turn, fence, me));
+    let caller = Caller::Turn(TurnClaim::new(turn, fence, me, None));
     let step = Execution::Turn { turn, fence };
     home.fences.open(me, step);
     let gate = home.sanctum.gate();
@@ -204,7 +204,7 @@ async fn opus_neither_starts_nor_answers_once_the_turn_that_asked_has_ended() {
     let turn = TurnId::mint(1, [1; 10]);
     let step = |fence| Execution::Turn { turn, fence };
     let (first, second) = (Generation::FIRST, Generation::new(2).unwrap());
-    let caller = Caller::Turn(TurnClaim::new(turn, first, me));
+    let caller = Caller::Turn(TurnClaim::new(turn, first, me, None));
     for ends in [true, false] {
         let home = Home::starting(1);
         let fences = home.fences.clone();

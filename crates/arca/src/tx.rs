@@ -164,6 +164,9 @@ pub trait Tx<'x>: Opened {
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
 }
 
+/// What is told in memory of what was committed.
+pub(crate) type Tell = Box<dyn FnOnce() + Send>;
+
 /// The writer's transaction. Its opening checked that this process holds
 /// the home's lease, so a write that does not is not one.
 ///
@@ -175,7 +178,8 @@ pub trait Tx<'x>: Opened {
 pub struct WriteTx<'x> {
     engine: &'x Engine,
     now: WallTime,
-    /// What to signal once it commits.
+    /// What to tell and to signal once it commits.
+    told: RefCell<Vec<Tell>>,
     raised: RefCell<Vec<Head>>,
     _brand: Brand<'x>,
 }
@@ -193,6 +197,7 @@ impl<'x> WriteTx<'x> {
         Self {
             engine,
             now: engine.times.wall(),
+            told: RefCell::default(),
             raised: RefCell::default(),
             _brand: PhantomData,
         }
@@ -202,8 +207,9 @@ impl<'x> WriteTx<'x> {
         self.engine
     }
 
-    pub(crate) fn into_raised(self) -> Vec<Head> {
-        self.raised.into_inner()
+    /// What is owed once it has committed.
+    pub(crate) fn owed(self) -> (Vec<Tell>, Vec<Head>) {
+        (self.told.into_inner(), self.raised.into_inner())
     }
 }
 
@@ -262,6 +268,19 @@ impl<'x> WriteTx<'x> {
         self.now
     }
 
+    /// Has the writer run `tell` once this has committed: before it begins
+    /// another, before the heads this raised rise and before its caller is
+    /// answered, even if nobody waits for that any more. One that comes to
+    /// nothing, by its own word, for its time or as it commits, runs none.
+    ///
+    /// It says in memory what the rows now say, to whoever holds something
+    /// that stood on them. Nothing can undo the change any more, so one that
+    /// panics changes nothing of it. The home's one writer waits while it
+    /// runs, so it waits for nothing itself.
+    pub fn after_commit(&self, tell: impl FnOnce() + Send + 'static) {
+        self.told.borrow_mut().push(Box::new(tell));
+    }
+
     fn raise(&self, head: Head) {
         self.raised.borrow_mut().push(head);
     }
@@ -276,12 +295,13 @@ impl<'x> WriteTx<'x> {
 
 impl<'x> ReadTx<'x> {
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
-        AthanorRead::of(self.engine, grant)
+        AthanorRead::of(self.engine, self.now, grant)
     }
 
     pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedRead<'_, 'x> {
         SharedRead {
             engine: self.engine,
+            now: self.now,
             scope: ScopeId::Shared(seat.thread()),
             person: seat.person(),
             _brand: PhantomData,
@@ -329,7 +349,7 @@ impl<'x> Tx<'x> for WriteTx<'x> {
     }
 
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
-        AthanorRead::of(self.engine, grant)
+        AthanorRead::of(self.engine, self.now, grant)
     }
 }
 
@@ -352,6 +372,9 @@ impl<'x> Tx<'x> for ReadTx<'x> {
 pub trait ScopedRead: Sealed {
     fn scope(&self) -> ScopeId;
 
+    /// When the transaction began. It is read once.
+    fn now(&self) -> WallTime;
+
     /// The one row the query finds, or none. Two are a defect: which of
     /// them it is asked for would be SQLite's to say.
     fn one<D: Domain, R: Record>(
@@ -369,9 +392,6 @@ pub trait ScopedRead: Sealed {
 
 /// Writing one scope's rows.
 pub trait ScopedTx: ScopedRead {
-    /// When the transaction began. It is read once.
-    fn now(&self) -> WallTime;
-
     fn run<D: Domain>(
         &self,
         change: &'static Change<D>,
@@ -403,17 +423,23 @@ pub struct AthanorTx<'t, 'x> {
 /// One athanor's rows, read.
 pub struct AthanorRead<'t, 'x> {
     engine: &'t Engine,
+    now: WallTime,
     scope: ScopeId,
     _brand: Brand<'x>,
 }
 
 impl<'t, 'x> AthanorRead<'t, 'x> {
-    fn of(engine: &'t Engine, grant: &AthanorGrant<'x>) -> Self {
+    fn of(engine: &'t Engine, now: WallTime, grant: &AthanorGrant<'x>) -> Self {
         Self {
             engine,
+            now,
             scope: ScopeId::Athanor(grant.athanor()),
             _brand: PhantomData,
         }
+    }
+
+    fn began(&self) -> WallTime {
+        self.now
     }
 
     fn place(&self) -> (&Engine, Place) {
@@ -422,6 +448,10 @@ impl<'t, 'x> AthanorRead<'t, 'x> {
 }
 
 impl AthanorTx<'_, '_> {
+    fn began(&self) -> WallTime {
+        self.tx.now
+    }
+
     fn place(&self) -> (&Engine, Place) {
         (self.tx.engine, Place::Athanor(self.scope))
     }
@@ -438,6 +468,7 @@ pub struct SharedTx<'t, 'x> {
 /// One shared thread's rows, read by someone who sits there.
 pub struct SharedRead<'t, 'x> {
     engine: &'t Engine,
+    now: WallTime,
     scope: ScopeId,
     person: PersonId,
     _brand: Brand<'x>,
@@ -456,6 +487,13 @@ impl ScopedRead for EitherRead<'_, '_> {
         match self {
             Self::Athanor(rows) => rows.scope(),
             Self::Shared(rows) => rows.scope(),
+        }
+    }
+
+    fn now(&self) -> WallTime {
+        match self {
+            Self::Athanor(rows) => rows.now(),
+            Self::Shared(rows) => rows.now(),
         }
     }
 
@@ -494,6 +532,10 @@ impl<'x> SharedTx<'_, 'x> {
         self.tx.read_security(cap)
     }
 
+    fn began(&self) -> WallTime {
+        self.tx.now
+    }
+
     fn place(&self) -> (&Engine, Place) {
         (self.tx.engine, Place::Shared(self.scope, self.person))
     }
@@ -503,6 +545,10 @@ impl SharedRead<'_, '_> {
     /// Whose seat it is.
     pub fn person(&self) -> PersonId {
         self.person
+    }
+
+    fn began(&self) -> WallTime {
+        self.now
     }
 
     fn place(&self) -> (&Engine, Place) {
@@ -560,6 +606,10 @@ macro_rules! scoped_read {
                 self.scope
             }
 
+            fn now(&self) -> WallTime {
+                self.began()
+            }
+
             fn one<D: Domain, R: Record>(
                 &self,
                 query: &'static Query<D>,
@@ -582,10 +632,6 @@ macro_rules! scoped_read {
 macro_rules! scoped_tx {
     ($($name:ident),+) => {$(
         impl ScopedTx for $name<'_, '_> {
-            fn now(&self) -> WallTime {
-                self.tx.now
-            }
-
             fn run<D: Domain>(
                 &self,
                 change: &'static Change<D>,

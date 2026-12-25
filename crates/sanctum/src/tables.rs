@@ -62,6 +62,7 @@ arca::statements! { SanctumTables;
     ATHANOR = query "SELECT athanor_id, person_id, name, state, security_rev FROM sanctum_athanors WHERE athanor_id = :athanor_id";
     ATHANOR_OF = query "SELECT athanor_id, person_id, name, state, security_rev FROM sanctum_athanors WHERE person_id = :person_id";
     ADD_ATHANOR = insert sanctum_athanors (athanor_id, person_id, name, state, security_rev);
+    SET_ATHANOR = update sanctum_athanors set "state = :state, security_rev = :security_rev" where "athanor_id = :athanor_id";
 
     SESSION = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, expires_at, ended FROM sanctum_sessions WHERE session_id = :session_id";
     SESSION_BY = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, expires_at, ended FROM sanctum_sessions WHERE token_hash = :token_hash";
@@ -401,6 +402,17 @@ impl Record for StandingRow {
             rev: read.number("security_rev")?,
         })
     }
+}
+
+fn athanor(row: &AthanorRow) -> Binds {
+    let state = if row.live { "live" } else { "archived" };
+    Binds(vec![
+        ("athanor_id", text(row.id)),
+        ("person_id", text(row.person)),
+        ("name", text(&row.name)),
+        ("state", text(state)),
+        ("security_rev", number(row.rev)),
+    ])
 }
 
 fn standing(row: &StandingRow) -> Binds {
@@ -892,15 +904,12 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn add_athanor(&self, row: &AthanorRow) -> Kept<()> {
-        let state = if row.live { "live" } else { "archived" };
-        let binds = Binds(vec![
-            ("athanor_id", text(row.id)),
-            ("person_id", text(row.person)),
-            ("name", text(&row.name)),
-            ("state", text(state)),
-            ("security_rev", number(row.rev)),
-        ]);
-        self.run(ADD_ATHANOR, binds)
+        self.run(ADD_ATHANOR, athanor(row))
+    }
+
+    pub(crate) fn set_athanor(&self, row: &AthanorRow) -> Kept<()> {
+        let names = ["athanor_id", "state", "security_rev"];
+        self.run(SET_ATHANOR, athanor(row).only(&names))
     }
 
     pub(crate) fn add_session(&self, row: &SessionRow) -> Kept<()> {

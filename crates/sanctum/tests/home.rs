@@ -5,18 +5,14 @@
 //! confirmed, which cards they answered, the chat they paired and the frame
 //! they opened.
 
-#[path = "home/account.rs"]
-mod account;
-
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 
-use account::{Account, Directory, alice, bob};
 use arca::testkit::{Clock, opening_in};
 use arca::{AthanorRead, Delivery, Head, Lane, ScopedRead};
 use prima::chat::Platform;
@@ -24,13 +20,14 @@ use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::op::{Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, Resource, ScopeClass};
 use prima::secret::Secret;
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Token};
 use prima::teller::{
     Answer, Envelope, IntakeKey, Job, Placement, RequestHead, SendLimits, Template, VERSION,
 };
 use prima::{
     Actor, CardId, Catalog, Class, EntryRef, FrameId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, ThreadRef,
+    OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, Stream, ThreadRef,
+    TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
@@ -38,14 +35,18 @@ use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
     VaultIntake, VaultPut,
 };
-use sanctum::testing::{self, AllowGate, FakeCustody, LiveGate, Parts, Rights};
+use sanctum::testing::{
+    self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
+};
 use sanctum::{
-    Attach, Caller, EntryFacts, Event, Execution, ExecutionFences, Foundation, FrameBinding,
-    FrameFacts, NewFrame, Outcome, Pairing, RawCall, RawSubject, RunClaim, Sanctum, Session,
-    SessionToken, SignInAnswer, Source,
+    Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, Foundation,
+    FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Pairing, RawCall, RawSubject,
+    RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe, Subscription,
+    TurnClaim,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 /// Where the test's home is reached.
 const ORIGIN: &str = "https://home.example";
@@ -62,6 +63,8 @@ const MINUTE_MS: u64 = 60_000;
 struct Invoke;
 /// Something anyone may ask for, from any plane.
 struct Probe;
+/// A run of a reagent, by the name and on the planes Opus declares it.
+struct Start;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +153,54 @@ impl Operation for Probe {
     }
 }
 
+impl Operation for Start {
+    const NAME: OpName = OpName::declared("run.start");
+    const DECL: &'static OpDecl = &declared(
+        Self::NAME,
+        Effect::Execute,
+        &[Plane::External, Plane::Turn],
+        None,
+    );
+    type Args = ProbeArgs;
+    type Answer = ();
+
+    fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+/// Makes one call of `O`, which does nothing once it is let through.
+async fn done<O: Operation<Answer = ()>>(gate: &Gate, caller: &Caller, raw: RawCall) -> Outcome {
+    let first = |_| -> BoxFuture<'static, Result<(), Refusal>> { Box::pin(async { Ok(()) }) };
+    gate.answer::<O>(caller, raw, first, sanctum::unrepeatable)
+        .await
+}
+
+/// What answers the calls that name their operation, as `cyfrd` binds each
+/// to its owner.
+#[derive(Default)]
+struct ByName(OnceLock<Weak<Sanctum>>);
+
+impl Handlers for ByName {
+    fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
+        Box::pin(async move {
+            let sanctum = self.0.get().and_then(Weak::upgrade).unwrap();
+            let Dispatch { caller, name, raw } = call;
+            if name == Start::NAME {
+                done::<Start>(sanctum.gate(), &caller, raw).await
+            } else if name == Probe::NAME {
+                done::<Probe>(sanctum.gate(), &caller, raw).await
+            } else {
+                panic!("no test asks for {name} by its name")
+            }
+        })
+    }
+
+    fn subscribe(&self, subscribe: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
+        panic!("no test asks for {} by its name", subscribe.name)
+    }
+}
+
 /// The one tincture of the test's home, and the one reagent it may invoke.
 struct Tinctures;
 
@@ -180,17 +231,23 @@ impl EntryFacts for Tinctures {
     }
 }
 
-/// The attempts a test holds open, whoever's rows they are asked of.
+/// The attempts and the steps a test holds open, whoever's rows they are
+/// asked of.
 #[derive(Clone, Default)]
-struct Open(Arc<Mutex<BTreeSet<(RunId, u64)>>>);
+struct Open {
+    runs: Arc<Mutex<BTreeSet<(RunId, u64)>>>,
+    turns: Arc<Mutex<BTreeSet<(TurnId, u64)>>>,
+}
 
 impl ExecutionFences for Open {
     fn holds(&self, _rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         Ok(match execution {
             Execution::Run { run, attempt } => {
-                self.0.lock().unwrap().contains(&(run, attempt.get()))
+                self.runs.lock().unwrap().contains(&(run, attempt.get()))
             }
-            Execution::Turn { .. } => false,
+            Execution::Turn { turn, fence } => {
+                self.turns.lock().unwrap().contains(&(turn, fence.get()))
+            }
         })
     }
 }
@@ -243,11 +300,12 @@ fn home_in_a_file() -> Home {
 fn home_of(folder: Option<Folder>) -> Home {
     let (clock, open) = (arca::testkit::clock(), Open::default());
     let directory = Arc::new(Directory::holding(&[&alice(), &bob()]));
-    let teller = FakeCustody::default();
+    let (teller, by_name) = (FakeCustody::default(), Arc::new(ByName::default()));
     let catalog = sanctum::ops::declare(Catalog::default());
     let parts = Parts {
         clock: clock.clone(),
-        catalog: catalog.with::<Invoke>().with::<Probe>(),
+        catalog: catalog.with::<Invoke>().with::<Probe>().with::<Start>(),
+        handlers: by_name.clone(),
         directory: directory.clone(),
         custody: teller.custody(),
         entries: Arc::new(Tinctures),
@@ -264,8 +322,10 @@ fn home_of(folder: Option<Folder>) -> Home {
         }
     };
     let owed = sanctum.store().signal(Head::of(sanctum::CARD_SETTLED));
+    let sanctum = Arc::new(sanctum);
+    by_name.0.set(Arc::downgrade(&sanctum)).unwrap();
     Home {
-        sanctum: Arc::new(sanctum),
+        sanctum,
         clock,
         directory,
         teller,
@@ -361,10 +421,41 @@ impl Home {
         says("home.db") || says("home.db-wal")
     }
 
-    /// The one card that waits for `caller`, read as a watcher reads it.
-    async fn the_card(&self, caller: &Caller) -> Card {
-        let mut cards = self.cards(caller).await;
-        cards.next().await.expect("a card waits").data
+    /// Whether a change of any session's row fails as it commits, and not
+    /// before: everything asked of the rows until then went well.
+    fn sessions_commit(&self, commits: bool) {
+        let (folder, _) = self.file.as_ref().expect("the home is in a file");
+        let sql = if commits {
+            "DROP TRIGGER never_commits"
+        } else {
+            "ALTER TABLE sanctum_sessions ADD COLUMN never TEXT
+                REFERENCES sanctum_people (person_id) DEFERRABLE INITIALLY DEFERRED;
+             CREATE TRIGGER never_commits AFTER UPDATE OF ended ON sanctum_sessions BEGIN
+                UPDATE sanctum_sessions SET never = 'nobody'
+                WHERE session_id = NEW.session_id; END;"
+        };
+        arca::testkit::by_hand(&folder.0, sql);
+    }
+
+    /// Keeps the home's one writer at work until what this answers is told
+    /// to let it go on, or is dropped.
+    async fn keeps_the_writer(&self) -> (std::sync::mpsc::Sender<()>, JoinHandle<()>) {
+        let (at_work, begun) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let store = self.sanctum.store().clone();
+        let busy = tokio::spawn(async move {
+            let held = store.write(Lane::Normal, move |_tx| {
+                let _ = at_work.send(());
+                let _ = released.recv();
+                Ok::<_, Refusal>(())
+            });
+            held.await.unwrap();
+        });
+        tokio::task::spawn_blocking(move || begun.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        (release, busy)
     }
 
     async fn signs_in(&self, account: &Account) -> Result<(Caller, SessionToken), Refusal> {
@@ -422,10 +513,7 @@ impl Home {
     }
 
     async fn probe(&self, caller: &Caller, raw: RawCall) -> Outcome {
-        let gate = self.sanctum.gate();
-        let first = |_| -> BoxFuture<'static, Result<(), Refusal>> { Box::pin(async { Ok(()) }) };
-        gate.answer::<Probe>(caller, raw, first, sanctum::unrepeatable)
-            .await
+        done::<Probe>(self.sanctum.gate(), caller, raw).await
     }
 
     /// The cards `caller` is shown, from no place.
@@ -455,9 +543,17 @@ impl Home {
     }
 
     async fn card(&self, caller: &Caller, card: CardId) -> Card {
-        let waiting = self.waiting(caller).await;
-        let found = waiting.into_iter().find(|shown| shown.card == card);
-        found.expect("the card waits")
+        let mut cards = self.cards(caller).await;
+        let found = async {
+            loop {
+                let shown = cards.next().await.expect("the card waits").data;
+                if shown.card == card {
+                    return shown;
+                }
+            }
+        };
+        let found = tokio::time::timeout(std::time::Duration::from_secs(30), found);
+        found.await.expect("the card waits")
     }
 
     /// Settles `card` with `verdict`, as it is shown now.
@@ -601,7 +697,7 @@ async fn a_sign_in_is_believed_only_as_asked_as_signed_and_once() {
 
     // Signed somewhere that is not the account's own pages.
     let asked = people.challenge(ORIGIN).await.unwrap();
-    let returns = account::request(&asked.request).return_to;
+    let returns = testing::request(&asked.request).return_to;
     assert_eq!(returns.as_str(), "https://home.example/login");
     let elsewhere = alice().passkey_signs_at(&asked.request, "https://evil.test");
     assert_eq!(refused(elsewhere).await, no);
@@ -711,6 +807,184 @@ async fn a_session_is_good_at_its_address_until_it_ends() {
 }
 
 #[tokio::test]
+async fn a_session_whose_row_says_it_ended_opens_nothing_though_nobody_was_told() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let admitted = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+    let admitted = Arc::new(admitted);
+    let subject = || RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+    let opened = Arc::new(gate.open::<SystemCards>(&me, subject()).await.unwrap());
+    let read = async || {
+        let (admitted, opened) = (admitted.clone(), opened.clone());
+        let read = home.sanctum.store().read(move |tx| {
+            let nowhere = prima::SharedThreadId::mint(1, [1; 10]);
+            let found = [
+                admitted.enter(tx).map(drop),
+                admitted.seat(tx, nowhere).map(drop),
+                opened.read(tx).map(drop),
+            ];
+            Ok::<_, Refusal>(found.map(|it| it.map_err(|why| why.reason.as_str().to_owned())))
+        });
+        read.await.unwrap()
+    };
+    let is = |reason: &str| Err(reason.to_owned());
+    assert_eq!(read().await, [Ok(()), is("not_found"), Ok(())]);
+
+    // As a reader finds it once a sign-out has committed and before the
+    // writer has told whoever holds the session.
+    let (folder, _) = home.file.as_ref().unwrap();
+    arca::testkit::by_hand(&folder.0, "UPDATE sanctum_sessions SET ended = 1");
+    let over = is("right_ended");
+    assert_eq!(read().await, [&over; 3].map(Clone::clone));
+    assert_eq!(enters(&home, &admitted).await, over);
+    let refused = why(home.probe(&me, raw(json!({}))).await);
+    assert_eq!(refused.1, "right_ended");
+    let again = gate.open::<SystemCards>(&me, subject()).await;
+    assert_eq!(again.map(drop).unwrap_err().reason.as_str(), "right_ended");
+    assert!(!me.session().unwrap().revoked().is_cancelled());
+    assert!(!opened.revoked().is_cancelled());
+}
+
+#[tokio::test]
+async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_set_back() {
+    const LASTS: u64 = 14 * 24 * 60 * MINUTE_MS;
+    const WAYS: [&str; 9] = [
+        "nobody",
+        "a lookup",
+        "a call",
+        "an entry",
+        "a reading",
+        "an item",
+        "a frame",
+        "a frame's caller",
+        "a frame's call",
+    ];
+    // Nobody signs in after the first, so no session is ever forgotten.
+    for way in WAYS {
+        let home = home();
+        let (me, token) = home.signs_in(&alice()).await.unwrap();
+        let own = me.session().unwrap().clone();
+        let (people, gate) = (home.sanctum.people(), home.sanctum.gate());
+        let (frame_id, _) = frame(&home, &me).await.unwrap();
+        let admitted = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+        let admitted = Arc::new(admitted);
+        let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+        let opened = Arc::new(gate.open::<SystemCards>(&me, subject).await.unwrap());
+        let items = home.cards(&me).await.into_json();
+        let mut stream = Subscription::new(SystemCards::DECL, items, opened.ends().clone());
+        let store = home.sanctum.store();
+        let look = || people.session(&token, ORIGIN, Ingress::Loopback);
+        let shows = async || {
+            let frames = home.sanctum.frames();
+            let shown = store.read(move |tx| frames.enter(tx, frame_id).map(drop));
+            shown.await.is_ok()
+        };
+        let by_frame = || RawCall {
+            frame: Some(frame_id),
+            ..raw(json!({ "entry": REAGENT }))
+        };
+
+        home.clock.advance_ms(LASTS);
+        let let_in = match way {
+            "nobody" => false,
+            "a lookup" => look().await.is_ok(),
+            "a call" => home.probe(&me, raw(json!({}))).await.is_ok(),
+            "an entry" => enters(&home, &admitted).await.is_ok(),
+            "a reading" => {
+                let read = opened.clone();
+                store.read(move |tx| read.read(tx).map(drop)).await.is_ok()
+            }
+            "an item" => !matches!(ready(stream.items.next()), Some(None)),
+            "a frame" => shows().await,
+            "a frame's caller" => {
+                let frames = home.sanctum.frames();
+                frames.caller(&own, frame_id).await.is_ok()
+            }
+            _ => gate.admit::<Invoke>(&me, by_frame()).await.is_ok(),
+        };
+        assert!(!let_in, "{way}");
+        home.clock.set_back_ms(LASTS);
+
+        // Whoever asks next, in whatever way, is told the same. The control:
+        // where nobody looked, it goes on.
+        let goes_on = way == "nobody";
+        assert_eq!(own.revoked().is_cancelled(), !goes_on, "{way}");
+        assert_eq!(look().await.is_ok(), goes_on, "{way}");
+        let called = home.probe(&me, raw(json!({}))).await;
+        assert_eq!(called.is_ok(), goes_on, "{way}");
+        assert_eq!(enters(&home, &admitted).await.is_ok(), goes_on, "{way}");
+        assert_eq!(shows().await, goes_on, "{way}");
+        let invoked = gate.admit::<Invoke>(&me, by_frame()).await;
+        assert_eq!(invoked.is_ok(), goes_on, "{way}");
+        assert_eq!(ready(stream.items.next()).is_none(), goes_on, "{way}");
+    }
+}
+
+#[tokio::test]
+async fn a_home_lets_people_in_once_its_clock_was_set_back() {
+    const FAST: u64 = 30 * 24 * 60 * MINUTE_MS;
+    let home = home();
+    let before = home.alice().await;
+    home.clock.advance_ms(FAST);
+    let fast = home.alice().await;
+    home.clock.set_back_ms(FAST);
+    // What was over by the fast clock stays so, and whoever signs in again
+    // is let in, by whichever clock.
+    let refused = why(home.probe(&before, raw(json!({}))).await);
+    assert_eq!(refused.1, "right_ended");
+    for caller in [fast, home.alice().await] {
+        assert!(home.probe(&caller, raw(json!({}))).await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn a_session_goes_on_when_what_would_end_it_does_not_commit() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let own = me.session().unwrap().clone();
+    let card = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let signing = home.card(&me, card).await.signing.unwrap();
+    let people = home.sanctum.people();
+    // Whoever has it, and whoever looks it up only now.
+    let goes_on = async || {
+        assert!(!own.revoked().is_cancelled());
+        let found = people.session(&token, ORIGIN, Ingress::Loopback).await;
+        let found = Caller::from(found.unwrap());
+        assert!(!found.session().unwrap().revoked().is_cancelled());
+        for caller in [&me, &found] {
+            assert!(home.probe(caller, raw(json!({}))).await.is_ok());
+        }
+    };
+
+    home.sessions_commit(false);
+    let lost = people.sign_out(&token, ORIGIN).await.unwrap_err();
+    assert_eq!(lost.reason.as_str(), "store_conflict");
+    goes_on().await;
+    // The account removed the key that opened it, and the home could not
+    // keep what it read.
+    let alice = alice();
+    home.directory
+        .serve(&alice.identifier, alice.without_its_passkey());
+    let sign = || {
+        raw(json!({
+            "card": card, "revision": 0, "verdict": "sign",
+            "signed": alice.passkey_signs(&signing),
+        }))
+    };
+    assert_eq!(why(home.settle(&me, sign()).await).1, "store_conflict");
+    goes_on().await;
+
+    // The control: the same, committed.
+    home.sessions_commit(true);
+    let refused = why(home.settle(&me, sign()).await);
+    assert_eq!(refused.1, "signature_refused");
+    assert!(own.revoked().is_cancelled());
+    let over = people.session(&token, ORIGIN, Ingress::Loopback).await;
+    assert_eq!(over.map(drop).unwrap_err().class, Class::Unauthenticated);
+}
+
+#[tokio::test]
 async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
     let home = &home();
     let me = home.alice().await;
@@ -735,12 +1009,12 @@ async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
     );
     // An attempt nobody holds open is believed by nobody.
     let run = RunId::mint(1, [1; 10]);
-    let attempt = Caller::Run(RunClaim::new(run, Generation::FIRST, person_of(&me)));
+    let attempt = Caller::Run(RunClaim::new(run, Generation::FIRST, person_of(&me), None));
     assert_eq!(
         probe(attempt.clone()).await,
         at(Class::Stale, "execution_superseded", Stage::Who)
     );
-    home.open.0.lock().unwrap().insert((run, 1));
+    home.open.runs.lock().unwrap().insert((run, 1));
     assert!(home.probe(&attempt, raw(json!({}))).await.is_ok());
 
     let written = testing::decided(&home.sanctum).await;
@@ -790,7 +1064,7 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
         .collect();
     assert!(facts.contains(&("Name", "OpenAI")), "{facts:?}");
     assert!(facts.contains(&("On", KEY)), "{facts:?}");
-    let request = account::request(raised.signing.as_deref().unwrap());
+    let request = testing::request(raised.signing.as_deref().unwrap());
     assert_eq!(request.audience.as_str(), ORIGIN);
     assert_eq!(request.return_to.as_str(), "https://home.example/login");
     assert_eq!(raised.deadline, Some(request.expires_at));
@@ -1591,9 +1865,9 @@ async fn an_attempt_commits_only_while_its_owner_holds_it_open() {
     let run = RunId::mint(1, [1; 10]);
     let attempt = |number: u64| {
         let attempt = Generation::new(number).unwrap();
-        Caller::Run(RunClaim::new(run, attempt, person_of(&me)))
+        Caller::Run(RunClaim::new(run, attempt, person_of(&me), None))
     };
-    home.open.0.lock().unwrap().insert((run, 1));
+    home.open.runs.lock().unwrap().insert((run, 1));
     let gate = home.sanctum.gate();
     let admitted = gate
         .admit::<Probe>(&attempt(1), raw(json!({})))
@@ -1605,7 +1879,7 @@ async fn an_attempt_commits_only_while_its_owner_holds_it_open() {
     assert_eq!(other.map(drop).unwrap_err().class(), Class::Stale);
 
     // The run is taken over between the decision and the commit.
-    *home.open.0.lock().unwrap() = BTreeSet::from([(run, 2)]);
+    *home.open.runs.lock().unwrap() = BTreeSet::from([(run, 2)]);
     let entered = home.sanctum.store().write(Lane::Normal, move |tx| {
         Ok::<_, Refusal>(admitted.enter(tx).map(drop))
     });
@@ -1667,7 +1941,7 @@ async fn work_goes_on_after_the_session_that_started_it_has_ended() {
 
     // Nobody holds it open yet.
     assert_eq!(goes_on(&home, person, attempt(1), None).await, stale);
-    home.open.0.lock().unwrap().insert((run, 1));
+    home.open.runs.lock().unwrap().insert((run, 1));
     assert_eq!(goes_on(&home, person, attempt(1), None).await, Ok(()));
 
     // The browser signs out. What it started goes on, and it does not.
@@ -1699,7 +1973,7 @@ async fn work_goes_on_after_the_session_that_started_it_has_ended() {
     assert_eq!(goes_on(&home, somebody, attempt(1), None).await, ended);
 
     // Taken over, the earlier attempt opens nothing more.
-    *home.open.0.lock().unwrap() = BTreeSet::from([(run, 2)]);
+    *home.open.runs.lock().unwrap() = BTreeSet::from([(run, 2)]);
     assert_eq!(goes_on(&home, person, attempt(1), None).await, stale);
     assert_eq!(goes_on(&home, person, attempt(2), None).await, Ok(()));
     // No seat is found where nobody sits.
@@ -1712,7 +1986,7 @@ async fn work_goes_on_after_the_session_that_started_it_has_ended() {
     assert_eq!(seat.await.unwrap().unwrap_err().class, Class::NotFound);
 
     // The run ends, and nothing is left to go on.
-    home.open.0.lock().unwrap().clear();
+    home.open.runs.lock().unwrap().clear();
     assert_eq!(goes_on(&home, person, attempt(2), None).await, stale);
 }
 
@@ -1726,7 +2000,7 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
         run,
         attempt: Generation::FIRST,
     };
-    home.open.0.lock().unwrap().insert((run, 1));
+    home.open.runs.lock().unwrap().insert((run, 1));
     let ended = Err((Class::Unauthenticated, "right_ended".to_owned()));
 
     // Started by a chat: it goes on while the chat's standing acts.
@@ -1745,11 +2019,13 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
     let chat = channels.caller(channel, "chat-1", "user-1").await.unwrap();
     let opened = home.sanctum.gate().open::<SystemCards>(&chat, subject);
     let opened = opened.await.unwrap();
+    assert!(!opened.revoked().is_cancelled());
     testing::stop(&home.sanctum, channel, false).await;
     assert_eq!(goes_on(&home, person, claim, Some(channel)).await, ended);
     testing::stop(&home.sanctum, channel, true).await;
     assert_eq!(goes_on(&home, person, claim, Some(channel)).await, ended);
-    // What the chat reads is refused in the transaction that looks.
+    // Whoever sends the chat what it reads is told, and is shown no more.
+    assert!(opened.revoked().is_cancelled());
     let read = home
         .sanctum
         .store()
@@ -1784,6 +2060,197 @@ async fn work_goes_on_only_while_what_started_it_still_stands() {
         why(home.probe(&me, raw(json!({}))).await).0,
         Class::Unauthenticated
     );
+}
+
+/// Whether `admitted` gets to its person's rows, or the reason it does not.
+async fn enters<O: Operation<Args = ProbeArgs>>(
+    home: &Home,
+    admitted: &Arc<Admitted<O>>,
+) -> Result<(), String> {
+    let admitted = admitted.clone();
+    let entered = home.sanctum.store().write(Lane::Normal, move |tx| {
+        Ok::<_, Refusal>(admitted.enter(tx).map(drop))
+    });
+    let entered = entered.await.unwrap();
+    entered.map_err(|why| why.reason.as_str().to_owned())
+}
+
+/// What `claim` says it is asks for `O` by name while the chat that started
+/// it is paired, though the chat itself may not, and not after.
+async fn asks_while_its_chat_is_paired<O: Operation<Args = ProbeArgs, Answer = ()>>(
+    home: &Home,
+    me: &Caller,
+    claim: impl Fn(Option<StandingId>) -> Caller,
+) {
+    let gate = home.sanctum.gate();
+    let ask = async |caller: &Caller| gate.dispatch(caller, O::NAME, raw(json!({}))).await;
+    let (channel, code) = home.pairs(me).await;
+    let started = claim(Some(channel));
+    // A chat that is not paired yet has started nothing.
+    let gone = at(Class::Unauthenticated, "not_signed_in", Stage::Whose);
+    assert_eq!(why(ask(&started).await), gone);
+    let chat = home.redeems(channel, &code).await.unwrap();
+    assert_eq!(
+        why(ask(&chat).await),
+        at(Class::Forbidden, "above_ceiling", Stage::May)
+    );
+    assert!(ask(&started).await.is_ok());
+    let admitted = gate.admit::<O>(&started, raw(json!({}))).await.unwrap();
+    let admitted = Arc::new(admitted);
+    assert_eq!(enters(home, &admitted).await, Ok(()));
+
+    testing::stop(&home.sanctum, channel, true).await;
+    assert_eq!(why(ask(&started).await), gone);
+    assert_eq!(enters(home, &admitted).await, Err("right_ended".to_owned()));
+    // What its person started themselves is none of the chat's.
+    assert!(ask(&claim(None)).await.is_ok());
+}
+
+#[tokio::test]
+async fn what_a_chat_started_asks_only_while_the_chat_is_paired() {
+    let home = home();
+    let me = home.alice().await;
+    let (person, first) = (person_of(&me), Generation::FIRST);
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+
+    let turn = TurnId::mint(1, [1; 10]);
+    home.open.turns.lock().unwrap().insert((turn, 1));
+    let step = |standing| Caller::Turn(TurnClaim::new(turn, first, person, standing));
+    asks_while_its_chat_is_paired::<Start>(&home, &me, step).await;
+
+    let run = RunId::mint(1, [1; 10]);
+    home.open.runs.lock().unwrap().insert((run, 1));
+    let attempt = |standing| Caller::Run(RunClaim::new(run, first, person, standing));
+    asks_while_its_chat_is_paired::<Probe>(&home, &me, attempt).await;
+}
+
+#[tokio::test]
+async fn whoever_waits_for_work_is_told_once_it_may_go_on_no_more() {
+    let home = home();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let person = person_of(&me);
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let mut chats = Vec::new();
+    for _ in 0..3 {
+        let (channel, code) = home.pairs(&me).await;
+        home.redeems(channel, &code).await.unwrap();
+        chats.push(channel);
+    }
+    let watch = |via| home.sanctum.watch_execution(person, via);
+    let started_by = [None, Some(chats[0]), Some(chats[1]), Some(chats[2])];
+    let watched = started_by.map(watch);
+
+    // The browser signs out, and what was started in it goes on.
+    let people = home.sanctum.people();
+    people.sign_out(&token, ORIGIN).await.unwrap();
+    assert!(me.session().unwrap().revoked().is_cancelled());
+    assert_eq!(cancelled(&watched), [false; 4]);
+
+    // A chat is let go, or paused: what it started ends, and nothing else.
+    testing::stop(&home.sanctum, chats[0], true).await;
+    assert_eq!(cancelled(&watched), [false, true, false, false]);
+    testing::stop(&home.sanctum, chats[1], false).await;
+    assert_eq!(cancelled(&watched), [false, true, true, false]);
+
+    // The home lets the person in no more: all that is theirs ends.
+    testing::deny(&home.sanctum, person).await;
+    assert_eq!(cancelled(&watched), [true; 4]);
+    // Whoever comes to wait only now is told by the rows.
+    let run = RunId::mint(1, [1; 10]);
+    home.open.runs.lock().unwrap().insert((run, 1));
+    let claim = Execution::Run {
+        run,
+        attempt: Generation::FIRST,
+    };
+    for via in started_by {
+        assert!(!watch(via).is_cancelled());
+        let ended = Err((Class::Unauthenticated, "right_ended".to_owned()));
+        assert_eq!(goes_on(&home, person, claim, via).await, ended);
+    }
+}
+
+/// Which of `watched` are cancelled.
+fn cancelled<const N: usize>(watched: &[Token; N]) -> [bool; N] {
+    watched.each_ref().map(Token::is_cancelled)
+}
+
+#[tokio::test]
+async fn whoever_waits_is_told_though_nobody_waits_for_the_change_itself() {
+    for change in ["deny", "archive", "pause", "revoke"] {
+        let home = home_in_a_file();
+        let me = home.alice().await;
+        let person = person_of(&me);
+        home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+            .await;
+        let (channel, code) = home.pairs(&me).await;
+        home.redeems(channel, &code).await.unwrap();
+        let run = RunId::mint(1, [1; 10]);
+        home.open.runs.lock().unwrap().insert((run, 1));
+        let claim = Execution::Run {
+            run,
+            attempt: Generation::FIRST,
+        };
+        let started_by = [None, Some(channel)];
+        let watched = started_by.map(|via| home.sanctum.watch_execution(person, via));
+
+        // Whoever asked for it goes away while it waits for the writer.
+        let (release, busy) = home.keeps_the_writer().await;
+        let sanctum = &home.sanctum;
+        let mut asked: Pin<Box<dyn Future<Output = ()> + '_>> = match change {
+            "deny" => Box::pin(testing::deny(sanctum, person)),
+            "archive" => Box::pin(testing::archive(sanctum, person)),
+            _ => Box::pin(testing::stop(sanctum, channel, change == "revoke")),
+        };
+        assert!(ready(asked.as_mut()).is_none());
+        drop(asked);
+        assert_eq!(cancelled(&watched), [false, false], "{change}");
+        release.send(()).unwrap();
+        busy.await.unwrap();
+
+        // It is written all the same, and what is asked next comes after it.
+        let ended = Err((Class::Unauthenticated, "right_ended".to_owned()));
+        assert_eq!(goes_on(&home, person, claim, Some(channel)).await, ended);
+        let all = ["deny", "archive"].contains(&change);
+        assert_eq!(cancelled(&watched), [all, true], "{change}");
+        assert_eq!(goes_on(&home, person, claim, None).await.is_err(), all);
+    }
+}
+
+#[tokio::test]
+async fn a_gate_that_lets_everyone_in_tells_whoever_waits_of_every_right_that_ends() {
+    let rights = Rights::default();
+    let gate = AllowGate {
+        rights: rights.clone(),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts::default());
+    let [me, other, _] = testing::people().seated;
+    let [chat, paused] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+    let watch = || {
+        let started = [
+            (me, None),
+            (me, Some(chat)),
+            (me, Some(paused)),
+            (other, None),
+        ];
+        started.map(|(person, via)| sanctum.watch_execution(person, via))
+    };
+    let watched = watch();
+    testing::stop(&sanctum, paused, false).await;
+    assert_eq!(cancelled(&watched), [false, false, true, false]);
+    testing::stop(&sanctum, chat, true).await;
+    assert_eq!(cancelled(&watched), [false, true, true, false]);
+    testing::archive(&sanctum, me).await;
+    assert_eq!(cancelled(&watched), [true, true, true, false]);
+
+    let watched = watch();
+    testing::deny(&sanctum, me).await;
+    assert_eq!(cancelled(&watched), [true, true, true, false]);
+    let watched = watch();
+    rights.deny(me);
+    assert_eq!(cancelled(&watched), [true, true, true, false]);
 }
 
 #[tokio::test]
@@ -2112,39 +2579,18 @@ async fn nothing_a_home_keeps_in_its_file_says_a_secret() {
 
     // A credential is kept as the teller sealed it, and as nothing it was
     // sealed from.
-    let stored = |args: Value| {
-        let (home, me) = (&home, &me);
-        async move {
-            let card = asked(home.put(me, raw(args.clone())).await);
-            let shown = home.the_card(me).await;
-            let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
-            let sign = json!({
-                "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
-            });
-            answer(home.settle(me, raw(sign)).await);
-            home.seals();
-            answer(home.put(me, with(card, args)).await);
-        }
-    };
-    stored(a_key("OpenAI", "api_key", KEY, 1)).await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
     assert!(home.keeps(SEALED));
     assert!(home.keeps("api.example.com"));
     assert!(!home.keeps(&"c".repeat(40)));
     assert!(!home.keeps(&"e".repeat(87)));
 
     // A pairing code is with its person alone: the home has its hash.
-    stored(a_key("Telegram bot", "chat", BOT, 1)).await;
-    let card = asked(home.pair(&me, raw(a_pairing())).await);
-    let shown = home.the_card(&me).await;
-    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
-    let sign = json!({
-        "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
-    });
-    answer(home.settle(&me, raw(sign)).await);
-    let paired = answer(home.pair(&me, with(card, a_pairing())).await);
-    let code = paired["unpaired"]["code"].as_str().unwrap();
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (_, code) = home.pairs(&me).await;
     assert!(home.keeps(&Digest::of(code.as_bytes()).to_string()));
-    assert!(!home.keeps(code));
+    assert!(!home.keeps(&code));
     // What was asked of the Gate is written by its digest and its size.
     let written = testing::decided(&home.sanctum).await;
     assert!(written.iter().any(|it| it.named == "channel.pair"));
@@ -2152,7 +2598,7 @@ async fn nothing_a_home_keeps_in_its_file_says_a_secret() {
 
 #[tokio::test]
 async fn an_athanor_that_is_archived_is_entered_by_nothing() {
-    let home = home_in_a_file();
+    let home = home();
     let me = home.alice().await;
     let person = person_of(&me);
     let run = RunId::mint(1, [1; 10]);
@@ -2160,16 +2606,16 @@ async fn an_athanor_that_is_archived_is_entered_by_nothing() {
         run,
         attempt: Generation::FIRST,
     };
-    home.open.0.lock().unwrap().insert((run, 1));
+    home.open.runs.lock().unwrap().insert((run, 1));
     assert_eq!(goes_on(&home, person, claim, None).await, Ok(()));
     let admitted = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
     let admitted = admitted.await.unwrap();
 
-    // No operation of this home archives an athanor yet: the row is written
-    // as the one that will would write it.
-    let (folder, _) = home.file.as_ref().unwrap();
-    let archive = "UPDATE sanctum_athanors SET state = 'archived', security_rev = security_rev + 1";
-    arca::testkit::by_hand(&folder.0, archive);
+    let by_a_chat = Some(StandingId::mint(1, [1; 10]));
+    let watched = [None, by_a_chat].map(|via| home.sanctum.watch_execution(person, via));
+    testing::archive(&home.sanctum, person).await;
+    // Whoever waits for their work is told, whatever started it.
+    assert_eq!(cancelled(&watched), [true, true]);
 
     let ended = Err((Class::Unauthenticated, "right_ended".to_owned()));
     assert_eq!(goes_on(&home, person, claim, None).await, ended);
@@ -2201,21 +2647,7 @@ async fn a_read_that_is_not_recorded_waits_for_no_writer() {
     let _ = home.teller.clone().answers(Ok(hello));
 
     // The home's one writer is kept at work, and stays so.
-    let (at_work, begun) = std::sync::mpsc::channel();
-    let (release, released) = std::sync::mpsc::channel::<()>();
-    let store = home.sanctum.store().clone();
-    let busy = tokio::spawn(async move {
-        let held = store.write(Lane::Normal, move |_tx| {
-            let _ = at_work.send(());
-            let _ = released.recv();
-            Ok::<_, Refusal>(())
-        });
-        held.await
-    });
-    tokio::task::spawn_blocking(move || begun.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let (release, busy) = home.keeps_the_writer().await;
 
     // A read the catalog does not record is answered all the same: it
     // writes nothing, and waits for nobody who does.
@@ -2235,7 +2667,7 @@ async fn a_read_that_is_not_recorded_waits_for_no_writer() {
     assert!(waits.await.is_err());
 
     release.send(()).unwrap();
-    assert_eq!(busy.await.unwrap(), Ok(()));
+    busy.await.unwrap();
 }
 
 #[tokio::test]

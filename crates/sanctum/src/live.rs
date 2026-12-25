@@ -19,8 +19,8 @@ use crate::Core;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
 use crate::deck;
 use crate::gate::{
-    Admission, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN,
-    NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Admission, Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY,
+    NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
 use crate::rows::{DecisionRow, StandingState};
 use crate::tables::Rows;
@@ -65,8 +65,13 @@ const CHANNEL_CALLS: [&str; 3] = ["message.send", "thread.stop", "system.settle"
 /// says.
 const CHANNEL_READS: [&str; 2] = ["system.cards", "thread.events"];
 
-/// One token for everyone who reads by the same right: cancelled when that
-/// right is taken away, and never before.
+/// One token for everyone who reads or works by the same right: cancelled
+/// when that right is taken away, and never before.
+///
+/// Whether a right stands is the rows' to say. This only wakes whoever waits,
+/// so a right is ended here by the commit that changes its rows, and a token
+/// is taken before they are read: whoever took one by then is told, and
+/// whoever takes one later reads that the right is gone.
 #[derive(Default)]
 pub(crate) struct Rights(Mutex<Held>);
 
@@ -77,27 +82,43 @@ impl Rights {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What is cancelled when `person` may read no more, by `via` or at all.
-    fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
+    /// What is cancelled when `person` may act no more, by `via` or at all.
+    pub(crate) fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
         let mut held = self.held();
         let (_, token) = held.entry((person, via)).or_insert_with(Token::new);
         token.clone()
     }
 
-    /// Ends what was opened by `standing`. What is opened by it afterwards,
-    /// if it ever acts again, is not ended by this.
-    pub(crate) fn end_standing(&self, standing: StandingId) {
-        let mut held = self.held();
-        let ended: Vec<_> = held
-            .keys()
-            .filter(|(_, via)| *via == Some(standing))
-            .copied()
-            .collect();
-        for key in ended {
-            if let Some((canceller, _)) = held.remove(&key) {
-                canceller.cancel();
-            }
-        }
+    /// Ends what was opened or started by `standing`, which `tx` has act no
+    /// more. What is by it afterwards, if it ever acts again, is not ended
+    /// by this.
+    pub(crate) fn end_standing(self: &Arc<Self>, tx: &WriteTx<'_>, standing: StandingId) {
+        self.end(tx, move |_, via| via == Some(standing));
+    }
+
+    /// Ends what `person` opened or started, themselves or by any standing
+    /// of theirs. Whatever denies them or archives their athanor calls it in
+    /// its own `tx`. What is theirs afterwards, if they are ever let in
+    /// again, is not ended by this.
+    pub(crate) fn end_person(self: &Arc<Self>, tx: &WriteTx<'_>, person: PersonId) {
+        self.end(tx, move |whose, _| whose == person);
+    }
+
+    fn end(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        ends: impl Fn(PersonId, Option<StandingId>) -> bool + Send + 'static,
+    ) {
+        let rights = self.clone();
+        tx.after_commit(move || {
+            rights.held().retain(|(person, via), (canceller, _)| {
+                let ended = ends(*person, *via);
+                if ended {
+                    canceller.cancel();
+                }
+                !ended
+            });
+        });
     }
 }
 
@@ -174,9 +195,13 @@ impl Asked {
             (Caller::Person(_), CallerClass::Key) | (Caller::Standing(_), CallerClass::Person) => {
                 return Err(NOT_THIS_CALLER);
             }
-            // An attempt and a step act as their person. That they are open
-            // is the Gate's own to hold them to.
-            (Caller::Run(_) | Caller::Turn(_), _) => (self.caller.person().ok_or(NOBODY)?, None),
+            // An attempt and a step act as their person, for as long as the
+            // standing that started them does. That they are open is the
+            // Gate's own to hold them to.
+            (Caller::Run(_) | Caller::Turn(_), _) => {
+                let person = self.caller.person().ok_or(NOBODY)?;
+                (person, self.caller.standing())
+            }
         };
         let found = whose(&rows, person, via)?;
         match self.reach {
@@ -191,7 +216,9 @@ impl Asked {
             }
             Some(Reach::Own | Reach::Unscoped) | None => {}
         }
-        if via.is_some() {
+        // What a chat may ask for itself. A step it started calls on a plane
+        // of its own, and is held above to the chat's standing alone.
+        if matches!(self.caller, Caller::Standing(_)) {
             let within = match &self.named {
                 Named::Operation(name) => CHANNEL_CALLS.contains(&name.as_str()),
                 Named::Stream(name) => CHANNEL_READS.contains(&name.as_str()),
@@ -222,7 +249,9 @@ impl Asked {
         found: &Found,
         frame: Option<FrameId>,
     ) -> Result<(), Refusal> {
-        let session = self.caller.session().ok_or(NO_FRAME)?;
+        let session = self.caller.session();
+        let session = session.filter(|session| !session.is_over(tx.now()));
+        let session = session.ok_or(NO_FRAME)?;
         let row = frame.map(|frame| rows.frame(frame)).transpose()?.flatten();
         let row = row
             .filter(|row| {
@@ -400,10 +429,18 @@ impl Judge for Live {
         tx: &ReadTx<'_>,
         decl: &'static StreamDecl,
         met: &Met,
-    ) -> Result<(Found, Token), Refusal> {
-        let asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
-        let found = asked.found(core, tx)?;
-        Ok((found, core.rights.of(found.person, found.via)))
+    ) -> Result<Found, Refusal> {
+        Asked::of(met, decl.caller, decl.scope, decl.kernel_only).found(core, tx)
+    }
+
+    fn watch(
+        &self,
+        core: &Core,
+        person: PersonId,
+        via: Option<StandingId>,
+        _thread: Option<SharedThreadId>,
+    ) -> Token {
+        core.rights.of(person, via)
     }
 
     fn record<'a>(
@@ -472,7 +509,16 @@ impl Judge for Live {
         whose(rows, person, via).map_err(|_| ENDED)
     }
 
-    fn stands(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+        let found = &basis.found;
+        if let Some(session) = &basis.session {
+            // Whoever holds it is told only after this row has committed, and
+            // others read meanwhile.
+            let row = rows.session(session.id())?;
+            if row.is_none_or(|row| row.ended) {
+                return Err(ENDED);
+            }
+        }
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
@@ -501,5 +547,47 @@ impl Judge for Live {
 
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         deck::line(core, tx, line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arca::testkit;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_right_ends_by_the_commit_that_takes_it_away_and_by_no_other() {
+        let (store, rights) = (testkit::store(), Arc::new(Rights::default()));
+        let [person, other] = [1, 2].map(|n| PersonId::mint(1, [n; 10]));
+        let [chat, beside] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+        let held = [
+            (person, None),
+            (person, Some(chat)),
+            (person, Some(beside)),
+            (other, None),
+        ];
+        let held = held.map(|(person, via)| rights.of(person, via));
+        let cancelled = || held.each_ref().map(Token::is_cancelled);
+        type Ends = fn(&Arc<Rights>, &WriteTx<'_>, PersonId, StandingId);
+        let standing: Ends = |rights, tx, _, chat| rights.end_standing(tx, chat);
+        let whole: Ends = |rights, tx, person, _| rights.end_person(tx, person);
+        for (ends, after) in [
+            (standing, [false, true, false, false]),
+            (whole, [true, true, true, false]),
+        ] {
+            let before = cancelled();
+            for stays in [false, true] {
+                let ending = rights.clone();
+                let ended = store.write(Lane::Control, move |tx| {
+                    ends(&ending, tx, person, chat);
+                    if stays { Ok(()) } else { Err(ENDED) }
+                });
+                assert_eq!(ended.await.is_ok(), stays);
+                assert_eq!(cancelled(), if stays { after } else { before });
+            }
+        }
+        // Whoever comes after an end is not ended by it.
+        assert!(!rights.of(person, Some(chat)).is_cancelled());
     }
 }
