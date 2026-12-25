@@ -55,12 +55,13 @@ def seconds(run, jobs):
 
 
 def attempts(run):
-    """Each attempt of a run that passed, the last first, with its jobs."""
+    """Each attempt of a run that passed, the last first, with its jobs. They
+    are asked for by its number: the run's own are those of whichever attempt
+    is its last by then, which may have begun since the run was listed."""
     for number in range(run["run_attempt"], 0, -1):
-        last = number == run["run_attempt"]
-        attempt = run if last else ask(f"actions/runs/{run['id']}/attempts/{number}")
+        of = f"actions/runs/{run['id']}/attempts/{number}"
+        attempt = run if number == run["run_attempt"] else ask(of)
         if attempt["conclusion"] == "success":
-            of = f"actions/runs/{run['id']}" + ("" if last else f"/attempts/{number}")
             yield attempt, ask(f"{of}/jobs?per_page=100")["jobs"]
 
 

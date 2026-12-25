@@ -31,6 +31,8 @@ class GitHub:
     def __init__(self, took, issues=()):
         self.pulls, self.runs, self.jobs, self.issues, self.wrote = [], [], {}, list(issues), []
         self.since, self.before = at(0), {}
+        # What happens on GitHub right after a pull request's runs were listed.
+        self.listed = lambda: None
         for number, seconds in enumerate(took, 1):
             merged = None if seconds == "closed" else at(merged_at(number))
             self.pulls.append({"number": number, "merged_at": merged, "updated_at": at(merged_at(number)), "head": {"sha": f"sha{number}"}})
@@ -68,7 +70,9 @@ class GitHub:
             return {"created_at": self.since}
         if path.startswith("actions/workflows/v2-fast-product.yml/runs?"):
             sha = path.split("head_sha=")[1].split("&")[0]
-            return {"workflow_runs": [run for run in self.runs if run["head_sha"] == sha]}
+            listed = [run for run in self.runs if run["head_sha"] == sha]
+            self.listed()
+            return {"workflow_runs": listed}
         run, *attempt = [int(part) for part in path.split("?")[0].split("/") if part.isdigit()]
         if not path.split("?")[0].endswith("/jobs"):
             return self.before[run, attempt[0]]
@@ -178,6 +182,23 @@ class Median(unittest.TestCase):
             github = GitHub([None])
             github.run("sha1", 100, created=merge - 100 + late)
             self.assertIn(said, github.says("--merges", "1")[1])
+
+    def test_a_run_that_is_begun_again_as_it_is_read_is_the_attempt_that_was_listed(self):
+        github = GitHub([200])
+
+        def again():
+            github.again(1, 0, began=merged_at(2), conclusion=None)
+            # It has only begun: no job of it has ended.
+            github.jobs[1, 2] = [{"completed_at": None, "conclusion": None}]
+
+        github.listed = again
+        asked, ask = [], github.ask
+        github.ask = lambda path: asked.append(path) or ask(path)
+        code, said = github.says("--merges", "1")
+        self.assertEqual(code, 0, said)
+        self.assertIn("  200s  #1", said)
+        jobs = [path.split("?")[0] for path in asked if "/jobs" in path]
+        self.assertEqual(jobs, ["actions/runs/1/attempts/1/jobs"])
 
     def test_a_run_that_did_not_pass_is_none(self):
         github = GitHub([200])
