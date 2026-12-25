@@ -467,7 +467,7 @@ impl TurnState {
 
     fn take(&mut self, event: TurnEvent) -> Vec<Decision> {
         // The first end that is committed stands, whatever comes after it.
-        if let Phase::Ended(_) = self.phase {
+        if matches!(self.phase, Phase::Ended(_)) {
             return Vec::new();
         }
         match event {
