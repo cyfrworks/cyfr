@@ -297,6 +297,7 @@ async fn a_chat_that_is_paused_or_revoked_ends_the_turn_it_asked_for_and_its_run
         // Its person says something too, which waits for the turn's end.
         say(&home, &me, "Hello").await;
         assert!(home.begun().is_none());
+        assert_eq!(until_it_waits(&mut carried).await, None);
 
         // Nothing else happens in the home.
         testing::stop(&home.sanctum, channel, for_good).await;
