@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `workspace-check lane` on whole changes (VERIFICATION §6.1's five and
+//! §6.3's), each in a repository of its own whose fragments the real
+//! `contracts-gen` writes and checks.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+const MESSAGE: &str = r##"# SPDX-License-Identifier: Apache-2.0
+family: message
+owner: aqua
+operations:
+  message.send:
+    summary: Say something.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 40 }
+    answers:
+      sent: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Send
+      labels: { body: Message }
+"##;
+
+/// Where `message` is written, in the order Git lists them.
+const FRAGMENTS: [&str; 7] = [
+    "apps/codex/internal/ops/v2/message_gen.go",
+    "contracts/generated/conformance/message.json",
+    "contracts/generated/mcp/message.json",
+    "crates/aqua/src/gen/message.rs",
+    "crates/cyfrd/src/gen/roster/message.rs",
+    "web/prism/app/src/gen/message.ts",
+    "web/prism/kernel/src/gen/allow/message.ts",
+];
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The generator, built beside this crate's own program.
+fn contracts_gen() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let built = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "--package", "contracts-gen"])
+            .current_dir(workspace())
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let program = Path::new(env!("CARGO_BIN_EXE_workspace-check"));
+        program.with_file_name("contracts-gen")
+    })
+}
+
+/// A repository with one family, committed on `main` with its fragments,
+/// and a branch from there checked out. It is removed when its test ends.
+struct Repository(PathBuf);
+
+impl Drop for Repository {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Repository {
+    fn new(name: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("lane-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let this = Self(folder);
+        for path in [
+            "contracts/schema/catalog.schema.json",
+            "contracts/admission.json",
+        ] {
+            let text = std::fs::read_to_string(workspace().join(path)).unwrap();
+            this.write(path, &text);
+        }
+        this.write("Cargo.toml", "[workspace]\nmembers = [\"crates/aqua\"]\n");
+        this.write(
+            "crates/aqua/Cargo.toml",
+            "[package]\nname = \"aqua\"\n[dependencies]\nprima = \"1\"\n\
+             [target.'cfg(windows)'.dependencies]\nrand = \"2\"\n",
+        );
+        this.write(
+            "crates/aqua/src/lib.rs",
+            "//! Aqua.\n\nfn seats(_: SeatCheck) {}\n\nfn other() {}\n",
+        );
+        this.write("contracts/catalog/message.yaml", MESSAGE);
+        this.generate();
+        this.git(&["init", "--quiet", "--initial-branch=main"]);
+        this.commit();
+        this.git(&["checkout", "--quiet", "-b", "change"]);
+        this
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let at = self.0.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+
+    fn edit(&self, path: &str, from: &str, to: &str) {
+        let text = std::fs::read_to_string(self.0.join(path)).unwrap();
+        assert!(text.contains(from), "{path} does not hold {from}");
+        self.write(path, &text.replace(from, to));
+    }
+
+    fn generate(&self) {
+        let wrote = Command::new(contracts_gen())
+            .arg("write")
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        assert!(wrote.status.success(), "{}", stderr(&wrote));
+    }
+
+    fn git(&self, args: &[&str]) {
+        let ran = Command::new("git")
+            .args(["-c", "user.name=test", "-c", "user.email=test@invalid"])
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}", stderr(&ran));
+    }
+
+    fn commit(&self) {
+        self.git(&["add", "--all"]);
+        self.git(&["commit", "--quiet", "--no-verify", "--message=x"]);
+    }
+
+    fn check(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_workspace-check"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
+    }
+
+    /// The lane of what differs from `main`, and why.
+    fn lane(&self) -> (String, String) {
+        let generator = contracts_gen().to_str().unwrap();
+        let ran = self.check(&["lane", "--base", "main", "--contracts-gen", generator]);
+        assert!(ran.status.success(), "{}", stderr(&ran));
+        (stdout(&ran), stderr(&ran))
+    }
+}
+
+fn stdout(ran: &Output) -> String {
+    String::from_utf8(ran.stdout.clone()).unwrap()
+}
+
+fn stderr(ran: &Output) -> String {
+    String::from_utf8(ran.stderr.clone()).unwrap()
+}
+
+#[test]
+fn an_aqua_family_in_all_seven_outputs_is_fast() {
+    let repository = Repository::new("seven");
+    let catalog = "contracts/catalog/message.yaml";
+    repository.edit(catalog, "Say something.", "Say something else.");
+    repository.edit(catalog, "title: Send", "title: Send it");
+    repository.edit(catalog, "maxLength: 40", "maxLength: 41");
+    repository.generate();
+    // Committed or not, a change is the same.
+    let before = repository.lane();
+    assert_eq!(before.0, "fast\n", "{}", before.1);
+    repository.commit();
+    assert_eq!(repository.lane(), before);
+
+    // The roster and the kernel's allowlist hold names alone, which such an
+    // edit leaves, so all seven are named here.
+    let generator = contracts_gen().to_str().unwrap();
+    let mut args = vec!["lane", "--base", "main", "--contracts-gen", generator];
+    args.extend(["--files", catalog]);
+    args.extend(FRAGMENTS);
+    let ran = repository.check(&args);
+    let why = stderr(&ran);
+    assert_eq!(stdout(&ran), "fast\n", "{why}");
+    for path in FRAGMENTS {
+        let line = format!("fast      {path}: generated, the message family, aqua's\n");
+        assert!(why.contains(&line), "{why}");
+    }
+}
+
+#[test]
+fn a_fragment_edited_by_hand_has_no_lane() {
+    for path in FRAGMENTS {
+        let name = path.replace('/', "-");
+        let repository = Repository::new(&name);
+        let text = std::fs::read_to_string(repository.0.join(path)).unwrap();
+        repository.write(path, &format!("{text}\n"));
+        let generator = contracts_gen().to_str().unwrap();
+        let ran = repository.check(&["lane", "--base", "main", "--contracts-gen", generator]);
+        assert_eq!(ran.status.code(), Some(1), "{path}");
+        assert_eq!(stdout(&ran), "");
+        let why = stderr(&ran);
+        assert!(why.contains(&format!("differs  {path}")), "{why}");
+    }
+    // One the catalog has no family for, where the kernel would read it.
+    let repository = Repository::new("planted");
+    repository.write("web/prism/kernel/src/gen/allow/vault.ts", "export {};\n");
+    let generator = contracts_gen().to_str().unwrap();
+    let ran = repository.check(&["lane", "--base", "main", "--contracts-gen", generator]);
+    assert_eq!(ran.status.code(), Some(1));
+    assert!(stderr(&ran).contains("left     web/prism/kernel/src/gen/allow/vault.ts"));
+}
+
+#[test]
+fn a_changed_authority_field_is_the_fortress_lanes() {
+    for (name, from, to) in [
+        ("replay", "replay: keyed", "replay: never"),
+        ("kernel-only", "kernel_only: false", "kernel_only: true"),
+        ("scope", "scope: athanor", "scope: none"),
+    ] {
+        let repository = Repository::new(name);
+        repository.edit("contracts/catalog/message.yaml", from, to);
+        repository.generate();
+        let (lane, why) = repository.lane();
+        assert_eq!(lane, "fortress\n", "{why}");
+        let field = from.split(':').next().unwrap();
+        let line = format!("contracts: changed  operation message.send  {field}: ");
+        assert!(why.contains(&line), "{why}");
+    }
+}
+
+#[test]
+fn a_new_family_is_the_fortress_lanes() {
+    let repository = Repository::new("new-family");
+    let note = MESSAGE.replace("message", "note");
+    repository.write("contracts/catalog/note.yaml", &note);
+    repository.generate();
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n", "{why}");
+    assert!(
+        why.contains("contracts: added    operation note.send"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_unknown_path_is_the_fortress_lanes() {
+    let repository = Repository::new("unknown");
+    // Git does not track it yet, and it is part of the change all the same.
+    repository.write("somewhere/new.txt", "x");
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n");
+    assert_eq!(why, "fortress  somewhere/new.txt: not a fast path\n");
+}
+
+#[test]
+fn an_edit_of_aqua_is_fast_until_it_reaches_for_more() {
+    let lib = "crates/aqua/src/lib.rs";
+    let manifest = "crates/aqua/Cargo.toml";
+    for (name, path, from, to, expected) in [
+        ("edit", lib, "fn other", "fn another", "fast\n"),
+        ("less", lib, "fn seats(_: SeatCheck) {}", "", "fast\n"),
+        // As many uses as before, and one of them new.
+        (
+            "swap",
+            lib,
+            "fn seats(_: SeatCheck) {}\n\nfn other() {}",
+            "\nfn other(_: SeatCheck) {}",
+            "fortress\n",
+        ),
+        (
+            "seat",
+            lib,
+            "//! Aqua.",
+            "fn more(_: SeatCheck) {}",
+            "fortress\n",
+        ),
+        (
+            "secret",
+            lib,
+            "//! Aqua.",
+            "fn x() { y.expose_secret() }",
+            "fortress\n",
+        ),
+        (
+            "card",
+            lib,
+            "//! Aqua.",
+            "use sanctum::CardKind;",
+            "fortress\n",
+        ),
+        (
+            "about",
+            manifest,
+            "name = \"aqua\"",
+            "name = \"aqua\"\nversion = \"2\"",
+            "fast\n",
+        ),
+        (
+            "dependency",
+            manifest,
+            "prima = \"1\"",
+            "prima = \"1\"\nrand = \"1\"",
+            "fortress\n",
+        ),
+        (
+            "features",
+            manifest,
+            "\"1\"",
+            "{ version = \"1\", features = [\"x\"] }",
+            "fortress\n",
+        ),
+        // One it had, for a platform it was not for, and then for all.
+        (
+            "platform",
+            manifest,
+            "cfg(windows)",
+            "cfg(unix)",
+            "fortress\n",
+        ),
+        (
+            "every platform",
+            manifest,
+            "prima = \"1\"",
+            "prima = \"1\"\nrand = \"2\"",
+            "fortress\n",
+        ),
+        ("fewer", manifest, "prima = \"1\"", "", "fast\n"),
+    ] {
+        let repository = Repository::new(name);
+        repository.edit(path, from, to);
+        let (lane, why) = repository.lane();
+        assert_eq!(lane, expected, "{name}: {why}");
+    }
+}
+
+#[test]
+fn a_change_is_from_where_the_branch_left() {
+    let repository = Repository::new("left");
+    repository.edit("crates/aqua/src/lib.rs", "Aqua.", "Your Aqua.");
+    repository.commit();
+    repository.git(&["checkout", "--quiet", "main"]);
+    repository.write("crates/sanctum/src/gate.rs", "");
+    repository.commit();
+    repository.git(&["checkout", "--quiet", "change"]);
+    assert_eq!(repository.lane().0, "fast\n");
+}
+
+#[test]
+fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
+    const READERS: &str = "suites=codex keeper prism-kernel runner";
+    let generator = contracts_gen().to_str().unwrap();
+    let suites = |repository: &Repository, more: &[&str]| {
+        let mut args = vec!["affected", "--base", "main", "--contracts-gen", generator];
+        args.extend(more);
+        let ran = repository.check(&args);
+        assert!(ran.status.success(), "{}", stderr(&ran));
+        stdout(&ran).lines().last().unwrap().to_owned()
+    };
+    let repository = Repository::new("contracts");
+    // The family of another owner, which the generator has no part in here.
+    let vault = MESSAGE
+        .replace("message", "vault")
+        .replace("owner: aqua", "owner: sanctum");
+    repository.write("contracts/catalog/vault.yaml", &vault);
+    for path in [
+        "contracts/schema/catalog.schema.json",
+        "contracts/catalog/vault.yaml",
+        "contracts/catalog/unknown.yaml",
+        "contracts/generated/conformance/vault.json",
+        "contracts/vectors/rejection.json",
+        "contracts/gen/src/main.rs",
+        "contracts/admission.json",
+    ] {
+        assert_eq!(suites(&repository, &["--files", path]), READERS, "{path}");
+    }
+
+    // Aqua's own, until it changes who may do what.
+    let repository = Repository::new("contracts-of-aqua");
+    let catalog = "contracts/catalog/message.yaml";
+    repository.edit(catalog, "Say something.", "Say something else.");
+    repository.generate();
+    assert_eq!(suites(&repository, &[]), "suites=cli-table prism-app");
+    repository.edit(catalog, "replay: keyed", "replay: never");
+    repository.generate();
+    assert_eq!(
+        suites(&repository, &[]),
+        "suites=cli-table codex keeper prism-app prism-kernel runner"
+    );
+}
+
+#[test]
+fn files_can_be_named_and_nothing_is_no_change() {
+    let repository = Repository::new("named");
+    let generator = contracts_gen().to_str().unwrap();
+    let lane = |args: &[&str]| {
+        let mut all = vec!["lane", "--contracts-gen", generator];
+        all.extend(args);
+        repository.check(&all)
+    };
+    let catalog = "contracts/catalog/message.yaml";
+    assert_eq!(
+        stdout(&lane(&["--base", "main", "--files", catalog])),
+        "fast\n"
+    );
+    // Beside the repository: in it, the list would be a changed file.
+    let listed = repository.0.with_extension("paths");
+    std::fs::write(&listed, format!("{catalog}\0seed/aqua/a b.md\0")).unwrap();
+    let named = listed.to_str().unwrap();
+    let from = lane(&["--base", "main", "--files-from", named]);
+    assert_eq!(stdout(&from), "fast\n", "{}", stderr(&from));
+    assert!(stderr(&from).contains("seed/aqua/a b.md: a fast path"));
+    // Nothing says what the catalog was.
+    assert_eq!(stdout(&lane(&["--files", catalog])), "fortress\n");
+    assert_eq!(stdout(&lane(&["--files", "seed/aqua/aqua.md"])), "fast\n");
+    for args in [
+        &["--base", "main"][..],
+        &["--files"],
+        &["--files", "crates/aqua/../sanctum/src/gate.rs"],
+        &["--base", "no-such-branch"],
+    ] {
+        let ran = lane(args);
+        assert_eq!(ran.status.code(), Some(1), "{args:?}");
+        assert_eq!(stdout(&ran), "");
+    }
+    assert_eq!(lane(&[]).status.code(), Some(64));
+    let both = lane(&["--files-from", named, "--files", catalog]);
+    assert_eq!(both.status.code(), Some(64));
+    std::fs::remove_file(&listed).unwrap();
+}

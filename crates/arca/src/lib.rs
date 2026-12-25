@@ -8,18 +8,6 @@
 //! opened by the one writer, which holds the home's lease, and a tenant's
 //! rows are reached in it only against a witness that Sanctum minted in it.
 #![forbid(unsafe_code)]
-#![expect(
-    unused_variables,
-    reason = "a signature whose body is `todo!()` uses none of them"
-)]
-#![cfg_attr(
-    not(feature = "testkit"),
-    expect(
-        dead_code,
-        reason = "what `Store::open` makes, whose body is `todo!()`, only a test makes"
-    )
-)]
-
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("arca's `testkit` feature is for tests: a release build must not enable it");
 
@@ -27,13 +15,23 @@ compile_error!("arca's `testkit` feature is for tests: a release build must not 
 extern crate self as arca;
 
 mod blob;
+mod db;
 mod domain;
+mod engine;
 mod error;
 mod event;
+mod guard;
+mod lease;
+mod open;
+mod plan;
+mod queue;
+mod schema;
+mod sql;
 mod store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 mod tx;
+mod wait;
 mod witness;
 
 pub use blob::{BlobRef, Blobs, Charge, HolderId, Quota, StagedBlob};

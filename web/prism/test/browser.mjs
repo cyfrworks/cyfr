@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A real browser for Prism's proof and its measurements: this machine's
+// Chrome, headless, driven over the DevTools protocol with nothing but
+// Node. A page's frames are sandboxed and may live in processes of their
+// own, so every frame is reached by the page it shows, never by its place.
+
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CHROME = process.env.CHROME ?? "google-chrome";
+const WAIT_MS = 15_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Polls `check` until it resolves to something truthy, and resolves to that. */
+export async function until(what, check, most = WAIT_MS) {
+  const started = performance.now();
+  for (;;) {
+    const found = await check();
+    if (found) return found;
+    if (performance.now() - started > most) throw new Error(`never: ${what}`);
+    await sleep(20);
+  }
+}
+
+/** Opens a browser with one page. */
+export async function browser() {
+  const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
+  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", "about:blank"], {
+    stdio: "ignore",
+  });
+  const port = await until("the browser's DevTools port", async () => {
+    const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
+    return text.split("\n")[0];
+  });
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const socket = new WebSocket(webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+
+  let next = 1;
+  const asked = new Map();
+  /** Every script context alive, by its session: where a frame's page runs. */
+  const contexts = new Map();
+  const troubles = [];
+  const send = (method, params = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      const id = next++;
+      asked.set(id, { resolve, reject, method });
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+
+  async function attached(sessionId) {
+    contexts.set(sessionId, new Map());
+    await Promise.all([
+      send("Runtime.enable", {}, sessionId),
+      send("Log.enable", {}, sessionId),
+      send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
+    ]).catch(() => {});
+  }
+
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id) {
+      const { resolve, reject, method } = asked.get(message.id);
+      asked.delete(message.id);
+      return message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result);
+    }
+    const { method, params, sessionId } = message;
+    const held = contexts.get(sessionId);
+    if (method === "Target.attachedToTarget") void attached(params.sessionId);
+    else if (method === "Target.detachedFromTarget") contexts.delete(params.sessionId);
+    else if (method === "Runtime.executionContextCreated" && params.context.auxData?.isDefault) held?.set(params.context.id, params.context);
+    else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
+    else if (method === "Runtime.executionContextsCleared") held?.clear();
+    else if (method === "Runtime.exceptionThrown") troubles.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
+  };
+
+  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const { sessionId: page } = await send("Target.attachToTarget", { targetId, flatten: true });
+  await attached(page);
+  await send("Page.enable", {}, page);
+
+  /** Calls `fn` with `args` in a page's own script context. Its source is sent as it is written, and its arguments as values. */
+  async function run(sessionId, executionContextId, fn, args = []) {
+    const { result, exceptionDetails } = await send(
+      "Runtime.callFunctionOn",
+      { functionDeclaration: fn.toString(), executionContextId, arguments: args.map((value) => ({ value })), awaitPromise: true, returnByValue: true },
+      sessionId,
+    );
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  }
+
+  /** The frame whose page's address matches `where`, or nothing yet. */
+  async function frame(where) {
+    for (const [sessionId, held] of contexts) {
+      for (const contextId of held.keys()) {
+        const href = await run(sessionId, contextId, () => location.href).catch(() => undefined);
+        if (href && where.test(href)) return { sessionId, contextId };
+      }
+    }
+    return undefined;
+  }
+
+  return {
+    troubles,
+    goto: (url) => send("Page.navigate", { url }, page),
+    /** Makes the page's window `width` by `height`. */
+    resize: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, page),
+    /** Calls `fn(...args)` in the page at an address matching `where`, once there is one. */
+    async call(where, fn, ...args) {
+      const { sessionId, contextId } = await until(`a page at ${where}`, () => frame(where));
+      return run(sessionId, contextId, fn, args);
+    },
+    /** Waits until `fn(...args)` is truthy in the page at an address matching `where`. */
+    waitFor(where, what, fn, ...args) {
+      return until(`${what} at ${where}`, async () => {
+        const found = await frame(where);
+        return found ? run(found.sessionId, found.contextId, fn, args).catch(() => false) : false;
+      });
+    },
+    /** The page as it is drawn now, as PNG bytes. */
+    async screenshot() {
+      const { data } = await send("Page.captureScreenshot", { format: "png" }, page);
+      return Buffer.from(data, "base64");
+    },
+    async close() {
+      socket.close();
+      chrome.kill();
+      await new Promise((resolve) => chrome.once("exit", resolve));
+      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+  };
+}
+
+/** In a page: clicks the first `selector` whose text is `text`, and says whether it found one. */
+export function click(selector, text) {
+  const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
+  found?.click();
+  return Boolean(found);
+}
+
+/** In a page: whether an element matching `selector` has exactly the text `text`. */
+export function says(selector, text) {
+  return document.querySelector(selector)?.textContent === text;
+}

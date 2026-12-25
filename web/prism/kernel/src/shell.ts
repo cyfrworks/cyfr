@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The kernel document's parts, put together: the session's socket, the
+// System Layer and the kernel's forms, and the application and each open
+// tincture in sandboxed frames that reach the home only by asking it.
+
+import { Bridge, mount } from "./app.ts";
+import { SystemLayer } from "./cards.ts";
+import { Confirmations, type Handoff, type Store, elsewhere } from "./confirm.ts";
+import { el } from "./dom.ts";
+import { Forms } from "./forms.ts";
+import { Frames } from "./frames.ts";
+import { type Clock, type Dial, type Ready, Sync } from "./sync.ts";
+import type { ToApp } from "./wire/port.ts";
+
+/** What the kernel document has of its browser. */
+export interface Browser {
+  dial: Dial;
+  clock: Clock;
+  store: Store;
+  /** The address of the account's pages, or "" when the home names none. */
+  pages: string;
+  leave(url: string): void;
+  /** What the account's pages put in this page's fragment, read once and cleared. */
+  fragment(): string;
+  /** Asks the home's sign-in door: for what to sign, or with what was signed. */
+  door(body: object): Promise<Record<string, unknown> | undefined>;
+  now(): number;
+}
+
+/** Fills the document's body, opens the socket, and resolves to the System Layer. */
+export async function boot(browser: Browser): Promise<SystemLayer> {
+  const status = el("p", { role: "status" });
+  const signIn = el("button", { type: "button", hidden: "" }, "Sign in");
+  const stage = el("main");
+
+  let shown: { hash: string; bridge: Bridge; tell(message: ToApp): void; unmount(): void } | undefined;
+  let wanted: string | undefined;
+  let cards: number | undefined;
+  let activation: string | undefined;
+  /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
+  let session = 0;
+  let live = false;
+  let signed = "";
+
+  const sync = new Sync(
+    browser.dial,
+    {
+      ready,
+      revoke() {
+        // The session is over first: nothing it began may load a frame or open a form from here on.
+        live = false;
+        session++;
+        wanted = undefined;
+        unload();
+        forms.clear();
+        layer.clear();
+        status.textContent = browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.";
+        signIn.hidden = browser.pages === "";
+        signIn.focus();
+      },
+      connected(is) {
+        status.textContent = is ? "" : "Reconnecting…";
+        if (!is) frames.lost();
+      },
+      frame: (frameId, msg) => frames.deliver(frameId, msg),
+    },
+    browser.clock,
+  );
+  const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave);
+  const forms = new Forms(confirmations, browser.store);
+  const frames = new Frames(stage, {
+    send: (frameId, msg) => sync.frame(frameId, msg),
+    tell: (message) => shown?.tell(message),
+  });
+  const layer = new SystemLayer({
+    settle: (card, verdict) => confirmations.settle(card, verdict),
+    sign(card) {
+      if (!confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+      return undefined;
+    },
+    state(open, waiting) {
+      shown?.tell({ t: "sys_state", open, waiting });
+      if (!open) load();
+    },
+    now: browser.now,
+  });
+
+  function ready(told: Ready): void {
+    live = true;
+    signIn.hidden = true;
+    // Another activation is another run of the home: the frames of the last one have no row in it.
+    if (activation !== undefined && activation !== told.activation) frames.closeAll(true);
+    activation = told.activation;
+    watch();
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
+    load();
+    if (handoff?.kind === "confirm") {
+      const { card, revision } = handoff;
+      const began = session;
+      handoff = undefined;
+      void confirmations.signed(card, revision, signed).then(({ asked, outcome }) => {
+        if (began !== session) return;
+        forms.done(asked, outcome);
+        layer.raise();
+      });
+    }
+  }
+
+  /** Reads the cards that wait, on the lane that needs no credit. */
+  function watch(): void {
+    cards ??= sync.sub("system.cards", {}, {
+      ev: (_seq, card) => layer.take(card),
+      end(reason) {
+        cards = undefined;
+        layer.clear();
+        // Past what the home replays: read what waits now, from the start.
+        if (reason === "gap") watch();
+      },
+    });
+  }
+
+  /** Loads the application the home names, unless a card is open over the one shown. */
+  function load(): void {
+    if (!live || !wanted || wanted === shown?.hash || layer.open) return;
+    unload();
+    const bridge = new Bridge(sync, frames, forms, (message) => shown?.tell(message));
+    shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
+  }
+
+  function unload(): void {
+    frames.closeAll();
+    shown?.bridge.end();
+    shown?.unmount();
+    shown = undefined;
+  }
+
+  signIn.addEventListener("click", async () => {
+    const challenge = await browser.door({});
+    if (typeof challenge?.request === "string") confirmations.leave({ kind: "sign_in" }, challenge.request);
+    else status.textContent = "Your CYFR could not be reached.";
+  });
+
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn), stage, forms.dialog, layer.dialog);
+  // Back from the account's pages: what they signed is in the fragment, and
+  // only this page reads it, and only when it left for them.
+  let handoff: Handoff | undefined = confirmations.returned();
+  signed = handoff ? browser.fragment() : "";
+  if (signed === "") handoff = undefined;
+  if (handoff?.kind === "sign_in") await browser.door({ signed });
+  sync.start();
+  return layer;
+}

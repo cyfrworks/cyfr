@@ -34,6 +34,11 @@ rust-version = "1.100"
 license = "Apache-2.0"
 publish = false
 
+# Every crate inherits it (`[lints] workspace = true`), so rustc holds each of
+# its targets to it: library, program, build script, test and example.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 # Alphabetical. A crate names a dependency here and in its own manifest as
 # `name.workspace = true`.
 [workspace.dependencies]
@@ -47,14 +52,21 @@ bridge-telegram = { path = "crates/bridges/telegram" }
 compendium = { path = "crates/compendium" }
 ed25519-dalek = { version = "3.0.0", default-features = false }
 emissary = { path = "crates/emissary" }
-getrandom = "0.4.4"
+getrandom = { version = "0.4.4", default-features = false }
+hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
+hpke = { version = "0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
 ipnet = { version = "2.12.3", default-features = false, features = ["std"] }
 jsonschema = { version = "0.67.0", default-features = false }
 opus = { path = "crates/opus" }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prettyplease = "0.3.0"
 prima = { path = "crates/prima" }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "functions", "hooks"] }
+rustix = { version = "1.1.7", features = ["fs", "process", "rand", "thread", "time"] }
+rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 sanctum = { path = "crates/sanctum" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
@@ -64,7 +76,10 @@ static_assertions = "1.1.0"
 subtle = { version = "2.6.1", default-features = false }
 syn = { version = "3.0.10", default-features = false, features = ["full", "parsing"] }
 tokio = "1.55.0"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 uuid = { version = "1.30.0", default-features = false, features = ["std"] }
+webpki-roots = "1.0.12"
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 # Line numbers in a backtrace for this workspace, and nothing for what it

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# What scripts/v2/stage.sh runs, one row per check, its fields separated by
+# single tabs:
+#   stage<TAB>check<TAB>ticket<TAB>hold<TAB>when<TAB>command
+#   stage    save or handoff
+#   check    [a-z0-9-]+, unique within its stage
+#   ticket   the rows of one name run one after another on one quarter of the
+#            machine (scripts/heavy-check.sh): what compiles into target/ is
+#            `cargo`, since Cargo lets one build in at a time. `-` takes no
+#            quarter: a script over files, or a program already built
+#   hold     the seconds the command may run before it is stopped
+#   when     always, or comma-separated words, any of which selects the row:
+#            crates, when a crate is to be checked; a suite's name, when
+#            `workspace-check affected` says the change needs it; a word with
+#            a slash, when a changed path matches it as a Bash pattern (a `*`
+#            crosses folders)
+#   command  the rest of the line, run as `bash -c` from the root, with
+#            STAGE_BASE       the commit the change is from
+#            STAGE_LOGDIR     the logs' folder, whose `paths` holds the
+#                             changed files, each ended by a NUL
+#            STAGE_CHANGED    the changed crates, as Cargo's `-p` options
+#            STAGE_PACKAGES   those and their direct dependents, the same way
+#            STAGE_TOOLS      the folder contracts-gen and workspace-check
+#                             are built in
+save	format	-	120	crates	cargo fmt --all -- --check
+save	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
+save	clippy	cargo	900	crates	cargo clippy --locked $STAGE_CHANGED --all-targets -- -D warnings
+save	tests	cargo	900	crates	cargo test --locked $STAGE_CHANGED
+save	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
+
+handoff	format	-	120	crates	cargo fmt --all -- --check
+handoff	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
+handoff	deps	-	60	always	"$STAGE_TOOLS/workspace-check" deps
+handoff	lane	-	60	always	"$STAGE_TOOLS/workspace-check" lane --contracts-gen "$STAGE_TOOLS/contracts-gen" --base "$STAGE_BASE" --files-from "$STAGE_LOGDIR/paths"
+handoff	licence	-	120	always	python3 -I scripts/ci/license-boundary.py
+handoff	vocabulary	-	300	scripts/v2/*,.github/workflows/v2-*,seed/*	scripts/ci/vocabulary.sh
+handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
+handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
+handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
+handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
+handoff	cli-table	go	600	cli-table	scripts/v2/cli-table.sh
+handoff	stage-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh	bash scripts/v2/stage-test.sh
+handoff	measure-test	-	120	scripts/v2/measure/*	python3 -I scripts/v2/measure/measure_test.py

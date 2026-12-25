@@ -11,8 +11,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::testkit::{Clock, clock, opening};
-use arca::{AthanorRead, Quota, ScopedRead, SecurityRead, StandingRev, WallTime, WriteTx};
+use arca::testkit::{Clock, clock, opening_with_domains};
+use arca::{
+    AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev, WallTime,
+    WriteTx,
+};
 use prima::confirm::Preview;
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -25,7 +28,7 @@ use prima::teller::{
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
     OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
-    SharedThreadId, Stage, StreamDecl, TurnId,
+    SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -36,13 +39,16 @@ use crate::gate::{
     Admission, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named,
     PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
+use crate::live::Live;
 use crate::ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
 };
+use crate::rows::StandingState;
 use crate::source::{Items, Source};
-use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
+use crate::tables::Rows;
 
+use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -117,6 +123,7 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
         person,
         ingress: Ingress::Loopback,
         session: Some(session),
+        frame: None,
     };
     (caller, canceller)
 }
@@ -296,7 +303,7 @@ impl Signatures {
         &self,
         person: PersonId,
         decl: &'static OpDecl,
-        met: &Met<'_>,
+        met: &Met,
         asked: Arguments<'_>,
     ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
@@ -386,7 +393,7 @@ impl Decisions {
     fn record(
         &self,
         core: &Core,
-        met: &Met<'_>,
+        met: &Met,
         decided: &Decided<'_>,
     ) -> Result<Recorded, GateRejection> {
         let mut rows = lock(&self.0);
@@ -394,7 +401,7 @@ impl Decisions {
             person: met.caller.person(),
             named: met.named.clone(),
             digest: met.digest,
-            idem: met.idem.map(str::to_owned),
+            idem: met.idem.clone(),
             admitted: false,
             ended: None,
         };
@@ -440,6 +447,9 @@ impl Decisions {
     fn finish(&self, record: RecordId, ended: Ended) {
         let at = usize::try_from(record.0).unwrap_or(usize::MAX);
         if let Some(row) = lock(&self.0).get_mut(at) {
+            // Refused in the transaction it entered, it holds its key no
+            // more.
+            row.admitted = !ended.frees_key();
             row.ended = Some(ended.refused.map_or(Ok(()), Err));
         }
     }
@@ -463,15 +473,20 @@ impl Allow {
     }
 
     /// The steps before a signature is asked for.
-    fn found(&self, met: &Met<'_>) -> Result<Found, Refusal> {
+    fn found(&self, met: &Met) -> Result<Found, Refusal> {
         let known = met
             .caller
             .person()
             .filter(|person| self.people.all().any(|it| it == *person));
         let person = known.ok_or(NOBODY)?;
+        let via = match &met.caller {
+            Caller::Standing(caller) => Some(caller.standing),
+            Caller::Anonymous(_) | Caller::Person(_) | Caller::Run(_) | Caller::Turn(_) => None,
+        };
         let found = Found {
             person,
             athanor: athanor_of(person),
+            via,
             standing: REV,
         };
         if lock(&self.rights.0).denied.contains(&person) {
@@ -504,21 +519,21 @@ const NOT_SIGNED: Refusal = Refusal::new(
 );
 
 impl Judge for Allow {
-    fn admit<'a>(
-        &'a self,
-        _core: &'a Core,
+    fn admit(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static OpDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>> {
-        let found = self.found(met);
-        Box::pin(async { found })
+        met: &Met,
+    ) -> Result<Found, Refusal> {
+        self.found(met)
     }
 
     fn fresh<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         decl: &'static OpDecl,
-        met: &'a Met<'a>,
+        met: &'a Met,
         found: &'a Found,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
@@ -529,38 +544,60 @@ impl Judge for Allow {
         Box::pin(async { signed })
     }
 
-    fn open<'a>(
-        &'a self,
-        _core: &'a Core,
+    fn open(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
-        met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
+        met: &Met,
+    ) -> Result<(Found, Token), Refusal> {
         let thread = match met.reach {
             Some(Reach::Shared(thread)) => Some(thread),
             Some(Reach::Own | Reach::Unscoped) | None => None,
         };
-        let opened = self
-            .found(met)
-            .map(|found| (found, self.rights.opened(found.person, thread)));
-        Box::pin(async { opened })
+        self.found(met)
+            .map(|found| (found, self.rights.opened(found.person, thread)))
     }
 
     fn record<'a>(
         &'a self,
-        core: &'a Core,
-        met: &'a Met<'a>,
+        core: &'a Arc<Core>,
+        met: &'a Met,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met, &decided);
         Box::pin(async { recorded })
     }
 
-    fn finish<'a>(&'a self, _core: &'a Core, record: RecordId, ended: Ended) -> BoxFuture<'a, ()> {
+    fn finish<'a>(
+        &'a self,
+        _core: &'a Arc<Core>,
+        record: RecordId,
+        ended: Ended,
+    ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
         Box::pin(async {})
     }
 
-    fn stands(&self, _rows: &SecurityRead<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
+    fn whose(
+        &self,
+        _rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<Found, Refusal> {
+        let known = self.people.all().any(|it| it == person);
+        if !known || lock(&self.rights.0).denied.contains(&person) {
+            return Err(NOBODY.at(Stage::Whose));
+        }
+        Ok(Found {
+            person,
+            athanor: athanor_of(person),
+            via,
+            standing: REV,
+        })
+    }
+
+    fn stands(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -570,7 +607,7 @@ impl Judge for Allow {
 
     fn seated(
         &self,
-        _rows: &SecurityRead<'_, '_>,
+        _rows: &Rows<'_, '_>,
         person: PersonId,
         thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
@@ -643,57 +680,73 @@ struct Refuse {
 }
 
 impl Judge for Refuse {
-    fn admit<'a>(
-        &'a self,
-        _core: &'a Core,
+    fn admit(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static OpDecl,
-        _met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<Found, Refusal>> {
-        Box::pin(async { Err(self.why.clone()) })
+        _met: &Met,
+    ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
     }
 
     fn fresh<'a>(
         &'a self,
-        _core: &'a Core,
+        _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
-        _met: &'a Met<'a>,
+        _met: &'a Met,
         _found: &'a Found,
         _asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         Box::pin(async { Err(self.why.clone().into()) })
     }
 
-    fn open<'a>(
-        &'a self,
-        _core: &'a Core,
+    fn open(
+        &self,
+        _core: &Core,
+        _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
-        _met: &'a Met<'a>,
-    ) -> BoxFuture<'a, Result<(Found, Token), Refusal>> {
-        Box::pin(async { Err(self.why.clone()) })
+        _met: &Met,
+    ) -> Result<(Found, Token), Refusal> {
+        Err(self.why.clone())
     }
 
     fn record<'a>(
         &'a self,
-        core: &'a Core,
-        met: &'a Met<'a>,
+        core: &'a Arc<Core>,
+        met: &'a Met,
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met, &decided);
         Box::pin(async { recorded })
     }
 
-    fn finish<'a>(&'a self, _core: &'a Core, record: RecordId, ended: Ended) -> BoxFuture<'a, ()> {
+    fn finish<'a>(
+        &'a self,
+        _core: &'a Arc<Core>,
+        record: RecordId,
+        ended: Ended,
+    ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
         Box::pin(async {})
     }
 
-    fn stands(&self, _rows: &SecurityRead<'_, '_>, _found: &Found) -> Result<StandingRev, Refusal> {
+    fn whose(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _via: Option<StandingId>,
+    ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn stands(&self, _rows: &Rows<'_, '_>, _found: &Found) -> Result<StandingRev, Refusal> {
         Err(self.why.clone())
     }
 
     fn seated(
         &self,
-        _rows: &SecurityRead<'_, '_>,
+        _rows: &Rows<'_, '_>,
         _person: PersonId,
         _thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
@@ -788,10 +841,90 @@ impl RefuseGate {
     }
 }
 
+/// A Sanctum whose Gate decides as a home's does, by its own rows: who
+/// signed in, what they confirmed, which cards they answered. The rows are
+/// those of a home of `Parts::domains`, in memory.
+pub struct LiveGate;
+
+impl LiveGate {
+    pub fn sanctum(self, parts: Parts) -> Sanctum {
+        parts.assemble(Box::new(Live))
+    }
+}
+
+/// Every decision `sanctum` has written, in order.
+pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
+    let core = sanctum.core.clone();
+    let read = sanctum.core.store.read(move |tx| {
+        let rows = core.rows(tx);
+        let mut written = Vec::new();
+        for id in 1..=rows.last_decision()? {
+            let Some(row) = rows.decision(id)? else {
+                continue;
+            };
+            let refused = row.refusal.as_deref().map(|text| {
+                let refusal: Result<Refusal, _> = serde_json::from_str(text);
+                refusal.map_or(Class::Internal, |refusal| refusal.class)
+            });
+            written.push(Written {
+                named: row.named,
+                idem: row.idem,
+                ended: row.ended_at.map(|_| refused.map_or(Ok(()), Err)),
+            });
+        }
+        Ok::<_, Refusal>(written)
+    });
+    read.await.expect("the decisions are read")
+}
+
+/// The home lets `person` in no more: what an administrator's denial does
+/// to their row.
+pub async fn deny(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let denied = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.person(person)? {
+            row.admitted = false;
+            row.rev += 1;
+            rows.set_person(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    denied.await.expect("the person's row is written");
+}
+
+/// `standing` acts no more: paused, or revoked when it is `for_good`.
+pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
+    let core = sanctum.core.clone();
+    let stopped = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.standing(standing)? {
+            row.state = if for_good {
+                StandingState::Revoked
+            } else {
+                StandingState::Suspended("paused".to_owned())
+            };
+            row.rev += 1;
+            rows.set_standing(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    stopped.await.expect("the standing's row is written");
+}
+
+/// Hands Sanctum's own consumer the next record it is owed.
+pub async fn react(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
+    let consumer = Arc::new(crate::deck::FrameCalls);
+    sanctum.core.store.deliver(&consumer).await
+}
+
 /// What a test's Sanctum is given. Each part does nothing until the test
 /// puts its own in its place.
 pub struct Parts {
     pub clock: Clock,
+    /// The domains whose tables the test's home has beside Sanctum's own, in
+    /// layer order.
+    pub domains: Vec<DomainSpec>,
     /// Sanctum's own operations and streams, until a test adds its crate's
     /// (`ops::declare`).
     pub catalog: Catalog,
@@ -809,6 +942,7 @@ impl Default for Parts {
     fn default() -> Self {
         Self {
             clock: clock(),
+            domains: Vec::new(),
             catalog: crate::ops::declare(Catalog::default()),
             handlers: Arc::new(Nothing),
             fences: Arc::new(Fences::default()),
@@ -822,6 +956,20 @@ impl Default for Parts {
 }
 
 impl Parts {
+    /// The same parts for a home that has these domains' tables too: a
+    /// crate above Sanctum names its own, and those of the crates below it.
+    pub fn with_domains(mut self, domains: &[DomainSpec]) -> Self {
+        self.domains.extend(domains);
+        self
+    }
+
+    /// Every domain of the test's home, as it is opened with them: Sanctum's
+    /// own first.
+    pub fn domains(&self) -> Vec<DomainSpec> {
+        let own = [crate::DOMAIN].into_iter();
+        own.chain(self.domains.iter().copied()).collect()
+    }
+
     /// The ports alone, for a test that opens a real `Foundation`.
     pub fn ports(self) -> Ports {
         Ports {
@@ -837,7 +985,7 @@ impl Parts {
     }
 
     fn assemble(self, judge: Box<dyn Judge>) -> Sanctum {
-        let opening = opening(&self.clock);
+        let opening = opening_with_domains(&self.clock, &self.domains());
         let base = Foundation::new(opening.store, opening.cap);
         Sanctum::assemble(base, judge, self.ports())
     }

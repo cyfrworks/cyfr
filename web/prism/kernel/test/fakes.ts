@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What the kernel's rules are tried against in plain Node: a home that says
+// what a test scripts, a clock a test moves, a tab's storage, and as much
+// of a document as the kernel touches.
+
+import type { Clock, Dial, Heard, Hooks, Ready } from "../src/sync.ts";
+import { Sync } from "../src/sync.ts";
+
+export type Json = Record<string, any>;
+
+export class FakeClock implements Clock {
+  now = 0;
+  #timers: { at: number; run: () => void }[] = [];
+
+  after(ms: number, run: () => void): unknown {
+    const timer = { at: this.now + ms, run };
+    this.#timers.push(timer);
+    return timer;
+  }
+
+  cancel(timer: unknown): void {
+    this.#timers = this.#timers.filter((held) => held !== timer);
+  }
+
+  advance(ms: number): void {
+    this.now += ms;
+    const due = this.#timers.filter(({ at }) => at <= this.now);
+    this.#timers = this.#timers.filter(({ at }) => at > this.now);
+    for (const { run } of due) run();
+  }
+}
+
+/** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
+export class FakeHome {
+  readonly sockets: { heard: Heard; sent: Json[]; closed: boolean }[] = [];
+  readonly dial: Dial = (heard) => {
+    const socket = { heard, sent: [] as Json[], closed: false };
+    this.sockets.push(socket);
+    return { send: (text) => void socket.sent.push(JSON.parse(text)), close: () => void (socket.closed = true) };
+  };
+
+  get last() {
+    return this.sockets.at(-1)!;
+  }
+
+  /** What the kernel sent on its newest socket. */
+  get sent(): Json[] {
+    return this.last.sent;
+  }
+
+  say(frame: Json): void {
+    this.last.heard.message(JSON.stringify(frame));
+  }
+
+  /** Opens the newest socket and greets it as a session's. */
+  greet(app = "app1", activation = "act_1"): void {
+    this.last.heard.open();
+    this.say({ t: "ready", activation, session_expires: 1790000000000, app });
+  }
+}
+
+export interface Told {
+  ready: Ready[];
+  revoked: string[];
+  connected: boolean[];
+  frames: [string, unknown][];
+}
+
+/** A kernel's socket to a fake home, with what its hooks were told. */
+export function wired(): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
+  const home = new FakeHome();
+  const clock = new FakeClock();
+  const told: Told = { ready: [], revoked: [], connected: [], frames: [] };
+  const hooks: Hooks = {
+    ready: (ready) => void told.ready.push(ready),
+    revoke: (reason) => void told.revoked.push(reason),
+    connected: (is) => void told.connected.push(is),
+    frame: (frameId, msg) => void told.frames.push([frameId, msg]),
+  };
+  return { sync: new Sync(home.dial, hooks, clock), home, clock, told };
+}
+
+export class FakeStore {
+  readonly held = new Map<string, string>();
+  getItem = (key: string) => this.held.get(key) ?? null;
+  setItem = (key: string, value: string) => void this.held.set(key, value);
+  removeItem = (key: string) => void this.held.delete(key);
+}
+
+/** Lets every promise that is ready run. */
+export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** Waits for what takes real time, such as a seal, to make `check` true. */
+export async function until(check: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 2000 && !check(); tries++) await new Promise((resolve) => setTimeout(resolve, 1));
+  if (!check()) throw new Error("it never came true");
+}
+
+// ── a document ───────────────────────────────────────────────
+
+type Listener = (event: Json) => void;
+
+export class FakeElement {
+  readonly tagName: string;
+  readonly attributes = new Map<string, string>();
+  readonly style: Record<string, string> = {};
+  /** What was posted to a frame's window. */
+  readonly posted: { data: unknown; origin: string; ports: MessagePort[] }[] = [];
+  readonly contentWindow = {
+    postMessage: (data: unknown, origin: string, ports: MessagePort[]) => void this.posted.push({ data, origin, ports }),
+  };
+  children: (FakeElement | string)[] = [];
+  parent: FakeElement | undefined;
+  open = false;
+  /** How often it was opened as a modal. */
+  shows = 0;
+  disabled = false;
+  clientWidth = 0;
+  clientHeight = 0;
+  #value: string | undefined;
+  readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
+  readonly #document: FakeDocument;
+
+  constructor(document: FakeDocument, tagName: string) {
+    this.#document = document;
+    this.tagName = tagName;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  get hidden(): boolean {
+    return this.attributes.has("hidden");
+  }
+
+  set hidden(is: boolean) {
+    if (is) this.attributes.set("hidden", "");
+    else this.attributes.delete("hidden");
+  }
+
+  get value(): string {
+    const first = this.tagName === "select" ? this.elements[0]?.getAttribute("value") : undefined;
+    return this.#value ?? this.getAttribute("value") ?? first ?? "";
+  }
+
+  set value(value: string) {
+    this.#value = value;
+  }
+
+  get elements(): FakeElement[] {
+    return this.children.filter((child) => child instanceof FakeElement);
+  }
+
+  append(...children: (FakeElement | string)[]): void {
+    for (const child of children) if (child instanceof FakeElement) child.parent = this;
+    this.children.push(...children);
+  }
+
+  prepend(...children: (FakeElement | string)[]): void {
+    for (const child of children) if (child instanceof FakeElement) child.parent = this;
+    this.children.unshift(...children);
+  }
+
+  replaceChildren(...children: (FakeElement | string)[]): void {
+    this.children = [];
+    this.append(...children);
+  }
+
+  remove(): void {
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = undefined;
+  }
+
+  get textContent(): string {
+    return this.children.map((child) => (typeof child === "string" ? child : child.textContent)).join("");
+  }
+
+  set textContent(text: string) {
+    this.children = [text];
+  }
+
+  /** Every element under this one, in the document's order. */
+  get all(): FakeElement[] {
+    return this.elements.flatMap((child) => [child, ...child.all]);
+  }
+
+  /** Elements under this one by tag: `"input, select, button"`. */
+  querySelectorAll(tags: string): FakeElement[] {
+    const wanted = tags.split(",").map((tag) => tag.trim());
+    return this.all.filter((element) => wanted.includes(element.tagName));
+  }
+
+  addEventListener(type: string, run: Listener, options: { once?: boolean } = {}): void {
+    this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), { run, once: options.once === true }]);
+  }
+
+  /** Tells this element's listeners of an event, and resolves to the event. */
+  dispatch(type: string, with_: Json = {}): Json {
+    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), ...with_ };
+    const listeners = this.#listeners.get(type) ?? [];
+    this.#listeners.set(type, listeners.filter(({ once }) => !once));
+    for (const { run } of listeners) run(event);
+    return event;
+  }
+
+  click(): void {
+    if (!this.disabled) this.dispatch("click");
+  }
+
+  focus(): void {
+    this.#document.activeElement = this;
+  }
+
+  showModal(): void {
+    this.shows++;
+    this.open = true;
+  }
+
+  close(): void {
+    this.open = false;
+    this.dispatch("close");
+  }
+}
+
+export class FakeDocument {
+  activeElement: FakeElement | undefined;
+  readonly body = new FakeElement(this, "body");
+  /** Every element ever made, mounted or not. */
+  readonly made: FakeElement[] = [];
+  createElement = (tag: string) => {
+    const element = new FakeElement(this, tag);
+    this.made.push(element);
+    return element;
+  };
+}
+
+/** Makes `document` a fake one, and resolves to it. */
+export function fakeDocument(): FakeDocument {
+  const document = new FakeDocument();
+  (globalThis as Json).document = document;
+  return document;
+}

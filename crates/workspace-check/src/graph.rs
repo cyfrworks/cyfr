@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Who may depend on whom: ARCHITECTURE §2.2's table, and the crates of
+//! others that one of ours has alone.
+
+use crate::manifest::{Dependency, Kind, Member, Workspace};
+
+/// The bridges, one crate a chat platform, share a row.
+const BRIDGES: &str = "crates/bridges/";
+const BRIDGE: &str = "bridge-";
+
+struct Row {
+    /// A package's name, or `BRIDGE` for them all.
+    name: &'static str,
+    folder: &'static str,
+    /// The rows it may depend on.
+    may: &'static [&'static str],
+}
+
+const fn row(name: &'static str, folder: &'static str, may: &'static [&'static str]) -> Row {
+    Row { name, folder, may }
+}
+
+const ALL_OF_CYFRD: &[&str] = &[
+    "prima",
+    "arca",
+    "sanctum",
+    "compendium",
+    "opus",
+    "aqua-core",
+    "aqua",
+    "aqua-memory",
+    "emissary",
+    BRIDGE,
+];
+
+/// The last row, which seeds a home for the proofs. The workspace may be
+/// without it, and without no other.
+const FIXTURE: &str = "cyfr-fixture";
+
+#[rustfmt::skip]
+const TABLE: &[Row] = &[
+    row("prima", "crates/prima", &[]),
+    row("arca", "crates/arca", &["prima"]),
+    row("sanctum", "crates/sanctum", &["arca", "prima"]),
+    row("compendium", "crates/compendium", &["sanctum", "arca", "prima"]),
+    row("opus", "crates/opus", &["compendium", "sanctum", "arca", "prima"]),
+    row("aqua-core", "crates/aqua-core", &["prima"]),
+    row("aqua", "crates/aqua", &["aqua-core", "opus", "compendium", "sanctum", "arca", "prima"]),
+    row("aqua-memory", "crates/aqua-memory", &["aqua-core", "opus", "sanctum", "arca", "prima"]),
+    row("emissary", "crates/emissary", &["opus", "compendium", "sanctum", "arca", "prima"]),
+    row(BRIDGE, BRIDGES, &["prima"]),
+    row("cyfrd", "crates/cyfrd", ALL_OF_CYFRD),
+    row("teller", "crates/teller", &["prima"]),
+    row("contracts-gen", "contracts/gen", &[]),
+    row("workspace-check", "crates/workspace-check", &[]),
+    row(FIXTURE, "crates/cyfr-fixture", ALL_OF_CYFRD),
+];
+
+/// A package of others, the feature of it that is meant when not all of it
+/// is, and the only crates that may depend on it.
+type Alone = (&'static str, Option<&'static str>, &'static [&'static str]);
+
+/// VERIFICATION §2.1 and arca.md §2: a crate that is slow to build, or that
+/// opens files or sockets, is behind one owner. `cyfrd` holds the pinned
+/// HTTP client, which speaks TLS as the teller does.
+const ALONE: &[Alone] = &[
+    ("rusqlite", None, &["arca"]),
+    ("libsqlite3-sys", None, &["arca"]),
+    ("object_store", None, &["arca"]),
+    ("hyper", Some("server"), &["emissary"]),
+    ("rustls", None, &["teller", "cyfrd"]),
+    ("tokio-rustls", None, &["teller", "cyfrd"]),
+];
+
+/// Rules are tested with no runtime under them (VERIFICATION §4.1).
+const WITHOUT_RUNTIME: [&str; 2] = ["prima", "aqua-core"];
+const RUNTIME: &str = "tokio";
+
+fn row_of(member: &Member) -> Option<&'static Row> {
+    TABLE.iter().find(|row| {
+        if row.name == BRIDGE {
+            let platform = member.folder.strip_prefix(BRIDGES);
+            return platform.is_some() && platform == member.name.strip_prefix(BRIDGE);
+        }
+        row.name == member.name && row.folder == member.folder
+    })
+}
+
+/// A line for each thing that is not as the table says.
+pub fn broken(workspace: &Workspace) -> Vec<String> {
+    let mut broken = Vec::new();
+    for row in TABLE {
+        let there = |member: &Member| row_of(member).is_some_and(|it| it.name == row.name);
+        if ![FIXTURE, BRIDGE].contains(&row.name) && !workspace.members.iter().any(there) {
+            broken.push(format!(
+                "{} is in the table and not in {}",
+                row.name, row.folder
+            ));
+        }
+    }
+    for member in &workspace.members {
+        let Some(row) = row_of(member) else {
+            broken.push(format!(
+                "{} in {} is not in the table",
+                member.name, member.folder
+            ));
+            continue;
+        };
+        for dependency in &member.dependencies {
+            broken.extend(
+                edge(workspace, member, row, dependency)
+                    .into_iter()
+                    .chain(alone(member, dependency))
+                    .map(|why| format!("{} {why}", member.name)),
+            );
+        }
+    }
+    broken
+}
+
+/// What is wrong with a dependency on a crate of the workspace.
+fn edge(
+    workspace: &Workspace,
+    member: &Member,
+    row: &Row,
+    dependency: &Dependency,
+) -> Option<String> {
+    let name = &dependency.package;
+    let Some(folder) = &dependency.folder else {
+        let ours = |member: &Member| member.name == *name;
+        return workspace
+            .members
+            .iter()
+            .any(ours)
+            .then(|| format!("takes {name} from elsewhere, and it is a crate of the workspace"));
+    };
+    let Some(target) = workspace.at(folder) else {
+        return Some(format!(
+            "depends on {folder}, which is no crate of the workspace"
+        ));
+    };
+    // With its own test doubles.
+    if target.folder == member.folder && dependency.kind == Kind::Development {
+        return None;
+    }
+    let allowed = row_of(target).is_some_and(|target| row.may.contains(&target.name));
+    (!allowed).then(|| format!("may not depend on {}", target.name))
+}
+
+/// What is wrong with a dependency on a crate of others.
+fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
+    if dependency.package == RUNTIME && WITHOUT_RUNTIME.contains(&&*member.name) {
+        return Some(format!("may not depend on {RUNTIME}: it has no runtime"));
+    }
+    let (package, feature, owners) = ALONE.iter().find(|(package, feature, _)| {
+        dependency.package == *package
+            && feature.is_none_or(|feature| dependency.features.contains(feature))
+    })?;
+    if owners.contains(&&*member.name) {
+        return None;
+    }
+    let feature = feature
+        .map(|feature| format!("'s {feature}"))
+        .unwrap_or_default();
+    let owners = owners.join(" and ");
+    Some(format!(
+        "may not depend on {package}{feature}: {owners} alone may"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    /// The table's own workspace: every crate depending on all it may, and
+    /// on itself for its tests. `plant` is added to the manifest of the
+    /// crate it names.
+    fn with(name: &str, plant: &[(&str, &str)]) -> Vec<String> {
+        let scratch = Scratch::new(name);
+        broken(&laid_out(&scratch, TABLE, plant))
+    }
+
+    fn laid_out(scratch: &Scratch, rows: &[Row], plant: &[(&str, &str)]) -> Workspace {
+        let real = |name: &str| {
+            if name == BRIDGE {
+                "bridge-telegram".to_owned()
+            } else {
+                name.to_owned()
+            }
+        };
+        let place = |row: &Row| {
+            if row.name == BRIDGE {
+                "crates/bridges/telegram".to_owned()
+            } else {
+                row.folder.to_owned()
+            }
+        };
+        let mut root = "[workspace]\nmembers = [\n".to_owned();
+        for row in rows {
+            root += &format!("  '{}',\n", place(row));
+        }
+        root += "]\n[workspace.dependencies]\nhyper = '1'\nrustls = '0.23'\n";
+        for row in rows {
+            root += &format!("{} = {{ path = '{}' }}\n", real(row.name), place(row));
+        }
+        scratch.write("Cargo.toml", &root);
+        for row in rows {
+            let name = real(row.name);
+            let mut manifest = format!("[package]\nname = '{name}'\n[dependencies]\n");
+            for may in row.may {
+                manifest += &format!("{}.workspace = true\n", real(may));
+            }
+            manifest += &format!("[dev-dependencies]\n{name}.workspace = true\n");
+            for (_, line) in plant.iter().filter(|(at, _)| *at == name) {
+                manifest += line;
+                manifest.push('\n');
+            }
+            scratch.write(&format!("{}/Cargo.toml", place(row)), &manifest);
+        }
+        Workspace::read(&scratch.0).unwrap()
+    }
+
+    #[test]
+    fn the_table_allows_what_it_says() {
+        assert_eq!(with("table", &[]), [] as [String; 0]);
+    }
+
+    /// Every edge the table does not have, in each kind of table.
+    #[test]
+    fn an_edge_the_table_does_not_have_is_refused() {
+        let scratch = Scratch::new("edges");
+        let mut planted = 0;
+        for (from, to) in TABLE
+            .iter()
+            .flat_map(|from| TABLE.iter().map(move |to| (from, to)))
+        {
+            if from.name == to.name || from.may.contains(&to.name) || to.name == BRIDGE {
+                continue;
+            }
+            let name = from.name.replace(BRIDGE, "bridge-telegram");
+            for (at, table) in ["dependencies", "dev-dependencies", "build-dependencies"]
+                .into_iter()
+                .enumerate()
+            {
+                // A platform's table, so that no table is written twice.
+                let line = format!("[target.x{at}.{table}]\n{}.workspace = true", to.name);
+                let workspace = laid_out(&scratch, TABLE, &[(&name, &line)]);
+                assert_eq!(
+                    broken(&workspace),
+                    [format!("{name} may not depend on {}", to.name)]
+                );
+                planted += 1;
+            }
+        }
+        assert!(planted > 300, "{planted}");
+    }
+
+    #[test]
+    fn a_bridge_depends_on_no_bridge_and_a_lower_crate_on_none() {
+        for name in ["arca", "teller", "emissary", "aqua"] {
+            let line = "[build-dependencies]\nbridge-telegram.workspace = true";
+            assert_eq!(
+                with(&format!("bridge-{name}"), &[(name, line)]),
+                [format!("{name} may not depend on bridge-telegram")]
+            );
+        }
+    }
+
+    #[test]
+    fn another_name_or_a_path_hides_no_edge() {
+        let renamed = "[build-dependencies]\nharmless = { package = 'aqua', path = '../aqua' }";
+        assert_eq!(
+            with("renamed", &[("emissary", renamed)]),
+            ["emissary may not depend on aqua"]
+        );
+        let outside = "[build-dependencies]\nprima2 = { path = '../../apps/prima' }";
+        assert_eq!(
+            with("outside", &[("arca", outside)]),
+            ["arca depends on apps/prima, which is no crate of the workspace"]
+        );
+        let registry = "[build-dependencies]\nmine = { package = 'prima', version = '1' }";
+        assert_eq!(
+            with("registry", &[("teller", registry)]),
+            ["teller takes prima from elsewhere, and it is a crate of the workspace"]
+        );
+    }
+
+    #[test]
+    fn a_crate_of_others_has_the_owner_it_is_given() {
+        let has = |name: &str, line: &str| {
+            let line = format!("[build-dependencies]\n{line}");
+            with(&format!("alone-{name}"), &[(name, &line)])
+        };
+        assert!(has("arca", "rusqlite = '0.44'").is_empty());
+        assert_eq!(
+            has(
+                "sanctum",
+                "sql = { package = 'rusqlite', version = '0.44' }"
+            ),
+            ["sanctum may not depend on rusqlite: arca alone may"]
+        );
+        assert_eq!(
+            has("opus", "object_store = '0.12'"),
+            ["opus may not depend on object_store: arca alone may"]
+        );
+        assert!(has("teller", "rustls.workspace = true").is_empty());
+        assert!(has("cyfrd", "rustls.workspace = true").is_empty());
+        assert_eq!(
+            has("emissary", "rustls.workspace = true"),
+            ["emissary may not depend on rustls: teller and cyfrd alone may"]
+        );
+        let client = "hyper = { workspace = true, features = ['client'] }";
+        let server = "hyper = { workspace = true, features = ['server'] }";
+        assert!(has("teller", client).is_empty());
+        assert!(has("emissary", server).is_empty());
+        assert_eq!(
+            has("teller", server),
+            ["teller may not depend on hyper's server: emissary alone may"]
+        );
+        assert_eq!(
+            has("aqua-core", "tokio = '1'"),
+            ["aqua-core may not depend on tokio: it has no runtime"]
+        );
+    }
+
+    #[test]
+    fn a_crate_the_table_does_not_have_is_refused_and_one_it_lacks_is_said() {
+        let scratch = Scratch::new("rows");
+        let stranger = row("stranger", "crates/stranger", &[]);
+        let moved = row("arca", "crates/stranger", &[]);
+        let less: Vec<Row> = TABLE
+            .iter()
+            .filter(|row| !["cyfr-fixture", "cyfrd"].contains(&row.name))
+            .map(|it| row(it.name, it.folder, it.may))
+            .collect();
+        assert_eq!(
+            broken(&laid_out(&scratch, &less, &[])),
+            ["cyfrd is in the table and not in crates/cyfrd"]
+        );
+        let said = broken(&laid_out(&scratch, &[stranger], &[]));
+        assert!(
+            said.contains(&"stranger in crates/stranger is not in the table".to_owned()),
+            "{said:?}"
+        );
+        let said = broken(&laid_out(&scratch, &[moved], &[]));
+        assert!(
+            said.contains(&"arca in crates/stranger is not in the table".to_owned()),
+            "{said:?}"
+        );
+    }
+}
