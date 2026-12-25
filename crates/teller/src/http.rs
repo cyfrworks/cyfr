@@ -17,16 +17,20 @@ use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1;
 use hyper::header::{CONTENT_ENCODING, HeaderValue, TRANSFER_ENCODING};
 use hyper::{HeaderMap, Request, Response, StatusCode};
+use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
 use prima::teller::{MAX_FRAME_BYTES, TellerRefusal};
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc};
+#[expect(
+    clippy::disallowed_types,
+    reason = "the teller is a process of its own, under no home's scope: a set ends its tasks when it is dropped"
+)]
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 
-use crate::mask::{Mask, Stream};
 use crate::request::Ready;
 
 /// The request's body on its way from the home to the upstream. It holds no
@@ -179,7 +183,7 @@ impl From<TellerRefusal> for Failed {
 pub(crate) struct Sending<'a, F> {
     pub(crate) ready: Ready,
     pub(crate) upload: Upload,
-    pub(crate) mask: &'a Mask,
+    pub(crate) mask: &'a Forms,
     pub(crate) tls: Arc<ClientConfig>,
     pub(crate) response_bytes: u64,
     /// Asked once the connection is made, before a byte of the request goes
@@ -222,6 +226,10 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
             .await
             .map_err(|_| TellerRefusal::ConnectFailed)?;
         // Dropped with this future, which ends the connection.
+        #[expect(
+            clippy::disallowed_types,
+            reason = "the connection's one task, which ends with the request it carries"
+        )]
         let mut driver = JoinSet::new();
         driver.spawn(connection);
         (self.admitted)()?;
@@ -272,15 +280,25 @@ fn is_encoded(headers: &HeaderMap) -> bool {
     other_than(CONTENT_ENCODING, "identity") || other_than(TRANSFER_ENCODING, "chunked")
 }
 
+/// A header's value with the credential masked as the body's bytes are: in
+/// one pass, the form that begins first. Of two forms that overlap, a text
+/// searched form by form would leave the beginning of the first one.
+fn masked(mask: &Forms, value: &[u8]) -> Vec<u8> {
+    let mut stream = mask.stream();
+    let mut masked = stream.push(value);
+    masked.extend(stream.finish());
+    masked
+}
+
 /// The head with the credential masked, and without what framed the body
 /// on its way here.
-fn answer(mask: &Mask, status: StatusCode, headers: &HeaderMap) -> Said {
+fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Said {
     let headers = headers
         .iter()
         .filter(|(name, _)| !FRAMING_HEADERS.contains(&name.as_str()))
         .filter(|(name, _)| !mask.is_in_name(name.as_str()))
         .map(|(name, value)| {
-            let value = mask.whole(value.as_bytes());
+            let value = masked(mask, value.as_bytes());
             let value = String::from_utf8_lossy(&value).into_owned();
             (name.as_str().to_owned(), value)
         })
@@ -293,11 +311,11 @@ fn answer(mask: &Mask, status: StatusCode, headers: &HeaderMap) -> Said {
 
 async fn relay(
     mut body: Incoming,
-    mask: &Mask,
+    mask: &Forms,
     limit: u64,
     tell: &mpsc::Sender<Said>,
 ) -> Result<(), Failed> {
-    let mut stream = Stream::new(mask);
+    let mut stream = mask.stream();
     let mut taken = 0;
     while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
         let Ok(piece) = frame.map_err(|_| Failed::Cut)?.into_data() else {
@@ -313,7 +331,7 @@ async fn relay(
             said(tell, Said::Data(bytes)).await?;
         }
     }
-    let bytes = stream.end();
+    let bytes = stream.finish();
     if !bytes.is_empty() {
         said(tell, Said::Data(bytes)).await?;
     }

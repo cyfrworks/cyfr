@@ -5,6 +5,11 @@
 //! a teller beside it that holds no key: what it is told by its exit, what it
 //! says over its status pipe, and what it leaves for the next opening.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt};

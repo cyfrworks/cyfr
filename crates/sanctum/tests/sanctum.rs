@@ -3,6 +3,11 @@
 
 //! Sanctum as another crate sees it.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+
 #[path = "sanctum/rights.rs"]
 mod rights;
 

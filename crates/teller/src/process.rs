@@ -13,6 +13,10 @@ use rustix::fs::Mode;
 use rustix::process::{DumpableBehavior, Resource, Rlimit};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
+#[expect(
+    clippy::disallowed_types,
+    reason = "the teller is a process of its own, under no home's scope: a set ends its tasks when it is dropped"
+)]
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
@@ -111,6 +115,10 @@ pub(crate) async fn accept(config: &Config, teller: Teller, idle: Duration) -> R
     let mut stop =
         signal(SignalKind::terminate()).map_err(Stop::failed("listening for SIGTERM"))?;
     let listener = listen(&config.socket)?;
+    #[expect(
+        clippy::disallowed_types,
+        reason = "every job under way, each waited for and all ended with the process"
+    )]
     let mut jobs = JoinSet::new();
     let mut last = Instant::now();
     loop {

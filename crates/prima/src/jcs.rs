@@ -5,8 +5,8 @@
 
 use crate::json::{Hex, MAX_SAFE_INTEGER, Value, write_canonical_float, write_text};
 
-/// A value with no canonical form: an integer a double does not hold
-/// exactly. It is refused and never rounded.
+/// A value with no canonical form: a number spelled as an integer past
+/// 2^53, which no reader holds exactly. It is refused and never rounded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inexact;
 
@@ -38,7 +38,15 @@ fn write(value: &Value, out: &mut String) -> Result<(), Inexact> {
             }
             out.push_str(value.as_str());
         }
-        Value::Float(value) => write_canonical_float(*value, out),
+        Value::Float(value) => {
+            // From 2^53 to 10^21 ECMAScript spells a float as an integer's
+            // digits, which read back as the integer refused above.
+            let size = value.get().abs();
+            if size > MAX_SAFE_INTEGER as f64 && size < 1e21 {
+                return Err(Inexact);
+            }
+            write_canonical_float(*value, out);
+        }
         Value::Text(text) => write_text(text, Hex::Lower, out),
         Value::List(items) => {
             out.push('[');
@@ -138,5 +146,32 @@ mod tests {
             "-9007199254740991"
         );
         assert_eq!(canonical_of("[9007199254740992]"), Err(Inexact));
+    }
+
+    #[test]
+    fn a_float_spelled_as_an_integer_past_2_53_is_refused_as_that_integer_is() {
+        let canonical_float = |value: f64| canonical(&Value::Float(Float::new(value).unwrap()));
+        for (value, written) in [
+            (9_007_199_254_740_991.0, Ok("9007199254740991")),
+            (-9_007_199_254_740_991.0, Ok("-9007199254740991")),
+            (9_007_199_254_740_992.0, Err(Inexact)),
+            (-9_007_199_254_740_992.0, Err(Inexact)),
+            (1e20, Err(Inexact)),
+            (999_999_999_999_999_900_000.0, Err(Inexact)),
+            // From here on its exponent is written, and it reads back a
+            // float.
+            (1e21, Ok("1e+21")),
+            (-1e300, Ok("-1e+300")),
+        ] {
+            assert_eq!(
+                canonical_float(value),
+                written.map(str::to_owned),
+                "{value}"
+            );
+        }
+        // What is written reads back to the same bytes.
+        for written in ["9007199254740991", "1e+21", "4.5", "0"] {
+            assert_eq!(canonical_of(written), Ok(written.to_owned()));
+        }
     }
 }

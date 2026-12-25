@@ -346,6 +346,10 @@ impl Store {
     ) -> Result<Opening, OpenError> {
         let (to, opened) = oneshot::channel();
         // Its thread waits for the disk, and nobody else's does.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Arca's own thread: it ends once the folder is open or refused, and whoever opens waits for that"
+        )]
         std::thread::spawn(move || {
             let opened = open::folder(&folder, &terms);
             let _ = to.send(opened.map_err(Into::into));
