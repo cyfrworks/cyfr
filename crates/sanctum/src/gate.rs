@@ -14,7 +14,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json;
 use prima::op::{Bounded, Replay, ScopeClass};
-use prima::task::{BoxFuture, Token};
+use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
     OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, SharedThreadId,
@@ -92,8 +92,35 @@ impl From<PersonCaller> for Caller {
 #[derive(Clone)]
 pub struct Session {
     pub(crate) id: SessionId,
+    pub(crate) going: Arc<Going>,
+}
+
+/// How long one session goes on: the same for everyone who holds it.
+pub(crate) struct Going {
     pub(crate) expires_at: WallTime,
+    pub(crate) over: Canceller,
     pub(crate) revoked: Token,
+}
+
+impl Going {
+    pub(crate) fn until(expires_at: WallTime) -> Self {
+        let (over, revoked) = Token::new();
+        Self {
+            expires_at,
+            over,
+            revoked,
+        }
+    }
+
+    /// Whether it is over at `now`. One that is found past its time is over
+    /// for good, for everyone who holds it, though the clock be set back.
+    /// Whoever has a session and a clock asks this, and compares neither.
+    pub(crate) fn is_over(&self, now: WallTime) -> bool {
+        if now >= self.expires_at {
+            self.over.cancel();
+        }
+        self.revoked.is_cancelled()
+    }
 }
 
 impl Session {
@@ -102,18 +129,21 @@ impl Session {
     }
 
     pub fn expires_at(&self) -> WallTime {
-        self.expires_at
+        self.going.expires_at
     }
 
     /// Cancelled once the session has ended before its time: its person
-    /// signed out, or their key or their place in the home is gone.
+    /// signed out, or their key or their place in the home is gone. At its
+    /// time nothing wakes who waits, and whoever next looks at it cancels
+    /// this.
     pub fn revoked(&self) -> &Token {
-        &self.revoked
+        &self.going.revoked
     }
 
-    /// Whether it has ended, before its time or at it.
+    /// Whether it has ended, at its time or before it as far as whoever
+    /// holds it was told. Its row says so first (`Judge::stands`).
     pub(crate) fn is_over(&self, now: WallTime) -> bool {
-        self.revoked.is_cancelled() || now >= self.expires_at
+        self.going.is_over(now)
     }
 }
 
@@ -126,39 +156,56 @@ pub struct StandingCaller {
 /// An attempt of a run, as Opus says one calls. The Gate believes none of it
 /// until Opus's own rows say that this is the attempt it holds open, for
 /// this person (`ExecutionFences`): when it decides, and again in every
-/// transaction the call enters.
+/// transaction the call enters. `standing` is the one the run was started
+/// by, if its person did not start it themselves. Opus says which it was,
+/// and Sanctum's own rows say, at each of those times, whether it acts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunClaim {
     run: RunId,
     attempt: Generation,
     principal: PersonId,
+    standing: Option<StandingId>,
 }
 
 impl RunClaim {
-    pub const fn new(run: RunId, attempt: Generation, principal: PersonId) -> Self {
+    pub const fn new(
+        run: RunId,
+        attempt: Generation,
+        principal: PersonId,
+        standing: Option<StandingId>,
+    ) -> Self {
         Self {
             run,
             attempt,
             principal,
+            standing,
         }
     }
 }
 
 /// A step of a turn, as Aqua says one calls. It is believed as a `RunClaim`
-/// is, by Aqua's own rows.
+/// is, by Aqua's own rows and, for the standing it was started by, by
+/// Sanctum's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TurnClaim {
     turn: TurnId,
     fence: Generation,
     person: PersonId,
+    standing: Option<StandingId>,
 }
 
 impl TurnClaim {
-    pub const fn new(turn: TurnId, fence: Generation, person: PersonId) -> Self {
+    pub const fn new(
+        turn: TurnId,
+        fence: Generation,
+        person: PersonId,
+        standing: Option<StandingId>,
+    ) -> Self {
         Self {
             turn,
             fence,
             person,
+            standing,
         }
     }
 }
@@ -217,6 +264,18 @@ impl Caller {
             Self::Standing(caller) => Some(caller.person),
             Self::Run(claim) => Some(claim.principal),
             Self::Turn(claim) => Some(claim.person),
+        }
+    }
+
+    /// The standing the caller acts by: a paired chat's own, or the one that
+    /// started the attempt or the step. None for what a person does, or
+    /// started, themselves.
+    pub fn standing(&self) -> Option<StandingId> {
+        match self {
+            Self::Anonymous(_) | Self::Person(_) => None,
+            Self::Standing(caller) => Some(caller.standing),
+            Self::Run(claim) => claim.standing,
+            Self::Turn(claim) => claim.standing,
         }
     }
 
@@ -400,7 +459,7 @@ fn resource(decl: &OpDecl, args: &RawValue) -> Option<String> {
 pub(crate) struct Found {
     pub(crate) person: PersonId,
     pub(crate) athanor: AthanorId,
-    /// The standing it called by, for one that acts for its person.
+    /// The standing it acts by (`Caller::standing`).
     pub(crate) via: Option<StandingId>,
     /// The revisions of the rows it stood on.
     pub(crate) standing: StandingRev,
@@ -612,15 +671,26 @@ pub(crate) trait Judge: Send + Sync {
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
-    /// The same steps for a stream of `met`'s reach, and what is cancelled
-    /// when a row it stood on changes.
+    /// The same steps for a stream of `met`'s reach.
     fn open(
         &self,
         core: &Core,
         tx: &ReadTx<'_>,
         decl: &'static StreamDecl,
         met: &Met,
-    ) -> Result<(Found, Token), Refusal>;
+    ) -> Result<Found, Refusal>;
+
+    /// What is cancelled once `person` may act no more, by `via` or at all,
+    /// or sits in `thread` no more. It says nothing of a right that ended
+    /// before: whoever is to be told takes it first, and reads the rows
+    /// after.
+    fn watch(
+        &self,
+        core: &Core,
+        person: PersonId,
+        via: Option<StandingId>,
+        thread: Option<SharedThreadId>,
+    ) -> Token;
 
     /// Once and recorded, in one write. The key of a call that is made
     /// `once` is its person's, and an admitted call holds it. One refused
@@ -661,8 +731,10 @@ pub(crate) trait Judge: Send + Sync {
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
-    /// Whether what `found` stood on still stands, as `rows` have it.
-    fn stands(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal>;
+    /// Whether what `basis` stood on still stands, as `rows` have it: the
+    /// rows it was found by, and its session's own. That its owner holds an
+    /// attempt or a step open is the Gate's to ask.
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal>;
 
     /// Whether `person` sits in `thread`, as `rows` have it.
     fn seated(
@@ -698,7 +770,7 @@ impl Core {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&self.rows(tx), found)?;
+        let standing = self.judge.stands(&self.rows(tx), basis)?;
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
@@ -1010,7 +1082,7 @@ impl Gate {
             // right does.
             revoked: session.map_or(revoked.clone(), |it| revoked.or(it.revoked())),
             at: session.map(Session::expires_at),
-            clock: Some(self.core.store.clone()),
+            session: session.map(|it| (it.clone(), self.core.store.clone())),
         };
         Ok(Grant {
             subject,
@@ -1035,13 +1107,22 @@ impl Gate {
         let subject: S::Subject = shaped(&subject.0)?;
         let reach = Reach::of(S::DECL.scope, S::thread(&subject))?;
         met.reach = Some(reach);
+        let thread = match reach {
+            Reach::Shared(thread) => Some(thread),
+            Reach::Own | Reach::Unscoped => None,
+        };
+        let judge = &self.core.judge;
+        let revoked = met
+            .caller
+            .person()
+            .map(|person| judge.watch(&self.core, person, met.caller.standing(), thread));
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
-            let (found, revoked) = core.judge.open(&core, tx, S::DECL, &asked)?;
-            Ok::<_, Refusal>((core.stands(tx, &asked.caller, found)?, revoked))
+            let found = core.judge.open(&core, tx, S::DECL, &asked)?;
+            core.stands(tx, &asked.caller, found)
         });
-        let (basis, revoked) = found.await?;
-        Ok((subject, basis, revoked, reach))
+        let basis = found.await?;
+        Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
     }
 
     /// Makes one call by name, from any plane. A name the catalog does not
@@ -1253,15 +1334,15 @@ pub struct Ends {
     pub revoked: Token,
     /// When its session ends by itself. None for one that has no session.
     pub at: Option<WallTime>,
-    /// The home whose time `at` is. None for one that never ends.
-    clock: Option<Store>,
+    /// That session, and the home whose time it goes by.
+    session: Option<(Session, Store)>,
 }
 
 impl Ends {
     /// Whether either has come.
     pub(crate) fn have_come(&self) -> bool {
-        let past = |(at, clock): (WallTime, &Store)| clock.now() >= at;
-        self.revoked.is_cancelled() || self.at.zip(self.clock.as_ref()).is_some_and(past)
+        let session = self.session.as_ref();
+        self.revoked.is_cancelled() || session.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }
 }
 
@@ -1296,8 +1377,7 @@ impl<S: Stream> Grant<S> {
         self.basis.found.person
     }
 
-    /// The standing the subscription was opened by, for one that acts for
-    /// its person.
+    /// The standing the subscription was opened by (`Caller::standing`).
     pub(crate) fn via(&self) -> Option<StandingId> {
         self.basis.found.via
     }

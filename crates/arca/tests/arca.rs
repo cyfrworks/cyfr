@@ -18,10 +18,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::testkit::{self, Clock};
 use arca::{
-    Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, Head, Lane,
-    Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row, ScopedRead,
-    ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store, StoreError, Table,
-    TableScope, Value, WriteTx,
+    Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead, Head,
+    Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row,
+    ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
+    StoreError, Table, TableScope, Tx as _, Value, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
 
@@ -311,6 +311,54 @@ async fn a_transaction_reads_the_clock_once() {
     });
     assert_eq!(times.await, Ok((testkit::EPOCH, testkit::EPOCH)));
     assert_eq!(clock.now().0, testkit::EPOCH.0 + 5);
+}
+
+#[tokio::test]
+async fn a_scopes_rows_say_when_their_transaction_began() {
+    let (athanor, thread, person) = ids();
+    let clock = testkit::clock();
+    let store = testkit::opening(&clock).store;
+    let moved = clock.clone();
+    let read = store.read(move |tx| {
+        // The rows are opened later, and say when the transaction was.
+        moved.advance_ms(5);
+        let (grant, seat) = (
+            testkit::athanor(tx, athanor),
+            testkit::seated(tx, thread, person),
+        );
+        let either = [
+            EitherRead::Athanor(tx.athanor(&grant)),
+            EitherRead::Shared(tx.shared(&seat)),
+        ];
+        let [own, shared] = either.map(|rows| rows.now());
+        Ok::<_, StoreError>([
+            tx.now(),
+            tx.athanor(&grant).now(),
+            tx.shared(&seat).now(),
+            own,
+            shared,
+        ])
+    });
+    assert_eq!(read.await, Ok([testkit::EPOCH; 5]));
+
+    // The next begins at its own time, and what it writes and what it reads
+    // are of the same.
+    let (began, moved) = (clock.now(), clock.clone());
+    let written = store.write(Lane::Normal, move |tx| {
+        moved.advance_ms(5);
+        let (grant, seat) = (
+            testkit::athanor(tx, athanor),
+            testkit::seated(tx, thread, person),
+        );
+        Ok::<_, StoreError>([
+            tx.now(),
+            tx.athanor(&grant).now(),
+            tx.shared(&seat).now(),
+            tx.read_athanor(&grant).now(),
+        ])
+    });
+    assert_eq!(written.await, Ok([began; 4]));
+    assert_eq!(began.0, testkit::EPOCH.0 + 5);
 }
 
 #[tokio::test]

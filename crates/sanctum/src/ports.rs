@@ -35,8 +35,9 @@ pub struct Ports {
 /// is open as it commits.
 pub trait ExecutionFences: Send + Sync {
     /// Whether `rows`, those of the person the caller names, hold
-    /// `execution` open at this very fence. One that ended, was taken over,
-    /// or is another person's is not.
+    /// `execution` open at this very fence and at the time of their
+    /// transaction (`ScopedRead::now`). One that ended, is past its time, was
+    /// taken over, or is another person's is not.
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal>;
 }
 

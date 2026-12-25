@@ -3,7 +3,7 @@
 
 //! Transactions: what one leaves behind, and what it sees of others.
 
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -109,11 +109,14 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     // SQLite sees nothing of this one's time, whatever it says of itself.
     const GREW: Head = Head::new("endless.grew");
     let heard = store.signal(GREW);
+    let told = Arc::new(Mutex::new(0));
     let slow = |waits: Duration, says: Result<(), StoreError>| {
+        let tells = told.clone();
         store.write(Lane::Normal, move |tx| {
             let rows = tx.home::<Endless>();
             rows.run(GROW, one)?;
             rows.signal(GREW);
+            tx.after_commit(move || *tells.lock().unwrap() += 1);
             std::thread::sleep(waits);
             says
         })
@@ -123,14 +126,15 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
         let late = slow(Duration::from_millis(260), says).await;
         assert_eq!(late, Err(StoreError::Timeout));
     }
-    assert_eq!(*heard.borrow(), 0);
+    assert_eq!((*heard.borrow(), *told.lock().unwrap()), (0, 0));
     let left = || store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
     assert_eq!(left().await, Ok(Some(Num(0))));
     // The control: the same in time.
     assert_eq!(slow(Duration::ZERO, failed.clone()).await, failed);
-    assert_eq!(*heard.borrow(), 0);
+    assert_eq!((*heard.borrow(), *told.lock().unwrap()), (0, 0));
     assert_eq!(slow(Duration::ZERO, Ok(())).await, Ok(()));
     assert_eq!((left().await, *heard.borrow()), (Ok(Some(Num(1))), 1));
+    assert_eq!(*told.lock().unwrap(), 1);
     opening.lease.release().await.unwrap();
 }
 
@@ -155,6 +159,91 @@ async fn a_write_nobody_waits_for_any_more_is_still_done() {
     // What is asked after it is done after it.
     on_mine(&store, |mine| add(mine, 2, "b")).await.unwrap();
     assert_eq!(seen(&store).await, Ok(vec![1, 2]));
+}
+
+#[tokio::test]
+async fn a_commit_is_told_of_before_the_next_begins_whoever_waits_for_it() {
+    const HEAD: Head = Head::new("note.told");
+    let folder = Folder::new();
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &testkit::clock()).unwrap();
+    let store = admitted(opening).await.store;
+    let (held, go) = mpsc::channel::<()>();
+    let (at_work, working) = mpsc::channel();
+    let heard = store.signal(HEAD);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (athanor, tells, rose) = (ids().0, told.clone(), heard.clone());
+    let mut first = Box::pin(store.write(Lane::Normal, move |tx| {
+        at_work.send(()).unwrap();
+        go.recv().unwrap();
+        let mine = tx.athanor(&testkit::athanor(tx, athanor));
+        mine.signal(HEAD);
+        // One that panics takes nothing from the commit, nor from the rest.
+        tx.after_commit(|| panic!("told badly"));
+        tx.after_commit(move || tells.lock().unwrap().push(*rose.borrow()));
+        add(&mine, 1, "a")
+    }));
+    let polled =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(first.as_mut().poll(cx).is_pending()));
+    assert!(polled.await);
+    working.recv().unwrap();
+    // Nobody waits for it any more, and it has not committed.
+    drop(first);
+    assert!(told.lock().unwrap().is_empty());
+    let known = told.clone();
+    let mut next = Box::pin(on_mine(&store, move |mine| {
+        Ok((notes(mine)?, known.lock().unwrap().clone()))
+    }));
+    let polled =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(next.as_mut().poll(cx).is_pending()));
+    assert!(polled.await);
+    held.send(()).unwrap();
+    // It was told once, before the head it raised rose and before the next
+    // write began.
+    assert_eq!(next.await, Ok((vec![1], vec![0])));
+    assert_eq!((*heard.borrow(), told.lock().unwrap().len()), (1, 1));
+}
+
+#[tokio::test]
+async fn nothing_is_told_of_what_did_not_commit() {
+    let folder = Folder::new();
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &testkit::clock()).unwrap();
+    let store = admitted(opening).await.store;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (athanor, tells) = (ids().0, told.clone());
+    let write = |seq: i64, does: fn() -> Result<(), StoreError>| {
+        let tells = tells.clone();
+        store.write(Lane::Normal, move |tx| {
+            tx.after_commit(move || tells.lock().unwrap().push(seq));
+            add(&tx.athanor(&testkit::athanor(tx, athanor)), seq, "a")?;
+            does()
+        })
+    };
+    let refused = write(1, || Err(StoreError::Unavailable)).await;
+    assert_eq!(refused, Err(StoreError::Unavailable));
+    let panicked = write(2, || panic!("half way")).await;
+    assert_eq!(panicked, Err(StoreError::Internal));
+    // The commit itself fails, once everything before it went well.
+    testkit::by_hand(
+        &folder,
+        "ALTER TABLE note_items ADD COLUMN never TEXT
+            REFERENCES sanctum_athanors (athanor_id) DEFERRABLE INITIALLY DEFERRED;
+         CREATE TRIGGER never_commits AFTER INSERT ON note_items BEGIN
+            UPDATE note_items SET never = 'nobody' WHERE seq = NEW.seq; END;",
+    );
+    let failed = write(3, || Ok(())).await;
+    assert_eq!(
+        failed,
+        Err(StoreError::Constraint {
+            statement: "commit"
+        })
+    );
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert!(told.lock().unwrap().is_empty());
+    // The control: the same with nothing in its way.
+    testkit::by_hand(&folder, "DROP TRIGGER never_commits");
+    assert_eq!(write(4, || Ok(())).await, Ok(()));
+    assert_eq!(seen(&store).await, Ok(vec![4]));
+    assert_eq!(*told.lock().unwrap(), [4]);
 }
 
 #[tokio::test]
