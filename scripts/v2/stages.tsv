@@ -41,5 +41,5 @@ handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-tar
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
 handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
 handoff	cli-table	go	600	cli-table	scripts/v2/cli-table.sh
-handoff	stage-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh	bash scripts/v2/stage-test.sh
-handoff	measure-test	-	120	scripts/v2/measure/*	python3 -I scripts/v2/measure/measure_test.py
+handoff	hostd	go	600	hostd	scripts/v2/hostd.sh
+handoff	scripts-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh,deploy/v2/*	scripts/v2/scripts-test.sh

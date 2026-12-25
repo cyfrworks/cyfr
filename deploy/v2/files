@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# What deploy/v2/docker-compose.yml is run from, each at its place under the
+# root of a tree. scripts/v2/tryout.sh sends these and
+# scripts/v2/stack-smoke.sh starts the stack from a copy of them alone.
+apps/codex/internal/apparmor/cyfr-locus
+apps/codex/internal/apparmor/name
+apps/locus/keeper/seccomp/container.json
+apps/locus/keeper/seccomp/keeper.json
+deploy/v2/Caddyfile
+deploy/v2/docker-compose.yml
+deploy/v2/prepare.sh
+docker-compose.yml

@@ -196,6 +196,8 @@ async function rings() {
   // To another origin it may not go at all: the kernel document's policy names the frames it holds.
   await page.call(APP, click, ".pane button", "Close");
   await page.waitFor(KERNEL, "the frame closed", () => document.querySelector("iframe.tincture") === null);
+  // The application hears of it after the kernel is done, and opens no other until then.
+  await page.waitFor(APP, "the pane closed", () => document.querySelector(".pane")?.hidden === true);
   await openTincture();
   await page.call(TINCTURE, (to) => void (location.href = to), `${home.accounts}/probe/away/navigation`).catch(() => {});
   await sleep(700);

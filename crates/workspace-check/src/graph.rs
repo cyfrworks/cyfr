@@ -76,7 +76,83 @@ const ALONE: &[Alone] = &[
 
 /// Rules are tested with no runtime under them (VERIFICATION §4.1).
 const WITHOUT_RUNTIME: [&str; 2] = ["prima", "aqua-core"];
-const RUNTIME: &str = "tokio";
+const RUNTIMES: [&str; 9] = [
+    "async-executor",
+    "async-global-executor",
+    "async-std",
+    "compio",
+    "futures-executor",
+    "mio",
+    "monoio",
+    "smol",
+    "tokio",
+];
+
+/// A package of others that a crate of rules may have, whether with its
+/// default features, and each other feature it may have it with.
+struct Given {
+    package: &'static str,
+    defaults: bool,
+    features: &'static [&'static str],
+}
+
+const fn given(package: &'static str, features: &'static [&'static str]) -> Given {
+    Given {
+        package,
+        defaults: false,
+        features,
+    }
+}
+
+/// serde's own defaults are the standard library's types and no more.
+const fn whole(package: &'static str, features: &'static [&'static str]) -> Given {
+    Given {
+        package,
+        defaults: true,
+        features,
+    }
+}
+
+/// All of others' that a crate of rules is built from (prima §2, aqua §2):
+/// neither asks for entropy or the time, writes a trace or reaches a disk or
+/// a network, so whatever does is not here, and neither is what nobody has
+/// looked at. A feature is looked at like a package: it is how one of these
+/// draws after all. Their tests may have more.
+const RULES_HAVE: [(&str, &[Given]); 2] = [
+    (
+        "prima",
+        &[
+            given("aes-gcm", &["aes", "alloc", "zeroize"]),
+            given("base64", &["alloc"]),
+            given("hkdf", &[]),
+            given("hmac", &["zeroize"]),
+            given("ipnet", &["std"]),
+            whole("serde", &["derive"]),
+            whole("serde_json", &["raw_value", "unbounded_depth"]),
+            given("sha2", &[]),
+            given("subtle", &[]),
+            given("uuid", &["std"]),
+            given("zeroize", &["alloc"]),
+        ],
+    ),
+    ("aqua-core", &[whole("serde", &["derive"])]),
+];
+
+/// Every crate waits for the two lowest, and for each macro that is run on
+/// them (VERIFICATION §2.1). serde's are the ones they have.
+const WITHOUT_MACROS: [&str; 2] = ["prima", "arca"];
+const MACRO_ENDINGS: [&str; 5] = ["-derive", "_derive", "-macro", "-macros", "_macros"];
+const MACROS: [&str; 7] = [
+    "async-trait",
+    "clap",
+    "darling",
+    "derive_more",
+    "strum",
+    "thiserror",
+    "tracing",
+];
+/// The features by which a crate brings its macros.
+const MACRO_FEATURES: [&str; 2] = ["derive", "macros"];
 
 fn row_of(member: &Member) -> Option<&'static Row> {
     TABLE.iter().find(|row| {
@@ -151,8 +227,17 @@ fn edge(
 
 /// What is wrong with a dependency on a crate of others.
 fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
-    if dependency.package == RUNTIME && WITHOUT_RUNTIME.contains(&&*member.name) {
-        return Some(format!("may not depend on {RUNTIME}: it has no runtime"));
+    let package = &*dependency.package;
+    if RUNTIMES.contains(&package) && WITHOUT_RUNTIME.contains(&&*member.name) {
+        return Some(format!("may not depend on {package}: it has no runtime"));
+    }
+    if WITHOUT_MACROS.contains(&&*member.name) && brings_macros(dependency) {
+        return Some(format!(
+            "may not depend on {package}'s macros: every crate waits for them"
+        ));
+    }
+    if let Some(why) = ungiven(member, dependency) {
+        return Some(why);
     }
     let (package, feature, owners) = ALONE.iter().find(|(package, feature, _)| {
         dependency.package == *package
@@ -170,10 +255,68 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     ))
 }
 
+/// What is wrong with a dependency of a crate of rules, or with the features
+/// it has it with: by the dependency itself, the workspace's or its own, or
+/// by a feature of the crate's, which may be on by default.
+fn ungiven(member: &Member, dependency: &Dependency) -> Option<String> {
+    let (_, has) = RULES_HAVE.iter().find(|(name, _)| *name == member.name)?;
+    // One of the workspace's own is the table's to allow.
+    if dependency.kind == Kind::Development || dependency.folder.is_some() {
+        return None;
+    }
+    let package = &*dependency.package;
+    let Some(given) = has.iter().find(|given| given.package == package) else {
+        let has: Vec<&str> = has.iter().map(|given| given.package).collect();
+        return Some(format!(
+            "may not depend on {package}: it has rules alone, and is built from {}",
+            has.join(", ")
+        ));
+    };
+    let may = |feature: &str| match feature {
+        "default" => given.defaults,
+        feature => given.features.contains(&feature),
+    };
+    if dependency.defaults && !given.defaults {
+        return Some(format!(
+            "has {package} with its default features, and nobody has looked at what they draw"
+        ));
+    }
+    if let Some(feature) = dependency.features.iter().find(|it| !may(it)) {
+        return Some(format!(
+            "may not have {package}'s `{feature}`: it draws nothing itself"
+        ));
+    }
+    member.features().find_map(|(own, enables)| {
+        let turned_on = enables.iter().find_map(|it| {
+            let (name, feature) = it.split_once('/')?;
+            let is_it = name.trim_end_matches('?') == dependency.name;
+            (is_it && !may(feature)).then_some(feature)
+        })?;
+        Some(format!(
+            "may not have {package}'s `{turned_on}`, which its `{own}` turns on: it draws nothing itself"
+        ))
+    })
+}
+
+/// Whether a build of the crate runs macros of `dependency`'s, beside serde's.
+fn brings_macros(dependency: &Dependency) -> bool {
+    let package = &*dependency.package;
+    dependency.kind != Kind::Development
+        && !package.starts_with("serde")
+        && (MACROS.contains(&package)
+            || MACRO_ENDINGS.iter().any(|end| package.ends_with(end))
+            || MACRO_FEATURES
+                .iter()
+                .any(|feature| dependency.features.contains(*feature)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+
+    /// Where a line is planted in the workspace's own dependencies.
+    const WORKSPACE: &str = "the workspace";
 
     /// The table's own workspace: every crate depending on all it may, and
     /// on itself for its tests. `plant` is added to the manifest of the
@@ -205,6 +348,10 @@ mod tests {
         root += "]\n[workspace.dependencies]\nhyper = '1'\nrustls = '0.23'\n";
         for row in rows {
             root += &format!("{} = {{ path = '{}' }}\n", real(row.name), place(row));
+        }
+        for (_, line) in plant.iter().filter(|(at, _)| *at == WORKSPACE) {
+            root += line;
+            root.push('\n');
         }
         scratch.write("Cargo.toml", &root);
         for row in rows {
@@ -320,10 +467,174 @@ mod tests {
             has("teller", server),
             ["teller may not depend on hyper's server: emissary alone may"]
         );
-        assert_eq!(
-            has("aqua-core", "tokio = '1'"),
-            ["aqua-core may not depend on tokio: it has no runtime"]
-        );
+    }
+
+    #[test]
+    fn a_crate_of_rules_has_no_runtime() {
+        for name in WITHOUT_RUNTIME {
+            for runtime in RUNTIMES {
+                // Not for its tests either.
+                for table in ["build-dependencies", "target.x.dev-dependencies"] {
+                    let line = format!("[{table}]\n{runtime} = '1'");
+                    assert_eq!(
+                        with("runtime", &[(name, &line)]),
+                        [format!(
+                            "{name} may not depend on {runtime}: it has no runtime"
+                        )]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_crate_of_rules_is_built_from_what_it_is_given_alone() {
+        for (name, has) in &RULES_HAVE {
+            let with =
+                |table: &str, line: &str| with("rules", &[(name, &format!("[{table}]\n{line}"))]);
+            let all: Vec<&str> = has.iter().map(|given| given.package).collect();
+            for package in [
+                "getrandom",
+                "tracing-core",
+                "log",
+                "rand",
+                "rustix",
+                "rusqlite",
+                "chrono",
+                "time",
+                "nobody-knows",
+            ] {
+                let line = format!("{package} = '1'");
+                let said = [format!(
+                    "{name} may not depend on {package}: it has rules alone, and is built from {}",
+                    all.join(", ")
+                )];
+                assert_eq!(with("build-dependencies", &line), said);
+                let hidden = format!("harmless = {{ package = '{package}', version = '1' }}");
+                assert_eq!(with("target.'cfg(unix)'.dependencies", &hidden), said);
+            }
+            // Its macros are said first.
+            assert_eq!(with("build-dependencies", "tracing = '0.1'").len(), 1);
+            assert!(with("target.x.dev-dependencies", "getrandom = '1'").is_empty());
+            for Given {
+                package,
+                defaults,
+                features,
+            } in *has
+            {
+                let line = format!(
+                    "{package} = {{ version = '1', default-features = {defaults}, features = {features:?} }}"
+                );
+                assert!(with("build-dependencies", &line).is_empty(), "{package}");
+            }
+        }
+        let line = "[build-dependencies]\ngetrandom = '1'";
+        assert!(with("rules", &[("sanctum", line)]).is_empty());
+    }
+
+    /// Every way there is to a feature that draws: the dependency's own, the
+    /// workspace's, a default of either, and one of the crate's own.
+    #[test]
+    fn no_feature_lets_a_crate_of_rules_draw() {
+        let uuid = "[build-dependencies]\nuuid = { version = '1', default-features = false";
+        let drawn = |plant: &[(&str, &str)]| with("drawn", plant);
+        assert!(drawn(&[("prima", &format!("{uuid}, features = ['std'] }}"))]).is_empty());
+        for feature in ["v4", "v7", "fast-rng", "rng-getrandom", "js", "default"] {
+            let why = [format!(
+                "prima may not have uuid's `{feature}`: it draws nothing itself"
+            )];
+            let own = format!("{uuid}, features = ['{feature}'] }}");
+            assert_eq!(drawn(&[("prima", &own)]), why);
+            let shared = format!(
+                "uuid = {{ version = '1', default-features = false, features = ['{feature}'] }}"
+            );
+            let inherits = "[build-dependencies]\nuuid.workspace = true";
+            assert_eq!(drawn(&[(WORKSPACE, &shared), ("prima", inherits)]), why);
+            for (own, enables) in [
+                ("default", format!("uuid/{feature}")),
+                ("extra", format!("uuid?/{feature}")),
+            ] {
+                let line = format!(
+                    "{uuid}, optional = true }}\n[features]\n{own} = ['dep:uuid', '{enables}']"
+                );
+                assert_eq!(
+                    drawn(&[("prima", &line)]),
+                    [format!(
+                        "prima may not have uuid's `{feature}`, which its `{own}` turns on: \
+                         it draws nothing itself"
+                    )]
+                );
+            }
+        }
+        // By the name the manifest gives it.
+        let renamed = "[build-dependencies]\n\
+            ids = { package = 'uuid', version = '1', default-features = false }\n\
+            [features]\ndefault = ['ids/v4']";
+        assert_eq!(drawn(&[("prima", renamed)]).len(), 1);
+        // A name that only looks like it, and one of its tests'.
+        let others = "[target.x.dev-dependencies]\nproptest = '1'\n\
+            [features]\nextra = ['proptest/std', 'uuid']\nuuid = []";
+        assert!(drawn(&[("prima", others)]).is_empty());
+
+        let defaults = [
+            "prima has aes-gcm with its default features, and nobody has looked at what they draw",
+        ];
+        let off = "aes-gcm = { version = '0.11', default-features = false, features = ['aes'] }";
+        let inherits = "[build-dependencies]\naes-gcm.workspace = true";
+        assert!(drawn(&[(WORKSPACE, off), ("prima", inherits)]).is_empty());
+        for shared in [
+            "aes-gcm = '0.11'",
+            "aes-gcm = { version = '0.11', features = ['aes'] }",
+            "aes-gcm = { version = '0.11', default-features = true }",
+        ] {
+            assert_eq!(
+                drawn(&[(WORKSPACE, shared), ("prima", inherits)]),
+                defaults,
+                "{shared}"
+            );
+        }
+        for own in [
+            "aes-gcm = '0.11'",
+            "aes-gcm = { workspace = true, default-features = true }",
+        ] {
+            let line = format!("[build-dependencies]\n{own}");
+            assert_eq!(drawn(&[(WORKSPACE, off), ("prima", &line)]), defaults);
+        }
+        // What nobody of theirs takes is not theirs.
+        let sanctum = "[build-dependencies]\naes-gcm.workspace = true\n\
+            [features]\ndefault = ['aes-gcm/getrandom']";
+        assert!(drawn(&[(WORKSPACE, "aes-gcm = '0.11'"), ("sanctum", sanctum)]).is_empty());
+    }
+
+    #[test]
+    fn a_lowest_crate_runs_no_macros_but_serdes() {
+        for name in WITHOUT_MACROS {
+            let has =
+                |table: &str, line: &str| with("macros", &[(name, &format!("[{table}]\n{line}"))]);
+            for (line, package) in [
+                ("thiserror = '2'", "thiserror"),
+                (
+                    "e = { package = 'zeroize_derive', version = '1' }",
+                    "zeroize_derive",
+                ),
+                (
+                    "zeroize = { version = '1', features = ['derive'] }",
+                    "zeroize",
+                ),
+            ] {
+                assert_eq!(
+                    has("build-dependencies", line),
+                    [format!(
+                        "{name} may not depend on {package}'s macros: every crate waits for them"
+                    )]
+                );
+                assert!(has("target.x.dev-dependencies", line).is_empty());
+            }
+            let serde = "serde = { version = '1', features = ['derive'] }";
+            assert!(has("build-dependencies", serde).is_empty());
+        }
+        let line = "[build-dependencies]\nthiserror = '2'";
+        assert!(with("macros", &[("sanctum", line)]).is_empty());
     }
 
     #[test]

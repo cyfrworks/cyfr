@@ -266,7 +266,7 @@ class GitHub(unittest.TestCase):
         named = 0
         for path in sorted((measure.ROOT / ".github/workflows").glob("v2-*.yml")):
             for job in yaml.safe_load(path.read_text())["jobs"].values():
-                for each in job["steps"]:
+                for each in job.get("steps", []):
                     if "name" in each:
                         named += 1
                         self.assertIn(each["name"].split()[0], measure.STEPS, f"{path.name}: {each['name']}")

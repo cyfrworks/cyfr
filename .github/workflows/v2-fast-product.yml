@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           { echo '### The catalog'; echo '```'; target/debug/contracts-gen diff "$BASE"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Check who the crates depend on
+      - name: Check what the workspace is held to
         run: target/debug/workspace-check deps
 
       # Beside the checkout: a file in it would be part of the change.
@@ -178,10 +178,8 @@ jobs:
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 
-      - name: Test the stage and the measurements
-        run: |
-          bash scripts/v2/stage-test.sh
-          python3 -I scripts/v2/measure/measure_test.py
+      - name: Test the stage, the measurements and what follows a merge
+        run: scripts/v2/scripts-test.sh
 
       - *links
 

@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Starts deploy/v2 as it is deployed and proves that its two programs are two
+# users of this machine's kernel, neither of whom has what is the other's:
+#   scripts/v2/stack-smoke.sh [--image IMAGE] [--locus IMAGE] [--browsers]
+#
+# IMAGE is Dockerfile.cyfrd's, which is built here and removed after when
+# none is given. With --locus the carried Locus of that image and its guard
+# are started too, and the home is reached from where the runtime calls it.
+# That needs the AppArmor profile loaded (scripts/ci/apparmor-profile.sh).
+# With --browsers the home is met in Chromium, Firefox and WebKit, as the
+# image and the library of tests/browser have them (browsers.mjs).
+#
+# It takes about 75 seconds of a built image: 60 of them the teller is idle,
+# which is how long it waits before it ends, and that it is there again, cold,
+# is what is proved last. The stack is a copy of what deploy/v2/files lists,
+# with a name, a network and ports of its own. It, its volumes, its folders,
+# the image it built and each it had to fetch are removed however it ends. An
+# image that was there stays.
+#
+# Exit 0 when all held, 1 at the first that did not, 64 on usage.
+set -euo pipefail
+
+usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--browsers]"
+refuse() { echo "$1" >&2; exit 64; }
+image='' locus='' browsers=false
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --browsers ]; then browsers=true; shift; continue; fi
+  [ "$#" -ge 2 ] && [ -n "$2" ] || refuse "$usage"
+  case $1 in
+    --image | --locus) printf -v "${1#--}" %s "$2" ;;
+    *) refuse "$usage" ;;
+  esac
+  shift 2
+done
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+name=cyfr-v2-smoke-$$
+tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+tree=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
+built='' fetched=()
+# borrow IMAGE: has it here, and removed at the end when it was not.
+borrow() {
+  docker image inspect "$1" >/dev/null 2>&1 && return
+  fetched+=("$1")
+  docker pull --quiet "$1" >/dev/null
+}
+compose() { docker compose --project-name "$name" --project-directory "$tree/deploy/v2" "$@"; }
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [ "$status" != 0 ] && [ -e "$tree/deploy/v2/.env" ]; then
+    compose ps --all >&2 || true
+    compose logs --tail 20 --no-color >&2 || true
+  fi
+  if [ -e "$tree/deploy/v2/.env" ]; then
+    compose --profile '*' down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
+  fi
+  # What the home's users made is theirs to remove, or root's.
+  docker run --rm --network none --volume "$tree:/tree" "$tools" rm -rf /tree/deploy >/dev/null 2>&1 || true
+  rm -rf "$tree"
+  # One that another container has by now is refused, and stays.
+  for made in $built "${fetched[@]}"; do docker image rm "$made" >/dev/null 2>&1 || true; done
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+began=$EPOCHSECONDS
+ok() { printf 'ok  %3ss  %s\n' "$((EPOCHSECONDS - began))" "$*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+# until WHAT SECONDS COMMAND...: waits until COMMAND holds.
+until_so() {
+  local what=$1 end=$((EPOCHSECONDS + $2))
+  shift 2
+  until "$@"; do
+    [ "$EPOCHSECONDS" -lt "$end" ] || fail "never: $what"
+    sleep 0.5
+  done
+}
+
+borrow "$tools"
+if [ -z "$image" ]; then
+  built=$name image=$name
+  docker build --quiet --tag "$image" --file "$root/Dockerfile.cyfrd" "$root" >/dev/null
+  ok 'the image is built'
+fi
+while IFS= read -r file; do
+  case $file in '' | '#'*) continue ;; esac
+  mkdir -p "$tree/$(dirname "$file")"
+  cp -p "$root/$file" "$tree/$file"
+done <"$root/deploy/v2/files"
+
+# --- it starts -------------------------------------------------------------
+
+# A name whose certificate is Caddy's own authority's: no other is asked for one.
+host=home.localhost
+# One of 254 networks nobody else is likely on.
+export CYFR_NET=172.16.$((RANDOM % 200 + 20))
+"$tree/deploy/v2/prepare.sh" --image "$image" --host "$host" >/dev/null
+export CYFR_HTTP_PORT=127.0.0.1:0 CYFR_HTTPS_PORT=127.0.0.1:0
+borrow "$(compose --profile domain config --images caddy | grep '^caddy')"
+compose --profile domain up --detach --quiet-pull cyfrd teller caddy >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the stack does not start'; }
+container() { compose --profile '*' ps --all --quiet "$1"; }
+declare -A id
+for service in cyfrd teller caddy; do id[$service]=$(container "$service"); done
+of() { docker inspect --format "$2" "${id[$1]}"; }
+
+page=$tree/page
+loopback() {
+  docker run --rm --network "container:${id[cyfrd]}" --cap-drop ALL "$tools" wget -q -O - "http://localhost:4000/" >"$page" 2>/dev/null &&
+    grep -q '/_k/[0-9a-f]*\.js' "$page"
+}
+until_so 'the home answers on its loopback' 30 loopback
+ok 'cyfrd answers GET / on its loopback with the kernel document'
+
+https=$(compose port caddy 443)
+edge() { curl --silent --show-error --fail --insecure --max-time 5 --resolve "$host:${https##*:}:127.0.0.1" --output "$page.edge" "https://$host:${https##*:}/" 2>/dev/null; }
+until_so 'the home answers through Caddy' 30 edge
+cmp -s "$page" "$page.edge" || fail 'what Caddy passes on is not what the home answers'
+ok 'and over HTTPS, through Caddy and its own socket'
+
+# --- as two users ----------------------------------------------------------
+
+declare -A user=([cyfrd]=10001 [teller]=10002)
+for service in cyfrd teller; do
+  status=/proc/$(of "$service" '{{.State.Pid}}')/status
+  field() { sed -n "s/^$1:[[:space:]]*//p" "$status" | tr '\t' ' '; }
+  uid=${user[$service]}
+  [ "$(field Uid)" = "$uid $uid $uid $uid" ] || fail "$service runs as $(field Uid)"
+  [ "$(field CapEff)$(field CapPrm)$(field CapBnd)" = "$(printf '0%.0s' {1..48})" ] || fail "$service holds a right"
+  [ "$(field NoNewPrivs) $(field Seccomp)" = '1 2' ] || fail "$service may gain a right, or make any call"
+  [ "$(of "$service" '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}}')" = 'true false' ] || fail "$service can write its root"
+done
+ok 'they are users 10001 and 10002, with no right, and can gain none'
+
+mounts() { of "$1" '{{range .Mounts}}{{.Destination}} {{end}}' | tr ' ' '\n' | sed '/^$/d' | sort | paste -sd ' '; }
+[ "$(mounts cyfrd)" = '/run/cyfr /run/cyfr-edge /srv/cyfr/home' ] || fail "cyfrd has $(mounts cyfrd)"
+[ "$(mounts teller)" = '/run/cyfr /srv/cyfr/teller' ] || fail "the teller has $(mounts teller)"
+
+# The same users, where all three folders are: what stops them is whose they
+# are. That each reads its own is the control.
+as() { # UID SCRIPT
+  docker run --rm --network none --user "$1:10001" --cap-drop ALL --security-opt no-new-privileges \
+    --volume "$tree/deploy/v2/data:/data" "$tools" sh -c "$2" 2>&1
+}
+stands=$(docker run --rm --network none --volume "$tree/deploy/v2/data:/data:ro" "$tools" stat -c '%a %u:%g %n' /data /data/home /data/teller /data/run /data/run/teller.sock)
+[ "$stands" = "711 0:0 /data
+700 10001:10001 /data/home
+700 10002:10001 /data/teller
+1770 0:10001 /data/run
+660 10002:10001 /data/run/teller.sock" ] || fail "the folders are not as they were made: $stands"
+as 10001 'cat /data/home/home.db >/dev/null && ls /data/teller; touch /data/teller/x; rm -f /data/run/teller.sock; test -S /data/run/teller.sock && echo there' >"$tree/home" || true
+as 10002 'cat /data/teller/keyring.json >/dev/null && ls /data/home; cat /data/home/home.json; touch /data/home/x' >"$tree/teller" || true
+[ "$(grep -c 'Permission denied' "$tree/home")" = 2 ] && grep -q 'Operation not permitted' "$tree/home" && grep -qx there "$tree/home" ||
+  fail "the home's user: $(cat "$tree/home")"
+[ "$(grep -c 'Permission denied' "$tree/teller")" = 3 ] && [ "$(wc -l <"$tree/teller")" = 3 ] || fail "the teller's user: $(cat "$tree/teller")"
+ok "neither opens the other's folder, and the home cannot take the teller's socket away"
+
+got=0
+docker run --rm --network none --user 10001:10001 --cap-drop ALL --entrypoint /usr/local/bin/cyfr-teller --volume "$tree/deploy/v2/data:/srv/cyfr" \
+  "$image" --dir /srv/cyfr/teller --socket /run/cyfr/teller.sock --home-uid 10001 >"$tree/same" 2>&1 || got=$?
+[ "$got" = 78 ] || fail "a teller that is the home's user ended with $got: $(cat "$tree/same")"
+ok "a teller that is the home's own user is refused, exit 78"
+
+# --- in three browsers -----------------------------------------------------
+
+if $browsers; then
+  playwright=$(sed -n 's/^PLAYWRIGHT_IMAGE="\(.*\)"$/\1/p' "$root/tests/browser/harness.sh")
+  [ -n "$playwright" ] || fail "tests/browser/harness.sh names no Playwright image"
+  borrow "$playwright"
+  mkdir "$tree/browsers"
+  cp "$root/tests/browser/package.json" "$root/tests/browser/package-lock.json" "$root/scripts/v2/browsers.mjs" "$tree/browsers/"
+  in_playwright() { docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env npm_config_update_notifier=false --volume "$tree/browsers:/browsers" --workdir /browsers "$@"; }
+  in_playwright "$playwright" npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
+  front=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${name}_edge\").IPAddress}}" "${id[caddy]}")
+  in_playwright --network "${name}_edge" --add-host "$host:127.0.0.1" --shm-size 1g "$playwright" \
+    node browsers.mjs "$host" "$front" https://cyfr.run >"$tree/met" 2>&1 || fail "a browser does not meet the home: $(cat "$tree/met")"
+  ok "$(paste -sd ',' "$tree/met" | sed 's/,/, /g')"
+fi
+
+# --- with its Locus --------------------------------------------------------
+
+if [ -n "$locus" ]; then
+  export CYFR_LOCUS_IMAGE=$locus
+  compose --profile locus up --detach --wait --wait-timeout 120 locus-guard locus >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the carried Locus does not start'; }
+  id[locus]=$(container locus)
+  # From the space a process of Locus's is in, found by its command. Its
+  # user would not do: the relay of each runner is the runtime's user too, and
+  # is in the guard's space, from which nobody reaches anything.
+  from_space() { # COMMAND ADDRESS
+    docker run --rm --privileged --pid "container:${id[locus]}" "$tools" sh -c '
+      for process in /proc/[0-9]*; do
+        command=$(tr "\0" " " <"$process/cmdline" 2>/dev/null) || continue
+        case ${command#/usr/local/bin/} in
+          "$1 "*) exec nsenter -t "${process#/proc/}" -n wget -T 5 -S -O /dev/null "http://$2/" 2>&1 ;;
+        esac
+      done
+      echo "no process is $1"' sh "$1" "$2" || true
+  }
+  api=$CYFR_NET.2:4300 role='cyfr-locus role runtime' keeper='cyfr-locus serve'
+  answered=$(from_space "$role" "$api")
+  grep -q 'HTTP/1.1 [1-5]' <<<"$answered" || fail "the home does not answer the runtime: $answered"
+  refused() { # COMMAND ADDRESS
+    answered=$(from_space "$1" "$2")
+    grep -q "can't connect\|timed out" <<<"$answered" || fail "$1 reaches $2: $answered"
+  }
+  refused "$keeper" "$api"
+  refused "$role" "$CYFR_NET.2:4000"
+  refused "$role" "$CYFR_NET.130:4300"
+  ok 'the carried Locus and its guard are healthy, and the runtime reaches the home where it calls it and nowhere else'
+fi
+
+# --- and the teller comes back cold ---------------------------------------
+
+first=$(of teller '{{.State.StartedAt}}')
+again() { [ "$(of teller '{{.RestartCount}}')" -ge 1 ] && [ "$(of teller '{{.State.Running}} {{.State.StartedAt}}')" != "true $first" ] && [ "$(of teller '{{.State.Running}}')" = true ]; }
+until_so 'the teller ended once it was idle, and was started again' 90 again
+[ "$(of teller '{{.State.ExitCode}}')" = 0 ] || fail "the teller ended with $(of teller '{{.State.ExitCode}}')"
+loopback || fail 'the home does not answer once its teller was started again'
+ok 'the teller ended when it was idle and is there again, and the home answers'
+
+compose stop cyfrd >/dev/null 2>&1
+[ "$(of cyfrd '{{.State.ExitCode}}')" = 0 ] || fail "cyfrd closed with $(of cyfrd '{{.State.ExitCode}}')"
+compose start cyfrd >/dev/null 2>&1
+until_so 'the home opens again, with the teller that was started again' 30 loopback
+ok 'the home closes with 0 and opens again with the cold teller'

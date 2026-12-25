@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 suites
+
+# The checks that take longer than a pull request waits for, each defined
+# here once. v2-kernel-fortress.yml calls it with those a change needs, and
+# v2-full.yml with every one, on both architectures. A job runs when its word
+# is in `suites`:
+#
+#   workspace   every crate, and a release's own build of them
+#   keeper      the carried keeper
+#   runner      the carried runner
+#   codex       the carried command line, as V2 builds it
+#   hostd       the stand-in for the hosting daemon, with the race detector
+#   stack       a home's image, and its two programs as two users
+#   prism-rings   what each ring of Prism is kept from, in three browsers
+#   locus       the carried Locus image: its runtime's suite, and beside a home
+#   slice       the slice's proof: a person, a home and its Locus, whole
+#
+# scripts/v2/measure reads how long a run took from its steps, by the first
+# word of each one's name: Set, Compile, Lint, Check or Test.
+
+on:
+  workflow_call:
+    inputs:
+      suites:
+        description: The suites to run, by their words
+        type: string
+        required: true
+      runner:
+        description: The machine they run on
+        type: string
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  workspace:
+    name: The whole workspace
+    if: contains(inputs.suites, 'workspace')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    # The linker main's cache was built with (v2-fast-product.yml): with
+    # another, Cargo builds everything again.
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - &rust
+        name: Set up the Rust release rust-toolchain.toml names
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+
+      # What main last built of this lockfile with this release of Rust.
+      - name: Set out Cargo's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: v2-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: v2-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+
+      - name: Check the generated files and what the workspace is held to
+        run: |
+          cargo run --locked --quiet -p contracts-gen -- check
+          cargo run --locked --quiet -p workspace-check -- deps
+
+      - name: Lint every crate
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Compile every test
+        run: cargo test --locked --workspace --no-run
+
+      - name: Test every crate
+        run: cargo test --locked --workspace
+
+      - name: Compile what a release has
+        run: cargo check --locked --release -p cyfrd -p teller
+
+      - name: Check that no crate builds for a release with its test doubles
+        run: scripts/v2/release-guards.sh
+
+  keeper:
+    name: Carried, the keeper
+    if: contains(inputs.suites, 'keeper')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/locus/keeper
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - name: Set up squashfs-tools and bubblewrap, which its device's tests run
+        run: |
+          ../../../scripts/ci/retry.sh sudo apt-get update
+          ../../../scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends squashfs-tools bubblewrap
+
+      - name: Lint the keeper
+        run: go vet ./...
+
+      - name: Test the keeper
+        run: go test -count=1 ./...
+
+  runner:
+    name: Carried, the runner
+    if: contains(inputs.suites, 'runner')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+
+      # test.yml keeps this cache; it is only read here.
+      - name: Set out the runner's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
+
+      - name: Test the runner
+        run: scripts/runner.sh check
+
+  codex:
+    name: Carried, the command line
+    if: contains(inputs.suites, 'codex')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Lint the command line as V2 builds it
+        run: go vet -tags cyfr_v2 ./...
+
+      - name: Test the command line as V2 builds it
+        run: go test -tags cyfr_v2 -count=1 ./...
+
+  hostd:
+    name: The hosting daemon's stand-in
+    if: contains(inputs.suites, 'hostd')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: scripts/v2/measure/hosting/hostd/go.mod
+          cache: false
+
+      - name: Test it with the race detector
+        run: scripts/v2/hostd.sh
+
+  stack:
+    name: A home's image, and its two users
+    if: contains(inputs.suites, 'stack')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Compile the image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test it as it is deployed, and in three browsers
+        run: scripts/v2/stack-smoke.sh --image cyfrd:ci --browsers
+
+  rings:
+    name: Prism's rings, in three browsers
+    if: contains(inputs.suites, 'prism-rings')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - *checkout
+
+      - name: Test that no ring reaches what is another's
+        run: scripts/v2/rings.sh
+
+  locus:
+    name: Carried, the Locus image
+    if: contains(inputs.suites, 'locus')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test the runtime role's kills, bounds, settlement and cleanup
+        run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
+
+      - name: Test that each runner has namespaces of its own
+        run: python3 -I tests/locus-runtime-image/namespace.py cyfr-locus:ci
+
+      - name: Test that no runner keeps a credential
+        run: python3 tests/locus-runtime-image/canary.py cyfr-locus:ci
+
+      - name: Test a home with its Locus and its guard
+        run: scripts/v2/stack-smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
+
+  slice:
+    name: The slice, whole
+    if: contains(inputs.suites, 'slice')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up Prism's packages
+        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+
+      - name: Test the slice
+        run: node scripts/v2/slice-proof/proof.mjs
