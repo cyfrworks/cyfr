@@ -5,7 +5,9 @@
 //! own store. Its runs go as a test says, and its Gate holds each step to
 //! those rows.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
 use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
@@ -282,26 +284,39 @@ impl From<ThreadRef> for Named {
     }
 }
 
-/// Polls `work` until it waits for something that has not happened.
-pub(crate) async fn until_it_waits<T>(work: &mut BoxFuture<'static, T>) -> Option<T> {
-    let mut quiet = 0;
-    // A store answers from a thread of its own, some time after it is asked.
-    while quiet < 20 {
-        tokio::select! {
-            biased;
-            done = &mut *work => return Some(done),
-            () = tokio::time::sleep(std::time::Duration::from_millis(1)) => quiet += 1,
-        }
+/// Whether whatever a future waits for has come since it was last asked.
+#[derive(Default)]
+struct Woken(AtomicBool);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
     }
-    None
+}
+
+/// Goes on with `work` until it ends, or waits for something that has not
+/// happened: a home in memory has done all it was asked by then.
+pub(crate) async fn until_it_waits<T>(work: &mut BoxFuture<'_, T>) -> Option<T> {
+    let woken = Arc::new(Woken::default());
+    let waker = Waker::from(woken.clone());
+    loop {
+        if let Poll::Ready(done) = work.as_mut().poll(&mut Context::from_waker(&waker)) {
+            return Some(done);
+        }
+        if !woken.0.swap(false, Ordering::Relaxed) {
+            return None;
+        }
+        // Its runtime lets a task do only so much at once.
+        tokio::task::yield_now().await;
+    }
 }
 
 /// The items that are there, in a word each.
 pub(crate) async fn waiting(events: &mut Source<Event<ThreadEvent>>) -> Vec<(u64, String)> {
     let mut read = Vec::new();
     loop {
-        let next = tokio::time::timeout(std::time::Duration::from_millis(20), events.next());
-        let Ok(Some(Event { seq, data })) = next.await else {
+        let mut next: BoxFuture<'_, _> = Box::pin(events.next());
+        let Some(Some(Event { seq, data })) = until_it_waits(&mut next).await else {
             return read;
         };
         let said = match data {
