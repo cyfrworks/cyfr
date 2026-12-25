@@ -253,7 +253,14 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
 
 test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async () => {
   const { key: _, intake } = await teller();
-  for (const cancelAt of ["intake", "sealing"] as const) {
+  // Cancelled by its button, by Escape as the browser tells of it, or already closed by Escape before anything was told.
+  const cancels: Record<string, (dialog: FakeElement, button: (label: string) => FakeElement) => void> = {
+    button: (_, button) => button("Cancel").click(),
+    escape: (dialog) => void dialog.dispatch("cancel"),
+    closed: (dialog) => void (dialog.open = false),
+  };
+  for (const [cancelAt, how] of (["intake", "sealing"] as const).flatMap((at) => Object.keys(cancels).map((how) => [at, how] as const))) {
+    const cancel = cancels[how]!;
     const { forms, dialog, home, submit, button, ops } = forms_();
     const filled = forms.secret();
     const [name, secret, hosts] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
@@ -262,15 +269,17 @@ test("a secret form that is cancelled sends no secret, whether its key was being
     hosts.value = "api.openai.com";
     submit();
     const asked = home.sent.at(-1) as Json;
-    if (cancelAt === "intake") button("Cancel").click();
+    if (cancelAt === "intake") cancel(dialog, button);
     home.say({ t: "ret", id: asked.id, ok: { intake } });
     // The answer is read and the seal begun in the same turn: the cancel comes while it is made.
     await Promise.resolve();
-    if (cancelAt === "sealing") button("Cancel").click();
-    assert.deepEqual(await filled, { state: "closed" });
+    if (cancelAt === "sealing") cancel(dialog, button);
     await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.deepEqual(ops(), ["vault.intake"], cancelAt);
-    assert.deepEqual([dialog.open, secret.value, name.value], [false, "", ""], cancelAt);
+    assert.deepEqual(ops(), ["vault.intake"], `${cancelAt}, ${how}`);
+    // The browser tells of the close in the end, where it had not yet: the form is ended, and its fields are empty.
+    dialog.dispatch("close");
+    assert.deepEqual(await filled, { state: "closed" });
+    assert.deepEqual([dialog.open, secret.value, name.value], [false, "", ""], `${cancelAt}, ${how}`);
   }
 });
 

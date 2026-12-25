@@ -97,7 +97,10 @@ test("a message that is none of the application's is never carried, and one that
     { t: "sub", id: 2, stream: "thread.events", args: {} },
     { t: "sub", id: 3, stream: "thread.events", args: {}, credit: 4, cursor: "last" },
     { t: "sub", id: 4, stream: "thread.events", args: {}, credit: 4, cursor: "012" },
-    { t: "sub", id: 5, stream: "thread.events", args: {}, credit: 4, cursor: -1 },
+    { t: "sub", id: 5, stream: "thread.events", args: {}, credit: 4, cursor: 12 },
+    { t: "sub", id: 10, stream: "thread.events", args: {}, credit: 4, cursor: "18446744073709551616" },
+    { t: "sub", id: 11, stream: "thread.events", args: {}, credit: 4, cursor: "99999999999999999999" },
+    { t: "sub", id: 12, stream: "thread.events", args: {}, credit: 4, cursor: "-1" },
     { t: "sub", id: 6, stream: "thread.events", args: {}, credit: 2 ** 32 },
     { t: "sub", id: 7, stream: "thread.events", args: { n: 10n }, credit: 4 },
     { t: "sub", id: 8, stream: "thread.events", args: { half: "\ud83d" }, credit: 4 },
@@ -116,13 +119,13 @@ test("a message that is none of the application's is never carried, and one that
   // Each call among them is told so, and each stream ended: nothing waits for an answer that never comes.
   const rets = told.filter((message) => message.t === "ret") as Json[];
   assert.deepEqual(rets.map(({ id, refusal }) => [id, refusal.class, refusal.reason, refusal.stage]), Array(6).fill([1, "invalid_argument", "malformed", "surface"]));
-  assert.deepEqual(told.filter((message) => message.t !== "ret"), [2, 3, 4, 5, 6, 7, 8].map((id) => ({ t: "end", id, reason: "refused" })));
+  assert.deepEqual(told.filter((message) => message.t !== "ret"), [2, 3, 4, 5, 10, 11, 12, 6, 7, 8].map((id) => ({ t: "end", id, reason: "refused" })));
   assert.deepEqual(sent(), []);
 
-  // What a home reads as a place is carried as it is: a number, or its digits.
-  bridge.heard({ t: "sub", id: 20, stream: "thread.events", args: { thread: "t" }, credit: 2 ** 32 - 1, cursor: 0 });
-  bridge.heard({ t: "sub", id: 21, stream: "thread.events", args: { thread: "t" }, credit: 0, cursor: "12" });
-  assert.deepEqual(sent().map(({ cursor, credit }) => [cursor, credit]), [[0, 2 ** 32 - 1], ["12", 0]]);
+  // A place is the digits of a number a home counts in 64 bits, from the first to the last of them, and is carried as it is.
+  bridge.heard({ t: "sub", id: 20, stream: "thread.events", args: { thread: "t" }, credit: 2 ** 32 - 1, cursor: "0" });
+  bridge.heard({ t: "sub", id: 21, stream: "thread.events", args: { thread: "t" }, credit: 0, cursor: "18446744073709551615" });
+  assert.deepEqual(sent().map(({ cursor, credit }) => [cursor, credit]), [["0", 2 ** 32 - 1], ["18446744073709551615", 0]]);
 });
 
 test("no form is opened over a card that waits, whoever asks", async () => {

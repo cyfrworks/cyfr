@@ -173,7 +173,7 @@ test("credit is counted as the home counts it, and never past that", () => {
 });
 
 test("an answer that says both what was done and why not says nothing, and what the home leaves out is not made up", async () => {
-  const { sync, home, told } = wired();
+  const { sync, home, clock, told } = wired();
   const heard: unknown[] = [];
   sync.start();
   home.greet();
@@ -185,9 +185,16 @@ test("an answer that says both what was done and why not says nothing, and what 
   const id = sync.sub("thread.events", { thread: "t" }, { ev: (seq, data) => heard.push([seq, data]), end() {} }, 4);
   home.say({ t: "ev", id, seq: 1 });
   home.say({ t: "ev", id, seq: 2, data: null });
+  // A place is a number or its digits, as far as 64 bits count: what is neither is no item, and moves no cursor.
+  for (const seq of ["18446744073709551616", "012", "last", "", -1, 1.5, 2 ** 53, null]) home.say({ t: "ev", id, seq, data: "none" });
+  home.say({ t: "ev", id, seq: "18446744073709551615", data: "last" });
   home.say({ t: "frame", frame_id: "frm_1" });
   home.say({ t: "frame", frame_id: "frm_1", msg: null });
-  assert.deepEqual([heard, told.frames], [[[2, null]], [["frm_1", null]]]);
+  assert.deepEqual([heard, told.frames], [[[2, null], ["18446744073709551615", "last"]], [["frm_1", null]]]);
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.equal(home.sent.at(-1)?.cursor, "18446744073709551615");
 });
 
 test("the cards are asked for before every other stream, whenever each was opened", () => {

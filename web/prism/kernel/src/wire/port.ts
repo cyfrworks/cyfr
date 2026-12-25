@@ -15,7 +15,7 @@ export type FrameBinding = "tincture" | { thread: string } | { shared: string };
 /** The application to the kernel. */
 export type ToKernel =
   | { t: "op"; id: number; op: string; args: object; idem: string }
-  | { t: "sub"; id: number; stream: string; args: object; cursor?: string | number; credit: number }
+  | { t: "sub"; id: number; stream: string; args: object; cursor?: string; credit: number }
   | { t: "unsub"; id: number }
   | { t: "credit"; id: number; n: number }
   | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
@@ -72,8 +72,8 @@ function isRect(value: unknown): value is Rect {
   );
 }
 
-/** A place in a stream as the home reads one: a number, or the digits of one written the one way. */
-const place = (value: unknown) => count(value) || (typeof value === "string" && /^(0|[1-9]\d{0,18})$/.test(value));
+/** A place in a stream as text: the digits of a number the home counts in 64 bits, written the one way. */
+export const place = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value) && BigInt(value) < 2n ** 64n;
 /** Credit as the home counts it. */
 const credit = (value: unknown) => count(value) && value <= 0xffff_ffff;
 const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;

@@ -213,30 +213,40 @@ test("a confirmation an app's request raised is signed in any tab, settled, and 
   assert.equal(home.sent.some(({ t }) => t === "call"), false);
 });
 
-test("back from the page a card was left for to be signed, the card is answered again", () => {
+test("a card left to be signed is held to nothing: come back to, or its leaving stopped, it is answered again", async () => {
   const { layer, button, home, left, confirmations, wait } = layered();
   void confirmations.call("vault.put", { entry: "e" }, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
-  return settle().then(() => {
-    layer.take(fresh);
-    wait(GUARD_MS);
-    button("Sign").click();
-    assert.equal(left.length, 1);
-    // The browser kept this page as it was left, and shows it again: as it stood, no answer was taken any more.
-    button("Cancel").click();
-    button("Sign").click();
-    assert.deepEqual([left.length, home.sent.filter(({ op }) => op === "system.settle").length], [1, 0]);
+  await settle();
+  layer.take(fresh);
+  wait(GUARD_MS);
+  button("Sign").click();
+  assert.equal(left.length, 1);
 
-    layer.rearm(true);
-    button("Sign").click();
-    assert.equal(left.length, 1, "an approving answer waits its guard anew");
-    wait(GUARD_MS);
-    button("Sign").click();
-    assert.equal(left.length, 2);
-    layer.rearm(true);
-    button("Cancel").click();
-    assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
-  });
+  // The page is still here: its loading was stopped, or the browser kept it and shows it again.
+  // Signing again waits its guard anew, and cancelling is taken at once.
+  button("Sign").click();
+  wait(GUARD_MS - 1);
+  button("Sign").click();
+  assert.equal(left.length, 1);
+  wait(1);
+  button("Sign").click();
+  assert.equal(left.length, 2);
+  layer.rearm();
+  button("Cancel").click();
+  assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
+});
+
+test("a card that no longer waits is taken down, whatever its last word leaves out", () => {
+  const { layer, dialog } = layered();
+  for (const card of [ask, request]) {
+    for (const state of ["settled", "withdrawn", "expired"]) {
+      layer.take(card);
+      assert.equal(dialog.open, true);
+      layer.take({ ...card, state, verdicts: [], payload: undefined });
+      assert.equal(dialog.open, false, `${card.kind} ${state}`);
+    }
+  }
 });
 
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {

@@ -164,7 +164,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   if (browser.unlocking) {
     // A device's shell sent its browser here with a ticket: 32 bytes, used once and never kept. Whatever this tab
     // had left for is dropped, so the ticket goes to no other door, and one that is refused opens no older session.
+    // Nor is what it kept of whoever was here before kept for whoever the ticket lets in.
     handoff = undefined;
+    forms.clear();
+    confirmations.clear();
     const ticket = browser.fragment();
     const form = `${new URLSearchParams({ ticket })}`;
     const unlocked = fromBase64Url(ticket)?.length === 32 && ticket.length === 43 && (await browser.post("/auth/device/complete", "application/x-www-form-urlencoded", form))?.ok;

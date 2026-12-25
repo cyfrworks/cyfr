@@ -229,9 +229,11 @@ test("a ticket goes to its own door whatever the tab had left for, and one that 
     const store = new FakeStore();
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
     store.setItem("cyfr.handoff", JSON.stringify(handoff));
+    store.setItem("cyfr.entries", JSON.stringify([{ entry: "e", name: "Telegram bot", kind: "chat" }]));
     const kernel = await document_({ store, unlocking: true, fragment: ticket });
     assert.deepEqual(kernel.posts, [["/auth/device/complete", "application/x-www-form-urlencoded", `ticket=${ticket}`]], handoff.kind);
-    assert.equal(store.getItem("cyfr.handoff"), null);
+    // Nothing the tab kept of whoever was here before is there for whoever the ticket lets in.
+    assert.deepEqual([...store.held], []);
     kernel.home.greet();
     await settle();
     assert.equal(kernel.home.sent.some(({ t }) => t === "call"), false, handoff.kind);

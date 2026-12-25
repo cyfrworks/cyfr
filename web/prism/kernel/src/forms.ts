@@ -39,6 +39,8 @@ export class Forms {
     [this.#confirmations, this.#store] = [confirmations, store];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.#end("closed")));
+    // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
+    this.dialog.addEventListener("cancel", () => this.#end("closed"));
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
   }
 
@@ -157,7 +159,7 @@ export class Forms {
     if (again) restart.addEventListener("click", again);
     const more = again ? [restart] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, status, el("div", { class: "answers" }, close, ...more));
-    const live = () => this.#open?.form === form;
+    const live = () => this.#open?.form === form && this.dialog.open;
     close.addEventListener("click", () => void (live() && this.#end("closed")));
     form.addEventListener("submit", (event) => {
       event.preventDefault();

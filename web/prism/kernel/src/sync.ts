@@ -10,7 +10,7 @@
 // asked is asked again as it was, lane 0 first.
 
 import { utf8 } from "./bytes.ts";
-import { isObject } from "./wire/port.ts";
+import { count, isObject, place } from "./wire/port.ts";
 import { type Call, type Rejection, readRejection } from "./wire/rejection.ts";
 
 export type Socket = { send(text: string): void; close(): void };
@@ -266,7 +266,7 @@ export class Sync {
       case "ev": {
         const stream = this.#streams.get(id);
         const seq = frame.seq;
-        if (!stream || (typeof seq !== "string" && typeof seq !== "number") || !("data" in frame)) return;
+        if (!stream || !(count(seq) || place(seq)) || !("data" in frame)) return;
         if (stream.credit === 0) {
           // The home sends against credit alone. What comes past it is not the stream as it was asked for.
           this.unsub(id);

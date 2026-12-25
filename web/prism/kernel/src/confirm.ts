@@ -26,13 +26,16 @@ export const ONCE: ReadonlySet<string> = new Set(["channel.pair"]);
 /**
  * The origin of the account's pages a kernel document names as its directory,
  * or "" when it names none the CYFR app would take either: an `https` address
- * written the one way, with no credentials, query or fragment. A home tried on
- * one machine may name plain `http` at `127.0.0.1`.
+ * written the one way, with no credentials, query or fragment, and no slash
+ * at its end. Only a kernel document that is itself served over plain `http`
+ * at `127.0.0.1`, a home tried on one machine, may name plain `http` there:
+ * `kernel` is the origin of the kernel document.
  */
-export function pagesOf(directory: string): string {
+export function pagesOf(directory: string, kernel: string): string {
   const url = URL.canParse(directory) ? new URL(directory) : undefined;
-  const safe = url?.protocol === "https:" || (url?.protocol === "http:" && url.hostname === "127.0.0.1");
-  const plain = url && !url.username && !url.password && !url.search && !url.hash && !directory.endsWith("#") && !directory.endsWith("?");
+  const local = (origin: string) => /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin);
+  const safe = url?.protocol === "https:" || (url !== undefined && local(kernel) && local(url.origin));
+  const plain = url && !url.username && !url.password && !url.search && !url.hash && !/[#?/]$/.test(directory);
   return safe && plain && (url.pathname === "/" ? url.origin : url.href) === directory ? url.origin : "";
 }
 

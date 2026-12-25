@@ -25,7 +25,7 @@ void boot({
   },
   clock: { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as number) },
   store: sessionStorage,
-  pages: pagesOf(directory),
+  pages: pagesOf(directory, location.origin),
   leave: (url) => location.assign(url),
   fragment() {
     const fragment = location.hash.slice(1);
@@ -43,6 +43,5 @@ void boot({
   // A card that moved, or that its person could not see, is not answered at once.
   addEventListener("resize", () => layer.rearm());
   document.addEventListener("visibilitychange", () => layer.rearm());
-  // Back from the page a card was left for to be signed, as the browser kept this one: the card is answered again.
-  addEventListener("pageshow", (event) => void (event.persisted && layer.rearm(true)));
+  addEventListener("pageshow", () => layer.rearm());
 });

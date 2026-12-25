@@ -77,7 +77,8 @@ export function readCard(value: unknown): Card | undefined {
     // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done,
     // nor an app's request that does not name its app, its operation and what exactly it would send.
     (offered.includes("sign") ? said(signing) : signing === undefined) &&
-    ((kind !== "ask" && kind !== "frame_request") || said(payload)) &&
+    // One that no longer waits needs none of it to be taken down.
+    ((kind !== "ask" && kind !== "frame_request") || said(payload) || (state !== "open" && state !== "left")) &&
     (kind !== "frame_request" || (said(app) && said(operation))) &&
     Array.isArray(facts) &&
     facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean");
@@ -123,13 +124,8 @@ export class SystemLayer {
     this.#draw();
   }
 
-  /**
-   * The card moved, was out of sight or was uncovered: its approving answers
-   * wait anew. `back` from the page it was left for to be signed, it is
-   * answered again as if it had not been.
-   */
-  rearm(back = false): void {
-    if (back) this.#busy = false;
+  /** The card moved, was out of sight, was uncovered or was come back to: its approving answers wait anew. */
+  rearm(): void {
     this.#armedAt = this.#answers.now() + GUARD_MS;
   }
 
@@ -187,14 +183,12 @@ export class SystemLayer {
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
     if (this.#busy || (!safe(verdict) && this.#answers.now() < this.#armedAt)) return;
-    this.#busy = true;
     if (verdict === "sign") {
-      const why = this.#answers.sign(card);
-      if (why === undefined) return;
-      this.#busy = false;
-      status.textContent = why;
-      return;
+      // Leaving to sign holds the card to nothing: left, kept by the browser or stopped as it loads, it is answered again, its guard begun anew.
+      this.rearm();
+      return void (status.textContent = this.#answers.sign(card) ?? "");
     }
+    this.#busy = true;
     const outcome = await this.#answers.settle(card, verdict);
     if (this.#shown !== card) return;
     this.#busy = false;
