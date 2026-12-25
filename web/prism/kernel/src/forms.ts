@@ -96,7 +96,7 @@ export class Forms {
       [field("What", what), field("With", audience), field("Who, or which thread", who)],
       () => {
         const named = who.value.trim();
-        const whom = audience.value === "everyone" ? "everyone" : audience.value === "thread" ? { thread: named } : { person: named };
+        const whom = audience.value === "everyone" ? { everyone: {} } : audience.value === "thread" ? { thread: named } : { person: named };
         return this.#confirmations.call("share.create", { subject: what.value.trim(), audience: whom });
       },
     );

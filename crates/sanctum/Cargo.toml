@@ -32,3 +32,4 @@ prima = { workspace = true, features = ["testkit"] }
 sanctum = { workspace = true, features = ["testkit"] }
 static_assertions.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util"] }
+trybuild.workspace = true

@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: session
+owner: sanctum
+
+operations:
+  # Signing out. The answer comes with the cookie cleared.
+  session.end:
+    summary: Sign out of this CYFR here.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      ended: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Sign out
+
+  # A device locks the session it unlocked. It signed the lock when it
+  # unlocked, so that whoever holds the device can end what it began.
+  session.lock:
+    summary: Lock the session a device of yours unlocked.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [proof]
+      properties:
+        # The lock the device signed when it unlocked the session.
+        proof: { type: string, minLength: 1, maxLength: 4096 }
+    answers:
+      locked: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Lock

@@ -10,6 +10,26 @@ pub(super) mod system {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::SystemHandlers> = owners.sanctum.clone();
         table
+            .operation::<
+                ::sanctum::ops::SystemAnswers,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.answers(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::sanctum::ops::SystemForget,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.forget(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::sanctum::ops::SystemSettle,
             >(
@@ -41,6 +61,8 @@ pub(super) mod system {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::SystemAnswers>().await;
+        held.operation::<::sanctum::ops::SystemForget>().await;
         held.operation::<::sanctum::ops::SystemSettle>().await;
         held.stream::<::sanctum::ops::SystemCards>().await;
     }

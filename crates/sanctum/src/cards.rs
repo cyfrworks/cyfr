@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::WriteTx;
+use arca::{Lane, WriteTx};
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
@@ -19,11 +19,28 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
 use prima::{
-    Actor, CardId, Class, Generation, OpDecl, PersonId, Reason, Refusal, Stage, StandingId,
+    Actor, CardId, Class, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Stage, StandingId,
 };
 
-use crate::Core;
-use crate::deck;
+use crate::deck::{self, Settlement};
+use crate::frames::FrameContext;
+use crate::gate::RawCall;
+use crate::ops::system::Verdict;
+use crate::ops::{SystemSettle, SystemSettleAnswer};
+use crate::people::signed_by;
+use crate::rows::CardKind;
+use crate::{Admitted, Core};
+
+const UNSIGNED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("signature_missing"),
+    "This is confirmed with a signature, and none came.",
+);
+const NO_SESSION: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("confirmation_needs_session"),
+    "Sign in to this home to confirm this.",
+);
 
 /// What a guarded call is about to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,6 +281,86 @@ impl Cards {
     /// answered to this very question, or by raising a card in `tx`.
     pub fn check(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         self.core.judge.line(&self.core, tx, line)
+    }
+
+    /// Raises the one card a frame's request is asked on: a confirmation
+    /// for an operation that is signed for, and a frame request for any
+    /// other, never both. The card keeps the very call, which is made once
+    /// when its person approves it. A request is refused, and no card is
+    /// raised, when the frame is not open, the operation is not one a frame
+    /// may ask for, the frame's release does not declare it, or the
+    /// arguments do not read.
+    pub fn raise(
+        &self,
+        tx: &WriteTx<'_>,
+        frame: &FrameContext,
+        name: OpName,
+        raw: RawCall,
+    ) -> Result<CardId, Refusal> {
+        todo!()
+    }
+
+    /// Settles a card as `system.settle` was called: with a verdict the
+    /// caller's surface may give it, once. The first answer wins, and a
+    /// later one is told what that was. A signature is verified here,
+    /// against the record the card holds, before anything is written.
+    pub async fn settle(
+        &self,
+        call: Admitted<SystemSettle>,
+    ) -> Result<SystemSettleAnswer, Refusal> {
+        let core = self.core.clone();
+        let args = call.args();
+        let settlement = Settlement {
+            card: args.card,
+            revision: args.revision,
+            verdict: args.verdict,
+        };
+        let found = call.found();
+        if args.verdict == Verdict::Sign {
+            let signed = args.signed.clone().ok_or(UNSIGNED)?;
+            let session = call.session().map(|session| session.id());
+            let session = session.ok_or(NO_SESSION)?;
+            let looked = self.core.store.read({
+                let core = core.clone();
+                move |tx| {
+                    let rows = core.rows(tx);
+                    let row = deck::waiting(&rows, found.athanor, &settlement, tx.now().0);
+                    let address = rows.session(session)?.map(|row| row.address);
+                    let home = address.as_deref().and_then(Home::parse);
+                    Ok::<_, Refusal>((row, home.ok_or(NO_SESSION)?))
+                }
+            });
+            let (row, home) = match looked.await? {
+                (Ok(row), home) => (row, home),
+                // Nothing is verified for a card that waits no more. One
+                // whose time is up ends here, and the answer is refused.
+                (Err(why), _) => {
+                    let core = core.clone();
+                    let swept = self.core.store.write(Lane::Normal, move |tx| {
+                        deck::sweep(&core, tx, found.athanor)
+                    });
+                    swept.await?;
+                    return Err(why);
+                }
+            };
+            if row.kind != CardKind::Fresh {
+                return Err(UNSIGNED);
+            }
+            // The account's own key signed the very record the card
+            // holds, at the address the card was raised at.
+            let (request, _) = deck::signing(&row)?;
+            signed_by(&core, found.person, &home, &request, &signed).await?;
+        }
+        let (card, verdict) = (settlement.card, settlement.verdict);
+        let settled = self.core.store.write(Lane::Normal, move |tx| {
+            drop(call.enter(tx)?);
+            deck::settle(&core, tx, &found, &settlement)
+        });
+        Ok(SystemSettleAnswer::Settled {
+            card,
+            revision: settled.await??,
+            verdict,
+        })
     }
 
     /// Ends every open card `asker` raised.

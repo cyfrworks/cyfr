@@ -232,7 +232,7 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
   // A shared thread's members, and everyone: one audience each, and no name where everyone is meant.
   for (const [kind, named, sent] of [
     ["thread", "thr_01a09fee-045b-770b-b745-a62792bb8798", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }],
-    ["everyone", "left over", "everyone"],
+    ["everyone", "left over", { everyone: {} }],
   ] as const) {
     void forms.share();
     const [subject, name] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];

@@ -1,0 +1,171 @@
+{
+  "$comment": "Who may do what in a home, as tables: the one place each rule of authority is written, which crates/sanctum compiles in and decides by, contracts/gen holds the catalog to, and the authority-plane suite holds a home to. Nothing here is a default: what a table does not list is refused. callers are the kinds of caller the Gate meets, each with the plane it calls from, the caller classes of the catalog that admit it, the standing whose ceiling holds it and the surface it answers a card from. scopes are whose rows a call reaches under each scope of the catalog, what its caller needs for that, and the class of the refusal without it: an administrator is no more seated than anyone, and one who is not seated is told what one is told of a thread that is not there. ceilings are the most each kind of standing does, whatever its person may: operations and streams are names, or any for whatever its effects allow, effects are the effects of the catalog an operation of it may have, of which a key holds those it was made with, and home is whether it reaches the home's own scope. A schedule, a webhook and a feed call nothing by name: what each starts is started by its owner under Standings::hold. refusals are the class a call is refused with at each step: who_nobody is of a caller who is nobody where somebody is asked for, fresh of a change that waits for its signature, fresh_unsigned of one whose caller can sign for nothing, and verdict of an answer its surface may not give. lines are the kinds of guarded call, each with the card it is asked on and what a standing answer to it names. cards are the kinds of card, with who raises each. settlements are every legal answer to a card, as a card, a surface and a verdict: when names what else has to be so, and depleted says whether it is taken while the home's storage is depleted, always, never, or reducing where the change the card is for only takes authority away. frame_requests are what a frame's request is held to, in order, and the card it is asked on with a row of the confirmation table and without one. fresh is the confirmation table: each row by the word a catalog file and a signed record name it with, the change of SECURITY.md §6.2 it guards, and every operation that is signed for under it, with whether the kernel alone sends it. An operation of a family nobody has written yet is named here all the same, and is refused when it arrives without its row. kernel_only is what else the kernel alone sends or reads, and admitting the families whose every operation of these verbs is the kernel's too. machines are the states of a standing, a share and a card, and every move between them.",
+  "callers": [
+    {"kind": "anonymous", "plane": "external", "classes": ["anonymous"], "standing": null, "surface": null},
+    {"kind": "session", "plane": "external", "classes": ["anonymous", "any", "person"], "standing": null, "surface": "kernel"},
+    {"kind": "device", "plane": "external", "classes": ["anonymous", "any", "person"], "standing": null, "surface": "kernel"},
+    {"kind": "key", "plane": "external", "classes": ["anonymous", "any", "key"], "standing": "key", "surface": "key"},
+    {"kind": "channel", "plane": "external", "classes": ["anonymous", "any", "key"], "standing": "channel", "surface": "channel"},
+    {"kind": "run", "plane": "run", "classes": ["anonymous", "any", "key", "person"], "standing": null, "surface": null},
+    {"kind": "turn", "plane": "turn", "classes": ["anonymous", "any", "key", "person"], "standing": null, "surface": null}
+  ],
+  "scopes": [
+    {"scope": "athanor", "reaches": "own", "needs": null, "without": null},
+    {"scope": "shared", "reaches": "shared_thread", "needs": "seat", "without": "not_found"},
+    {"scope": "thread", "reaches": "own_or_shared_thread", "needs": "seat_where_shared", "without": "not_found"},
+    {"scope": "home", "reaches": "home", "needs": "administrator", "without": "forbidden"},
+    {"scope": "none", "reaches": "nothing", "needs": null, "without": null}
+  ],
+  "ceilings": [
+    {"standing": "key", "operations": "any", "streams": "any", "effects": ["destructive", "execute", "external", "read", "write"], "home": false},
+    {"standing": "channel", "operations": ["message.send", "system.settle", "thread.stop"], "streams": ["system.cards", "thread.events"], "effects": ["read", "write"], "home": false},
+    {"standing": "schedule", "operations": [], "streams": [], "effects": [], "home": false},
+    {"standing": "webhook", "operations": [], "streams": [], "effects": [], "home": false},
+    {"standing": "feed", "operations": [], "streams": [], "effects": [], "home": false}
+  ],
+  "refusals": {
+    "known": "not_found",
+    "shaped": "invalid_argument",
+    "who_nobody": "unauthenticated",
+    "who": "forbidden",
+    "whose": "unauthenticated",
+    "may": "forbidden",
+    "fresh": "confirmation_required",
+    "fresh_unsigned": "forbidden",
+    "verdict": "forbidden"
+  },
+  "lines": [
+    {"line": "aloud", "card": "line", "standing_answer": ["source", "shared_thread", "caller", "audience"], "any_caller": null},
+    {"line": "ask", "card": "ask", "standing_answer": ["action", "caller"], "any_caller": "question_always_any"},
+    {"line": "credential", "card": "line", "standing_answer": ["entry_or_share", "destination", "caller"], "any_caller": null},
+    {"line": "http", "card": "line", "standing_answer": ["host", "caller", "manifest"], "any_caller": null},
+    {"line": "secret", "card": "line_secret", "standing_answer": ["entry", "field", "caller"], "any_caller": null},
+    {"line": "storage", "card": "line", "standing_answer": ["path_prefix", "action", "caller"], "any_caller": null},
+    {"line": "tool", "card": "line", "standing_answer": ["tool", "caller"], "any_caller": null}
+  ],
+  "cards": [
+    {"card": "line", "kind": "line", "raised_by": ["aqua", "opus"]},
+    {"card": "line_secret", "kind": "line", "raised_by": ["opus"]},
+    {"card": "ask", "kind": "ask", "raised_by": ["opus"]},
+    {"card": "frame_request", "kind": "frame_request", "raised_by": ["emissary"]},
+    {"card": "fresh_confirmation", "kind": "fresh_confirmation", "raised_by": ["sanctum"]},
+    {"card": "restore_checklist", "kind": "restore_checklist", "raised_by": ["sanctum"]}
+  ],
+  "surfaces": ["kernel", "channel", "key"],
+  "verdicts": ["allow_always", "allow_once", "approve", "cancel", "deny", "dismiss", "sign"],
+  "settlements": [
+    {"card": "line", "surface": "kernel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "line", "surface": "kernel", "verdict": "allow_once", "when": null, "depleted": "never"},
+    {"card": "line", "surface": "kernel", "verdict": "allow_always", "when": null, "depleted": "never"},
+    {"card": "line", "surface": "channel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "line", "surface": "channel", "verdict": "allow_once", "when": "channel_allows_once", "depleted": "never"},
+    {"card": "line", "surface": "key", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "line_secret", "surface": "kernel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "line_secret", "surface": "kernel", "verdict": "allow_once", "when": null, "depleted": "never"},
+    {"card": "line_secret", "surface": "kernel", "verdict": "allow_always", "when": null, "depleted": "never"},
+    {"card": "line_secret", "surface": "channel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "line_secret", "surface": "key", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "ask", "surface": "kernel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "ask", "surface": "kernel", "verdict": "allow_once", "when": null, "depleted": "never"},
+    {"card": "ask", "surface": "kernel", "verdict": "allow_always", "when": null, "depleted": "never"},
+    {"card": "ask", "surface": "channel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "ask", "surface": "key", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "frame_request", "surface": "kernel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "frame_request", "surface": "kernel", "verdict": "approve", "when": null, "depleted": "never"},
+    {"card": "frame_request", "surface": "channel", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "frame_request", "surface": "key", "verdict": "deny", "when": null, "depleted": "always"},
+    {"card": "fresh_confirmation", "surface": "kernel", "verdict": "cancel", "when": null, "depleted": "always"},
+    {"card": "fresh_confirmation", "surface": "kernel", "verdict": "sign", "when": null, "depleted": "reducing"},
+    {"card": "fresh_confirmation", "surface": "channel", "verdict": "cancel", "when": null, "depleted": "always"},
+    {"card": "fresh_confirmation", "surface": "key", "verdict": "cancel", "when": null, "depleted": "always"},
+    {"card": "restore_checklist", "surface": "kernel", "verdict": "dismiss", "when": null, "depleted": "never"}
+  ],
+  "frame_requests": {
+    "needs": ["frame_live", "requestable", "declared", "shaped"],
+    "with_fresh": "fresh_confirmation",
+    "without_fresh": "frame_request"
+  },
+  "fresh": [
+    {"row": "channel_pairing", "guards": "Pairing a chat channel.", "operations": [
+      {"name": "channel.pair", "kernel_only": true}
+    ]},
+    {"row": "credential_entry", "guards": "Entering, replacing, or OAuth-authorizing a credential.", "operations": [
+      {"name": "vault.authorize", "kernel_only": true},
+      {"name": "vault.put", "kernel_only": true}
+    ]},
+    {"row": "credential_issuance", "guards": "Creating an API key or webhook.", "operations": [
+      {"name": "key.create", "kernel_only": true},
+      {"name": "webhook.create", "kernel_only": false}
+    ]},
+    {"row": "credential_sharing", "guards": "Creating a share or widening a share's audience.", "operations": [
+      {"name": "share.audience", "kernel_only": true},
+      {"name": "share.create", "kernel_only": true}
+    ]},
+    {"row": "disk_removal", "guards": "Erasing an archived athanor or its disk storage.", "operations": [
+      {"name": "athanor.erase", "kernel_only": false}
+    ]},
+    {"row": "pairing_readmission", "guards": "Readmitting a device.", "operations": [
+      {"name": "pairing.readmit", "kernel_only": true}
+    ]},
+    {"row": "pairing_revocation", "guards": "Removing a device.", "operations": [
+      {"name": "pairing.remove", "kernel_only": false}
+    ]},
+    {"row": "platform_admin_marking", "guards": "Promoting a user to home administrator.", "operations": [
+      {"name": "door.promote", "kernel_only": false}
+    ]},
+    {"row": "program_definition", "guards": "Adding or modifying a program or external tool server.", "operations": [
+      {"name": "program.create", "kernel_only": false},
+      {"name": "program.update", "kernel_only": false},
+      {"name": "toolserver.create", "kernel_only": false},
+      {"name": "toolserver.update", "kernel_only": false}
+    ]},
+    {"row": "question_always_any", "guards": "Granting a standing approval covering any caller.", "operations": [
+      {"name": "system.broaden", "kernel_only": true}
+    ]},
+    {"row": "restore_reenable", "guards": "Re-enabling any authority suspended by a declared restore.", "operations": [
+      {"name": "system.reenable", "kernel_only": true}
+    ]}
+  ],
+  "kernel_only": {
+    "operations": ["session.end", "session.lock", "system.answers", "system.forget", "system.settle", "vault.intake"],
+    "streams": ["system.cards"],
+    "admitting": {"families": ["channel", "key", "pairing"], "verbs": ["create", "pair", "readmit"]}
+  },
+  "machines": {
+    "standing": {
+      "states": ["active", "suspended", "revoked"],
+      "moves": [
+        {"from": "active", "on": "suspend", "to": "suspended"},
+        {"from": "suspended", "on": "reenable", "to": "active"},
+        {"from": "active", "on": "revoke", "to": "revoked"},
+        {"from": "suspended", "on": "revoke", "to": "revoked"}
+      ],
+      "suspended_by": [
+        {"reason": "unpaired", "reenable": "redeemed"},
+        {"reason": "paused", "reenable": "person"},
+        {"reason": "person_denied", "reenable": "person"},
+        {"reason": "athanor_archived", "reenable": "person"},
+        {"reason": "restore", "reenable": "restore_reenable"}
+      ]
+    },
+    "share": {
+      "states": ["live", "revoked"],
+      "moves": [
+        {"from": "live", "on": "revoke", "to": "revoked"}
+      ]
+    },
+    "card": {
+      "states": ["open", "left", "settled", "spent", "expired", "withdrawn"],
+      "moves": [
+        {"from": "open", "on": "settle", "to": "settled"},
+        {"from": "open", "on": "leave", "to": "left"},
+        {"from": "open", "on": "deadline", "to": "expired"},
+        {"from": "open", "on": "withdraw", "to": "withdrawn"},
+        {"from": "left", "on": "settle", "to": "settled"},
+        {"from": "left", "on": "deadline", "to": "expired"},
+        {"from": "left", "on": "withdraw", "to": "withdrawn"},
+        {"from": "settled", "on": "use", "to": "spent"}
+      ]
+    }
+  }
+}

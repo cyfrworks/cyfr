@@ -6,10 +6,30 @@
 use serde_json::json;
 
 use super::*;
+use crate::authority::Authority;
 use crate::load;
 
 fn schema() -> Value {
     serde_json::from_str(include_str!("../../../schema/catalog.schema.json")).unwrap()
+}
+
+/// The tables of authority, as the home has them.
+fn tables() -> Value {
+    serde_json::from_str(include_str!("../../../authority.json")).unwrap()
+}
+
+fn authority() -> Authority {
+    load::authority(&schema(), &tables()).unwrap()
+}
+
+/// The same tables, which also sign `name` for under `row`.
+fn signing(name: &str, row: &str) -> Value {
+    let mut tables = tables();
+    let rows = tables["fresh"].as_array_mut().unwrap();
+    let held = rows.iter_mut().find(|held| held["row"] == row).unwrap();
+    let signed = held["operations"].as_array_mut().unwrap();
+    signed.push(json!({ "name": name, "kernel_only": false }));
+    tables
 }
 
 /// A family that is not refused, with one operation and one stream.
@@ -71,7 +91,11 @@ fn base() -> Value {
 }
 
 fn problems(value: Value) -> String {
-    load::read(&schema(), &[("thread".to_owned(), value)])
+    problems_under(&tables(), value)
+}
+
+fn problems_under(tables: &Value, value: Value) -> String {
+    load::read(&schema(), tables, &[("thread".to_owned(), value)])
         .err()
         .unwrap_or_default()
 }
@@ -160,7 +184,7 @@ fn named(family: &str, owner: &str, name: &str, changes: Vec<Change>) -> String 
         "family": family, "owner": owner, "operations": { name: operation },
         "$defs": { "ThreadRef": value["$defs"]["ThreadRef"] }
     });
-    load::read(&schema(), &[(family.to_owned(), file)])
+    load::read(&schema(), &tables(), &[(family.to_owned(), file)])
         .err()
         .unwrap_or_default()
 }
@@ -633,18 +657,15 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("vault", "vault.put"),
     ] {
         let mut declared = vec![op("replay", json!("never"))];
-        declared.extend(row_of(name).map(|row| op("fresh", json!(row))));
+        declared.extend(authority().row_of(name).map(|row| op("fresh", json!(row))));
         let refused = named(family, "sanctum", name, declared.clone());
         assert_eq!(said_of(&refused, name), [kernels], "{name}");
         declared.push(op("kernel_only", json!(true)));
         assert_eq!(named(family, "sanctum", name, declared), "", "{name}");
     }
-    // One of another verb is known by what it is signed for under, and one
-    // that lets nobody in is anyone's to ask.
-    let renewed = |changes| named("key", "sanctum", "key.renew", changes);
-    let refused = renewed(vec![op("fresh", json!("credential_issuance"))]);
-    assert_eq!(said_of(&refused, "key.renew"), [kernels]);
-    assert_eq!(renewed(vec![]), "");
+    // One of another verb lets nobody in and is anyone's to ask, and one
+    // that is signed for is the kernel's where its row says so.
+    assert_eq!(named("key", "sanctum", "key.renew", vec![]), "");
     assert_eq!(named("key", "sanctum", "key.revoke", vec![]), "");
     let issued = vec![op("fresh", json!("credential_issuance"))];
     assert_eq!(named("webhook", "opus", "webhook.create", issued), "");
@@ -660,7 +681,9 @@ fn what_is_signed_for_names_its_row() {
         .unwrap()
         .clone();
     let signed = [
+        ("athanor", "sanctum", "athanor.erase", "disk_removal"),
         ("channel", "sanctum", "channel.pair", "channel_pairing"),
+        ("door", "sanctum", "door.promote", "platform_admin_marking"),
         ("key", "sanctum", "key.create", "credential_issuance"),
         (
             "pairing",
@@ -669,11 +692,12 @@ fn what_is_signed_for_names_its_row() {
             "pairing_readmission",
         ),
         ("pairing", "sanctum", "pairing.remove", "pairing_revocation"),
-        ("pairing", "sanctum", "pairing.revoke", "pairing_revocation"),
         ("program", "opus", "program.create", "program_definition"),
         ("program", "opus", "program.update", "program_definition"),
         ("share", "sanctum", "share.audience", "credential_sharing"),
         ("share", "sanctum", "share.create", "credential_sharing"),
+        ("system", "sanctum", "system.broaden", "question_always_any"),
+        ("system", "sanctum", "system.reenable", "restore_reenable"),
         (
             "toolserver",
             "opus",
@@ -704,8 +728,139 @@ fn what_is_signed_for_names_its_row() {
             assert_eq!(said.is_empty(), other == row, "{said}");
         }
     }
-    let named: usize = SIGNED.iter().map(|(_, verbs, _)| verbs.len()).sum();
-    assert_eq!(named, signed.len());
+    assert_eq!(authority().signed().count(), signed.len());
+}
+
+/// A row on an operation the tables sign for under none is refused: its card
+/// would say what the change is not.
+#[test]
+fn what_the_tables_do_not_sign_for_has_no_row() {
+    let unlisted = "fresh names a row, and contracts/authority.json signs this for under none";
+    let renewed = vec![op("fresh", json!("credential_issuance"))];
+    let refused = named("key", "sanctum", "key.renew", renewed);
+    assert_eq!(said_of(&refused, "key.renew"), [unlisted]);
+    let signed = vec![op("fresh", json!("credential_entry"))];
+    let refused = problems(planted(signed.clone()));
+    assert_eq!(said_of(&refused, "thread.rename"), [unlisted]);
+    let tables = signing("thread.rename", "credential_entry");
+    assert_eq!(problems_under(&tables, planted(signed)), "");
+    // Under another row than the tables' own it is refused as before.
+    let tables = signing("thread.rename", "disk_removal");
+    let other = vec![op("fresh", json!("credential_entry"))];
+    let refused = problems_under(&tables, planted(other));
+    assert_eq!(
+        said_of(&refused, "thread.rename"),
+        ["this is signed for: fresh needs its row of the confirmation table"]
+    );
+}
+
+/// The tables say nothing twice, and name nothing another of them lacks.
+#[test]
+fn tables_that_contradict_themselves_are_refused() {
+    let rows = schema()["$defs"]["Fresh"]["enum"].clone();
+    let rows: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let rows = rows.as_slice();
+    let refused = |change: &dyn Fn(&mut Value)| -> Vec<String> {
+        let mut tables = tables();
+        change(&mut tables);
+        super::authority(&Authority::read(&tables).unwrap(), rows)
+    };
+    assert_eq!(refused(&|_| {}), [] as [String; 0]);
+    let said = |change: &dyn Fn(&mut Value), why: &str| {
+        let refused = refused(change);
+        let expected = format!("contracts/authority.json: {why}");
+        assert_eq!(refused, [expected], "{why}");
+    };
+    let again = |table: &'static str| {
+        move |tables: &mut Value| {
+            let rows = tables[table].as_array_mut().unwrap();
+            rows.push(rows[0].clone());
+        }
+    };
+    said(&again("callers"), "the caller anonymous is named twice");
+    said(&again("scopes"), "the scope athanor is named twice");
+    said(&again("ceilings"), "the standing key is named twice");
+    said(&again("lines"), "the line aloud is named twice");
+    said(
+        &again("settlements"),
+        "the settlement of line from kernel with deny is named twice",
+    );
+    let unceilinged = |tables: &mut Value| {
+        tables["ceilings"].as_array_mut().unwrap().remove(0);
+    };
+    said(&unceilinged, "the caller key has no ceiling");
+    let unsurfaced = |tables: &mut Value| {
+        tables["surfaces"] = json!(["kernel", "channel"]);
+        let settlements = tables["settlements"].as_array_mut().unwrap();
+        settlements.retain(|it| it["surface"] != "key");
+    };
+    said(&unsurfaced, "the caller key answers from no surface");
+    let uncarded = |tables: &mut Value| {
+        tables["cards"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|it| it["card"] != "ask");
+        let settlements = tables["settlements"].as_array_mut().unwrap();
+        settlements.retain(|it| it["card"] != "ask");
+    };
+    said(&uncarded, "the line ask is asked on no card");
+    said(
+        &|tables| {
+            tables["verdicts"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|it| it != "dismiss")
+        },
+        "the settlement of restore_checklist from kernel with dismiss names what no table has",
+    );
+    said(
+        &|tables| tables["fresh"].as_array_mut().unwrap().swap(0, 1),
+        "fresh is not the confirmation table, row for row and in its order",
+    );
+    let signed_twice = |tables: &mut Value| {
+        let signed = tables["fresh"][0]["operations"][0].clone();
+        tables["fresh"][1]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(signed);
+    };
+    said(
+        &signed_twice,
+        "the signed operation channel.pair is named twice",
+    );
+    said(
+        &|tables| tables["kernel_only"]["operations"] = json!(["vault.put"]),
+        "vault.put is signed for, and its row says whose it is",
+    );
+    said(
+        &|tables| tables["machines"]["share"]["moves"][0]["to"] = json!("gone"),
+        "a move of a share is between states it has none of",
+    );
+    let moved_twice = |tables: &mut Value| {
+        let moves = tables["machines"]["card"]["moves"].as_array_mut().unwrap();
+        moves.push(json!({ "from": "open", "on": "settle", "to": "left" }));
+    };
+    said(
+        &moved_twice,
+        "the move of a card from open on settle is named twice",
+    );
+    // What the schema refuses never reaches these: a row that is no row, a
+    // table that is left out and a member nobody reads.
+    for change in [
+        (|tables| tables["fresh"][0]["row"] = json!("anything")) as fn(&mut Value),
+        |tables| tables["settlements"][0]["depleted"] = json!("sometimes"),
+        |tables| drop(tables.as_object_mut().unwrap().remove("ceilings")),
+        |tables| tables["callers"][0]["trusted"] = json!(true),
+    ] {
+        let mut tables = tables();
+        change(&mut tables);
+        assert!(load::authority(&schema(), &tables).is_err());
+    }
 }
 
 #[test]
@@ -718,7 +873,7 @@ fn what_a_home_says_once_is_never_asked_again() {
     ] {
         for replay in ["keyed", "safe"] {
             let mut said = vec![op("kernel_only", json!(true)), op("replay", json!(replay))];
-            said.extend(row_of(name).map(|row| op("fresh", json!(row))));
+            said.extend(authority().row_of(name).map(|row| op("fresh", json!(row))));
             let refused = named(family, "sanctum", name, said);
             assert_eq!(said_of(&refused, name), [once], "{name} {replay}");
         }
@@ -827,7 +982,8 @@ fn the_kernel_alone_reads_the_cards() {
         "family": "system", "owner": "sanctum", "streams": { "system.cards": events },
         "$defs": cards["$defs"]
     });
-    let read = |file: &Value| load::read(&schema(), &[("system".to_owned(), file.clone())]);
+    let read =
+        |file: &Value| load::read(&schema(), &tables(), &[("system".to_owned(), file.clone())]);
     let refused = read(&file).err().unwrap_or_default();
     let said = "system.cards: the kernel alone reads this: it needs kernel_only: true";
     assert!(refused.contains(said), "{refused}");
@@ -901,12 +1057,14 @@ fn what_does_not_contradict_itself_is_not_refused() {
     )];
     // Without a thread it is a call on the caller's own.
     let own_thread = vec![op("args/required", json!([])), op("resource", Value::Null)];
+    let signs = signing("thread.rename", "credential_sharing");
+    assert_eq!(problems_under(&signs, planted(signed_for)), "");
+    let signs = signing("thread.rename", "restore_reenable");
+    assert_eq!(problems_under(&signs, planted(signed_for_bare)), "");
     for changes in [
         nobodys,
         of_a_turn,
         a_read,
-        signed_for,
-        signed_for_bare,
         called_one,
         answers_no,
         own_thread,
@@ -924,20 +1082,30 @@ fn every_rule_has_a_violation_planted() {
     let said = |planted: Vec<Planted>| -> BTreeSet<&str> {
         planted.into_iter().map(|(.., said)| said).collect()
     };
-    let of_a_name = [
-        "the kernel alone sends this: it needs kernel_only: true",
-        "its answer holds a secret that is said once: it needs replay: never",
-        "this is signed for: fresh needs its row of the confirmation table",
-    ];
+    // A rule of a name has a test of its own, on the operation that has it.
     let mut operations = said(of_operations());
-    operations.extend(of_a_name);
+    operations.insert("its answer holds a secret that is said once: it needs replay: never");
     assert_eq!(
         operations,
         OF_OPERATIONS.iter().map(|(why, _)| *why).collect()
     );
-    let mut streams = said(of_streams());
-    streams.insert("the kernel alone reads this: it needs kernel_only: true");
-    assert_eq!(streams, OF_STREAMS.iter().map(|(why, _)| *why).collect());
+    assert_eq!(
+        said(of_streams()),
+        OF_STREAMS.iter().map(|(why, _)| *why).collect()
+    );
+    let of_a_name: Vec<_> = OF_NAMED_OPERATIONS.iter().map(|(why, _)| *why).collect();
+    assert_eq!(
+        of_a_name,
+        [
+            "the kernel alone sends this: it needs kernel_only: true",
+            "this is signed for: fresh needs its row of the confirmation table",
+            "fresh names a row, and contracts/authority.json signs this for under none",
+        ]
+    );
+    assert_eq!(
+        OF_NAMED_STREAMS.map(|(why, _)| why),
+        ["the kernel alone reads this: it needs kernel_only: true"]
+    );
 }
 
 /// Whatever the schema requires is missed by its name and at its place, and
@@ -1454,7 +1622,7 @@ $defs:
     properties: { share: { $ref: "#/$defs/ShareId" } }
 "##;
     let file = load::yaml("share.yaml", share).unwrap();
-    let families = load::read(&schema(), &[("share".to_owned(), file)]).unwrap();
+    let families = load::read(&schema(), &tables(), &[("share".to_owned(), file)]).unwrap();
     let list = &families[0].operations[1];
     // What is left out is what the document says it is.
     assert_eq!(list.name, "share.list");
@@ -1548,7 +1716,7 @@ fn an_owner_past_its_ceiling_is_refused() {
             family.operations = vec![operation; count];
             family.streams.clear();
             family.defs.remove("Event");
-            catalog(&[family])
+            catalog(&[family], &authority())
         };
         assert_eq!(holding(ceiling), [] as [String; 0], "{owner}");
         let past = holding(ceiling + 1);

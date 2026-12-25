@@ -11,11 +11,13 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
+    Class, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId, Reason, Refusal, Revision,
     SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
+use crate::authority::{self, CallerKind};
+use crate::awaited::awaits;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
 use crate::channels::CHANNELS;
 use crate::deck;
@@ -65,13 +67,6 @@ const UNDECLARED: Refusal = Refusal::new(
     "This tincture does not name that reagent.",
 )
 .at(Stage::May);
-
-/// What a paired chat may call: a message to its person's Aqua, a stop of
-/// its turn, and an answer to a card. Which answers is the cards' to say.
-const CHANNEL_CALLS: [&str; 3] = ["message.send", "thread.stop", "system.settle"];
-/// What a paired chat may read: the cards that wait, and what its thread
-/// says.
-const CHANNEL_READS: [&str; 2] = ["system.cards", "thread.events"];
 
 /// One token for everyone who reads or works by the same right: cancelled
 /// when that right is taken away, and never before.
@@ -160,9 +155,17 @@ pub(crate) fn whose(
     })
 }
 
+/// What a call or a subscription is of, as its catalog file declares it.
+#[derive(Clone, Copy)]
+enum Declared {
+    Operation(&'static OpDecl),
+    Stream(&'static StreamDecl),
+}
+
 /// What steps three to six are told of a call or a subscription.
 struct Asked {
     caller: Caller,
+    declared: Declared,
     class: CallerClass,
     scope: ScopeClass,
     named: Named,
@@ -175,9 +178,14 @@ struct Asked {
 }
 
 impl Asked {
-    fn of(met: &Met, class: CallerClass, scope: ScopeClass, kernel_only: bool) -> Self {
+    fn of(met: &Met, declared: Declared) -> Self {
+        let (class, scope, kernel_only) = match declared {
+            Declared::Operation(decl) => (decl.caller, decl.scope, decl.kernel_only),
+            Declared::Stream(decl) => (decl.caller, decl.scope, decl.kernel_only),
+        };
         Self {
             caller: met.caller.clone(),
+            declared,
             class,
             scope,
             named: met.named.clone(),
@@ -189,30 +197,33 @@ impl Asked {
         }
     }
 
+    /// The kind of caller this is, as `contracts/authority.json` names the
+    /// kinds. Every standing this home makes is a paired chat.
+    fn kind(&self) -> CallerKind {
+        match &self.caller {
+            Caller::Anonymous(_) => CallerKind::Anonymous,
+            Caller::Person(caller) if caller.session().is_some() => CallerKind::Session,
+            Caller::Person(_) => CallerKind::Device,
+            Caller::Standing(_) => CallerKind::Channel,
+            Caller::Run(_) => CallerKind::Run,
+            Caller::Turn(_) => CallerKind::Turn,
+        }
+    }
+
     /// Who, whose, where and may, on one snapshot.
     fn found(&self, core: &Core, tx: &ReadTx<'_>) -> Result<Found, Refusal> {
         let rows = core.rows(tx);
-        let (person, via) = match (&self.caller, self.class) {
-            (Caller::Anonymous(_), _) => return Err(NOBODY),
-            (
-                Caller::Person(caller),
-                CallerClass::Person | CallerClass::Any | CallerClass::Anonymous,
-            ) => (caller.person, None),
-            (
-                Caller::Standing(caller),
-                CallerClass::Key | CallerClass::Any | CallerClass::Anonymous,
-            ) => (caller.person, Some(caller.standing)),
-            (Caller::Person(_), CallerClass::Key) | (Caller::Standing(_), CallerClass::Person) => {
-                return Err(NOT_THIS_CALLER);
-            }
-            // An attempt and a step act as their person, for as long as the
-            // standing that started them does. That they are open is the
-            // Gate's own to hold them to.
-            (Caller::Run(_) | Caller::Turn(_), _) => {
-                let person = self.caller.person().ok_or(NOBODY)?;
-                (person, self.caller.standing())
-            }
-        };
+        // Who: the classes that admit this kind of caller are the tables'.
+        // An attempt and a step act as their person, for as long as the
+        // standing that started them does. That they are open is the Gate's
+        // own to hold them to.
+        let (tables, kind) = (authority::tables(), self.kind());
+        if !tables.admits(kind, self.class) {
+            let nobody = matches!(self.caller, Caller::Anonymous(_));
+            return Err(if nobody { NOBODY } else { NOT_THIS_CALLER });
+        }
+        let person = self.caller.person().ok_or(NOBODY)?;
+        let via = self.caller.standing();
         let found = whose(&rows, person, via)?;
         match self.reach {
             // Nobody sits anywhere in a home that has no shared thread, and
@@ -226,12 +237,14 @@ impl Asked {
             }
             Some(Reach::Own | Reach::Unscoped) | None => {}
         }
-        // What a chat may ask for itself. A step it started calls on a plane
-        // of its own, and is held above to the chat's standing alone.
-        if matches!(self.caller, Caller::Standing(_)) {
-            let within = match &self.named {
-                Named::Operation(name) => CHANNEL_CALLS.contains(&name.as_str()),
-                Named::Stream(name) => CHANNEL_READS.contains(&name.as_str()),
+        // May: what a standing asks for itself is under its ceiling. A step
+        // it started calls on a plane of its own, and is held above to the
+        // standing alone.
+        if let Some(standing) = tables.standing(kind) {
+            let held = tables.effects(standing);
+            let within = match self.declared {
+                Declared::Operation(decl) => tables.may_call(standing, &held, decl),
+                Declared::Stream(decl) => tables.may_read(standing, &held, decl),
             };
             if !within {
                 return Err(CEILING);
@@ -396,6 +409,10 @@ fn record(
 }
 
 impl Judge for Live {
+    fn answers(&self, name: &OpName) -> bool {
+        !awaits(name)
+    }
+
     fn admit(
         &self,
         core: &Core,
@@ -403,7 +420,7 @@ impl Judge for Live {
         decl: &'static OpDecl,
         met: &Met,
     ) -> Result<Found, Refusal> {
-        let mut asked = Asked::of(met, decl.caller, decl.scope, decl.kernel_only);
+        let mut asked = Asked::of(met, Declared::Operation(decl));
         let of_an_entry = |resource: &prima::op::Resource| resource.kind == "entry";
         asked.invokes =
             decl.effect == Effect::Execute && decl.resource.as_ref().is_some_and(of_an_entry);
@@ -445,7 +462,7 @@ impl Judge for Live {
         decl: &'static StreamDecl,
         met: &Met,
     ) -> Result<Found, Refusal> {
-        Asked::of(met, decl.caller, decl.scope, decl.kernel_only).found(core, tx)
+        Asked::of(met, Declared::Stream(decl)).found(core, tx)
     }
 
     fn watch(

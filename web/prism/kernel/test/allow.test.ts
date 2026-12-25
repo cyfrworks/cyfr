@@ -30,9 +30,24 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
   const names = declared();
   assert.deepEqual(
     names.filter(({ kernelOnly }) => kernelOnly).map(({ name }) => name).sort(),
-    ["channel.pair", "system.cards", "system.settle", "vault.intake", "vault.put"],
+    [
+      "channel.pair",
+      "key.create",
+      "pairing.readmit",
+      "session.end",
+      "session.lock",
+      "share.audience",
+      "share.create",
+      "system.answers",
+      "system.cards",
+      "system.forget",
+      "system.settle",
+      "vault.authorize",
+      "vault.intake",
+      "vault.put",
+    ],
   );
-  assert.equal(names.length, 10);
+  assert.equal(names.length, 38);
   for (const { name, stream, kernelOnly } of names) {
     assert.equal(stream ? mayRead(name) : mayCall(name), !kernelOnly, name);
     // A stream is no operation, and an operation no stream.
@@ -41,7 +56,7 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
 });
 
 test("a name the catalog has none of is refused", () => {
-  for (const name of ["", "vault", "vault.list", "system.settle ", "SYSTEM.SETTLE", "constructor", "__proto__", "toString"]) {
+  for (const name of ["", "vault", "vault.read", "system.settle ", "SYSTEM.SETTLE", "constructor", "__proto__", "toString"]) {
     assert.equal(mayCall(name), false, name);
     assert.equal(mayRead(name), false, name);
   }

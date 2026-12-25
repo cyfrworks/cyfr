@@ -450,7 +450,10 @@ fn every_example_is_the_same_call_on_every_surface() {
 /// none of the generator's code has a part in: JSON Schema's.
 fn schema_of(written: &Value, kind: &Value) -> jsonschema::Validator {
     let mut schema = kind.clone();
-    schema["$defs"] = written["$defs"].clone();
+    // A family that names no type of its own has none to refer to.
+    if let Some(defs) = written.get("$defs") {
+        schema["$defs"] = defs.clone();
+    }
     jsonschema::draft202012::new(&schema).unwrap()
 }
 

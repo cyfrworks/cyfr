@@ -32,7 +32,7 @@ function bridged() {
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { bridge, told, sent } = bridged();
-  for (const [id, op] of ["vault.intake", "vault.put", "channel.pair", "system.settle", "vault.list", "__proto__"].entries()) {
+  for (const [id, op] of ["vault.intake", "vault.put", "channel.pair", "system.settle", "vault.authorize", "__proto__"].entries()) {
     bridge.heard({ t: "op", id, op, args: {}, idem: "k" });
   }
   bridge.heard({ t: "sub", id: 20, stream: "system.cards", args: {}, credit: 8 });

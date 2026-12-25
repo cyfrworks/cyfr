@@ -51,6 +51,8 @@ pub mod note {
             mcp: false,
             resource: None,
             labels: &[],
+            title: "Count",
+            sentence: None,
         };
         type Args = NoteCountArgs;
         type Answer = NoteCountAnswer;
@@ -111,6 +113,8 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            title: "Erase",
+            sentence: None,
         };
         type Args = NoteEraseArgs;
         type Answer = NoteEraseAnswer;
@@ -168,6 +172,8 @@ pub mod note {
             mcp: false,
             resource: None,
             labels: &[],
+            title: "Gather",
+            sentence: None,
         };
         type Args = NoteGatherArgs;
         type Answer = NoteGatherAnswer;
@@ -229,6 +235,8 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            title: "Publish",
+            sentence: None,
         };
         type Args = NotePublishArgs;
         type Answer = NotePublishAnswer;
@@ -435,6 +443,8 @@ pub mod note {
                 ("thread", "Thread"),
                 ("weight", "Weight"),
             ],
+            title: "Write a note",
+            sentence: Some("It’s kept in the thread, with its “tags”."),
         };
         type Args = NoteWriteArgs;
         type Answer = NoteWriteAnswer;

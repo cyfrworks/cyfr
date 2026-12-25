@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: key
+owner: sanctum
+
+operations:
+  key.create:
+    summary: Make a key that acts as you when you are not there.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: credential_issuance
+    kernel_only: true
+    requestable: false
+    replay: never
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [label, may]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        may: { $ref: "#/$defs/Ceiling" }
+    answers:
+      # The key is said here and never again: the home keeps its hash.
+      created:
+        type: object
+        additionalProperties: false
+        required: [key, token]
+        properties:
+          key: { $ref: "#/$defs/StandingId" }
+          token: { type: string, minLength: 22, maxLength: 128 }
+    words:
+      title: Make a key
+      sentence: Whoever holds this key can do the things below as you, without asking you.
+      labels: { label: Name, may: What it may do }
+
+  key.list:
+    summary: The keys that act as you.
+    effect: read
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      keys:
+        type: object
+        additionalProperties: false
+        required: [keys]
+        properties:
+          keys:
+            type: array
+            maxItems: 256
+            items: { $ref: "#/$defs/Key" }
+    words:
+      title: Keys
+
+  key.revoke:
+    summary: End a key for good.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: key, kind: key }
+    args:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { $ref: "#/$defs/StandingId" }
+    answers:
+      revoked:
+        type: object
+        additionalProperties: false
+        required: [key]
+        properties:
+          key: { $ref: "#/$defs/StandingId" }
+    words:
+      title: End this key
+      labels: { key: Key }
+
+$defs:
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-045b-770b-b745-a62792bb8798]
+  # The most a key does, whatever its person may: each is an effect an
+  # operation declares.
+  Ceiling:
+    type: array
+    minItems: 1
+    maxItems: 5
+    items: { type: string, enum: [read, write, execute, destructive, external] }
+  Key:
+    type: object
+    additionalProperties: false
+    required: [key, label, may, state, made_at]
+    properties:
+      key: { $ref: "#/$defs/StandingId" }
+      label: { type: string, minLength: 1, maxLength: 80 }
+      may: { $ref: "#/$defs/Ceiling" }
+      state: { type: string, enum: [active, suspended, revoked] }
+      # Why it is suspended: its person paused it, or a restore did.
+      reason: { type: string, enum: [paused, restore, person_denied, athanor_archived] }
+      made_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

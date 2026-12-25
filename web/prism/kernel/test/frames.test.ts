@@ -126,7 +126,7 @@ test("an app's request is held to the list of what an app may ask, which is not 
   const { frames, sent, load } = managed();
   const { port, heard } = load();
   // Everything the catalog names, and what it does not: none is marked for an app to ask, whoever else may call it.
-  const named = [...operations(), "share.create", "vault.list", "__proto__", "constructor"];
+  const named = [...operations(), "share.forget", "vault.read", "__proto__", "constructor"];
   assert.ok(["message.send", "thread.stop", "frame.open", "run.start", "system.settle", "vault.put"].every((name) => named.includes(name)));
   const ask = () => {
     for (const [id, operation] of named.entries()) port.postMessage({ t: "request", id, operation, args: {} });

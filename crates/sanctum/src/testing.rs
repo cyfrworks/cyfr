@@ -524,6 +524,10 @@ const NOT_SIGNED: Refusal = Refusal::new(
 );
 
 impl Judge for Allow {
+    fn answers(&self, _name: &prima::OpName) -> bool {
+        true
+    }
+
     fn admit(
         &self,
         _core: &Core,
@@ -692,6 +696,10 @@ struct Refuse {
 }
 
 impl Judge for Refuse {
+    fn answers(&self, _name: &prima::OpName) -> bool {
+        true
+    }
+
     fn admit(
         &self,
         _core: &Core,
@@ -817,15 +825,35 @@ pub struct Admittance<O: Operation> {
     pub call: Admitted<O>,
 }
 
-impl AllowGate {
-    /// Answers guarded calls so, in this order, and refuses any past them.
-    pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> Self {
-        Self {
-            lines: Some(script.into_iter().collect()),
-            ..Self::default()
-        }
+/// A Gate that lets everyone of `people()` in and answers guarded calls as
+/// `script` says, in its order: allowed, asked on a card, or refused. Any
+/// past the script are refused. A card it raised is settled on a test's cue
+/// (`settle`).
+pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
+    AllowGate {
+        lines: Some(script.into_iter().collect()),
+        ..AllowGate::default()
     }
+}
 
+/// Settles the card a scripted line raised for `person`: whoever asked is
+/// owed the record of it, as they are when a home's own card is answered.
+pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
+    let core = sanctum.core.clone();
+    let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let said = crate::CardSettled { card, allowed };
+        let record = arca::OutboxRecord {
+            kind: crate::CARD_SETTLED,
+            source_id: card.to_string(),
+            source_revision: Revision(1),
+            payload: serde_json::to_value(said).map_err(|_| arca::StoreError::Internal)?,
+        };
+        core.rows_mut(tx).emit(athanor_of(person), record)
+    });
+    settled.await.expect("the card's record is written");
+}
+
+impl AllowGate {
     pub fn sanctum(self, parts: Parts) -> Sanctum {
         let lines = self.lines.map(|lines| Mutex::new(lines.into()));
         parts.assemble(Box::new(Allow {

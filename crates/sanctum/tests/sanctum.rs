@@ -8,6 +8,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "sanctum/authority.rs"]
+mod authority;
 #[path = "sanctum/rights.rs"]
 mod rights;
 
@@ -762,7 +764,7 @@ async fn lines_are_answered_in_the_order_of_the_script() {
         LineAnswer::Allow,
         LineAnswer::Refuse(no.clone()),
     ];
-    let sanctum = AllowGate::lines(script).sanctum(Parts::default());
+    let sanctum = testing::lines(script).sanctum(Parts::default());
     let http = LineKind::Http {
         host: "example.com".to_owned(),
     };
@@ -840,4 +842,22 @@ fn a_thread_is_named_by_either_kind_of_id() {
 #[test]
 fn the_tables_are_sanctums() {
     assert_eq!(sanctum::DOMAIN.prefix, "sanctum_");
+}
+
+/// A card a scripted line raised is settled when a test says so, and
+/// whoever asked is owed the record of it.
+#[tokio::test]
+async fn a_scripted_card_is_settled_on_cue() {
+    let card = CardId::mint(1, [7; 10]);
+    let sanctum =
+        testing::lines([LineAnswer::Ask(card), LineAnswer::Allow]).sanctum(Parts::default());
+    let person = people().seated[0];
+    assert_eq!(testing::react(&sanctum).await, Ok(arca::Delivery::Idle));
+    testing::settle(&sanctum, person, card, true).await;
+    let passed = testing::react(&sanctum).await;
+    assert!(
+        matches!(passed, Ok(arca::Delivery::Passed(_))),
+        "{passed:?}"
+    );
+    assert_eq!(testing::react(&sanctum).await, Ok(arca::Delivery::Idle));
 }

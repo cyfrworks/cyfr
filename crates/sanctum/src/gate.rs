@@ -643,6 +643,11 @@ impl CallKey {
 /// that names nothing, one that does not read, one refused by a row, one
 /// admitted and one repeated alike.
 pub(crate) trait Judge: Send + Sync {
+    /// Known: whether the home answers the operation of this name, which
+    /// its catalog has. One it keeps no rows for is not offered, and nobody
+    /// is asked to sign for it.
+    fn answers(&self, name: &OpName) -> bool;
+
     /// Who, whose, where, may and room, as `tx` has them. The Gate holds
     /// what is found to the caller's session and to the fence of its
     /// attempt or step on that same snapshot.
@@ -855,7 +860,7 @@ pub struct Gate {
     handlers: Arc<dyn Handlers>,
 }
 
-const NOT_HERE: Refusal = Refusal::new(
+pub(crate) const NOT_HERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
     "There is no such operation here.",
@@ -892,7 +897,8 @@ fn shaped<A: DeserializeOwned + Bounded>(text: &RawValue) -> Result<A, Refusal> 
     Ok(args)
 }
 
-/// Whether the home's catalog has it, and offers it where the caller is.
+/// Whether the home's catalog has it, answers it, and offers it where the
+/// caller is.
 fn known(held: bool, planes: &[Plane], caller: &Caller) -> Result<(), Refusal> {
     if held && planes.contains(&caller.plane()) {
         Ok(())
@@ -902,10 +908,10 @@ fn known(held: bool, planes: &[Plane], caller: &Caller) -> Result<(), Refusal> {
 }
 
 impl Gate {
-    pub(crate) fn new(core: Arc<Core>, catalog: Arc<Catalog>, handlers: Arc<dyn Handlers>) -> Self {
+    pub(crate) fn new(core: Arc<Core>, handlers: Arc<dyn Handlers>) -> Self {
         Self {
+            catalog: core.catalog.clone(),
             core,
-            catalog,
             handlers,
         }
     }
@@ -984,7 +990,8 @@ impl Gate {
         met: &mut Met,
         raw: &RawCall,
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
-        known(self.catalog.holds::<O>(), O::DECL.planes, &met.caller)?;
+        let answered = self.catalog.holds::<O>() && self.core.judge.answers(&O::NAME);
+        known(answered, O::DECL.planes, &met.caller)?;
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);

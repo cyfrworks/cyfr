@@ -12,15 +12,15 @@ use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json;
-use prima::op::Fresh;
 use prima::teller::{Binding, CredentialKind};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, GateRejection, OpDecl, Reason, Refusal, Revision,
-    SessionId, Stage, StandingId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, Reason, Refusal,
+    Revision, SessionId, Stage, StandingId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
+use crate::authority;
 use crate::cards::{
     Allowed, Arguments, Attachable, Checked, Confirmed, Fact, Line, LineKind, Withdrawal, preview,
     unshowable,
@@ -79,7 +79,7 @@ const USE_MS: u64 = 120_000;
 const MAX_SIGNING_CHARS: usize = 16_384;
 const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
-const MAX_VALUE_CHARS: usize = 8_192;
+const MAX_VALUE_CHARS: usize = 1_024;
 
 const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
@@ -157,59 +157,56 @@ struct ShownFact {
     untrusted: bool,
 }
 
-/// From where a card is answered.
+/// From where a card is answered, and what is so there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Surface {
-    /// The home's own kernel, with its person signed in.
-    Kernel,
-    /// A paired chat. `allow_once` is what its person enabled for it.
-    Channel { allow_once: bool },
+pub(crate) struct Surface {
+    pub(crate) of: authority::Surface,
+    /// Whether a chat's person enabled it to allow once.
+    pub(crate) allows_once: bool,
 }
 
 impl Surface {
-    /// The surface a caller found by these rows answers from.
+    /// The home's own kernel, with its person signed in.
+    pub(crate) const KERNEL: Self = Self {
+        of: authority::Surface::Kernel,
+        allows_once: false,
+    };
+
+    /// The surface a caller found by these rows answers from. Every
+    /// standing this home makes is a paired chat.
     pub(crate) fn of(rows: &Rows<'_, '_>, via: Option<StandingId>) -> Kept<Self> {
         let Some(standing) = via else {
-            return Ok(Self::Kernel);
+            return Ok(Self::KERNEL);
         };
         let channel = rows.channel(standing)?;
-        let allow_once = channel.is_some_and(|channel| channel.allow_once);
-        Ok(Self::Channel { allow_once })
+        Ok(Self {
+            of: authority::Surface::Channel,
+            allows_once: channel.is_some_and(|channel| channel.allow_once),
+        })
     }
 }
 
-/// Every verdict `surface` may give a waiting card of `kind`. One that is
-/// not here is refused, whoever sends it.
-pub(crate) const fn verdicts(kind: CardKind, surface: Surface) -> &'static [Verdict] {
-    match (kind, surface) {
-        (CardKind::Line, Surface::Kernel) => {
-            &[Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
-        }
-        (CardKind::Line, Surface::Channel { allow_once: true }) => {
-            &[Verdict::Deny, Verdict::AllowOnce]
-        }
-        (CardKind::Line, Surface::Channel { allow_once: false }) => &[Verdict::Deny],
-        (CardKind::Fresh, Surface::Kernel) => &[Verdict::Cancel, Verdict::Sign],
-        (CardKind::Fresh, Surface::Channel { .. }) => &[Verdict::Cancel],
+/// The card of the settlement tables that a card of `kind` is answered as.
+/// No line this home asks discloses a secret.
+const fn answered_as(kind: CardKind) -> authority::Card {
+    match kind {
+        CardKind::Line => authority::Card::Line,
+        CardKind::Fresh => authority::Card::FreshConfirmation,
     }
 }
 
-/// What a change that waits for a signature is called, by its row of the
-/// confirmation table: the word a record names it by, its title and what
-/// its person is told of it.
-const fn words(fresh: Fresh) -> (&'static str, &'static str, &'static str) {
-    match fresh {
-        Fresh::CredentialEntry => (
-            "credential_entry",
-            "Store this credential",
-            "It is sent only to the addresses below, and nobody can read it back.",
-        ),
-        Fresh::ChannelPairing => (
-            "channel_pairing",
-            "Pair a chat",
-            "Whoever sends this code to your bot can talk to your Aqua as you.",
-        ),
-    }
+/// Every verdict `surface` may give a waiting card of `kind`, as
+/// `contracts/authority.json` lists them. One that is not here is refused,
+/// whoever sends it.
+pub(crate) fn verdicts(kind: CardKind, surface: Surface) -> Vec<Verdict> {
+    // The Gate does not look at the storage reserve, so no home is found
+    // depleted.
+    let now = authority::Circumstances {
+        channel_allows_once: surface.allows_once,
+        depleted: false,
+        reduces_authority: false,
+    };
+    authority::tables().verdicts(answered_as(kind), surface.of, now)
 }
 
 /// What a chat app is called to a person, by the word a call names it with.
@@ -220,26 +217,18 @@ fn platform_name(word: &str) -> Option<&'static str> {
     }
 }
 
-/// What a signed record's own word for its change says of it. A pairing
-/// also says, by the chat app's own name, that the app reads what passes
-/// through it.
-fn sentence_of(record: &Record) -> Option<String> {
-    let (_, _, sentence) = [Fresh::CredentialEntry, Fresh::ChannelPairing]
-        .into_iter()
-        .map(words)
-        .find(|(word, ..)| *word == record.action)?;
-    let (pairing, ..) = words(Fresh::ChannelPairing);
-    if record.action != pairing {
-        return Some(sentence.to_owned());
-    }
+/// What a person is told of the change a signed record is for: its
+/// operation's own sentence. A pairing's names the chat app that reads what
+/// passes through it.
+fn sentence_of(catalog: &Catalog, record: &Record) -> Option<String> {
+    const THE_APP: &str = "The chat app";
+    let decl = catalog.operation(&record.operation)?;
+    let sentence = decl.sentence?;
     let app = match record.preview.details.get("platform") {
         Some(Detail::Text(word)) => platform_name(word),
         Some(Detail::List(_)) | None => None,
     };
-    let app = app.unwrap_or("The chat app");
-    Some(format!(
-        "{sentence} {app} can read every message you and your Aqua send there."
-    ))
+    Some(sentence.replacen(THE_APP, app.unwrap_or(THE_APP), 1))
 }
 
 fn waits(row: &CardRow) -> bool {
@@ -282,7 +271,7 @@ fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         allowed: answered
             && matches!(
                 row.verdict,
-                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
+                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Approve | Verdict::Sign)
             ),
     };
     let record = OutboxRecord {
@@ -337,21 +326,38 @@ fn fact(label: &str, value: String) -> system::Fact {
 }
 
 /// What a confirmation shows: the resource and every labelled detail of
-/// its preview, in the order the catalog gives them.
+/// its preview, in the order the catalog gives them. A list that is longer
+/// than one fact holds is shown item by item.
 fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
     let mut facts = Vec::new();
     if let Some(resource) = &preview.resource {
         facts.push(fact("On", resource.clone()));
     }
     for (name, label) in &preview.labels {
-        let value = match preview.details.get(name) {
-            Some(Detail::Text(text)) => text.clone(),
-            Some(Detail::List(items)) => items.join(", "),
-            None => continue,
-        };
-        facts.push(fact(label, value));
+        match preview.details.get(name) {
+            Some(Detail::Text(text)) => facts.push(fact(label, text.clone())),
+            Some(Detail::List(items)) => {
+                let joined = items.join(", ");
+                if joined.chars().count() <= MAX_VALUE_CHARS {
+                    facts.push(fact(label, joined));
+                } else {
+                    facts.extend(items.iter().map(|item| fact(label, item.clone())));
+                }
+            }
+            None => {}
+        }
     }
     facts
+}
+
+/// Whether a card can show `facts`: no more of them, and none longer, than
+/// a card holds.
+fn shows(facts: &[system::Fact]) -> bool {
+    let bounded = |fact: &system::Fact| {
+        (1..=MAX_LABEL_CHARS).contains(&fact.label.chars().count())
+            && fact.value.chars().count() <= MAX_VALUE_CHARS
+    };
+    facts.len() <= MAX_FACTS && facts.iter().all(bounded)
 }
 
 /// Ends every card of `athanor` that has waited past its time, as a change
@@ -383,6 +389,7 @@ pub(crate) fn times(
 /// was, and nobody answers it. Whoever shows a card read, on the same
 /// snapshot, that none that waits has waited past its time (`times`).
 pub(crate) fn item(
+    catalog: &Catalog,
     card: &CardRow,
     event: &CardEvent,
     surface: Surface,
@@ -406,7 +413,7 @@ pub(crate) fn item(
     let may = if waiting {
         verdicts(row.kind, surface)
     } else {
-        &[]
+        Vec::new()
     };
     let (kind, title, sentence, facts, signing) = match row.kind {
         CardKind::Line => {
@@ -437,7 +444,7 @@ pub(crate) fn item(
             (
                 system::CardKind::FreshConfirmation,
                 title,
-                sentence_of(&record),
+                sentence_of(catalog, &record),
                 confirmation_facts(&record.preview),
                 signs.then(|| fragment(&request.to_json())),
             )
@@ -448,13 +455,14 @@ pub(crate) fn item(
         deadline: row.deadline,
         facts,
         kind,
+        link: None,
         revision: row.revision,
         sentence,
         signing,
         state,
         title,
         verdict: row.verdict,
-        verdicts: may.to_vec(),
+        verdicts: may,
     })
 }
 
@@ -526,8 +534,12 @@ pub(crate) fn fresh(
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
     let shown = preview(home.clone(), athanor.name, decl, asked).map_err(|why| unshowable(&why))?;
+    if !shows(&confirmation_facts(&shown)) {
+        let too_long = prima::confirm::Unconfirmable::TooLong(None);
+        return Err(unshowable(&too_long).into());
+    }
     let card = CardId::mint(now, change.drawn.card);
-    let (action, title, _) = words(fresh);
+    let (action, title) = (fresh.word(), decl.title);
     let deadline = now + SIGN_MS;
     let record = Record {
         id: Reference::of(&card.to_string()),
@@ -818,8 +830,10 @@ const fn verdict_word(verdict: Verdict) -> &'static str {
         Verdict::Deny => "deny",
         Verdict::AllowOnce => "allow_once",
         Verdict::AllowAlways => "allow_always",
+        Verdict::Approve => "approve",
         Verdict::Cancel => "cancel",
         Verdict::Sign => "sign",
+        Verdict::Dismiss => "dismiss",
     }
 }
 
@@ -904,7 +918,11 @@ pub(crate) fn settle(
                 until: None,
             })?;
         }
-        Verdict::Deny | Verdict::AllowOnce | Verdict::Cancel => {}
+        Verdict::Deny
+        | Verdict::AllowOnce
+        | Verdict::Approve
+        | Verdict::Cancel
+        | Verdict::Dismiss => {}
     }
     close(&rows, &mut row)?;
     Ok(Ok(row.revision))

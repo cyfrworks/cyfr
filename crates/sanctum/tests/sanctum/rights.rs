@@ -59,6 +59,8 @@ macro_rules! writes_a_note {
                 mcp: false,
                 resource: None,
                 labels: &[],
+                title: "Act",
+                sentence: None,
             };
             type Args = Text;
             type Answer = usize;

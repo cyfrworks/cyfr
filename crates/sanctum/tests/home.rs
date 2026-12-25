@@ -123,6 +123,8 @@ const fn declared(
         mcp: false,
         resource,
         labels: &[],
+        title: "Act",
+        sentence: None,
     }
 }
 
@@ -2963,4 +2965,29 @@ async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
     assert!(inline.take("sanctum.frame_call").is_none());
     sanctum.start();
     assert!(inline.take("sanctum.frame_call").is_some());
+}
+
+/// An operation the catalog declares and this home keeps no rows for is not
+/// here, for anyone: nobody is asked to sign for a change that cannot be
+/// made, and what it is written down as is what an unknown name is.
+#[tokio::test]
+async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
+    use sanctum::ops::{KeyCreate, ShareCreate, VaultList};
+
+    let home = home();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let not_here = at(Class::NotFound, "not_offered_here", Stage::Known);
+    let key = json!({ "label": "ci", "may": ["read"] });
+    let refused = gate.admit::<KeyCreate>(&me, raw(key)).await;
+    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
+    let share = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
+    let refused = gate.admit::<ShareCreate>(&me, raw(share)).await;
+    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
+    let refused = gate.admit::<VaultList>(&me, raw(json!({}))).await;
+    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
+    assert!(home.waiting(&me).await.is_empty());
+    // One that is answered is asked for as it was.
+    asked(home.pair(&me, raw(a_pairing())).await);
+    assert_eq!(home.waiting(&me).await.len(), 1);
 }

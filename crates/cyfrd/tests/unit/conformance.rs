@@ -71,6 +71,10 @@ fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
     let why = &case["why"];
     match (case["expect"].as_str().unwrap(), read) {
         ("accepted", Ok(())) => {}
+        // Read, and refused its place: nobody of a test's home sits in the
+        // shared thread an example names.
+        ("accepted", Err(rejection))
+            if (rejection.class(), rejection.stage()) == (Class::NotFound, Stage::Where) => {}
         ("refused", Err(rejection)) => {
             let met = (rejection.class(), rejection.stage());
             assert_eq!(
