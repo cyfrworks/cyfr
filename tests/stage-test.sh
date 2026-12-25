@@ -1540,7 +1540,8 @@ if rows.get("go-keeper", "").split(",") != on["pull_request"]["paths"]:
     sys.exit(f"go-keeper runs for {rows.get('go-keeper')}, not keeper-ci.yml's pull_request paths {','.join(on['pull_request']['paths'])}")
 # A named Go row reproduces a step of a pull-request workflow: the row is
 # `cd FOLDER && COMMAND`, the workflow's pull_request paths name FOLDER or
-# a folder above it as `FOLDER/**` and negate nothing, and one of its steps
+# a folder above it as `FOLDER/**` and negate nothing, but in test.yml the
+# three that are V2's own (V2_OWN), and one of its steps
 # runs from FOLDER a script whose first line is the same test. The step
 # runs always and its failure fails the run: neither it nor its job carries
 # an if or continue-on-error, nor does a job its job needs carry an if.
@@ -1548,12 +1549,16 @@ def unconditional(jobs, name):
     job = jobs[name]
     needs = job.get("needs", [])
     return "if" not in job and all(unconditional(jobs, n) for n in ([needs] if isinstance(needs, str) else needs))
+# What V2 checks in workflows of its own, spelled exactly: none is a folder a
+# row runs from, or above one.
+V2_OWN = {"!apps/codex/internal/ops/v2/**", "!scripts/v2/**", "!.github/workflows/v2-*.yml"}
 def proven(check, workflow, same):
     folder, _, command = commands.get(check, "").partition(" && ")
     folder = folder.removeprefix("cd ")
     spec, on = load(workflow)
     paths = on["pull_request"]["paths"]
-    if any(glob.startswith("!") for glob in paths) or not any(glob.endswith("/**") and f"{folder}/".startswith(glob[:-2]) for glob in paths):
+    negated = {glob for glob in paths if glob.startswith("!")}
+    if negated - (V2_OWN if workflow == "test.yml" else set()) or not any(glob.endswith("/**") and f"{folder}/".startswith(glob[:-2]) for glob in paths):
         sys.exit(f"{workflow}'s pull_request paths do not cover {folder}, where {check} runs")
     for name, job in spec["jobs"].items():
         here = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
@@ -1625,6 +1630,12 @@ go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' 'go test ' 'go li
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' $'      - name: go test\n' $'      - name: go test\n        if: false\n'
 go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'" "- 'apps/codex/x'"
 go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'"$'\n' "- 'apps/codex/**'"$'\n'"      - '!apps/codex/**'"$'\n'
+# V2's exclusions are test.yml's alone, and there any other is refused: one
+# of V1's folders, and one that is wider than V2's.
+go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'"$'\n' "- 'apps/codex/**'"$'\n'"      - '!apps/codex/internal/ops/v2/**'"$'\n'
+for planted in '!apps/locus/keeper/**' '!apps/codex/internal/ops/**' '!scripts/**' '!scripts/v?/**'; do
+  go_mutant test.yml "test.yml's pull_request paths do not cover apps/locus/keeper" "- '!scripts/v2/**'"$'\n' "- '!scripts/v2/**'"$'\n'"      - '$planted'"$'\n'
+done
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' \
   '          go test ./... -race' $'          exit 0\n          go test ./... -race' \
   'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          exit 0\n          go test -race -count=1 -timeout 20m ./...'

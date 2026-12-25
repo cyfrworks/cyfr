@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 kernel fortress
+
+# What a change that could mint authority has to pass besides
+# v2-fast-product.yml: the whole workspace, a release's own build of it, and
+# each carried part whose own files, vectors or world of reagents changed.
+#
+# No path is filtered here. `workspace-check lane` says whether a change is
+# one, any path it does not know makes it one, and so does the label
+# `fortress`. No label makes it less.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-fortress-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # A pull request's checkout is its merge, and a push to main is one: the
+  # first parent is what the change is from.
+  BASE: HEAD^1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  classify:
+    name: The lane
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lane: ${{ steps.change.outputs.lane }}
+      suites: ${{ steps.change.outputs.suites }}
+    # The linker main's cache was built with (v2-fast-product.yml): with
+    # another, Cargo builds everything again.
+    env: &linker
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - &rust
+        name: Set up the Rust release rust-toolchain.toml names
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+
+      # What main last built of this lockfile with this release of Rust.
+      - &cargo-cache
+        name: Set out Cargo's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+
+      - name: Compile contracts-gen and workspace-check
+        run: cargo build --locked -p contracts-gen -p workspace-check
+
+      # Beside the checkout: a file in it would be part of the change.
+      - name: Check the lane and what the change needs
+        id: change
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'fortress') }}
+        run: |
+          set -euo pipefail
+          reasons="$RUNNER_TEMP/reasons"
+          lane="$(target/debug/workspace-check lane --base "$BASE" --contracts-gen target/debug/contracts-gen 2>"$reasons")" || { cat "$reasons" >&2; exit 1; }
+          if [ "$LABELLED" = true ]; then
+            lane=fortress
+            echo 'fortress  the label: fortress' >>"$reasons"
+          fi
+          affected="$(target/debug/workspace-check affected --base "$BASE" --contracts-gen target/debug/contracts-gen)"
+          { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
+
+  workspace:
+    name: The whole workspace
+    needs: classify
+    if: needs.classify.outputs.lane == 'fortress'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env: *linker
+    steps:
+      - *checkout
+      - *rust
+      - *cargo-cache
+
+      - name: Lint every crate
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Compile every test
+        run: cargo test --locked --workspace --no-run
+
+      - name: Test every crate
+        run: cargo test --locked --workspace
+
+      - name: Compile what a release has
+        run: cargo check --locked --release -p cyfrd -p teller
+
+      - name: Check that no crate builds for a release with its test doubles
+        run: scripts/v2/release-guards.sh
+
+  keeper:
+    name: Carried, the keeper
+    needs: classify
+    if: contains(needs.classify.outputs.suites, 'keeper')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/locus/keeper
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - name: Set up squashfs-tools and bubblewrap, which its device's tests run
+        run: |
+          ../../../scripts/ci/retry.sh sudo apt-get update
+          ../../../scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends squashfs-tools bubblewrap
+
+      - name: Lint the keeper
+        run: go vet ./...
+
+      - name: Test the keeper
+        run: go test -count=1 ./...
+
+  runner:
+    name: Carried, the runner
+    needs: classify
+    if: contains(needs.classify.outputs.suites, 'runner')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+
+      # test.yml keeps this cache; it is only read here.
+      - name: Set out the runner's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ runner.os }}-amd64-runner-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
+
+      - name: Test the runner
+        run: scripts/runner.sh check
+
+  codex:
+    name: Carried, the command line
+    needs: classify
+    # The table alone is v2-fast-product.yml's.
+    if: contains(needs.classify.outputs.suites, 'codex')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Lint the command line as V2 builds it
+        run: go vet -tags cyfr_v2 ./...
+
+      - name: Test the command line as V2 builds it
+        run: go test -tags cyfr_v2 -count=1 ./...

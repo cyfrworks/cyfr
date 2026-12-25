@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# scripts/v2/stage.sh and its table: what each kind of change selects in
+# this checkout, planned and not run; and whole runs in a toy repository,
+# where cargo, contracts-gen, workspace-check and scripts/heavy-check.sh are
+# stand-ins that record each call. A stand-in mix and elixir record any call
+# of Elixir, and there is none.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-stage-test.XXXXXX")
+S=$(cd "$S" && pwd -P)
+trap 'rm -rf "$S"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE STAGE_BASE CARGO_TARGET_DIR HEAVY_CHECK_HELD
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+case_name=
+begin() { case_name=$1; echo "case $1"; }
+fail() { echo "FAIL: $case_name: $*" >&2; exit 1; }
+
+mkdir "$S/bin"
+export CALLS=$S/calls
+for name in mix elixir iex; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$name" >"$S/bin/$name"
+done
+chmod +x "$S"/bin/*
+elixir='(^|[^a-z-])(mix|elixir|iex)([^a-z-]|$)|scripts/stage\.sh|test-partitioned|apps/cyfr|\.exs?([^a-z]|$)'
+
+# --- this checkout's table -------------------------------------------------
+
+# planned PATH...: the checks a handoff of a change to PATHS would run.
+planned() {
+  : >"$CALLS"
+  PATH="$S/bin:$PATH" STAGE_BASE=HEAD "$root/scripts/v2/stage.sh" -l "$S/plan" -n handoff -- "$@" >"$S/out" 2>"$S/err" ||
+    fail "the plan for $*: $(cat "$S/out" "$S/err")"
+  [ ! -s "$CALLS" ] || fail "the plan for $* called Elixir: $(cat "$CALLS")"
+  if sed -n 's/^would run //p' "$S/out" | grep -E "$elixir"; then fail "a row of $* runs Elixir"; fi
+  sed -n 's/^would run \([a-z0-9-]*\) .*/\1/p' "$S/out" | paste -sd ' '
+}
+every='contracts deps lane licence'
+
+begin 'a change of Aqua alone runs no Elixir, no carried check and nothing of Prism or the command line'
+[ "$(planned crates/aqua-core/src/turn.rs)" = "format $every clippy tests" ] || fail "a rule: $(cat "$S/out")"
+[ "$(planned crates/aqua/src/lib.rs crates/aqua-memory/src/lib.rs)" = "format $every clippy tests" ] || fail "its crates: $(cat "$S/out")"
+
+begin 'an edit of the catalog runs what its fragments are read by'
+thread=(contracts/catalog/thread.yaml contracts/generated/conformance/thread.json crates/aqua/src/gen/thread.rs
+  crates/cyfrd/src/gen/roster/thread.rs web/prism/app/src/gen/thread.ts web/prism/kernel/src/gen/allow/thread.ts)
+[ "$(planned "${thread[@]}")" = "format $every clippy tests prism" ] || fail "thread: $(cat "$S/out")"
+[ "$(planned "${thread[@]//thread/message}" apps/codex/internal/ops/v2/message_gen.go)" = "format $every clippy tests prism cli-table" ] ||
+  fail "message: $(cat "$S/out")"
+
+begin 'the table holds no row that runs Elixir'
+if grep -v '^#' "$root/scripts/v2/stages.tsv" | grep -E "$elixir"; then fail 'it does'; fi
+# The control: the pattern finds what V1's table is full of.
+[ "$(grep -v '^#' "$root/scripts/stages.tsv" | grep -cE "$elixir")" -gt 5 ] || fail "the pattern finds none in V1's"
+
+begin 'a handoff of the paths it is given judges those and no other'
+# The files are this checkout's own, so its own programs say what they are,
+# and nothing differs from HEAD where it is clean.
+got=0
+STAGE_BASE=HEAD "$root/scripts/v2/stage.sh" -l "$S/readme" handoff -- README.md >"$S/out" 2>"$S/err" || got=$?
+[ "$got" = 0 ] || fail "exit $got: $(cat "$S/out" "$S/err" "$S/readme/lane.log")"
+grep -qx 'fast      README.md: prose' "$S/readme/lane.log" && [ "$(tail -n 1 "$S/readme/lane.log")" = fast ] ||
+  fail "the lane: $(cat "$S/readme/lane.log")"
+
+# --- a toy repository ------------------------------------------------------
+
+repo=$S/repo
+mkdir -p "$repo/scripts" "$repo/crates/aqua" "$repo/crates/workspace-check" "$repo/contracts/gen"
+cp -r "$root/scripts/v2" "$root/scripts/lib" "$repo/scripts/"
+touch "$repo/crates/aqua/lib.rs" "$repo/Cargo.toml" "$repo/Cargo.lock" "$repo/rust-toolchain.toml"
+echo /target/ >"$repo/.gitignore"
+cat >"$repo/scripts/heavy-check.sh" <<'STUB'
+#!/usr/bin/env bash
+while [ "$1" != -- ]; do shift; done
+shift
+echo "ticket" >>"$CALLS"
+exec "$@"
+STUB
+cat >"$S/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+echo "cargo $*" >>"$CALLS"
+case $1 in
+  build)
+    mkdir -p target/debug
+    printf '#!/usr/bin/env bash\necho "contracts-gen $*" >>"$CALLS"\n' >target/debug/contracts-gen
+    printf '#!/usr/bin/env bash\necho "workspace-check $*" >>"$CALLS"\nprintf "changed=aqua\\npackages=aqua cyfrd\\nsuites=\\n"\n' >target/debug/workspace-check
+    chmod +x target/debug/* ;;
+  "${FAKE_RED:-}") echo 'the red one'; exit 7 ;;
+  "${FAKE_EDITS:-}") echo more >>crates/aqua/lib.rs ;;
+  "${FAKE_HANGS:-}") echo "$$" >"$S_HANGS"; sleep 300 ;;
+esac
+STUB
+chmod +x "$repo/scripts/heavy-check.sh" "$S/bin/cargo"
+printf '%s\t' handoff format - 60 crates >"$repo/scripts/v2/stages.tsv"
+{
+  echo 'cargo fmt'
+  printf 'handoff\tlane\t-\t60\talways\t"$STAGE_TOOLS/workspace-check" lane --files-from "$STAGE_LOGDIR/paths"\n'
+  printf 'handoff\tclippy\tcargo\t60\tcrates\tcargo clippy $STAGE_PACKAGES\n'
+  printf 'handoff\ttests\tcargo\t60\tcrates\tcargo test $STAGE_CHANGED\n'
+  printf 'handoff\tprism\tnode\t60\tprism-app\tfalse\n'
+  printf 'save\ttests\tcargo\t60\tcrates\tcargo test $STAGE_CHANGED\n'
+} >>"$repo/scripts/v2/stages.tsv"
+git -C "$repo" init -q -b main
+git -C "$repo" add -A
+git -C "$repo" -c user.name=test -c user.email=test@invalid commit -q -m toy
+
+# stage WANT ARGS...: the toy's stage, which exits WANT.
+stage() {
+  local want=$1 got=0
+  shift
+  : >"$CALLS"
+  rm -rf "$S/logs"
+  PATH="$S/bin:$PATH" STAGE_BASE=HEAD "$repo/scripts/v2/stage.sh" -l "$S/logs" "$@" >"$S/out" 2>"$S/err" || got=$?
+  [ "$got" = "$want" ] || fail "exit $got, not $want: $(cat "$S/out" "$S/err")"
+  [ "$(tail -n 1 "$S/out" | cut -d' ' -f2)" = "$want" ] || fail "the last line is not _EXIT: $(cat "$S/out")"
+}
+lines() { grep -v '^_' "$S/out" | sed 's/ [0-9]*s$//' | paste -sd '|'; }
+
+begin 'a handoff builds its programs, runs what the change selects and says what it was of'
+echo edit >>"$repo/crates/aqua/lib.rs"
+stage 0 handoff
+[ "$(lines)" = 'format: ok|lane: ok|clippy: ok|tests: ok|prism: skipped (the change needs no prism-app)' ] || fail "$(lines)"
+grep -qx 'cargo build --quiet --locked -p contracts-gen -p workspace-check' "$CALLS" || fail "$(cat "$CALLS")"
+grep -qx 'cargo clippy -p aqua -p cyfrd' "$CALLS" || fail "$(cat "$CALLS")"
+grep -qx 'cargo test -p aqua' "$CALLS" || fail "$(cat "$CALLS")"
+grep -qx "workspace-check affected --contracts-gen $repo/target/debug/contracts-gen --base $(git -C "$repo" rev-parse HEAD) --files-from $S/logs/paths" "$CALLS" &&
+  grep -qx "workspace-check lane --files-from $S/logs/paths" "$CALLS" || fail "$(cat "$CALLS")"
+[ "$(tr '\0' '|' <"$S/logs/paths")" = 'crates/aqua/lib.rs|' ] || fail "the change is $(tr '\0' '|' <"$S/logs/paths")"
+[ "$(grep -c ticket "$CALLS")" = 2 ] || fail "not one ticket for the build and one for Cargo's rows: $(cat "$CALLS")"
+if grep -E '^(mix|elixir|iex)' "$CALLS"; then fail 'it called Elixir'; fi
+grep -q "handoff passed, commit $(git -C "$repo" rev-parse HEAD), .* uncommitted," "$S/err" || fail "$(cat "$S/err")"
+[ "$(cut -f1 "$S/logs/times.tsv" | sort | paste -sd ' ')" = 'clippy format lane tests tools' ] || fail "$(cat "$S/logs/times.tsv")"
+
+begin 'its programs are built again only when a source of theirs is newer'
+stage 0 handoff
+if grep -q 'cargo build' "$CALLS"; then fail "built again: $(cat "$CALLS")"; fi
+touch -d '+2 seconds' "$repo/contracts/gen"
+stage 0 handoff
+grep -q 'cargo build' "$CALLS" || fail 'not built again'
+
+begin 'a red row fails the stage, says why, and stops no other'
+FAKE_RED=clippy stage 1 handoff
+[ "$(lines)" = 'format: ok|lane: ok|clippy: failed 7|tests: ok|prism: skipped (the change needs no prism-app)' ] || fail "$(lines)"
+grep -q 'the red one' "$S/err" || fail "the row's output is not shown: $(cat "$S/err")"
+grep -q 'handoff failed' "$S/err" || fail "$(cat "$S/err")"
+
+begin 'a file that changes while a handoff runs fails it'
+FAKE_EDITS=test stage 1 handoff
+grep -q 'moved: the files changed while it ran' "$S/err" || fail "$(cat "$S/err")"
+
+begin 'save runs its own rows for the changed crates alone'
+stage 0 save
+[ "$(lines)" = 'tests: ok' ] || fail "$(lines)"
+
+begin 'a stage that is stopped stops its rows'
+rm -f "$S/hangs"
+: >"$CALLS"
+# An ignored INT cannot be trapped, and a background job's is: TERM is not.
+PATH="$S/bin:$PATH" STAGE_BASE=HEAD FAKE_HANGS=clippy S_HANGS=$S/hangs \
+  "$repo/scripts/v2/stage.sh" -l "$S/logs" handoff >"$S/out" 2>"$S/err" &
+stopped=$!
+for _ in $(seq 100); do [ ! -s "$S/hangs" ] || break; sleep 0.1; done
+[ -s "$S/hangs" ] || fail 'the row did not start'
+kill -TERM "$stopped"
+got=0
+wait "$stopped" || got=$?
+[ "$got" = 143 ] || fail "exit $got: $(cat "$S/out" "$S/err")"
+if kill -0 "$(cat "$S/hangs")" 2>/dev/null; then fail 'the row still runs'; fi
+
+begin 'usage, a held quarter, a missing base and a table that is not one are refused'
+stage 64
+stage 64 nightly
+stage 64 handoff --
+git -C "$repo" checkout -q -- .
+stage 1 save
+grep -q 'nothing differs from' "$S/err" || fail "$(cat "$S/err")"
+echo edit >>"$repo/crates/aqua/lib.rs"
+HEAVY_CHECK_HELD=1 stage 64 handoff
+got=0
+PATH="$S/bin:$PATH" STAGE_BASE=no-such "$repo/scripts/v2/stage.sh" -l "$S/logs" save >"$S/out" 2>&1 || got=$?
+[ "$got" = 69 ] || fail "a missing base: $got"
+cp "$repo/scripts/v2/stages.tsv" "$S/table"
+printf 'handoff\tformat\t-\t60\tcrates\ttrue\n' >>"$repo/scripts/v2/stages.tsv"
+stage 65 handoff
+grep -q 'two rows named format' "$S/err" || fail "$(cat "$S/err")"
+printf 'handoff\tx\t-\tsoon\tcrates\ttrue\n' >"$repo/scripts/v2/stages.tsv"
+stage 65 handoff
+echo '# nothing' >"$repo/scripts/v2/stages.tsv"
+stage 65 handoff
+grep -q 'no row for handoff' "$S/err" || fail "$(cat "$S/err")"
+
+echo 'every case passed'

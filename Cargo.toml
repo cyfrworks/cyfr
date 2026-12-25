@@ -34,6 +34,11 @@ rust-version = "1.100"
 license = "Apache-2.0"
 publish = false
 
+# Every crate inherits it (`[lints] workspace = true`), so rustc holds each of
+# its targets to it: library, program, build script, test and example.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 # Alphabetical. A crate names a dependency here and in its own manifest as
 # `name.workspace = true`.
 [workspace.dependencies]
@@ -71,6 +76,7 @@ subtle = { version = "2.6.1", default-features = false }
 syn = { version = "3.0.10", default-features = false, features = ["full", "parsing"] }
 tokio = "1.55.0"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 uuid = { version = "1.30.0", default-features = false, features = ["std"] }
 webpki-roots = "1.0.12"
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
