@@ -249,7 +249,9 @@ impl Asked {
         found: &Found,
         frame: Option<FrameId>,
     ) -> Result<(), Refusal> {
-        let session = self.caller.session().ok_or(NO_FRAME)?;
+        let session = self.caller.session();
+        let session = session.filter(|session| !session.is_over(tx.now()));
+        let session = session.ok_or(NO_FRAME)?;
         let row = frame.map(|frame| rows.frame(frame)).transpose()?.flatten();
         let row = row
             .filter(|row| {

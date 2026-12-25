@@ -26,7 +26,8 @@ use prima::teller::{
 };
 use prima::{
     Actor, CardId, Catalog, Class, EntryRef, FrameId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, Stream, ThreadRef,
+    TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
@@ -843,6 +844,81 @@ async fn a_session_whose_row_says_it_ended_opens_nothing_though_nobody_was_told(
     assert_eq!(again.map(drop).unwrap_err().reason.as_str(), "right_ended");
     assert!(!me.session().unwrap().revoked().is_cancelled());
     assert!(!opened.revoked().is_cancelled());
+}
+
+#[tokio::test]
+async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_set_back() {
+    const LASTS: u64 = 14 * 24 * 60 * MINUTE_MS;
+    const WAYS: [&str; 9] = [
+        "nobody",
+        "a lookup",
+        "a call",
+        "an entry",
+        "a reading",
+        "an item",
+        "a frame",
+        "a frame's caller",
+        "a frame's call",
+    ];
+    // Nobody signs in after the first, so no session is ever forgotten.
+    for way in WAYS {
+        let home = home();
+        let (me, token) = home.signs_in(&alice()).await.unwrap();
+        let own = me.session().unwrap().clone();
+        let (people, gate) = (home.sanctum.people(), home.sanctum.gate());
+        let (frame_id, _) = frame(&home, &me).await.unwrap();
+        let admitted = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+        let admitted = Arc::new(admitted);
+        let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+        let opened = Arc::new(gate.open::<SystemCards>(&me, subject).await.unwrap());
+        let items = home.cards(&me).await.into_json();
+        let mut stream = Subscription::new(SystemCards::DECL, items, opened.ends().clone());
+        let store = home.sanctum.store();
+        let look = || people.session(&token, ORIGIN, Ingress::Loopback);
+        let shows = async || {
+            let frames = home.sanctum.frames();
+            let shown = store.read(move |tx| frames.enter(tx, frame_id).map(drop));
+            shown.await.is_ok()
+        };
+        let by_frame = || RawCall {
+            frame: Some(frame_id),
+            ..raw(json!({ "entry": REAGENT }))
+        };
+
+        home.clock.advance_ms(LASTS);
+        let let_in = match way {
+            "nobody" => false,
+            "a lookup" => look().await.is_ok(),
+            "a call" => home.probe(&me, raw(json!({}))).await.is_ok(),
+            "an entry" => enters(&home, &admitted).await.is_ok(),
+            "a reading" => {
+                let read = opened.clone();
+                store.read(move |tx| read.read(tx).map(drop)).await.is_ok()
+            }
+            "an item" => !matches!(ready(stream.items.next()), Some(None)),
+            "a frame" => shows().await,
+            "a frame's caller" => {
+                let frames = home.sanctum.frames();
+                frames.caller(&own, frame_id).await.is_ok()
+            }
+            _ => gate.admit::<Invoke>(&me, by_frame()).await.is_ok(),
+        };
+        assert!(!let_in, "{way}");
+        home.clock.set_back_ms(LASTS);
+
+        // Whoever asks next, in whatever way, is told the same. The control:
+        // where nobody looked, it goes on.
+        let goes_on = way == "nobody";
+        assert_eq!(own.revoked().is_cancelled(), !goes_on, "{way}");
+        assert_eq!(look().await.is_ok(), goes_on, "{way}");
+        let called = home.probe(&me, raw(json!({}))).await;
+        assert_eq!(called.is_ok(), goes_on, "{way}");
+        assert_eq!(enters(&home, &admitted).await.is_ok(), goes_on, "{way}");
+        assert_eq!(shows().await, goes_on, "{way}");
+        let invoked = gate.admit::<Invoke>(&me, by_frame()).await;
+        assert_eq!(invoked.is_ok(), goes_on, "{way}");
+        assert_eq!(ready(stream.items.next()).is_none(), goes_on, "{way}");
+    }
 }
 
 #[tokio::test]

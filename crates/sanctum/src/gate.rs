@@ -14,7 +14,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json;
 use prima::op::{Bounded, Replay, ScopeClass};
-use prima::task::{BoxFuture, Token};
+use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
     OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, SharedThreadId,
@@ -92,8 +92,35 @@ impl From<PersonCaller> for Caller {
 #[derive(Clone)]
 pub struct Session {
     pub(crate) id: SessionId,
+    pub(crate) going: Arc<Going>,
+}
+
+/// How long one session goes on: the same for everyone who holds it.
+pub(crate) struct Going {
     pub(crate) expires_at: WallTime,
+    pub(crate) over: Canceller,
     pub(crate) revoked: Token,
+}
+
+impl Going {
+    pub(crate) fn until(expires_at: WallTime) -> Self {
+        let (over, revoked) = Token::new();
+        Self {
+            expires_at,
+            over,
+            revoked,
+        }
+    }
+
+    /// Whether it is over at `now`. One that is found past its time is over
+    /// for good, for everyone who holds it, though the clock be set back.
+    /// Whoever has a session and a clock asks this, and compares neither.
+    pub(crate) fn is_over(&self, now: WallTime) -> bool {
+        if now >= self.expires_at {
+            self.over.cancel();
+        }
+        self.revoked.is_cancelled()
+    }
 }
 
 impl Session {
@@ -102,19 +129,21 @@ impl Session {
     }
 
     pub fn expires_at(&self) -> WallTime {
-        self.expires_at
+        self.going.expires_at
     }
 
     /// Cancelled once the session has ended before its time: its person
-    /// signed out, or their key or their place in the home is gone.
+    /// signed out, or their key or their place in the home is gone. At its
+    /// time nothing wakes who waits, and whoever next looks at it cancels
+    /// this.
     pub fn revoked(&self) -> &Token {
-        &self.revoked
+        &self.going.revoked
     }
 
     /// Whether it has ended, at its time or before it as far as whoever
     /// holds it was told. Its row says so first (`Judge::stands`).
     pub(crate) fn is_over(&self, now: WallTime) -> bool {
-        self.revoked.is_cancelled() || now >= self.expires_at
+        self.going.is_over(now)
     }
 }
 
@@ -1053,7 +1082,7 @@ impl Gate {
             // right does.
             revoked: session.map_or(revoked.clone(), |it| revoked.or(it.revoked())),
             at: session.map(Session::expires_at),
-            clock: Some(self.core.store.clone()),
+            session: session.map(|it| (it.clone(), self.core.store.clone())),
         };
         Ok(Grant {
             subject,
@@ -1305,15 +1334,15 @@ pub struct Ends {
     pub revoked: Token,
     /// When its session ends by itself. None for one that has no session.
     pub at: Option<WallTime>,
-    /// The home whose time `at` is. None for one that never ends.
-    clock: Option<Store>,
+    /// That session, and the home whose time it goes by.
+    session: Option<(Session, Store)>,
 }
 
 impl Ends {
     /// Whether either has come.
     pub(crate) fn have_come(&self) -> bool {
-        let past = |(at, clock): (WallTime, &Store)| clock.now() >= at;
-        self.revoked.is_cancelled() || self.at.zip(self.clock.as_ref()).is_some_and(past)
+        let session = self.session.as_ref();
+        self.revoked.is_cancelled() || session.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }
 }
 

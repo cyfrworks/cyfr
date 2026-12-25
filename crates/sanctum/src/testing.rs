@@ -36,8 +36,8 @@ use crate::cards::{
 };
 use crate::custody::{Courier, NOT_ITS_ANSWER, Reply};
 use crate::gate::{
-    Admission, Basis, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN,
-    Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
+    NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
     StandingCaller,
 };
 use crate::live::Live;
@@ -118,11 +118,14 @@ pub const SESSION_MS: u64 = 60 * 60 * 1_000;
 pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let number = MADE.fetch_add(1, Ordering::Relaxed);
-    let (canceller, revoked) = Token::new();
+    let (canceller, ended) = Token::new();
+    let going = Going::until(WallTime(arca::testkit::EPOCH.0 + SESSION_MS));
     let session = Session {
         id: SessionId::mint(1, numbered(number)),
-        expires_at: WallTime(arca::testkit::EPOCH.0 + SESSION_MS),
-        revoked,
+        going: Arc::new(Going {
+            revoked: going.revoked.or(&ended),
+            ..going
+        }),
     };
     let caller = PersonCaller {
         person,
