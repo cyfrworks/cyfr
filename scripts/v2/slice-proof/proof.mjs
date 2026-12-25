@@ -18,18 +18,18 @@
 // and the home closes and opens again.
 //
 // It needs Docker, openssl, Chrome, Node and what builds the parts. Built,
-// it takes about a minute, and it removes all it made; --keep leaves the
-// containers of one that failed for whoever looks why.
+// it takes about a minute, and it removes all it made. One that fails says at
+// which step and how each part stands, and nothing anyone wrote or was
+// written; --keep leaves its containers for whoever looks why.
 
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { inspect } from "node:util";
 
 import { inventory } from "../../../crates/teller/tests/custody-proof/scan.mjs";
 import { browser, click, says, until } from "../../../web/prism/test/browser.mjs";
 import { APP, FORM, TINCTURE, lookUp, person, say } from "../../../web/prism/test/person.mjs";
-import { HOME, PARTS, USERS, heldIn, stack } from "./stack.mjs";
+import { HOME, PARTS, USERS, heldIn, keeping, stack } from "./stack.mjs";
 
 const KERNEL = /^https:\/\/home\.test\/(login)?(#.*)?$/;
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
@@ -56,21 +56,31 @@ function redacted(text) {
       bytes = Buffer.concat([bytes.subarray(0, at), Buffer.from(`[${name}]`), bytes.subarray(at + form.length)]);
   return bytes.toString();
 }
-/** Fails if either secret is in `what`, and says which form of it and nothing else. */
-const holdsNone = (what, bytes) => assert.deepEqual(heldIn(Buffer.from(bytes), secrets), [], what);
+/** What went wrong and where. What an assertion compared, and what did not read, may be what somebody wrote, and is not said. */
+function failure(why) {
+  let said = why.message;
+  // Its own words are the first line. What it compared is behind them.
+  if (why instanceof assert.AssertionError) said = why.generatedMessage ? `it is not so (${why.operator})` : said.split("\n")[0];
+  if (why instanceof SyntaxError) said = "it does not read";
+  const at = why.stack.split("\n").filter((line) => line.startsWith("    at "));
+  return redacted([`${why.name}: ${said}`, why.cause?.code, ...at].filter(Boolean).join("\n"));
+}
+/** Fails unless `what` was found to hold the forms `expected`, by their names, and no other. */
+const holds = (what, found, expected) => assert.deepEqual(found, expected, `${what} holds ${found.join(", ") || "nothing"}, and was to hold ${expected.join(", ") || "nothing"}`);
 
-const home = await stack();
+const keeps = process.argv.includes("--keep");
+const home = await stack({ kept: keeps });
 const opening = browser({ flags: home.flags });
 
 /** Ends the browser and the stack, each whether or not the other does, and says what did not. */
 let ending;
 const ends = () =>
   (ending ??= (async () => {
-    const kept = process.exitCode && process.argv.includes("--keep");
-    if (kept) console.error(`kept: docker ps -a --filter label=cyfr-slice=${home.name}`);
+    const kept = process.exitCode && keeps;
+    if (kept) console.error(keeping(home.name));
     for (const { reason } of await Promise.allSettled([opening.then((page) => page.close(), () => {}), kept || home.remove()])) {
       if (!reason) continue;
-      console.error(redacted(inspect(reason)));
+      console.error(failure(reason));
       process.exitCode = 1;
     }
   })());
@@ -89,6 +99,8 @@ step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a us
 
 // ── what the page was told ────────────────────────────────────
 
+/** All the kernel's socket carried, as it was. */
+const frames = () => Buffer.from(page.carried.map(({ text }) => text).join("\n"));
 /** What the kernel's socket carried, in order. */
 const carried = () => page.carried.map(({ sent, text }) => ({ sent, ...JSON.parse(text) }));
 
@@ -142,7 +154,7 @@ const known = { "the home's id": Buffer.from(HOME) };
 async function holdsNeither(role) {
   const seen = await home.memory(role, { ...secrets, ...known });
   assert.ok(seen.whole, `all of its memory was read: ${JSON.stringify(seen)}`);
-  assert.deepEqual(seen.found, Object.keys(known), `what ${role} holds`);
+  holds(`the memory of ${role}`, seen.found, Object.keys(known));
   return seen;
 }
 
@@ -182,7 +194,7 @@ try {
   await store("api_key", "OpenAI", KEY, "api.openai.com");
   const puts = () => carried().filter(({ sent, op }) => sent && op === "vault.put");
   assert.deepEqual(puts().map(({ confirmation }) => typeof confirmation), ["undefined", "string"], "put once for its card, and once with it signed");
-  holdsNone("what the socket carried", page.carried.map(({ text }) => text).join("\n"));
+  holds("what the socket carried", heldIn(frames(), secrets), []);
   step("a model's key is sealed in the kernel, signed for and kept by the teller, and no frame of the socket held it");
 
   // ── 3. a message, and the key let go ────────────────────────
@@ -197,7 +209,7 @@ try {
   const repeated = await ask("What key were you called with?");
   await answer("Use a credential", "Always allow");
   const repeats = await ended(repeated);
-  holdsNone("what the thread was told", page.carried.map(({ text }) => text).join("\n"));
+  holds("what the thread was told", heldIn(frames(), secrets), []);
   assert.deepEqual(outcome(repeats), answered("You called me with [REDACTED]."));
   step("a model that repeats the key it was called with is heard without it");
 
@@ -277,8 +289,9 @@ try {
   const messages = await sent();
   const theirs = [CHAT, sha256(TOKEN)];
   assert.deepEqual(messages.map(({ body, credential }) => [body.chat_id, credential]), [theirs, theirs]);
+  assert.match(messages[0].body.text, /^This chat is paired with your CYFR\./);
   assert.equal(messages[1].body.text, "You said: Hello from my phone");
-  step(`a chat is paired by its code ("${messages[0].body.text}"), and a message from it is answered there, the token placed in the path by the teller`);
+  step("a chat is paired by its code and told so, and a message from it is answered there, the token placed in the path by the teller");
 
   // ── 7. custody ──────────────────────────────────────────────
   const world = await home.memory("world", secrets);
@@ -289,12 +302,12 @@ try {
 
   const said = { "what was said": Buffer.from("Hello from my phone") };
   const files = await home.folder();
-  assert.deepEqual(heldIn(files, { ...secrets, ...said }), Object.keys(said));
+  holds("the home's folder, open,", heldIn(files, { ...secrets, ...said }), Object.keys(said));
   for (const file of ["./home.db", "./home.db-wal"]) assert.ok(files.includes(`${file}\0`), `${file} was searched`);
   assert.equal(await home.stop(), 0);
-  assert.deepEqual(heldIn(await home.folder(), { ...secrets, ...said }), Object.keys(said));
+  holds("the home's folder, closed,", heldIn(await home.folder(), { ...secrets, ...said }), Object.keys(said));
   const logs = Object.fromEntries(await Promise.all(PARTS.map(async (role) => [role, await home.log(role)])));
-  for (const [role, log] of Object.entries(logs)) assert.deepEqual(heldIn(log, { ...secrets, ...said }), [], role);
+  for (const [role, log] of Object.entries(logs)) holds(`the log of ${role}`, heldIn(log, { ...secrets, ...said }), []);
   step(`neither is in the ${files.length} bytes of its folder, home.db and its log among them, open or closed, nor in what any part wrote`);
 
   // ── the same home, opened again ─────────────────────────────
@@ -317,12 +330,11 @@ try {
   console.log(`\n${passed.length} steps passed`);
 } catch (why) {
   console.error(`\nFAILED after ${passed.length} steps`);
-  console.error(redacted(inspect(why)));
-  console.error(redacted(page.troubles.join("\n")));
+  console.error(failure(why));
   // Which way, what kind and why not: never what was said.
   const kinds = carried().slice(-12).map(({ sent, t, id, op, stream, refusal, data }) => [sent ? "→" : "←", t, id, op ?? stream, refusal?.reason, Object.keys(data ?? {})].flat().filter(Boolean).join(" "));
-  console.error(`── the page's socket\n${kinds.join("\n")}`);
-  for (const role of PARTS) console.error(`── ${role}\n${await home.report(role, secrets).catch(String)}`);
+  console.error(`the page had ${page.troubles.length} troubles, and its socket carried ${page.carried.length} frames, the last of them:\n${kinds.join("\n")}`);
+  for (const role of PARTS) console.error(await home.report(role, secrets).catch(String));
   process.exitCode = 1;
 } finally {
   await ends();

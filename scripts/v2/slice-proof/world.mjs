@@ -193,16 +193,25 @@ function forecast(request, response) {
 
 // ── the listeners ───────────────────────────────────────────
 
-const hosts = new Map([[ACCOUNT, account], ["api.openai.com", model], ["api.telegram.org", bot], ["wttr.in", forecast]]);
 const read = async (request) => {
   let body = "";
   for await (const piece of request) body += piece;
   return body;
 };
 const world = createServer({ cert: readFileSync(`${folder}/tls.crt`), key: readFileSync(`${folder}/tls.key`) }, async (request, response) => {
-  const host = hosts.get(request.headers.host);
-  if (!host) return void response.writeHead(421).end();
-  await host(request, response, await read(request));
+  const body = await read(request);
+  switch (request.headers.host) {
+    case ACCOUNT:
+      return account(request, response);
+    case "api.openai.com":
+      return model(request, response, body);
+    case "api.telegram.org":
+      return bot(request, response, body);
+    case "wttr.in":
+      return forecast(request, response);
+    default:
+      return void response.writeHead(421).end();
+  }
 });
 const steering = plain(async (request, response) => {
   const body = await read(request);

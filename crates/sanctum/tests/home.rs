@@ -1389,7 +1389,10 @@ async fn a_new_code_ends_the_one_before_it_and_leaves_a_paired_chat_alone() {
     // A chat that is paired stays paired when another code is asked for, and
     // when another chat sends it: both are of the one bot.
     let (third, third_code) = home.pairs(&me).await;
-    assert_eq!(home.carried().await, [(second, true), (third, false)]);
+    assert_eq!(
+        BTreeSet::from_iter(home.carried().await),
+        BTreeSet::from([(second, true), (third, false)])
+    );
     let beside = Written {
         chat: "chat-2".to_owned(),
         user: "user-2".to_owned(),
@@ -2371,11 +2374,21 @@ async fn whoever_waits_for_work_is_told_once_it_may_go_on_no_more() {
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
     let mut chats = Vec::new();
-    for _ in 0..3 {
+    for chat in ["chat-1", "chat-2", "chat-3"] {
         let (channel, code) = home.pairs(&me).await;
-        home.redeems(&code).await.unwrap();
+        let from = Written {
+            chat: chat.to_owned(),
+            user: format!("user of {chat}"),
+            ..written("1")
+        };
+        home.redeems_in(&from, &code).await.unwrap();
         chats.push(channel);
     }
+    // Each is there to be ended by itself.
+    assert_eq!(
+        BTreeSet::from_iter(home.carried().await),
+        chats.iter().map(|channel| (*channel, true)).collect()
+    );
     let watch = |via| home.sanctum.watch_execution(person, via);
     let started_by = [None, Some(chats[0]), Some(chats[1]), Some(chats[2])];
     let watched = started_by.map(watch);

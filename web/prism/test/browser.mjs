@@ -13,6 +13,8 @@ import { join } from "node:path";
 
 const CHROME = process.env.CHROME ?? "google-chrome";
 const WAIT_MS = 15_000;
+/** The most a browser takes to open, whatever of that it takes it for. */
+const OPEN_MS = 30_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Polls `check` until it resolves to something truthy, and resolves to that. */
@@ -32,28 +34,35 @@ export async function browser({ flags = [] } = {}) {
   const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
     stdio: "ignore",
   });
+  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve));
   let over = false;
-  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve)).then(() => (over = true));
+  let late;
+  const fails = new Promise((_, reject) => {
+    late = setTimeout(() => reject(new Error("the browser did not open in time")), OPEN_MS);
+    void exited.then(() => reject(new Error("the browser ended as it started")));
+  }).finally(() => (over = true));
   /** Ends the browser, whether or not it ends when it is asked to, and drops its profile. */
   async function ends() {
     chrome.kill();
-    const late = setTimeout(() => chrome.kill("SIGKILL"), 5_000);
+    const stays = setTimeout(() => chrome.kill("SIGKILL"), 5_000);
     await exited;
-    clearTimeout(late);
+    clearTimeout(stays);
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   try {
-    return await opened(profile, () => over, ends);
+    return await Promise.race([opened(profile, () => over, ends), fails]);
   } catch (why) {
     await ends();
     throw why;
+  } finally {
+    clearTimeout(late);
   }
 }
 
 /** The page of the browser whose profile is `profile`, once it has one. */
 async function opened(profile, isOver, ends) {
   const port = await until("the browser's DevTools port", async () => {
-    if (isOver()) throw new Error("the browser ended as it started");
+    if (isOver()) throw new Error("there is no browser any more");
     const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
     return text.split("\n")[0];
   });
@@ -66,6 +75,15 @@ async function opened(profile, isOver, ends) {
 
   let next = 1;
   const asked = new Map();
+  /** Set once the connection is gone: nothing that was asked over it is answered, and nothing more is asked. */
+  let lost;
+  socket.onclose = () => {
+    lost = new Error("the browser's connection is gone");
+    for (const { reject } of asked.values()) reject(lost);
+    asked.clear();
+  };
+  // Its close comes right behind.
+  socket.onerror = () => {};
   /** Every script context alive, by its session: where a frame's page runs. */
   const contexts = new Map();
   const troubles = [];
@@ -73,6 +91,7 @@ async function opened(profile, isOver, ends) {
   const carried = [];
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
+      if (lost) throw lost;
       const id = next++;
       asked.set(id, { resolve, reject, method });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));

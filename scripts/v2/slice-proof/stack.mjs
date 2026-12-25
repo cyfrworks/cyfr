@@ -84,8 +84,8 @@ async function certificates(folder) {
   };
 }
 
-/** Builds and starts it all, and resolves once the home says it is ready. */
-export async function stack() {
+/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. */
+export async function stack({ kept = false } = {}) {
   const built = await build();
   const name = `cyfr-slice-${process.pid}`;
   const label = ["--label", `cyfr-slice=${name}`];
@@ -199,15 +199,18 @@ export async function stack() {
       name,
       flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
       remove,
-      /** What a part wrote of late, or which of `wanted` it wrote and no more of it. */
+      /** How a part stands, how much it wrote and which of `wanted`, by name: never what it wrote. */
       async report(role, wanted) {
+        const stands = await text(docker("inspect", "-f", "{{.State.Status}}, exit {{.State.ExitCode}}{{if .State.OOMKilled}}, out of memory{{end}}", `${name}-${role}`));
         const log = await whole.log(role);
-        const held = heldIn(log, wanted);
-        return held.length > 0 ? `it wrote ${held.join(", ")}` : log.toString().slice(-3_000);
+        const lines = log.toString().split("\n").length - 1;
+        return `${role}: ${stands}; it wrote ${lines} lines, ${log.length} bytes; ${heldIn(log, wanted).join(", ") || "no secret"} in them`;
       },
       /** All a part wrote. */
       async log(role) {
-        const { stdout, stderr } = await docker("logs", `${name}-${role}`);
+        // What it wrote is not said either where Docker fails to say it all.
+        const { code, stdout, stderr } = await run("docker", ["logs", `${name}-${role}`], { check: false });
+        if (code !== 0) throw new Error(`the log of ${role} was not collected: exit ${code}`);
         return Buffer.concat([stdout, stderr]);
       },
       /** The world's requests so far, and what is done to it. */
@@ -249,17 +252,20 @@ export async function stack() {
     };
     await every([whole.says("world", '"listening"'), whole.says("edge", '"listening"'), whole.says("locus", "runtime ready"), whole.says("cyfrd", '"t":"ready"')]).catch(async (why) => {
       const own = inventory({ "the secret of Locus": secret.toString("hex"), "its key": key });
-      for (const role of PARTS) console.error(`── ${role}\n${await whole.report(role, own).catch(String)}`);
+      for (const role of PARTS) console.error(await whole.report(role, own).catch(String));
       throw why;
     });
     return whole;
   } catch (why) {
-    await remove().catch((also) => {
+    if (kept) console.error(keeping(name));
+    else await remove().catch((also) => {
       throw new AggregateError([why, also], `${why.message}\n${also.message}`);
     });
     throw why;
   }
 }
 
+/** Says where to look at what is kept. */
+export const keeping = (name) => `kept, with what each part wrote: docker ps -a --filter label=cyfr-slice=${name}`;
 /** Which of `wanted` is in `bytes`. */
 export const heldIn = (bytes, wanted) => Object.keys(wanted).filter((form) => bytes.includes(wanted[form]));
