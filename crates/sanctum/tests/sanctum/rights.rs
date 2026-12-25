@@ -375,11 +375,11 @@ type Claim = fn(PersonId, Generation) -> Caller;
 
 const RUN: Claim = |person, attempt| {
     let run = RunId::mint(1, [1; 10]);
-    Caller::Run(RunClaim::new(run, attempt, person))
+    Caller::Run(RunClaim::new(run, attempt, person, None))
 };
 const TURN: Claim = |person, fence| {
     let turn = TurnId::mint(1, [1; 10]);
-    Caller::Turn(TurnClaim::new(turn, fence, person))
+    Caller::Turn(TurnClaim::new(turn, fence, person, None))
 };
 
 /// A home where `fences` says which executions are open.

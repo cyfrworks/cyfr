@@ -17,7 +17,7 @@ use crate::entropy;
 use crate::gate::{Caller, StandingCaller};
 use crate::live::whose;
 use crate::rows::{ChannelRow, PendingCode, StandingRow, StandingState};
-use crate::tables::{Rows, RowsMut};
+use crate::tables::Rows;
 
 /// How long a pairing code can be sent after it is made.
 const CODE_MS: u64 = 600_000;
@@ -69,7 +69,8 @@ pub(crate) fn hashed(code: &str) -> Digest {
 
 /// Ends a standing that waits for a code that will not come, and forgets
 /// the code.
-fn end(core: &Core, rows: &RowsMut<'_, '_>, mut channel: ChannelRow) -> Result<(), Refusal> {
+fn end(core: &Core, tx: &WriteTx<'_>, mut channel: ChannelRow) -> Result<(), Refusal> {
+    let rows = core.rows_mut(tx);
     if let Some(mut standing) = rows.standing(channel.standing)? {
         standing.state = StandingState::Revoked;
         standing.rev += 1;
@@ -77,7 +78,7 @@ fn end(core: &Core, rows: &RowsMut<'_, '_>, mut channel: ChannelRow) -> Result<(
     }
     channel.code = None;
     rows.set_channel(&channel)?;
-    core.rights.end_standing(channel.standing);
+    core.rights.end_standing(tx, channel.standing);
     Ok(())
 }
 
@@ -103,7 +104,7 @@ pub(crate) fn pair(
     for earlier in rows.channels()? {
         let same = earlier.athanor == athanor && earlier.platform == platform && earlier.bot == bot;
         if same && pending(&rows, &earlier)? {
-            end(core, &rows, earlier)?;
+            end(core, tx, earlier)?;
         }
     }
     let standing = StandingRow {
@@ -163,7 +164,7 @@ impl Channels {
             for channel in rows.channels()? {
                 let late = |code: &PendingCode| now >= code.expires_at;
                 if pending(&rows, &channel)? && channel.code.as_ref().is_some_and(late) {
-                    end(&core, &rows, channel)?;
+                    end(&core, tx, channel)?;
                     continue;
                 }
                 let carried = match rows.standing(channel.standing)?.map(|row| row.state) {
@@ -205,13 +206,13 @@ impl Channels {
                 return Ok(Err(NOT_PAIRED));
             };
             if now >= code.expires_at {
-                end(&core, &rows, row)?;
+                end(&core, tx, row)?;
                 return Ok(Err(NOT_PAIRED));
             }
             if !eq_ct(given.as_bytes(), code.hash.as_bytes()) {
                 code.tries += 1;
                 if code.tries >= MAX_TRIES {
-                    end(&core, &rows, row)?;
+                    end(&core, tx, row)?;
                 } else {
                     row.code = Some(code);
                     rows.set_channel(&row)?;

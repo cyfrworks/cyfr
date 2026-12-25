@@ -120,7 +120,12 @@ async fn arguments_are_held_to_their_schema_before_anyone_decides() {
 #[tokio::test]
 async fn an_operation_is_not_there_on_another_plane() {
     let turn = TurnId::mint(1, [1; 10]);
-    let turn = Caller::Turn(TurnClaim::new(turn, Generation::FIRST, people().seated[0]));
+    let turn = Caller::Turn(TurnClaim::new(
+        turn,
+        Generation::FIRST,
+        people().seated[0],
+        None,
+    ));
     assert_eq!(turn.plane(), Plane::Turn);
     let why = refused(&turn, pair()).await;
     assert_eq!((why.class, why.stage), (Class::NotFound, Stage::Known));

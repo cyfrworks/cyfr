@@ -43,6 +43,11 @@ impl Clock {
         self.0.wall.fetch_add(ms, Ordering::Relaxed);
     }
 
+    /// Sets the clock on the wall back, as one that was fast is corrected.
+    pub fn set_back_ms(&self, ms: u64) {
+        self.0.wall.fetch_sub(ms, Ordering::Relaxed);
+    }
+
     /// Lets the time pass, awake or asleep: a lease nobody renews runs out.
     pub fn pass_ms(&self, ms: u64) {
         self.advance_ms(ms);

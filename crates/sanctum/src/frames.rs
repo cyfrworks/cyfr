@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Tx, WriteTx};
+use arca::{AthanorGrant, Tx, WallTime, WriteTx};
 use prima::digest::Digest;
 use prima::{
     Class, EntryRef, FrameId, PersonId, Reason, Refusal, SessionId, SharedThreadId, ThreadId,
@@ -105,14 +105,18 @@ pub struct Frames {
 }
 
 /// The frame `id`, if it is open at `now` in a session that goes on.
-fn open(rows: &Rows<'_, '_>, id: FrameId, now: u64) -> Result<FrameRow, Refusal> {
-    let row = rows
-        .frame(id)?
-        .filter(|row| row.open && now < row.expires_at);
-    let row = row.ok_or(NO_FRAME)?;
-    let session = rows.session(row.session)?;
-    let goes_on = session.is_some_and(|session| !session.ended && now < session.expires_at);
-    if goes_on { Ok(row) } else { Err(NO_FRAME) }
+fn open(core: &Core, rows: &Rows<'_, '_>, id: FrameId, now: u64) -> Result<FrameRow, Refusal> {
+    let row = rows.frame(id)?.filter(|row| row.open).ok_or(NO_FRAME)?;
+    let session = rows.session(row.session)?.filter(|session| !session.ended);
+    // The session is asked before the frame's own time, which is never past
+    // it: one that is found over is over for good.
+    let going = session.and_then(|it| core.sessions.of(it.id, WallTime(it.expires_at)));
+    let goes_on = going.is_some_and(|going| !going.is_over(WallTime(now)));
+    if goes_on && now < row.expires_at {
+        Ok(row)
+    } else {
+        Err(NO_FRAME)
+    }
 }
 
 impl Frames {
@@ -162,7 +166,7 @@ impl Frames {
         // The session is the grant's own person's, and goes on.
         let held = rows
             .session(session.id())?
-            .filter(|row| row.person == athanor.person && !row.ended && now < row.expires_at);
+            .filter(|row| row.person == athanor.person && !row.ended);
         let held = held.ok_or(NO_FRAME)?;
         if session.is_over(tx.now()) {
             return Err(NO_FRAME);
@@ -201,7 +205,7 @@ impl Frames {
     ) -> Result<(), Refusal> {
         let (rows, now) = (self.core.rows_mut(tx), tx.now().0);
         let of_session = |row: &FrameRow| row.session == session.id();
-        let mut row = open(&rows, frame, now)?;
+        let mut row = open(&self.core, &rows, frame, now)?;
         if !of_session(&row) || session.is_over(tx.now()) {
             return Err(NO_FRAME);
         }
@@ -213,7 +217,7 @@ impl Frames {
     /// refused alike whether it ended or never was.
     pub fn enter<'x>(&self, tx: &impl Tx<'x>, frame: FrameId) -> Result<FrameContext, Refusal> {
         let rows = self.core.rows(tx);
-        let row = open(&rows, frame, tx.now().0)?;
+        let row = open(&self.core, &rows, frame, tx.now().0)?;
         whose(&rows, row.person, None).map_err(|_| NO_FRAME)?;
         Ok(FrameContext {
             frame: row.id,
@@ -233,7 +237,7 @@ impl Frames {
         let (core, of) = (self.core.clone(), session.id());
         let found = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
-            let row = open(&rows, frame, tx.now().0)?;
+            let row = open(&core, &rows, frame, tx.now().0)?;
             let held = rows.session(row.session)?.filter(|held| held.id == of);
             let held = held.ok_or(NO_FRAME)?;
             Ok::<_, Refusal>((row.person, held.ingress))

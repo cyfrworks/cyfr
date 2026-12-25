@@ -36,8 +36,9 @@ use crate::cards::{
 };
 use crate::custody::{Courier, NOT_ITS_ANSWER, Reply};
 use crate::gate::{
-    Admission, Caller, Decided, Ended, Execution, Found, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named,
-    PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
+    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
+    NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    StandingCaller,
 };
 use crate::live::Live;
 use crate::ports::{
@@ -49,6 +50,10 @@ use crate::source::{Items, Source};
 use crate::tables::Rows;
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
+
+mod account;
+
+pub use account::{Account, Directory, alice, bob, request};
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -113,11 +118,14 @@ pub const SESSION_MS: u64 = 60 * 60 * 1_000;
 pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let number = MADE.fetch_add(1, Ordering::Relaxed);
-    let (canceller, revoked) = Token::new();
+    let (canceller, ended) = Token::new();
+    let going = Going::until(WallTime(arca::testkit::EPOCH.0 + SESSION_MS));
     let session = Session {
         id: SessionId::mint(1, numbered(number)),
-        expires_at: WallTime(arca::testkit::EPOCH.0 + SESSION_MS),
-        revoked,
+        going: Arc::new(Going {
+            revoked: going.revoked.or(&ended),
+            ..going
+        }),
     };
     let caller = PersonCaller {
         person,
@@ -161,7 +169,8 @@ struct Taken {
 }
 
 impl Rights {
-    /// The home lets `person` in no more. Every stream of theirs ends.
+    /// The home lets `person` in no more. Every stream of theirs ends, and
+    /// so does what they started.
     pub fn deny(&self, person: PersonId) {
         let mut taken = lock(&self.0);
         taken.denied.insert(person);
@@ -479,14 +488,10 @@ impl Allow {
             .person()
             .filter(|person| self.people.all().any(|it| it == *person));
         let person = known.ok_or(NOBODY)?;
-        let via = match &met.caller {
-            Caller::Standing(caller) => Some(caller.standing),
-            Caller::Anonymous(_) | Caller::Person(_) | Caller::Run(_) | Caller::Turn(_) => None,
-        };
         let found = Found {
             person,
             athanor: athanor_of(person),
-            via,
+            via: met.caller.standing(),
             standing: REV,
         };
         if lock(&self.rights.0).denied.contains(&person) {
@@ -550,13 +555,19 @@ impl Judge for Allow {
         _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
         met: &Met,
-    ) -> Result<(Found, Token), Refusal> {
-        let thread = match met.reach {
-            Some(Reach::Shared(thread)) => Some(thread),
-            Some(Reach::Own | Reach::Unscoped) | None => None,
-        };
+    ) -> Result<Found, Refusal> {
         self.found(met)
-            .map(|found| (found, self.rights.opened(found.person, thread)))
+    }
+
+    fn watch(
+        &self,
+        core: &Core,
+        person: PersonId,
+        via: Option<StandingId>,
+        thread: Option<SharedThreadId>,
+    ) -> Token {
+        let taken = self.rights.opened(person, thread);
+        taken.or(&core.rights.of(person, via))
     }
 
     fn record<'a>(
@@ -597,7 +608,8 @@ impl Judge for Allow {
         })
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+        let found = &basis.found;
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -707,8 +719,19 @@ impl Judge for Refuse {
         _tx: &ReadTx<'_>,
         _decl: &'static StreamDecl,
         _met: &Met,
-    ) -> Result<(Found, Token), Refusal> {
+    ) -> Result<Found, Refusal> {
         Err(self.why.clone())
+    }
+
+    /// Nobody has a right here that could end.
+    fn watch(
+        &self,
+        _core: &Core,
+        _person: PersonId,
+        _via: Option<StandingId>,
+        _thread: Option<SharedThreadId>,
+    ) -> Token {
+        Token::default()
     }
 
     fn record<'a>(
@@ -740,7 +763,7 @@ impl Judge for Refuse {
         Err(self.why.clone())
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, _found: &Found) -> Result<StandingRev, Refusal> {
+    fn stands(&self, _rows: &Rows<'_, '_>, _basis: &Basis) -> Result<StandingRev, Refusal> {
         Err(self.why.clone())
     }
 
@@ -770,6 +793,10 @@ impl Judge for Refuse {
 /// A Sanctum whose Gate lets everyone of `people()` do what they ask, and
 /// whose guarded calls are all allowed until a test scripts them. Each part
 /// is a handle a test keeps to look or to act while the Gate is at work.
+///
+/// It reads none of Sanctum's rows: what `deny`, `archive` and `stop` end is
+/// told to whoever waits for it, and the Gate lets them in all the same.
+/// `Rights::deny` has it refuse them too.
 #[derive(Default)]
 pub struct AllowGate {
     pub rights: Rights,
@@ -878,7 +905,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
 }
 
 /// The home lets `person` in no more: what an administrator's denial does
-/// to their row.
+/// to their row, and to what they opened or started.
 pub async fn deny(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let denied = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -888,12 +915,31 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
             row.rev += 1;
             rows.set_person(&row)?;
         }
+        core.rights.end_person(tx, person);
         Ok::<_, Refusal>(())
     });
     denied.await.expect("the person's row is written");
 }
 
-/// `standing` acts no more: paused, or revoked when it is `for_good`.
+/// `person`'s athanor is archived, as it is when they are denied and when
+/// they leave.
+pub async fn archive(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let archived = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.athanor_of(person)? {
+            row.live = false;
+            row.rev += 1;
+            rows.set_athanor(&row)?;
+        }
+        core.rights.end_person(tx, person);
+        Ok::<_, Refusal>(())
+    });
+    archived.await.expect("the athanor's row is written");
+}
+
+/// `standing` acts no more: paused, or revoked when it is `for_good`. What
+/// it opened or started ends.
 pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
     let core = sanctum.core.clone();
     let stopped = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -907,6 +953,7 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
             row.rev += 1;
             rows.set_standing(&row)?;
         }
+        core.rights.end_standing(tx, standing);
         Ok::<_, Refusal>(())
     });
     stopped.await.expect("the standing's row is written");
