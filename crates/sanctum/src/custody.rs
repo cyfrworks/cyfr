@@ -8,19 +8,25 @@
 //! both ends pass every frame through one `Exchange`, which has the order of
 //! a job, the end of each body and the credit each side has.
 
+use std::collections::VecDeque;
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use prima::task::BoxFuture;
 use prima::teller::{
-    Answer, Binding, Envelope, IntakeKey, Job, Opening, Placement, RequestHead, Sealed, SendLimits,
+    Answer, Binding, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
+    IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead, Sealed, SendLimits,
     TellerRefusal, VERSION,
 };
 use prima::{Class, Generation, HomeId, Reason, Refusal};
+use tokio::io::Interest;
+use tokio::net::UnixStream;
+use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::cards::{Allowed, Attachable};
-use crate::source::Source;
+use crate::source::{Items, Source};
 
 /// What answers a job: the teller's socket, or a test's script. Either way
 /// the job, its body and the answer cross as frames.
@@ -39,10 +45,340 @@ struct Socket {
     path: PathBuf,
 }
 
+/// How long a job is asked again while the teller is not there. It exits
+/// when it has been idle and is started again at once, so a job can find
+/// its socket gone for a moment.
+const RETRY_FOR: Duration = Duration::from_secs(5);
+const RETRY_EVERY: Duration = Duration::from_millis(50);
+
+/// How long the teller may neither say anything nor take anything before
+/// the job is given up. A `send` is given its own time on top: the teller
+/// is as quiet as the other side of the request is.
+const QUIET_FOR: Duration = Duration::from_secs(10);
+
+/// How long `job` may go on with nothing crossing the socket either way.
+fn quiet_for(job: &Job) -> Duration {
+    match job {
+        Job::Hello { .. } | Job::Seal { .. } => QUIET_FOR,
+        Job::Send { limits, .. } => QUIET_FOR + Duration::from_millis(limits.timeout_ms),
+    }
+}
+
 impl Courier for Socket {
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
-        let _ = &self.path;
-        todo!()
+        Box::pin(async move {
+            let until = Instant::now() + RETRY_FOR;
+            let (body, quiet) = (Arc::new(body), quiet_for(&job));
+            loop {
+                let asked = match UnixStream::connect(&self.path).await {
+                    Ok(stream) => {
+                        let connection = Connection::new(stream, body.clone(), quiet);
+                        connection.ask(job.clone()).await
+                    }
+                    Err(_) => Err(UNAVAILABLE),
+                };
+                // Asked again only where nothing can have come of the first
+                // asking: the teller was not there, or went away before it
+                // had a job that does anything outside it.
+                match asked {
+                    Err(why) if why == UNAVAILABLE && Instant::now() < until => {
+                        sleep(RETRY_EVERY).await;
+                    }
+                    asked => return asked,
+                }
+            }
+        })
+    }
+}
+
+/// The frame that is coming, as far as it has come.
+#[derive(Default)]
+struct Coming {
+    head: [u8; FRAME_HEAD_BYTES],
+    /// The kind the head named, and room for the payload it named.
+    payload: Option<(FrameKind, Vec<u8>)>,
+    /// How many bytes have come: of the payload once there is room for one,
+    /// and of the head until then.
+    filled: usize,
+}
+
+/// One connection to the teller, and the one job it carries.
+struct Connection {
+    stream: UnixStream,
+    exchange: Exchange,
+    coming: Coming,
+    /// The bytes of frames this end has passed and not yet written.
+    going: Vec<u8>,
+    /// Whether a write failed: the teller reads no more. What it said
+    /// before is still to be read.
+    deaf: bool,
+    /// Whether the teller has the job of a `send`: from then on the request
+    /// may have gone out, whatever becomes of the connection.
+    may_have_sent: bool,
+    /// What the teller answered, a refusal apart.
+    answer: Option<Answer>,
+    /// Its refusal, which is the last thing it says.
+    refused: Option<TellerRefusal>,
+    /// The response's body that has come and nobody has taken. It is not
+    /// acknowledged, so it is never more than one end may have in flight.
+    body: VecDeque<Vec<u8>>,
+    /// The request's body, how much of it has been passed on, and whether
+    /// its end has been.
+    request: Arc<Vec<u8>>,
+    passed: usize,
+    ended: bool,
+    /// How long nothing may cross the socket either way.
+    quiet: Duration,
+}
+
+impl Connection {
+    fn new(stream: UnixStream, request: Arc<Vec<u8>>, quiet: Duration) -> Self {
+        Self {
+            request,
+            passed: 0,
+            ended: false,
+            quiet,
+            stream,
+            exchange: Exchange::new(),
+            coming: Coming::default(),
+            going: Vec::new(),
+            deaf: false,
+            may_have_sent: false,
+            answer: None,
+            refused: None,
+            body: VecDeque::new(),
+        }
+    }
+
+    /// Asks `job`, with the request's body behind a `send`, and reads as
+    /// far as its answer. The body goes out no faster than the teller takes
+    /// it. It need not all have gone when the answer comes: a head is
+    /// answered at once, and what is left of the request goes out as its
+    /// response is read (`chunk`), so that neither waits for the other.
+    async fn ask(mut self, job: Job) -> Result<Reply, Refusal> {
+        let has_body = matches!(job, Job::Send { .. });
+        self.send(job.into()).await?;
+        self.may_have_sent = has_body && !self.deaf;
+        self.ended = !has_body;
+        let answer = loop {
+            if let Some(why) = self.refused {
+                break Answer::Refused { why };
+            }
+            if let Some(answer) = self.answer.take() {
+                break answer;
+            }
+            self.feed()?;
+            self.step().await?;
+        };
+        let body = match answer {
+            Answer::Head { .. } => Response {
+                connection: Some(self),
+                owed: Owed::default(),
+            },
+            Answer::Hello { .. } | Answer::Sealed { .. } | Answer::Refused { .. } => {
+                Response::default()
+            }
+        };
+        Ok(Reply {
+            answer,
+            body: Source::new(body),
+        })
+    }
+
+    /// Passes on as much of the request's body as the teller has room for
+    /// and nothing is going before: a frame at a time, and its end behind
+    /// the last.
+    fn feed(&mut self) -> Result<(), Refusal> {
+        while self.listening() && self.going.is_empty() && !self.ended {
+            let request = self.request.clone();
+            let left = request.get(self.passed..).unwrap_or_default();
+            if left.is_empty() {
+                self.ended = true;
+                self.pass(Flow::End.into())?;
+                break;
+            }
+            let chunk = &left[..left.len().min(MAX_FRAME_BYTES)];
+            if self.exchange.room(End::Home) < chunk.len() {
+                break;
+            }
+            self.passed += chunk.len();
+            self.pass(Frame::Data(chunk.to_vec()))?;
+        }
+        Ok(())
+    }
+
+    /// The next of the response's body, or none once it has ended. What is
+    /// taken is acknowledged as it is owed.
+    async fn chunk(&mut self, owed: &mut Owed) -> Result<Option<Vec<u8>>, Refusal> {
+        loop {
+            if let Some(chunk) = self.body.pop_front() {
+                if let Some(ack) = owed.take(chunk.len()) {
+                    self.pass(ack.into())?;
+                    self.write();
+                }
+                return Ok(Some(chunk));
+            }
+            if let Some(why) = self.refused {
+                return Err(refusal(why));
+            }
+            if self.exchange.done() {
+                return Ok(None);
+            }
+            self.feed()?;
+            self.step().await?;
+        }
+    }
+
+    /// What a job is answered when its connection goes away under it, or
+    /// stays and is quiet for too long.
+    fn lost(&self) -> Refusal {
+        if self.may_have_sent {
+            UNCERTAIN
+        } else {
+            UNAVAILABLE
+        }
+    }
+
+    /// Whether the teller still reads what this end sends.
+    fn listening(&self) -> bool {
+        !self.deaf && !self.exchange.done()
+    }
+
+    /// Passes `frame` and puts it behind what is going. A teller that
+    /// reads no more is sent nothing.
+    fn pass(&mut self, frame: Frame) -> Result<(), Refusal> {
+        if self.listening() {
+            self.exchange
+                .pass(End::Home, &frame)
+                .map_err(|_| NOT_ITS_ANSWER)?;
+            self.going
+                .extend(frame.write().map_err(|_| NOT_ITS_ANSWER)?);
+        }
+        Ok(())
+    }
+
+    /// Sends `frame` whole, and takes what the teller says meanwhile.
+    async fn send(&mut self, frame: Frame) -> Result<(), Refusal> {
+        self.pass(frame)?;
+        while self.listening() && !self.going.is_empty() {
+            self.step().await?;
+        }
+        Ok(())
+    }
+
+    /// Waits until the socket has a frame's bytes or room for what is
+    /// going, and moves what it can. It may be dropped at any time: what it
+    /// has moved is kept.
+    async fn step(&mut self) -> Result<(), Refusal> {
+        let interest = if self.going.is_empty() {
+            Interest::READABLE
+        } else {
+            Interest::READABLE | Interest::WRITABLE
+        };
+        // A teller that neither speaks nor listens is waited for no longer
+        // than a job may be quiet.
+        let ready = timeout(self.quiet, self.stream.ready(interest)).await;
+        let ready = ready.map_err(|_| self.lost())?;
+        let ready = ready.map_err(|_| self.lost())?;
+        if ready.is_readable() {
+            self.arrived()?;
+        }
+        if ready.is_writable() {
+            self.write();
+        }
+        Ok(())
+    }
+
+    /// Writes as much of what is going as the socket takes now. A teller
+    /// that reads no more is heard out and sent nothing.
+    fn write(&mut self) {
+        if self.listening() && !self.going.is_empty() {
+            match self.stream.try_write(&self.going) {
+                Ok(written) if written > 0 => {
+                    self.going.drain(..written);
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                Ok(_) | Err(_) => self.deaf = true,
+            }
+        }
+        if !self.listening() {
+            self.going.clear();
+        }
+    }
+
+    /// Takes the teller's next frame if all of it has come, and says
+    /// whether one was taken. It waits for nothing, and makes room for no
+    /// more than the frame's head named.
+    fn arrived(&mut self) -> Result<bool, Refusal> {
+        loop {
+            let room = match &mut self.coming.payload {
+                None => self.coming.head.as_mut_slice(),
+                Some((_, payload)) => payload.as_mut_slice(),
+            };
+            if let Some(room) = room.get_mut(self.coming.filled..)
+                && !room.is_empty()
+            {
+                match self.stream.try_read(room) {
+                    // The teller went away with its answer unfinished.
+                    Ok(0) => return Err(self.lost()),
+                    Ok(read) => self.coming.filled += read,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(false),
+                    Err(_) => return Err(self.lost()),
+                }
+                continue;
+            }
+            self.coming.filled = 0;
+            match self.coming.payload.take() {
+                None => {
+                    let named = FrameKind::read(self.coming.head);
+                    let (kind, length) = named.map_err(|_| NOT_ITS_ANSWER)?;
+                    self.coming.payload = Some((kind, vec![0; length]));
+                }
+                Some((kind, payload)) => {
+                    let frame = Frame::read(kind, payload).map_err(|_| NOT_ITS_ANSWER)?;
+                    self.exchange
+                        .pass(End::Teller, &frame)
+                        .map_err(|_| NOT_ITS_ANSWER)?;
+                    self.heard(frame);
+                    return Ok(true);
+                }
+            }
+        }
+    }
+
+    /// Keeps what a frame of the teller's said. Its place and its credit
+    /// are the exchange's already.
+    fn heard(&mut self, frame: Frame) {
+        match frame {
+            Frame::Data(bytes) => self.body.push_back(bytes),
+            Frame::Control(control) => match *control {
+                Control::Answer(Answer::Refused { why }) => self.refused = Some(why),
+                Control::Answer(answer) => self.answer = Some(answer),
+                Control::Job(_) | Control::Flow(_) => {}
+            },
+        }
+    }
+}
+
+/// The body behind a head, read from the socket as it is asked for. Any
+/// other answer has none.
+#[derive(Default)]
+struct Response {
+    /// The connection, until the body has ended. Dropping it closes it.
+    connection: Option<Connection>,
+    owed: Owed,
+}
+
+impl Items<Result<Vec<u8>, Refusal>> for Response {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
+        Box::pin(async move {
+            let connection = self.connection.as_mut()?;
+            let next = connection.chunk(&mut self.owed).await.transpose();
+            if !matches!(next, Some(Ok(_))) {
+                self.connection = None;
+            }
+            next
+        })
     }
 }
 
@@ -180,6 +516,20 @@ pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("teller_answer_unknown"),
     "Credentials cannot be used just now.",
+);
+/// The teller is not at its socket, or went away in the middle of a job
+/// that does nothing outside it.
+const UNAVAILABLE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("credentials_unavailable"),
+    "Credentials cannot be used just now.",
+);
+/// The teller went away or fell silent with a `send` it had been asked:
+/// before its head, or with the response's body unfinished.
+const UNCERTAIN: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_uncertain"),
+    "The request may or may not have been sent.",
 );
 const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     Class::Internal,

@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! One connection to the home's file, and the only place that has one.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use rusqlite::config::DbConfig;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::hooks::Authorization;
+use rusqlite::wal::CheckpointMode;
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Statement, ffi};
+
+use crate::error::StoreError;
+use crate::guard::{Mode, Names, SCOPE};
+
+/// How long a transaction waits for one of another process.
+const PATIENCE: Duration = Duration::from_millis(250);
+/// How many steps SQLite takes between two looks at the time.
+const STEPS: i32 = 1_000;
+/// How many prepared statements a connection keeps.
+const PREPARED: usize = 128;
+
+/// Each as it is set, and as SQLite says it once it is.
+const PRAGMAS: &[(&str, &str, &str)] = &[
+    ("journal_mode", "WAL", "wal"),
+    ("synchronous", "FULL", "2"),
+    ("foreign_keys", "ON", "1"),
+    ("trusted_schema", "OFF", "0"),
+    ("secure_delete", "ON", "1"),
+    ("temp_store", "MEMORY", "2"),
+    // SQLite folds nothing by itself: `Engine::fold` does, in its turn.
+    ("wal_autocheckpoint", "0", "0"),
+];
+
+/// Where a connection's rows are.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Site<'p> {
+    /// To write. The file is there.
+    File(&'p Path),
+    /// To read, and never to write.
+    Snapshot(&'p Path),
+    /// To read as it lies, while nobody has it open. SQLite makes no file
+    /// beside it.
+    Still(&'p Path),
+    /// Of this connection alone.
+    #[cfg(feature = "testkit")]
+    Memory,
+}
+
+/// What the callbacks of a connection go by.
+struct Wires {
+    mode: Mutex<Mode>,
+    /// Whose rows the views show.
+    scope: Mutex<Option<String>>,
+    since: Instant,
+    /// In microseconds after `since`, when what runs is stopped.
+    deadline: AtomicU64,
+}
+
+const NO_DEADLINE: u64 = u64::MAX;
+
+/// Nothing that holds one of these locks calls out of this file.
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Wires {
+    fn micros(&self) -> u64 {
+        u64::try_from(self.since.elapsed().as_micros()).unwrap_or(NO_DEADLINE - 1)
+    }
+}
+
+pub(crate) struct Db {
+    conn: Connection,
+    wires: Arc<Wires>,
+    pub(crate) names: Arc<Names>,
+}
+
+/// `path` as SQLite reads one that says more than where a file is.
+fn still(path: &Path) -> String {
+    let bytes = path.as_os_str().as_encoded_bytes().iter();
+    let path = bytes.map(|byte| match byte {
+        b'/' | b'.' | b'-' | b'_' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => {
+            char::from(*byte).to_string()
+        }
+        _ => format!("%{byte:02X}"),
+    });
+    format!("file:{}?immutable=1", path.collect::<String>())
+}
+
+/// Shuts the connection again, however the statement ends.
+struct Shutting<'d>(&'d Wires);
+
+impl Drop for Shutting<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.mode) = Mode::Shut;
+        *lock(&self.0.scope) = None;
+    }
+}
+
+impl Db {
+    pub(crate) fn open(site: Site<'_>, names: Arc<Names>) -> rusqlite::Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut conn = match site {
+            Site::File(path) => {
+                Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_READ_WRITE)
+            }
+            Site::Snapshot(path) => {
+                Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_READ_ONLY)
+            }
+            Site::Still(path) => Connection::open_with_flags(
+                still(path),
+                flags | OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+            ),
+            #[cfg(feature = "testkit")]
+            Site::Memory => Connection::open_in_memory(),
+        }?;
+        conn.busy_timeout(PATIENCE)?;
+        conn.set_prepared_statement_cache_capacity(PREPARED);
+        // A name in double quotes that is no column is an error, not text.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
+        let kept = match site {
+            Site::File(_) | Site::Snapshot(_) => PRAGMAS,
+            // It has no journal.
+            Site::Still(_) => &PRAGMAS[1..],
+            #[cfg(feature = "testkit")]
+            Site::Memory => &PRAGMAS[1..],
+        };
+        for (pragma, value, answer) in kept {
+            conn.pragma_update_and_check(None, pragma, value, |_| Ok(()))
+                .optional()?;
+            let set = conn
+                .pragma_query_value(None, pragma, |row| row.get::<_, rusqlite::types::Value>(0))?;
+            let set = match set {
+                rusqlite::types::Value::Integer(number) => number.to_string(),
+                rusqlite::types::Value::Text(text) => text,
+                other => format!("{other:?}"),
+            };
+            if set != *answer {
+                return Err(rusqlite::Error::SqliteFailure(
+                    ffi::Error::new(ffi::SQLITE_MISUSE),
+                    Some(format!("{pragma} is {set}, not {answer}")),
+                ));
+            }
+        }
+
+        let wires = Arc::new(Wires {
+            mode: Mutex::default(),
+            scope: Mutex::default(),
+            since: Instant::now(),
+            deadline: AtomicU64::new(NO_DEADLINE),
+        });
+        let on = wires.clone();
+        let pure = FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS;
+        conn.create_scalar_function(SCOPE, 0, pure, move |_| Ok(lock(&on.scope).clone()))?;
+        let on = wires.clone();
+        let late = move || on.micros() >= on.deadline.load(Ordering::Relaxed);
+        conn.progress_handler(STEPS, Some(late))?;
+        let (on, known) = (wires.clone(), names.clone());
+        conn.authorizer(Some(move |asked: rusqlite::hooks::AuthContext<'_>| {
+            if known.allows(&lock(&on.mode), &asked) {
+                Authorization::Allow
+            } else {
+                Authorization::Deny
+            }
+        }))?;
+        Ok(Self { conn, wires, names })
+    }
+
+    /// Runs `work` with the connection open to what `mode` allows, and to
+    /// the rows of `scope`. SQLite asks as a statement is prepared, and a
+    /// full-text index again as it runs, so both are done in here.
+    pub(crate) fn under<T>(
+        &self,
+        mode: Mode,
+        scope: Option<&str>,
+        work: impl FnOnce(&Connection) -> T,
+    ) -> T {
+        *lock(&self.wires.mode) = mode;
+        *lock(&self.wires.scope) = scope.map(str::to_owned);
+        let _shutting = Shutting(&self.wires);
+        work(&self.conn)
+    }
+
+    /// Prepares `sql` as it was never prepared, for a look at it.
+    pub(crate) fn judge<T>(
+        &self,
+        mode: Mode,
+        sql: &str,
+        look: impl FnOnce(&Statement<'_>) -> T,
+    ) -> rusqlite::Result<T> {
+        self.under(mode, None, |conn| Ok(look(&conn.prepare(sql)?)))
+    }
+
+    /// Stops what runs from `budget` on, or lets it run.
+    pub(crate) fn limit(&self, budget: Option<Duration>) {
+        let deadline = budget.map_or(NO_DEADLINE, |budget| {
+            let budget = u64::try_from(budget.as_micros()).unwrap_or(NO_DEADLINE);
+            self.wires.micros().saturating_add(budget)
+        });
+        self.wires.deadline.store(deadline, Ordering::Relaxed);
+    }
+
+    /// Whether what runs is past its time. SQLite looks once in many steps
+    /// of a statement, however often that is run. It does not know of what
+    /// was done beside its statements.
+    pub(crate) fn late(&self) -> bool {
+        self.wires.micros() >= self.wires.deadline.load(Ordering::Relaxed)
+    }
+
+    /// Folds the journal into the file and empties it. Where a snapshot
+    /// still needs some of it, as much is folded as can be and the rest is
+    /// left. It waits for nobody.
+    pub(crate) fn fold(&self) -> rusqlite::Result<()> {
+        self.conn.busy_timeout(Duration::ZERO)?;
+        let folded = self.under(Mode::Own, None, |conn| {
+            conn.wal_checkpoint_v2(Some("main"), CheckpointMode::TRUNCATE)
+        });
+        self.conn.busy_timeout(PATIENCE)?;
+        folded.map(drop)
+    }
+
+    /// Whether a transaction is open. SQLite ends one by itself when a
+    /// write of it was stopped or found no room.
+    pub(crate) fn in_transaction(&self) -> bool {
+        !self.conn.is_autocommit()
+    }
+
+    /// Arca's own statement, which changes rows. It says how many.
+    pub(crate) fn run(&self, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize> {
+        self.under(Mode::Own, None, |conn| {
+            conn.prepare_cached(sql)?.execute(params)
+        })
+    }
+
+    /// Arca's own statements, none of which answers.
+    pub(crate) fn batch(&self, sql: &str) -> rusqlite::Result<()> {
+        self.under(Mode::Own, None, |conn| conn.execute_batch(sql))
+    }
+
+    /// The first row Arca's own query finds.
+    pub(crate) fn row<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<Option<T>> {
+        self.under(Mode::Own, None, |conn| {
+            conn.prepare_cached(sql)?.query_row(params, read).optional()
+        })
+    }
+
+    pub(crate) fn rows<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<Vec<T>> {
+        self.under(Mode::Own, None, |conn| {
+            conn.prepare_cached(sql)?.query_map(params, read)?.collect()
+        })
+    }
+
+    pub(crate) fn last_rowid(&self) -> i64 {
+        self.conn.last_insert_rowid()
+    }
+}
+
+/// What `why` is to whoever ran `statement`. SQLite's own words may hold a
+/// value, so they go no further than a test's output.
+pub(crate) fn failed(statement: &'static str, why: &rusqlite::Error) -> StoreError {
+    let rusqlite::Error::SqliteFailure(code, _) = why else {
+        return defect(statement, &why.to_string());
+    };
+    match code.code {
+        ErrorCode::ConstraintViolation => match code.extended_code.get() {
+            // The row is one no release writes, whatever else is there.
+            ffi::SQLITE_CONSTRAINT_CHECK
+            | ffi::SQLITE_CONSTRAINT_NOTNULL
+            | ffi::SQLITE_CONSTRAINT_DATATYPE => defect(statement, &why.to_string()),
+            _ => StoreError::Constraint { statement },
+        },
+        ErrorCode::OperationInterrupted => StoreError::Timeout,
+        ErrorCode::DiskFull
+        | ErrorCode::CannotOpen
+        | ErrorCode::ReadOnly
+        | ErrorCode::SystemIoFailure
+        | ErrorCode::DatabaseBusy
+        | ErrorCode::DatabaseLocked => StoreError::Unavailable,
+        ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => StoreError::Corrupt { statement },
+        _ => defect(statement, &why.to_string()),
+    }
+}
+
+/// A statement that is not what its domain declared, or was not run as it
+/// must be. A test's output says which and why.
+pub(crate) fn defect(statement: &str, why: &str) -> StoreError {
+    #[cfg(feature = "testkit")]
+    eprintln!("arca: {statement}: {why}");
+    #[cfg(not(feature = "testkit"))]
+    let _ = (statement, why);
+    StoreError::Internal
+}

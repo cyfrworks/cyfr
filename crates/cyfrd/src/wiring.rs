@@ -58,16 +58,11 @@ pub(crate) fn home(
     let custody = Custody::new(&d.teller);
     let locus = Arc::new(LocusClient::new(d.locus));
     let (sending, receiving) = mailbox();
-    // The rows of this opening, which each owner shares with what answers
-    // the Gate for it.
-    let (entries, runs) = (compendium::Rows::default(), opus::Rows::default());
 
     let sanctum = Arc::new(base.open(Ports {
         catalog: catalog(),
-        fences: Arc::new(OwnersFences {
-            runs: opus::ports::Fences::new(&runs),
-        }),
-        entries: Arc::new(compendium::ports::Facts::new(&entries)),
+        fences: Arc::new(OwnersFences),
+        entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
         handlers: Arc::new(sending),
         directory: Arc::new(PinnedDirectory::new(&d.directory)),
@@ -75,12 +70,7 @@ pub(crate) fn home(
         tasks: tasks.clone(),
     }));
     let builds = Arc::new(BuildClient::new(locus.clone()));
-    let compendium = Arc::new(Compendium::new(
-        sanctum.clone(),
-        builds,
-        quota.clone(),
-        entries,
-    ));
+    let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota.clone()));
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
         sanctum.clone(),
@@ -88,7 +78,6 @@ pub(crate) fn home(
         locus,
         packs,
         quota.clone(),
-        runs,
     ));
     let aqua = Arc::new(Aqua::new(
         sanctum.clone(),
