@@ -200,7 +200,7 @@ impl Dependency {
 }
 
 /// `path` from `folder`, both from the workspace's root, with no `..` left.
-pub fn joined(folder: &str, path: &str) -> Result<String, String> {
+fn joined(folder: &str, path: &str) -> Result<String, String> {
     let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
     for part in path.split('/') {
         match part {

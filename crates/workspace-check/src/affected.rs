@@ -32,15 +32,10 @@ const READ_BY: [(&str, &[&str]); 4] = [
 ];
 
 /// What every reader of a vector is tested against again, in each language:
-/// the vectors, the admission table, the reagents' world and Prima, whose
-/// codecs are the other side of them (VERIFICATION §6.2).
-const WIRES: [&str; 5] = [
-    "contracts/admission.json",
-    "contracts/vectors/",
-    "crates/prima/",
-    "tests/fixtures/",
-    "wit/",
-];
+/// the carried vectors, the reagents' world, and Prima, whose codecs are the
+/// other side of them (VERIFICATION §6.2). A contract of the fortress lane is
+/// one too, and `lane::of_a_contract` says which are.
+const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
 /// The suites that run a part of Prism, V2's table of the command line and
 /// each carried part: whether it reads the wires, and its own files.
@@ -78,7 +73,9 @@ impl fmt::Display for Affected {
     }
 }
 
-pub fn by(workspace: &Workspace, paths: &[String]) -> Affected {
+/// What a change of `paths` affects. `contract` is whether it is one of the
+/// fortress lane's contracts.
+pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
     let mut affected = Affected::default();
     let changed = &mut affected.changed;
     let all = || workspace.members.iter().map(|member| member.name.clone());
@@ -98,6 +95,10 @@ pub fn by(workspace: &Workspace, paths: &[String]) -> Affected {
             }
         }
         affected.suites.extend(suites(path));
+    }
+    if contract {
+        let readers = SUITES.iter().filter(|(_, reads_wires, _)| *reads_wires);
+        affected.suites.extend(readers.map(|(name, ..)| *name));
     }
     for member in &workspace.members {
         let on = |name: &String| {
@@ -137,8 +138,12 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
-    /// The changed crates, those to check and the suites.
     fn of(paths: &[&str]) -> [String; 3] {
+        with(paths, false)
+    }
+
+    /// The changed crates, those to check and the suites.
+    fn with(paths: &[&str], contract: bool) -> [String; 3] {
         let scratch = Scratch::new("affected");
         let crates: [(&str, &str, &[&str]); 6] = [
             ("prima", "crates/prima", &[]),
@@ -165,7 +170,7 @@ mod tests {
             scratch.write(&format!("{folder}/Cargo.toml"), &manifest);
         }
         let paths: Vec<String> = paths.iter().map(|it| (*it).to_owned()).collect();
-        let said = by(&Workspace::read(&scratch.0).unwrap(), &paths).to_string();
+        let said = by(&Workspace::read(&scratch.0).unwrap(), &paths, contract).to_string();
         let mut values = said
             .lines()
             .map(|line| line.split_once('=').unwrap().1.to_owned());
@@ -214,17 +219,18 @@ mod tests {
             ("apps/locus/health.sh", "keeper runner"),
             ("wit/host.wit", WIRED),
             ("tests/fixtures/worker_api.json", WIRED),
-            ("contracts/admission.json", WIRED),
             ("crates/prima/src/json.rs", WIRED),
             // An operation's own files are no wire.
             ("contracts/generated/mcp/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
-            ("contracts/vectors/x.json", WIRED),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
             ("web/prism/package.json", "prism-app prism-kernel prism-sdk"),
         ] {
             assert_eq!(of(&[path])[2], suites, "{path}");
         }
+        // What a contract is, and which are the fortress lane's, is not told
+        // by a path alone (tests/lane.rs).
+        assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
         let two = of(&["web/prism/sdk/x.ts", "web/prism/app/x.ts"]);
         assert_eq!(two[2], "prism-app prism-sdk");
     }

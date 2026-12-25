@@ -32,7 +32,7 @@ usage: workspace-check <check>
   lane <change> [--contracts-gen <path>]
       print `fast` or `fortress`, the lane a change runs in, and on stderr
       why; fail if a generated file is not what the catalog says
-  affected <change>
+  affected <change> [--contracts-gen <path>]
       print `changed=`, the changed crates, `packages=`, those and their
       direct dependents, and `suites=`, the checks outside the workspace
       that the change needs
@@ -157,5 +157,6 @@ fn lane(root: &Path, options: &Options) -> Result<String, String> {
 
 fn affected(root: &Path, options: &Options) -> Result<String, String> {
     let changes = options.changes(root)?;
-    Ok(affected::by(&Workspace::read(root)?, &changes.paths).to_string())
+    let contract = lane::of_a_contract(root, &changes, options.contracts_gen.as_deref())?;
+    Ok(affected::by(&Workspace::read(root)?, &changes.paths, contract).to_string())
 }

@@ -127,7 +127,7 @@ stage 0 handoff
 grep -qx 'cargo build --quiet --locked -p contracts-gen -p workspace-check' "$CALLS" || fail "$(cat "$CALLS")"
 grep -qx 'cargo clippy -p aqua -p cyfrd' "$CALLS" || fail "$(cat "$CALLS")"
 grep -qx 'cargo test -p aqua' "$CALLS" || fail "$(cat "$CALLS")"
-grep -qx "workspace-check affected --base $(git -C "$repo" rev-parse HEAD) --files-from $S/logs/paths" "$CALLS" &&
+grep -qx "workspace-check affected --contracts-gen $repo/target/debug/contracts-gen --base $(git -C "$repo" rev-parse HEAD) --files-from $S/logs/paths" "$CALLS" &&
   grep -qx "workspace-check lane --files-from $S/logs/paths" "$CALLS" || fail "$(cat "$CALLS")"
 [ "$(tr '\0' '|' <"$S/logs/paths")" = 'crates/aqua/lib.rs|' ] || fail "the change is $(tr '\0' '|' <"$S/logs/paths")"
 [ "$(grep -c ticket "$CALLS")" = 2 ] || fail "not one ticket for the build and one for Cargo's rows: $(cat "$CALLS")"

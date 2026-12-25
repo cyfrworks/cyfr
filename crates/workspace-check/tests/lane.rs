@@ -358,6 +358,49 @@ fn a_change_is_from_where_the_branch_left() {
 }
 
 #[test]
+fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
+    const READERS: &str = "suites=codex keeper prism-kernel runner";
+    let generator = contracts_gen().to_str().unwrap();
+    let suites = |repository: &Repository, more: &[&str]| {
+        let mut args = vec!["affected", "--base", "main", "--contracts-gen", generator];
+        args.extend(more);
+        let ran = repository.check(&args);
+        assert!(ran.status.success(), "{}", stderr(&ran));
+        stdout(&ran).lines().last().unwrap().to_owned()
+    };
+    let repository = Repository::new("contracts");
+    // The family of another owner, which the generator has no part in here.
+    let vault = MESSAGE
+        .replace("message", "vault")
+        .replace("owner: aqua", "owner: sanctum");
+    repository.write("contracts/catalog/vault.yaml", &vault);
+    for path in [
+        "contracts/schema/catalog.schema.json",
+        "contracts/catalog/vault.yaml",
+        "contracts/catalog/unknown.yaml",
+        "contracts/generated/conformance/vault.json",
+        "contracts/vectors/rejection.json",
+        "contracts/gen/src/main.rs",
+        "contracts/admission.json",
+    ] {
+        assert_eq!(suites(&repository, &["--files", path]), READERS, "{path}");
+    }
+
+    // Aqua's own, until it changes who may do what.
+    let repository = Repository::new("contracts-of-aqua");
+    let catalog = "contracts/catalog/message.yaml";
+    repository.edit(catalog, "Say something.", "Say something else.");
+    repository.generate();
+    assert_eq!(suites(&repository, &[]), "suites=cli-table prism-app");
+    repository.edit(catalog, "replay: keyed", "replay: never");
+    repository.generate();
+    assert_eq!(
+        suites(&repository, &[]),
+        "suites=cli-table codex keeper prism-app prism-kernel runner"
+    );
+}
+
+#[test]
 fn files_can_be_named_and_nothing_is_no_change() {
     let repository = Repository::new("named");
     let generator = contracts_gen().to_str().unwrap();

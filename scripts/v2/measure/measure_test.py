@@ -8,6 +8,7 @@ and a process say. It builds nothing and asks no other host.
 """
 import contextlib, http.server, importlib.util, io, os, subprocess, sys, tempfile, threading, unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,14 @@ class Verdict(unittest.TestCase):
         slow_build = [measure.buckets(compile=9, infra_boot=3, test_exec=0.9)] * 3
         self.assertEqual(measure.verdict("k1", 1, slow_build), "within")
         self.assertEqual(measure.verdict("k1", 1, [measure.buckets(test_exec=1.0)]), "over")
+
+    def test_k1_is_the_median_of_the_tests_and_not_the_median_runs(self):
+        # By their whole the middle run is the one whose tests took 0.5 s.
+        runs = [measure.buckets(infra_boot=0.1, test_exec=1.2), measure.buckets(infra_boot=5, test_exec=0.5),
+                measure.buckets(infra_boot=9, test_exec=1.3)]
+        self.assertEqual(measure.median_run(runs)["test_exec"], 0.5)
+        self.assertEqual(measure.judged("k1", runs), 1.2)
+        self.assertEqual(measure.verdict("k1", 1, runs), "over")
 
     def test_every_fast_run_has_to_be_within_k5(self):
         within = [measure.buckets(compile=60)] * 4
@@ -121,6 +130,19 @@ class Edits(unittest.TestCase):
         self.assertNotIn("stop()", self.text(measure.RULE))
         with self.assertRaises(measure.Unmeasured):
             measure.Worktree(self.root, [(measure.RULE, "not there", "x")]).edit(measure.RULE)
+
+    def test_a_given_edit_that_changes_no_byte_is_refused(self):
+        for path, text in ((measure.RULE, "fn rule() {}"), (self.THREAD, "title: Stop")):
+            tree = measure.Worktree(self.root, [(path, text, text)])
+            with self.assertRaisesRegex(measure.Unmeasured, "changes nothing in it"):
+                tree.edit(path)
+
+    def test_a_given_edit_is_one_again_after_an_odd_number_of_them(self):
+        tree = measure.Worktree(self.root, [(measure.RULE, "fn rule() {}", "fn rule() { stop() }")])
+        for _ in range(2):
+            tree.edit(measure.RULE)
+            self.assertIn("stop()", self.text(measure.RULE))
+            tree.restore()
 
     def test_an_item_goes_above_a_files_tests(self):
         measure.Worktree(self.root).edit(measure.RULE)
@@ -205,6 +227,19 @@ class GitHub(unittest.TestCase):
         run = measure.ci_run(self.ended, jobs, lambda job: {1: 4.0}[job["id"]])
         self.assertEqual(run, {"compile": 16.0, "link": 4.0, "test_exec": 31.0, "infra_boot": 10.0, "ci_overhead": 10.0})
         self.assertEqual(whole(run), 71)
+
+    def test_five_times_the_same_run_is_not_five_runs(self):
+        run = {**self.ended, "path": f".github/workflows/{measure.CI_WORKFLOW}", "head_sha": "0" * 40, "event": "push"}
+        # The path of a run ends in its id, of its jobs in jobs.
+        answers = lambda path: measure.json.dumps({"jobs": self.jobs()} if "/jobs" in path else {**run, "id": int(path.split("/")[-1])})
+        of_links = subprocess.CompletedProcess([], 0, "link_seconds=1.0\n", "")
+        args = {"sha": [], "json": None}
+        with mock.patch.object(measure, "gh", answers), mock.patch.object(measure.subprocess, "run", lambda *_, **__: of_links), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            with self.assertRaisesRegex(measure.Unmeasured, "more than once: 1$"):
+                measure.ci_command(measure.argparse.Namespace(run=["1"] * 5, **args))
+            measure.ci_command(measure.argparse.Namespace(run=list("12345"), **args))
+        self.assertRegex(said.getvalue(), r"(?m)^k5 .* within$")
 
     def test_what_has_not_ended_or_has_no_bucket_is_not_measured(self):
         with self.assertRaises(measure.Unmeasured):

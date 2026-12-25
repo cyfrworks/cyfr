@@ -137,7 +137,7 @@ if [ "${#paths[@]}" = 0 ]; then
 fi
 [ "${#paths[@]}" -gt 0 ] || refuse 1 "nothing differs from $base"
 printf '%s\0' "${paths[@]}" >"$logdir/paths"
-affected=$("$tools/workspace-check" affected --base "$base" --files-from "$logdir/paths") || exit 1
+affected=$("$tools/workspace-check" affected --contracts-gen "$tools/contracts-gen" --base "$base" --files-from "$logdir/paths") || exit 1
 declare -A of=()
 while IFS='=' read -r name value; do of[$name]=$value; done <<<"$affected"
 as_options() { local name; for name in $1; do printf -- '-p %s ' "$name"; done; }

@@ -34,8 +34,9 @@ catalog's file, that FILE is. One run that is not counted comes first. With
 and k6 take one quarter of the machine together (scripts/heavy-check.sh), and
 k4 is a stage, which queues for its own.
 
-A verdict stands beside each: k1's budget is for test_exec alone, k5's for
-every run of five or more, and any other's for the median run.
+A verdict stands beside each, and the seconds it is of: for k1 the median of
+test_exec alone, for k5 the longest of five or more different runs, and for
+any other the median of the whole.
 
 ci is k5: the buckets of each run of v2-fast-product.yml on GitHub, by its
 last job to end, the jobs it waited for and what their steps are called (STEPS), and beside it every
@@ -113,16 +114,17 @@ def percentile(values, share):
     return sorted(values)[max(0, math.ceil(share * len(values)) - 1)]
 
 
+def judged(metric, runs):
+    """The seconds the scorecard's row for `metric` holds to its budget."""
+    if metric == "k1":
+        return statistics.median(run["test_exec"] for run in runs)
+    whole = [sum(run.values()) for run in runs]
+    return max(whole) if metric == "k5" else statistics.median(whole)
+
+
 def verdict(metric, budget, runs, synthetic=False):
     """Whether `runs` are what the scorecard's row for `metric` asks."""
-    whole = [sum(run.values()) for run in runs]
-    if metric == "k1":
-        seconds = median_run(runs)["test_exec"]
-    elif metric == "k5":
-        seconds = max(whole)
-    else:
-        seconds = statistics.median(whole)
-    if seconds >= budget:
+    if judged(metric, runs) >= budget:
         return "over"
     if synthetic:
         return "not the rule's edit"
@@ -219,11 +221,12 @@ class Worktree:
         self.made += 1
         path, before, after = self.given.get(self.place(path), (path, None, None))
         at = self.folder / path
-        original = self.edits.setdefault(path, at.read_text())
+        now = at.read_text()
+        original = self.edits.setdefault(path, now)
         if before is not None:
             if original.count(before) != 1:
                 raise Unmeasured(f"{path} holds {before!r} {original.count(before)} times, not once")
-            at.write_text(original.replace(before, after) if self.made % 2 else original)
+            at.write_text(original.replace(before, after) if now == original else original)
         elif path.startswith(CATALOG):
             at.write_text(re.sub(r"^(    summary: .*)$", rf"\1 {self.made}", original, count=1, flags=re.M))
         else:
@@ -231,6 +234,8 @@ class Worktree:
             code, tests, rest = original.partition("#[cfg(test)]\nmod tests")
             at.write_text(f"{code}#[used]\nstatic MEASURED: u32 = {self.made};\n\n{tests}{rest}".rstrip("\n") + "\n")
 
+        if at.read_text() == now:
+            raise Unmeasured(f"the edit of {path} changes nothing in it")
         if path.startswith(CATALOG):
             said, _ = self.run(self.folder / "target/debug/contracts-gen", "write")
             if re.search(r", 0 changed$", said, re.M):
@@ -419,6 +424,10 @@ def ci_command(args):
     runs = [json.loads(gh(f"repos/{{owner}}/{{repo}}/actions/runs/{run}")) for run in args.run]
     for sha in args.sha:
         runs += json.loads(gh(f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100"))["workflow_runs"]
+    given = [run["id"] for run in runs]
+    twice = sorted({run for run in given if given.count(run) > 1})
+    if twice:
+        raise Unmeasured(f"the same run is given more than once: {', '.join(map(str, twice))}")
     fast = []
     print("the runs:")
     for run in runs:
@@ -521,13 +530,13 @@ def bundle_command(args):
 # --- the command line --------------------------------------------------------
 
 def say(found, path):
-    print(f"{'':<4}{'':<36}{'median':>8}{'budget':>8}  " + "".join(f"{bucket:>12}" for bucket in BUCKETS) + f"{'range':>16}")
+    print(f"{'':<4}{'':<36}{'median':>8}{'judged':>8}{'budget':>8}  " + "".join(f"{bucket:>12}" for bucket in BUCKETS) + f"{'range':>16}")
     for entry in found:
         run = median_run(entry["runs"])
         whole = [sum(run.values()) for run in entry["runs"]]
         middle = sum(run.values())
         entry["verdict"] = verdict(entry["metric"], entry["budget"], entry["runs"], entry.get("synthetic", False))
-        print(f"{entry['metric']:<4}{entry['title']:<36}{middle:>7.2f}s{entry['budget']:>7}s  "
+        print(f"{entry['metric']:<4}{entry['title']:<36}{middle:>7.2f}s{judged(entry['metric'], entry['runs']):>7.2f}s{entry['budget']:>7}s  "
               + "".join(f"{run[bucket]:>11.2f}s" for bucket in BUCKETS)
               + f"{min(whole):>8.2f}-{max(whole):.2f}s  {entry['verdict']}")
         entry["median"] = run

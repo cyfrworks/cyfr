@@ -34,6 +34,11 @@ rust-version = "1.100"
 license = "Apache-2.0"
 publish = false
 
+# Every crate inherits it (`[lints] workspace = true`), so rustc holds each of
+# its targets to it: library, program, build script, test and example.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 # Alphabetical. A crate names a dependency here and in its own manifest as
 # `name.workspace = true`.
 [workspace.dependencies]

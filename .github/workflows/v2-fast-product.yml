@@ -106,7 +106,7 @@ jobs:
             lane=fortress
             echo 'fortress  the label: fortress' >>"$reasons"
           fi
-          affected="$(target/debug/workspace-check affected --base "$BASE")"
+          affected="$(target/debug/workspace-check affected --base "$BASE" --contracts-gen target/debug/contracts-gen)"
           { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
 

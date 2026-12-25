@@ -101,6 +101,11 @@ struct Fragment<'a> {
 }
 
 impl Tree {
+    fn read(root: &Path, changes: &Changes) -> Result<Self, String> {
+        let families = families(root, changes)?;
+        Ok(Self { families })
+    }
+
     /// `path` as one of the generator's seven outputs. A file in one of
     /// their folders that the generator would not write there is none.
     fn fragment<'a>(path: &'a str) -> Option<Fragment<'a>> {
@@ -207,9 +212,7 @@ pub fn judge(
     };
     // First, so that a file made to look generated is judged as nothing.
     generator.run(&["check"])?;
-    let tree = Tree {
-        families: families(root, changes)?,
-    };
+    let tree = Tree::read(root, changes)?;
     let mut verdict = Verdict::default();
     for path in &changes.paths {
         let (lane, why) = tree.place(path);
@@ -229,6 +232,42 @@ pub fn judge(
         None => {}
     }
     Ok(verdict)
+}
+
+/// Whether the change is of a contract and the fortress lane's: a file of
+/// `contracts/` that no family of the fast lane owns, or a change of
+/// authority in one that does.
+pub fn of_a_contract(
+    root: &Path,
+    changes: &Changes,
+    contracts_gen: Option<&Path>,
+) -> Result<bool, String> {
+    let of = |folder: &'static str| {
+        changes
+            .paths
+            .iter()
+            .filter(move |it| it.starts_with(folder))
+    };
+    if of(CONTRACTS).next().is_none() {
+        return Ok(false);
+    }
+    let tree = Tree::read(root, changes)?;
+    if of(CONTRACTS).any(|path| tree.place(path).0 == Lane::Fortress) {
+        return Ok(true);
+    }
+    if of(CATALOG).next().is_none() {
+        return Ok(false);
+    }
+    let Some(base) = &changes.base else {
+        return Ok(true);
+    };
+    let mut verdict = Verdict::default();
+    let generator = Generator {
+        root,
+        contracts_gen,
+    };
+    authority(&generator.run(&["diff", base])?, &mut verdict)?;
+    Ok(verdict.0.iter().any(|(_, lane, _)| *lane == Lane::Fortress))
 }
 
 /// What `contracts-gen diff` says is of authority. Each of its lines begins
