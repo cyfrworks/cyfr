@@ -54,7 +54,10 @@ arca::statements! { AquaTables;
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
     OPEN_FENCE = query "SELECT t.fence FROM own_aqua_turns t
-        WHERE t.turn_id = :turn AND t.live = 1";
+        WHERE t.turn_id = :turn AND (t.live = 1 OR EXISTS (
+            SELECT 1 FROM own_aqua_steps s
+            WHERE s.turn_id = t.turn_id AND s.outcome = 'leaving'
+        ))";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
@@ -67,6 +70,8 @@ arca::statements! { AquaTables;
         WHERE s.turn_id = :turn AND s.outcome = 'pending' ORDER BY s.seq";
     SETTLE_STEP = update aqua_steps set "outcome = :outcome"
         where "turn_id = :turn AND seq = :seq";
+    LEAVE = update aqua_steps set "outcome = 'dropped'"
+        where "turn_id = :turn AND outcome = 'leaving'";
     NOTE_RUN = update aqua_steps set "run_id = :run" where "turn_id = :turn AND seq = :seq";
 }
 

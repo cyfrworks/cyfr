@@ -5,8 +5,9 @@
 //! own store. Its runs go as a test says, and its Gate holds each step to
 //! those rows.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
@@ -38,15 +39,17 @@ use sanctum::{
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
+use tokio::sync::oneshot;
 
 /// What happens once, between a run's start and its answer.
-type Meanwhile = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
+pub(crate) type Meanwhile = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
 /// Whoever owns each name, as a home's roster has them.
 #[derive(Default)]
 struct Owners {
     of: OnceLock<(Arc<Sanctum>, Arc<Opus>)>,
-    meanwhile: Mutex<Option<Meanwhile>>,
+    /// For the next calls, in order: none for one that is only answered.
+    meanwhile: Mutex<VecDeque<Option<Meanwhile>>>,
 }
 
 impl Handlers for Owners {
@@ -54,7 +57,7 @@ impl Handlers for Owners {
         assert_eq!(call.name.as_str(), "run.start");
         let (sanctum, opus) = self.of.get().expect("a home has its owners");
         let (first, repeat) = (opus.clone(), opus.clone());
-        let meanwhile = self.meanwhile.lock().unwrap().take();
+        let meanwhile = self.meanwhile.lock().unwrap().pop_front().flatten();
         Box::pin(async move {
             let gate = sanctum.gate();
             let outcome = gate.answer::<RunStart>(
@@ -77,10 +80,42 @@ impl Handlers for Owners {
 }
 
 /// The steps Aqua's rows hold open, and no run's attempt.
-struct Steps;
+#[derive(Default)]
+pub(crate) struct Steps {
+    /// How often a transaction asked.
+    asked: AtomicUsize,
+    /// The one that asks after so many others is held up there.
+    holds_up: Mutex<BTreeMap<usize, HeldUp>>,
+}
+
+/// Where a transaction is held up: it says that it is there, and goes on
+/// once it is told to.
+type HeldUp = (oneshot::Sender<()>, mpsc::Receiver<()>);
+
+impl Steps {
+    pub(crate) fn asked(&self) -> usize {
+        self.asked.load(Ordering::Relaxed)
+    }
+
+    /// Holds up the transaction that asks after `others`.
+    pub(crate) fn holds_up(&self, others: usize) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
+        let ((is_there, there), (go_on, goes_on)) = (oneshot::channel(), mpsc::channel());
+        self.holds_up
+            .lock()
+            .unwrap()
+            .insert(others, (is_there, goes_on));
+        (there, go_on)
+    }
+}
 
 impl ExecutionFences for Steps {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        let others = self.asked.fetch_add(1, Ordering::Relaxed);
+        let held_up = self.holds_up.lock().unwrap().remove(&others);
+        if let Some((is_there, goes_on)) = held_up {
+            is_there.send(()).unwrap();
+            goes_on.recv().unwrap();
+        }
         match execution {
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
             Execution::Run { .. } => Ok(false),
@@ -88,7 +123,8 @@ impl ExecutionFences for Steps {
     }
 }
 
-/// The work a home was handed, each to be started as often as a test likes.
+/// The turns a home was handed to carry on, each to be started as often as a
+/// test likes. A call of a step is made at once, by nobody the test holds.
 #[derive(Default)]
 struct Handed(Mutex<Vec<Work>>);
 
@@ -98,16 +134,22 @@ impl Tasks for Handed {
     }
 
     fn run(&self, name: &'static str, work: Work) {
-        assert_eq!(name, "aqua.turn");
-        self.0.lock().unwrap().push(work);
+        match name {
+            "aqua.turn" => self.0.lock().unwrap().push(work),
+            "aqua.call" => {
+                tokio::spawn(async move { while work(Token::default()).await != Exit::Done {} });
+            }
+            name => unreachable!("{name}"),
+        }
     }
 }
 
 pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
-    aqua: Arc<Aqua>,
+    pub(crate) aqua: Arc<Aqua>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
+    pub(crate) steps: Arc<Steps>,
     tasks: Arc<Handed>,
     decisions: Decisions,
     rights: Rights,
@@ -133,10 +175,11 @@ fn home(runs: Scripted) -> Home {
 /// made by `open`.
 pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> Sanctum) -> Home {
     let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
+    let steps = Arc::new(Steps::default());
     let parts = Parts {
         catalog: opus::ops::declare(aqua::ops::declare(parts.catalog)),
         handlers: owners.clone(),
-        fences: Arc::new(Steps),
+        fences: steps.clone(),
         tasks: tasks.clone(),
         ..parts
     };
@@ -152,6 +195,7 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
         aqua: Arc::new(aqua),
         runs,
         owners,
+        steps,
         tasks,
         decisions: Decisions::default(),
         rights: Rights::default(),
@@ -197,11 +241,22 @@ impl Home {
         thread
     }
 
+    /// What happens in the next calls, between their start and their answer.
+    pub(crate) fn meanwhile(&self, next: impl IntoIterator<Item = Option<Meanwhile>>) {
+        self.owners.meanwhile.lock().unwrap().extend(next);
+    }
+
     async fn stop(&self, who: PersonId, thread: ThreadId) -> Result<ThreadStopAnswer, Refusal> {
         let call = raw(&json!({ "thread": thread }), "stop");
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
+    }
+
+    /// Lets the home do whatever it does by itself.
+    pub(crate) async fn settles(&self) {
+        let mut nothing: BoxFuture<'_, ()> = Box::pin(std::future::pending());
+        assert_eq!(until_it_waits(&mut nothing).await, None);
     }
 
     /// The turn that was begun last, to be carried on.
@@ -299,14 +354,20 @@ impl Wake for Woken {
 pub(crate) async fn until_it_waits<T>(work: &mut BoxFuture<'_, T>) -> Option<T> {
     let woken = Arc::new(Woken::default());
     let waker = Waker::from(woken.clone());
+    let mut quiet = 0;
     loop {
         if let Poll::Ready(done) = work.as_mut().poll(&mut Context::from_waker(&waker)) {
             return Some(done);
         }
-        if !woken.0.swap(false, Ordering::Relaxed) {
+        // Whatever else the home does, it does each time this lets it.
+        quiet = if woken.0.swap(false, Ordering::Relaxed) {
+            0
+        } else {
+            quiet + 1
+        };
+        if quiet == 32 {
             return None;
         }
-        // Its runtime lets a task do only so much at once.
         tokio::task::yield_now().await;
     }
 }
@@ -316,18 +377,22 @@ pub(crate) async fn waiting(events: &mut Source<Event<ThreadEvent>>) -> Vec<(u64
     let mut read = Vec::new();
     loop {
         let mut next: BoxFuture<'_, _> = Box::pin(events.next());
-        let Some(Some(Event { seq, data })) = until_it_waits(&mut next).await else {
-            return read;
-        };
-        let said = match data {
-            ThreadEvent::Message(it) => match it.author {
-                Author::Person(_) => format!("person: {}", it.body),
-                Author::Aqua(_) => format!("aqua: {}", it.body),
-            },
-            ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
-        };
-        read.push((seq.0, said));
+        match until_it_waits(&mut next).await {
+            Some(Some(event)) => read.push(in_a_word(event)),
+            Some(None) | None => return read,
+        }
     }
+}
+
+pub(crate) fn in_a_word(event: Event<ThreadEvent>) -> (u64, String) {
+    let said = match event.data {
+        ThreadEvent::Message(it) => match it.author {
+            Author::Person(_) => format!("person: {}", it.body),
+            Author::Aqua(_) => format!("aqua: {}", it.body),
+        },
+        ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
+    };
+    (event.seq.0, said)
 }
 
 pub(crate) fn lines<const N: usize>(lines: [(u64, &str); N]) -> Vec<(u64, String)> {
@@ -492,11 +557,7 @@ async fn a_stop_while_a_run_is_being_started_ends_that_run() {
                 assert!(matches!(stopped, ThreadStopAnswer::Stopped { .. }));
             })
         });
-        *home
-            .owners
-            .meanwhile
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(stop);
+        home.meanwhile([Some(stop)]);
         home.carry().await;
         let read = lines([(1, "person: Hi"), (3, "Stopped")]);
         assert_eq!(home.read(me(), thread).await, read);
@@ -664,37 +725,123 @@ async fn a_step_two_carry_on_lands_once() {
     assert_eq!(home.read(me(), thread).await, read);
 }
 
+/// Something that happens in a call once the test says so.
+pub(crate) fn held_up() -> (oneshot::Sender<()>, Option<Meanwhile>) {
+    let (goes_on, waits) = oneshot::channel();
+    let meanwhile: Meanwhile = Box::new(move || Box::pin(async move { waits.await.unwrap() }));
+    (goes_on, Some(meanwhile))
+}
+
 #[tokio::test]
-async fn whoever_is_late_with_a_step_does_not_disturb_the_one_after_it() {
+async fn whoever_is_late_with_a_step_neither_lands_it_nor_ends_the_turn_for_another() {
     const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
     let script = Scripted::default()
         .then(Ok(RunState::Running))
         .then(Err(WHY))
-        .then(Ok(RunState::Running));
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Two.")));
     let home = home(script);
     let thread = home.say("k1", "Hi").await;
     let work = home.begun().unwrap();
-    let mut late = work(Token::default());
-    assert_eq!(until_it_waits(&mut late).await, None);
-    // Its page is refused. Before it can say so, another carries the turn on
-    // to the step after.
-    let ahead = Arc::new(Mutex::new(None));
-    let kept = ahead.clone();
-    let meanwhile: Meanwhile = Box::new(move || {
+    let first = Arc::new(tokio::sync::Mutex::new(work(Token::default())));
+    assert_eq!(until_it_waits(&mut *first.lock().await).await, None);
+
+    // Its page is refused, and both hear of it. While the late one hears it
+    // the first carries the turn on to the step after.
+    let ahead = first.clone();
+    let (went, is_ahead) = oneshot::channel();
+    let goes_ahead: Meanwhile = Box::new(move || {
         Box::pin(async move {
-            let mut other = work(Token::default());
-            assert_eq!(until_it_waits(&mut other).await, None);
-            *kept.lock().unwrap() = Some(other);
+            assert_eq!(until_it_waits(&mut *ahead.lock().await).await, None);
+            went.send(()).unwrap();
         })
     });
-    *home.owners.meanwhile.lock().unwrap() = Some(meanwhile);
+    let (goes_on, waits) = held_up();
+    home.meanwhile([waits, Some(goes_ahead)]);
     home.answers(0, &reads_a_page()).await;
+    assert_eq!(until_it_waits(&mut *first.lock().await).await, None);
+    let mut late = work(Token::default());
+    assert_eq!(until_it_waits(&mut late).await, None);
+    goes_on.send(()).unwrap();
+    assert_eq!(until_it_waits(&mut late).await, None);
+    is_ahead.await.unwrap();
     assert_eq!(until_it_waits(&mut late).await, Some(Exit::Done));
-    let mut ahead = ahead.lock().unwrap().take().unwrap();
-    home.answers(1, &says("Hello.")).await;
-    assert_eq!(until_it_waits(&mut ahead).await, Some(Exit::Done));
-    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
-    assert_eq!(home.read(me(), thread).await, read);
+    assert_eq!(home.runs.started().len(), 2);
+
+    // The turn is still the first's: a message waits for its end, and does
+    // not end it.
+    home.say("k2", "Ho").await;
+    assert!(home.begun().is_none());
+    let brain = home.runs.view(home.run(1)).unwrap();
+    assert_eq!(brain.state, RunState::Running);
+    home.answers(1, &says("One.")).await;
+    let done = until_it_waits(&mut *first.lock().await).await;
+    assert_eq!(done, Some(Exit::Done));
+    home.carry().await;
+    let read = [
+        (1, "person: Hi"),
+        (3, "person: Ho"),
+        (4, "aqua: One."),
+        (5, "Answered"),
+        (7, "aqua: Two."),
+        (8, "Answered"),
+    ];
+    assert_eq!(home.read(me(), thread).await, lines(read));
+}
+
+#[tokio::test]
+async fn a_run_nobody_waited_for_is_ended_with_its_turn() {
+    // Whoever carried the turn on is dropped, or told to leave off, while
+    // the run is being started. The turn is stopped after that is written
+    // down, or before.
+    for (dropped, stopped_first) in [(true, true), (true, false), (false, true), (false, false)] {
+        let home = home(Scripted::default().then(Ok(RunState::Running)));
+        let thread = home.say("k1", "Hi").await;
+        let (goes_on, waits) = held_up();
+        home.meanwhile([waits]);
+        let (canceller, token) = Token::new();
+        let mut carried = home.begun().unwrap()(token);
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        assert_eq!(home.runs.started().len(), 1);
+        if dropped {
+            drop(carried);
+        } else {
+            canceller.cancel();
+            assert_eq!(carried.await, Exit::Done);
+        }
+        let mut stop: BoxFuture<'_, _> = Box::pin(home.stop(me(), thread));
+        if stopped_first {
+            assert!(until_it_waits(&mut stop).await.is_some());
+            goes_on.send(()).unwrap();
+        } else {
+            goes_on.send(()).unwrap();
+            home.settles().await;
+            assert!(until_it_waits(&mut stop).await.is_some());
+        }
+        home.settles().await;
+        let run = home.runs.view(home.run(0)).unwrap();
+        assert_eq!(run.state, RunState::Ended(RunEnd::Stopped));
+        // And the turn is over for good.
+        let turn = turn(&home, thread).await;
+        assert_eq!(home.fence(me(), turn).await, None);
+    }
+}
+
+#[tokio::test]
+async fn an_ended_turn_opens_nothing_but_the_end_of_what_it_was_starting() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let thread = home.say("k1", "Hi").await;
+    let (goes_on, waits) = held_up();
+    home.meanwhile([waits]);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let turn = turn(&home, thread).await;
+    assert_eq!(home.fence(me(), turn).await, Some(2));
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(home.fence(me(), turn).await, Some(3));
+    goes_on.send(()).unwrap();
+    assert_eq!(carried.await, Exit::Done);
+    assert_eq!(home.fence(me(), turn).await, None);
 }
 
 #[tokio::test]

@@ -3,8 +3,6 @@
 
 //! What answers for the operations and streams Aqua owns.
 
-use std::sync::Arc;
-
 use aqua_core::NewMessage;
 use arca::{Lane, ScopedRead, StoreError, Value, WriteTx};
 use prima::task::BoxFuture;
@@ -12,6 +10,7 @@ use prima::{MessageId, Refusal, Seq, ThreadRef};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::engine::Engine;
+use crate::hand::Doing;
 use crate::messages::{self, Messages};
 use crate::ops::thread::ThreadEvent;
 use crate::ops::{
@@ -42,7 +41,7 @@ fn posted(rows: &impl ScopedRead, id: MessageId) -> Result<MessageRow, Refusal> 
 fn receive(
     engine: &Engine,
     tx: &WriteTx<'_>,
-    call: &Arc<Admitted<MessageSend>>,
+    call: &Admitted<MessageSend>,
 ) -> Result<(MessageSendAnswer, Option<Carrying>), Refusal> {
     let message = NewMessage {
         body: call.args().body.clone(),
@@ -56,7 +55,7 @@ fn receive(
     let id = Messages::post(&rows, call, message)?;
     let said = posted(&rows, id)?;
     let turn = match said.thread {
-        ThreadRef::Own(thread) => engine.turns(&rows).begin(thread, call)?,
+        ThreadRef::Own(thread) => engine.turns(&rows).begin(thread)?,
         ThreadRef::Shared(_) => None,
     };
     Ok((sent(&said), turn))
@@ -68,7 +67,7 @@ impl MessageHandlers for Aqua {
         call: Admitted<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(async move {
-            let (engine, call) = (self.engine.clone(), Arc::new(call));
+            let engine = self.engine.clone();
             let received = move |tx: &WriteTx<'_>| receive(&engine, tx, &call);
             let (answer, turn) = self.engine.store().write(Lane::Normal, received).await?;
             if let Some(turn) = turn {
@@ -93,9 +92,12 @@ impl MessageHandlers for Aqua {
 impl ThreadHandlers for Aqua {
     fn stop(&self, call: Admitted<ThreadStop>) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
         let engine = self.engine.clone();
-        // The stop is its own commit, so it is first or it is not: whoever
-        // carries the turn on finds it ended.
-        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+        // No answer lands from here on until this is written or refused,
+        // and it is written before whatever else waits to be.
+        let stopping = Doing::Stopping(call.person(), call.args().thread);
+        let stopping = engine.hand.take(stopping);
+        Box::pin(self.engine.store().write(Lane::Control, move |tx| {
+            let _stopping = stopping;
             let rows = tx.athanor(&call.enter(tx)?);
             let thread = call.args().thread;
             messages::holds(&rows, thread)?;

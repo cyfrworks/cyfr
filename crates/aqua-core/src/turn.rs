@@ -47,9 +47,21 @@ pub enum EndReason {
 }
 
 /// The brain's own name for a call it asked for.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CallId(pub String);
+
+/// What a brain or a page named, by its length: it may be any text at all.
+macro_rules! names_unsaid {
+    ($($name:ident),+) => {$(
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{} of {} bytes", stringify!($name), self.0.len())
+            }
+        }
+    )+};
+}
+names_unsaid!(CallId, Delta, StateKey);
 
 /// The operations a brain is offered, by name. It is an offer: the Gate
 /// decides every call.
@@ -70,10 +82,10 @@ pub struct ToolCall {
     pub provider: Option<String>,
 }
 
-/// Which call it is and never what it is of.
+/// How much it is. Its operation is the brain's word too, and may be none.
 impl fmt::Debug for ToolCall {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} of {} bytes", self.operation, self.args.len())
+        write!(f, "a call of {} bytes", self.args.len())
     }
 }
 
@@ -223,12 +235,6 @@ pub struct TurnState {
 #[serde(transparent)]
 pub struct Delta(pub String);
 
-impl fmt::Debug for Delta {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} bytes", self.0.len())
-    }
-}
-
 /// How a brain's answer ended.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -363,7 +369,7 @@ pub enum WaitFor {
 
 /// A thread card to place: content with acts of its own, which carries no
 /// authority.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardSpec {
     /// The turn's own thread, or the one it was asked beside.
@@ -372,13 +378,24 @@ pub struct CardSpec {
     pub content: Document,
 }
 
+impl fmt::Debug for CardSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a card in {} of {} bytes",
+            self.thread,
+            self.content.bytes()
+        )
+    }
+}
+
 /// The page whose state a write is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct FrameTarget(pub ThreadRef);
 
 /// One key of a page's state.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct StateKey(pub String);
 
@@ -944,20 +961,77 @@ mod tests {
     }
 
     #[test]
-    fn what_was_said_is_not_printed() {
-        let secret = TurnState {
-            saying: Delta("hunter2".to_owned()),
-            transcript: Transcript(vec![Message::Aqua {
-                body: "hunter2".to_owned(),
-                calls: vec![ToolCall {
-                    args: "hunter2".to_owned(),
-                    ..call("c1")
-                }],
-            }]),
+    fn nothing_a_brain_wrote_is_printed() {
+        const WRITTEN: &str = "hunter2";
+        let text = || WRITTEN.to_owned();
+        let id = || CallId(text());
+        let call = ToolCall {
+            id: id(),
+            operation: text(),
+            args: text(),
+            provider: Some(text()),
+        };
+        let answer = Document::parse(r#"{"hunter2":"hunter2"}"#).unwrap();
+        let state = TurnState {
+            saying: Delta(text()),
+            pending: vec![PendingCall {
+                call: call.clone(),
+                card: None,
+            }],
+            transcript: Transcript(vec![
+                Message::Aqua {
+                    body: text(),
+                    calls: vec![call.clone()],
+                },
+                Message::Tool {
+                    call: id(),
+                    outcome: ToolOutcome::Done(answer.clone()),
+                },
+            ]),
             ..idle()
         };
-        let printed = format!("{secret:?} {:?}", secret.transcript);
-        // Nor is it here, when it is.
-        assert!(!printed.contains("hunter2"));
+        let events = [
+            TurnEvent::BrainDelta(Delta(text())),
+            TurnEvent::BrainToolCall(call.clone()),
+            TurnEvent::BrainDone(BrainEnd::Said(text())),
+            TurnEvent::ToolResult {
+                call: id(),
+                result: ToolOutcome::Done(answer.clone()),
+                read: scope(1),
+            },
+            TurnEvent::CardSettled {
+                call: id(),
+                outcome: Settlement::Allowed,
+            },
+        ];
+        let thread = ThreadRef::Own(prima::ThreadId::mint(1, [1; 10]));
+        let decisions = [
+            Decision::CallTool(call),
+            Decision::CallBrain(BrainRequest {
+                transcript: state.transcript.clone(),
+                tools: idle().offered,
+            }),
+            Decision::PostMessage(NewMessage { body: text() }),
+            Decision::PlaceCard(CardSpec {
+                thread,
+                kind: text(),
+                content: answer.clone(),
+            }),
+            Decision::WriteFrameState {
+                target: FrameTarget(thread),
+                key: StateKey(text()),
+                value: answer,
+                at_revision: Revision(1),
+            },
+        ];
+        for printed in [
+            format!("{state:?}{state:#?}"),
+            format!("{:?}", state.transcript),
+            format!("{events:?}{events:#?}"),
+            format!("{decisions:?}{decisions:#?}"),
+        ] {
+            // Nor is it here, when it is.
+            assert!(!printed.contains(WRITTEN));
+        }
     }
 }

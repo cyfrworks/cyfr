@@ -8,43 +8,86 @@
 #[expect(dead_code, reason = "Sanctum's own tests do more with an account")]
 mod account;
 
-use std::sync::Arc;
+use std::future::poll_fn;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::task::Poll;
 
 use account::{Account, Directory, alice, bob};
-use aqua::ops::MessageSendAnswer;
-use opus::RunState;
+use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer};
+use arca::testkit::opening_in;
+use arca::{Lane, LeaseKeeper};
 use opus::testkit::Scripted;
+use opus::{RunEnd, RunState};
 use prima::chat::Platform;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit};
 use prima::teller::{Answer, Envelope};
-use prima::{Class, GateRejection, Ingress, StandingId, ThreadId, ThreadRef};
+use prima::{Class, GateRejection, Ingress, Refusal, StandingId, ThreadId, ThreadRef};
 use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
     VaultPut,
 };
 use sanctum::testing::{self, FakeCustody, LiveGate, Parts};
-use sanctum::{Caller, Outcome, Pairing, RawCall, RawSubject, SessionToken, SignInAnswer};
+use sanctum::{
+    Admitted, Caller, Foundation, Outcome, Pairing, RawCall, RawSubject, SessionToken, SignInAnswer,
+};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
-use super::turns::{Home, ended, home_of, lines, reads_a_page, says, until_it_waits, waiting};
+use super::turns::{
+    Home, Meanwhile, ended, home_of, in_a_word, lines, reads_a_page, says, until_it_waits, waiting,
+};
 
 const ORIGIN: &str = "https://home.example";
 const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8799";
 
-/// A home that decides by its own rows, and its teller.
-fn live(runs: Scripted) -> (Home, FakeCustody) {
-    let teller = FakeCustody::default();
-    let parts = Parts {
+fn parts(teller: &FakeCustody) -> Parts {
+    Parts {
         directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
         custody: teller.custody(),
         ..Parts::default()
-    };
-    (
-        home_of(runs, parts, |parts| LiveGate.sanctum(parts)),
-        teller,
-    )
+    }
+}
+
+/// A home that decides by its own rows, and its teller.
+fn live(runs: Scripted) -> (Home, FakeCustody) {
+    let teller = FakeCustody::default();
+    let home = home_of(runs, parts(&teller), |parts| LiveGate.sanctum(parts));
+    (home, teller)
+}
+
+/// The folder of a home that is kept in a file, and what holds it open.
+struct Kept {
+    folder: PathBuf,
+    _lease: LeaseKeeper,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // A test that failed is already on its way out.
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// The same in a file, as `cyfrd` opens one: its writer is a thread of its
+/// own, with a queue for each lane.
+fn live_in_a_file(runs: Scripted) -> (Home, Kept) {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let nth = MADE.fetch_add(1, Ordering::Relaxed);
+    let name = format!("aqua-{}-{nth}", std::process::id());
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let mut kept = None;
+    let home = home_of(runs, parts(&FakeCustody::default()), |parts| {
+        let opened = opening_in(&folder, None, &parts.domains(), &parts.clock);
+        let opened = opened.unwrap_or_else(|why| panic!("{why:?}"));
+        kept = Some(opened.lease);
+        Foundation::new(opened.store, opened.cap).open(parts.ports())
+    });
+    let _lease = kept.unwrap();
+    (home, Kept { folder, _lease })
 }
 
 async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
@@ -249,4 +292,191 @@ async fn the_next_turn_goes_by_whoever_asked_what_it_answers() {
     ];
     assert_eq!(read(&home, &me, thread).await, lines(expected));
     assert_eq!(home.runs.started().len(), 1);
+}
+
+/// `me`'s stop of `thread`, let through and not yet made.
+async fn stop(home: &Home, me: &Caller, thread: ThreadId) -> Admitted<ThreadStop> {
+    let args = raw(&json!({ "thread": thread }));
+    let gate = home.sanctum.gate();
+    gate.admit::<ThreadStop>(me, args).await.unwrap()
+}
+
+const STOPPED: [(u64, &str); 2] = [(1, "person: Hi"), (3, "Stopped")];
+
+/// A home in a file, and the turn of a message its brain answers at once,
+/// which nobody carries on yet.
+async fn asked() -> (Home, Kept, Caller, ThreadId, BoxFuture<'static, Exit>) {
+    let (home, kept) = live_in_a_file(Scripted::default().then(ended(&says("Hello."))));
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let carried = home.carried().unwrap();
+    (home, kept, me, thread, carried)
+}
+
+/// Fails unless `expected` is all that ever happened in `thread`. A home in a
+/// file answers in its own time, so what it has is waited for.
+async fn holds(home: &Home, me: &Caller, thread: ThreadId, expected: &[(u64, String)]) {
+    let mut events = home.events(me, thread, None).await.unwrap();
+    for expected in expected {
+        assert_eq!(&in_a_word(events.next().await.unwrap()), expected);
+    }
+    let sent = home.send(me, "after", json!({ "body": "After" })).await;
+    let MessageSendAnswer::Sent { seq, .. } = sent.unwrap();
+    assert_eq!(Some(seq - 1), expected.last().map(|(last, _)| *last));
+}
+
+/// How often such a turn asks for its step: the last time as its reply is
+/// written, and the time before as it is seen that its brain has answered.
+async fn asks() -> usize {
+    let (home, _kept, me, thread, carried) = asked().await;
+    assert_eq!(carried.await, Exit::Done);
+    holds(&home, &me, thread, &lines(ANSWERED)).await;
+    home.steps.asked()
+}
+
+/// Goes on with `work` until `there` says so.
+async fn until(work: &mut BoxFuture<'static, Exit>, there: oneshot::Receiver<()>) {
+    tokio::select! {
+        biased;
+        there = there => there.unwrap(),
+        done = work => panic!("{done:?} too early"),
+    }
+}
+
+/// Asks `work` once, which waits.
+async fn once<T>(work: &mut BoxFuture<'_, T>) {
+    let asked = poll_fn(|cx| Poll::Ready(work.as_mut().poll(cx).is_pending()));
+    assert!(asked.await);
+}
+
+#[tokio::test]
+async fn a_stop_that_waits_for_the_writer_with_the_reply_is_written_first() {
+    let last = asks().await - 1;
+    let (home, _kept, me, thread, mut carried) = asked().await;
+    let admitted = stop(&home, &me, thread).await;
+    let (seen, goes_on) = home.steps.holds_up(last - 1);
+    until(&mut carried, seen).await;
+
+    // The writer is at something else when the reply comes to be written.
+    let ((is_busy, busy), (free, freed)) = (oneshot::channel(), mpsc::channel::<()>());
+    let store = home.sanctum.store();
+    let mut other: BoxFuture<'_, _> = Box::pin(store.write(Lane::Normal, move |_| {
+        is_busy.send(()).unwrap();
+        freed.recv().unwrap();
+        Ok::<_, Refusal>(())
+    }));
+    once(&mut other).await;
+    busy.await.unwrap();
+    let mut asked = 0;
+    poll_fn(|cx| {
+        assert!(carried.as_mut().poll(cx).is_pending());
+        asked += 1;
+        if asked == 1 {
+            goes_on.send(()).unwrap();
+            Poll::Pending
+        } else {
+            // It has seen the answer, and waits for the writer.
+            Poll::Ready(())
+        }
+    })
+    .await;
+
+    // So does something else, and then the stop.
+    let changes = store.signal(arca::Head::new("aqua.thread.events"));
+    let mut before: BoxFuture<'_, _> = Box::pin(store.write(Lane::Normal, move |_| {
+        Ok::<_, Refusal>(changes.has_changed().unwrap())
+    }));
+    once(&mut before).await;
+    let mut stopped = home.aqua.stop(admitted);
+    once(&mut stopped).await;
+    free.send(()).unwrap();
+
+    let (other, stopped_before, stopped, carried) = tokio::join!(other, before, stopped, carried);
+    other.unwrap();
+    assert!(stopped_before.unwrap(), "the stop waited for its turn");
+    assert!(matches!(stopped, Ok(ThreadStopAnswer::Stopped { .. })));
+    assert_eq!(carried, Exit::Done);
+    holds(&home, &me, thread, &lines(STOPPED)).await;
+}
+
+#[tokio::test]
+async fn a_stop_that_comes_while_the_reply_is_being_written_is_first() {
+    let last = asks().await - 1;
+    let (home, _kept, me, thread, mut carried) = asked().await;
+    let admitted = stop(&home, &me, thread).await;
+    let (written, goes_on) = home.steps.holds_up(last);
+    until(&mut carried, written).await;
+    let mut stopped = home.aqua.stop(admitted);
+    once(&mut stopped).await;
+    goes_on.send(()).unwrap();
+    let (stopped, carried) = tokio::join!(stopped, carried);
+    assert!(matches!(stopped, Ok(ThreadStopAnswer::Stopped { .. })));
+    assert_eq!(carried, Exit::Done);
+    holds(&home, &me, thread, &lines(STOPPED)).await;
+}
+
+#[tokio::test]
+async fn a_stop_that_is_refused_leaves_the_reply_to_land() {
+    let last = asks().await - 1;
+    let (home, _kept, me, thread, mut carried) = asked().await;
+    let (tab, token) = signs_in(&home, &alice()).await;
+    let admitted = stop(&home, &tab, thread).await;
+    let people = home.sanctum.people();
+    people.sign_out(&token, ORIGIN).await.unwrap();
+    let (written, goes_on) = home.steps.holds_up(last);
+    until(&mut carried, written).await;
+    let mut stopped = home.aqua.stop(admitted);
+    once(&mut stopped).await;
+    goes_on.send(()).unwrap();
+    let (stopped, carried) = tokio::join!(stopped, carried);
+    assert_eq!(stopped.unwrap_err().class, Class::Unauthenticated);
+    assert_eq!(carried, Exit::Done);
+    holds(&home, &me, thread, &lines(ANSWERED)).await;
+}
+
+#[tokio::test]
+async fn a_stop_from_another_session_ends_what_is_being_started_whoever_is_left() {
+    let (home, _) = live(Scripted::default().then(Ok(RunState::Running)));
+    let home = Arc::new(home);
+    let (me, phone) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let (tab, laptop) = signs_in(&home, &alice()).await;
+    let there = home.clone();
+    let stops: Meanwhile = Box::new(move || {
+        Box::pin(async move {
+            let people = there.sanctum.people();
+            people.sign_out(&phone, ORIGIN).await.unwrap();
+            let stopped = there.aqua.stop(stop(&there, &tab, thread).await).await;
+            assert!(matches!(stopped, Ok(ThreadStopAnswer::Stopped { .. })));
+            // Nor is that session there when it is known what was started.
+            people.sign_out(&laptop, ORIGIN).await.unwrap();
+        })
+    });
+    home.meanwhile([Some(stops)]);
+    home.carry().await;
+    let brain = home.runs.view(home.runs.started()[0].run).unwrap();
+    assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
+    let (me, _) = signs_in(&home, &alice()).await;
+    assert_eq!(read(&home, &me, thread).await, lines(STOPPED));
+}
+
+#[tokio::test]
+async fn what_a_revoked_chat_was_starting_is_ended_by_its_persons_stop() {
+    let (home, teller) = live(Scripted::default().then(Ok(RunState::Running)));
+    let (me, _) = signs_in(&home, &alice()).await;
+    let (channel, chat) = chat(&home, &teller, &me).await;
+    let thread = say(&home, &chat, "Hi").await;
+    let home = Arc::new(home);
+    let there = home.clone();
+    let stops: Meanwhile = Box::new(move || {
+        Box::pin(async move {
+            testing::stop(&there.sanctum, channel, true).await;
+            let stopped = there.aqua.stop(stop(&there, &me, thread).await).await;
+            assert!(matches!(stopped, Ok(ThreadStopAnswer::Stopped { .. })));
+        })
+    });
+    home.meanwhile([Some(stops)]);
+    home.carry().await;
+    let brain = home.runs.view(home.runs.started()[0].run).unwrap();
+    assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
 }

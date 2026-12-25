@@ -5,8 +5,7 @@
 //! next is decided in the transaction that says what happened to it, so the
 //! first end that is committed is its end.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use aqua_core::{
     BrainRequest, Decision, Delta, EndReason, Message, OwnThreadKind, Phase, StopReason, ToolCall,
@@ -18,40 +17,31 @@ use prima::{
     Class, Generation, PersonId, Reason, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId,
     ThreadRef, TurnId,
 };
-use sanctum::{Admitted, Execution};
+use sanctum::Execution;
 
 use crate::brain;
+use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
-use crate::ops::MessageSend;
 use crate::tables::{
-    ADD_STEP, ADD_TURN, EVENTS, LAST_STEP, LAST_TURN, MessageRow, NOTE_RUN, PENDING_STEPS,
+    ADD_STEP, ADD_TURN, EVENTS, LAST_STEP, LAST_TURN, LEAVE, MessageRow, NOTE_RUN, PENDING_STEPS,
     SAVE_TURN, SETTLE_STEP, StepRow, TURN, TurnRow, integer, json, maybe,
 };
 
-/// The turns somebody carries on in this opening. A live turn that is none
-/// of them was left so when the home was closed on it, or when it let go of
-/// its person or of the paired chat they asked by.
-#[derive(Clone, Default)]
-pub(crate) struct Carried(Arc<Mutex<BTreeSet<TurnId>>>);
-
-/// One of them, for as long as this is kept, and what it goes on under: its
-/// person's place in the home, whatever became of the session they asked in,
-/// and the standing that asked for them, if one did.
+/// A turn that is carried on, and what it goes on under: its person's place
+/// in the home, whatever became of the session they asked in, and the
+/// standing that asked for them, if one did.
+///
+/// A live turn nobody carries on was left so when the home was closed on it,
+/// or when it let go of its person or of the paired chat they asked by.
 pub(crate) struct Carrying {
     pub(crate) turn: TurnId,
+    pub(crate) thread: ThreadId,
     pub(crate) person: PersonId,
     pub(crate) standing: Option<StandingId>,
     /// Of the step it is at.
     fence: Mutex<Generation>,
-    /// A call that asked for it.
-    pub(crate) call: Arc<Admitted<MessageSend>>,
-    all: Carried,
-}
-
-impl Carried {
-    fn held(&self) -> MutexGuard<'_, BTreeSet<TurnId>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+    /// Until whoever carries it on first is through with it.
+    begun: Mutex<Option<Held>>,
 }
 
 impl Carrying {
@@ -72,15 +62,10 @@ impl Carrying {
         }
     }
 
-    /// Nobody carries it on any more.
+    /// Whoever carried it on is through with it. Another who does goes on.
     pub(crate) fn leave(&self) {
-        self.all.held().remove(&self.turn);
-    }
-}
-
-impl Drop for Carrying {
-    fn drop(&mut self) {
-        self.leave();
+        let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
+        *begun = None;
     }
 }
 
@@ -93,12 +78,20 @@ const NOT_DECIDED: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
+/// Nothing lands while a stop waits. It is tried again once that is
+/// written, or was refused.
+pub(crate) const BEING_STOPPED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("turn_being_stopped"),
+    "This is being stopped.",
+);
+
 /// What a turn waits to have done, and what it is done under.
 pub(crate) struct Open {
     turn: TurnId,
     /// The step is this turn's for as long as the turn is at it.
     pub(crate) fence: Generation,
-    seq: u64,
+    pub(crate) seq: u64,
     pub(crate) idem: String,
     /// The run that does it, once one was started.
     pub(crate) run: Option<RunId>,
@@ -170,21 +163,24 @@ fn is_live(phase: &Phase) -> bool {
 pub(crate) struct Turns<'r, 't, 'x> {
     pub(crate) rows: &'r AthanorTx<'t, 'x>,
     pub(crate) opus: &'r Opus,
-    pub(crate) carried: &'r Carried,
+    pub(crate) hand: &'r Hand,
 }
 
 impl Turns<'_, '_, '_> {
     /// Begins a turn that answers what `thread` holds unanswered, unless one
-    /// goes on there: that one's end begins the next. `call` asked for it.
-    pub(crate) fn begin(
-        &self,
-        thread: ThreadId,
-        call: &Arc<Admitted<MessageSend>>,
-    ) -> Result<Option<Carrying>, Refusal> {
+    /// goes on there: that one's end begins the next.
+    pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Carrying>, Refusal> {
         let last = self.last(thread)?;
+        if let Some(turn) = last.as_ref().filter(|turn| !turn.live)
+            && !self.hand.calls(turn.id)
+        {
+            // Whoever was calling a step of it went with the home, and the
+            // runs of a home that closes end with it.
+            self.leave(turn.id)?;
+        }
         let answered = last.as_ref().map_or(Seq(0), |turn| turn.asked);
         if let Some(turn) = last.filter(|turn| turn.live) {
-            if self.carried.held().contains(&turn.id) {
+            if self.hand.has(Doing::Carrying(turn.id)) {
                 return Ok(None);
             }
             self.take(turn, None, vec![TurnEvent::Stop(StopReason::Abandoned)])?;
@@ -226,14 +222,14 @@ impl Turns<'_, '_, '_> {
             },
         };
         self.add(&turn)?;
-        self.carried.held().insert(turn.id);
+        let begun = self.hand.take(Doing::Carrying(turn.id));
         let carrying = Carrying {
             turn: turn.id,
+            thread,
             person: question.person,
             standing: question.standing,
             fence: Mutex::new(turn.fence),
-            call: call.clone(),
-            all: self.carried.clone(),
+            begun: Mutex::new(Some(begun)),
         };
         let turn = self.take(turn, None, vec![TurnEvent::UserMessage(told(question))])?;
         carrying.comes_to(turn.fence);
@@ -243,18 +239,19 @@ impl Turns<'_, '_, '_> {
     /// Says what the step `of` came to, and begins the next turn if this
     /// one's end leaves something unanswered. The turn is at that step, by
     /// which these rows were entered.
-    pub(crate) fn land(
-        &self,
-        of: &Open,
-        events: Vec<TurnEvent>,
-        by: &Carrying,
-    ) -> Result<Landed, Refusal> {
+    pub(crate) fn land(&self, of: &Open, events: Vec<TurnEvent>) -> Result<Landed, Refusal> {
         let turn = self.take(self.turn(of.turn)?, Some(of.seq), events)?;
-        Ok(if turn.live {
+        let landed = if turn.live {
             Landed::At(turn.fence)
         } else {
-            Landed::Ended(self.begin(turn.thread, &by.call)?)
-        })
+            Landed::Ended(self.begin(turn.thread)?)
+        };
+        // The last thing before it commits: a stop that waits by now is
+        // first, and nothing of this is.
+        if self.hand.has(Doing::Stopping(turn.person, turn.thread)) {
+            return Err(BEING_STOPPED);
+        }
+        Ok(landed)
     }
 
     /// Ends what goes on in `thread`, and says which turn it was: none when
@@ -278,6 +275,26 @@ impl Turns<'_, '_, '_> {
             ("run", Value::Text(&run)),
         ];
         self.rows.run(NOTE_RUN, noted)?;
+        Ok(())
+    }
+
+    /// Ends `run`, which a call of the step `of` started and nobody wrote
+    /// down in time, and closes the turn that ended meanwhile. A turn that
+    /// goes on past that step had it from somebody else.
+    pub(crate) fn close(&self, of: &Open, run: Option<RunId>) -> Result<(), Refusal> {
+        let turn = self.turn(of.turn)?;
+        if turn.live && turn.fence != of.fence {
+            return Ok(());
+        }
+        if let Some(run) = run {
+            self.opus.runs().end(self.rows, run)?;
+        }
+        self.leave(turn.id)
+    }
+
+    fn leave(&self, turn: TurnId) -> Result<(), Refusal> {
+        let id = turn.to_string();
+        self.rows.run(LEAVE, [("turn", Value::Text(&id))])?;
         Ok(())
     }
 
@@ -367,10 +384,17 @@ impl Turns<'_, '_, '_> {
             .rows
             .many(PENDING_STEPS, [("turn", Value::Text(&id))])?;
         for step in steps {
-            if let Some(run) = step.run {
-                self.opus.runs().end(self.rows, run)?;
-            }
-            self.settle(turn, step.seq, "dropped")?;
+            let calling = self.hand.has(Doing::Calling(turn, step.seq));
+            let outcome = match step.run {
+                Some(run) => {
+                    self.opus.runs().end(self.rows, run)?;
+                    "dropped"
+                }
+                // Whoever calls it ends what that started.
+                None if calling => "leaving",
+                None => "dropped",
+            };
+            self.settle(turn, step.seq, outcome)?;
         }
         Ok(())
     }
