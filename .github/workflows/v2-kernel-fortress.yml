@@ -146,7 +146,7 @@ jobs:
       # Only root gives each home users of its own, and only there is it seen
       # that none of them reads what is another's.
       - name: Test the daemon as root, each home as its own users
-        run: sudo -E env "PATH=$PATH" go test -count=1 ./internal/homes/... ./test/...
+        run: sudo env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" "GOCACHE=$(go env GOCACHE)" go test -count=1 ./internal/homes/... ./test/...
 
   keeper:
     name: Carried, the keeper

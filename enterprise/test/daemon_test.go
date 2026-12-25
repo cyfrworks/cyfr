@@ -74,11 +74,13 @@ func (n node) ask(host, uri string) (answer fakehome.Answer) {
 }
 
 // refused asks a home that is not to be reached, and answers when it may be.
+// Any goroutine of a test may.
 func (n node) refused(home hosttest.Home) int {
 	n.T.Helper()
 	got, text, err := n.Ask(http.MethodGet, home.Host, "/", nil)
 	if err != nil {
-		n.T.Fatal(err)
+		n.T.Error(err)
+		return 0
 	}
 	after, err := strconv.Atoi(got.Header.Get("Retry-After"))
 	if got.StatusCode != http.StatusServiceUnavailable || err != nil {
@@ -491,7 +493,11 @@ func TestWhoWaitsAtAHomeThatEndsIsLetGo(t *testing.T) {
 	n := start(t, 1, func(c *homes.Config, _ *homes.Host) { c.WakeWithin = 2 * time.Second })
 	home := n.Homes[0]
 	n.plant(home, "silent")
-	go n.refused(home)
+	// Who woke it is answered after it has ended, by a node that is there
+	// until then.
+	var asks sync.WaitGroup
+	asks.Go(func() { n.refused(home) })
+	defer asks.Wait()
 	var early net.Conn
 	n.Eventually("its socket is there", func() (is bool) {
 		var err error
