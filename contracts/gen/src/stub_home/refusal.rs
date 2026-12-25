@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use super::sync::{is_id, present};
+use super::sync::present;
+use crate::written::is_id;
 
 /// Each class there is, with the status and the MCP code a refusal of it
 /// answers with.

@@ -7,26 +7,24 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use serde::Deserialize;
-use serde_json::json;
 use serde_json::value::RawValue;
 
 use super::session::{Closing, Saying, Session};
 use super::sync::{FromHome, Ping};
 use super::websocket::{self, Broken, End, Incoming};
-use super::{Caller, Made, Rejection, StubHome, not_offered};
+use super::{Caller, Made, Rejection, StubHome, mcp};
+use crate::written::is_id;
 
 /// The most a request's head and its body span.
 const MAX_HEAD_BYTES: u64 = 64 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// How long a connection may say nothing.
 const IDLE: Duration = Duration::from_secs(60);
-/// How long a socket says nothing before its kernel is asked whether it is
-/// there, and how often that may go unanswered.
-const PING_EVERY: Duration = Duration::from_secs(5);
-const MAX_UNANSWERED: u32 = 3;
+/// How many times over a kernel is asked whether it is there may pass with no
+/// word of it before it is given up.
+pub const MAX_UNANSWERED: u32 = 3;
 
 const CALL: &str = "/api/v2/call/";
 
@@ -105,6 +103,17 @@ impl Request {
         request.body = vec![0; length];
         from.read_exact(&mut request.body)?;
         Ok(Some(request))
+    }
+
+    /// The one value of a header that says something of the call. Of two nobody
+    /// can say which was meant.
+    fn only(&self, name: &str) -> Result<Option<&str>, Rejection> {
+        let headers = self.headers.iter().filter(|(held, _)| held == name);
+        let mut values = headers.map(|(_, value)| value.as_str());
+        match (values.next(), values.next()) {
+            (value, None) => Ok(value),
+            (_, Some(_)) => Err(unreadable()),
+        }
     }
 
     fn header(&self, name: &str) -> Option<&str> {
@@ -197,13 +206,13 @@ impl Answer {
 }
 
 /// Answers one connection until either end closes it.
-pub(super) fn serve(home: &StubHome, stream: TcpStream) {
+pub(super) fn serve(home: &StubHome, stream: &TcpStream, id: u64) {
     // A connection that breaks is over, and nobody is left to tell.
-    let _ = connection(home, &stream);
+    let _ = connection(home, stream, id);
     let _ = stream.shutdown(Shutdown::Both);
 }
 
-fn connection(home: &StubHome, stream: &TcpStream) -> io::Result<()> {
+fn connection(home: &StubHome, stream: &TcpStream, id: u64) -> io::Result<()> {
     stream.set_read_timeout(Some(IDLE))?;
     stream.set_nodelay(true)?;
     let mut from = BufReader::new(stream);
@@ -213,8 +222,9 @@ fn connection(home: &StubHome, stream: &TcpStream) -> io::Result<()> {
         if is_upgrade {
             match upgrades(&request) {
                 Ok((caller, accepted)) => {
+                    home.becomes_socket(id);
                     accepted.write(&mut to)?;
-                    return carry(home, caller, &mut from, stream);
+                    return carry(home, caller, from, stream);
                 }
                 Err(answer) => answer.write(&mut to)?,
             }
@@ -235,7 +245,7 @@ fn answer(home: &StubHome, request: &Request) -> Answer {
         "POST" if is_door => {
             let answered = match path.strip_prefix(CALL) {
                 Some(name) => call(home, request, name),
-                None => mcp(home, request),
+                None => agent(home, request),
             };
             answered.unwrap_or_else(|why| Answer::refused(&why))
         }
@@ -255,11 +265,16 @@ fn answer(home: &StubHome, request: &Request) -> Answer {
 /// headers.
 fn call(home: &StubHome, request: &Request, name: &str) -> Result<Answer, Rejection> {
     let caller = request.caller()?;
+    let idem = request.only("idempotency-key")?;
+    let confirmation = request.only("cyfr-confirmation")?;
+    if confirmation.is_some_and(|card| !is_id("card", card)) {
+        return Err(unreadable());
+    }
     let made = Made {
         name,
         args: request.json()?,
-        idem: request.header("idempotency-key"),
-        confirmation: request.header("cyfr-confirmation"),
+        idem,
+        confirmation,
     };
     // What is no JSON at all is no call yet.
     serde_json::from_str::<&RawValue>(made.args).map_err(|_| unreadable())?;
@@ -267,91 +282,15 @@ fn call(home: &StubHome, request: &Request, name: &str) -> Result<Answer, Reject
     Ok(Answer::json(200, answer))
 }
 
-#[derive(Deserialize)]
-struct Message {
-    jsonrpc: String,
-    id: Option<Box<RawValue>>,
-    method: String,
-    params: Option<Box<RawValue>>,
-}
-
-#[derive(Deserialize)]
-struct Tool {
-    name: String,
-    arguments: Option<Box<RawValue>>,
-}
-
 /// One MCP message. Only a key is looked at.
-fn mcp(home: &StubHome, request: &Request) -> Result<Answer, Rejection> {
-    let caller = match (request.caller()?, request.presented()) {
-        (caller, Presented::Key(_)) => caller,
-        _ => Caller::Nobody,
+fn agent(home: &StubHome, request: &Request) -> Result<Answer, Rejection> {
+    let caller = request.caller()?;
+    let (caller, presented) = match request.presented() {
+        Presented::Key(_) => (caller, true),
+        Presented::Cookie | Presented::Nothing => (Caller::Nobody, false),
     };
-    let body = request.json()?;
-    let said = |id: Option<&RawValue>, came: Result<serde_json::Value, (i32, Rejection)>| {
-        let mut reply = json!({ "jsonrpc": "2.0", "id": id });
-        match came {
-            Ok(result) => reply["result"] = result,
-            Err((code, why)) => {
-                reply["error"] = json!({ "code": code, "message": why.message, "data": why });
-            }
-        }
-        Ok(Answer::json(200, reply.to_string()))
-    };
-    let unread = |code| {
-        let message = "This is no message of the protocol.";
-        let why = surface("invalid_argument", "message_unreadable", message);
-        said(None, Err((code, why)))
-    };
-    if serde_json::from_str::<&RawValue>(body).is_err() {
-        return unread(-32700);
-    }
-    let message = serde_json::from_str::<Message>(body).ok();
-    let Some(message) = message.filter(|message| message.jsonrpc == "2.0") else {
-        return unread(-32600);
-    };
-    let came = match message.method.as_str() {
-        "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": home.tools })),
-        "tools/call" => {
-            tool(home, caller, message.params.as_deref()).map_err(|why| (why.mcp_code(), why))
-        }
-        _ => {
-            let message = "There is no such method here.";
-            let why = surface("not_found", "method_not_offered", message);
-            Err((-32601, why))
-        }
-    };
-    said(message.id.as_deref(), came)
-}
-
-fn tool(
-    home: &StubHome,
-    caller: Caller,
-    params: Option<&RawValue>,
-) -> Result<serde_json::Value, Rejection> {
-    let read = params.and_then(|params| serde_json::from_str::<Tool>(params.get()).ok());
-    let Tool { name, arguments } = read.ok_or_else(|| {
-        let message = "The call's arguments do not read.";
-        surface("invalid_argument", "arguments_malformed", message)
-    })?;
-    // One that is not offered here is named by nobody here.
-    if home.operation(&name).is_some_and(|(_, op)| !op.mcp) {
-        return Err(not_offered());
-    }
-    let made = Made {
-        name: &name,
-        args: arguments.as_ref().map_or("{}", |arguments| arguments.get()),
-        idem: None,
-        confirmation: None,
-    };
-    let answer = home.call(caller, &made)?;
-    let structured: Box<RawValue> = super::raw(&answer);
-    Ok(json!({
-        "content": [{ "type": "text", "text": answer }],
-        "structuredContent": structured,
-        "isError": false,
-    }))
+    let answer = mcp::answer(home, caller, presented, request.json()?);
+    Ok(Answer::json(200, answer.to_string()))
 }
 
 /// Whose socket is asked for, and the answer that makes it one. Whether
@@ -382,30 +321,37 @@ fn upgrades(request: &Request) -> Result<(Caller, Answer), Answer> {
     // A key has no session, and there is no other way to have one.
     let caller = match caller {
         Caller::Person => Caller::Person,
-        Caller::Key | Caller::Nobody => Caller::Nobody,
+        _ => Caller::Nobody,
     };
     Ok((caller, accepted))
 }
 
 /// Carries a socket until either end closes it.
-fn carry(
-    home: &StubHome,
-    caller: Caller,
-    from: &mut impl Read,
-    stream: &TcpStream,
-) -> io::Result<()> {
-    stream.set_read_timeout(None)?;
+fn carry(home: &StubHome, caller: Caller, from: impl Read, stream: &TcpStream) -> io::Result<()> {
+    let pace = home.pace();
+    // It says hello in time, and then nothing it owes an answer to.
+    stream.set_read_timeout(Some(pace.hello))?;
+    stream.set_write_timeout(Some(IDLE))?;
+    let mut from = websocket::Reader::new(from, End::Server);
     let session = Mutex::new(Session::new(home, caller));
-    let to = Mutex::new(stream);
+    let (to, heard) = (Mutex::new(stream), Mutex::new(Instant::now()));
     std::thread::scope(|scope| {
         scope.spawn(|| {
             // Whatever ends the writing ends the socket, and the reading.
-            let _ = says(home, &session, &to);
+            let _ = says(home, &session, &to, &heard);
             let _ = stream.shutdown(Shutdown::Both);
         });
         loop {
-            match websocket::next(from, End::Server) {
-                Ok(Incoming::Text(text)) => held(&session).heard(&text),
+            let next = from.hears();
+            *held(&heard) = Instant::now();
+            match next {
+                Ok(Incoming::Text(text)) => {
+                    let mut session = held(&session);
+                    session.heard(&text);
+                    if session.is_ready() {
+                        let _ = stream.set_read_timeout(None);
+                    }
+                }
                 Ok(Incoming::Ping(ping)) => {
                     let _ = websocket::pong(&mut *held(&to), End::Server, &ping);
                 }
@@ -413,6 +359,7 @@ fn carry(
                 Ok(Incoming::Close(_)) | Err(Broken::Cut) => {
                     held(&session).close(None, Closing::Done);
                 }
+                Err(Broken::Quiet) => held(&session).close(None, Closing::Protocol),
                 Err(Broken::Refused(why)) => held(&session).close(None, why),
             }
             home.change(|_| ());
@@ -428,24 +375,42 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Writes what there is to say until the last of it.
-fn says(home: &StubHome, session: &Mutex<Session<'_>>, to: &Mutex<&TcpStream>) -> io::Result<()> {
-    let mut unanswered = 0;
+/// Writes what there is to say until the last of it. A kernel that nothing is
+/// heard of is asked whether it is there each time `pace.ping` passes, and
+/// given up once that has passed `MAX_UNANSWERED` times.
+fn says(
+    home: &StubHome,
+    session: &Mutex<Session<'_>>,
+    to: &Mutex<&TcpStream>,
+    heard: &Mutex<Instant>,
+) -> io::Result<()> {
+    let every = home.pace().ping;
+    let mut asked = 0;
     loop {
         let seen = home.changes();
         let next = held(session).take();
         match next {
-            Some(Saying::Text(text)) => websocket::say(&mut *held(to), End::Server, &text)?,
+            Some(Saying::Text(text)) => {
+                websocket::say(&mut *held(to), End::Server, &text)?;
+                continue;
+            }
             Some(Saying::Close(why)) => {
                 return websocket::close(&mut *held(to), End::Server, why as u16);
             }
-            None if home.changes_after(seen, PING_EVERY) => unanswered = 0,
-            None if unanswered == MAX_UNANSWERED => return Ok(()),
-            None => {
-                unanswered += 1;
-                let ping = FromHome::Ping(Ping::of()).write();
-                websocket::say(&mut *held(to), End::Server, &ping)?;
-            }
+            None => {}
         }
+        let quiet = held(heard).elapsed();
+        let passed = (1..=MAX_UNANSWERED).take_while(|times| quiet >= every * *times);
+        let passed = passed.count() as u32;
+        if passed == MAX_UNANSWERED {
+            return Ok(());
+        }
+        if passed > asked {
+            let ping = FromHome::Ping(Ping::of()).write();
+            websocket::say(&mut *held(to), End::Server, &ping)?;
+        }
+        // It is asked anew once something was heard of it.
+        asked = passed;
+        home.changes_after(seen, (every * (passed + 1)).saturating_sub(quiet));
     }
 }

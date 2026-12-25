@@ -13,7 +13,8 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::load::{ADMISSION, CATALOG, yaml};
+use crate::emit;
+use crate::load::{self, ADMISSION, CATALOG, yaml};
 
 /// The fields of an operation and of a stream that decide who may call.
 const FIELDS: [&str; 5] = ["owner", "planes", "caller", "scope", "kernel_only"];
@@ -42,7 +43,11 @@ const ENTRY: &str = "admission ";
 const DOOR: &str = "door ";
 const FILE: &str = "file ";
 
+/// Lists what the catalog in the tree changes since `revision`. A catalog that
+/// `check` refuses is refused here too: a change that is not a catalog has no
+/// authority to compare. The one at `revision` was held to the rules it had.
 pub fn run(root: &Path, revision: &str) -> Result<String, String> {
+    emit::all(&load::catalog(root)?)?;
     let now = entries(&worktree(root)?)?;
     let then = entries(&at_revision(root, revision)?)?;
     Ok(report(&then, &now))
@@ -141,7 +146,9 @@ fn entries(files: &[(String, String)]) -> Result<Entries, String> {
                 let mut value = value.clone();
                 value["owner"] = file["owner"].clone();
                 // A type is part of whatever holds it.
-                inline(&mut value, &file["$defs"], 0);
+                let mut within = Vec::new();
+                inline(&mut value, &file["$defs"], &mut within)
+                    .map_err(|why| format!("{name}: {why}"))?;
                 let kind = kind.trim_end_matches('s');
                 entries.insert(format!("{kind} {name}"), value);
             }
@@ -150,22 +157,45 @@ fn entries(files: &[(String, String)]) -> Result<Entries, String> {
     Ok(entries)
 }
 
-/// Puts each type in the place of its reference. A catalog whose types hold
-/// themselves is refused before now, and one read from the past stops here.
-fn inline(value: &mut Value, defs: &Value, depth: usize) {
-    if depth > 32 {
-        return;
+/// The most types that may be within one another. A catalog's nest a few deep,
+/// and what a revision long past holds is read before anything has judged it.
+const MAX_WITHIN: usize = 256;
+
+/// Puts each type in the place of its reference, through however many
+/// references it takes. `within` is what `value` is inside of: the types it
+/// was reached by, each by its name, and an empty one for each member or
+/// item. A reference that leads nowhere or back to itself is an error, and so
+/// is one that is too deep: what is not looked at is not unchanged.
+fn inline(value: &mut Value, defs: &Value, within: &mut Vec<String>) -> Result<(), String> {
+    let depth = within.len();
+    if depth > MAX_WITHIN {
+        return Err(format!("its types are more than {MAX_WITHIN} deep"));
     }
-    if let Some(name) = value.get("$ref").and_then(Value::as_str) {
-        *value = defs[name.trim_start_matches("#/$defs/")].clone();
+    while let Some(name) = value.get("$ref").and_then(Value::as_str) {
+        let name = name.trim_start_matches("#/$defs/").to_owned();
+        if within.contains(&name) {
+            return Err(format!("$defs' {name} holds itself"));
+        }
+        let kind = defs.get(&name);
+        *value = kind.ok_or_else(|| format!("$defs has no {name}"))?.clone();
+        within.push(name);
     }
+    within.push(String::new());
     match value {
-        Value::Object(members) => members
-            .values_mut()
-            .for_each(|it| inline(it, defs, depth + 1)),
-        Value::Array(items) => items.iter_mut().for_each(|it| inline(it, defs, depth + 1)),
+        Value::Object(members) => {
+            for member in members.values_mut() {
+                inline(member, defs, within)?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                inline(item, defs, within)?;
+            }
+        }
         _ => {}
     }
+    within.truncate(depth);
+    Ok(())
 }
 
 fn report(then: &Entries, now: &Entries) -> String {
@@ -410,5 +440,133 @@ $defs:
                 "authority  changed  file contracts/admission.json",
             ]
         );
+    }
+
+    /// A bound is changed wherever it is written: behind one name, behind
+    /// several, and however deep in what holds it.
+    #[test]
+    fn a_change_is_found_through_every_reference() {
+        let nested = |kind: &str, deep: usize| {
+            let (open, close) = ("{ type: array, items: ".repeat(deep), " }".repeat(deep));
+            format!("{open}{kind}{close}")
+        };
+        let direct = "{ $ref: '#/$defs/Leaf' }";
+        let by_another = "{ $ref: '#/$defs/Alias' }";
+        for (why, held) in [
+            ("one name", direct.to_owned()),
+            ("three names", by_another.to_owned()),
+            ("34 lists", nested(direct, 34)),
+            ("34 lists and three names", nested(by_another, 34)),
+        ] {
+            let catalog = |max: u32| {
+                let args = "{ type: object, properties: { thread: { $ref: '#/$defs/ThreadId' } } }";
+                let args_now = format!("{{ type: object, properties: {{ thread: {held} }} }}");
+                let types = format!(
+                    "  Leaf: {{ type: string, maxLength: {max} }}\n  \
+                     Alias: {{ $ref: '#/$defs/Other' }}\n  Other: {{ $ref: '#/$defs/Leaf' }}\n"
+                );
+                assert!(THREAD.contains(args));
+                THREAD.replace(args, &args_now) + &types
+            };
+            assert_eq!(
+                since(&of(&catalog(9), TABLE), &of(&catalog(10), TABLE)),
+                ["other      changed  operation thread.stop  args"],
+                "{why}"
+            );
+        }
+    }
+
+    /// What is not looked at is not said to be the same.
+    #[test]
+    fn a_type_that_cannot_be_followed_is_an_error() {
+        let read = |catalog: &str| {
+            let file = (format!("{CATALOG}/thread.yaml"), catalog.to_owned());
+            entries(&[file]).map(drop).unwrap_err()
+        };
+        let own = "ThreadId: { type: string, maxLength: 40 }";
+        let deep = |levels: usize| {
+            let chain: Vec<String> = (0..levels)
+                .map(|at| format!("  T{at}: {{ $ref: '#/$defs/T{}' }}\n", at + 1))
+                .collect();
+            THREAD.replace(own, "ThreadId: { $ref: '#/$defs/T0' }")
+                + &chain.concat()
+                + &format!("  T{levels}: {{ type: string, maxLength: 40 }}\n")
+        };
+        for (catalog, said) in [
+            (
+                THREAD.replace(own, "Another: { type: boolean }"),
+                "thread.stop: $defs has no ThreadId",
+            ),
+            (
+                THREAD.replace(own, "ThreadId: { $ref: '#/$defs/ThreadId' }"),
+                "thread.stop: $defs' ThreadId holds itself",
+            ),
+            (
+                THREAD.replace(
+                    own,
+                    "ThreadId: { type: array, items: { $ref: '#/$defs/ThreadId' } }",
+                ),
+                "thread.stop: $defs' ThreadId holds itself",
+            ),
+            (
+                deep(MAX_WITHIN + 1),
+                "thread.stop: its types are more than 256 deep",
+            ),
+        ] {
+            assert_eq!(read(&catalog), said);
+        }
+        let whole = (format!("{CATALOG}/thread.yaml"), deep(MAX_WITHIN / 2));
+        assert!(entries(&[whole]).is_ok());
+    }
+
+    /// A folder of this test's own, removed when it ends.
+    struct Folder(std::path::PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// What `check` refuses, `diff` does not pass over: whatever routes a
+    /// change by what this says would route one nobody has judged.
+    #[test]
+    fn a_catalog_that_is_refused_has_no_difference() {
+        let name = format!("contracts-gen-diff-{}", std::process::id());
+        let folder = Folder(std::env::temp_dir().join(name));
+        let root = &folder.0;
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for path in [load::SCHEMA, ADMISSION, "contracts/catalog/message.yaml"] {
+            let at = root.join(path);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::copy(here.join(path), at).unwrap();
+        }
+        let git = |args: &[&str]| {
+            let own = ["-c", "user.name=test", "-c", "user.email=test@invalid"];
+            super::git(root, &[&own, args].concat()).unwrap()
+        };
+        git(&["init", "--quiet", "--initial-branch=main"]);
+        git(&["add", "--all"]);
+        git(&["commit", "--quiet", "--no-verify", "--message=x"]);
+        let none = "no operation, stream, admission entry or door changed\n";
+        assert_eq!(run(root, "main"), Ok(none.to_owned()));
+
+        let at = root.join("contracts/catalog/message.yaml");
+        let whole = std::fs::read_to_string(&at).unwrap();
+        for (from, to, said) in [
+            ("    caller: any\n", "", "\"caller\" is a required property"),
+            ("    mcp: true\n", "    mcp: false\n", "cli needs mcp"),
+            // What the schema and the rules pass, and Rust cannot say.
+            (
+                "body: { type: string, minLength: 1, maxLength: 32768 }",
+                "body: { type: string, enum: [to_1, to1] }",
+                "message.yaml does not make Rust",
+            ),
+        ] {
+            assert!(whole.contains(from), "{from}");
+            std::fs::write(&at, whole.replace(from, to)).unwrap();
+            let refused = run(root, "main").unwrap_err();
+            assert!(refused.contains(said), "{refused}");
+        }
     }
 }

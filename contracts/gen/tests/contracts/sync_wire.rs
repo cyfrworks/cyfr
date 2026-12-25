@@ -5,13 +5,15 @@
 //! and written back to the byte, none that is refused is read, and each
 //! exchange is what the stub home says when it is played to it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
 use contracts_gen::stub_home::session::{
-    Closing, FRAME_BYTES, LANES, MAX_CREDIT, MAX_STREAMS, MAX_SYSTEM_PENDING, Over, Saying, Session,
+    Closing, FRAME_BYTES, LANES, MAX_CREDIT, MAX_SOCKETS, MAX_STREAMS, MAX_SYSTEM_PENDING, Over,
+    Saying, Session, fits,
 };
 use contracts_gen::stub_home::sync::{FromHome, FromKernel, VERSION};
-use contracts_gen::stub_home::{Caller, Held, Opening, StubHome};
+use contracts_gen::stub_home::{CLASSES, Caller, Held, MAX_UNANSWERED, Opening, Pace, StubHome};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,12 +24,12 @@ use crate::support::{read, root};
 struct Vectors {
     comment: String,
     version: u64,
-    limits: BTreeMap<String, u64>,
+    limits: Limits,
     frames: Ends<Vec<String>>,
     lanes: Vec<String>,
     ends: BTreeSet<String>,
     revokes: BTreeSet<String>,
-    closes: BTreeMap<String, u16>,
+    closes: Closes,
     kernel: Vec<Written>,
     kernel_read: Vec<Other>,
     kernel_refused: Vec<Refused>,
@@ -36,6 +38,34 @@ struct Vectors {
     rets_refused: Vec<NoAnswer>,
     order: Vec<Order>,
     exchanges: Vec<Exchange>,
+}
+
+/// Every bound there is, each by its name: one that goes, comes or is called
+/// something else is not read.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limits {
+    frame_bytes: usize,
+    streams: usize,
+    calls: usize,
+    sockets: usize,
+    credit: u32,
+    system_pending: usize,
+    hello_ms: u64,
+    ping_ms: u64,
+    unanswered_pings: u32,
+    silence_ms: u64,
+}
+
+/// The same of the codes.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Closes {
+    done: u16,
+    going_away: u16,
+    protocol: u16,
+    too_large: u16,
+    overrun: u16,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +106,15 @@ struct NoAnswer {
     why: String,
     id: u64,
     frame: String,
+    reads: Unread,
+}
+
+/// What a kernel ends a call with that was answered nothing it can read.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unread {
+    class: String,
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +164,7 @@ enum Happens {
     Opens(Value),
     Session(bool),
     Says { stream: String, data: String },
+    Forgets { stream: String, gone: u64 },
     Revokes(String),
     Ends(Ending),
     Tells(Vec<String>),
@@ -249,10 +289,23 @@ fn what_is_no_frame_of_that_end_is_not_read() {
     }
     for case in &vectors.rets_refused {
         assert!(FromHome::read(&case.frame).is_none(), "{}", case.why);
-        // It is a ret for all that, and says which call is over.
+        // It is a ret for all that, and says which call is over: with this,
+        // whatever it holds.
         let ret: Value = serde_json::from_str(&case.frame).unwrap();
         assert_eq!((&ret["t"], &ret["id"]), (&json!("ret"), &json!(case.id)));
+        let unread = ("corrupt", "unreadable_answer");
+        assert_eq!(
+            (&*case.reads.class, &*case.reads.reason),
+            unread,
+            "{}",
+            case.why
+        );
+        assert!(CLASSES.iter().any(|(class, ..)| *class == case.reads.class));
     }
+    let both = |ret: &Value| ret.get("ok").is_some() && ret.get("refusal").is_some();
+    let rets = vectors.rets_refused.iter();
+    let mut rets = rets.map(|case| serde_json::from_str::<Value>(&case.frame).unwrap());
+    assert!(rets.any(|ret| both(&ret) && ret["refusal"]["card"].is_string()));
     // Every frame that has a member at all is refused for want of one, or for
     // one that is not what it says.
     let refused: Vec<&str> = vectors.kernel_refused.iter().map(|it| &*it.frame).collect();
@@ -262,31 +315,90 @@ fn what_is_no_frame_of_that_end_is_not_read() {
     }
 }
 
+/// What was read loosely before it was pinned: each is refused for the one
+/// thing that is wrong with it.
+#[test]
+fn a_frame_with_that_one_thing_mended_is_read() {
+    let vectors = vectors();
+    let refused = |why: &str| -> Value {
+        let case = vectors.kernel_refused.iter().find(|case| case.why == why);
+        let case = case.unwrap_or_else(|| panic!("no case: {why}"));
+        serde_json::from_str(&case.frame).unwrap()
+    };
+    let is_read = |frame: &Value| FromKernel::read(&frame.to_string()).is_some();
+    for (why, member) in [
+        ("a pong that says more", "at"),
+        ("an opening that is null", "resume"),
+        ("a cursor that is null", "cursor"),
+        ("credit that is null", "credit"),
+        ("a card that is null", "confirmation"),
+    ] {
+        let mut frame = refused(why);
+        assert!(!is_read(&frame), "{why}");
+        assert!(
+            frame.as_object_mut().unwrap().remove(member).is_some(),
+            "{why}"
+        );
+        assert!(is_read(&frame), "{why}, without it");
+    }
+    let mut keyless = refused("a call under no key");
+    keyless["idem"] = json!("k");
+    assert!(is_read(&keyless));
+    let missing = |why: &str| {
+        let case = vectors.home_refused.iter().find(|case| case.why == why);
+        serde_json::from_str::<Value>(&case.unwrap().frame).unwrap()
+    };
+    for (why, member) in [
+        ("an item that holds nothing", "data"),
+        ("a frame's message that is none", "msg"),
+    ] {
+        let mut frame = missing(why);
+        frame[member] = Value::Null;
+        assert!(FromHome::read(&frame.to_string()).is_some(), "{why}");
+    }
+}
+
 #[test]
 fn both_ends_count_on_the_same_bounds() {
     let vectors = vectors();
     assert_eq!(vectors.version, VERSION);
     assert_eq!(vectors.lanes, LANES);
-    let limit = |name: &str| usize::try_from(vectors.limits[name]).unwrap();
-    assert_eq!(limit("frame_bytes"), FRAME_BYTES);
-    assert_eq!(limit("streams"), MAX_STREAMS);
-    assert_eq!(limit("credit"), MAX_CREDIT as usize);
-    assert_eq!(limit("system_pending"), MAX_SYSTEM_PENDING);
-    // A home that is quiet asks sooner than its kernel gives it up, and gives
-    // the kernel up no sooner than the kernel would have asked again.
-    let ms = |name: &str| vectors.limits[name];
-    assert!(ms("ping_ms") < ms("silence_ms"));
-    assert!(ms("ping_ms") * ms("unanswered_pings") > ms("silence_ms"));
-    for (name, why) in [
-        ("done", Closing::Done),
-        ("going_away", Closing::GoingAway),
-        ("protocol", Closing::Protocol),
-        ("too_large", Closing::TooLarge),
-        ("overrun", Closing::Overrun),
-    ] {
-        assert_eq!(vectors.closes[name], why as u16, "{name}");
-    }
-    assert_eq!((vectors.limits.len(), vectors.closes.len()), (10, 5));
+    let pace = Pace::default();
+    let ms = |wait: Duration| u64::try_from(wait.as_millis()).unwrap();
+    let own = Limits {
+        frame_bytes: FRAME_BYTES,
+        streams: MAX_STREAMS,
+        // A call is answered here before the next is heard, and a kernel is
+        // no home: these two are the wire's word alone.
+        calls: 64,
+        silence_ms: 10_000,
+        sockets: MAX_SOCKETS,
+        credit: MAX_CREDIT,
+        system_pending: MAX_SYSTEM_PENDING,
+        hello_ms: ms(pace.hello),
+        ping_ms: ms(pace.ping),
+        unanswered_pings: MAX_UNANSWERED,
+    };
+    assert_eq!(vectors.limits, own);
+    // A quiet home asks sooner than its kernel gives it up. It gives a kernel
+    // up after 15 seconds, and not before that kernel would have come back.
+    assert!(own.ping_ms < own.silence_ms);
+    assert_eq!(own.ping_ms * u64::from(own.unanswered_pings), 15_000);
+    assert!(own.silence_ms < 15_000);
+    let codes = Closes {
+        done: Closing::Done as u16,
+        going_away: Closing::GoingAway as u16,
+        protocol: Closing::Protocol as u16,
+        too_large: Closing::TooLarge as u16,
+        overrun: Closing::Overrun as u16,
+    };
+    assert_eq!(vectors.closes, codes);
+    // One called something else is no bound of the wire's.
+    let mut other = read("contracts/vectors/sync_wire.json");
+    let limits = other["limits"].as_object_mut().unwrap();
+    let calls = limits.remove("calls").unwrap();
+    limits.insert("unknown".to_owned(), calls);
+    assert!(serde_json::from_value::<Vectors>(other).is_err());
 }
 
 /// Everything `session` has to say now.
@@ -373,8 +485,6 @@ fn every_exchange_is_what_a_home_says() {
                 Step::Home(frame) => expected(said(frame), &mut left),
                 Step::Closes(code) => {
                     closed.insert(*code);
-                    let closing = vectors.closes.iter().find(|(_, it)| *it == code);
-                    assert!(closing.is_some(), "{why}: {code}");
                     let Saying::Close(last) = left.remove(0) else {
                         panic!("{why}: it does not close");
                     };
@@ -393,6 +503,7 @@ fn every_exchange_is_what_a_home_says() {
                         Happens::Opens(ready) => home.opens_as(opening(ready)),
                         Happens::Session(has) => assert!(!has),
                         Happens::Says { stream, data } => home.says(stream, data.clone()),
+                        Happens::Forgets { stream, gone } => home.forgets(stream, *gone),
                         Happens::Revokes(stream) => home.revokes(stream),
                         Happens::Ends(Ending::Ended) => home.ends(Over::Ended),
                         Happens::Ends(Ending::Expired) => home.ends(Over::Expired),
@@ -407,7 +518,7 @@ fn every_exchange_is_what_a_home_says() {
     }
     // What no exchange shows is only what takes a bound's worth of frames.
     assert_eq!(closed, BTreeSet::from([1000, 1001, 1002]));
-    assert!(vectors.exchanges.len() >= 20 && happened >= 8);
+    assert!(vectors.exchanges.len() >= 26 && happened >= 10);
 }
 
 /// The two closings that take more frames than an exchange would show.
@@ -430,7 +541,9 @@ fn a_bound_that_is_passed_closes_the_socket() {
     assert_eq!(all(&mut session), [Saying::Close(Closing::TooLarge)]);
 
     let mut session = ready(&home);
-    let call = |id: usize| format!(r#"{{"t":"call","id":{id},"op":"message.gone","args":{{}}}}"#);
+    let call = |id: usize| {
+        format!(r#"{{"t":"call","id":{id},"op":"message.gone","args":{{}},"idem":"k"}}"#)
+    };
     for id in 0..=MAX_SYSTEM_PENDING {
         session.heard(&call(id));
     }
@@ -440,7 +553,7 @@ fn a_bound_that_is_passed_closes_the_socket() {
     let sub = |id: usize| format!(r#"{{"t":"sub","id":{id},"stream":"system.cards","args":{{}}}}"#);
     for id in 1..=MAX_STREAMS {
         session.heard(&sub(id));
-        assert_eq!(all(&mut session).len(), 2);
+        assert_eq!(all(&mut session).len(), 1);
     }
     let one_more = MAX_STREAMS + 1;
     session.heard(&sub(one_more));
@@ -449,4 +562,104 @@ fn a_bound_that_is_passed_closes_the_socket() {
         .iter()
         .find(|it| it.reads["reason"] == "too_many");
     assert_eq!(all(&mut session), [said(&end.unwrap().frame)]);
+}
+
+/// The ninth socket of a session is told to come back, and has its place once
+/// one is gone.
+#[test]
+fn a_session_has_so_many_sockets() {
+    let home = StubHome::read(&root()).unwrap();
+    let opens = || {
+        let mut session = Session::new(&home, Caller::Person);
+        session.heard(r#"{"t":"hello","v":1}"#);
+        let said = all(&mut session);
+        (session, said)
+    };
+    let mut held: Vec<_> = (0..MAX_SOCKETS).map(|_| opens()).collect();
+    assert!(
+        held.iter()
+            .all(|(_, said)| matches!(said[..], [Saying::Text(_)]))
+    );
+    assert_eq!(opens().1, [Saying::Close(Closing::Overrun)]);
+    drop(held.pop());
+    assert!(matches!(opens().1[..], [Saying::Text(_)]));
+}
+
+/// Neither end sends what the other would not take: an item no frame holds is
+/// one its reader has to fetch, and an answer that none does is a refusal.
+#[test]
+fn no_frame_of_a_homes_is_past_the_bound() {
+    let home = StubHome::read(&root()).unwrap();
+    let ready = || {
+        let mut session = Session::new(&home, Caller::Person);
+        session.heard(r#"{"t":"hello","v":1}"#);
+        assert_eq!(all(&mut session).len(), 1);
+        session
+    };
+    // Every stream as it is by default, at its most.
+    let mut session = ready();
+    for (at, family) in home.families().iter().enumerate() {
+        for stream in &family.streams {
+            let args = json!({ "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798" });
+            let args = if stream.scope == "thread" {
+                args
+            } else {
+                json!({})
+            };
+            let sub =
+                json!({ "t": "sub", "id": at, "stream": stream.name, "args": args, "credit": 9 });
+            session.heard(&sub.to_string());
+            let said = all(&mut session);
+            assert!(!said.is_empty(), "{}", stream.name);
+            for saying in said {
+                let Saying::Text(text) = saying else {
+                    panic!("{}: {saying:?}", stream.name)
+                };
+                assert!(
+                    text.len() <= FRAME_BYTES && text.contains(r#""t":"ev""#),
+                    "{text:.80}"
+                );
+            }
+        }
+    }
+
+    // One byte more than an item may be, between two that are not.
+    let of = |bytes: usize| format!(r#""{}""#, "x".repeat(bytes - 2));
+    let most = (0..FRAME_BYTES)
+        .rev()
+        .find(|bytes| fits(&of(*bytes)))
+        .unwrap();
+    let held = Held {
+        items: vec![of(9), of(most), of(most + 1), of(9)],
+        ..Held::default()
+    };
+    home.holds("system.cards", held);
+    let mut session = ready();
+    session.heard(r#"{"t":"sub","id":18446744073709551615,"stream":"system.cards","args":{}}"#);
+    let said = all(&mut session);
+    let texts: Vec<&String> = said
+        .iter()
+        .map(|saying| match saying {
+            Saying::Text(text) => text,
+            Saying::Close(why) => panic!("{why:?}"),
+        })
+        .collect();
+    assert_eq!(texts.len(), 3);
+    assert!(texts.iter().all(|text| text.len() <= FRAME_BYTES));
+    assert!(texts[1].len() > FRAME_BYTES - 64);
+    assert_eq!(
+        texts[2],
+        r#"{"t":"end","id":18446744073709551615,"reason":"gap"}"#
+    );
+
+    let mut session = ready();
+    home.answers("message.send", Ok(of(FRAME_BYTES)));
+    session.heard(r#"{"t":"call","id":1,"op":"message.send","args":{"body":"Hi"},"idem":"k"}"#);
+    let [Saying::Text(text)] = &all(&mut session)[..] else {
+        panic!("one answer")
+    };
+    let Some(FromHome::Ret(ret)) = FromHome::read(text) else {
+        panic!("a ret: {text}")
+    };
+    assert_eq!(ret.refusal.unwrap().reason, "answer_too_large");
 }

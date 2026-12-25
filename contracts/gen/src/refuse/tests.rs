@@ -59,8 +59,8 @@ fn base() -> Value {
         } },
         "$defs": {
             "ThreadRef": {
-                "type": "string", "maxLength": 9, "x-rust": "prima::ThreadRef",
-                "examples": ["thr_1"]
+                "type": "string", "maxLength": 40, "x-rust": "prima::ThreadRef",
+                "examples": ["thr_01a09fee-045b-770b-b745-a62792bb8798"]
             },
             "Event": {
                 "type": "object", "additionalProperties": false,
@@ -109,13 +109,22 @@ fn title(value: Value) -> Change {
     op("args/properties/title", value)
 }
 
+const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
+     and a shared one's a required one";
+const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
+
+/// The one shape of a destination, as the schema has it.
+fn destination() -> Value {
+    schema()["$defs"]["Destination"]["const"].clone()
+}
+
 fn sealed() -> Value {
     json!({ "type": "object", "additionalProperties": false, "x-sealed": true })
 }
 
 fn athanor() -> Value {
     json!({
-        "type": "string", "maxLength": 40, "x-rust": "prima::AthanorId", "examples": ["ath_1"]
+        "type": "string", "maxLength": 40, "x-rust": "prima::AthanorId", "examples": ["ath_01a09fee-045b-770b-b745-a62792bb8798"]
     })
 }
 
@@ -154,6 +163,13 @@ fn named(family: &str, owner: &str, name: &str, changes: Vec<Change>) -> String 
     load::read(&schema(), &[(family.to_owned(), file)])
         .err()
         .unwrap_or_default()
+}
+
+/// What `refused` says of `name`, by its rules.
+fn said_of<'r>(refused: &'r str, name: &str) -> Vec<&'r str> {
+    let said = format!(": {name}: ");
+    let said = refused.lines().filter_map(|line| line.split_once(&said));
+    said.map(|(_, why)| why).collect()
 }
 
 #[test]
@@ -312,25 +328,6 @@ fn of_operations() -> Vec<Planted> {
             "fresh needs the external plane: nobody else can sign",
         ),
         (
-            "fresh without a resource",
-            vec![op("fresh", fresh.clone()), op("resource", Value::Null)],
-            "fresh needs a resource whose argument is required: the card names what is signed for",
-        ),
-        (
-            "fresh with a resource that may be left out",
-            vec![
-                op("fresh", fresh.clone()),
-                op("resource", json!({ "arg": "title", "kind": "title" })),
-            ],
-            "fresh needs a resource whose argument is required: the card names what is signed for",
-        ),
-        (
-            "fresh without a label",
-            vec![op("fresh", fresh.clone()), op("words/labels", Value::Null)],
-            "fresh needs words that label an argument: \
-             the card shows what has a label and nothing else",
-        ),
-        (
             "a keyed read",
             vec![op("effect", json!("read"))],
             "a read is asked again as it is: replay: keyed is for what does something",
@@ -348,7 +345,7 @@ fn of_operations() -> Vec<Planted> {
         (
             "a thread's scope and no thread",
             vec![op("args/properties/thread", json!({ "type": "boolean" }))],
-            "a thread's scope needs an argument that names the thread",
+            UNPLACED,
         ),
         (
             "a shared thread's scope and a thread of the caller's own",
@@ -356,7 +353,12 @@ fn of_operations() -> Vec<Planted> {
                 op("scope", json!("shared")),
                 ("/$defs/ThreadRef/x-rust".into(), json!("prima::ThreadId")),
             ],
-            "a thread's scope needs an argument that names the thread",
+            UNPLACED,
+        ),
+        (
+            "a shared thread's scope and a thread that may be left out",
+            vec![op("scope", json!("shared")), op("args/required", json!([]))],
+            UNPLACED,
         ),
         (
             "two threads",
@@ -374,32 +376,25 @@ fn of_operations() -> Vec<Planted> {
             "an argument names an athanor: a call reaches its caller's own and no other",
         ),
         (
-            "one that is called one and typed as a text",
-            vec![op(
-                "args/properties/athanor_id",
-                json!({ "type": "string", "maxLength": 40 }),
-            )],
-            "an argument names an athanor: a call reaches its caller's own and no other",
-        ),
-        (
-            "a text called one in an object in a list",
-            vec![title(list(&json!({
-                "type": "object", "additionalProperties": false,
-                "properties": { "athanor": { "type": "string", "maxLength": 40 } }
-            })))],
-            "an argument names an athanor: a call reaches its caller's own and no other",
-        ),
-        (
-            "a text that is written like one",
-            vec![title(json!({
-                "type": "string", "maxLength": 40, "examples": ["ath_01a09fee"]
-            }))],
-            "an argument names an athanor: a call reaches its caller's own and no other",
-        ),
-        (
             "a resource that is no argument",
             vec![op("resource/arg", json!("other"))],
             "resource names no argument",
+        ),
+        (
+            "a resource that is a yes or no",
+            vec![
+                title(json!({ "type": "boolean" })),
+                op("resource/arg", json!("title")),
+            ],
+            "resource names an argument that is no text",
+        ),
+        (
+            "a resource that holds others",
+            vec![
+                title(member(&json!({ "type": "boolean" }))),
+                op("resource/arg", json!("title")),
+            ],
+            "resource names an argument that is no text",
         ),
         (
             "a destruction without a resource",
@@ -425,21 +420,39 @@ fn of_operations() -> Vec<Planted> {
         (
             "a sealed secret with a label",
             vec![person(), kernels(), title(sealed())],
-            "words label a sealed secret: what has a label is shown to a person",
+            SHOWN,
         ),
         (
             "a label for what holds one",
             vec![person(), kernels(), title(list(&member(&sealed())))],
-            "words label a sealed secret: what has a label is shown to a person",
+            SHOWN,
+        ),
+        // All the arguments are one sealed secret: whatever is shown of them
+        // is a piece of it.
+        (
+            "a label for a piece of one",
+            vec![
+                person(),
+                kernels(),
+                op("args/x-sealed", json!(true)),
+                op("resource", Value::Null),
+            ],
+            SHOWN,
         ),
         (
-            "a refusal among the answers",
-            vec![op(
-                "answers/refused",
-                json!({ "type": "object", "additionalProperties": false }),
-            )],
-            "an answer is called a refusal: \
-             a call that is not done answers with none of its variants",
+            "a resource that is a piece of one",
+            vec![
+                person(),
+                kernels(),
+                op("args/x-sealed", json!(true)),
+                op("words/labels", Value::Null),
+            ],
+            SHOWN,
+        ),
+        (
+            "arguments that are a destination",
+            vec![op("args", destination())],
+            "its arguments are a type of Prima's: they are its own",
         ),
         (
             "a secret that is read back",
@@ -480,7 +493,7 @@ fn of_streams() -> Vec<Planted> {
                 "subject/properties/thread",
                 json!({ "type": "boolean" }),
             )],
-            "a thread's scope needs an argument that names the thread",
+            UNPLACED,
         ),
         (
             "two threads",
@@ -491,6 +504,11 @@ fn of_streams() -> Vec<Planted> {
             "an athanor",
             vec![stream(place, member(&athanor()))],
             "an argument names an athanor: a call reaches its caller's own and no other",
+        ),
+        (
+            "a subject that is a destination",
+            vec![stream("subject", destination())],
+            "its subject is a type of Prima's: it is its own",
         ),
         (
             "a sealed secret in what it is asked with",
@@ -537,42 +555,218 @@ fn what_contradicts_itself_is_refused() {
     }
 }
 
-/// The rules that are of one name, on the operation or the stream that has
-/// it.
+/// The rules that are of an operation's name, on the operation that has it.
 #[test]
-fn what_the_kernel_alone_sends_or_a_home_says_once_is_declared_so() {
+fn what_the_kernel_alone_sends_is_declared_so() {
     let kernels = "the kernel alone sends this: it needs kernel_only: true";
-    let once = "its answer holds a secret that is said once: it needs replay: never";
-    for (family, owner, name) in [
-        ("channel", "sanctum", "channel.pair"),
-        ("key", "sanctum", "key.create"),
-        ("session", "sanctum", "session.end"),
-        ("session", "sanctum", "session.lock"),
-        ("share", "sanctum", "share.audience"),
-        ("share", "sanctum", "share.create"),
-        ("system", "sanctum", "system.answers"),
-        ("system", "sanctum", "system.forget"),
-        ("system", "sanctum", "system.settle"),
-        ("vault", "sanctum", "vault.authorize"),
-        ("vault", "sanctum", "vault.intake"),
-        ("vault", "sanctum", "vault.put"),
+    for (family, name) in [
+        ("channel", "channel.create"),
+        ("channel", "channel.pair"),
+        ("channel", "channel.readmit"),
+        ("key", "key.create"),
+        ("key", "key.readmit"),
+        ("pairing", "pairing.create"),
+        ("pairing", "pairing.pair"),
+        ("pairing", "pairing.readmit"),
+        ("session", "session.end"),
+        ("session", "session.lock"),
+        ("share", "share.audience"),
+        ("share", "share.create"),
+        ("system", "system.answers"),
+        ("system", "system.forget"),
+        ("system", "system.settle"),
+        ("vault", "vault.authorize"),
+        ("vault", "vault.intake"),
+        ("vault", "vault.put"),
     ] {
-        let refused = named(family, owner, name, vec![]);
-        assert!(refused.contains(&format!("{name}: {kernels}")), "{refused}");
-        let kernels_own = vec![op("kernel_only", json!(true)), op("replay", json!("never"))];
-        assert_eq!(named(family, owner, name, kernels_own), "", "{name}");
+        let mut declared = vec![op("replay", json!("never"))];
+        declared.extend(row_of(name).map(|row| op("fresh", json!(row))));
+        let refused = named(family, "sanctum", name, declared.clone());
+        assert_eq!(said_of(&refused, name), [kernels], "{name}");
+        declared.push(op("kernel_only", json!(true)));
+        assert_eq!(named(family, "sanctum", name, declared), "", "{name}");
     }
+    // One of another verb is known by what it is signed for under, and one
+    // that lets nobody in is anyone's to ask.
+    let renewed = |changes| named("key", "sanctum", "key.renew", changes);
+    let refused = renewed(vec![op("fresh", json!("credential_issuance"))]);
+    assert_eq!(said_of(&refused, "key.renew"), [kernels]);
+    assert_eq!(renewed(vec![]), "");
+    assert_eq!(named("key", "sanctum", "key.revoke", vec![]), "");
+    let issued = vec![op("fresh", json!("credential_issuance"))];
+    assert_eq!(named("webhook", "opus", "webhook.create", issued), "");
+}
+
+/// Every change of SECURITY.md §6.2 that has an operation's name is signed
+/// for under its own row: it has no other, and is not without one.
+#[test]
+fn what_is_signed_for_names_its_row() {
+    let unsigned = "this is signed for: fresh needs its row of the confirmation table";
+    let rows = schema()["$defs"]["Fresh"]["enum"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let signed = [
+        ("channel", "sanctum", "channel.pair", "channel_pairing"),
+        ("key", "sanctum", "key.create", "credential_issuance"),
+        (
+            "pairing",
+            "sanctum",
+            "pairing.readmit",
+            "pairing_readmission",
+        ),
+        ("pairing", "sanctum", "pairing.remove", "pairing_revocation"),
+        ("pairing", "sanctum", "pairing.revoke", "pairing_revocation"),
+        ("program", "opus", "program.create", "program_definition"),
+        ("program", "opus", "program.update", "program_definition"),
+        ("share", "sanctum", "share.audience", "credential_sharing"),
+        ("share", "sanctum", "share.create", "credential_sharing"),
+        (
+            "toolserver",
+            "opus",
+            "toolserver.create",
+            "program_definition",
+        ),
+        (
+            "toolserver",
+            "opus",
+            "toolserver.update",
+            "program_definition",
+        ),
+        ("vault", "sanctum", "vault.authorize", "credential_entry"),
+        ("vault", "sanctum", "vault.put", "credential_entry"),
+        ("webhook", "opus", "webhook.create", "credential_issuance"),
+    ];
+    for (family, owner, name, row) in signed {
+        let with = |fresh: Option<&Value>| {
+            let mut changes = vec![op("replay", json!("never")), op("kernel_only", json!(true))];
+            changes.extend(fresh.map(|row| op("fresh", row.clone())));
+            named(family, owner, name, changes)
+        };
+        assert_eq!(said_of(&with(None), name), [unsigned], "{name}");
+        for other in &rows {
+            let said = with(Some(other));
+            let expected = if other == row { vec![] } else { vec![unsigned] };
+            assert_eq!(said_of(&said, name), expected, "{name} under {other}");
+            assert_eq!(said.is_empty(), other == row, "{said}");
+        }
+    }
+    let named: usize = SIGNED.iter().map(|(_, verbs, _)| verbs.len()).sum();
+    assert_eq!(named, signed.len());
+}
+
+#[test]
+fn what_a_home_says_once_is_never_asked_again() {
+    let once = "its answer holds a secret that is said once: it needs replay: never";
     for (family, name) in [
         ("channel", "channel.pair"),
         ("invitation", "invitation.create"),
         ("key", "key.create"),
     ] {
         for replay in ["keyed", "safe"] {
-            let said = vec![op("kernel_only", json!(true)), op("replay", json!(replay))];
+            let mut said = vec![op("kernel_only", json!(true)), op("replay", json!(replay))];
+            said.extend(row_of(name).map(|row| op("fresh", json!(row))));
             let refused = named(family, "sanctum", name, said);
-            assert!(refused.contains(&format!("{name}: {once}")), "{refused}");
+            assert_eq!(said_of(&refused, name), [once], "{name} {replay}");
         }
     }
+}
+
+/// There is no way to give a type two others at once, so a secret in one is
+/// in no type at all: what a contract may be written in is closed.
+#[test]
+fn a_type_is_never_several_at_once() {
+    let plain = json!({ "type": "boolean" });
+    let person = || {
+        vec![
+            op("caller", json!("person")),
+            op("kernel_only", json!(true)),
+        ]
+    };
+    for keyword in ["anyOf", "allOf", "not", "if"] {
+        let of = |held: &Value| match keyword {
+            "anyOf" | "allOf" => json!({ keyword: [held, held] }),
+            _ => json!({ keyword: held }),
+        };
+        for held in [&plain, &sealed()] {
+            let beside = |mut kind: Value| {
+                kind[keyword] = of(held)[keyword].clone();
+                kind
+            };
+            for (place, kind) in [
+                ("in place", of(held)),
+                ("in a list", list(&of(held))),
+                ("in a member", member(&of(held))),
+                ("in a case", case(&of(held))),
+                (
+                    "beside a text",
+                    beside(json!({ "type": "string", "maxLength": 9 })),
+                ),
+                ("beside members", beside(member(&plain))),
+            ] {
+                let mut changes = person();
+                changes.push(title(kind));
+                let refused = problems(planted(changes));
+                let at = "thread.yaml at /operations/thread.rename/args/properties/title";
+                assert!(refused.contains(at), "{keyword} {place}: {refused}");
+            }
+            let refused = problems(planted(vec![op(
+                &format!("args/{keyword}"),
+                of(held)[keyword].clone(),
+            )]));
+            assert!(refused.contains("was unexpected"), "{keyword}: {refused}");
+        }
+    }
+    // Every way there is to hold one is walked.
+    for held in [
+        sealed(),
+        member(&sealed()),
+        list(&sealed()),
+        case(&sealed()),
+    ] {
+        let refused = problems(planted(vec![title(held.clone())]));
+        assert!(
+            refused.contains("needs caller: person"),
+            "{held}: {refused}"
+        );
+    }
+    let refused = problems(planted(vec![op("args/x-sealed", json!(true))]));
+    assert!(refused.contains("needs caller: person"), "{refused}");
+}
+
+/// Prima's own object is written to the letter wherever it is named, so what
+/// Rust reads is what everyone else is told.
+#[test]
+fn a_type_of_primas_has_one_shape() {
+    let whole = destination();
+    assert_eq!(problems(planted(vec![title(whole.clone())])), "");
+    let mut narrower = whole.clone();
+    narrower["properties"]["methods"]["items"]["enum"] = json!(["GET"]);
+    let mut wider = whole.clone();
+    wider["properties"]["user"] = json!({ "type": "boolean" });
+    let empty = json!({
+        "type": "object", "additionalProperties": false, "x-rust": "prima::dest::Destination"
+    });
+    for other in [empty, narrower, wider] {
+        let place = "/operations/thread.rename/args/properties/title";
+        let refused = problems(planted(vec![title(other.clone())]));
+        assert!(
+            refused.contains(&format!("thread.yaml at {place}: ")),
+            "{refused}"
+        );
+        let refused = problems(planted(vec![
+            title(json!({ "$ref": "#/$defs/Where" })),
+            ("/$defs/Where".into(), other),
+        ]));
+        assert!(
+            refused.contains("thread.yaml at /$defs/Where: "),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn the_kernel_alone_reads_the_cards() {
     let mut cards = base();
     let mut events = cards["streams"]["thread.events"].take();
     events["scope"] = json!("athanor");
@@ -617,14 +811,33 @@ fn what_does_not_contradict_itself_is_not_refused() {
     let asked_for = vec![op("requestable", json!(true))];
     // The schema has no word for what its reader holds a text to.
     let by_hand = json!([
-        { "why": "a title of one sign", "args": { "thread": "thr_1", "title": "!" }, "expect": "refused" },
-        { "why": "no title", "args": { "thread": "thr_1" }, "expect": "accepted" }
+        { "why": "a title of one sign", "args": { "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798", "title": "!" }, "expect": "refused" },
+        { "why": "no title", "args": { "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798" }, "expect": "accepted" }
     ]);
+    // A card may show no resource, and nothing beside the operation.
+    let signed_for_bare = vec![
+        op("fresh", json!("restore_reenable")),
+        op("resource", Value::Null),
+        op("words/labels", Value::Null),
+    ];
+    // What is only called an athanor names none, and a refusal's word may be
+    // what somebody answered.
+    let called_one = vec![op("args/properties/athanor", json!({ "type": "boolean" }))];
+    let answers_no = vec![op(
+        "answers/denied",
+        json!({ "type": "object", "additionalProperties": false }),
+    )];
+    // Without a thread it is a call on the caller's own.
+    let own_thread = vec![op("args/required", json!([])), op("resource", Value::Null)];
     for changes in [
         nobodys,
         of_a_turn,
         a_read,
         signed_for,
+        signed_for_bare,
+        called_one,
+        answers_no,
+        own_thread,
         asked_for,
         vec![op("cases", by_hand)],
     ] {
@@ -642,6 +855,7 @@ fn every_rule_has_a_violation_planted() {
     let of_a_name = [
         "the kernel alone sends this: it needs kernel_only: true",
         "its answer holds a secret that is said once: it needs replay: never",
+        "this is signed for: fresh needs its row of the confirmation table",
     ];
     let mut operations = said(of_operations());
     operations.extend(of_a_name);
@@ -774,6 +988,10 @@ fn a_type_that_is_not_closed_and_bounded_is_refused() {
         (
             json!({ "type": "object", "additionalProperties": false, "patternProperties": {} }),
             "'patternProperties' was unexpected",
+        ),
+        (
+            json!({ "x-document": { "maxBytes": 1 } }),
+            "less than the minimum",
         ),
         (
             json!({ "x-document": {} }),
@@ -969,8 +1187,41 @@ fn a_family_is_its_owners_and_its_names_are_its_own() {
         ),
         (
             "an example out of bounds",
-            vec![("/$defs/ThreadRef/examples".into(), json!(["thr_123456789"]))],
+            vec![(
+                "/$defs/ThreadRef/examples".into(),
+                json!(["thr_01a09fee-045b-770b-b745-a62792bb87989"]),
+            )],
             "an example is outside its bounds",
+        ),
+        (
+            "an example of another type",
+            vec![(
+                "/$defs/ThreadRef/examples".into(),
+                json!(["msg_01a09fee-045b-770b-b745-a62792bb8798"]),
+            )],
+            "an example is not written as its type is",
+        ),
+        (
+            "a type of an operation's own name",
+            vec![
+                (
+                    "/$defs/ThreadRenameArgs".into(),
+                    json!({ "type": "string", "maxLength": 9 }),
+                ),
+                title(json!({ "$ref": "#/$defs/ThreadRenameArgs" })),
+            ],
+            "ThreadRenameArgs: the generated code has a type of this name",
+        ),
+        (
+            "a type of a stream's",
+            vec![
+                (
+                    "/$defs/ThreadEventsSubject".into(),
+                    json!({ "type": "boolean" }),
+                ),
+                title(json!({ "$ref": "#/$defs/ThreadEventsSubject" })),
+            ],
+            "ThreadEventsSubject: the generated code has a type of this name",
         ),
         (
             "a least past its most",
@@ -1122,16 +1373,7 @@ streams:
     kernel_only: false
 $defs:
   ShareId: { type: string, minLength: 1, maxLength: 40 }
-  Subject:
-    oneOf:
-      - type: object
-        additionalProperties: false
-        required: [entry]
-        properties: { entry: { type: string, maxLength: 200 } }
-      - type: object
-        additionalProperties: false
-        required: [credential]
-        properties: { credential: { type: string, maxLength: 40 } }
+  Subject: { type: string, minLength: 1, maxLength: 200 }
   Audience: { type: string, enum: [person, thread, everyone] }
   ShareChange:
     type: object
@@ -1155,7 +1397,7 @@ fn a_type_of_prima_has_one_path_and_is_on_the_list() {
     let at = "/operations/thread.rename/args/properties/title";
     let of = |rust: &str| {
         problems(planted(vec![title(json!({
-            "type": "string", "maxLength": 40, "x-rust": rust, "examples": ["ent_1"]
+            "type": "string", "maxLength": 40, "x-rust": rust, "examples": ["ent_01a09fee-045b-770b-b745-a62792bb8798"]
         }))]))
     };
     for rust in [

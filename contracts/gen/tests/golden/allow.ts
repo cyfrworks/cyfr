@@ -5,4 +5,4 @@
 
 /** What the kernel forwards for a frame, of `note`. */
 export const operations: readonly string[] = ["note.count","note.erase","note.write"];
-export const streams: readonly string[] = ["note.changes","note.typing"];
+export const streams: readonly string[] = ["note.changes","note.typing","note.words"];

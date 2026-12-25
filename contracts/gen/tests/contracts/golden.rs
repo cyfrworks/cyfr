@@ -12,9 +12,8 @@ use contracts_gen::stub_home::{TOOLS, spelled};
 use contracts_gen::{emit, load, model::Family, shape};
 use serde_json::Value;
 
+use crate::suite::GOLDEN;
 use crate::support::{read, text};
-
-const GOLDEN: &str = "contracts/gen/tests/golden";
 
 fn family() -> Family {
     let file = load::yaml("note.yaml", &text(&format!("{GOLDEN}/note.yaml"))).unwrap();
@@ -67,12 +66,7 @@ fn every_shapes_examples_are_what_they_say() {
     let (mut accepted, mut refused, mut by_hand) = (0, 0, 0);
     for (name, args, cases, own) in operations.chain(streams) {
         for case in cases.as_array().unwrap() {
-            if own.iter().any(|it| it.why == case["why"]) {
-                // The schema passes it: that is why it is written by hand.
-                assert!(shape::read(&family, args, &case["args"]).is_ok());
-                by_hand += 1;
-                continue;
-            }
+            by_hand += usize::from(own.iter().any(|it| it.why == case["why"]));
             let read = shape::read(&family, args, &spelled(&case["args"]));
             let expected = case["expect"] == "accepted";
             assert_eq!(read.is_ok(), expected, "{name}: {}: {read:?}", case["why"]);
@@ -87,34 +81,119 @@ fn every_shapes_examples_are_what_they_say() {
     assert_eq!(by_hand, 1);
 }
 
-/// Two things that would be one name in Rust are refused, and said by name.
+/// What the generator says of `change` in the golden family's file.
+fn written_with(
+    changes: &[(&str, &str)],
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut whole = text(&format!("{GOLDEN}/note.yaml"));
+    for (change, into) in changes {
+        assert!(whole.contains(change), "{change}");
+        whole = whole.replace(change, into);
+    }
+    let file = load::yaml("note.yaml", &whole)?;
+    let families = load::read(&read(load::SCHEMA), &[("note".to_owned(), file)])?;
+    emit::all(&families)
+}
+
+/// Two things that would be one name in a language are refused, and said by
+/// name.
 #[test]
 fn two_things_of_one_name_are_refused() {
-    let whole = text(&format!("{GOLDEN}/note.yaml"));
-    for (change, into, said) in [
+    for (changes, said) in [
         (
-            "enum: [plain, LIST, to_do]",
-            "enum: [to_1, to1, plain]",
+            &[("enum: [plain, LIST, to_do]", "enum: [to_1, to1, plain]")][..],
             "two words of NoteWriteArgsKind are both To1",
         ),
         (
-            "\n  Note:\n",
-            "\n  NoteCount:\n",
-            "two types are both NoteCount",
+            &[
+                ("  Note:\n", "  NoteWriteArgsKind:\n"),
+                ("#/$defs/Note\"", "#/$defs/NoteWriteArgsKind\""),
+            ],
+            "two types are both NoteWriteArgsKind",
+        ),
+        // In TypeScript alone: Rust has no type of a text's name.
+        (
+            &[
+                ("  Word:", "  NoteWriteArgs:"),
+                ("#/$defs/Word\"", "#/$defs/NoteWriteArgs\""),
+            ],
+            "NoteWriteArgs: the generated code has a type of this name",
+        ),
+        // `note.write` is keyed, and its repeat has a handler.
+        (
+            &[("  note.count:", "  note.write_repeat:")],
+            "two handlers are both write_repeat",
+        ),
+        (
+            &[("  note.typing:", "  note.write_repeat:")],
+            "two handlers are both write_repeat",
         ),
     ] {
-        assert!(whole.contains(change));
-        let mut changed = whole.replacen(change, into, 1);
-        if into.contains("NoteCount") {
-            changed = changed.replace("#/$defs/Note\"", "#/$defs/NoteCount\"");
-        }
-        let file = load::yaml("note.yaml", &changed).unwrap();
-        let families = load::read(&read(load::SCHEMA), &[("note".to_owned(), file)]).unwrap();
-        let refused = emit::all(&families).unwrap_err();
-        assert!(
-            refused.starts_with("note.yaml does not make Rust"),
-            "{refused}"
-        );
-        assert!(refused.contains(said), "{refused}");
+        let refused = written_with(changes).unwrap_err();
+        assert!(refused.contains(said), "{said}: {refused}");
     }
+    // One that is not asked for under a key has no other handler.
+    let safe = [("  note.count:", "  note.erase_repeat:")];
+    assert!(written_with(&safe).is_ok());
+}
+
+/// Whatever is named in what is written is declared there, or is a language's
+/// or Prima's own.
+#[test]
+fn every_type_that_is_named_is_declared() {
+    let fragments = written_with(&[]).unwrap();
+    let rust = &fragments["crates/aqua/src/gen/note.rs"];
+    let whole: String = rust.split_whitespace().collect();
+    for (stream, item) in [
+        ("NoteWords", "String"),
+        ("NoteTags", "Vec<TagsItem>"),
+        ("NoteChanges", "Change"),
+        ("NoteTyping", "Typed"),
+    ] {
+        assert!(whole.contains(&format!("typeItem={item};")), "{stream}");
+        let handler = format!("Event<{item}>");
+        assert!(whole.contains(&handler), "{stream}: {handler}");
+    }
+    assert!(!whole.contains("Event<Word>") && !whole.contains("Event<Tags>"));
+    assert_eq!(whole.matches("pubstructTagsItem{").count(), 1);
+
+    // Prima's destination is itself in place, behind a reference and as an
+    // answer, and no empty type of the family's.
+    let own = "::prima::dest::Destination";
+    for named in [
+        format!("pubto:{own},"),
+        format!("pubfrom:Option<{own}>,"),
+        format!("Sent({own}),"),
+    ] {
+        assert!(whole.contains(&named), "{named}");
+    }
+    assert!(!whole.contains("structNoteWriteArgsFrom") && !whole.contains("structDestination"));
+
+    // A comment ends where it was meant to, whatever it says.
+    let app = &fragments["web/prism/app/src/gen/note.ts"];
+    let said = "/** How many notes there are, /* counted *\\/ every *\\/5 minutes. */\n";
+    assert!(app.contains(said), "{app}");
+    for line in app.lines().filter(|line| line.starts_with("/**")) {
+        assert_eq!(line.find("*/"), Some(line.len() - 2), "{line}");
+    }
+    let count = |name: &str| {
+        let declared = [
+            format!("export interface {name} "),
+            format!("export type {name} "),
+        ];
+        declared
+            .iter()
+            .map(|it| app.matches(it.as_str()).count())
+            .sum::<usize>()
+    };
+    for name in [
+        "NoteWriteArgs",
+        "NoteWriteAnswer",
+        "NoteWordsSubject",
+        "Destination",
+        "Tags",
+    ] {
+        assert!(count(name) <= 1, "{name}");
+    }
+    assert_eq!(count("NoteWriteArgs"), 1);
 }

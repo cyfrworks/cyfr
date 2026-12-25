@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
 use super::refusal::Rejection;
+use crate::written::is_id;
 
 /// The one version of this protocol.
 pub const VERSION: u64 = 1;
@@ -20,22 +21,6 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
-}
-
-/// Whether `text` is an id of the kind `prefix` names: that, `_` and a
-/// UUIDv7 in lowercase.
-pub fn is_id(prefix: &str, text: &str) -> bool {
-    let tail = text
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_prefix('_'));
-    tail.is_some_and(|tail| {
-        tail.len() == 36
-            && tail.bytes().enumerate().all(|(at, byte)| match at {
-                8 | 13 | 18 | 23 => byte == b'-',
-                14 => byte == b'7',
-                _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
-            })
-    })
 }
 
 /// A place in a stream, which a kernel may write as a number or as its
@@ -127,9 +112,10 @@ frames! {
         id: u64,
         op: String,
         args: Box<RawValue>,
-        ;
-        /// Its own key, the same when it asks again.
+        /// Its own key, the same when it asks again. An answer is lost with a
+        /// socket whatever was asked, so every call has one.
         idem: String,
+        ;
         /// The card its person signed.
         confirmation: String,
     }

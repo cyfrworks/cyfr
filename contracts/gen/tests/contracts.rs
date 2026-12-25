@@ -11,6 +11,10 @@ mod carried;
 mod conformance;
 #[path = "contracts/golden.rs"]
 mod golden;
+#[path = "contracts/serving.rs"]
+mod serving;
+#[path = "contracts/suite.rs"]
+mod suite;
 #[path = "contracts/support.rs"]
 mod support;
 #[path = "contracts/sync_wire.rs"]

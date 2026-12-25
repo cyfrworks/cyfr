@@ -79,6 +79,68 @@
           "final": {
             "type": "boolean"
           },
+          "from": {
+            "additionalProperties": false,
+            "properties": {
+              "hosts": {
+                "items": {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              "methods": {
+                "items": {
+                  "enum": [
+                    "GET",
+                    "HEAD",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "OPTIONS"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              "paths": {
+                "items": {
+                  "maxLength": 2048,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 0,
+                "type": "array"
+              },
+              "port": {
+                "maximum": 65535,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "scheme": {
+                "enum": [
+                  "https",
+                  "http"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "hosts",
+              "methods",
+              "paths",
+              "port",
+              "scheme"
+            ],
+            "type": "object"
+          },
           "grid": {
             "items": {
               "items": {
@@ -160,7 +222,12 @@
                 "items": {
                   "enum": [
                     "GET",
-                    "POST"
+                    "HEAD",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "OPTIONS"
                   ],
                   "type": "string"
                 },
@@ -303,6 +370,77 @@
             },
             "required": [
               "kept"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "sent": {
+                "additionalProperties": false,
+                "properties": {
+                  "hosts": {
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 16,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "methods": {
+                    "items": {
+                      "enum": [
+                        "GET",
+                        "HEAD",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "OPTIONS"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 16,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "paths": {
+                    "items": {
+                      "maxLength": 2048,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 16,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "port": {
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "scheme": {
+                    "enum": [
+                      "https",
+                      "http"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "hosts",
+                  "methods",
+                  "paths",
+                  "port",
+                  "scheme"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "sent"
             ],
             "type": "object"
           },

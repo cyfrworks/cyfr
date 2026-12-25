@@ -38,6 +38,29 @@ operations:
         where: { $ref: "#/$defs/Place" }
         extra: { x-document: { maxBytes: 512 } }
         to: { $ref: "#/$defs/Destination" }
+        # Prima's own type in place, as it is behind a reference.
+        from:
+          type: object
+          additionalProperties: false
+          x-rust: prima::dest::Destination
+          required: [hosts, scheme, port, methods, paths]
+          properties:
+            hosts:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items: { type: string, minLength: 1, maxLength: 255, examples: [api.example.com] }
+            scheme: { type: string, enum: [https, http] }
+            port: { type: integer, minimum: 1, maximum: 65535 }
+            methods:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+            paths:
+              type: array
+              maxItems: 16
+              items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
         grid:
           type: array
           maxItems: 3
@@ -66,6 +89,7 @@ operations:
           note: { $ref: "#/$defs/Note" }
           tags: { $ref: "#/$defs/Tags" }
       kept: { $ref: "#/$defs/Note" }
+      sent: { $ref: "#/$defs/Destination" }
       unchanged: { type: object, additionalProperties: false }
     cases:
       - why: a destination without a host's name
@@ -131,7 +155,7 @@ operations:
     words: { title: Publish, labels: { note: Note } }
 
   note.count:
-    summary: How many notes there are.
+    summary: How many notes there are, /* counted */ every */5 minutes.
     effect: read
     planes: [external]
     caller: anonymous
@@ -203,7 +227,31 @@ streams:
     scope: athanor
     kernel_only: true
 
+  # Items that are no object: a text, and a list of what is written in place.
+  note.words:
+    summary: What is being said, word by word.
+    subject: { type: object, additionalProperties: false }
+    item: { $ref: "#/$defs/Word" }
+    lane: interactive
+    kind: delta
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: key
+    scope: athanor
+    kernel_only: false
+  note.tags:
+    summary: The tags there are.
+    subject: { type: object, additionalProperties: false }
+    item: { $ref: "#/$defs/Tags" }
+    lane: bulk
+    kind: journal
+    replay_window: { items: 10 }
+    planes: [turn]
+    caller: person
+    scope: athanor
+
 $defs:
+  Word: { type: string, minLength: 1, maxLength: 60 }
   ThreadRef:
     type: string
     minLength: 40
@@ -264,7 +312,7 @@ $defs:
         type: array
         minItems: 1
         maxItems: 16
-        items: { type: string, enum: [GET, POST] }
+        items: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
       paths:
         type: array
         maxItems: 16

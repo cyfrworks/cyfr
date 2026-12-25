@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use contracts_gen::stub_home::Rejection;
 use contracts_gen::stub_home::sync::{FromHome, FromKernel, Hello, VERSION};
-use contracts_gen::stub_home::websocket::{self, End, Incoming};
+use contracts_gen::stub_home::websocket::{self, End, Incoming, Reader};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
@@ -54,7 +54,7 @@ pub enum As {
 
 /// One connection that asks one thing after another.
 pub struct Http {
-    from: BufReader<TcpStream>,
+    pub from: BufReader<TcpStream>,
     host: SocketAddr,
 }
 
@@ -137,11 +137,18 @@ impl Http {
 }
 
 /// A kernel's socket.
-pub struct Kernel(BufReader<TcpStream>);
+pub struct Kernel(Reader<BufReader<TcpStream>>);
 
 impl Kernel {
     /// Opens one and says hello.
     pub fn connects(host: SocketAddr, who: As) -> Self {
+        let mut kernel = Self::opens(host, who);
+        kernel.says(&FromKernel::Hello(Hello::of(VERSION, None)));
+        kernel
+    }
+
+    /// Opens one, and says nothing yet.
+    pub fn opens(host: SocketAddr, who: As) -> Self {
         let mut http = Http::connects(host);
         let asks = [
             ("connection", "Upgrade"),
@@ -153,17 +160,25 @@ impl Kernel {
         assert_eq!(switched.status, 101);
         let accept = switched.header("sec-websocket-accept");
         assert_eq!(accept, Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
-        let mut kernel = Self(http.from);
-        kernel.says(&FromKernel::Hello(Hello::of(VERSION, None)));
-        kernel
+        Self(Reader::new(http.from, End::Client))
     }
 
     pub fn says(&mut self, frame: &FromKernel) {
-        websocket::say(self.0.get_mut(), End::Client, &frame.write()).unwrap();
+        websocket::say(self.wire(), End::Client, &frame.write()).unwrap();
+    }
+
+    /// The connection, to write what no kernel would.
+    pub fn wire(&mut self) -> &mut TcpStream {
+        self.0.other().get_mut()
+    }
+
+    /// What comes next, or none once the connection is over.
+    pub fn next(&mut self) -> Option<Incoming> {
+        self.0.hears().ok()
     }
 
     pub fn hears(&mut self) -> Incoming {
-        websocket::next(&mut self.0, End::Client).unwrap()
+        self.next().expect("something comes")
     }
 
     /// The next frame of the home's.

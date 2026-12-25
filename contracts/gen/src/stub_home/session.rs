@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::sync::{
     Call, Credit, End, Ev, Framed, FromHome, FromKernel, Hello, Ready, Ret, Revoke, Sub, VERSION,
 };
-use super::{Caller, Made, StubHome, raw};
+use super::{Caller, Made, Rejection, Seat, StubHome, raw};
 
 /// The most a text frame holds.
 pub const FRAME_BYTES: usize = 256 * 1024;
@@ -22,6 +22,10 @@ pub const MAX_STREAMS: usize = 64;
 pub const MAX_CREDIT: u32 = 1_024;
 /// The most that waits in the first lane before the socket is closed.
 pub const MAX_SYSTEM_PENDING: usize = 32;
+/// The most sockets one session has.
+pub const MAX_SOCKETS: usize = 8;
+/// What a frame spells beside the item it carries, at the most.
+const EV_BYTES: usize = 96;
 
 /// The order of what waits: the first that holds something is written.
 pub const LANES: [&str; 3] = ["system", "interactive", "bulk"];
@@ -60,6 +64,11 @@ pub enum Over {
     Closing,
 }
 
+/// Whether an item of a stream goes in one frame.
+pub fn fits(data: &str) -> bool {
+    data.len() + EV_BYTES <= FRAME_BYTES
+}
+
 /// A stream that is read.
 struct Reading {
     stream: String,
@@ -79,6 +88,8 @@ pub struct Session<'h> {
     lanes: [VecDeque<(Option<u64>, String)>; 3],
     closing: Option<Closing>,
     is_closed: bool,
+    /// Its place among the session's sockets, for as long as it is one.
+    seat: Option<Seat<'h>>,
 }
 
 /// What an open tincture's frame asks.
@@ -99,6 +110,7 @@ impl<'h> Session<'h> {
             lanes: Default::default(),
             closing: None,
             is_closed: false,
+            seat: None,
         }
     }
 
@@ -114,7 +126,12 @@ impl<'h> Session<'h> {
         if lane == SYSTEM && self.lanes[SYSTEM].len() >= MAX_SYSTEM_PENDING {
             return self.close(None, Closing::Overrun);
         }
-        self.lanes[lane].push_back((of, frame.write()));
+        let text = frame.write();
+        // Neither end sends a frame the other would not take.
+        if text.len() > FRAME_BYTES {
+            return self.close(None, Closing::TooLarge);
+        }
+        self.lanes[lane].push_back((of, text));
     }
 
     /// Says `last` and closes. Nothing that waited is written, and nothing is
@@ -125,6 +142,11 @@ impl<'h> Session<'h> {
             self.lanes[SYSTEM].extend(last.map(|frame| (None, frame.write())));
             self.closing = Some(why);
         }
+    }
+
+    /// Whether it has said hello and been told so.
+    pub fn is_ready(&self) -> bool {
+        self.is_ready
     }
 
     /// Whether it closes: nothing that is heard now is heeded.
@@ -165,7 +187,7 @@ impl<'h> Session<'h> {
         let Some(reading) = self.streams.get_mut(&id) else {
             return;
         };
-        let (lane, mut items) = (reading.lane, Vec::new());
+        let (lane, mut items, mut is_gap) = (reading.lane, Vec::new(), false);
         let held = self.home.held(&reading.stream);
         if held.is_revoked {
             // Nothing read by a right goes out once the right has ended.
@@ -174,18 +196,35 @@ impl<'h> Session<'h> {
             let end = End::of(id, "revoked".to_owned());
             return self.say(lane, &FromHome::End(end));
         }
-        for (seq, data) in held.after(reading.after) {
-            if lane != SYSTEM {
-                if reading.credit == 0 {
-                    break;
-                }
-                reading.credit -= 1;
+        loop {
+            // Room first, and only then an item: without it nothing is said.
+            if lane != SYSTEM && reading.credit == 0 {
+                break;
+            }
+            // What came after the last one it was sent may be gone since, and
+            // an item may be more than a frame holds. Its reader fetches what
+            // is so now, and is not sent what comes later as if it were next.
+            if reading.after < held.gone {
+                is_gap = true;
+                break;
+            }
+            let Some((seq, data)) = held.after(reading.after).next() else {
+                break;
+            };
+            if !fits(data) {
+                is_gap = true;
+                break;
             }
             reading.after = seq;
+            reading.credit = reading.credit.saturating_sub(1);
             items.push(FromHome::Ev(Ev::of(id, seq, raw(data))));
         }
         for item in &items {
             self.push(lane, Some(id), item);
+        }
+        if is_gap {
+            self.streams.remove(&id);
+            self.say(lane, &FromHome::End(End::of(id, "gap".to_owned())));
         }
     }
 
@@ -224,6 +263,10 @@ impl<'h> Session<'h> {
             let revoke = FromHome::Revoke(Revoke::of("no_session".to_owned()));
             return self.close(Some(&revoke), Closing::Done);
         }
+        self.seat = self.home.seat();
+        if self.seat.is_none() {
+            return self.close(None, Closing::Overrun);
+        }
         self.is_ready = true;
         let opening = self.home.opening();
         let ready = Ready::of(opening.activation, opening.session_expires, opening.app);
@@ -234,14 +277,24 @@ impl<'h> Session<'h> {
         let made = Made {
             name: &call.op,
             args: call.args.get(),
-            idem: call.idem.as_deref(),
+            idem: Some(&call.idem),
             confirmation: call.confirmation.as_deref(),
         };
         let (ok, refusal) = match self.home.call(self.caller, &made) {
             Ok(answer) => (Some(raw(&answer)), None),
             Err(why) => (None, Some(why)),
         };
-        self.say(SYSTEM, &FromHome::Ret(Ret::of(call.id, ok, refusal)));
+        let mut ret = FromHome::Ret(Ret::of(call.id, ok, refusal));
+        if ret.write().len() > FRAME_BYTES {
+            let why = Rejection::new(
+                "internal",
+                "surface",
+                "answer_too_large",
+                "The answer is more than one frame holds.",
+            );
+            ret = FromHome::Ret(Ret::of(call.id, None, Some(why)));
+        }
+        self.say(SYSTEM, &ret);
     }
 
     fn reads(&mut self, sub: Sub) {

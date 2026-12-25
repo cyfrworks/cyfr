@@ -1,5 +1,5 @@
 {
-  "comment": "The one WebSocket between Prism's kernel and its home, /sync: JSON text frames, each an object whose t says what it is. crates/emissary (src/sync.rs, src/kernel.rs) is the home's end, web/prism/kernel (src/sync.ts) the kernel's, and contracts/gen (src/stub_home) both. version is the one there is. limits are the bounds either end counts on: the bytes of a frame, the streams a socket reads and the calls it waits for at once, the sockets of a session, the items a stream is asked for ahead, the frames that wait in the first lane before the socket closes, and in milliseconds how long a socket may be open before its hello, how long it is quiet before a ping and how often that may go unanswered, and how long a kernel hears nothing before it takes the socket for gone. frames are the kinds each end sends. lanes are in the order they are written, ends are the reasons of an end, revokes those of a revoke, and closes the codes a home closes with. kernel and home are frames each end writes byte for byte, reads what each says: args, msg, data and ok, and the items and messages of an exchange, are the text of the JSON they hold, credit is none where it is left out, and any other member that is left out is null. kernel_read are other ways a kernel may write one, and as the frame it is. kernel_refused and home_refused are none of that end's, each with why: one of a kernel's ends the socket with closes.protocol, and one of a home's is passed over. rets_refused are answers that say neither what was done nor why not: the call they number is over, and its kernel knows no more. msg is a frame's own protocol, which this carries and does not pin, and a refusal is one of rejection.json. order is what waits, each in its lane and in the order it was put there, and written the order it goes out in. exchanges are sockets from their beginning: held is what a home has of a stream, its items after the place gone, and each step is a frame of the kernel's or of the home's, or closes, the code the home closes with. happens is what the home is made to do: opens as another opening, has no session for who asks, says one more item, revokes the right a stream is read by, ends the session or itself, or tells a frame of its run. A session that ends with a stream open may have that stream end first, as revoked, or say nothing of it: no exchange shows one. Between two steps nothing else is said, and after the last nothing more is.",
+  "comment": "The one WebSocket between Prism's kernel and its home, /sync: JSON text frames, each an object whose t says what it is. crates/emissary (src/sync.rs, src/kernel.rs) is the home's end, web/prism/kernel (src/sync.ts) the kernel's, and contracts/gen (src/stub_home) both. version is the one there is. limits are the bounds either end counts on: the bytes of a frame, which neither end sends more of, the streams a socket reads and the calls it waits for at once, the sockets of a session, the items a stream is asked for ahead, the frames that wait in the first lane before the socket closes, and in milliseconds how long a socket may be open before its hello, how often a kernel that nothing is heard of is asked whether it is there, and how long a kernel hears nothing before it takes the socket for gone. A home gives a kernel up once it has heard nothing of it for ping_ms as many times over as unanswered_pings says. frames are the kinds each end sends. lanes are in the order they are written, ends are the reasons of an end, revokes those of a revoke, and closes the codes a home closes with. kernel and home are frames each end writes byte for byte, reads what each says: args, msg, data and ok, and the items and messages of an exchange, are the text of the JSON they hold, credit is none where it is left out, and any other member that is left out is null. Nothing is left out by giving it as null. Every call has its key, idem: an answer is lost with its socket whatever was asked, and the call is made again under it. kernel_read are other ways a kernel may write one, and as the frame it is. kernel_refused and home_refused are none of that end's, each with why: one of a kernel's ends the socket with closes.protocol, and one of a home's is passed over. rets_refused are answers that say neither what was done nor why not: the call they number is over, reads the class and the reason its kernel ends it with, and nothing they hold is acted on. msg is a frame's own protocol, which this carries and does not pin, and a refusal is one of rejection.json. order is what waits, each in its lane and in the order it was put there, and written the order it goes out in. exchanges are sockets from their beginning: held is what a home has of a stream, its items after the place gone, and each step is a frame of the kernel's or of the home's, or closes, the code the home closes with. happens is what the home is made to do: opens as another opening, has no session for who asks, says one more item, forgets the items of a stream up to one and with it, revokes the right a stream is read by, ends the session or itself, or tells a frame of its run. A session that ends with a stream open may have that stream end first, as revoked, or say nothing of it: no exchange shows one. Between two steps nothing else is said, and after the last nothing more is.",
   "version": 1,
   "limits": {"frame_bytes": 262144, "streams": 64, "calls": 64, "sockets": 8, "credit": 1024, "system_pending": 32, "hello_ms": 10000, "ping_ms": 5000, "unanswered_pings": 3, "silence_ms": 10000},
   "frames": {"kernel": ["hello", "sub", "unsub", "credit", "call", "frame", "pong"], "home": ["ready", "ev", "end", "ret", "frame", "revoke", "ping"]},
@@ -17,10 +17,10 @@
     {"why": "a stream there is no room for yet", "frame": "{\"t\":\"sub\",\"id\":5,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":0}", "reads": {"id": 5, "stream": "thread.events", "args": "{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}", "cursor": null, "credit": 0}},
     {"why": "a stream that is read no more", "frame": "{\"t\":\"unsub\",\"id\":2}", "reads": {"id": 2}},
     {"why": "room for more of one", "frame": "{\"t\":\"credit\",\"id\":2,\"n\":32}", "reads": {"id": 2, "n": 32}},
-    {"why": "a call", "frame": "{\"t\":\"call\",\"id\":6,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}", "reads": {"id": 6, "op": "thread.stop", "args": "{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}", "idem": null, "confirmation": null}},
-    {"why": "a call under a key", "frame": "{\"t\":\"call\",\"id\":7,\"op\":\"message.send\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"},\"idem\":\"k1\"}", "reads": {"id": 7, "op": "message.send", "args": "{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"}", "idem": "k1", "confirmation": null}},
+    {"why": "a call, under its key", "frame": "{\"t\":\"call\",\"id\":6,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k0\"}", "reads": {"id": 6, "op": "thread.stop", "args": "{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}", "idem": "k0", "confirmation": null}},
+    {"why": "a call that is made again under its key until it is answered", "frame": "{\"t\":\"call\",\"id\":7,\"op\":\"message.send\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"},\"idem\":\"k1\"}", "reads": {"id": 7, "op": "message.send", "args": "{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"}", "idem": "k1", "confirmation": null}},
     {"why": "the same call again, with the card its person signed", "frame": "{\"t\":\"call\",\"id\":8,\"op\":\"channel.pair\",\"args\":{\"platform\":\"telegram\",\"bot\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k2\",\"confirmation\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}", "reads": {"id": 8, "op": "channel.pair", "args": "{\"platform\":\"telegram\",\"bot\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\"}", "idem": "k2", "confirmation": "card_01a09fee-045b-770b-b745-a62792bb8798"}},
-    {"why": "a call whose arguments are none of its own", "frame": "{\"t\":\"call\",\"id\":9,\"op\":\"message.send\",\"args\":[1.5]}", "reads": {"id": 9, "op": "message.send", "args": "[1.5]", "idem": null, "confirmation": null}},
+    {"why": "a call whose arguments are none of its own", "frame": "{\"t\":\"call\",\"id\":9,\"op\":\"message.send\",\"args\":[1.5],\"idem\":\"k3\"}", "reads": {"id": 9, "op": "message.send", "args": "[1.5]", "idem": "k3", "confirmation": null}},
     {"why": "what an open tincture's frame asks", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"invoke\",\"id\":1,\"ref\":\"r:local.http:2.0.4\",\"fn\":\"api#fetch\",\"args\":{\"url\":\"https://api.example.com/v1\"}}}", "reads": {"frame_id": "frm_01a09fee-045b-770b-b745-a62792bb8798", "msg": "{\"t\":\"invoke\",\"id\":1,\"ref\":\"r:local.http:2.0.4\",\"fn\":\"api#fetch\",\"args\":{\"url\":\"https://api.example.com/v1\"}}"}},
     {"why": "a frame that was closed", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"close\"}}", "reads": {"frame_id": "frm_01a09fee-045b-770b-b745-a62792bb8798", "msg": "{\"t\":\"close\"}"}},
     {"why": "the word that it is there", "frame": "{\"t\":\"pong\"}", "reads": {}}
@@ -44,6 +44,7 @@
     {"why": "no version", "frame": "{\"t\":\"hello\"}"},
     {"why": "a version that is no number", "frame": "{\"t\":\"hello\",\"v\":\"1\"}"},
     {"why": "an opening that is none", "frame": "{\"t\":\"hello\",\"v\":1,\"resume\":\"yesterday\"}"},
+    {"why": "an opening that is null", "frame": "{\"t\":\"hello\",\"v\":1,\"resume\":null}"},
     {"why": "a member a hello has none of", "frame": "{\"t\":\"hello\",\"v\":1,\"session\":\"s\"}"},
     {"why": "a member given twice", "frame": "{\"t\":\"hello\",\"v\":1,\"v\":1}"},
     {"why": "no number of its own", "frame": "{\"t\":\"sub\",\"stream\":\"system.cards\",\"args\":{}}"},
@@ -55,21 +56,25 @@
     {"why": "a cursor that is no place", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":\"last\"}"},
     {"why": "digits with one too many", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":\"012\"}"},
     {"why": "a place below the first", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":-1}"},
+    {"why": "a cursor that is null", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":null}"},
     {"why": "credit below none", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":-1}"},
     {"why": "credit past what is counted", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":4294967296}"},
+    {"why": "credit that is null", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":null}"},
     {"why": "a member a sub has none of", "frame": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"op\":\"thread.events\"}"},
     {"why": "room for nothing said", "frame": "{\"t\":\"credit\",\"id\":1}"},
     {"why": "room below none", "frame": "{\"t\":\"credit\",\"id\":1,\"n\":-1}"},
-    {"why": "no operation", "frame": "{\"t\":\"call\",\"id\":1,\"args\":{}}"},
-    {"why": "a call without arguments", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\"}"},
-    {"why": "a key that is null", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{},\"idem\":null}"},
-    {"why": "a key that is no text", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{},\"idem\":1}"},
-    {"why": "a card that is null", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{},\"confirmation\":null}"},
-    {"why": "a card that is another thing's id", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{},\"confirmation\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\"}"},
-    {"why": "a frame's name in a call", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{},\"frame\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\"}"},
+    {"why": "no operation", "frame": "{\"t\":\"call\",\"id\":1,\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k1\"}"},
+    {"why": "a call without arguments", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"idem\":\"k1\"}"},
+    {"why": "a call under no key", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}"},
+    {"why": "a key that is null", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":null}"},
+    {"why": "a key that is no text", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":1}"},
+    {"why": "a card that is null", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k1\",\"confirmation\":null}"},
+    {"why": "a card that is another thing's id", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k1\",\"confirmation\":\"ent_01a09fee-045b-770b-b745-a62792bb8798\"}"},
+    {"why": "a frame's name in a call", "frame": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k1\",\"frame\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\"}"},
     {"why": "no frame", "frame": "{\"t\":\"frame\",\"msg\":{}}"},
     {"why": "a frame that is another thing's id", "frame": "{\"t\":\"frame\",\"frame_id\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{}}"},
-    {"why": "no message", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\"}"}
+    {"why": "no message", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\"}"},
+    {"why": "a pong that says more", "frame": "{\"t\":\"pong\",\"at\":1790000000000}"}
   ],
   "home": [
     {"why": "the first word to a session", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_expires": 1790000000000, "app": "a1b2c3d4e5f60718"}},
@@ -105,14 +110,17 @@
     {"why": "a ready without its application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000}"},
     {"why": "an item of no stream", "frame": "{\"t\":\"ev\",\"seq\":1,\"data\":{}}"},
     {"why": "an item without its place", "frame": "{\"t\":\"ev\",\"id\":1,\"data\":{}}"},
+    {"why": "an item that holds nothing", "frame": "{\"t\":\"ev\",\"id\":1,\"seq\":1}"},
     {"why": "an end of no stream", "frame": "{\"t\":\"end\",\"reason\":\"gap\"}"},
-    {"why": "a message for no frame", "frame": "{\"t\":\"frame\",\"msg\":{\"t\":\"close\"}}"}
+    {"why": "a message for no frame", "frame": "{\"t\":\"frame\",\"msg\":{\"t\":\"close\"}}"},
+    {"why": "a frame's message that is none", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\"}"}
   ],
   "rets_refused": [
-    {"why": "neither an answer nor a refusal", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7}"},
-    {"why": "a refusal of a class there is none of", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"denied\",\"reason\":\"idempotency_key_reused\",\"message\":\"This call's key was used for another.\",\"stage\":\"once\"}}"},
-    {"why": "a confirmation that names no card", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\"}}"},
-    {"why": "a refusal that is null", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":null}"}
+    {"why": "neither an answer nor a refusal", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
+    {"why": "both, the refusal with a card to sign", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"ok\":{\"sent\":{\"message\":\"msg_01a09fee-045b-770b-b745-a62792bb8798\",\"seq\":1,\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}},\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\",\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
+    {"why": "a refusal of a class there is none of", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"denied\",\"reason\":\"idempotency_key_reused\",\"message\":\"This call's key was used for another.\",\"stage\":\"once\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
+    {"why": "a confirmation that names no card", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
+    {"why": "a refusal that is null", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":null}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}}
   ],
   "order": [
     {"why": "what waited longest is of the last lane", "waiting": [{"lane": "bulk", "frame": "{\"t\":\"ev\",\"id\":3,\"seq\":4,\"data\":{\"rows\":4}}"}, {"lane": "bulk", "frame": "{\"t\":\"ev\",\"id\":3,\"seq\":5,\"data\":{\"rows\":5}}"}, {"lane": "interactive", "frame": "{\"t\":\"ev\",\"id\":2,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"}, {"lane": "system", "frame": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}"}], "written": ["{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}", "{\"t\":\"ev\",\"id\":2,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}", "{\"t\":\"ev\",\"id\":3,\"seq\":4,\"data\":{\"rows\":4}}", "{\"t\":\"ev\",\"id\":3,\"seq\":5,\"data\":{\"rows\":5}}"]},
@@ -168,7 +176,7 @@
     {"why": "a name there is none of is a refusal, and the socket goes on", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
       {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
-      {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"message.gone\",\"args\":{}}"},
+      {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"message.gone\",\"args\":{},\"idem\":\"k1\"}"},
       {"home": "{\"t\":\"ret\",\"id\":1,\"refusal\":{\"class\":\"not_found\",\"reason\":\"not_offered_here\",\"message\":\"There is no such operation here.\",\"stage\":\"known\"}}"},
       {"kernel": "{\"t\":\"pong\"}"}
     ]},
@@ -229,6 +237,26 @@
       {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":6,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"}
+    ]},
+    {"why": "a stream with no room falls behind what is sent again, and ends with a gap once there is room", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
+      {"kernel": "{\"t\":\"hello\",\"v\":1}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":0,\"credit\":0}"},
+      {"happens": {"forgets": {"stream": "thread.events", "gone": 2}}},
+      {"kernel": "{\"t\":\"credit\",\"id\":1,\"n\":1}"},
+      {"home": "{\"t\":\"end\",\"id\":1,\"reason\":\"gap\"}"},
+      {"kernel": "{\"t\":\"credit\",\"id\":1,\"n\":1}"},
+      {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":2,\"credit\":1}"},
+      {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":3,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}}"}
+    ]},
+    {"why": "one that is just within it goes on", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
+      {"kernel": "{\"t\":\"hello\",\"v\":1}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
+      {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
+      {"happens": {"forgets": {"stream": "thread.events", "gone": 1}}},
+      {"kernel": "{\"t\":\"credit\",\"id\":1,\"n\":1}"},
+      {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":2,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}}"}
     ]},
     {"why": "a stream that does not open ends, and says no more than that", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},

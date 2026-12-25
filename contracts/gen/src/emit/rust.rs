@@ -150,26 +150,46 @@ impl Writer<'_> {
         }
     }
 
+    /// Notes each method that two of the family's operations and streams are
+    /// answered by: a repeat is answered by one of its own.
+    fn apart_methods(&mut self) {
+        let operations = self.family.operations.iter().flat_map(|op| {
+            let action = halves(&op.name).1;
+            let repeat = op.is_keyed().then(|| format!("{action}_repeat"));
+            [Some(action.to_owned()), repeat]
+        });
+        let streams = self.family.streams.iter();
+        let streams = streams.map(|stream| Some(halves(&stream.name).1.to_owned()));
+        let mut seen = BTreeSet::new();
+        for method in operations.chain(streams).flatten() {
+            if !seen.insert(method.clone()) {
+                self.problems
+                    .push(format!("two handlers are both {method}"));
+            }
+        }
+    }
+
     /// The Rust type of `kind`. One written in place of a reference is
     /// named `name`, and declared.
     fn kind(&mut self, name: &str, kind: &Type) -> String {
         match kind {
+            // Prima's own type is itself wherever it is named: in place, by a
+            // reference, in a list or as an answer.
+            Type::Object(Object {
+                rust: Some(rust), ..
+            })
+            | Type::Text {
+                rust: Some(rust), ..
+            } => format!("::{rust}"),
             Type::Ref(def) => match self.family.def(def) {
-                Type::Object(Object {
-                    rust: Some(rust), ..
-                })
-                | Type::Text {
-                    rust: Some(rust), ..
-                } => format!("::{rust}"),
-                Type::Object(_) | Type::Enum(_) | Type::OneOf(_) => def.clone(),
+                Type::Object(Object { rust: None, .. }) | Type::Enum(_) | Type::OneOf(_) => {
+                    def.clone()
+                }
                 other => {
                     let other = other.clone();
                     self.kind(def, &other)
                 }
             },
-            Type::Text {
-                rust: Some(rust), ..
-            } => format!("::{rust}"),
             Type::Text { .. } => "String".to_owned(),
             Type::Integer { min, .. } if *min >= 0 => "u64".to_owned(),
             Type::Integer { .. } => "i64".to_owned(),
@@ -519,6 +539,7 @@ impl Writer<'_> {
     fn handlers(&mut self) {
         let family = &self.family.name;
         self.takes(&format!("{}Handlers", pascal(family)), None);
+        self.apart_methods();
         let mut methods = Vec::new();
         for op in &self.family.operations {
             let name = pascal(&op.name);
@@ -538,7 +559,10 @@ impl Writer<'_> {
             }
         }
         for stream in &self.family.streams {
-            let (name, item) = (pascal(&stream.name), &stream.item);
+            let name = pascal(&stream.name);
+            // As the stream itself says it: a text or a list of its own has no
+            // type of that name.
+            let item = self.kind(&stream.item, &Type::Ref(stream.item.clone()));
             methods.push(format!(
                 "/// {}\nfn {}(&self, grant: ::sanctum::Grant<{name}>, after: Option<::prima::Seq>)\n\
                  -> ::prima::task::BoxFuture<'_, Result<::sanctum::Source<::sanctum::Event<{item}>>, ::prima::Refusal>>;",

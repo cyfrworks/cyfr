@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `contracts/vectors/carried.json`: the vectors that are read where they
-//! are, each there, each one that can be read, and each read by nobody the
-//! list does not name.
+//! are, each there, each one that can be read, and each read by exactly the
+//! parts of the workspace the list names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,8 +28,10 @@ struct Carried {
 #[serde(deny_unknown_fields)]
 struct Group {
     pins: String,
-    read_by: BTreeSet<String>,
-    files: Vec<String>,
+    /// The parts that may begin to read a file of the group.
+    awaited_by: BTreeSet<String>,
+    /// Each file, with the parts that read it.
+    files: BTreeMap<String, BTreeSet<String>>,
 }
 
 const MANIFEST: &str = "contracts/vectors/carried.json";
@@ -42,7 +44,7 @@ fn carried() -> Carried {
 /// the list does.
 fn apart(carried: &Carried, found: &[String]) -> Vec<String> {
     let groups = carried.groups.iter();
-    let files = groups.flat_map(|group| group.files.iter().map(|name| format!("{name}.json")));
+    let files = groups.flat_map(|group| group.files.keys().map(|name| format!("{name}.json")));
     let mut listed: Vec<String> = files.chain(carried.beside.iter().cloned()).collect();
     listed.sort_unstable();
     let mut apart: Vec<String> = listed
@@ -61,9 +63,14 @@ fn apart(carried: &Carried, found: &[String]) -> Vec<String> {
 fn every_carried_vector_is_where_it_was() {
     let carried = carried();
     assert!(!carried.comment.is_empty());
+    assert!(carried.groups.iter().all(|group| !group.pins.is_empty()));
     let found = files(&carried.folder);
     assert_eq!(apart(&carried, &found), [] as [String; 0]);
-    let vectors: Vec<&String> = carried.groups.iter().flat_map(|it| &it.files).collect();
+    let vectors: Vec<&String> = carried
+        .groups
+        .iter()
+        .flat_map(|it| it.files.keys())
+        .collect();
     assert_eq!(vectors.len(), 52);
     for name in &vectors {
         // Each section as its text: one of them holds what no number is.
@@ -80,7 +87,8 @@ fn every_carried_vector_is_where_it_was() {
     planted.retain(|name| name != "link.json");
     planted.push("another.json".to_owned());
     let mut twice = self::carried();
-    twice.groups[0].files.push("mcp_wire".to_owned());
+    let again = ("mcp_wire".to_owned(), BTreeSet::new());
+    twice.groups[0].files.extend([again]);
     assert_eq!(
         apart(&twice, &planted),
         [
@@ -97,7 +105,7 @@ fn part_of(path: &str) -> Option<&str> {
         ("crates/bridges/", 3),
         ("crates/", 2),
         ("contracts/gen/", 2),
-        ("web/prism/", 2),
+        ("web/prism/", 3),
         ("scripts/v2/", 2),
         ("enterprise/", 1),
     ];
@@ -179,36 +187,91 @@ fn readers() -> BTreeMap<String, BTreeSet<String>> {
     readers
 }
 
-#[test]
-fn nobody_reads_a_carried_vector_that_the_list_does_not_name() {
-    let carried = carried();
-    let readers = readers();
-    let mut unnamed = Vec::new();
-    for (name, parts) in &readers {
-        let group = carried.groups.iter().find(|it| it.files.contains(name));
-        let Some(group) = group else {
-            unnamed.push(format!(
-                "{name}, which {parts:?} read, is no carried vector"
-            ));
-            continue;
-        };
-        for part in parts.difference(&group.read_by) {
-            unnamed.push(format!(
-                "{part} reads {name}: name it in `read_by` of {MANIFEST}'s \"{}\"",
-                group.pins
-            ));
+/// A part that is planned and has no folder yet.
+const PLANNED: [&str; 1] = ["enterprise"];
+
+/// Where the list and the sources say different things of who reads what:
+/// a part that reads a file and is not named, one that is named and does
+/// not, and one that is awaited and is no part of the workspace.
+fn astray(carried: &Carried, readers: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
+    let mut astray = Vec::new();
+    let nobody = BTreeSet::new();
+    for group in &carried.groups {
+        for part in &group.awaited_by {
+            if !root().join(part).is_dir() && !PLANNED.contains(&&**part) {
+                astray.push(format!(
+                    "{part} is awaited, and is no part of the workspace"
+                ));
+            }
+        }
+        for (name, listed) in &group.files {
+            let found = readers.get(name).unwrap_or(&nobody);
+            for part in listed.difference(found) {
+                astray.push(format!(
+                    "{part} is listed beside {name}, and does not read it"
+                ));
+            }
+            for part in found.difference(listed) {
+                if !group.awaited_by.contains(part) {
+                    astray.push(format!("{part} reads {name}: name it there in {MANIFEST}"));
+                }
+            }
         }
     }
-    assert_eq!(unnamed, [] as [String; 0]);
-    // The scan sees what is there.
-    for (name, part) in [
-        ("worker_auth", "crates/prima"),
-        ("directory_wire", "crates/sanctum"),
-        ("directory_wire", "scripts/v2"),
-        ("mcp_wire", "contracts/gen"),
-    ] {
-        assert!(readers[name].contains(part), "{part} reads {name}");
+    let is_listed = |name: &String| carried.groups.iter().any(|it| it.files.contains_key(name));
+    for (name, parts) in readers.iter().filter(|(name, _)| !is_listed(name)) {
+        astray.push(format!("{parts:?} read {name}, which is no carried vector"));
     }
+    astray
+}
+
+#[test]
+fn every_carried_vector_is_read_by_exactly_who_is_listed() {
+    let readers = readers();
+    assert_eq!(astray(&carried(), &readers), [] as [String; 0]);
+    let group = |carried: &mut Carried, name: &str| -> usize {
+        let mut groups = carried.groups.iter();
+        groups.position(|it| it.files.contains_key(name)).unwrap()
+    };
+    let of = |part: &str| BTreeSet::from([part.to_owned()]);
+
+    // Whoever is listed and does not read it, one that is nobody among them.
+    for part in ["crates/teller", "crates/nobody"] {
+        let mut more = carried();
+        let at = group(&mut more, "authority_wire");
+        let listed = more.groups[at].files.get_mut("authority_wire").unwrap();
+        listed.insert(part.to_owned());
+        let said = format!("{part} is listed beside authority_wire, and does not read it");
+        assert_eq!(astray(&more, &readers), [said]);
+    }
+    // One that is awaited has to be somebody.
+    let mut awaited = carried();
+    awaited.groups[0]
+        .awaited_by
+        .insert("crates/nobody".to_owned());
+    let said = "crates/nobody is awaited, and is no part of the workspace";
+    assert_eq!(astray(&awaited, &readers), [said]);
+
+    // The last reader of a file goes, and its place in the list does not.
+    let mut fewer = readers.clone();
+    fewer
+        .get_mut("authority_wire")
+        .unwrap()
+        .remove("crates/compendium");
+    let said = "crates/compendium is listed beside authority_wire, and does not read it";
+    assert_eq!(astray(&carried(), &fewer), [said]);
+
+    // One begins that nobody waits for, one that somebody does, and one that
+    // reads what is no vector.
+    let mut more = readers.clone();
+    more.insert("link".to_owned(), of("crates/aqua"));
+    let said = format!("crates/aqua reads link: name it there in {MANIFEST}");
+    assert_eq!(astray(&carried(), &more), [said]);
+    more.insert("link".to_owned(), of("crates/prima"));
+    assert_eq!(astray(&carried(), &more), [] as [String; 0]);
+    more.insert("linked".to_owned(), of("crates/prima"));
+    assert_eq!(astray(&carried(), &more).len(), 1);
+
     // Spelled so that this file is not found to read them.
     let planted =
         "own_vectors(~mine~); vectors(~one~).cases(~a~); (~fixtures+two-b.json~); ~fixtures+x~"
@@ -229,7 +292,8 @@ fn every_vector_of_its_own_says_what_it_pins() {
             comment.contains("crates/") || comment.contains("contracts/"),
             "{name}"
         );
-        assert!(vector.to_string().contains("refused"), "{name}");
+        let says_no = vector.to_string().contains("refused") || name == "carried.json";
+        assert!(says_no, "{name}");
     }
     for own in ["carried.json", "sync_wire.json"] {
         assert!(vectors.iter().any(|name| name == own), "{own}");

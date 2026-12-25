@@ -14,6 +14,11 @@ use serde_json::{Value, json};
 
 use crate::model::{Family, Object, Type, pascal};
 
+/// `text` in a comment, which nothing in it ends.
+fn comment(text: &str) -> String {
+    format!("/** {} */", text.replace("*/", "*\\/"))
+}
+
 /// Whether the kernel sends a frame's own call of it.
 fn is_forwarded(kernel_only: bool, planes: &[String]) -> bool {
     !kernel_only && planes.iter().any(|plane| plane == "external")
@@ -66,7 +71,7 @@ pub fn app(family: &Family) -> String {
             .iter()
             .map(|(case, kind)| format!("{{ {case}: {} }}", inline(kind, &mut used)))
             .collect();
-        out += &format!("\n/** {} */\n", op.summary);
+        out += &format!("\n{}\n", comment(&op.summary));
         out += &interface(&format!("{name}Args"), &op.args, &mut used);
         out += &format!("export type {name}Answer = {};\n", answers.join(" | "));
         call_types += &format!(
@@ -86,7 +91,7 @@ pub fn app(family: &Family) -> String {
     }
     for stream in &streams {
         let name = pascal(&stream.name);
-        out += &format!("\n/** {} */\n", stream.summary);
+        out += &format!("\n{}\n", comment(&stream.summary));
         out += &interface(&format!("{name}Subject"), &stream.subject, &mut used);
         used.insert(stream.item.clone());
         feed_types += &format!(

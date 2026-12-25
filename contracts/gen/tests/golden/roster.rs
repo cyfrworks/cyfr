@@ -101,10 +101,30 @@ pub(super) mod note {
             let owner = owner.clone();
             table
                 .stream::<
+                    ::aqua::ops::NoteTags,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.tags(grant, after).await })
+                });
+        }
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
                     ::aqua::ops::NoteTyping,
                 >(move |grant, after| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.typing(grant, after).await })
+                });
+        }
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
+                    ::aqua::ops::NoteWords,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.words(grant, after).await })
                 });
         }
     }
@@ -117,6 +137,8 @@ pub(super) mod note {
         held.operation::<::aqua::ops::NoteWrite>().await;
         held.stream::<::aqua::ops::NoteChanges>().await;
         held.stream::<::aqua::ops::NoteSound>().await;
+        held.stream::<::aqua::ops::NoteTags>().await;
         held.stream::<::aqua::ops::NoteTyping>().await;
+        held.stream::<::aqua::ops::NoteWords>().await;
     }
 }

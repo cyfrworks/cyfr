@@ -24,6 +24,7 @@ func init() {
 		argument("entries", "list", false, "entries"),
 		argument("extra", "json", true, "extra"),
 		argument("final", "boolean", false, "final"),
+		argument("from", "json", false, "from"),
 		argument("grid", "list", false, "grid"),
 		argument("kind", "choice", true, "Kind", "plain", "LIST", "to_do"),
 		argument("pinned", "boolean", true, "Pinned"),

@@ -4,7 +4,7 @@
 //! As much of a WebSocket (RFC 6455) as `/sync` needs, for either end: whole
 //! text messages, and the control frames between them.
 
-use std::io::{self, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 
 use super::session::{Closing, FRAME_BYTES};
 use super::sha1;
@@ -39,13 +39,20 @@ pub enum Incoming {
 /// Why nothing more is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Broken {
+    /// The connection ended.
     Cut,
+    /// Nothing came for as long as the connection waits.
+    Quiet,
+    /// The other end is to be told why.
     Refused(Closing),
 }
 
 impl From<io::Error> for Broken {
-    fn from(_: io::Error) -> Self {
-        Self::Cut
+    fn from(why: io::Error) -> Self {
+        match why.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => Self::Quiet,
+            _ => Self::Cut,
+        }
     }
 }
 
@@ -76,8 +83,9 @@ pub fn accept(key: &str) -> String {
     base64(&sha1::digest(format!("{key}{GUID}").as_bytes()))
 }
 
-fn write(to: &mut impl Write, end: End, opcode: u8, payload: &[u8]) -> io::Result<()> {
-    let mut frame = vec![FIN | opcode];
+/// Writes one frame, whose first byte is `first`.
+fn write(to: &mut impl Write, end: End, first: u8, payload: &[u8]) -> io::Result<()> {
+    let mut frame = vec![first];
     let masked = if end == End::Client { MASKED } else { 0 };
     match payload.len() {
         length @ 0..126 => frame.push(masked | length as u8),
@@ -101,76 +109,91 @@ fn write(to: &mut impl Write, end: End, opcode: u8, payload: &[u8]) -> io::Resul
 }
 
 pub fn say(to: &mut impl Write, end: End, text: &str) -> io::Result<()> {
-    write(to, end, TEXT, text.as_bytes())
+    write(to, end, FIN | TEXT, text.as_bytes())
 }
 
 /// Sends a ping back.
 pub fn pong(to: &mut impl Write, end: End, ping: &[u8]) -> io::Result<()> {
-    write(to, end, PONG, ping)
+    write(to, end, FIN | PONG, ping)
 }
 
 pub fn close(to: &mut impl Write, end: End, code: u16) -> io::Result<()> {
-    write(to, end, CLOSE, &code.to_be_bytes())
+    write(to, end, FIN | CLOSE, &code.to_be_bytes())
 }
 
-/// The next message from the other end, which is not `end`.
-pub fn next(from: &mut impl Read, end: End) -> Result<Incoming, Broken> {
-    let mut held: Option<Vec<u8>> = None;
-    loop {
-        let mut head = [0; 2];
-        from.read_exact(&mut head)?;
-        let [first, second] = head;
-        let (last, opcode, is_masked) = (first & FIN != 0, first & 0x0f, second & MASKED != 0);
-        if first & 0x70 != 0 || is_masked == (end == End::Client) {
-            return Err(PROTOCOL);
+/// What comes from the other end. It keeps what has come of a message whose
+/// end has not, so that a control frame between two pieces loses neither.
+pub struct Reader<R> {
+    from: R,
+    end: End,
+    text: Option<Vec<u8>>,
+}
+
+impl<R: Read> Reader<R> {
+    /// Reads what is sent to `end`.
+    pub fn new(from: R, end: End) -> Self {
+        Self {
+            from,
+            end,
+            text: None,
         }
-        let length = match second & !MASKED {
-            126 => {
-                let mut length = [0; 2];
-                from.read_exact(&mut length)?;
-                u64::from(u16::from_be_bytes(length))
+    }
+
+    /// Whichever end this is, to write to the other.
+    pub fn other(&mut self) -> &mut R {
+        &mut self.from
+    }
+
+    fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Broken> {
+        let mut bytes = [0; N];
+        self.from.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// The next message, or control frame between two pieces of one.
+    pub fn hears(&mut self) -> Result<Incoming, Broken> {
+        loop {
+            let [first, second] = self.bytes()?;
+            let (last, opcode, is_masked) = (first & FIN != 0, first & 0x0f, second & MASKED != 0);
+            if first & 0x70 != 0 || is_masked == (self.end == End::Client) {
+                return Err(PROTOCOL);
             }
-            127 => {
-                let mut length = [0; 8];
-                from.read_exact(&mut length)?;
-                u64::from_be_bytes(length)
+            let length = match second & !MASKED {
+                126 => u64::from(u16::from_be_bytes(self.bytes()?)),
+                127 => u64::from_be_bytes(self.bytes()?),
+                length => u64::from(length),
+            };
+            let is_control = opcode & 0x8 != 0;
+            if is_control && (!last || length > 125) {
+                return Err(PROTOCOL);
             }
-            length => u64::from(length),
-        };
-        let is_control = opcode & 0x8 != 0;
-        if is_control && (!last || length > 125) {
-            return Err(PROTOCOL);
-        }
-        // Before any room is made for it. What a kernel is sent has no bound
-        // here: it is this home's to keep.
-        let room = FRAME_BYTES.saturating_sub(held.as_ref().map_or(0, Vec::len));
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        if end == End::Server && length > room {
-            return Err(Broken::Refused(Closing::TooLarge));
-        }
-        let mut mask = [0; 4];
-        if is_masked {
-            from.read_exact(&mut mask)?;
-        }
-        let mut payload = vec![0; length];
-        from.read_exact(&mut payload)?;
-        for (byte, mask) in payload.iter_mut().zip(mask.iter().cycle()) {
-            *byte ^= mask;
-        }
-        match (opcode, &mut held) {
-            (TEXT, held @ None) => *held = Some(payload),
-            (0, Some(text)) => text.extend(payload),
-            (CLOSE, _) => {
-                let code = payload.first_chunk().copied().map(u16::from_be_bytes);
-                return Ok(Incoming::Close(code));
+            // Before any room is made for it.
+            let held = self.text.as_ref().map_or(0, Vec::len);
+            let length = usize::try_from(length).unwrap_or(usize::MAX);
+            if length > FRAME_BYTES - held {
+                return Err(Broken::Refused(Closing::TooLarge));
             }
-            (PING, _) => return Ok(Incoming::Ping(payload)),
-            (PONG, _) => return Ok(Incoming::Pong),
-            _ => return Err(PROTOCOL),
-        }
-        if last && let Some(text) = held.take() {
-            let text = String::from_utf8(text).map_err(|_| PROTOCOL)?;
-            return Ok(Incoming::Text(text));
+            let mask = if is_masked { self.bytes()? } else { [0; 4] };
+            let mut payload = vec![0; length];
+            self.from.read_exact(&mut payload)?;
+            for (byte, mask) in payload.iter_mut().zip(mask.iter().cycle()) {
+                *byte ^= mask;
+            }
+            match (opcode, &mut self.text) {
+                (TEXT, held @ None) => *held = Some(payload),
+                (0, Some(text)) => text.extend(payload),
+                (CLOSE, _) => {
+                    let code = payload.first_chunk().copied().map(u16::from_be_bytes);
+                    return Ok(Incoming::Close(code));
+                }
+                (PING, _) => return Ok(Incoming::Ping(payload)),
+                (PONG, _) => return Ok(Incoming::Pong),
+                _ => return Err(PROTOCOL),
+            }
+            if last && let Some(text) = self.text.take() {
+                let text = String::from_utf8(text).map_err(|_| PROTOCOL)?;
+                return Ok(Incoming::Text(text));
+            }
         }
     }
 }
@@ -198,10 +221,10 @@ mod tests {
                 let mut wire = Vec::new();
                 say(&mut wire, writes, &text).unwrap();
                 close(&mut wire, writes, 1001).unwrap();
-                let mut wire = &wire[..];
-                assert_eq!(next(&mut wire, reads), Ok(Incoming::Text(text.clone())));
-                assert_eq!(next(&mut wire, reads), Ok(Incoming::Close(Some(1001))));
-                assert_eq!(next(&mut wire, reads), Err(Broken::Cut));
+                let mut wire = Reader::new(&wire[..], reads);
+                assert_eq!(wire.hears(), Ok(Incoming::Text(text.clone())));
+                assert_eq!(wire.hears(), Ok(Incoming::Close(Some(1001))));
+                assert_eq!(wire.hears(), Err(Broken::Cut));
             }
         }
     }
@@ -211,7 +234,7 @@ mod tests {
         let mut long = Vec::new();
         say(&mut long, End::Client, &"x".repeat(FRAME_BYTES + 1)).unwrap();
         // Its head alone says how long the rest is.
-        let refused = next(&mut &long[..10], End::Server);
+        let refused = Reader::new(&long[..10], End::Server).hears();
         assert_eq!(refused, Err(Broken::Refused(Closing::TooLarge)));
         for (why, wire) in [
             ("unmasked", &b"\x81\x02hi"[..]),
@@ -219,7 +242,44 @@ mod tests {
             ("a piece of nothing", &b"\x80\x80\0\0\0\0"[..]),
             ("no text", &b"\x81\x81\0\0\0\0\xff"[..]),
         ] {
-            assert_eq!(next(&mut &*wire, End::Server), Err(PROTOCOL), "{why}");
+            assert_eq!(
+                Reader::new(wire, End::Server).hears(),
+                Err(PROTOCOL),
+                "{why}"
+            );
         }
+    }
+
+    /// A message in pieces, with a ping and a pong between them.
+    #[test]
+    fn a_message_is_read_whole_however_it_is_cut() {
+        let (text, mut wire) = ("a kernel’s own words", Vec::new());
+        let (first, rest) = text.as_bytes().split_at(10);
+        let (second, third) = rest.split_at(1);
+        for (opcode, piece) in [
+            (TEXT, first),
+            (FIN | PING, &b"there?"[..]),
+            (0, second),
+            (FIN | PONG, &[]),
+            (FIN, third),
+            (FIN | TEXT, b"next"),
+        ] {
+            write(&mut wire, End::Client, opcode, piece).unwrap();
+        }
+        let mut wire = Reader::new(&wire[..], End::Server);
+        for expected in [
+            Incoming::Ping(b"there?".to_vec()),
+            Incoming::Pong,
+            Incoming::Text(text.to_owned()),
+            Incoming::Text("next".to_owned()),
+        ] {
+            assert_eq!(wire.hears(), Ok(expected));
+        }
+        // The pieces of one are held to its bound together.
+        let mut wire = Vec::new();
+        write(&mut wire, End::Client, TEXT, &[b'x'; FRAME_BYTES]).unwrap();
+        write(&mut wire, End::Client, FIN, b"x").unwrap();
+        let refused = Reader::new(&wire[..], End::Server).hears();
+        assert_eq!(refused, Err(Broken::Refused(Closing::TooLarge)));
     }
 }

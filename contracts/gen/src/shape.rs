@@ -3,11 +3,79 @@
 
 //! Whether a value is one of a contract's types, by what the contract says
 //! of it: first that it reads at all, and then that it is within every
-//! bound. Of a type of Prima's it knows the length and not the grammar.
+//! bound.
 
+use std::collections::BTreeSet;
+use std::fmt;
+
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 use crate::model::{Family, Object, Type};
+use crate::written;
+
+/// The document `text` is, or none when it is none or gives a member twice:
+/// which of the two was meant nobody can say.
+pub fn document(text: &str) -> Option<Value> {
+    serde_json::from_str::<Once>(text).ok()?;
+    serde_json::from_str(text).ok()
+}
+
+/// A document that gives each member once, at any depth.
+struct Once;
+
+impl<'de> Deserialize<'de> for Once {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Once)
+    }
+}
+
+impl<'de> Visitor<'de> for Once {
+    type Value = Self;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a document that gives each member once")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<Self, A::Error> {
+        let mut seen = BTreeSet::new();
+        while let Some((name, _)) = members.next_entry::<String, Self>()? {
+            if !seen.insert(name) {
+                return Err(A::Error::custom("a member is given twice"));
+            }
+        }
+        Ok(self)
+    }
+}
 
 /// Why a value is none of a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,14 +98,30 @@ pub fn read(family: &Family, object: &Object, value: &Value) -> Result<(), Fault
     }
 }
 
+/// Holds `value` to `kind`: an answer, or an item of a stream.
+pub fn judge(family: &Family, name: &str, kind: &Type, value: &Value) -> Result<(), Fault> {
+    if !is(family, kind, value) {
+        return Err(Fault::Malformed);
+    }
+    match past(family, name, kind, value) {
+        Some(field) => Err(Fault::OutOfBounds(field)),
+        None => Ok(()),
+    }
+}
+
 fn is_object(family: &Family, object: &Object, value: &Value) -> bool {
-    value.as_object().is_some_and(|members| {
+    let is_shaped = value.as_object().is_some_and(|members| {
         members.keys().all(|name| object.field(name).is_some())
             && object.fields.iter().all(|field| {
                 let held = members.get(&field.name);
                 held.map_or(!field.required, |value| is(family, &field.kind, value))
             })
-    })
+    });
+    let own = object
+        .rust
+        .as_ref()
+        .map(|rust| written::is_object(rust, value));
+    is_shaped && own.is_none_or(|is_one| is_one == Some(true))
 }
 
 fn is_within(length: usize, min: u64, max: u64) -> bool {
@@ -47,15 +131,12 @@ fn is_within(length: usize, min: u64, max: u64) -> bool {
 /// Whether `value` is of `kind`'s form.
 fn is(family: &Family, kind: &Type, value: &Value) -> bool {
     match family.resolved(kind) {
-        // What is not as long as Prima writes one does not read as one.
+        // Prima reads its own type before anyone looks at how long it is.
         Type::Text {
-            rust: Some(_),
-            min,
-            max,
-            ..
+            rust: Some(rust), ..
         } => value
             .as_str()
-            .is_some_and(|text| is_within(text.chars().count(), *min, *max)),
+            .is_some_and(|text| written::is_text(rust, text) == Some(true)),
         Type::Text { .. } => value.is_string(),
         Type::Enum(words) => value
             .as_str()
