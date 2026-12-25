@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What Sanctum needs from above it. Each is handed to it when it is made,
+//! holds no store of its own, and reads through the transaction it is
+//! given.
+
+use std::sync::Arc;
+
+use arca::AthanorRead;
+use prima::digest::Digest;
+use prima::task::{BoxFuture, Tasks};
+use prima::{EntryRef, OpName, Refusal, Seq, StreamName};
+
+use crate::custody::Custody;
+use crate::gate::{Caller, Outcome, RawCall, RawSubject, Subscription};
+
+pub struct Ports {
+    pub entries: Arc<dyn EntryFacts>,
+    pub tools: Arc<dyn ToolProxy>,
+    pub handlers: Arc<dyn Handlers>,
+    pub directory: Arc<dyn DirectoryTransport>,
+    pub custody: Custody,
+    pub tasks: Arc<dyn Tasks>,
+}
+
+/// What Compendium knows of an entry that the Gate asks.
+pub trait EntryFacts: Send + Sync {
+    /// The digest of the active version's manifest, or none when the
+    /// athanor has no such entry.
+    fn manifest(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Option<Digest>, Refusal>;
+
+    /// What a frame of `entry` may ask for, or none when it is no tincture
+    /// of this athanor.
+    fn frame(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Option<FrameFacts>, Refusal>;
+}
+
+/// What a tincture's release declares of its frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameFacts {
+    pub manifest: Digest,
+    /// The reagents it may invoke, each at a version.
+    pub invokes: Vec<EntryRef>,
+    /// The operations it may ask its person for.
+    pub requests: Vec<OpName>,
+}
+
+/// What Opus knows of a tool an outside server offers.
+pub trait ToolProxy: Send + Sync {
+    /// The tool as its server last declared it, or none.
+    fn tool(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        server: &str,
+        tool: &str,
+    ) -> Result<Option<ToolFacts>, Refusal>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolFacts {
+    /// Of the declaration: another one is another tool.
+    pub digest: Digest,
+    /// The JSON Schema of its arguments, as its server wrote it.
+    pub input_schema: String,
+}
+
+/// A call on its way to whoever owns its name.
+pub struct Dispatch {
+    pub caller: Caller,
+    pub name: OpName,
+    pub raw: RawCall,
+}
+
+/// A subscription on its way to whoever owns its name.
+pub struct Subscribe {
+    pub caller: Caller,
+    pub name: StreamName,
+    pub subject: RawSubject,
+    pub after: Option<Seq>,
+}
+
+/// Every operation and stream of the home by name. `cyfrd`'s roster stands
+/// behind it.
+pub trait Handlers: Send + Sync {
+    fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome>;
+
+    fn subscribe(&self, subscribe: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>>;
+}
+
+/// Reads account logs from the directory. Sanctum believes nothing of them
+/// that it does not verify.
+pub trait DirectoryTransport: Send + Sync {
+    /// The bytes of `account`'s log, from its entry `from`.
+    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>>;
+}

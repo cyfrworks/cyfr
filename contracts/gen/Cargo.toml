@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "contracts-gen"
+description = "Writes every language's side of contracts/catalog. Never shipped"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jsonschema.workspace = true
+prettyplease.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+syn.workspace = true

@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cyfr.run/contracts/catalog.schema.json",
+  "title": "One family of the operation catalog",
+  "description": "What a file of contracts/catalog/ may say. No field that decides who may call has a permissive default: one that is missing is refused. contracts-gen refuses what a schema cannot say.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["family", "owner"],
+  "anyOf": [{ "required": ["operations"] }, { "required": ["streams"] }],
+  "properties": {
+    "family": { "$ref": "#/$defs/Word" },
+    "owner": { "enum": ["sanctum", "compendium", "opus", "aqua", "aqua-memory"] },
+    "operations": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/Name" },
+      "additionalProperties": { "$ref": "#/$defs/Operation" }
+    },
+    "streams": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/Name" },
+      "additionalProperties": { "$ref": "#/$defs/Stream" }
+    },
+    "$defs": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Z][A-Za-z0-9]{0,63}$" },
+      "additionalProperties": { "$ref": "#/$defs/Type" }
+    }
+  },
+  "$defs": {
+    "Word": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+    "Name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z][a-z0-9_]{0,31}$" },
+    "Text": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\n<>]*$" },
+    "Planes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["external", "run", "turn"] }
+    },
+    "Caller": { "enum": ["anonymous", "person", "key", "any"] },
+    "Scope": { "enum": ["athanor", "shared", "thread", "home", "none"] },
+    "Operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "effect", "planes", "caller", "scope", "replay", "args", "answers", "words"],
+      "if": { "properties": { "planes": { "contains": { "const": "external" } } } },
+      "then": { "required": ["kernel_only"] },
+      "properties": {
+        "summary": { "$ref": "#/$defs/Text" },
+        "effect": { "enum": ["read", "write", "execute", "destructive", "external"] },
+        "planes": { "$ref": "#/$defs/Planes" },
+        "caller": { "$ref": "#/$defs/Caller" },
+        "scope": { "$ref": "#/$defs/Scope" },
+        "kernel_only": { "type": "boolean" },
+        "requestable": { "type": "boolean", "default": false },
+        "fresh": { "enum": ["credential_entry", "channel_pairing"] },
+        "replay": { "enum": ["safe", "keyed", "never"] },
+        "reduces_authority": { "enum": [true, false, "by_card"], "default": false },
+        "recorded": { "type": "boolean", "default": true },
+        "cli": { "type": "boolean", "default": false },
+        "mcp": { "type": "boolean", "default": false },
+        "resource": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["arg", "kind"],
+          "properties": {
+            "arg": { "$ref": "#/$defs/Word" },
+            "kind": { "$ref": "#/$defs/Word" }
+          }
+        },
+        "args": { "$ref": "#/$defs/Object" },
+        "answers": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/Word" },
+          "additionalProperties": {
+            "anyOf": [{ "$ref": "#/$defs/Object" }, { "$ref": "#/$defs/Ref" }]
+          }
+        },
+        "words": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title"],
+          "properties": {
+            "title": { "$ref": "#/$defs/Text" },
+            "sentence": { "$ref": "#/$defs/Text" },
+            "labels": {
+              "type": "object",
+              "propertyNames": { "$ref": "#/$defs/Word" },
+              "additionalProperties": { "$ref": "#/$defs/Text" }
+            }
+          }
+        }
+      }
+    },
+    "Stream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "subject", "item", "lane", "kind", "replay_window", "planes", "caller", "scope"],
+      "if": { "properties": { "planes": { "contains": { "const": "external" } } } },
+      "then": { "required": ["kernel_only"] },
+      "properties": {
+        "summary": { "$ref": "#/$defs/Text" },
+        "subject": { "$ref": "#/$defs/Object" },
+        "item": { "$ref": "#/$defs/Ref" },
+        "lane": { "enum": ["system", "interactive", "bulk"] },
+        "kind": { "enum": ["journal", "delta", "bytes"] },
+        "replay_window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["items"],
+          "properties": { "items": { "type": "integer", "minimum": 0, "maximum": 10000 } }
+        },
+        "planes": { "$ref": "#/$defs/Planes" },
+        "caller": { "$ref": "#/$defs/Caller" },
+        "scope": { "$ref": "#/$defs/Scope" },
+        "kernel_only": { "type": "boolean" }
+      }
+    },
+    "Type": {
+      "description": "The part of JSON Schema a contract is written in. Every object is closed, and every text, number and list is bounded.",
+      "anyOf": [
+        { "$ref": "#/$defs/Ref" },
+        { "$ref": "#/$defs/Object" },
+        { "$ref": "#/$defs/String" },
+        { "$ref": "#/$defs/Enum" },
+        { "$ref": "#/$defs/Integer" },
+        { "$ref": "#/$defs/Boolean" },
+        { "$ref": "#/$defs/List" },
+        { "$ref": "#/$defs/Document" },
+        { "$ref": "#/$defs/OneOf" }
+      ]
+    },
+    "Ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$ref"],
+      "properties": { "$ref": { "type": "string", "pattern": "^#/\\$defs/[A-Z][A-Za-z0-9]{0,63}$" } }
+    },
+    "Object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "additionalProperties", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "additionalProperties": { "const": false },
+        "required": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
+        "properties": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Word" },
+          "additionalProperties": { "$ref": "#/$defs/Type" }
+        },
+        "x-rust": { "$ref": "#/$defs/RustType" },
+        "x-sealed": { "description": "A secret, sealed before it left the kernel.", "const": true }
+      }
+    },
+    "String": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "maxLength"],
+      "properties": {
+        "type": { "const": "string" },
+        "minLength": { "type": "integer", "minimum": 0 },
+        "maxLength": { "type": "integer", "minimum": 1 },
+        "x-rust": { "$ref": "#/$defs/RustType" },
+        "examples": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      },
+      "dependentRequired": { "x-rust": ["examples"] }
+    },
+    "RustType": {
+      "description": "The type of Prima that reads this value, and holds it to more than its bounds.",
+      "type": "string",
+      "pattern": "^prima(::[a-z]+)?::[A-Z][A-Za-z]*$"
+    },
+    "Enum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "enum"],
+      "properties": {
+        "type": { "const": "string" },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" }
+        }
+      }
+    },
+    "Integer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "minimum", "maximum"],
+      "properties": {
+        "type": { "const": "integer" },
+        "minimum": { "type": "integer", "minimum": -9007199254740991 },
+        "maximum": { "type": "integer", "maximum": 9007199254740991 }
+      }
+    },
+    "Boolean": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "const": "boolean" } }
+    },
+    "List": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "items", "maxItems"],
+      "properties": {
+        "type": { "const": "array" },
+        "items": { "$ref": "#/$defs/Type" },
+        "minItems": { "type": "integer", "minimum": 0 },
+        "maxItems": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x-document"],
+      "properties": {
+        "x-document": {
+          "description": "Any one JSON value, whose shape its reader knows.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxBytes"],
+          "properties": { "maxBytes": { "type": "integer", "minimum": 1 } }
+        }
+      }
+    },
+    "OneOf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["oneOf"],
+      "properties": {
+        "oneOf": {
+          "description": "One object of one member for each case, the member naming the case.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "allOf": [
+              { "$ref": "#/$defs/Object" },
+              {
+                "required": ["required"],
+                "properties": {
+                  "required": { "minItems": 1, "maxItems": 1 },
+                  "properties": { "minProperties": 1, "maxProperties": 1 }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "Admission": {
+      "description": "contracts/admission.json: how a request may be answered before the Gate.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$comment", "doors", "entries"],
+      "properties": {
+        "$comment": { "type": "string" },
+        "doors": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["route", "serves"],
+            "properties": { "route": { "$ref": "#/$defs/Route" }, "serves": { "type": "string" } }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "routes", "served_by", "decided_by", "origin", "ingress"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Z][A-Za-z]*$" },
+              "routes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Route" } },
+              "served_by": { "enum": ["emissary", "opus"] },
+              "decided_by": { "type": "string", "minLength": 1 },
+              "origin": { "enum": ["browser", "machine", null] },
+              "ingress": {
+                "anyOf": [
+                  { "type": "null" },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": { "enum": ["loopback", "proxy", "tunnel", "home_socket", "island"] }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "Route": { "type": "string", "pattern": "^(GET|POST) /[^ ]*$" }
+  }
+}

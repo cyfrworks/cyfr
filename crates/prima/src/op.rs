@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What an operation and a stream declare. The types themselves are
+//! generated into their owning crates from `contracts/catalog/`; these are
+//! the traits they implement and the declaration the Gate reads.
+
+use std::borrow::Cow;
+use std::fmt;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// The most bytes a catalog name spans.
+pub const MAX_NAME_BYTES: usize = 64;
+
+/// `family.action`, both lowercase words of letters, digits and `_`.
+fn is_name(text: &str) -> bool {
+    let word = |part: &str| {
+        part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    text.len() <= MAX_NAME_BYTES
+        && text
+            .split_once('.')
+            .is_some_and(|(family, action)| word(family) && word(action))
+}
+
+macro_rules! names {
+    ($($(#[$doc:meta])* $name:ident;)+) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(Cow<'static, str>);
+
+        impl $name {
+            /// A name the catalog declares, from generated code.
+            pub const fn declared(name: &'static str) -> Self {
+                Self(Cow::Borrowed(name))
+            }
+
+            /// The name a caller sent, or none when it is no catalog name.
+            /// That the catalog declares it is another question.
+            pub fn parse(text: &str) -> Option<Self> {
+                is_name(text).then(|| Self(Cow::Owned(text.to_owned())))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    )+};
+}
+
+names! {
+    /// An operation's name: `message.send`.
+    OpName;
+    /// A stream's name: `thread.events`.
+    StreamName;
+}
+
+/// Where a call comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Plane {
+    /// A person's session, device, key or channel.
+    External,
+    /// An open attempt of a run.
+    Run,
+    /// An open step of an Aqua turn.
+    Turn,
+}
+
+/// What an operation does to the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Effect {
+    Read,
+    Write,
+    Execute,
+    Destructive,
+    External,
+}
+
+/// Who may call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallerClass {
+    Anonymous,
+    /// A person who is present: a session or a device.
+    Person,
+    /// An API key or a paired channel.
+    Key,
+    /// A person or a key.
+    Any,
+}
+
+/// Whose rows a call reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScopeClass {
+    /// The caller's own athanor.
+    Athanor,
+    /// A shared thread the caller sits in.
+    Shared,
+    /// The caller's own thread or one they sit in, as the call names.
+    Thread,
+    /// The home, for an administrator.
+    Home,
+    None,
+}
+
+/// What a caller may do when an answer is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Replay {
+    /// Ask again.
+    Safe,
+    /// Ask again under the same idempotency key.
+    Keyed,
+    Never,
+}
+
+/// Whether an operation only takes authority away, and so stays admitted
+/// while storage is depleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reduces {
+    No,
+    Yes,
+    /// `system.settle` alone: the card and its verdict decide.
+    ByCard,
+}
+
+/// A row of the confirmation table: why a change needs its person's
+/// signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Fresh {
+    /// Entering, replacing or authorizing a credential.
+    CredentialEntry,
+    /// Pairing a chat channel.
+    ChannelPairing,
+}
+
+/// The argument that names what a call acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Resource {
+    pub arg: &'static str,
+    pub kind: &'static str,
+}
+
+/// The order a stream's items are sent in, beside other streams'.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Lane {
+    System,
+    Interactive,
+    Bulk,
+}
+
+/// What a stream carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StreamKind {
+    /// Facts in order, none dropped.
+    Journal,
+    /// Pieces of a value whose whole is a row, dropped under pressure.
+    Delta,
+    /// Raw bytes, dropped under pressure.
+    Bytes,
+}
+
+/// An operation as its catalog file declares it.
+#[derive(Debug)]
+pub struct OpDecl {
+    pub name: OpName,
+    pub owner: &'static str,
+    pub effect: Effect,
+    pub planes: &'static [Plane],
+    pub caller: CallerClass,
+    pub scope: ScopeClass,
+    pub kernel_only: bool,
+    pub requestable: bool,
+    pub fresh: Option<Fresh>,
+    pub replay: Replay,
+    pub reduces_authority: Reduces,
+    pub recorded: bool,
+    pub cli: bool,
+    pub mcp: bool,
+    pub resource: Option<Resource>,
+}
+
+/// A stream as its catalog file declares it.
+#[derive(Debug)]
+pub struct StreamDecl {
+    pub name: StreamName,
+    pub owner: &'static str,
+    pub lane: Lane,
+    pub kind: StreamKind,
+    /// How many items back a cursor may resume from.
+    pub replay_items: u32,
+    pub planes: &'static [Plane],
+    pub caller: CallerClass,
+    pub scope: ScopeClass,
+    pub kernel_only: bool,
+}
+
+/// A value outside the bounds its schema declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutOfBounds {
+    /// The member, as the schema names it.
+    pub field: &'static str,
+    pub rule: Bound,
+}
+
+/// Which bound a value is outside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    /// Fewer characters or items than it may have.
+    TooShort,
+    /// More characters or items than it may have.
+    TooLong,
+    TooSmall,
+    TooLarge,
+}
+
+/// Arguments that check themselves against their schema's bounds, once
+/// `serde` has read their shape.
+pub trait Bounded {
+    fn check(&self) -> Result<(), OutOfBounds>;
+}
+
+/// Characters, as JSON Schema counts a string's length.
+pub fn check_text(
+    field: &'static str,
+    text: &str,
+    min: usize,
+    max: usize,
+) -> Result<(), OutOfBounds> {
+    check_len(field, text.chars().count(), min, max)
+}
+
+pub fn check_len(
+    field: &'static str,
+    len: usize,
+    min: usize,
+    max: usize,
+) -> Result<(), OutOfBounds> {
+    if len < min {
+        return Err(OutOfBounds {
+            field,
+            rule: Bound::TooShort,
+        });
+    }
+    if len > max {
+        return Err(OutOfBounds {
+            field,
+            rule: Bound::TooLong,
+        });
+    }
+    Ok(())
+}
+
+pub fn check_integer(
+    field: &'static str,
+    value: i128,
+    min: i128,
+    max: i128,
+) -> Result<(), OutOfBounds> {
+    if value < min {
+        return Err(OutOfBounds {
+            field,
+            rule: Bound::TooSmall,
+        });
+    }
+    if value > max {
+        return Err(OutOfBounds {
+            field,
+            rule: Bound::TooLarge,
+        });
+    }
+    Ok(())
+}
+
+/// Reads an optional argument that is present: `null` is no way to omit
+/// one.
+pub fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// One operation of the catalog.
+pub trait Operation: Send + Sync + 'static {
+    const NAME: OpName;
+    const DECL: &'static OpDecl;
+    type Args: DeserializeOwned + Bounded + Send;
+    type Answer: Serialize + Send;
+}
+
+/// One stream of the catalog.
+pub trait Stream: Send + Sync + 'static {
+    const NAME: StreamName;
+    const DECL: &'static StreamDecl;
+    type Subject: DeserializeOwned + Bounded + Send;
+    type Item: Serialize + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_two_lowercase_words() {
+        for name in ["message.send", "shared_thread.add", "a.b2"] {
+            assert_eq!(OpName::parse(name).unwrap().as_str(), name);
+        }
+        let long = format!("a.{}", "b".repeat(MAX_NAME_BYTES));
+        for name in [
+            "",
+            "message",
+            "message.",
+            ".send",
+            "Message.send",
+            "a.b.c",
+            "a-b.c",
+            "1a.b",
+            &long,
+        ] {
+            assert_eq!(OpName::parse(name), None, "{name}");
+        }
+        assert_eq!(
+            OpName::parse("run.start"),
+            Some(OpName::declared("run.start"))
+        );
+    }
+
+    #[test]
+    fn text_is_bounded_in_characters() {
+        assert_eq!(check_text("a", "éé", 2, 2), Ok(()));
+        assert_eq!(
+            check_text("a", "ééé", 0, 2).unwrap_err().rule,
+            Bound::TooLong
+        );
+        // Two bytes, one character.
+        assert_eq!(
+            check_text("a", "é", 2, 9).unwrap_err().rule,
+            Bound::TooShort
+        );
+        assert_eq!(check_text("a", "", 1, 9).unwrap_err().rule, Bound::TooShort);
+        assert_eq!(
+            check_integer("a", -1, 0, 9).unwrap_err().rule,
+            Bound::TooSmall
+        );
+        assert_eq!(
+            check_integer("a", 10, 0, 9).unwrap_err().rule,
+            Bound::TooLarge
+        );
+    }
+}

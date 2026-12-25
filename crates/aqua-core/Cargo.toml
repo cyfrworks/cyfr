@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "aqua-core"
+description = "What a turn does next: a pure function of where it is and what happened"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+prima.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+prima = { workspace = true, features = ["testkit"] }

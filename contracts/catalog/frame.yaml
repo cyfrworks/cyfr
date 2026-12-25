@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: frame
+owner: compendium
+
+operations:
+  frame.open:
+    summary: Open a tincture.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # Without a version, the one that is active.
+        entry:
+          type: string
+          minLength: 5
+          maxLength: 200
+          x-rust: prima::EntryRef
+          examples: ["t:local.weather-lookup"]
+    answers:
+      opened:
+        type: object
+        additionalProperties: false
+        required: [frame, entry, path, title]
+        properties:
+          frame: { $ref: "#/$defs/FrameId" }
+          # The version it opened.
+          entry:
+            type: string
+            minLength: 5
+            maxLength: 200
+            x-rust: prima::EntryRef
+            examples: ["t:local.weather-lookup:0.5.0"]
+          # The page to load, under this home's own address.
+          path: { type: string, minLength: 1, maxLength: 512 }
+          title: { type: string, maxLength: 200 }
+    words:
+      title: Open
+      labels: { entry: Tincture }
+
+$defs:
+  FrameId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::FrameId
+    examples: [frm_01a09fee-045b-770b-b745-a62792bb8798]

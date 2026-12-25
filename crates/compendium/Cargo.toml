@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "compendium"
+description = "Entries, their versions and builds, and what a tincture's frame may do"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+testkit = ["sanctum/testkit"]
+
+[dependencies]
+arca.workspace = true
+prima.workspace = true
+sanctum.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+arca = { workspace = true, features = ["testkit"] }
+compendium = { workspace = true, features = ["testkit"] }
+static_assertions.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

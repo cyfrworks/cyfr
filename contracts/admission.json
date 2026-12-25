@@ -1,0 +1,58 @@
+{
+  "$comment": "How a request may be answered before the Gate, entry for entry: prima::AdmissionEntry names the same set, and a listener's routes are these or a door. `origin` is `browser` where a request must carry this home's exact Origin, `machine` where it may carry none, and null where no credential is read. `ingress` names the only listeners an entry answers on, or is null for every one.",
+  "doors": [
+    { "route": "POST /api/v2/call/<name>", "serves": "one operation" },
+    { "route": "POST /mcp", "serves": "one MCP message" },
+    { "route": "GET /sync", "serves": "the one WebSocket" }
+  ],
+  "entries": [
+    {
+      "name": "ShellAssets",
+      "routes": ["GET /", "GET /login", "GET /_k/<hash>.js", "GET /_app/<hash>/*"],
+      "served_by": "emissary",
+      "decided_by": "Nothing: the same bytes for everyone.",
+      "origin": null,
+      "ingress": null
+    },
+    {
+      "name": "SignIn",
+      "routes": ["POST /auth/sign-in"],
+      "served_by": "emissary",
+      "decided_by": "An account key's signature over this home's challenge.",
+      "origin": "browser",
+      "ingress": null
+    },
+    {
+      "name": "FrameAssets",
+      "routes": ["GET /_t/<frame_id>/*"],
+      "served_by": "emissary",
+      "decided_by": "The frame's live row, for that frame's own files. Cookies are not read.",
+      "origin": null,
+      "ingress": null
+    },
+    {
+      "name": "ChatSignature",
+      "routes": [],
+      "served_by": "emissary",
+      "decided_by": "The bridge's own authenticated connection to its platform.",
+      "origin": "machine",
+      "ingress": null
+    },
+    {
+      "name": "ChannelPairing",
+      "routes": [],
+      "served_by": "emissary",
+      "decided_by": "A one-use pairing code in a verified chat message.",
+      "origin": null,
+      "ingress": null
+    },
+    {
+      "name": "HostApi",
+      "routes": ["POST /host/v1/*"],
+      "served_by": "opus",
+      "decided_by": "The attempt's own keys, the opening it names and that opening's generation.",
+      "origin": "machine",
+      "ingress": ["island"]
+    }
+  ]
+}

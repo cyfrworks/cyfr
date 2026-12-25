@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: vault
+owner: sanctum
+
+operations:
+  # The kernel's secret form asks for this before it seals anything.
+  vault.intake:
+    summary: The key a new secret is sealed to, and whose vault it goes in.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: false
+    mcp: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      intake:
+        type: object
+        additionalProperties: false
+        required: [home, athanor, kid, public_key]
+        properties:
+          home: { $ref: "#/$defs/HomeId" }
+          athanor: { $ref: "#/$defs/AthanorId" }
+          kid: { $ref: "#/$defs/KeyId" }
+          # The uncompressed P-256 point, unpadded base64url.
+          public_key: { type: string, minLength: 87, maxLength: 87 }
+    words:
+      title: Add a credential
+
+  # The submit of that form. What the person signs is the digest of the
+  # binding these arguments spell, and the secret opens under no other.
+  vault.put:
+    summary: Store a credential, or replace what one holds.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: credential_entry
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: entry, kind: vault_entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry, revision, name, kind, destination, disclosable, sealed]
+      properties:
+        # The form makes a new entry's id, so that the secret is sealed for
+        # it before the home has heard of it.
+        entry: { $ref: "#/$defs/EntryId" }
+        revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        kind: { $ref: "#/$defs/CredentialKind" }
+        destination: { $ref: "#/$defs/Destination" }
+        disclosable: { type: boolean }
+        sealed: { $ref: "#/$defs/Sealed" }
+    answers:
+      stored:
+        type: object
+        additionalProperties: false
+        required: [entry, revision]
+        properties:
+          entry: { $ref: "#/$defs/EntryId" }
+          revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    words:
+      title: Store this credential
+      sentence: It is sent only to the addresses below, and nobody can read it back.
+      labels:
+        name: Name
+        kind: Kind
+        destination: Where it may be sent
+        disclosable: Whether code may see it
+
+$defs:
+  HomeId:
+    type: string
+    minLength: 16
+    maxLength: 16
+    x-rust: prima::HomeId
+    examples: [abcdefghijklmnop]
+  AthanorId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::AthanorId
+    examples: [ath_01a09fee-045b-770b-b745-a62792bb8798]
+  EntryId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
+  KeyId: { type: string, minLength: 1, maxLength: 64 }
+  CredentialKind: { type: string, enum: [api_key, chat] }
+  Destination:
+    type: object
+    additionalProperties: false
+    x-rust: prima::dest::Destination
+    required: [hosts, scheme, port, methods, paths]
+    properties:
+      hosts:
+        type: array
+        minItems: 1
+        maxItems: 16
+        items: { type: string, minLength: 1, maxLength: 255, examples: [api.example.com] }
+      scheme: { type: string, enum: [https, http] }
+      port: { type: integer, minimum: 1, maximum: 65535 }
+      methods:
+        type: array
+        minItems: 1
+        maxItems: 16
+        items: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+      paths:
+        type: array
+        maxItems: 16
+        items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
+  # HPKE's encapsulated key and ciphertext, each unpadded base64url.
+  Sealed:
+    type: object
+    additionalProperties: false
+    x-sealed: true
+    required: [kid, enc, ciphertext]
+    properties:
+      kid: { $ref: "#/$defs/KeyId" }
+      enc: { type: string, minLength: 87, maxLength: 87 }
+      ciphertext: { type: string, minLength: 22, maxLength: 24576 }
