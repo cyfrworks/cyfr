@@ -76,7 +76,33 @@ const ALONE: &[Alone] = &[
 
 /// Rules are tested with no runtime under them (VERIFICATION §4.1).
 const WITHOUT_RUNTIME: [&str; 2] = ["prima", "aqua-core"];
-const RUNTIME: &str = "tokio";
+const RUNTIMES: [&str; 9] = [
+    "async-executor",
+    "async-global-executor",
+    "async-std",
+    "compio",
+    "futures-executor",
+    "mio",
+    "monoio",
+    "smol",
+    "tokio",
+];
+
+/// Every crate waits for the two lowest, and for each macro that is run on
+/// them (VERIFICATION §2.1). serde's are the ones they have.
+const WITHOUT_MACROS: [&str; 2] = ["prima", "arca"];
+const MACRO_ENDINGS: [&str; 5] = ["-derive", "_derive", "-macro", "-macros", "_macros"];
+const MACROS: [&str; 7] = [
+    "async-trait",
+    "clap",
+    "darling",
+    "derive_more",
+    "strum",
+    "thiserror",
+    "tracing",
+];
+/// The features by which a crate brings its macros.
+const MACRO_FEATURES: [&str; 2] = ["derive", "macros"];
 
 fn row_of(member: &Member) -> Option<&'static Row> {
     TABLE.iter().find(|row| {
@@ -151,8 +177,14 @@ fn edge(
 
 /// What is wrong with a dependency on a crate of others.
 fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
-    if dependency.package == RUNTIME && WITHOUT_RUNTIME.contains(&&*member.name) {
-        return Some(format!("may not depend on {RUNTIME}: it has no runtime"));
+    let package = &*dependency.package;
+    if RUNTIMES.contains(&package) && WITHOUT_RUNTIME.contains(&&*member.name) {
+        return Some(format!("may not depend on {package}: it has no runtime"));
+    }
+    if WITHOUT_MACROS.contains(&&*member.name) && brings_macros(dependency) {
+        return Some(format!(
+            "may not depend on {package}'s macros: every crate waits for them"
+        ));
     }
     let (package, feature, owners) = ALONE.iter().find(|(package, feature, _)| {
         dependency.package == *package
@@ -168,6 +200,18 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     Some(format!(
         "may not depend on {package}{feature}: {owners} alone may"
     ))
+}
+
+/// Whether a build of the crate runs macros of `dependency`'s, beside serde's.
+fn brings_macros(dependency: &Dependency) -> bool {
+    let package = &*dependency.package;
+    dependency.kind != Kind::Development
+        && !package.starts_with("serde")
+        && (MACROS.contains(&package)
+            || MACRO_ENDINGS.iter().any(|end| package.ends_with(end))
+            || MACRO_FEATURES
+                .iter()
+                .any(|feature| dependency.features.contains(*feature)))
 }
 
 #[cfg(test)]
@@ -320,10 +364,55 @@ mod tests {
             has("teller", server),
             ["teller may not depend on hyper's server: emissary alone may"]
         );
-        assert_eq!(
-            has("aqua-core", "tokio = '1'"),
-            ["aqua-core may not depend on tokio: it has no runtime"]
-        );
+    }
+
+    #[test]
+    fn a_crate_of_rules_has_no_runtime() {
+        for name in WITHOUT_RUNTIME {
+            for runtime in RUNTIMES {
+                // Not for its tests either.
+                for table in ["build-dependencies", "target.x.dev-dependencies"] {
+                    let line = format!("[{table}]\n{runtime} = '1'");
+                    assert_eq!(
+                        with("runtime", &[(name, &line)]),
+                        [format!(
+                            "{name} may not depend on {runtime}: it has no runtime"
+                        )]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lowest_crate_runs_no_macros_but_serdes() {
+        for name in WITHOUT_MACROS {
+            let has =
+                |table: &str, line: &str| with("macros", &[(name, &format!("[{table}]\n{line}"))]);
+            for (line, package) in [
+                ("thiserror = '2'", "thiserror"),
+                (
+                    "e = { package = 'zeroize_derive', version = '1' }",
+                    "zeroize_derive",
+                ),
+                (
+                    "zeroize = { version = '1', features = ['derive'] }",
+                    "zeroize",
+                ),
+            ] {
+                assert_eq!(
+                    has("build-dependencies", line),
+                    [format!(
+                        "{name} may not depend on {package}'s macros: every crate waits for them"
+                    )]
+                );
+                assert!(has("target.x.dev-dependencies", line).is_empty());
+            }
+            let serde = "serde = { version = '1', features = ['derive'] }";
+            assert!(has("build-dependencies", serde).is_empty());
+        }
+        let line = "[build-dependencies]\nthiserror = '2'";
+        assert!(with("macros", &[("sanctum", line)]).is_empty());
     }
 
     #[test]

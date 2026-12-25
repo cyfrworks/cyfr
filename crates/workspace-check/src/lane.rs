@@ -214,6 +214,9 @@ pub fn judge(
     generator.run(&["check"])?;
     let tree = Tree::read(root, changes)?;
     let mut verdict = Verdict::default();
+    if changes.paths.is_empty() {
+        verdict.add("the change", Lane::Fast, "it leaves every file as it was");
+    }
     for path in &changes.paths {
         let (lane, why) = tree.place(path);
         verdict.add(path, lane, why);

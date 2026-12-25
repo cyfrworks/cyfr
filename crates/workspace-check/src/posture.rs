@@ -80,7 +80,7 @@ fn inherits_lints(member: &Member) -> bool {
 
 /// The roots of the library and the programs of `member`: what a release
 /// has, and where each says for itself what it forbids and refuses.
-fn roots(root: &Path, member: &Member) -> Result<BTreeSet<String>, String> {
+pub fn roots(root: &Path, member: &Member) -> Result<BTreeSet<String>, String> {
     let folder = &member.folder;
     let given = |target: &Value| {
         let path = target.get("path").and_then(Value::as_str)?;
@@ -158,7 +158,7 @@ fn refuses_release(item: &Item) -> bool {
         && each.iter().any(is_release)
 }
 
-fn is_testkit(meta: &Meta) -> bool {
+pub fn is_testkit(meta: &Meta) -> bool {
     let Meta::NameValue(pair) = meta else {
         return false;
     };

@@ -439,3 +439,32 @@ fn files_can_be_named_and_nothing_is_no_change() {
     assert_eq!(both.status.code(), Some(64));
     std::fs::remove_file(&listed).unwrap();
 }
+
+#[test]
+fn a_branch_that_leaves_every_file_as_it_was_is_fast_and_needs_nothing() {
+    let repository = Repository::new("nothing");
+    let generator = contracts_gen().to_str().unwrap();
+    let ask =
+        |check: &str| repository.check(&[check, "--base", "main", "--contracts-gen", generator]);
+    // Nothing is committed since, so nothing was compared.
+    for check in ["lane", "affected"] {
+        let ran = ask(check);
+        assert_eq!(ran.status.code(), Some(1), "{check}");
+        assert!(stderr(&ran).contains("nothing is changed"));
+    }
+    let lib = "crates/aqua/src/lib.rs";
+    repository.edit(lib, "Aqua.", "Your Aqua.");
+    repository.commit();
+    repository.edit(lib, "Your Aqua.", "Aqua.");
+    repository.commit();
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fast\n");
+    assert!(
+        why.starts_with("fast      the change: it leaves every file as it was\n"),
+        "{why}"
+    );
+    assert_eq!(stdout(&ask("affected")), "changed=\npackages=\nsuites=\n");
+    // One that is not committed yet is a change like any other.
+    repository.write("somewhere/new.txt", "x");
+    assert_eq!(repository.lane().0, "fortress\n");
+}
