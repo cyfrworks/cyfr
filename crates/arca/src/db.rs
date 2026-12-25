@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use rusqlite::config::DbConfig;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::hooks::Authorization;
+use rusqlite::wal::CheckpointMode;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Statement, ffi};
 
 use crate::error::StoreError;
@@ -31,6 +32,8 @@ const PRAGMAS: &[(&str, &str, &str)] = &[
     ("trusted_schema", "OFF", "0"),
     ("secure_delete", "ON", "1"),
     ("temp_store", "MEMORY", "2"),
+    // SQLite folds nothing by itself: `Engine::fold` does, in its turn.
+    ("wal_autocheckpoint", "0", "0"),
 ];
 
 /// Where a connection's rows are.
@@ -203,6 +206,25 @@ impl Db {
             self.wires.micros().saturating_add(budget)
         });
         self.wires.deadline.store(deadline, Ordering::Relaxed);
+    }
+
+    /// Whether what runs is past its time. SQLite looks once in many steps
+    /// of a statement, however often that is run. It does not know of what
+    /// was done beside its statements.
+    pub(crate) fn late(&self) -> bool {
+        self.wires.micros() >= self.wires.deadline.load(Ordering::Relaxed)
+    }
+
+    /// Folds the journal into the file and empties it. Where a snapshot
+    /// still needs some of it, as much is folded as can be and the rest is
+    /// left. It waits for nobody.
+    pub(crate) fn fold(&self) -> rusqlite::Result<()> {
+        self.conn.busy_timeout(Duration::ZERO)?;
+        let folded = self.under(Mode::Own, None, |conn| {
+            conn.wal_checkpoint_v2(Some("main"), CheckpointMode::TRUNCATE)
+        });
+        self.conn.busy_timeout(PATIENCE)?;
+        folded.map(drop)
     }
 
     /// Whether a transaction is open. SQLite ends one by itself when a

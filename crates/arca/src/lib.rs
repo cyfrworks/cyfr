@@ -31,6 +31,7 @@ mod store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 mod tx;
+mod wait;
 mod witness;
 
 pub use blob::{BlobRef, Blobs, Charge, HolderId, Quota, StagedBlob};

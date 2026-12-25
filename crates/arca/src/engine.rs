@@ -4,10 +4,11 @@
 //! A connection that belongs to an opening. Every transaction of it begins
 //! by reading that the opening still holds the home.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use crate::event::{Head, OutboxRecord};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
 use crate::plan::{Plan, Plans};
-use crate::schema::{RELEASE, millis};
+use crate::schema::{RELEASE, number};
 use crate::store::{OpeningId, WallTime};
 use crate::tx::{Changed, Params, Purged, ReadTx, Row, Value, WriteTx};
 
@@ -47,11 +48,31 @@ impl Heads {
     }
 }
 
-/// The lock on the home's folder. It is let go of when its file closes,
-/// however the process ends.
-pub(crate) struct FolderLock {
-    pub(crate) file: File,
-    pub(crate) held: bool,
+/// How long the journal grows before it is folded into the file.
+const LONG_JOURNAL: u64 = 4 * 1024 * 1024;
+
+/// The folder a home is in, as its writer has it.
+pub(crate) struct Folder {
+    /// Whoever holds its lock has the folder. It is let go of when the file
+    /// closes, however the process ends.
+    pub(crate) lock: File,
+    pub(crate) held: Cell<bool>,
+    pub(crate) journal: PathBuf,
+}
+
+impl Folder {
+    /// Holds the folder if nobody else does. An opening that took the home
+    /// from one that stopped answering gets it once that one is gone.
+    pub(crate) fn hold(&self) -> bool {
+        self.held
+            .set(self.held.get() || self.lock.try_lock().is_ok());
+        self.held.get()
+    }
+
+    fn journal_is_long(&self) -> bool {
+        let journal = self.journal.metadata();
+        journal.is_ok_and(|journal| journal.len() >= LONG_JOURNAL)
+    }
 }
 
 /// Whose rows a transaction is at.
@@ -94,7 +115,13 @@ pub(crate) struct Engine {
     /// How long a transaction may run.
     pub(crate) budget: Option<Duration>,
     /// The writer's alone, unless its rows are of this process.
-    pub(crate) lock: Option<RefCell<FolderLock>>,
+    pub(crate) folder: Option<Folder>,
+    /// How often in a row each consumer failed at the record it is owed.
+    pub(crate) failures: RefCell<HashMap<&'static str, u32>>,
+    /// Whether it committed since it was last asked about its journal, and
+    /// whether a fold of that is already waiting its turn.
+    pub(crate) wrote: Cell<bool>,
+    pub(crate) folding: Cell<bool>,
     /// Why the transaction that is open can come to nothing any more.
     pub(crate) broken: RefCell<Option<StoreError>>,
 }
@@ -150,11 +177,11 @@ pub(crate) fn write_lease(db: &Db, lease: &Lease) -> rusqlite::Result<()> {
          expires_wall_ms = excluded.expires_wall_ms, release = excluded.release",
         params![
             lease.holder.map(|holder| holder.to_string()),
-            millis(lease.generation.get()),
-            millis(lease.fence),
+            number(lease.generation.get())?,
+            number(lease.fence)?,
             lease.boot_id,
-            millis(lease.expires_boot_ms),
-            millis(lease.expires_wall_ms),
+            number(lease.expires_boot_ms)?,
+            number(lease.expires_wall_ms)?,
             RELEASE,
         ],
     )?;
@@ -168,14 +195,42 @@ pub(crate) fn read_home(db: &Db) -> rusqlite::Result<Option<HomeId>> {
 }
 
 impl Engine {
-    /// Runs `work` as one transaction, which stays if it answers so.
-    pub(crate) fn write(
+    /// Runs `f` as one transaction. It stays if `f` answers `Ok` in time.
+    pub(crate) fn transact<T, E: From<StoreError>>(
         &self,
-        work: &mut dyn FnMut(&WriteTx<'_>) -> bool,
-    ) -> Result<(), StoreError> {
+        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let (mut f, mut came_to) = (Some(f), None);
+        self.write(&mut |tx| {
+            came_to = f.take().map(|f| f(tx));
+            matches!(came_to, Some(Ok(_)))
+        })?;
+        came_to.unwrap_or_else(|| Err(StoreError::Internal.into()))
+    }
+
+    /// Runs `f` on one snapshot.
+    pub(crate) fn look<T, E: From<StoreError>>(
+        &self,
+        f: impl for<'x> FnOnce(&ReadTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let (mut f, mut came_to) = (Some(f), None);
+        self.read(&mut |tx| came_to = f.take().map(|f| f(tx)))?;
+        came_to.unwrap_or_else(|| Err(StoreError::Internal.into()))
+    }
+
+    /// Runs `work` as one transaction, which stays if it answers so.
+    fn write(&self, work: &mut dyn FnMut(&WriteTx<'_>) -> bool) -> Result<(), StoreError> {
         self.begin("BEGIN IMMEDIATE")?;
         let tx = WriteTx::begin(self);
-        let kept = self.guarded(|| work(&tx)).and_then(|keep| {
+        let worked = || {
+            let keep = work(&tx);
+            // What it did between two statements took time as well.
+            if keep && self.db.late() {
+                self.broken.replace(Some(StoreError::Timeout));
+            }
+            keep
+        };
+        let kept = self.guarded(worked).and_then(|keep| {
             if keep {
                 self.commit()?;
             }
@@ -191,7 +246,7 @@ impl Engine {
     }
 
     /// Runs `work` on one snapshot.
-    pub(crate) fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
+    fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
         let read = self.guarded(|| work(&ReadTx::begin(self)));
         self.rollback();
@@ -236,6 +291,7 @@ impl Engine {
 
     fn commit(&self) -> Result<(), StoreError> {
         let committed = self.db.run("COMMIT", []);
+        self.wrote.set(true);
         committed.map(drop).map_err(|why| failed("commit", &why))
     }
 
@@ -246,6 +302,11 @@ impl Engine {
         if self.db.in_transaction() {
             let _ = self.db.run("ROLLBACK", []);
         }
+    }
+
+    /// Fails once nothing more can come of the transaction that is open.
+    fn going(&self) -> Result<(), StoreError> {
+        self.broken.borrow().clone().map_or(Ok(()), Err)
     }
 
     /// `why` the statement failed. Once SQLite has ended the transaction,
@@ -264,9 +325,7 @@ impl Engine {
         statement: &'static str,
         run: impl FnOnce(&Db) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        if let Some(why) = self.broken.borrow().clone() {
-            return Err(why);
-        }
+        self.going()?;
         run(&self.db).map_err(|why| self.broke(statement, &why))
     }
 
@@ -297,9 +356,7 @@ impl Engine {
         each: &mut dyn FnMut(&Row<'_>) -> Result<(), StoreError>,
     ) -> Result<Changed, StoreError> {
         let name = plan.statement.name;
-        if let Some(why) = self.broken.borrow().clone() {
-            return Err(why);
-        }
+        self.going()?;
         if !place.admits(plan.reach) {
             let why = format!("it reaches {:?} and is run at {place:?}", plan.reach);
             return Err(defect(name, &why));
@@ -358,9 +415,9 @@ impl Engine {
                     scope.map(|scope| scope.to_string()),
                     kind,
                     record.source_id,
-                    millis(record.source_revision.0),
+                    number(record.source_revision.0)?,
                     record.payload.to_string(),
-                    millis(now.0),
+                    number(now.0)?,
                 ],
             )?;
             Ok(Seq(db.last_rowid().unsigned_abs()))
@@ -388,9 +445,7 @@ impl Engine {
                 if left == 0 {
                     return Ok(Purged::More);
                 }
-                if let Some(why) = self.broken.borrow().clone() {
-                    return Err(why);
-                }
+                self.going()?;
                 let mode = Mode::Change(domain);
                 let gone = self.db.under(mode, Some(&whose), |conn| {
                     conn.prepare_cached(&purge.sql)?.execute([left])
@@ -405,10 +460,11 @@ impl Engine {
         Ok(Purged::Done)
     }
 
-    /// Holds the home from `asked` on, if it is still this opening's.
-    pub(crate) fn renew(&self, asked: u64) -> Result<(), StoreError> {
-        if let Some(lock) = &self.lock {
-            lock.borrow_mut().hold();
+    /// Holds the home from `asked` on, if it is still this opening's, and
+    /// says until when.
+    pub(crate) fn renew(&self, asked: u64) -> Result<u64, StoreError> {
+        if let Some(folder) = &self.folder {
+            folder.hold();
         }
         self.lease(|lease, here| {
             let here = Here {
@@ -421,38 +477,51 @@ impl Engine {
 
     /// Lets the home go. Whoever opens it next need not wait.
     pub(crate) fn release(&self) -> Result<(), StoreError> {
-        self.lease(|lease, _| lease.released())
+        self.lease(|lease, _| lease.released()).map(drop)
     }
 
-    fn lease(&self, next: impl FnOnce(&Lease, Here) -> Lease) -> Result<(), StoreError> {
+    /// Whether the journal grew long by what was just written, and nobody
+    /// was told so yet.
+    pub(crate) fn owes_a_fold(&self) -> bool {
+        let long = |folder: &Folder| folder.journal_is_long();
+        self.wrote.take()
+            && !self.folding.get()
+            && self.folder.as_ref().is_some_and(long)
+            && !self.folding.replace(true)
+    }
+
+    /// Folds the journal into the file, while the home is this opening's:
+    /// whoever has it next has the journal too. This is the one place that
+    /// does, and what does not fold now does after a later write.
+    pub(crate) fn fold(&self) {
+        self.folding.set(false);
+        if self.begin("BEGIN DEFERRED").is_ok() {
+            self.rollback();
+            let _ = self.db.fold();
+        }
+    }
+
+    /// Writes the lease as `next` has it, and says until when it is held.
+    fn lease(&self, next: impl FnOnce(&Lease, Here) -> Lease) -> Result<u64, StoreError> {
         self.begin("BEGIN IMMEDIATE")?;
         let here = here(&*self.times, false);
-        let now = millis(here.wall_ms);
+        let now = here.wall_ms;
         let written = read_lease(&self.db).and_then(|lease| {
             // `begin` read that there is one.
             let lease = next(&read_back(lease.ok_or(()))?, here);
             write_lease(&self.db, &lease)?;
             if lease.holder.is_none() {
-                self.db
-                    .run("UPDATE server_meta SET last_close = ? WHERE id = 1", [now])?;
+                let close = "UPDATE server_meta SET last_close = ? WHERE id = 1";
+                self.db.run(close, [number(now)?])?;
             }
-            Ok(())
+            Ok(lease.until())
         });
         let ended = written.map_err(|why| failed("leases", &why));
-        let ended = ended.and_then(|()| self.commit());
+        let ended = ended.and_then(|until| self.commit().map(|()| until));
         if ended.is_err() {
             self.rollback();
         }
         ended
-    }
-}
-
-impl FolderLock {
-    /// Holds the folder if nobody else does. An opening that took the home
-    /// from one that stopped answering gets it once that one is gone.
-    pub(crate) fn hold(&mut self) -> bool {
-        self.held = self.held || self.file.try_lock().is_ok();
-        self.held
     }
 }
 

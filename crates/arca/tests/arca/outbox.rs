@@ -275,19 +275,157 @@ async fn a_consumer_takes_what_comes_until_it_is_told_to_stop() {
     soon(consuming).await.unwrap();
 }
 
+/// Whatever a consumer waits for: a record, or the time to try one again.
 #[tokio::test]
 async fn a_consumer_stops_with_the_home() {
+    let clock = testkit::clock();
+    for (payload, seen) in [
+        (None, 0),
+        (Some(serde_json::json!({})), 1),
+        (Some(serde_json::json!({"do": "fail"})), 0),
+    ] {
+        let folder = Folder::new();
+        let in_a_file = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+        let in_memory = home(&clock).await;
+        for opening in [in_a_file, in_memory] {
+            let (_stop, token) = Token::new();
+            if let Some(payload) = payload.clone() {
+                owe(&opening.store, "a", payload).await.unwrap();
+            }
+            let store = opening.store.clone();
+            let consuming =
+                tokio::spawn(async move { store.consume(Arc::new(Copier), token).await });
+            // Until it is through with what there is, it is not idle.
+            while standing(&opening.store).await.1.unwrap_or(0) < seen {
+                tokio::task::yield_now().await;
+            }
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(!consuming.is_finished());
+            opening.lease.release().await.unwrap();
+            soon(consuming).await.unwrap();
+        }
+    }
+}
+
+/// Fails when its script says so, whichever record it is handed.
+struct Scripted(std::sync::Mutex<Vec<bool>>);
+
+impl Consumer for Scripted {
+    type Domain = NoteTables;
+    const SPEC: ConsumerSpec = Copier::SPEC;
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let grant = testkit::athanor(tx, ids().0);
+        add(&tx.athanor(&grant), record.seq().0 as i64, "it was done")?;
+        let fails = self.0.lock().unwrap().pop();
+        match fails {
+            Some(true) => Err(StoreError::Internal.into()),
+            Some(false) | None => Ok(Reaction::Done),
+        }
+    }
+}
+
+/// The tenth failure and a success of the same record, asked for at once.
+/// The first of them decides, and the other finds it decided.
+#[tokio::test]
+async fn a_record_is_not_both_passed_and_given_up_on() {
     let (folder, clock) = (Folder::new(), testkit::clock());
     let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
-    let (_stop, token) = Token::new();
-    // It fails, and waits to try again when the home is let go.
-    owe(&opening.store, "a", serde_json::json!({"do": "fail"}))
-        .await
-        .unwrap();
-    let store = opening.store.clone();
-    let consuming = tokio::spawn(async move { store.consume(Arc::new(Copier), token).await });
-    opening.lease.release().await.unwrap();
-    soon(consuming).await.unwrap();
+    let store = admitted(opening).await.store;
+    let seq = owe(&store, "a", serde_json::json!({})).await.unwrap();
+    // Popped from the end: ten failures, and all is well after them.
+    let consumer = Arc::new(Scripted(vec![true; MAX_FAILURES as usize].into()));
+    for times in 1..MAX_FAILURES {
+        let failed = store.deliver(&consumer).await;
+        assert_eq!(failed, Ok(Delivery::Failed(seq, times)));
+    }
+    let both = tokio::join!(store.deliver(&consumer), store.deliver(&consumer));
+    assert_eq!(both, (Ok(Delivery::Parked(seq)), Ok(Delivery::Idle)));
+    assert_eq!(
+        standing(&store).await,
+        (vec![], Some(seq.0 as i64), vec![seq.0 as i64])
+    );
+}
+
+/// Many at once, over records of which every third fails for good: each is
+/// done once or given up on once, and never both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn however_many_deliver_at_once_each_record_ends_one_way() {
+    /// Fails at every third record, whoever delivers it.
+    struct Thirds;
+    impl Consumer for Thirds {
+        type Domain = NoteTables;
+        const SPEC: ConsumerSpec = Copier::SPEC;
+        fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+            let grant = testkit::athanor(tx, ids().0);
+            add(&tx.athanor(&grant), record.seq().0 as i64, "it was done")?;
+            if record.seq().0 % 3 == 0 {
+                return Err(StoreError::Internal.into());
+            }
+            Ok(Reaction::Done)
+        }
+    }
+    const RECORDS: i64 = 12;
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let store = admitted(opening).await.store;
+    for record in 0..RECORDS {
+        owe(&store, &record.to_string(), serde_json::json!({}))
+            .await
+            .unwrap();
+    }
+    let consumer = Arc::new(Thirds);
+    let deliverers = (0..8).map(|_| {
+        let (store, consumer) = (store.clone(), consumer.clone());
+        tokio::spawn(async move {
+            let mut ended = Vec::new();
+            loop {
+                match store.deliver(&consumer).await.unwrap() {
+                    Delivery::Idle => return ended,
+                    Delivery::Passed(seq) => ended.push((seq.0 as i64, true)),
+                    Delivery::Parked(seq) => ended.push((seq.0 as i64, false)),
+                    Delivery::Failed(..) | Delivery::Again(_) => {}
+                }
+            }
+        })
+    });
+    let mut ended = Vec::new();
+    for deliverer in deliverers.collect::<Vec<_>>() {
+        ended.extend(soon(deliverer).await.unwrap());
+    }
+    ended.sort();
+    let each: Vec<_> = (1..=RECORDS).map(|seq| (seq, seq % 3 != 0)).collect();
+    assert_eq!(ended, each);
+    let of = |well: bool| {
+        let these = each.iter().filter(|(_, it)| *it == well);
+        these.map(|(seq, _)| *seq).collect::<Vec<_>>()
+    };
+    assert_eq!(standing(&store).await, (of(true), Some(RECORDS), of(false)));
+}
+
+/// Two revisions past what SQLite keeps are not one.
+#[tokio::test]
+async fn a_revision_that_cannot_be_kept_is_refused() {
+    let store = home(&testkit::clock()).await.store;
+    let last = i64::MAX.unsigned_abs();
+    let emit = |revision| {
+        store.write(Lane::Normal, move |tx| {
+            let record = OutboxRecord {
+                source_revision: Revision(revision),
+                ..changed("a", serde_json::json!({}))
+            };
+            tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)
+        })
+    };
+    assert_eq!(emit(last).await, Ok(Seq(1)));
+    for past in [last + 1, last + 2, u64::MAX] {
+        assert_eq!(emit(past).await, Err(StoreError::Internal), "{past}");
+    }
+    let copier = Arc::new(Copier);
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(Seq(1))));
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Idle));
 }
 
 #[tokio::test]

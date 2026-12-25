@@ -48,7 +48,8 @@ async fn a_transaction_stays_whole_or_not_at_all() {
     assert_eq!(seen(&store).await, Ok(vec![3]));
 }
 
-/// The one test that waits: a transaction has a quarter of a second.
+/// The one test that waits: a transaction has a quarter of a second, for
+/// all it does.
 #[tokio::test]
 async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     enum Endless {}
@@ -96,8 +97,37 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     let read = store.read(|tx| tx.home::<Endless>().one::<Num>(ALL, ()));
     assert_eq!(read.await, Err(StoreError::Timeout));
     assert!(began.elapsed() < Duration::from_secs(10));
-    let left = store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
-    assert_eq!(left.await, Ok(Some(Num(0))));
+    // Nor does one that asks for a little at a time, over and over.
+    let many = store.write(Lane::Normal, |tx| {
+        let rows = tx.home::<Endless>();
+        for n in 1.. {
+            rows.run(GROW, [("n", Value::Integer(n))])?;
+        }
+        Ok::<_, StoreError>(())
+    });
+    assert_eq!(soon(many).await, Err(StoreError::Timeout));
+    // SQLite sees nothing of this one, which says that all went well.
+    const GREW: Head = Head::new("endless.grew");
+    let heard = store.signal(GREW);
+    let slow = |waits: Duration| {
+        store.write(Lane::Normal, move |tx| {
+            let rows = tx.home::<Endless>();
+            rows.run(GROW, one)?;
+            rows.signal(GREW);
+            std::thread::sleep(waits);
+            Ok::<_, StoreError>(())
+        })
+    };
+    assert_eq!(
+        slow(Duration::from_millis(260)).await,
+        Err(StoreError::Timeout)
+    );
+    assert_eq!(*heard.borrow(), 0);
+    let left = || store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
+    assert_eq!(left().await, Ok(Some(Num(0))));
+    // The control: the same in time.
+    assert_eq!(slow(Duration::ZERO).await, Ok(()));
+    assert_eq!((left().await, *heard.borrow()), (Ok(Some(Num(1))), 1));
     opening.lease.release().await.unwrap();
 }
 
@@ -153,5 +183,123 @@ async fn a_snapshot_stays_as_it_was_while_others_write() {
     assert_eq!(seen(&store).await, Ok(vec![1, 2]));
     wrote.send(()).unwrap();
     assert_eq!(snapshot.await.unwrap(), Ok((vec![1], vec![1])));
+    opening.lease.release().await.unwrap();
+}
+
+/// How long the journal may be before it is folded into the file.
+const LONG: u64 = 4 * 1024 * 1024;
+
+/// Offers with a body long enough that a few make the journal long.
+fn offers(tx: &WriteTx<'_>, numbers: std::ops::Range<i64>) -> Result<(), StoreError> {
+    let (_, thread, person) = ids();
+    let seat = testkit::seated(tx, thread, person);
+    let rows = tx.shared(&seat);
+    let long = "x".repeat(256 * 1024);
+    for number in numbers {
+        let offer = [
+            ("offer", Value::Integer(number)),
+            ("sender", Value::Text(&long)),
+            ("recipient", Value::Text(&person.to_string())),
+        ];
+        rows.run(OFFER, offer)?;
+    }
+    Ok(())
+}
+
+/// Offers of which each is looked for by its number alone.
+async fn offered(store: &Store) -> usize {
+    let (_, thread, person) = ids();
+    let read = store.read(move |tx| {
+        let seat = testkit::seated(tx, thread, person);
+        tx.shared(&seat).many::<_, Num>(OFFERS, ())
+    });
+    read.await.unwrap().len()
+}
+
+#[tokio::test]
+async fn the_journal_is_folded_in_its_turn_and_lets_the_lease_past() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let store = opening.store.clone();
+    let [file, journal] = ["home.db", "home.db-wal"].map(|name| folder.join(name));
+    let length = move || journal.metadata().unwrap().len();
+    let few = store.write(Lane::Normal, |tx| offers(tx, 0..8));
+    few.await.unwrap();
+    let before = length();
+    assert!((2 * 1024 * 1024..LONG).contains(&before), "{before}");
+
+    let (free, held) = mpsc::channel::<()>();
+    let (at_work, working) = tokio::sync::oneshot::channel();
+    let grows = store.write(Lane::Normal, move |tx| {
+        at_work.send(()).unwrap();
+        held.recv().unwrap();
+        offers(tx, 8..24)
+    });
+    let seen = length.clone();
+    let asks = async {
+        working.await.unwrap();
+        // Asked for while that is at work, and so before the fold it leads
+        // to.
+        let urgent = store.write(Lane::Control, move |_| {
+            Ok::<_, StoreError>((seen(), file.metadata().unwrap().len()))
+        });
+        let frees = async { free.send(()).unwrap() };
+        tokio::join!(urgent, frees).0
+    };
+    let (grown, at_urgent) = tokio::join!(grows, asks);
+    grown.unwrap();
+    let (journal, file) = at_urgent.unwrap();
+    assert!(journal >= LONG && file < 1024 * 1024, "{journal} {file}");
+    // What comes after it finds the journal empty, and every row there.
+    let seen = length.clone();
+    let after = store.write(Lane::Normal, move |_| Ok::<_, StoreError>(seen()));
+    assert_eq!(after.await, Ok(0));
+    assert_eq!(offered(&store).await, 24);
+    assert!(folder.join("home.db").metadata().unwrap().len() > 6 * 1024 * 1024);
+    opening.lease.release().await.unwrap();
+}
+
+/// A snapshot needs the journal as it was when it began.
+#[tokio::test]
+async fn a_long_snapshot_holds_up_the_fold_and_not_the_writer() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let store = opening.store.clone();
+    let journal = folder.join("home.db-wal");
+    let length = || journal.metadata().unwrap().len();
+    let (free, held) = mpsc::channel::<()>();
+    let (began, reading) = tokio::sync::oneshot::channel();
+    let reader = store.clone();
+    let snapshot = tokio::spawn(async move {
+        let read = reader.read(move |tx| {
+            let (_, thread, person) = ids();
+            let seat = testkit::seated(tx, thread, person);
+            let rows = tx.shared(&seat);
+            let first = rows.many::<_, Num>(OFFERS, ())?.len();
+            began.send(()).unwrap();
+            held.recv().unwrap();
+            Ok::<_, StoreError>((first, rows.many::<_, Num>(OFFERS, ())?.len()))
+        });
+        read.await
+    });
+    reading.await.unwrap();
+    for batch in 0..3 {
+        let grows = store.write(Lane::Normal, move |tx| {
+            offers(tx, batch * 10..batch * 10 + 10)
+        });
+        grows.await.unwrap();
+    }
+    assert!(length() >= LONG);
+    free.send(()).unwrap();
+    assert_eq!(snapshot.await.unwrap(), Ok((0, 0)));
+    // The next write that is kept finds it long still. The fold is asked for
+    // once that has answered, so the one after it may come before the fold,
+    // and the third does not.
+    for _ in 0..3 {
+        let next = store.write(Lane::Normal, |tx| Ok::<_, StoreError>(tx.now()));
+        next.await.unwrap();
+    }
+    assert_eq!(offered(&store).await, 30);
+    assert!(length() < LONG, "{}", length());
     opening.lease.release().await.unwrap();
 }

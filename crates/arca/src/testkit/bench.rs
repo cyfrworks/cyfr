@@ -3,14 +3,16 @@
 
 //! Trying what a domain declared, on rows that are the same in every scope
 //! but for whose they are: a statement that shows, counts or changes one of
-//! another scope comes to something else once that scope is there.
+//! another scope comes to something else once that scope is there. Two that
+//! fail alike come to the same too, so each must also once do what it says.
 
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use prima::{AthanorId, PersonId, ScopeId, SharedThreadId};
 
 use super::{clock, terms, told};
-use crate::domain::{DomainSpec, Table};
+use crate::domain::{DomainSpec, Shape, Statement, Table};
 use crate::engine::{Engine, Place};
 use crate::error::StoreError;
 use crate::guard::{Reach, owner};
@@ -20,13 +22,24 @@ use crate::schema::{self, Column};
 use crate::sql;
 use crate::tx::{Params, Purged, Value};
 
-/// What each parameter is, one after the other. The rows hold 1 and 2.
-const VALUES: [Value<'_>; 4] = [
-    Value::Integer(0),
-    Value::Integer(1),
-    Value::Text("1"),
-    Value::Null,
+/// What a statement is given, one after the other. The rows hold 1 and 2.
+const TRIES: [Give; 6] = [
+    // As its columns hold them: a row that is there, and one that is not.
+    Give::Fitting(1),
+    Give::Fitting(3),
+    Give::Same(Value::Integer(0)),
+    Give::Same(Value::Integer(1)),
+    Give::Same(Value::Text("1")),
+    Give::Same(Value::Null),
 ];
+
+#[derive(Clone, Copy)]
+enum Give {
+    /// This number, in the kind of the column each parameter is named for.
+    Fitting(u8),
+    /// This for each of them.
+    Same(Value<'static>),
+}
 
 /// Runs every statement of `spec` as `testkit::check` says, in homes on
 /// which `after` was run once they were open.
@@ -34,9 +47,13 @@ pub(super) fn compare(spec: DomainSpec, after: &str) -> Result<(), String> {
     let [mine, other] = [1, 2].map(|it| ScopeId::Athanor(AthanorId::mint(1, [it; 10])));
     let [thread, beside] = [3, 4].map(|it| ScopeId::Shared(SharedThreadId::mint(1, [it; 10])));
     let person = PersonId::mint(1, [5; 10]);
+    // Each statement of the domain, once it was run anywhere, and why it
+    // failed if it always did.
+    let mut ran: BTreeMap<&str, Option<StoreError>> = BTreeMap::new();
     for (place, scopes) in [
         (Place::Athanor(mine), [mine, other, thread, beside]),
         (Place::Shared(thread, person), [thread, beside, mine, other]),
+        (Place::Security, [mine, other, thread, beside]),
     ] {
         let alone = Bench::of(spec, &scopes[..1])?;
         let crowded = Bench::of(spec, &scopes)?;
@@ -44,17 +61,12 @@ pub(super) fn compare(spec: DomainSpec, after: &str) -> Result<(), String> {
             bench.engine.db.batch(after).expect("a test's own SQL");
         }
         let others = crowded.others();
-        for plan in alone.engine.plans.of_domain(spec.prefix) {
-            // Two that both fail came to the same, so what is run must be
-            // fit to be: it was judged once, and is prepared to run again.
-            let db = &alone.engine.db;
-            let prepared = db.under(plan.mode.clone(), None, |conn| {
-                conn.prepare(&plan.sql).map(drop)
-            });
-            prepared.map_err(|why| format!("{} does not run: {why}", plan.statement.name))?;
-            for value in VALUES.iter().filter(|_| place.admits(plan.reach)) {
-                let one = alone.run(plan, place, *value);
-                let all = crowded.run(plan, place, *value);
+        let plans = alone.engine.plans.of_domain(spec.prefix);
+        for plan in plans.filter(|plan| place.admits(plan.reach)) {
+            let name = plan.statement.name;
+            for give in TRIES {
+                let one = alone.run(plan, place, give);
+                let all = crowded.run(plan, place, give);
                 let how = if one.answer == Err(StoreError::Timeout) {
                     "does not end"
                 } else if one.answer != all.answer {
@@ -64,12 +76,30 @@ pub(super) fn compare(spec: DomainSpec, after: &str) -> Result<(), String> {
                 } else if all.others != others {
                     "changes another scope's rows"
                 } else {
+                    let failed = one.answer.err();
+                    let so_far = ran.entry(name).or_insert_with(|| failed.clone());
+                    if failed.is_none() {
+                        *so_far = None;
+                    }
                     continue;
                 };
-                return Err(format!("{} {how}", plan.statement.name));
+                return Err(format!("{name} {how}"));
             }
         }
-        crowded.purges()?;
+        if place != Place::Security {
+            crowded.purges()?;
+        }
+    }
+    for Statement { name, .. } in spec.statements {
+        match ran.get(name) {
+            Some(None) => {}
+            Some(Some(why)) => return Err(format!("{name} is never done: {why}")),
+            None => {
+                return Err(format!(
+                    "{name} runs nowhere: no transaction has all its tables"
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -79,6 +109,8 @@ struct Bench {
     engine: Engine,
     spec: DomainSpec,
     scope: ScopeId,
+    /// What each column of each table holds.
+    kinds: HashMap<(&'static str, String), String>,
 }
 
 /// What a statement came to.
@@ -88,12 +120,12 @@ struct Outcome {
     others: Vec<String>,
 }
 
-/// The same value for every parameter there is.
-struct Same<'v>(Vec<&'static str>, Value<'v>);
+/// What each parameter is given.
+struct Given<'v>(Vec<(&'static str, Value<'v>)>);
 
-impl Params for Same<'_> {
+impl Params for Given<'_> {
     fn each(&self, bind: &mut dyn FnMut(&'static str, Value<'_>)) {
-        self.0.iter().for_each(|name| bind(name, self.1));
+        self.0.iter().for_each(|(name, value)| bind(name, *value));
     }
 }
 
@@ -105,15 +137,25 @@ impl Bench {
         let terms = Terms {
             // SQLite looks at the time once in many steps, and a statement
             // of a few rows ends before it does.
-            budget: Some(Duration::from_millis(50)),
+            budget: Some(Duration::from_millis(200)),
             ..terms(&clock(), None, std::slice::from_ref(&spec))
         };
         let rules = "PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON";
         let (engine, _) = open::bench(&terms, rules).map_err(|fault| told(&fault))?;
+        let mut kinds = HashMap::new();
+        for table in spec.tables {
+            let columns = schema::columns(&engine.db, table.name).expect("the table is there");
+            kinds.extend(
+                columns
+                    .into_iter()
+                    .map(|it| ((table.name, it.name), it.kind)),
+            );
+        }
         let bench = Self {
             engine,
             spec,
             scope: scopes[0],
+            kinds,
         };
         for table in spec.tables {
             match owner(table.scope) {
@@ -183,12 +225,40 @@ impl Bench {
         self.rows("<>")
     }
 
+    /// The kind of the column a parameter is named for: one of the table the
+    /// statement changes, or of any. One named for none is a number.
+    fn kind(&self, plan: &Plan, param: &str) -> &str {
+        let changed = match plan.statement.shape {
+            Shape::Insert { table, .. }
+            | Shape::Update { table, .. }
+            | Shape::Delete { table, .. } => Some(table),
+            Shape::Query { .. } | Shape::Search { .. } => None,
+        };
+        let tables = self.spec.tables.iter().map(|table| table.name);
+        let mut found = changed.into_iter().chain(tables);
+        let kind = found.find_map(|table| self.kinds.get(&(table, param.to_owned())));
+        kind.map_or("INTEGER", String::as_str)
+    }
+
     /// Runs one statement and undoes it.
-    fn run(&self, plan: &Plan, place: Place, value: Value<'_>) -> Outcome {
+    fn run(&self, plan: &Plan, place: Place, give: Give) -> Outcome {
+        let number = if let Give::Fitting(number) = give {
+            number
+        } else {
+            0
+        };
+        let (text, bytes) = (number.to_string(), [number]);
+        let value = |param: &str| match (give, self.kind(plan, param)) {
+            (Give::Same(value), _) => value,
+            (Give::Fitting(_), "TEXT") => Value::Text(&text),
+            (Give::Fitting(_), "BLOB") => Value::Blob(&bytes),
+            (Give::Fitting(_), _) => Value::Integer(i64::from(number)),
+        };
         // A caller names what it binds in its own text. These few are kept
         // for as long as the test's process runs.
         let names = plan.params.iter().filter(|name| *name != "seat");
-        let params = Same(names.map(|name| &*name.clone().leak()).collect(), value);
+        let params = names.map(|name| (&*name.clone().leak(), value(name)));
+        let params = Given(params.collect());
         let mut rows = Vec::new();
         self.engine.db.batch("BEGIN").expect("none is open");
         self.engine.db.limit(self.engine.budget);
@@ -242,7 +312,7 @@ impl Bench {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Migration, Shape, Statement, TableScope};
+    use crate::{Migration, TableScope};
 
     const fn query(name: &'static str, sql: &'static str) -> Statement {
         Statement {
@@ -308,6 +378,75 @@ mod tests {
             compare(drop, spreads),
             Err("DROP changes another scope's rows".to_owned())
         );
+    }
+
+    /// A domain whose only statement is `shape`, over these tables too.
+    fn lone(sql: &'static str, tables: &'static [Table], shape: Shape) -> DomainSpec {
+        let name = "LONE";
+        DomainSpec {
+            migrations: Box::leak(Box::new([Migration {
+                name: "0001_rows",
+                sql,
+            }])),
+            tables,
+            statements: Box::leak(Box::new([Statement { name, shape }])),
+            ..SPEC
+        }
+    }
+
+    const fn table(name: &'static str, scope: TableScope) -> Table {
+        Table { name, scope }
+    }
+
+    #[test]
+    fn a_statement_of_the_security_tables_is_run_too() {
+        let sql = "CREATE TABLE try_locks (id TEXT NOT NULL PRIMARY KEY, code BLOB NOT NULL, \
+                   n INTEGER NOT NULL) STRICT";
+        const LOCKS: &[Table] = &[table("try_locks", TableScope::Security)];
+        let run = |shape| compare(lone(sql, LOCKS, shape), "");
+        let find = |sql| run(Shape::Query { sql });
+        assert_eq!(
+            find("SELECT l.code FROM try_locks l WHERE l.id = :id"),
+            Ok(())
+        );
+        // Each is prepared well, and fails whenever it is run.
+        let never = |found: Result<(), String>| {
+            let why = found.unwrap_err();
+            assert!(why.starts_with("LONE is never done: "), "{why}");
+        };
+        never(find("SELECT json_extract('{', '$.a') FROM try_locks"));
+        never(find("SELECT 1.5 FROM try_locks"));
+        never(find("SELECT l.n FROM try_locks l LIMIT 'some'"));
+        // A row of all three kinds, and one that lacks what its table asks.
+        let table = "try_locks";
+        let insert = |columns| run(Shape::Insert { table, columns });
+        assert_eq!(insert(&["id", "code", "n"]), Ok(()));
+        never(insert(&["id", "code"]));
+    }
+
+    /// The controls of `never`: what is run in one kind of scope alone, and
+    /// what cannot be run at all.
+    #[test]
+    fn a_statement_no_transaction_can_run_is_found() {
+        let sql = "CREATE TABLE try_own (athanor_id TEXT NOT NULL PRIMARY KEY, n INTEGER) STRICT; \
+                   CREATE TABLE try_ours (shared_thread_id TEXT NOT NULL PRIMARY KEY, n INTEGER) \
+                   STRICT; \
+                   CREATE TABLE try_locks (n INTEGER NOT NULL PRIMARY KEY) STRICT";
+        const ALL: &[Table] = &[
+            table("try_own", TableScope::Athanor),
+            table("try_ours", TableScope::Shared),
+            table("try_locks", TableScope::Security),
+        ];
+        let find = |query| compare(lone(sql, ALL, Shape::Query { sql: query }), "");
+        assert_eq!(find("SELECT n FROM own_try_own"), Ok(()));
+        assert_eq!(find("SELECT n FROM own_try_ours WHERE :seat <> ''"), Ok(()));
+        for query in [
+            "SELECT o.n FROM own_try_own o JOIN own_try_ours s ON s.n = o.n",
+            "SELECT o.n FROM own_try_own o JOIN try_locks l ON l.n = o.n",
+        ] {
+            let why = find(query).unwrap_err();
+            assert!(why.starts_with("LONE runs nowhere"), "{query}: {why}");
+        }
     }
 
     #[test]

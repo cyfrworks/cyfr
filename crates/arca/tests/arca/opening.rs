@@ -13,6 +13,8 @@ use prima::{Generation, RestoreId};
 use super::*;
 
 const LEASE_MS: u64 = 15_000;
+/// How long its holder writes and renews: a second less.
+const HELD_MS: u64 = LEASE_MS - 1_000;
 
 fn open(folder: &Folder, floor: Option<u64>, clock: &Clock) -> Result<Opening, OpenError> {
     let floor = floor.map(|floor| Generation::new(floor).unwrap());
@@ -146,13 +148,16 @@ async fn one_that_lost_the_home_cannot_commit_whatever_it_had_begun() {
     let (folder, clock) = (Folder::new(), testkit::clock());
     let mut stale = open(&folder, None, &clock).unwrap();
     note(&stale.store, 1).await.unwrap();
-    clock.pass_ms(LEASE_MS - 1);
-    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
+    clock.pass_ms(HELD_MS - 1);
     note(&stale.store, 2).await.unwrap();
 
+    // Its own time is over a second before anyone else's begins.
     clock.pass_ms(1);
-    // Its own time ran out before anyone else came.
     assert_eq!(note(&stale.store, 3).await, Err(StoreError::NotOwner));
+    assert_eq!(count(&stale.store).await, Err(StoreError::NotOwner));
+    clock.pass_ms(LEASE_MS - HELD_MS - 1);
+    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
+    clock.pass_ms(1);
     let mut next = open(&folder, None, &clock).unwrap();
     assert_eq!(next.store.generation().get(), 2);
     let ran = std::sync::Arc::new(AtomicU64::new(0));
@@ -208,16 +213,77 @@ async fn of_two_openings_that_race_only_the_later_one_writes() {
 }
 
 #[tokio::test]
-async fn a_lease_that_is_renewed_does_not_run_out() {
+async fn a_lease_is_renewed_until_the_time_to_take_it_for_lost_and_never_after() {
     let (folder, clock) = (Folder::new(), testkit::clock());
     let mut opening = open(&folder, None, &clock).unwrap();
     for _ in 0..5 {
-        clock.pass_ms(LEASE_MS - 1);
+        clock.pass_ms(HELD_MS - 1);
         opening.lease.renew().await.unwrap();
     }
     note(&opening.store, 1).await.unwrap();
-    clock.pass_ms(LEASE_MS);
+    // Nobody else can have it yet, and it is lost all the same.
+    clock.pass_ms(HELD_MS);
     assert_eq!(opening.lease.renew().await, Err(LeaseLost));
+    assert_eq!(opening.lease.renew().await, Err(LeaseLost));
+    assert_eq!(note(&opening.store, 2).await, Err(StoreError::NotOwner));
+    assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
+}
+
+/// A transaction that does not return holds up the renewal behind it, and
+/// not whoever waits for that.
+#[tokio::test]
+async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let mut opening = open(&folder, None, &clock).unwrap();
+    let (free, held) = std::sync::mpsc::channel::<()>();
+    let (at_work, working) = tokio::sync::oneshot::channel();
+    let store = opening.store.clone();
+    let stuck = tokio::spawn(async move {
+        let stuck = store.write(Lane::Normal, move |_| {
+            at_work.send(()).unwrap();
+            held.recv().unwrap();
+            Ok::<_, StoreError>(())
+        });
+        stuck.await
+    });
+    working.await.unwrap();
+    let passes = async {
+        // It waits by now, within its time.
+        tokio::task::yield_now().await;
+        clock.pass_ms(HELD_MS);
+    };
+    let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
+    assert_eq!(renewed, Err(LeaseLost));
+    free.send(()).unwrap();
+    // It had begun in time, and nobody else can have had the home since.
+    assert_eq!(stuck.await.unwrap(), Ok(()));
+    // The renewal that was still waiting renews nothing.
+    assert_eq!(note(&opening.store, 1).await, Err(StoreError::NotOwner));
+}
+
+/// A renewal that cannot be written is tried again, and not for ever.
+#[tokio::test]
+async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let mut opening = open(&folder, None, &clock).unwrap();
+    let in_the_way = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    in_the_way.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let after = |wait| tokio::time::sleep(std::time::Duration::from_millis(wait));
+    // For a while, and it is renewed in the end.
+    let goes = async {
+        after(300).await;
+        in_the_way.execute_batch("ROLLBACK").unwrap();
+    };
+    let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), goes) }).await;
+    assert_eq!(renewed, Ok(()));
+    // For longer than the lease has.
+    in_the_way.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let passes = async {
+        after(300).await;
+        clock.pass_ms(HELD_MS);
+    };
+    let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
+    assert_eq!(renewed, Err(LeaseLost));
 }
 
 /// An opening that took the home without the lock gets it when it can, so
@@ -309,6 +375,119 @@ async fn an_older_file_is_brought_to_this_release() {
     ];
     let later = testkit::opening_in(&folder, None, &without, &clock).unwrap();
     note_by_hand(&later.store).await;
+}
+
+/// What a release does to text that an index already has: it rewrites the
+/// rows, gives the column another name and drops one more.
+#[tokio::test]
+async fn a_migration_changes_a_table_that_has_an_index() {
+    const ROWS: &[Table] = &[Table {
+        name: "sheet_rows",
+        scope: TableScope::Either,
+    }];
+    const FIRST: Migration = Migration {
+        name: "0001_rows",
+        sql: "CREATE TABLE sheet_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+              title TEXT NOT NULL, old TEXT, PRIMARY KEY (scope_id, n)) STRICT",
+    };
+    const SECOND: Migration = Migration {
+        name: "0002_title",
+        sql: "UPDATE sheet_rows SET title = 'plain ' || lower(title); \
+              DELETE FROM sheet_rows WHERE n = 2; \
+              INSERT INTO sheet_rows VALUES ('ath_x', 3, 'added', NULL); \
+              ALTER TABLE sheet_rows RENAME COLUMN title TO name; \
+              ALTER TABLE sheet_rows DROP COLUMN old",
+    };
+    enum Sheets {}
+    impl Domain for Sheets {
+        const PREFIX: &'static str = "sheet_";
+        const AFTER: &'static [&'static str] = &[];
+        const MIGRATIONS: &'static [Migration] = &[FIRST, SECOND];
+        const TABLES: &'static [Table] = ROWS;
+        const BLOBS: &'static [(&'static str, &'static str)] = &[];
+        const SEARCH: &'static [arca::SearchIndex] = &[arca::SearchIndex {
+            name: "sheet_fts",
+            table: "sheet_rows",
+            column: "name",
+        }];
+    }
+    arca::statements! { Sheets;
+        LOOK = search sheet_fts for ":words" in "own_sheet_rows r" limit 5;
+        PUT = insert sheet_rows (n, name);
+    }
+    const NOW: DomainSpec = DomainSpec::of::<Sheets>();
+    const BEFORE: DomainSpec = DomainSpec {
+        migrations: &[FIRST],
+        search: &[arca::SearchIndex {
+            column: "title",
+            ..NOW.search[0]
+        }],
+        statements: &[],
+        ..NOW
+    };
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let old = testkit::opening_in(&folder, None, &[BEFORE], &clock).unwrap();
+    old.lease.release().await.unwrap();
+    let mine = ids().0;
+    testkit::by_hand(
+        &folder,
+        &format!(
+            "INSERT INTO sheet_rows VALUES ('{mine}', 1, 'RED Kite', 'x'), ('{mine}', 2, 'gone', 'x')"
+        ),
+    );
+    let new = testkit::opening_in(&folder, None, &[NOW], &clock).unwrap();
+    let done = new.store.write(Lane::Normal, move |tx| {
+        let grant = testkit::athanor(tx, mine);
+        let rows = tx.athanor(&grant);
+        let found = |words| {
+            let found = rows.many::<Sheets, N>(LOOK, [("words", Value::Text(words))])?;
+            Ok::<_, StoreError>(found.into_iter().map(|N(n)| n).collect::<Vec<_>>())
+        };
+        // As the row is now, and not as it was.
+        assert_eq!(found("plain AND kite")?, [1]);
+        assert_eq!(found("gone")?, [0i64; 0]);
+        // And the index follows its table again.
+        rows.run(
+            PUT,
+            [("n", Value::Integer(4)), ("name", Value::Text("a kite"))],
+        )?;
+        assert_eq!(found("kite")?.len(), 2);
+        Ok::<_, StoreError>(())
+    });
+    done.await.unwrap();
+
+    struct N(i64);
+    impl Record for N {
+        fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+            row.integer("n").map(Self)
+        }
+    }
+}
+
+/// SQLite keeps no number past an `i64`. Kept as another it would be a
+/// generation that was served, or a fence that was used.
+#[tokio::test]
+async fn a_lease_whose_numbers_are_spent_is_not_taken() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = open(&folder, None, &clock).unwrap();
+    first.lease.release().await.unwrap();
+    for (column, why) in [
+        (
+            "generation",
+            StoreError::Corrupt {
+                statement: "leases",
+            },
+        ),
+        ("fence", StoreError::Internal),
+    ] {
+        testkit::by_hand(&folder, "UPDATE leases SET generation = 1, fence = 1");
+        let last = format!("UPDATE leases SET {column} = {}", i64::MAX);
+        testkit::by_hand(&folder, &last);
+        let before = files(&folder);
+        let refused = open(&folder, None, &clock).err();
+        assert_eq!(refused, Some(OpenError::Failed(why)), "{column}");
+        assert_eq!(files(&folder)["home.db"], before["home.db"], "{column}");
+    }
 }
 
 /// The writer still writes a table whose index is gone.

@@ -4,12 +4,15 @@
 //! Opening a home, in an order that writes nothing to a file until it is
 //! found to be the one that was served last.
 
+use std::cell::{Cell, RefCell};
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "testkit")]
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -20,17 +23,18 @@ use tokio::sync::watch;
 use crate::db::{Db, Site, failed};
 use crate::domain::DomainSpec;
 use crate::engine::{
-    Engine, FolderLock, Heads, Times, here, read_back, read_home, read_lease, write_lease,
+    Engine, Folder, Heads, Times, here, read_back, read_home, read_lease, write_lease,
 };
 use crate::error::StoreError;
 use crate::guard::Names;
 use crate::lease::{self, Claim, Denied, Lease};
 use crate::plan::Plans;
 use crate::queue::Queue;
-use crate::schema::{self, ARCA, ARCA_MIGRATIONS, Problem, millis};
+use crate::schema::{self, ARCA, ARCA_MIGRATIONS, Problem, number};
 use crate::store::{
-    FileStanding, Inner, Job, LeaseKeeper, OpenError, Opening, OpeningId, Store, Workers,
+    FileStanding, Inner, Job, Lane, LeaseKeeper, OpenError, Opening, OpeningId, Store, Workers,
 };
+use crate::wait::Alarms;
 use crate::witness::SecurityCap;
 
 #[cfg(feature = "testkit")]
@@ -121,20 +125,28 @@ fn unwritable(why: std::io::Error) -> OpenError {
 pub(crate) fn folder(folder: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> {
     schema::ordered(terms.domains)?;
     private(folder)?;
-    let mut lock = FolderLock {
-        file: made(&folder.join("lock"))?,
-        held: false,
-    };
-    lock.hold();
     let path = folder.join("home.db");
+    let folder = Folder {
+        lock: made(&folder.join("lock"))?,
+        held: Cell::new(false),
+        journal: folder.join("home.db-wal"),
+    };
+    let locked = folder.hold();
     let names = Arc::new(Names::of(terms.domains));
-    fit(&path, &names, terms, lock.held)?;
+    let look = if locked && !folder.journal.exists() {
+        // Nobody has it open, and nothing is left to fold in. SQLite would
+        // make a journal to read it, unless it is told so.
+        Site::Still(&path)
+    } else {
+        Site::Snapshot(&path)
+    };
+    fit(&path, look, &names, terms, locked)?;
 
-    if lock.held {
+    if locked {
         made(&path)?;
     }
     let db = Db::open(Site::File(&path), names.clone()).map_err(stopped("open"))?;
-    let taken = take(&db, terms, lock.held)?;
+    let taken = take(&db, terms, locked)?;
     let plans = Arc::new(ready(&db, terms, taken.claim)?);
     let mut readers = Vec::new();
     for _ in 0..READERS {
@@ -142,7 +154,15 @@ pub(crate) fn folder(folder: &Path, terms: &Terms<'_>) -> Result<Opening, Fault>
         schema::views(&db, terms.domains).map_err(stopped("views"))?;
         readers.push(db);
     }
-    Ok(start(db, readers, lock, plans, taken, terms)?)
+    let until = believed(&db)?;
+    Ok(start(db, readers, folder, plans, taken, until, terms)?)
+}
+
+/// When this opening takes the home for lost, by the lease as it is in the
+/// file: what came after it was written took time already.
+fn believed(db: &Db) -> Result<u64, OpenError> {
+    let lease = read_lease(db).and_then(|lease| read_back(lease.ok_or(())));
+    lease.map(|lease| lease.until()).map_err(stopped("leases"))
 }
 
 /// Opens a home that is of this process alone, and gone with it. Whoever
@@ -153,12 +173,13 @@ pub(crate) fn memory(terms: &Terms<'_>) -> Result<Opening, Fault> {
     let (engine, taken) = bench(terms, "")?;
     let heads = engine.heads.clone();
     let opening = engine.opening;
+    let until = believed(&engine.db)?;
     let (closing, closed) = watch::channel(());
     let workers = Workers::Asker(Mutex::new(Some(Box::new(Whole {
         engine,
         _closing: closing,
     }))));
-    Ok(given(opening, workers, heads, closed, taken, terms))
+    Ok(given(opening, workers, heads, closed, taken, until, terms))
 }
 
 /// The connection of such a home. `rules` are statements run before its
@@ -178,8 +199,11 @@ pub(crate) fn bench(terms: &Terms<'_>, rules: &str) -> Result<(Engine, Taken), F
         times: terms.times.clone(),
         heads: Arc::default(),
         budget: terms.budget,
-        lock: None,
-        broken: None.into(),
+        folder: None,
+        failures: RefCell::default(),
+        wrote: Cell::default(),
+        folding: Cell::default(),
+        broken: RefCell::default(),
     };
     Ok((engine, taken))
 }
@@ -210,7 +234,13 @@ fn made(path: &Path) -> Result<std::fs::File, OpenError> {
 /// Fails unless the file may be opened, having written nothing: an opening
 /// raises the generation, and one that did so on an old file would hide
 /// that it is old.
-fn fit(path: &Path, names: &Arc<Names>, terms: &Terms<'_>, locked: bool) -> Result<(), OpenError> {
+fn fit(
+    path: &Path,
+    look: Site<'_>,
+    names: &Arc<Names>,
+    terms: &Terms<'_>,
+    locked: bool,
+) -> Result<(), OpenError> {
     let here = here(&*terms.times, locked);
     let empty = match path.metadata() {
         Ok(found) => found.len() == 0,
@@ -221,14 +251,7 @@ fn fit(path: &Path, names: &Arc<Names>, terms: &Terms<'_>, locked: bool) -> Resu
         lease::admit(None, terms.floor, false, &here)?;
         return Ok(());
     }
-    // With no journal and the lock held, nobody has it open. SQLite would
-    // make a journal to read it, unless it is told so.
-    let site = if locked && !path.with_extension("db-wal").exists() {
-        Site::Still(path)
-    } else {
-        Site::Snapshot(path)
-    };
-    let db = Db::open(site, names.clone()).map_err(stopped("open"))?;
+    let db = Db::open(look, names.clone()).map_err(stopped("open"))?;
     let found = found(&db)?;
     let (row, restored) = match &found {
         Some((lease, marker)) => (Some(lease), marker.is_some()),
@@ -308,11 +331,13 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
         let first = (ARCA, 1, &ARCA_MIGRATIONS[0]);
         schema::migrate(db, first, here.wall_ms).map_err(stopped("migrations"))?;
         let home = HomeId::mint((terms.random)());
-        db.run(
-            "INSERT INTO server_meta (id, home_id, created_at) VALUES (1, ?, ?)",
-            params![home.as_str(), millis(here.wall_ms)],
-        )
-        .map_err(stopped("server_meta"))?;
+        let made = number(here.wall_ms).and_then(|at| {
+            db.run(
+                "INSERT INTO server_meta (id, home_id, created_at) VALUES (1, ?, ?)",
+                params![home.as_str(), at],
+            )
+        });
+        made.map_err(stopped("server_meta"))?;
     }
     let claim = Claim {
         activation: Activation::mint(here.wall_ms, (terms.random)()),
@@ -335,7 +360,16 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
 /// run.
 fn ready(db: &Db, terms: &Terms<'_>, claim: Claim) -> Result<Plans, Fault> {
     schema::numbered(terms.domains)?;
-    for migration in schema::pending(db, terms.domains).map_err(stopped("migrations"))? {
+    let pending = schema::pending(db, terms.domains).map_err(stopped("migrations"))?;
+    if !pending.is_empty() {
+        // An index follows its table by triggers, which a migration is
+        // neither allowed nor meant to run. `index` makes it again.
+        held(db, terms, claim, |db| {
+            let changing = |domain: &str| pending.iter().any(|(of, ..)| *of == domain);
+            Ok(schema::unindex(db, changing).map_err(stopped("sqlite_schema"))?)
+        })?;
+    }
+    for migration in pending {
         let name = migration.2.name;
         held(db, terms, claim, |db| {
             let ran = schema::migrate(db, migration, terms.times.wall().0);
@@ -387,14 +421,15 @@ fn held(
 fn start(
     db: Db,
     readers: Vec<Db>,
-    lock: FolderLock,
+    folder: Folder,
     plans: Arc<Plans>,
     taken: Taken,
+    until: u64,
     terms: &Terms<'_>,
 ) -> Result<Opening, OpenError> {
     let opening = OpeningId::next();
     let heads = Arc::new(Heads::default());
-    let engine = |db, lock: Option<FolderLock>| Engine {
+    let engine = |db, folder: Option<Folder>| Engine {
         db,
         plans: plans.clone(),
         opening,
@@ -402,8 +437,11 @@ fn start(
         times: terms.times.clone(),
         heads: heads.clone(),
         budget: terms.budget,
-        lock: lock.map(Into::into),
-        broken: None.into(),
+        folder,
+        failures: RefCell::default(),
+        wrote: Cell::default(),
+        folding: Cell::default(),
+        broken: RefCell::default(),
     };
     let writer = Arc::new(Queue::<Job>::default());
     let reading = Arc::new(Queue::<Job>::default());
@@ -418,7 +456,7 @@ fn start(
         threads.push(spawn("arca-reader", Box::new(work))?);
     }
     let (closing, closed) = watch::channel(());
-    let (engine, jobs, reads) = (engine(db, Some(lock)), writer.clone(), reading.clone());
+    let (engine, jobs, reads) = (engine(db, Some(folder)), writer.clone(), reading.clone());
     let work = move || {
         serve(&jobs, &engine);
         // The last to close folds the journal into the file, and only the
@@ -432,7 +470,7 @@ fn start(
     };
     spawn("arca-writer", Box::new(work))?;
     let workers = Workers::Threads { writer, reading };
-    Ok(given(opening, workers, heads, closed, taken, terms))
+    Ok(given(opening, workers, heads, closed, taken, until, terms))
 }
 
 /// Does every job there is, until there are no more to come. What a domain
@@ -441,6 +479,11 @@ fn start(
 fn serve(jobs: &Queue<Job>, engine: &Engine) {
     while let Some(job) = jobs.pop() {
         let _ = catch_unwind(AssertUnwindSafe(|| job(engine)));
+        if engine.owes_a_fold() {
+            // It waits behind what is here already, and lets every renewal
+            // past it. A queue that is closed is folded as its file closes.
+            let _ = jobs.push(Lane::Normal, Box::new(Engine::fold));
+        }
     }
 }
 
@@ -451,6 +494,7 @@ fn given(
     heads: Arc<Heads>,
     closed: watch::Receiver<()>,
     taken: Taken,
+    until: u64,
     terms: &Terms<'_>,
 ) -> Opening {
     let store = Store::new(Inner {
@@ -459,10 +503,9 @@ fn given(
         times: terms.times.clone(),
         heads,
         workers,
-        failures: Mutex::default(),
+        alarms: Alarms::default(),
         closed,
     });
-    let until = terms.times.boot_ms() + lease::LEASE_MS - lease::MARGIN_MS;
     Opening {
         lease: LeaseKeeper {
             store: store.clone(),
@@ -471,5 +514,51 @@ fn given(
         store,
         cap: SecurityCap::of(opening),
         standing: taken.standing,
+    }
+}
+
+#[cfg(all(test, feature = "testkit"))]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+    use crate::store::WallTime;
+
+    /// A machine on which every look at the clock takes a tenth of a
+    /// second.
+    struct Slow(AtomicU64);
+
+    impl Times for Slow {
+        fn wall(&self) -> WallTime {
+            WallTime(1)
+        }
+
+        fn boot_ms(&self) -> u64 {
+            self.0.fetch_add(100, Ordering::Relaxed)
+        }
+
+        fn boot_id(&self) -> &str {
+            "slow"
+        }
+    }
+
+    #[tokio::test]
+    async fn an_opening_believes_in_its_lease_as_long_as_the_file_says() {
+        let times = Arc::new(Slow(AtomicU64::new(0)));
+        let terms = Terms {
+            floor: None,
+            domains: &[],
+            times: times.clone(),
+            budget: None,
+            random: || [0; 10],
+        };
+        let opening = memory(&terms).unwrap();
+        let row = opening.store.ask(Lane::Control, false, |engine: &Engine| {
+            read_lease(&engine.db).map_err(|why| failed("leases", &why))
+        });
+        let row = row.await.unwrap().unwrap();
+        // What the opening did since took time, and none is added for it.
+        assert!(times.boot_ms() >= 200);
+        assert_eq!(opening.lease.until, row.expires_boot_ms - lease::MARGIN_MS);
     }
 }

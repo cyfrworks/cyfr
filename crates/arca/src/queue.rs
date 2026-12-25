@@ -5,9 +5,6 @@
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
-
-use tokio::sync::oneshot;
 
 use crate::store::Lane;
 
@@ -27,8 +24,6 @@ struct Lanes<J> {
     control: VecDeque<J>,
     normal: VecDeque<J>,
     audit: VecDeque<J>,
-    /// Who asked to be woken, and when.
-    alarms: Vec<(Instant, oneshot::Sender<()>)>,
     closed: bool,
 }
 
@@ -43,7 +38,6 @@ impl<J> Default for Queue<J> {
             control: VecDeque::new(),
             normal: VecDeque::new(),
             audit: VecDeque::new(),
-            alarms: Vec::new(),
             closed: false,
         };
         Self {
@@ -75,53 +69,19 @@ impl<J> Queue<J> {
         Ok(())
     }
 
-    /// Answers after `wait`, or once nobody works here any more.
-    pub(crate) fn alarm(&self, wait: Duration) -> oneshot::Receiver<()> {
-        let (wake, woken) = oneshot::channel();
-        let mut lanes = self.lanes();
-        if !lanes.closed {
-            lanes.alarms.push((Instant::now() + wait, wake));
-            drop(lanes);
-            self.changed.notify_one();
-        }
-        woken
-    }
-
     /// The next job, the earliest lane's first. It waits for one, and
     /// answers none once the queue is closed and empty.
     pub(crate) fn pop(&self) -> Option<J> {
         let mut lanes = self.lanes();
         loop {
-            let now = Instant::now();
-            for (_, wake) in lanes.alarms.extract_if(.., |(at, _)| *at <= now) {
-                // Whoever asked may have stopped waiting.
-                let _ = wake.send(());
+            let next = lanes.control.pop_front();
+            let next = next.or_else(|| lanes.normal.pop_front());
+            let next = next.or_else(|| lanes.audit.pop_front());
+            if next.is_some() || lanes.closed {
+                return next;
             }
-            let Lanes {
-                control,
-                normal,
-                audit,
-                ..
-            } = &mut *lanes;
-            let next = control.pop_front().or_else(|| normal.pop_front());
-            if let Some(job) = next.or_else(|| audit.pop_front()) {
-                return Some(job);
-            }
-            if lanes.closed {
-                return None;
-            }
-            let first = lanes.alarms.iter().map(|(at, _)| *at).min();
-            lanes = match first {
-                None => self
-                    .changed
-                    .wait(lanes)
-                    .unwrap_or_else(PoisonError::into_inner),
-                Some(first) => {
-                    let wait = first.saturating_duration_since(now);
-                    let woken = self.changed.wait_timeout(lanes, wait);
-                    woken.unwrap_or_else(PoisonError::into_inner).0
-                }
-            };
+            let woken = self.changed.wait(lanes);
+            lanes = woken.unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -129,7 +89,6 @@ impl<J> Queue<J> {
     pub(crate) fn close(&self) {
         let mut lanes = self.lanes();
         lanes.closed = true;
-        lanes.alarms.clear();
         drop(lanes);
         self.changed.notify_all();
     }
@@ -167,14 +126,5 @@ mod tests {
         queue.close();
         let done = std::iter::from_fn(|| queue.pop()).count();
         assert_eq!(done, AUDIT_WAITING + 1);
-    }
-
-    #[test]
-    fn whoever_waits_is_woken_when_the_queue_closes() {
-        let queue = Queue::<()>::default();
-        let waiting = queue.alarm(Duration::from_secs(3_600));
-        queue.close();
-        assert!(waiting.blocking_recv().is_err());
-        assert!(queue.alarm(Duration::ZERO).blocking_recv().is_err());
     }
 }

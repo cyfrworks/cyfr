@@ -9,7 +9,8 @@ use prima::{Activation, Generation};
 
 /// How long an opening holds the home without renewing.
 pub(crate) const LEASE_MS: u64 = 15_000;
-/// How long before that its holder stops trying to renew.
+/// How long before that its holder takes it for lost. It writes nothing
+/// more by then, however near another is to taking the home.
 pub(crate) const MARGIN_MS: u64 = 1_000;
 
 /// The one row of `leases`.
@@ -82,7 +83,11 @@ pub(crate) fn admit(
     }
     match last.max(floor) {
         None => Ok(Generation::FIRST),
-        Some(last) => last.next().ok_or(Denied::Spent),
+        Some(last) => {
+            // SQLite keeps no greater number than an `i64`.
+            let next = last.next().filter(|next| i64::try_from(next.get()).is_ok());
+            next.ok_or(Denied::Spent)
+        }
     }
 }
 
@@ -113,14 +118,16 @@ impl Lease {
             }
     }
 
-    /// Whether the home is `claim`'s, and still is at `boot_ms`.
+    /// Whether the home is `claim`'s, and still is at `boot_ms`: to write
+    /// it, to read it and to hold it for longer, all alike.
     pub(crate) fn held_by(&self, claim: Claim, boot_ms: u64) -> bool {
-        self.is_of(claim) && boot_ms < self.expires_boot_ms
+        let last = self.holder == Some(claim.activation) && self.generation == claim.generation;
+        last && boot_ms < self.until()
     }
 
-    /// Whether `claim` was the last to take it.
-    pub(crate) fn is_of(&self, claim: Claim) -> bool {
-        self.holder == Some(claim.activation) && self.generation == claim.generation
+    /// When its holder takes it for lost.
+    pub(crate) fn until(&self) -> u64 {
+        self.expires_boot_ms.saturating_sub(MARGIN_MS)
     }
 
     /// The same row, held from `here` on.
@@ -195,7 +202,15 @@ mod tests {
         // The file that was served is not there at all.
         assert_eq!(ask(None, Some(1), false), back(1, 1));
         assert_eq!(ask(None, Some(3), true), Ok(generation(4)));
-        assert_eq!(ask(Some(&held(u64::MAX)), None, false), Err(Denied::Spent));
+        let last = i64::MAX.unsigned_abs();
+        assert_eq!(
+            ask(Some(&held(last - 1)), None, false),
+            Ok(generation(last))
+        );
+        for spent in [last, last + 1, u64::MAX] {
+            assert_eq!(ask(Some(&held(spent)), None, false), Err(Denied::Spent));
+            assert_eq!(ask(None, Some(spent), true), Err(Denied::Spent));
+        }
     }
 
     #[test]
@@ -223,6 +238,19 @@ mod tests {
         );
         // A file nobody has a row in is being made by whoever has the lock.
         assert_eq!(admit(None, None, false, &here(0, false)), Err(Denied::Held));
+    }
+
+    #[test]
+    fn a_holder_takes_the_home_for_lost_before_another_can_have_it() {
+        let (row, mine) = (held(1), claim(1, 1));
+        let until = LEASE_MS - MARGIN_MS;
+        assert_eq!(row.until(), until);
+        assert!(row.held_by(mine, until - 1));
+        assert!(!row.held_by(mine, until));
+        assert!(!row.held_by(claim(2, 1), 0) && !row.held_by(claim(1, 2), 0));
+        let ask = |boot_ms| admit(Some(&row), None, false, &here(boot_ms, false));
+        assert_eq!(ask(LEASE_MS - 1), Err(Denied::Held));
+        assert_eq!(ask(LEASE_MS), Ok(generation(2)));
     }
 
     /// Everything two openings can do, in every order: a step is one of
@@ -280,7 +308,7 @@ mod tests {
                 }
                 Act::Release => {
                     if let Some((claim, row)) = mine
-                        && row.is_of(claim)
+                        && row.held_by(claim, world.now)
                     {
                         assert_eq!(world.owner, Some(who), "let go of another's home");
                         next.row = Some(row.released());
@@ -307,7 +335,7 @@ mod tests {
                     explore(&step(world, who, act), left - 1, visited);
                 }
             }
-            for pass in [LEASE_MS - 1, LEASE_MS] {
+            for pass in [LEASE_MS - MARGIN_MS - 1, LEASE_MS] {
                 let mut later = world.clone();
                 later.now += pass;
                 explore(&later, left - 1, visited);

@@ -49,7 +49,7 @@ impl Problem {
 }
 
 /// The number a migration's name begins with.
-fn number(migration: &Migration) -> Option<i64> {
+fn place(migration: &Migration) -> Option<i64> {
     let (digits, rest) = migration.name.split_at_checked(4)?;
     (rest.starts_with('_') && digits.bytes().all(|it| it.is_ascii_digit()))
         .then(|| digits.parse().ok())?
@@ -95,7 +95,7 @@ pub(crate) fn ordered(domains: &[DomainSpec]) -> Result<(), Problem> {
 /// Fails unless every migration is numbered by its place in its domain.
 pub(crate) fn numbered(domains: &[DomainSpec]) -> Result<(), Problem> {
     for (_, at, migration) in migrations(domains) {
-        if number(migration) != Some(at) {
+        if place(migration) != Some(at) {
             let why = format!("is the {at}. of its domain, and is not numbered so");
             return Err(Problem::new(migration.name, why));
         }
@@ -147,7 +147,7 @@ pub(crate) fn pending(
 /// Runs one migration and records it, in the transaction that is open.
 pub(crate) fn migrate(
     db: &Db,
-    (domain, number, migration): (&'static str, i64, &'static Migration),
+    (domain, at, migration): (&'static str, i64, &'static Migration),
     now: u64,
 ) -> rusqlite::Result<()> {
     if domain == ARCA {
@@ -159,14 +159,15 @@ pub(crate) fn migrate(
     }
     db.run(
         "INSERT INTO migrations (domain, number, digest, release, at) VALUES (?, ?, ?, ?, ?)",
-        params![domain, number, digest(migration), RELEASE, millis(now)],
+        params![domain, at, digest(migration), RELEASE, number(now)?],
     )?;
     Ok(())
 }
 
-/// A time, as SQLite keeps a number.
-pub(crate) fn millis(at: u64) -> i64 {
-    i64::try_from(at).unwrap_or(i64::MAX)
+/// A number as SQLite keeps one. One it cannot keep is refused: another in
+/// its place would be a different time, revision or generation.
+pub(crate) fn number(value: u64) -> rusqlite::Result<i64> {
+    i64::try_from(value).map_err(|why| rusqlite::Error::ToSqlConversionFailure(why.into()))
 }
 
 /// One column of a table that is there.
@@ -387,16 +388,27 @@ fn index_parts(index: &SearchIndex) -> Vec<(String, String)> {
     ]
 }
 
+/// Every full-text index the file has, declared or not.
+fn indexes(db: &Db) -> rusqlite::Result<Vec<String>> {
+    let virtuals = "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual'";
+    db.rows(virtuals, [], |row| row.get(0))
+}
+
+/// Drops the indexes of each domain that is `changing`, before its tables
+/// do. They hold nothing the tables do not.
+pub(crate) fn unindex(db: &Db, changing: impl Fn(&str) -> bool) -> rusqlite::Result<()> {
+    for name in indexes(db)? {
+        if db.names.domain(&name).is_some_and(&changing) {
+            drop_index(db, &name)?;
+        }
+    }
+    Ok(())
+}
+
 /// Makes every index that is not there as it is declared, from the rows its
 /// table has, and drops one that no domain declares any more.
 pub(crate) fn index(db: &Db, domains: &[DomainSpec]) -> Result<(), Problem> {
-    let there = db
-        .rows(
-            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual'",
-            [],
-            |row| row.get::<_, String>(0),
-        )
-        .map_err(|why| Problem::new("sqlite_schema", why))?;
+    let there = indexes(db).map_err(|why| Problem::new("sqlite_schema", why))?;
     for name in there.iter().filter(|name| db.names.index(name).is_none()) {
         drop_index(db, name).map_err(|why| Problem::new("sqlite_schema", why))?;
     }

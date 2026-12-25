@@ -4,12 +4,12 @@
 //! The home's one file: opening it, holding it, and running transactions on
 //! it.
 
-use std::collections::HashMap;
 use std::path::Path;
-#[cfg(feature = "testkit")]
-use std::sync::PoisonError;
+use std::pin::pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(feature = "testkit")]
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prima::{Activation, Generation, HomeId, RestoreId};
@@ -22,18 +22,19 @@ use crate::domain::DomainSpec;
 use crate::engine::{Engine, Heads, Times};
 use crate::error::StoreError;
 use crate::event::Head;
-use crate::lease::{Claim, LEASE_MS, MARGIN_MS};
+use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::queue::{Queue, Refused};
 use crate::tx::{ReadTx, WriteTx};
+use crate::wait::{Alarms, within};
 use crate::witness::SecurityCap;
 
 /// How long a transaction may run. A renewal of the lease waits for one at
 /// most, and has many times as long.
 const BUDGET: Duration = Duration::from_millis(250);
-/// How long a renewal that could not be written waits before it is tried
-/// again.
-const RETRY: Duration = Duration::from_millis(250);
+/// How often whoever renews the lease looks at the clock while it waits, and
+/// how long it waits before it tries again.
+const TICK: Duration = Duration::from_millis(250);
 
 /// Unix milliseconds, by the machine's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -158,22 +159,6 @@ impl Workers {
         }
     }
 
-    /// Answers after `wait`, or once the home is closed.
-    fn alarm(&self, wait: Duration) -> oneshot::Receiver<()> {
-        match self {
-            Self::Threads { writer, .. } => writer.alarm(wait),
-            #[cfg(feature = "testkit")]
-            Self::Asker(_) => {
-                let (wake, woken) = oneshot::channel();
-                std::thread::spawn(move || {
-                    std::thread::sleep(wait);
-                    let _ = wake.send(());
-                });
-                woken
-            }
-        }
-    }
-
     /// Takes no more. What was asked for is still done.
     fn close(&self) {
         match self {
@@ -196,8 +181,7 @@ pub(crate) struct Inner {
     pub(crate) times: Arc<dyn Times>,
     pub(crate) heads: Arc<Heads>,
     pub(crate) workers: Workers,
-    /// How often in a row each consumer failed at the record it is owed.
-    pub(crate) failures: Mutex<HashMap<&'static str, u32>>,
+    pub(crate) alarms: Alarms,
     /// Ends once every connection is closed.
     pub(crate) closed: watch::Receiver<()>,
 }
@@ -249,30 +233,6 @@ fn random() -> [u8; 10] {
     bytes
 }
 
-/// Whoever asked, and what they are told. One nobody answers was asked of a
-/// home that is closed.
-fn asked<T, E: From<StoreError>>() -> (
-    oneshot::Sender<Result<T, E>>,
-    impl Future<Output = Result<T, E>>,
-) {
-    let (to, answer) = oneshot::channel();
-    let answer = async { answer.await.unwrap_or(Err(StoreError::NotOwner.into())) };
-    (to, answer)
-}
-
-/// Tells whoever asked what their transaction came to, or why it came to
-/// nothing. They may have stopped waiting.
-fn tell<T, E: From<StoreError>>(
-    to: oneshot::Sender<Result<T, E>>,
-    ended: Result<(), StoreError>,
-    came_to: Option<Result<T, E>>,
-) {
-    let answer = ended.map_or_else(|why| Some(Err(why.into())), |()| came_to);
-    if let Some(answer) = answer {
-        let _ = to.send(answer);
-    }
-}
-
 impl Store {
     /// Opens the home in `folder`. `floor` is the highest generation known
     /// to have been served, and a file below it that declares no restore is
@@ -304,66 +264,67 @@ impl Store {
         Self(Arc::new(inner))
     }
 
-    pub(crate) fn inner(&self) -> &Inner {
-        &self.0
-    }
-
     /// Runs `f` as one transaction of the writer. It commits when `f`
     /// answers `Ok`, even if nobody waits for it any more.
+    ///
+    /// `f` has a quarter of a second. One that takes longer is undone and
+    /// answers `Timeout`, whatever it says itself. It is stopped at a
+    /// statement: between two, nothing can stop it, and the writer does
+    /// nothing else until it returns. So `f` works on its rows and waits
+    /// for nothing: no file, no lock, no other task.
     pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>
     where
         F: for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E> + Send + 'static,
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
-        let (to, answer) = asked();
-        let mut f = Some(f);
-        let job = move |engine: &Engine| {
-            let mut came_to = None;
-            let ended = engine.write(&mut |tx| {
-                came_to = f.take().map(|f| f(tx));
-                matches!(came_to, Some(Ok(_)))
-            });
-            tell(to, ended, came_to);
-        };
-        self.0.workers.ask(lane, false, Box::new(job))?;
-        answer.await
+        self.ask(lane, false, move |engine| engine.transact(f))
+            .await
     }
 
-    /// Runs `f` on one snapshot.
+    /// Runs `f` on one snapshot. It is stopped at a statement as `write`'s
+    /// is, once it took as long.
     pub async fn read<T, E, F>(&self, f: F) -> Result<T, E>
     where
         F: for<'x> FnOnce(&ReadTx<'x>) -> Result<T, E> + Send + 'static,
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
-        let (to, answer) = asked();
-        let mut f = Some(f);
-        let job = move |engine: &Engine| {
-            let mut came_to = None;
-            let ended = engine.read(&mut |tx| came_to = f.take().map(|f| f(tx)));
-            tell(to, ended, came_to);
-        };
-        self.0.workers.ask(Lane::Normal, true, Box::new(job))?;
-        answer.await
+        self.ask(Lane::Normal, true, move |engine| engine.look(f))
+            .await
     }
 
-    /// Writes the lease's own row, before anything else that waits.
-    async fn lease(
+    /// Has `work` done by whoever has a connection, in one piece. One that
+    /// nobody answers was asked of a home that is closed.
+    pub(crate) async fn ask<T, E>(
         &self,
-        work: impl FnOnce(&Engine) -> Result<(), StoreError> + Send + 'static,
-    ) -> Result<(), StoreError> {
-        let (to, answer) = asked();
+        lane: Lane,
+        reads: bool,
+        work: impl FnOnce(&Engine) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<StoreError> + Send + 'static,
+    {
+        let (to, answer) = oneshot::channel();
         let job = move |engine: &Engine| {
+            // Whoever asked may have stopped waiting.
             let _ = to.send(work(engine));
         };
-        self.0.workers.ask(Lane::Control, false, Box::new(job))?;
-        answer.await
+        self.0.workers.ask(lane, reads, Box::new(job))?;
+        answer.await.unwrap_or(Err(StoreError::NotOwner.into()))
     }
 
-    /// Answers after `wait`, or once the home is closed.
+    /// Answers after `wait`, whatever the writer is at.
     pub(crate) async fn later(&self, wait: Duration) {
-        let _ = self.0.workers.alarm(wait).await;
+        self.0.alarms.after(wait).await;
+    }
+
+    /// Answers once every connection of the home is closed.
+    pub(crate) async fn closed(&self) {
+        // An error is that whoever had them is gone, which is what ends it.
+        let mut closed = self.0.closed.clone();
+        while closed.changed().await.is_ok() {}
     }
 
     pub fn blobs(&self, quota: Arc<dyn Quota>) -> Blobs {
@@ -407,39 +368,61 @@ pub struct LeaseLost;
 /// Renews the home's lease until it is lost or let go.
 pub struct LeaseKeeper {
     pub(crate) store: Store,
-    /// When this opening stops believing that the home is still its own.
+    /// When this opening takes the home for lost, by the machine's clock:
+    /// a second before the lease runs out.
     pub(crate) until: u64,
 }
 
 impl LeaseKeeper {
     /// Renews once. `cyfrd` calls it every few seconds and ends the process
     /// when it fails.
+    ///
+    /// It fails once the home is another's, and once the time has come to
+    /// take it for lost, though the writer be busy still or the disk full.
+    /// It never renews after that: neither goes back.
     pub async fn renew(&mut self) -> Result<(), LeaseLost> {
-        let times = self.store.0.times.clone();
         loop {
             // Read before the row is written, so that the time it takes to
             // write it is time already spent.
-            let asked = times.boot_ms();
-            match self.store.lease(move |engine| engine.renew(asked)).await {
-                Ok(()) => {
-                    self.until = asked + LEASE_MS - MARGIN_MS;
+            let asked = self.in_time()?;
+            let renew = move |engine: &Engine| engine.renew(asked);
+            let mut renewing = pin!(self.store.ask(Lane::Control, false, renew));
+            let renewed = loop {
+                // An alarm does not count while the machine sleeps, so the
+                // clock is read again and again.
+                match within(renewing.as_mut(), self.store.later(TICK)).await {
+                    Some(renewed) => break renewed,
+                    None => self.in_time()?,
+                };
+            };
+            match renewed {
+                Ok(until) => {
+                    self.until = until;
                     return Ok(());
                 }
                 Err(StoreError::NotOwner) => return Err(LeaseLost),
-                Err(_) if times.boot_ms() >= self.until => return Err(LeaseLost),
-                Err(_) => self.store.later(RETRY).await,
+                Err(_) => self.store.later(TICK).await,
             }
+        }
+    }
+
+    /// The time, while the home is still taken for this opening's.
+    fn in_time(&self) -> Result<u64, LeaseLost> {
+        let now = self.store.0.times.boot_ms();
+        if now < self.until {
+            Ok(now)
+        } else {
+            Err(LeaseLost)
         }
     }
 
     /// Lets the home go: the next opening need not wait. It answers once
     /// every file is closed.
     pub async fn release(self) -> Result<(), LeaseLost> {
-        let released = self.store.lease(Engine::release).await;
+        let release = self.store.ask(Lane::Control, false, Engine::release);
+        let released = release.await;
         self.store.0.workers.close();
-        // An error is that the writer is gone, which is what ends it.
-        let mut closed = self.store.0.closed.clone();
-        while closed.changed().await.is_ok() {}
+        self.store.closed().await;
         released.map_err(|_| LeaseLost)
     }
 }
