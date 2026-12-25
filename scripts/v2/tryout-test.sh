@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# scripts/v2/tryout.sh against a home in a folder of this machine: `ssh` and
+# `docker` are stand-ins, the first of which runs here what it is told to run
+# there and the second notes what it is asked.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-tryout-test.XXXXXX")
+S=$(cd "$S" && pwd -P)
+trap 'rm -rf "$S"' EXIT
+case_name=
+begin() { case_name=$1; echo "case $1"; }
+fail() { echo "FAIL: $case_name: $*" >&2; exit 1; }
+
+mkdir "$S/bin"
+export CALLS=$S/calls
+cat >"$S/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+echo "ssh $*" | head -n 1 >>"$CALLS"
+exec bash -c "${*: -1}"
+STUB
+cat >"$S/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >>"$CALLS"
+case $* in
+  *' ps --quiet cyfrd') echo cyfrd-id ;;
+  inspect*) echo "${RUNS:-true 0} $(sed -n 's/^CYFRD_IMAGE=//p' deploy/v2/.env)" ;;
+  pull*) [ -z "${NO_IMAGE:-}" ] ;;
+esac
+STUB
+printf '#!/bin/sh\n' >"$S/bin/sleep"
+chmod +x "$S"/bin/*
+echo key >"$S/key"
+echo keys >"$S/host-keys"
+export TRYOUT_HOST=cyfr@tryout.invalid TRYOUT_KEY=$S/key TRYOUT_HOST_KEYS=$S/host-keys TRYOUT_FOLDER=$S/home
+
+old=ghcr.io/cyfrworks/cyfr-v2-tryout@sha256:$(printf '0%.0s' {1..64})
+new=ghcr.io/cyfrworks/cyfr-v2-tryout@sha256:$(printf 'a%.0s' {1..64})
+home() {
+  rm -rf "$S/home"
+  mkdir -p "$S/home/deploy/v2/data/home"
+  touch "$S/home/cyfr-v2-tryout"
+  echo mine >"$S/home/deploy/v2/data/home/home.json"
+  printf 'CYFRD_IMAGE=%s\nCYFR_HOST=home.example\nLOCUS_RUNTIME_KEY=k|&\n' "$old" >"$S/home/deploy/v2/.env"
+}
+# deploys WANT [ARGS...]: a run of it, which exits WANT.
+deploys() {
+  local want=$1 got=0
+  shift
+  : >"$CALLS"
+  PATH="$S/bin:$PATH" "$root/scripts/v2/tryout.sh" "$@" >"$S/out" 2>&1 || got=$?
+  [ "$got" = "$want" ] || fail "exit $got, not $want: $(cat "$S/out")"
+}
+untouched() { [ "$(sed -n 's/^CYFRD_IMAGE=//p' "$S/home/deploy/v2/.env")" = "$old" ] && [ ! -e "$S/home/docker-compose.yml" ]; }
+
+begin 'a try-out home gets the files, the image and nothing else'
+home
+deploys 0 "$new"
+[ "$(cat "$S/home/deploy/v2/.env")" = "CYFRD_IMAGE=$new
+CYFR_HOST=home.example
+LOCUS_RUNTIME_KEY=k|&" ] || fail "its settings: $(cat "$S/home/deploy/v2/.env")"
+[ "$(stat -c %a "$S/home/deploy/v2/.env")" = 600 ] || fail 'others can read its settings'
+[ "$(cat "$S/home/deploy/v2/data/home/home.json")" = mine ] || fail 'its description was changed'
+while IFS= read -r file; do
+  case $file in '' | '#'*) continue ;; esac
+  cmp -s "$root/$file" "$S/home/$file" || fail "$file was not sent"
+done <"$root/deploy/v2/files"
+[ "$(grep '^docker' "$CALLS" | head -n 1)" = "docker pull --quiet $new" ] || fail "$(cat "$CALLS")"
+grep -q '^docker compose --project-directory deploy/v2 up --detach' "$CALLS" || fail "$(cat "$CALLS")"
+[ "$(grep -c '^ssh ' "$CALLS")" = "$(grep -c -- "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=$S/host-keys -- cyfr@tryout.invalid" "$CALLS")" ] ||
+  fail "a host nobody vouched for: $(cat "$CALLS")"
+
+begin 'an installation that is no try-out home is left as it is'
+home
+rm "$S/home/cyfr-v2-tryout"
+deploys 1 "$new"
+untouched && ! grep -q '^docker' "$CALLS" || fail "$(cat "$CALLS")"
+
+begin 'an image that cannot be had changes nothing'
+home
+NO_IMAGE=1 deploys 1 "$new"
+untouched && ! grep -q ' up ' "$CALLS" || fail "$(cat "$CALLS")"
+
+begin 'a home that does not stay up is a failure'
+home
+RUNS='true 3' deploys 1 "$new"
+RUNS='false 0' deploys 1 "$new"
+
+begin 'a release, a tag, and a place that is none are refused before anything is asked'
+home
+digest=${new#*@}
+for image in "ghcr.io/cyfrworks/cyfr@$digest" ghcr.io/cyfrworks/cyfr-v2-tryout:latest "ghcr.io/other/cyfr-v2-tryout@$digest" "$new;id" ''; do
+  deploys 64 "$image"
+  [ ! -s "$CALLS" ] || fail "$image: $(cat "$CALLS")"
+done
+deploys 64
+TRYOUT_HOST='-oProxyCommand=id' deploys 64 "$new"
+TRYOUT_FOLDER='/srv/$(id)' deploys 64 "$new"
+TRYOUT_FOLDER=/srv/../etc deploys 64 "$new"
+TRYOUT_KEY=$S/none deploys 64 "$new"
+TRYOUT_HOST_KEYS='' deploys 64 "$new"
+untouched || fail 'it was changed'
+
+echo 'every case passed'

@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 try-out
+
+# Has CYFR's own try-out home run what was just merged. v2-full.yml calls it
+# for a merge that passed, and nothing else does.
+#
+# It is no release and can be taken for none: the image has a name of its
+# own, cyfr-v2-tryout, which `cyfr` never asks for; its tag is the commit's
+# and never `latest`; and nothing here signs it or writes a manifest that
+# `cyfr update` reads. release.yml alone does those, for a tag.
+#
+# It runs once the repository has:
+#   variables   CYFR_V2_TRYOUT_HOST        user@host
+#               CYFR_V2_TRYOUT_FOLDER      the home's folder there
+#               CYFR_V2_TRYOUT_HOST_KEYS   the host's keys, as known_hosts has
+#   secret      CYFR_V2_TRYOUT_KEY         the key that opens it
+# and scripts/v2/tryout.sh says what makes that folder a try-out home.
+
+on:
+  workflow_call:
+    secrets:
+      key:
+        description: The key that opens the try-out host
+        required: true
+
+permissions:
+  contents: read
+
+# One at a time, in the order they came: a home is not changed by two.
+concurrency:
+  group: v2-tryout
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/cyfrworks/cyfr-v2-tryout
+
+jobs:
+  deploy:
+    name: Build, prove and run it
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A later merge brings this one with it, by its own run.
+      - name: Check that main has not moved on
+        id: main
+        run: |
+          set -euo pipefail
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          [ "$tip" = "$GITHUB_SHA" ] && still=true || still=false
+          echo "main is at $tip"
+          echo "still=$still" >>"$GITHUB_OUTPUT"
+
+      - name: Compile the image
+        if: steps.main.outputs.still == 'true'
+        run: docker build --quiet --tag "$IMAGE:$GITHUB_SHA" --label "org.opencontainers.image.revision=$GITHUB_SHA" --file Dockerfile.cyfrd .
+
+      # What is run there is what was proved here, byte for byte.
+      - name: Test this image as it is deployed
+        if: steps.main.outputs.still == 'true'
+        run: scripts/v2/stack-smoke.sh --image "$IMAGE:$GITHUB_SHA"
+
+      - name: Set it out by its digest
+        id: image
+        if: steps.main.outputs.still == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          scripts/ci/retry.sh docker push --quiet "$IMAGE:$GITHUB_SHA"
+          docker logout ghcr.io
+          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep "^$IMAGE@sha256:")
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+      - name: Set the try-out home to it
+        if: steps.main.outputs.still == 'true'
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+          KEY: ${{ secrets.key }}
+          HOST_KEYS: ${{ vars.CYFR_V2_TRYOUT_HOST_KEYS }}
+          TRYOUT_HOST: ${{ vars.CYFR_V2_TRYOUT_HOST }}
+          TRYOUT_FOLDER: ${{ vars.CYFR_V2_TRYOUT_FOLDER }}
+          TRYOUT_KEY: ${{ runner.temp }}/tryout-key
+          TRYOUT_HOST_KEYS: ${{ runner.temp }}/tryout-host-keys
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$TRYOUT_KEY"' EXIT
+          printf '%s\n' "$KEY" >"$TRYOUT_KEY"
+          printf '%s\n' "$HOST_KEYS" >"$TRYOUT_HOST_KEYS"
+          scripts/v2/tryout.sh "$DIGEST"

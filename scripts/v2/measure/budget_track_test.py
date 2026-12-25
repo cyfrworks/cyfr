@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+"""scripts/v2/measure/budget-track.py, with a GitHub that is a table.
+
+    python3 -I scripts/v2/measure/budget_track_test.py
+"""
+import contextlib, importlib.util, io, sys, unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("budget_track", HERE / "budget-track.py")
+track = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(track)
+
+
+def at(seconds):
+    return f"2026-12-26T{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}Z"
+
+
+class GitHub:
+    """main's merges, each with what its pull request's runs took."""
+
+    def __init__(self, took, issues=()):
+        self.pulls, self.runs, self.jobs, self.issues, self.wrote = [], [], {}, list(issues), []
+        for number, seconds in enumerate(took, 1):
+            merged = None if seconds == "closed" else at(number * 60)
+            self.pulls.append({"number": number, "merged_at": merged, "head": {"sha": f"sha{number}"}})
+            if isinstance(seconds, (int, float)):
+                self.run(f"sha{number}", seconds)
+
+    def run(self, sha, seconds, attempt=1):
+        run = len(self.runs) + 1
+        self.runs.append({"id": run, "run_number": run, "head_sha": sha, "run_attempt": attempt,
+                          "created_at": at(0), "run_started_at": at(1000)})
+        began = 0 if attempt == 1 else 1000
+        self.jobs[run] = [{"completed_at": at(began + seconds), "conclusion": "success"},
+                          {"completed_at": at(began + 5), "conclusion": "success"},
+                          {"completed_at": at(9000), "conclusion": "skipped"},
+                          {"completed_at": None, "conclusion": None}]
+
+    def ask(self, path):
+        if path.startswith("pulls?"):
+            return self.pulls
+        if path.startswith("issues?"):
+            return self.issues
+        if path.startswith("actions/workflows/v2-fast-product.yml/runs?"):
+            page = int(path.rsplit("page=", 1)[1])
+            return {"workflow_runs": self.runs[::-1][(page - 1) * 100 : page * 100]}
+        return {"jobs": self.jobs[int(path.split("/")[2])]}
+
+    def says(self, *args):
+        """What the script prints, asked with `args`, and its exit."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(track, "ask", self.ask), \
+             mock.patch.object(track, "write", lambda *args: self.wrote.append(args)), \
+             mock.patch.object(sys, "argv", ["budget-track.py", *args]), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = track.main()
+        return code, out.getvalue() + err.getvalue()
+
+
+OPEN = {"number": 7, "title": track.TITLE}
+
+
+class Median(unittest.TestCase):
+    def test_twenty_slow_merges_are_over_and_open_one_issue(self):
+        github = GitHub([310] * 11 + [100] * 9)
+        code, said = github.says("--file-issue")
+        self.assertEqual(code, 0)
+        self.assertIn("the median of the last 20 merges is 310s: over its 300s", said)
+        [(where, _, title, _, body)] = github.wrote
+        self.assertTrue(where.endswith("/issues"))
+        self.assertEqual(title, f"title={track.TITLE}")
+        self.assertIn("310s", body)
+
+    def test_the_budget_itself_is_over_and_less_is_not(self):
+        for seconds, word in ((300, "over"), (299, "within")):
+            self.assertIn(f"{word} its 300s", GitHub([seconds] * 20).says()[1])
+
+    def test_a_few_slow_ones_are_not(self):
+        github = GitHub([900] * 9 + [100] * 11)
+        self.assertIn("within", github.says("--file-issue")[1])
+        self.assertEqual(github.wrote, [])
+
+    def test_only_the_last_twenty_count(self):
+        github = GitHub([900] * 30 + [100] * 20)
+        self.assertIn("is 100s: within", github.says()[1])
+
+    def test_a_merge_with_no_run_and_one_never_merged_are_none_of_them(self):
+        github = GitHub([None, "closed"] * 5 + [100] * 19)
+        code, said = github.says("--file-issue")
+        self.assertEqual((code, github.wrote), (0, []))
+        self.assertIn("19 merges of 20: too few to judge", said)
+
+    def test_a_run_is_its_last_and_a_rerun_its_last_attempt(self):
+        github = GitHub([900])
+        github.run("sha1", 200)
+        self.assertIn("  200s  #1", github.says("--merges", "1")[1])
+        github.run("sha1", 40, attempt=2)
+        self.assertIn("   40s  #1", github.says("--merges", "1")[1])
+
+
+class Issue(unittest.TestCase):
+    def test_nothing_is_filed_unasked(self):
+        github = GitHub([310] * 20)
+        github.says()
+        self.assertEqual(github.wrote, [])
+
+    def test_an_open_one_is_not_opened_again(self):
+        github = GitHub([310] * 20, [OPEN])
+        self.assertIn("#7 is open for it", github.says("--file-issue")[1])
+        self.assertEqual(github.wrote, [])
+
+    def test_an_open_one_is_closed_once_it_is_within(self):
+        github = GitHub([100] * 20, [{"number": 3, "title": "Another"}, OPEN])
+        self.assertIn("#7 is closed", github.says("--file-issue")[1])
+        self.assertEqual([call[0].rsplit("/issues/")[1] for call in github.wrote], ["7/comments", "7"])
+
+
+class Unmeasured(unittest.TestCase):
+    def test_a_github_that_does_not_answer_is_a_failure(self):
+        github = GitHub([100] * 20)
+        github.ask = mock.Mock(side_effect=track.Unmeasured("gh api: no"))
+        code, said = github.says("--file-issue")
+        self.assertEqual(code, 1)
+        self.assertIn("gh api: no", said)
+
+    def test_a_run_with_no_job_that_ended_is_a_failure(self):
+        github = GitHub([100] * 20)
+        github.jobs[4] = []
+        self.assertEqual(github.says()[0], 1)
+
+    def test_usage(self):
+        with self.assertRaises(SystemExit) as ended:
+            GitHub([]).says("--merges", "0")
+        self.assertEqual(ended.exception.code, 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

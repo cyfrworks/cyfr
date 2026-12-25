@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 full
+
+# What every merge to main is held to: all of V2, whatever changed, on both
+# architectures. A pull request runs what it touches (v2-fast-product.yml,
+# v2-kernel-fortress.yml) and this is where the rest of it is found out.
+#
+# What follows from it:
+#   a red merge   is taken back by itself, once the repository's variable
+#                 CYFR_V2_AUTO_REVERT is `true`, and only one that is V2's
+#                 alone (scripts/v2/revert.py says when)
+#   a green one   is what the try-out home runs next (v2-tryout.yml)
+#   each one      has the last twenty merges' fast lane held to its budget
+#                 (scripts/v2/measure/budget-track.py)
+#
+# The released product is on this main too and has its own workflows, which
+# read none of this and which this does not read.
+#
+# A pull request that changes how this runs runs it, and nothing follows.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/v2-full.yml'
+      - '.github/workflows/v2-suites.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Each merge has a run of its own, which no later one ends: whether main was
+# green before a red one is asked of it.
+concurrency:
+  group: v2-full-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  parts:
+    name: Prism, the scripts and the wording
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal --component rustfmt
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Check formatting, the licence headers, the retired names and the seed
+        run: |
+          cargo fmt --all -- --check
+          python3 -I scripts/ci/license-boundary.py
+          scripts/ci/vocabulary.sh
+          scripts/ci/seed-guard.sh HEAD^1
+
+      - name: Test Prism
+        run: scripts/v2/prism.sh
+
+      - name: Test Prism in a browser, against the stub home
+        run: npm run proof --prefix web/prism
+
+      - name: Test the command line's table
+        run: scripts/v2/cli-table.sh
+
+      - name: Compile what the stage chooses its rows by
+        run: cargo build --locked -p contracts-gen -p workspace-check
+
+      - name: Test the scripts
+        run: scripts/v2/scripts-test.sh
+
+  suites:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: amd64
+            runner: ubuntu-latest
+            suites: workspace keeper runner codex hostd stack locus slice
+          # The slice's proof needs Chrome, which has no build for it, and
+          # locus-arm64.yml builds the carried image there.
+          - name: arm64
+            runner: ubuntu-24.04-arm
+            suites: workspace keeper runner codex hostd stack
+    uses: ./.github/workflows/v2-suites.yml
+    with:
+      suites: ${{ matrix.suites }}
+      runner: ${{ matrix.runner }}
+
+  # One answer for the whole, which is what the jobs below go by.
+  verdict:
+    name: The verdict
+    needs: [parts, suites]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = 'success success' ]
+
+  revert:
+    name: Take a red merge back
+    needs: verdict
+    # Off until a person turns it on: the released product is on this main.
+    if: ${{ !cancelled() && needs.verdict.result == 'failure' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CYFR_V2_AUTO_REVERT == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: v2-revert
+      cancel-in-progress: false
+    permissions:
+      # The commit, the workflow it starts for it, and the word to the author.
+      contents: write
+      actions: write
+      pull-requests: write
+    steps:
+      # All of main's history: what came before the merge, and since.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Left alone is 3, and an answer like the other.
+      - name: Check whether it can be taken back, and do
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          python3 -I scripts/v2/revert.py --red "$GITHUB_SHA" --push | tee -a "$GITHUB_STEP_SUMMARY" || status=${PIPESTATUS[0]}
+          [ "$status" = 0 ] || [ "$status" = 3 ]
+
+  tryout:
+    name: The try-out home
+    needs: verdict
+    if: ${{ needs.verdict.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CYFR_V2_TRYOUT_HOST != '' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/v2-tryout.yml
+    secrets:
+      key: ${{ secrets.CYFR_V2_TRYOUT_KEY }}
+
+  # It asks what is past, so it waits for nothing here, and what it finds is
+  # an issue's and turns no merge red.
+  budget:
+    name: The fast lane's budget
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: read
+    steps:
+      - *checkout
+
+      - name: Check the last twenty merges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/v2/measure/budget-track.py --file-issue | tee -a "$GITHUB_STEP_SUMMARY"
