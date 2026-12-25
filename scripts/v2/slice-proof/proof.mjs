@@ -266,7 +266,8 @@ try {
   assert.deepEqual(status.map(({ t, generation }) => (t === "exit" ? [t, generation] : [t])), [["ready"], ["exit", 1], ["ready"], ["exit", 2]]);
   step("the home ends with 0 when it is asked to, opens again, and the same page and the same chat go on with it");
 
-  // A browser's own request for an icon, and the tincture's focus at load, which a frame is not given.
+  // A browser's own request for an icon, the tincture's focus at load, which a frame is not given,
+  // and the socket's tries while the home was closed.
   const expected = /favicon\.ico|focus-without-user-activation|WebSocket connection|ERR_CONNECTION|502/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed.length} steps passed`);
