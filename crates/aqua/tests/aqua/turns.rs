@@ -54,7 +54,15 @@ struct Owners {
     within: Mutex<VecDeque<Option<Meanwhile>>>,
     /// The same, before the Gate has the call.
     before: Mutex<VecDeque<Option<Meanwhile>>>,
+    /// Whether what the next call was answered is lost.
+    loses: AtomicBool,
 }
+
+const LOST: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("answer_lost"),
+    "What was asked may or may not have happened.",
+);
 
 impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
@@ -62,6 +70,7 @@ impl Handlers for Owners {
         let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
         let (first, repeat) = (opus.clone(), opus.clone());
         let meanwhile = self.meanwhile.lock().unwrap().pop_front().flatten();
+        let loses = self.loses.swap(false, Ordering::Relaxed);
         let within = self.within.lock().unwrap().pop_front().flatten();
         let before = self.before.lock().unwrap().pop_front().flatten();
         // A roster makes a call whether or not whoever asked still waits.
@@ -88,7 +97,7 @@ impl Handlers for Owners {
             if let Some(meanwhile) = meanwhile {
                 meanwhile().await;
             }
-            outcome
+            if loses { Err(LOST.into()) } else { outcome }
         });
         Box::pin(async { made.await.unwrap() })
     }
@@ -943,6 +952,17 @@ async fn a_turn_told_to_leave_off_while_a_run_is_being_started_leaves_it_to_its_
     assert_eq!(home.first(), Some(RunState::Running));
     home.stop(me(), thread).await.unwrap();
     assert_eq!(home.first(), Some(STOPPED));
+}
+
+#[tokio::test]
+async fn a_brain_whose_start_nobody_heard_of_goes_on_for_nobody() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let thread = home.say("k1", "Hi").await;
+    home.owners.loses.store(true, Ordering::Relaxed);
+    home.carry().await;
+    assert_eq!(home.first(), Some(STOPPED));
+    let read = lines([(1, "person: Hi"), (3, "Failed")]);
+    assert_eq!(home.read(me(), thread).await, read);
 }
 
 #[tokio::test]
