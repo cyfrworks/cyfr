@@ -218,7 +218,7 @@ mod tests {
             ("apps/locus/runner/src/main.rs", "keeper runner"),
             ("apps/locus/health.sh", "keeper runner"),
             ("wit/host.wit", WIRED),
-            ("tests/fixtures/worker_api.json", WIRED),
+            ("tests/fixtures/x.json", WIRED),
             ("crates/prima/src/json.rs", WIRED),
             // An operation's own files are no wire.
             ("contracts/generated/mcp/message.json", ""),
