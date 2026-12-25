@@ -27,4 +27,4 @@ arca = { workspace = true, features = ["testkit"] }
 compendium = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
 static_assertions.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

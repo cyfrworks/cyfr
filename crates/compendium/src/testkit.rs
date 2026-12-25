@@ -49,7 +49,7 @@ impl Shelf {
     /// A Compendium that holds these.
     pub fn compendium(self, sanctum: Arc<Sanctum>) -> Compendium {
         let builds = Arc::new(FakeBuilds::default());
-        let built = Compendium::new(sanctum, builds, Arc::new(NoQuota));
+        let built = Compendium::new(sanctum, builds, Arc::new(NoQuota), Vec::new());
         Compendium {
             shelf: Kept::Listed(Arc::new(self.0)),
             ..built

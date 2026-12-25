@@ -45,20 +45,20 @@ pub mod testing;
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, SeatCheck, SecurityCap, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
-pub use channels::{Channels, Pairing};
+pub use channels::{CHANNELS, Channels, Pairing};
 pub use custody::{Attach, Attached, Custody, Floor};
-pub use deck::CARD_SETTLED;
+pub use deck::{CARD_SETTLED, CardSettled};
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use frames::{FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
     Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
     RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
-pub use people::{Challenge, NewSession, People, SessionToken, SignInAnswer};
+pub use people::{ATHANOR_MADE, Challenge, NewSession, People, SessionToken, SignInAnswer};
 pub use ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
@@ -69,10 +69,10 @@ pub use reactions::{Entered, Reactions};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 
-/// Sanctum's tables, the record its commits owe and its own consumer of
-/// it, for `Store::open`.
+/// Sanctum's tables, the records its commits owe and its own consumer of
+/// them, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>()
-    .emitting(&[CARD_SETTLED])
+    .emitting(&[ATHANOR_MADE, CARD_SETTLED])
     .consuming(&[<deck::FrameCalls as arca::Consumer>::SPEC]);
 
 /// What every part of Sanctum reads and mints with.
@@ -289,14 +289,20 @@ impl Sanctum {
     /// sweep that runs by itself: a card, a code and a session each end at
     /// their time when they are next looked at.
     pub fn start(&self) {
-        let store = self.core.store.clone();
+        self.consumes(deck::FrameCalls);
+    }
+
+    /// Hands `consumer` the records it is owed for as long as the home is
+    /// open. Each domain starts its own so.
+    pub fn consumes<C: Consumer>(&self, consumer: C) {
+        let (store, consumer) = (self.core.store.clone(), Arc::new(consumer));
         let work = move |token| -> BoxFuture<'static, Exit> {
-            let store = store.clone();
+            let (store, consumer) = (store.clone(), consumer.clone());
             Box::pin(async move {
-                store.consume(Arc::new(deck::FrameCalls), token).await;
+                store.consume(consumer, token).await;
                 Exit::Done
             })
         };
-        self.tasks.run(deck::FrameCalls::NAME, Box::new(work));
+        self.tasks.run(C::SPEC.name, Box::new(work));
     }
 }

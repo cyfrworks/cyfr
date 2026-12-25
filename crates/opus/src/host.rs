@@ -25,7 +25,7 @@ use prima::locus::host_api::{
     read_record_denial, read_renew, read_runner_exited, read_take_rate,
 };
 use prima::locus::worker::{Assignment, TokenRefusal};
-use prima::net::{self, Blocked, Reach, Verdict};
+use prima::net::{self, Blocked, Verdict};
 use prima::seal::sealed_len;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Actor, Class, EntryRef, Generation, Reason, Refusal, RunId, ScopeId, b64};
@@ -34,7 +34,7 @@ use sanctum::{Attach, Execution, Sanctum};
 
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
-use crate::locus::{now_ms, random, read_attempt_id};
+use crate::locus::{chosen, now_ms, random, read_attempt_id};
 use crate::runs::{EXPIRED, LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, UncertainPost};
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
@@ -322,21 +322,6 @@ fn closed_answer(end: &End, too_large: bool) -> Answer {
         End::Completed { output } => Answer::Ok(output.clone()),
         End::Failed { error, .. } | End::Refused { error } => Answer::Ok(error.as_str().into()),
     }
-}
-
-/// The address a request is pinned to, among those `judged`: one that may
-/// be reached, and an IPv4 one where there is one, since the island's guard
-/// forwards nothing else from the role.
-fn chosen(judged: &[(IpAddr, Verdict)]) -> Option<IpAddr> {
-    let reached =
-        |(_, verdict): &&(IpAddr, Verdict)| matches!(verdict, Verdict::Public | Verdict::Private);
-    let mut reached = judged.iter().filter(reached).map(|(address, _)| *address);
-    let first = reached.next()?;
-    Some(if first.is_ipv4() {
-        first
-    } else {
-        reached.find(IpAddr::is_ipv4).unwrap_or(first)
-    })
 }
 
 /// Whether a reagent of `bytes` bytes reaches its runner: `fetch_artifact`
@@ -711,18 +696,11 @@ impl Opus {
         let Ok(endpoint) = self.locus.endpoint() else {
             return Vec::new();
         };
-        let policy = &endpoint.egress;
-        let listed = |host: &String| host.eq_ignore_ascii_case(url.name());
-        let reach = Reach {
-            own: &policy.own,
-            private_host: policy.private_hosts.iter().any(listed),
-        };
         let addresses = match url.literal() {
             Some(address) => vec![address],
             None => self.names.lookup(url.name()).await,
         };
-        let judge = |address: IpAddr| (address, net::judge(address, reach));
-        addresses.into_iter().map(judge).collect()
+        endpoint.egress.judge(url.name(), addresses)
     }
 
     /// May this URL be requested, and at which address?

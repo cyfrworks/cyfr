@@ -8,6 +8,7 @@
 pub(crate) mod host;
 pub(crate) mod http;
 
+use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,6 +18,7 @@ use prima::locus::worker::{
     Callback, Dispatch, DispatchKind, Dispatched, Reported, Root, Start, kill_body,
     read_dispatched, read_reported, status_body,
 };
+use prima::net::{self, Reach, Verdict};
 use prima::{Class, HomeId, Reason, Refusal, RunId, b64};
 
 /// What the operator says of where a run's requests may go.
@@ -28,6 +30,44 @@ pub struct EgressPolicy {
     /// The networks this home's own services answer on, which no request
     /// reaches.
     pub own: Vec<IpNet>,
+}
+
+impl EgressPolicy {
+    /// The `addresses` of `host`, each as the one rule judges it.
+    pub(crate) fn judge(
+        &self,
+        host: &str,
+        addresses: impl IntoIterator<Item = IpAddr>,
+    ) -> Vec<(IpAddr, Verdict)> {
+        let listed = |private: &String| private.eq_ignore_ascii_case(host);
+        let reach = Reach {
+            own: &self.own,
+            private_host: self.private_hosts.iter().any(listed),
+        };
+        let judge = |address| (address, net::judge(address, reach));
+        addresses.into_iter().map(judge).collect()
+    }
+
+    /// The one of the `addresses` of `host` that a request there is sent
+    /// to, or none when it may reach none of them.
+    pub fn pick(&self, host: &str, addresses: impl IntoIterator<Item = IpAddr>) -> Option<IpAddr> {
+        chosen(&self.judge(host, addresses))
+    }
+}
+
+/// The address a request is pinned to, among those `judged`: one that may
+/// be reached, and an IPv4 one where there is one, since the island's guard
+/// forwards nothing else from the role.
+pub(crate) fn chosen(judged: &[(IpAddr, Verdict)]) -> Option<IpAddr> {
+    let reached =
+        |(_, verdict): &&(IpAddr, Verdict)| matches!(verdict, Verdict::Public | Verdict::Private);
+    let mut reached = judged.iter().filter(reached).map(|(address, _)| *address);
+    let first = reached.next()?;
+    Some(if first.is_ipv4() {
+        first
+    } else {
+        reached.find(IpAddr::is_ipv4).unwrap_or(first)
+    })
 }
 
 /// Where a home's Locus answers, and the secret it knows the home by.

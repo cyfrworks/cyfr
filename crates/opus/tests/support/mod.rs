@@ -12,8 +12,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arca::Lane;
-use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
+use compendium::{Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer};
 use opus::testkit::Hosts;
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
@@ -321,7 +321,7 @@ impl Home {
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
-            catalog: opus::ops::declare(Catalog::default()),
+            catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             custody: custody.custody(),
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(RunFences),
@@ -341,7 +341,7 @@ impl Home {
         let sanctum = Arc::new(sanctum);
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
-        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota));
+        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()));
         let (browser, me, athanor) = if live {
             let (browser, me, athanor) = signed_in(&sanctum).await;
             (Some(browser), me, athanor)
@@ -351,7 +351,7 @@ impl Home {
         };
         let filling = compendium.clone();
         let filled = sanctum.store().write(Lane::Normal, move |tx| {
-            let shipped = filling.seed().shipped(&seed())?;
+            let shipped = Shipped::all(&seed())?;
             let grant = arca::testkit::athanor(tx, athanor);
             filling.seed().fill(&tx.athanor(&grant), &shipped)?;
             Ok::<_, Refusal>(())
@@ -515,7 +515,7 @@ impl Home {
         let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
         let (athanor, filling) = (self.athanor, self.compendium.clone());
         let filled = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let shipped = filling.seed().read(&root, &entry)?;
+            let shipped = Shipped::read(&root, &entry)?;
             let grant = arca::testkit::athanor(tx, athanor);
             filling.seed().fill(&tx.athanor(&grant), &[shipped])?;
             Ok::<_, Refusal>(())

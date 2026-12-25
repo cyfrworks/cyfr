@@ -1623,3 +1623,71 @@ async fn an_attempt_past_its_time_opens_nothing_in_any_transaction_before_anythi
     );
     assert!(expired(&home, run).await);
 }
+
+/// `browser` answers `card` as a home's own screen does.
+async fn answers(home: &Home, browser: &sanctum::Caller, card: CardId, verdict: &str) {
+    use sanctum::ops::{SystemHandlers, SystemSettle};
+    let args = json!({ "card": card, "revision": 0, "verdict": verdict });
+    let call = sanctum::RawCall::new(serde_json::value::to_raw_value(&args).unwrap().into());
+    let sanctum = home.sanctum.clone();
+    let settled = home.sanctum.gate().answer::<SystemSettle>(
+        browser,
+        call,
+        |call| Box::pin(async move { SystemHandlers::settle(&*sanctum, call).await }),
+        sanctum::unrepeatable,
+    );
+    settled.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_answer_to_a_card_wakes_the_run_that_waits_there_and_no_other() {
+    for (verdict, allowed) in [("allow_once", true), ("deny", false)] {
+        let mut worker = Worker::serve().await;
+        let hosts = Hosts::default().at("wttr.in", public());
+        let (home, browser) = Home::open_live(&worker.url, NOWHERE, hosts, listed(&[])).await;
+        home.opus.start();
+        let (_ends, told) = home.tasks.take("opus.card").expect("Opus hears of cards");
+        tokio::spawn(told);
+
+        let asking = pin(1, "https://wttr.in/");
+        let mut waiting = Vec::new();
+        for runner in ["run_one", "run_two"] {
+            let run = home.start_as(&browser, None, HTTP, "api#fetch", json!({}));
+            let run = run.await.unwrap();
+            let started = worker.started.recv().await.unwrap();
+            let mut runner = Runner::of(&home.opus, &started, runner);
+            assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+            let asked = runner.call(Callback::EgressPin, &asking).await;
+            assert_eq!(asked.refused().0, "asked");
+            let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+                panic!("it waits at a card")
+            };
+            waiting.push((run, runner, card));
+        }
+        let (other, mut others, _) = waiting.pop().unwrap();
+        let (run, mut runner, card) = waiting.pop().unwrap();
+
+        // It waits as long as nobody answers, and is told as somebody does.
+        let long = r#"{"ask_no":1,"max_wait_ms":20000}"#;
+        let (waited, ()) = tokio::join!(
+            runner.call(Callback::QuestionWait, long),
+            answers(&home, &browser, card, verdict)
+        );
+        let answer = if allowed { "allowed" } else { "denied" };
+        assert_eq!(waited.ok(), value(&json!({ "answer": answer }).to_string()));
+        assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+        match runner.call(Callback::EgressPin, &asking).await {
+            Reply::Ok(pin) => assert!(allowed && pin.get("ip").is_some()),
+            refused => assert_eq!(
+                (allowed, refused.refused().0),
+                (false, "line_denied".into())
+            ),
+        }
+
+        let short = r#"{"ask_no":1,"max_wait_ms":20}"#;
+        let waited = others.call(Callback::QuestionWait, short).await.ok();
+        assert_eq!(waited, value(r#"{"pending":true}"#));
+        let state = home.run(other).await.unwrap().state;
+        assert!(matches!(state, RunState::Parked(_)));
+    }
+}

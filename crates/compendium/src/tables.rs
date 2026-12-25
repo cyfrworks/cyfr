@@ -15,6 +15,8 @@ arca::domain! {
         compendium_files: Home,
         compendium_athanor_entries: Athanor,
         compendium_opened: Athanor,
+        compendium_cursors: Home,
+        compendium_parked: Home,
     }
 }
 
@@ -48,9 +50,15 @@ arca::statements! { CompendiumTables;
 #[cfg(test)]
 mod tests {
     use super::CompendiumTables;
+    use crate::seed::Fill;
 
     #[test]
     fn no_statement_can_tell_whether_anyone_else_is_in_the_home() {
         arca::testkit::check::<CompendiumTables>();
+    }
+
+    #[test]
+    fn the_consumer_keeps_its_place_in_the_homes_own_tables() {
+        arca::testkit::check_consumer::<Fill>();
     }
 }

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 
 use arca::testkit::{Clock, opening_in};
-use arca::{AthanorRead, Delivery, Head, Lane, ScopedRead};
+use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead};
 use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
@@ -47,6 +47,9 @@ use sanctum::{
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+#[path = "home/heard.rs"]
+mod heard;
 
 /// Where the test's home is reached.
 const ORIGIN: &str = "https://home.example";
@@ -298,8 +301,14 @@ fn home_in_a_file() -> Home {
 }
 
 fn home_of(folder: Option<Folder>) -> Home {
+    home_with(folder, Directory::holding(&[&alice(), &bob()]), &[])
+}
+
+/// The same, reading its accounts from `directory` and with the tables of
+/// `domains` beside Sanctum's own.
+fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec]) -> Home {
     let (clock, open) = (arca::testkit::clock(), Open::default());
-    let directory = Arc::new(Directory::holding(&[&alice(), &bob()]));
+    let directory = Arc::new(directory);
     let (teller, by_name) = (FakeCustody::default(), Arc::new(ByName::default()));
     let catalog = sanctum::ops::declare(Catalog::default());
     let parts = Parts {
@@ -311,7 +320,8 @@ fn home_of(folder: Option<Folder>) -> Home {
         entries: Arc::new(Tinctures),
         fences: Arc::new(open.clone()),
         ..Parts::default()
-    };
+    }
+    .with_domains(domains);
     let (sanctum, file) = match folder {
         None => (LiveGate.sanctum(parts), None),
         Some(folder) => {
@@ -1689,17 +1699,21 @@ async fn a_frame_is_judged_by_its_own_row() {
         invoke(&framed, "r:local.http", Some(frame_id)).await,
         Ok(())
     );
-    let not_theirs = at(Class::Forbidden, "not_a_frames_to_ask", Stage::May);
-    let not_a_frames = Err(not_theirs.clone());
-    for entry in ["r:local.other:1.0.0", "r:local.http:9.9.9", "not an entry"] {
-        assert_eq!(invoke(&framed, entry, None).await, not_a_frames, "{entry}");
+    let undeclared = Err(at(Class::Forbidden, "undeclared", Stage::May));
+    for entry in ["r:local.other:1.0.0", "r:local.http:9.9.9"] {
+        assert_eq!(invoke(&framed, entry, None).await, undeclared, "{entry}");
     }
+    let not_theirs = at(Class::Forbidden, "not_a_frames_to_ask", Stage::May);
+    assert_eq!(
+        invoke(&framed, "not an entry", None).await,
+        Err(not_theirs.clone())
+    );
     // Its person asks for what they like. Their frame does not, whether the
     // caller or the call says it is one.
     assert_eq!(invoke(&me, "r:local.other:1.0.0", None).await, Ok(()));
     assert_eq!(
         invoke(&me, "r:local.other:1.0.0", Some(frame_id)).await,
-        not_a_frames
+        undeclared
     );
     assert_eq!(why(home.probe(&framed, raw(json!({}))).await), not_theirs);
     let put = home
@@ -1736,6 +1750,22 @@ async fn a_frame_is_judged_by_its_own_row() {
         (manifest(), FrameBinding::Tincture)
     );
 
+    // What it started is read from its person's rows, for its own session.
+    let rows_of = |session: &Session, frame| {
+        let (frames, session) = (home.sanctum.frames(), session.clone());
+        let read = home.sanctum.store().read(move |tx| {
+            let rows = frames.read(tx, &session, frame)?;
+            Ok::<_, Refusal>(rows.scope())
+        });
+        async move { read.await.map_err(|why| why.class) }
+    };
+    let own = rows_of(&session, frame_id).await;
+    assert!(matches!(own, Ok(prima::ScopeId::Athanor(_))));
+    let never = FrameId::mint(1, [1; 10]);
+    for (session, frame) in [(&other, frame_id), (&session, never)] {
+        assert_eq!(rows_of(session, frame).await, Err(Class::NotFound));
+    }
+
     // A tincture that is not here, or not the version shown, opens nothing.
     let call = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
     let (frames_too, held) = (home.sanctum.frames(), session.clone());
@@ -1757,6 +1787,7 @@ async fn a_frame_is_judged_by_its_own_row() {
         .await
         .unwrap();
     assert!(entered(frame_id).await.is_err());
+    assert!(rows_of(&session, frame_id).await.is_err());
     assert!(frames.caller(&session, frame_id).await.is_err());
     assert!(invoke(&framed, REAGENT, None).await.is_err());
     assert_eq!(
@@ -2358,6 +2389,19 @@ async fn a_log_that_lost_entries_or_goes_another_way_is_not_believed() {
     // The log it read, and the same log grown, are believed.
     home.directory.serve(&alice.identifier, alice.log.clone());
     assert!(home.signs_in(&alice).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_log_that_comes_in_pages_is_read_whole() {
+    let alice = alice();
+    for most in 1..=alice.log.len() {
+        let directory = Directory::holding(&[&alice]).in_pages_of(most);
+        let home = home_with(None, directory, &[]);
+        // From its first entry, and again from the last one the home read.
+        for _ in 0..2 {
+            assert!(home.signs_in(&alice).await.is_ok(), "{most} at a time");
+        }
+    }
 }
 
 /// How often whoever waits on a future was woken.

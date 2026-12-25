@@ -40,19 +40,24 @@ pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
 /// withdrawn. Whoever asked reads the card again and goes on, or ends.
 pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
 
+/// What a `CARD_SETTLED` record says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardSettled {
+    pub card: CardId,
+    /// Whether its person said yes. One that was denied, was cancelled,
+    /// expired or was withdrawn allows nothing.
+    pub allowed: bool,
+}
+
 /// What is owed a frame whose request its person answered: the call the
 /// card holds, made once. No card of this home holds one, since no frame
 /// asks its person for anything yet, so every record is passed.
 pub(crate) struct FrameCalls;
 
-impl FrameCalls {
-    pub(crate) const NAME: &'static str = "sanctum.frame_call";
-}
-
 impl Consumer for FrameCalls {
     type Domain = SanctumTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
-        name: Self::NAME,
+        name: "sanctum.frame_call",
         subscribes: &[CARD_SETTLED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
@@ -269,11 +274,20 @@ fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// reaction to it.
 fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)?;
+    let answered = matches!(row.state, CardState::Settled | CardState::Spent);
+    let settled = CardSettled {
+        card: row.id,
+        allowed: answered
+            && matches!(
+                row.verdict,
+                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
+            ),
+    };
     let record = OutboxRecord {
         kind: CARD_SETTLED,
         source_id: row.id.to_string(),
         source_revision: Revision(row.revision),
-        payload: serde_json::json!({ "card": row.id }),
+        payload: serde_json::to_value(settled).map_err(|_| arca::StoreError::Internal)?,
     };
     rows.emit(row.athanor, record)
 }

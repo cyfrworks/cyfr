@@ -3,18 +3,22 @@
 
 //! Runs: one started thing, and what became of it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{AthanorTx, Head, Lane, RecordKind, ScopedRead, ScopedTx, Store};
+use arca::{
+    AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, Reaction, RecordKind, ScopedRead,
+    ScopedTx, Store, WriteTx,
+};
 use compendium::Runnable;
 use prima::json::{self, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::worker::{Assignment, Attempt, Dispatched, Reagent, Start, seal_attempt_keys};
 use prima::{
-    Actor, CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, RunId, ScopeId,
-    ScopeSet, Seq, b64,
+    CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq,
+    b64,
 };
-use sanctum::{Admitted, Repeat};
+use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Repeat};
 
 use crate::locus::{LocusClient, attempt_id, execution_id, now_ms, random};
 use crate::ops::RunStart;
@@ -258,6 +262,30 @@ impl Runs<'_> {
     }
 }
 
+/// Tells the runs that wait at a card what its person answered. What they
+/// are told and this consumer's place are one commit.
+pub(crate) struct Settled(pub(crate) Arc<Opus>);
+
+impl Consumer for Settled {
+    type Domain = OpusTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "opus.card",
+        subscribes: &[CARD_SETTLED],
+        cursors: "opus_cursors",
+        parked: "opus_parked",
+    };
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let Self(opus) = self;
+        let CardSettled { card, allowed } = record.read()?;
+        if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
+            opus.runs()
+                .card_settled(&tx.athanor(&grant), card, allowed)?;
+        }
+        Ok(Reaction::Done)
+    }
+}
+
 /// The key a run was asked for under, as its row holds it.
 fn keyed(person: PersonId, key: &str) -> String {
     format!("{person}/{key}")
@@ -301,11 +329,7 @@ impl Opus {
             }
             // The standing it was started by answers for it for as long as
             // it runs, beside its person.
-            let standing = match op.actor() {
-                Actor::Standing { id, .. } => Some(id),
-                _ => None,
-            };
-            let person = op.person();
+            let (person, standing) = (op.person(), op.standing());
             let claim_until = tx.now().0 + CLAIM_MS;
             rows::assign(&athanor, id, &opening, (person, standing), claim_until)?;
             let key = op.key().map(|key| keyed(key.person(), key.key()));
@@ -501,4 +525,82 @@ async fn tend(store: &Store, locus: &LocusClient) {
         Ok::<_, Refusal>(())
     });
     drop(told.await);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use compendium::testkit::FakeBuilds;
+    use compendium::{Compendium, Shipped};
+    use prima::locus::worker::Root;
+    use prima::{Catalog, Secret, StandingId, TurnId};
+    use sanctum::testing::{
+        AllowGate, Fences, NoQuota, Parts, athanor_of, channel, people, person,
+    };
+    use sanctum::{Caller, Execution, RawCall, TurnClaim};
+
+    use super::*;
+    use crate::ops::RunStartArgs;
+    use crate::testkit::Hosts;
+    use crate::{EgressPolicy, LocusEndpoint};
+
+    #[tokio::test]
+    async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
+        let (me, fences) = (people().seated[0], Fences::default());
+        let (chat, turn) = (StandingId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
+        let fence = Generation::FIRST;
+        fences.open(me, Execution::Turn { turn, fence });
+        let parts = Parts {
+            catalog: crate::ops::declare(Catalog::default()),
+            entries: Arc::new(compendium::ports::Facts),
+            fences: Arc::new(fences),
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]);
+        let sanctum = Arc::new(AllowGate::default().sanctum(parts));
+        let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
+        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let (compendium, store) = (Arc::new(compendium), sanctum.store().clone());
+        let filling = compendium.clone();
+        let filled = store.write(Lane::Normal, move |tx| {
+            let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed");
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let athanor = tx.athanor(&grant);
+            filling.seed().fill(&athanor, &Shipped::all(&seed)?)
+        });
+        filled.await.unwrap();
+        // Nothing listens there, so that each run ends as it is started. Its
+        // row stays.
+        let endpoint = LocusEndpoint {
+            worker: "http://127.0.0.1:1".to_owned(),
+            service: "wrk_test".to_owned(),
+            host_api: "http://127.0.0.1:1".to_owned(),
+            root: Root::new(Secret::new([7; 32])),
+            egress: EgressPolicy::default(),
+        };
+        let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
+
+        let step = |standing| Caller::Turn(TurnClaim::new(turn, fence, me, standing));
+        for (caller, began) in [
+            (person(me), None),
+            (channel(chat, me), Some(chat)),
+            (step(None), None),
+            (step(Some(chat)), Some(chat)),
+        ] {
+            let args = RunStartArgs {
+                entry: EntryRef::parse("r:local.http").unwrap(),
+                function: "api#fetch".to_owned(),
+                input: json::Document::parse("{}").unwrap(),
+            };
+            let call = RawCall::of(&args).unwrap();
+            let call = sanctum.gate().admit::<RunStart>(&caller, call).await;
+            let run = opus.runs().start(call.unwrap()).await.unwrap();
+            let kept = store.write(Lane::Normal, move |tx| {
+                rows::attempt(&tx.home::<OpusTables>(), run)
+            });
+            let kept = kept.await.unwrap().unwrap();
+            assert_eq!((kept.person, kept.standing), (me, began));
+        }
+    }
 }

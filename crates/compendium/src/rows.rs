@@ -333,7 +333,7 @@ mod tests {
 
     use super::*;
     use crate::entries::Shelf;
-    use crate::seed::Seed;
+    use crate::seed::{Seed, Shipped};
 
     const WEATHER: &str = "t:local.weather-lookup:0.5.0";
 
@@ -341,10 +341,7 @@ mod tests {
     async fn a_frame_is_served_the_files_of_its_version_and_nothing_else() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed");
         let entry = EntryRef::parse(WEATHER).unwrap();
-        let seed = Seed {
-            shelf: &Shelf::Stored,
-        };
-        let shipped = seed.read(&root, &entry).unwrap();
+        let shipped = Shipped::read(&root, &entry).unwrap();
         let manifest = shipped.manifest();
         let store = opening_with_domains(&clock(), &[sanctum::DOMAIN, crate::DOMAIN]).store;
         let filled = store.write(Lane::Normal, move |tx| {

@@ -91,3 +91,17 @@ CREATE TABLE opus_rates (
     taken      INTEGER NOT NULL,
     PRIMARY KEY (athanor_id, run_id, bucket)
 ) STRICT;
+
+-- Where Opus's consumer of records stands, and what it gave up on. The
+-- store writes both.
+CREATE TABLE opus_cursors (
+    consumer TEXT    NOT NULL PRIMARY KEY,
+    seq      INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE opus_parked (
+    consumer TEXT    NOT NULL,
+    seq      INTEGER NOT NULL,
+    at       INTEGER NOT NULL,
+    PRIMARY KEY (consumer, seq)
+) STRICT;

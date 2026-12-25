@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Tx, WallTime, WriteTx};
+use arca::{Access, AthanorGrant, AthanorRead, ReadTx, Tx, WallTime, WriteTx};
 use prima::digest::Digest;
 use prima::{
     Class, EntryRef, FrameId, PersonId, Reason, Refusal, SessionId, SharedThreadId, ThreadId,
@@ -252,6 +252,26 @@ impl Frames {
             session: Some(session.clone()),
             frame: Some(frame),
         }))
+    }
+
+    /// The rows of the athanor a frame of `session` is open in, if both go on
+    /// in `tx`: what became of a run its message started is read from them.
+    /// What opens them stays here, as it does with a `Grant`.
+    pub fn read<'t, 'x>(
+        &self,
+        tx: &'t ReadTx<'x>,
+        session: &Session,
+        frame: FrameId,
+    ) -> Result<AthanorRead<'t, 'x>, Refusal> {
+        let rows = self.core.rows(tx);
+        let row = open(&self.core, &rows, frame, tx.now().0)?;
+        if row.session != session.id() {
+            return Err(NO_FRAME);
+        }
+        let found = whose(&rows, row.person, None).map_err(|_| NO_FRAME)?;
+        let (core, access) = (&self.core, Access::Own);
+        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, access, found.standing);
+        Ok(tx.athanor(&grant))
     }
 
     /// Ends a frame of `session`.

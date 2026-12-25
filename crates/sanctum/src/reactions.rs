@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Delivered, PurgeCap, SeatCheck, WriteTx};
-use prima::Refusal;
+use arca::{Access, AthanorGrant, Delivered, PurgeCap, SeatCheck, WriteTx};
+use prima::{Class, Refusal, ScopeId};
 
 use crate::Core;
+use crate::live::whose;
 
 /// Where the record's scope can be entered.
 pub enum Entered<'x> {
@@ -29,13 +30,35 @@ impl Reactions {
     }
 
     /// Where a consumer of `record` may work, in the transaction it was
-    /// handed the record in.
+    /// handed the record in: the athanor the record is of, while it is live
+    /// and the home lets its person in.
     pub fn enter<'x>(
         &self,
         tx: &WriteTx<'x>,
         record: &Delivered<'x>,
     ) -> Result<Entered<'x>, Refusal> {
-        todo!()
+        let id = match record.scope() {
+            Some(ScopeId::Athanor(id)) => id,
+            // Nobody sits anywhere in a home that has no shared thread.
+            Some(ScopeId::Shared(_)) => return Ok(Entered::Seats(Vec::new())),
+            None => return Ok(Entered::Nothing),
+        };
+        let rows = self.core.rows(tx);
+        let Some(athanor) = rows.athanor(id)? else {
+            return Ok(Entered::Nothing);
+        };
+        match whose(&rows, athanor.person, None) {
+            Ok(found) if found.athanor == id => {
+                let standing = found.standing;
+                let grant = AthanorGrant::mint(&self.core.cap, tx, id, Access::Own, standing);
+                Ok(Entered::Athanor(grant))
+            }
+            Ok(_) => Ok(Entered::Nothing),
+            // The right is gone. Anything else is the home's own trouble, and
+            // the record is owed again.
+            Err(why) if why.class == Class::Unauthenticated => Ok(Entered::Nothing),
+            Err(why) => Err(why),
+        }
     }
 
     /// For a consumer of a `…purging` record, once `tx` shows the scope is

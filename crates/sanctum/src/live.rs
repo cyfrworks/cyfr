@@ -17,13 +17,14 @@ use prima::{
 
 use crate::Core;
 use crate::cards::{Arguments, Checked, Confirmed, Line};
+use crate::channels::CHANNELS;
 use crate::deck;
 use crate::gate::{
     Admission, Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY,
     NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
 use crate::rows::{DecisionRow, StandingState};
-use crate::tables::Rows;
+use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
 
@@ -55,6 +56,13 @@ const NOT_A_FRAMES: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_a_frames_to_ask"),
     "A frame cannot do this.",
+)
+.at(Stage::May);
+
+const UNDECLARED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("undeclared"),
+    "This tincture does not name that reagent.",
 )
 .at(Stage::May);
 
@@ -109,6 +117,8 @@ impl Rights {
         tx: &WriteTx<'_>,
         ends: impl Fn(PersonId, Option<StandingId>) -> bool + Send + 'static,
     ) {
+        // A chat may be among what ended.
+        tx.home::<SanctumTables>().signal(CHANNELS);
         let rights = self.clone();
         tx.after_commit(move || {
             rights.held().retain(|(person, via), (canceller, _)| {
@@ -276,7 +286,7 @@ impl Asked {
         if facts.invokes.iter().any(declared) {
             Ok(())
         } else {
-            Err(NOT_A_FRAMES)
+            Err(UNDECLARED)
         }
     }
 }

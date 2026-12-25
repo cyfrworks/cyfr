@@ -37,8 +37,9 @@ pub use frames::{FrameFile, FramePolicy, Frames, SdkScript};
 pub use manifest::MAX_MANIFEST_BYTES;
 pub use seed::{SHIPPED, Seed, Shipped};
 
-/// Compendium's tables, for `Store::open`.
-pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTables>();
+/// Compendium's tables and its own consumer, for `Store::open`.
+pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTables>()
+    .consuming(&[<seed::Fill as arca::Consumer>::SPEC]);
 
 pub struct Compendium {
     sanctum: Arc<Sanctum>,
@@ -47,16 +48,25 @@ pub struct Compendium {
     #[expect(dead_code, reason = "a shipped entry is charged to nobody")]
     quota: Arc<dyn Quota>,
     shelf: entries::Shelf,
+    /// What every athanor is filled with as it is made.
+    shipped: Vec<Shipped>,
 }
 
 impl Compendium {
-    pub fn new(sanctum: Arc<Sanctum>, builds: Arc<dyn BuildRunner>, quota: Arc<dyn Quota>) -> Self {
+    /// `shipped` is what every athanor made from here on is filled with.
+    pub fn new(
+        sanctum: Arc<Sanctum>,
+        builds: Arc<dyn BuildRunner>,
+        quota: Arc<dyn Quota>,
+        shipped: Vec<Shipped>,
+    ) -> Self {
         let shelf = entries::Shelf::Stored;
         Self {
             sanctum,
             builds,
             quota,
             shelf,
+            shipped,
         }
     }
 
@@ -71,7 +81,7 @@ impl Compendium {
         }
     }
 
-    /// The entries a release ships, and loading them into an athanor.
+    /// Loading the entries a release ships into an athanor.
     pub fn seed(&self) -> Seed<'_> {
         Seed { shelf: &self.shelf }
     }
@@ -82,7 +92,9 @@ impl Compendium {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts Compendium's own consumers. It has none: an athanor is filled
-    /// by whoever makes it (`Seed::fill`).
-    pub fn start(&self) {}
+    /// Starts Compendium's own consumer, which fills each athanor as it is
+    /// made.
+    pub fn start(self: &Arc<Self>) {
+        self.sanctum.consumes(seed::Fill(self.clone()));
+    }
 }

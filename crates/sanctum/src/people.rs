@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, btree_map};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, Quota, Store, WallTime, WriteTx};
+use arca::{Lane, OutboxRecord, Quota, RecordKind, Store, WallTime, WriteTx};
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
 use prima::digest::Digest;
@@ -20,7 +20,7 @@ use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::secret::{Secret, eq_ct};
 use prima::task::BoxFuture;
-use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, SessionId};
+use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId};
 
 use crate::Core;
 use crate::entropy;
@@ -44,6 +44,10 @@ const MAX_ENTRIES: usize = 4_096;
 pub(crate) const RETURN_PATH: &str = "/login";
 /// What a person's athanor is called until they name it.
 const ATHANOR: &str = "Athanor";
+
+/// Owed when an athanor is made, in its own scope: whoever puts something in
+/// every one of them does so now.
+pub const ATHANOR_MADE: RecordKind = RecordKind::new("sanctum.athanor.made");
 
 /// Every reason a sign-in or a signature is not believed, said alike.
 const REFUSED: Refusal = Refusal::new(
@@ -238,7 +242,8 @@ pub struct NewSession {
 }
 
 /// One page of an account's log as its directory answers: the entries from
-/// `from`, and where the next page begins.
+/// `from`, and where the next page begins. A page that is not the last names
+/// its own last entry (`directory_wire.json`).
 fn page(bytes: &[u8], account: &str, from: u64) -> Option<(Vec<Value>, Option<u64>)> {
     let value = json::read(bytes).ok()?;
     let named = value.get("identifier")?.as_text()? == account;
@@ -246,7 +251,7 @@ fn page(bytes: &[u8], account: &str, from: u64) -> Option<(Vec<Value>, Option<u6
     let entries = value.get("entries")?.as_list()?.to_vec();
     let next = match value.get("next")? {
         Value::Null => None,
-        next => Some(next.as_integer().filter(|next| *next > from)?),
+        last => Some(last.as_integer().filter(|last| *last >= from)? + 1),
     };
     (named && begins).then_some((entries, next))
 }
@@ -428,13 +433,21 @@ impl Admission {
                     read_at: now,
                 };
                 rows.add_person(&row)?;
-                rows.add_athanor(&AthanorRow {
+                let made = AthanorRow {
                     id: AthanorId::mint(now, athanor),
                     person: row.id,
                     name: ATHANOR.to_owned(),
                     live: true,
                     rev: 1,
-                })?;
+                };
+                rows.add_athanor(&made)?;
+                let record = OutboxRecord {
+                    kind: ATHANOR_MADE,
+                    source_id: made.id.to_string(),
+                    source_revision: Revision(made.rev),
+                    payload: serde_json::Value::Null,
+                };
+                rows.emit(made.id, record)?;
                 row.id
             }
         };

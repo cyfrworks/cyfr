@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use arca::{Lane, WriteTx};
+use arca::{Head, Lane, WriteTx};
 use prima::chat::Platform;
 use prima::digest::Digest;
 use prima::secret::{Secret, eq_ct};
@@ -18,6 +18,11 @@ use crate::gate::{Caller, StandingCaller};
 use crate::live::whose;
 use crate::rows::{ChannelRow, PendingCode, StandingRow, StandingState};
 use crate::tables::Rows;
+
+/// Rises when a channel begins to wait for its code, is paired, or acts no
+/// more: whoever carries chats looks again at which there are
+/// (`Channels::live`).
+pub const CHANNELS: Head = Head::new("sanctum.channel.changed");
 
 /// How long a pairing code can be sent after it is made.
 const CODE_MS: u64 = 600_000;
@@ -129,6 +134,7 @@ pub(crate) fn pair(
             tries: 0,
         }),
     })?;
+    rows.signal(CHANNELS);
     Ok(Unpaired {
         channel: standing.id,
         expires_at,
@@ -233,6 +239,7 @@ impl Channels {
             standing.state = StandingState::Active;
             standing.rev += 1;
             rows.set_standing(&standing)?;
+            rows.signal(CHANNELS);
             let caller = StandingCaller {
                 standing: channel,
                 person: athanor.person,
@@ -240,6 +247,26 @@ impl Channels {
             Ok::<_, Refusal>(Ok(Caller::Standing(caller)))
         });
         redeemed.await?
+    }
+
+    /// The chat `channel` is paired with, as its platform names it, and whoever
+    /// is spoken to there. None while it waits for its code, and once its
+    /// standing acts no more.
+    pub async fn paired(&self, channel: StandingId) -> Result<Option<(String, Caller)>, Refusal> {
+        let core = self.core.clone();
+        let found = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let row = rows.channel(channel)?;
+            Ok::<_, Refusal>(row.and_then(|row| row.chat.zip(row.user)))
+        });
+        let Some((chat, user)) = found.await? else {
+            return Ok(None);
+        };
+        match self.caller(channel, &chat, &user).await {
+            Ok(caller) => Ok(Some((chat, caller))),
+            Err(why) if why == NOT_PAIRED => Ok(None),
+            Err(why) => Err(why),
+        }
     }
 
     /// The person a verified message is from, or a refusal when the chat is
@@ -259,7 +286,14 @@ impl Channels {
             });
             let row = paired.ok_or(NOT_PAIRED)?;
             let athanor = rows.athanor(row.athanor)?.ok_or(NOT_PAIRED)?;
-            whose(&rows, athanor.person, Some(channel)).map_err(|_| NOT_PAIRED)?;
+            whose(&rows, athanor.person, Some(channel)).map_err(|why| {
+                // Trouble of the home's own says nothing of the chat.
+                if why.class == Class::Unauthenticated {
+                    NOT_PAIRED
+                } else {
+                    why
+                }
+            })?;
             Ok(StandingCaller {
                 standing: channel,
                 person: athanor.person,
