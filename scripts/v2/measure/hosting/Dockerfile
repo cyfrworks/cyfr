@@ -17,3 +17,6 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/cyfr-hostd . \
 FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /programs/
+# Nobody, until a run says otherwise: hostd starts each home as a user of its
+# own, and what reads /proc reads other users' processes, so both ask for 0.
+USER 65534:65534

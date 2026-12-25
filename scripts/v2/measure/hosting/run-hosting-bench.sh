@@ -95,7 +95,7 @@ fi
 chmod -R a+rX "$given"
 
 cpus=$(taskset -cp $$ | sed 's/.*: //')
-docker run --detach --init --name "$name" --network none --read-only --cpuset-cpus "$cpus" \
+docker run --detach --init --name "$name" --user 0:0 --network none --read-only --cpuset-cpus "$cpus" \
   --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add KILL --cap-add SETGID --cap-add SETUID \
   --tmpfs /run/hostd:mode=0700 --tmpfs /tmp --volume /srv/cyfr "${mounts[@]}" "$name" "${serve[@]}" >/dev/null
 echo "on processors $cpus: cyfrd is ${cyfrd:-the stand-in}, the teller is ${teller:-the stand-in}"
