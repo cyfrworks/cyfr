@@ -7,9 +7,9 @@
 mod support;
 
 use std::fs::Permissions;
-use std::io::{Read as _, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -119,14 +119,37 @@ fn a_stranger_is_hung_up_on_and_no_key_is_made_for_it() {
 fn a_socket_left_behind_is_replaced_and_nothing_else_is() {
     let scratch = Scratch::new();
     let socket = socket(&scratch);
-    drop(UnixListener::bind(&socket).unwrap());
-    assert!(UnixStream::connect(&socket).is_err(), "nobody listens");
-    let running = teller(&scratch, own_user() + 1).spawn().unwrap();
+    let home_uid = own_user() + 1;
+    let mut running = teller(&scratch, home_uid).spawn().unwrap();
+    connect(&socket);
+
+    let output = teller(&scratch, home_uid).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("another teller holds --dir"), "{said}");
+    UnixStream::connect(&socket).unwrap();
+
+    // The listener belongs to the child, so sibling tests cannot inherit it when they spawn.
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(
+        std::fs::symlink_metadata(&socket)
+            .unwrap()
+            .file_type()
+            .is_socket()
+    );
+    assert_eq!(
+        UnixStream::connect(&socket).unwrap_err().kind(),
+        ErrorKind::ConnectionRefused,
+        "nobody listens"
+    );
+
+    let running = teller(&scratch, home_uid).spawn().unwrap();
     connect(&socket);
     assert_eq!(stop(running).status.code(), Some(0));
 
     std::fs::write(&socket, "a file").unwrap();
-    let output = teller(&scratch, own_user() + 1).output().unwrap();
+    let output = teller(&scratch, home_uid).output().unwrap();
     refused(&output, "no socket");
     assert_eq!(std::fs::read(&socket).unwrap(), b"a file");
 }
