@@ -1,0 +1,851 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Whole jobs: a home at one end of a real socket and, where one is asked,
+//! an upstream of the test's own at the end of a real TLS connection.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use prima::teller::{
+    Answer, Binding, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
+    IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, Sealed, TellerRefusal, VERSION,
+};
+use prima::{Activation, Generation, HomeId};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::{TcpListener, UnixStream};
+use tokio::sync::oneshot;
+use tokio_rustls::TlsAcceptor;
+
+use crate::policy::Policy;
+use crate::teller::Teller;
+use crate::testing::{
+    Authority, Scratch, binding, bot, home, opening, path, seal_as_a_browser, send_job,
+};
+
+const KEY: &str = "sk-canary/0123+456789";
+const TOKEN: &str = "123456:AA-canary_token";
+const OPENAI: &str = "https://api.openai.com/v1/chat/completions";
+
+/// Runs a test, which ends well before this does.
+fn run(test: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(30), test)
+                .await
+                .expect("the test ends");
+        });
+}
+
+/// The home's end of one connection.
+struct Client {
+    stream: UnixStream,
+    exchange: Exchange,
+    owed: Owed,
+}
+
+/// How a job ended, as the home has it.
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    Whole,
+    Refused(TellerRefusal),
+    /// The connection ended without a last word.
+    Cut,
+}
+
+struct Reply {
+    head: Option<(u16, Vec<(String, String)>)>,
+    body: Vec<u8>,
+    end: Heard,
+}
+
+impl Client {
+    async fn say(&mut self, frame: impl Into<Frame>) {
+        let frame = frame.into();
+        self.exchange.pass(End::Home, &frame).unwrap();
+        self.stream
+            .write_all(&frame.write().unwrap())
+            .await
+            .unwrap();
+    }
+
+    async fn hear(&mut self) -> Option<Frame> {
+        let mut head = [0; FRAME_HEAD_BYTES];
+        self.stream.read_exact(&mut head).await.ok()?;
+        let (kind, length) = FrameKind::read(head).unwrap();
+        let mut payload = vec![0; length];
+        self.stream.read_exact(&mut payload).await.ok()?;
+        let frame = Frame::read(kind, payload).unwrap();
+        self.exchange.pass(End::Teller, &frame).unwrap();
+        Some(frame)
+    }
+
+    /// Sends `body` as there is room for it and takes the answer whole.
+    async fn send(&mut self, mut body: &[u8]) -> Reply {
+        let mut reply = Reply {
+            head: None,
+            body: Vec::new(),
+            end: Heard::Cut,
+        };
+        let mut ended = false;
+        loop {
+            while !ended && !self.exchange.done() {
+                let (next, rest) = body.split_at(body.len().min(MAX_FRAME_BYTES));
+                if next.is_empty() {
+                    self.say(Flow::End).await;
+                    ended = true;
+                } else if self.exchange.room(End::Home) >= next.len() {
+                    self.say(Frame::Data(next.to_vec())).await;
+                    body = rest;
+                } else {
+                    break;
+                }
+            }
+            match self.hear().await {
+                None => return reply,
+                Some(Frame::Data(bytes)) => {
+                    reply.body.extend(&bytes);
+                    if let Some(ack) = self.owed.take(bytes.len()) {
+                        self.say(ack).await;
+                    }
+                }
+                Some(Frame::Control(control)) => match *control {
+                    Control::Answer(Answer::Head { status, headers }) => {
+                        reply.head = Some((status, headers));
+                    }
+                    Control::Answer(Answer::Refused { why }) => {
+                        reply.end = Heard::Refused(why);
+                        return reply;
+                    }
+                    Control::Flow(Flow::End) => {
+                        reply.end = Heard::Whole;
+                        return reply;
+                    }
+                    Control::Flow(Flow::Ack { .. }) => {}
+                    other => panic!("{other:?}"),
+                },
+            }
+        }
+    }
+}
+
+/// A teller of the test's own, which trusts one authority.
+struct Rig {
+    scratch: Scratch,
+    teller: Arc<Teller>,
+}
+
+impl Rig {
+    fn new(upstream: Option<SocketAddr>, trusts: &Authority) -> Self {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let policy = serde_json::json!({ "certificate_roots": [trusts.pem()] });
+        folder
+            .replace("policy.json", policy.to_string().as_bytes(), 0o600)
+            .unwrap();
+        let policy = Policy::load(&folder).unwrap();
+        let mut teller = Teller::new(folder, policy);
+        teller.upstream = upstream;
+        Self {
+            scratch,
+            teller: Arc::new(teller),
+        }
+    }
+
+    fn connect(&self) -> Client {
+        let (stream, theirs) = UnixStream::pair().unwrap();
+        let teller = self.teller.clone();
+        tokio::spawn(async move { teller.serve(theirs).await });
+        Client {
+            stream,
+            exchange: Exchange::new(),
+            owed: Owed::default(),
+        }
+    }
+
+    async fn ask(&self, job: Job) -> Answer {
+        let mut client = self.connect();
+        client.say(job).await;
+        match client.hear().await {
+            Some(Frame::Control(control)) => match *control {
+                Control::Answer(answer) => answer,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn open(&self, generation: u64) -> IntakeKey {
+        match self.ask(hello(home(), Some(generation))).await {
+            Answer::Hello { v, intake, .. } if v == VERSION => intake,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn seal(&self, binding: &Binding, sealed: Sealed) -> Answer {
+        self.ask(Job::Seal {
+            generation: opening(1),
+            binding: binding.clone(),
+            sealed,
+        })
+        .await
+    }
+
+    /// Opens the home and puts a secret in its keeping.
+    async fn keep(&self, binding: &Binding, document: &str) -> Envelope {
+        let intake = self.open(1).await;
+        let sealed = seal_as_a_browser(&intake, binding, document.as_bytes());
+        match self.seal(binding, sealed).await {
+            Answer::Sealed { envelope } => envelope,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A job that sends OpenAI's key where it may go.
+    async fn job(&self) -> Job {
+        let envelope = self
+            .keep(&binding(), &format!("{{\"value\":\"{KEY}\"}}"))
+            .await;
+        with(send_job(OPENAI, &[("x-note", "mine")]), |job| {
+            job.envelope = envelope;
+        })
+    }
+
+    async fn send(&self, job: Job, body: &[u8]) -> Reply {
+        let mut client = self.connect();
+        client.say(job).await;
+        client.send(body).await
+    }
+}
+
+/// The parts of a `send` a test changes.
+struct Parts {
+    generation: Generation,
+    binding: Box<Binding>,
+    envelope: Envelope,
+    url: String,
+    address: SocketAddr,
+    placement: Placement,
+    limits: prima::teller::SendLimits,
+}
+
+type Change = fn(&mut Parts);
+
+fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
+    let Job::Send {
+        generation,
+        binding,
+        envelope,
+        mut head,
+        address,
+        placement,
+        limits,
+    } = job
+    else {
+        panic!("not a send");
+    };
+    let mut parts = Parts {
+        generation,
+        binding,
+        envelope,
+        url: head.url,
+        address,
+        placement,
+        limits,
+    };
+    change(&mut parts);
+    head.url = parts.url;
+    Job::Send {
+        generation: parts.generation,
+        binding: parts.binding,
+        envelope: parts.envelope,
+        head,
+        address: parts.address,
+        placement: parts.placement,
+        limits: parts.limits,
+    }
+}
+
+fn hello(home: HomeId, generation: Option<u64>) -> Job {
+    Job::Hello {
+        v: VERSION.to_owned(),
+        home,
+        opening: generation.map(|generation| Opening {
+            activation: Activation::mint(1, [0; 10]),
+            generation: opening(generation),
+        }),
+    }
+}
+
+trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Stream for S {}
+
+/// Where an upstream is, how many connected to it, and what the first one
+/// came to.
+struct Upstream<T> {
+    address: SocketAddr,
+    connected: Arc<AtomicUsize>,
+    did: oneshot::Receiver<T>,
+}
+
+/// An upstream that is `name` and does `answer` with each connection.
+async fn upstream<T, F>(
+    authority: &Authority,
+    name: &str,
+    answer: impl Fn(Box<dyn Stream>) -> F + Send + 'static,
+) -> Upstream<T>
+where
+    T: Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(authority.server(name)));
+    let connected = Arc::new(AtomicUsize::new(0));
+    let (tell, did) = oneshot::channel();
+    let counted = connected.clone();
+    tokio::spawn(async move {
+        let mut tell = Some(tell);
+        while let Ok((stream, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::Relaxed);
+            if let Ok(stream) = acceptor.accept(stream).await {
+                let done = answer(Box::new(stream)).await;
+                if let Some(tell) = tell.take() {
+                    let _ = tell.send(done);
+                }
+            }
+        }
+    });
+    Upstream {
+        address,
+        connected,
+        did,
+    }
+}
+
+/// A request as it came: its head, and its body with its framing undone.
+struct Request {
+    head: String,
+    body: Vec<u8>,
+}
+
+async fn line(stream: &mut (impl Stream + ?Sized)) -> String {
+    let mut line = Vec::new();
+    while !line.ends_with(b"\r\n") {
+        line.push(stream.read_u8().await.unwrap());
+    }
+    String::from_utf8(line).unwrap()
+}
+
+async fn request(stream: &mut (impl Stream + ?Sized)) -> Request {
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        head.push_str(&line(stream).await);
+    }
+    let length = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length: "))
+        .map(|length| length.parse().unwrap());
+    let mut body = vec![0; length.unwrap_or(0)];
+    stream.read_exact(&mut body).await.unwrap();
+    while head.contains("transfer-encoding: chunked\r\n") {
+        let length = usize::from_str_radix(line(stream).await.trim_end(), 16).unwrap();
+        let mut chunk = vec![0; length + 2];
+        stream.read_exact(&mut chunk).await.unwrap();
+        body.extend(&chunk[..length]);
+        if length == 0 {
+            break;
+        }
+    }
+    Request { head, body }
+}
+
+/// An upstream that answers every request `text` and says what it was.
+async fn answering(authority: &Authority, name: &str, text: &str) -> Upstream<Request> {
+    let text = text.to_owned();
+    upstream(authority, name, move |mut stream| {
+        let text = text.clone();
+        async move {
+            let request = request(&mut *stream).await;
+            stream.write_all(text.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+            request
+        }
+    })
+    .await
+}
+
+const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+
+#[test]
+fn a_key_goes_out_in_its_header_and_never_comes_back() {
+    run(async {
+        let authority = Authority::new();
+        let server = upstream(&authority, "api.openai.com", |mut stream| async move {
+            let request = request(&mut *stream).await;
+            let head = format!(
+                "HTTP/1.1 201 Created\r\nx-echo: Bearer {KEY}\r\nx-{}: 1\r\n\
+                 content-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\n",
+                prima::testkit::hex(KEY.as_bytes())
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            // The key, in two pieces and in base64.
+            let encoded = prima::b64::encode(KEY.as_bytes());
+            for piece in ["you sent ", &KEY[..7], &KEY[7..], " or ", &encoded, "."] {
+                let chunk = format!("{:x}\r\n{piece}\r\n", piece.len());
+                stream.write_all(chunk.as_bytes()).await.unwrap();
+                stream.flush().await.unwrap();
+            }
+            stream.write_all(b"0\r\n\r\n").await.unwrap();
+            request
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let reply = rig.send(rig.job().await, b"{\"model\":\"m\"}").await;
+
+        assert_eq!(reply.end, Heard::Whole);
+        let (status, headers) = reply.head.unwrap();
+        assert_eq!(status, 201);
+        // Neither the header the key was in the name of, nor the one that
+        // framed the body.
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            headers,
+            [
+                header("x-echo", "Bearer [REDACTED]"),
+                header("content-type", "text/plain")
+            ]
+        );
+        assert_eq!(reply.body, b"you sent [REDACTED] or [REDACTED].");
+
+        let sent = server.did.await.unwrap();
+        assert!(
+            sent.head
+                .starts_with("POST /v1/chat/completions HTTP/1.1\r\n")
+        );
+        for line in [
+            &format!("authorization: Bearer {KEY}"),
+            "host: api.openai.com",
+            "x-note: mine",
+            "accept-encoding: identity",
+            "content-length: 13",
+        ] {
+            assert!(sent.head.contains(&format!("\r\n{line}\r\n")), "{line}");
+        }
+        assert_eq!(sent.body, b"{\"model\":\"m\"}");
+    });
+}
+
+#[test]
+fn a_bot_token_goes_out_in_the_path() {
+    run(async {
+        let authority = Authority::new();
+        let said = format!("no /bot{TOKEN}/x");
+        let text = format!(
+            "HTTP/1.1 404 Not Found\r\ncontent-length: {}\r\n\r\n{said}",
+            said.len()
+        );
+        let server = answering(&authority, "api.telegram.org", &text).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let envelope = rig
+            .keep(&bot(), &format!("{{\"value\":\"{TOKEN}\"}}"))
+            .await;
+        let job = with(send_job("https://api.telegram.org/", &[]), |job| {
+            *job.binding = bot();
+            job.envelope = envelope;
+            job.placement = path();
+        });
+        let reply = rig.send(job, b"{}").await;
+        assert_eq!(reply.end, Heard::Whole);
+        assert_eq!(reply.body, b"no /bot[REDACTED]/x");
+        let sent = server.did.await.unwrap();
+        let first = format!("POST /bot{TOKEN}/sendMessage HTTP/1.1\r\n");
+        assert!(sent.head.starts_with(&first), "{}", sent.head);
+    });
+}
+
+/// None of these reaches the upstream.
+#[test]
+fn what_is_refused_is_never_sent() {
+    run(async {
+        let authority = Authority::new();
+        let server = answering(&authority, "api.openai.com", OK).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let job = rig.job().await;
+        rig.open(3).await;
+        let job = with(job, |job| job.generation = opening(3));
+
+        let cases: [(TellerRefusal, Change); 9] = [
+            (TellerRefusal::StaleGeneration, |job| {
+                job.generation = opening(2);
+            }),
+            (TellerRefusal::OtherHome, |job| {
+                job.binding.home = HomeId::parse("ponmlkjihgfedcba").unwrap();
+            }),
+            (TellerRefusal::BindingMismatch, |job| {
+                job.binding.revision = 2;
+            }),
+            (TellerRefusal::BindingMismatch, |job| {
+                job.binding.destination.hosts =
+                    vec![prima::dest::HostPattern::parse("evil.example").unwrap()];
+                job.url = "https://evil.example/v1".to_owned();
+            }),
+            (TellerRefusal::BindingMismatch, |job| {
+                job.envelope.0.replace_range(0..2, "BA");
+            }),
+            (TellerRefusal::DestinationMismatch, |job| {
+                job.url = "https://api.openai.com/v2".to_owned();
+            }),
+            (TellerRefusal::AddressRefused, |job| {
+                job.address = "169.254.169.254:443".parse().unwrap();
+            }),
+            (TellerRefusal::DestinationMismatch, |job| {
+                job.placement = path();
+                job.url = "https://api.openai.com/".to_owned();
+            }),
+            (TellerRefusal::TooLarge, |job| job.limits.request_bytes = 3),
+        ];
+        for (at, (why, change)) in cases.into_iter().enumerate() {
+            let reply = rig.send(with(job.clone(), change), b"body").await;
+            assert_eq!(reply.end, Heard::Refused(why), "case {at}");
+            assert!(reply.head.is_none() && reply.body.is_empty());
+        }
+        assert_eq!(server.connected.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.send(job, b"body").await.end, Heard::Whole);
+        assert_eq!(server.connected.load(Ordering::Relaxed), 1);
+    });
+}
+
+#[test]
+fn only_a_secret_sealed_for_this_binding_is_kept() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let intake = rig.open(1).await;
+        let sealed = |document: &str| seal_as_a_browser(&intake, &binding(), document.as_bytes());
+        let refused = |why| Answer::Refused { why };
+
+        let good = sealed("{\"value\":\"sk-1\"}");
+        assert!(matches!(
+            rig.seal(&binding(), good.clone()).await,
+            Answer::Sealed { .. }
+        ));
+        let mut wider = binding();
+        wider.destination.paths = vec![];
+        assert_eq!(
+            rig.seal(&wider, good).await,
+            refused(TellerRefusal::BindingMismatch)
+        );
+        for document in ["{\"other\":\"1\"}", "sk-1", "{\"value\":\"\"}"] {
+            assert_eq!(
+                rig.seal(&binding(), sealed(document)).await,
+                refused(TellerRefusal::KindRefused),
+                "{document}"
+            );
+        }
+        let mut signing = binding();
+        signing.kind = prima::teller::CredentialKind::Signing;
+        let sealed = seal_as_a_browser(&intake, &signing, b"{\"value\":\"sk-1\"}");
+        assert_eq!(
+            rig.seal(&signing, sealed).await,
+            refused(TellerRefusal::KindRefused)
+        );
+    });
+}
+
+#[test]
+fn a_greeting_raises_the_floor_and_a_probe_does_not() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let floor = async |generation| match rig.ask(hello(home(), generation)).await {
+            Answer::Hello { floor, .. } => Ok(floor),
+            Answer::Refused { why } => Err(why),
+            other => panic!("{other:?}"),
+        };
+        assert!(!rig.teller.is_warm());
+        assert_eq!(floor(None).await, Ok(None));
+        assert!(rig.teller.is_warm());
+        assert!(!rig.scratch.path().join("floor").exists());
+        assert_eq!(floor(Some(7)).await, Ok(None));
+        assert_eq!(floor(None).await, Ok(Some(opening(7))));
+        assert_eq!(floor(Some(6)).await, Err(TellerRefusal::StaleGeneration));
+        assert_eq!(floor(Some(8)).await, Ok(Some(opening(7))));
+    });
+}
+
+#[test]
+fn a_server_that_is_not_the_host_gets_nothing() {
+    run(async {
+        // Another host's certificate, and one nobody vouches for.
+        for (name, trusted) in [("evil.example", true), ("api.openai.com", false)] {
+            let authority = Authority::new();
+            let server = answering(&authority, name, OK).await;
+            let trusts = if trusted { authority } else { Authority::new() };
+            let rig = Rig::new(Some(server.address), &trusts);
+            let reply = rig.send(rig.job().await, b"").await;
+            assert_eq!(
+                reply.end,
+                Heard::Refused(TellerRefusal::TlsFailed),
+                "{name}"
+            );
+        }
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let rig = Rig::new(Some(address), &Authority::new());
+        let reply = rig.send(rig.job().await, b"").await;
+        assert_eq!(reply.end, Heard::Refused(TellerRefusal::ConnectFailed));
+    });
+}
+
+#[test]
+fn a_redirect_is_an_answer_and_is_not_followed() {
+    run(async {
+        let authority = Authority::new();
+        let text = "HTTP/1.1 307 Temporary Redirect\r\n\
+                    location: https://evil.example/\r\ncontent-length: 0\r\n\r\n";
+        let server = answering(&authority, "api.openai.com", text).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let reply = rig.send(rig.job().await, b"").await;
+        assert_eq!(reply.end, Heard::Whole);
+        let (status, headers) = reply.head.unwrap();
+        assert_eq!(status, 307);
+        assert_eq!(headers[0].1, "https://evil.example/");
+        assert_eq!(server.connected.load(Ordering::Relaxed), 1);
+    });
+}
+
+#[test]
+fn an_upgrade_nobody_asked_for_ends_the_answer() {
+    run(async {
+        let authority = Authority::new();
+        let text = "HTTP/1.1 101 Switching Protocols\r\n\
+                    connection: upgrade\r\nupgrade: x\r\n\r\nraw bytes";
+        let server = answering(&authority, "api.openai.com", text).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let reply = rig.send(rig.job().await, b"").await;
+        assert_eq!(reply.end, Heard::Whole);
+        assert_eq!((reply.head.unwrap().0, reply.body.len()), (101, 0));
+    });
+}
+
+#[test]
+fn an_encoded_answer_is_refused() {
+    run(async {
+        for header in ["content-encoding: gzip", "transfer-encoding: gzip, chunked"] {
+            let authority = Authority::new();
+            let text = format!("HTTP/1.1 200 OK\r\n{header}\r\n\r\n0\r\n\r\n");
+            let server = answering(&authority, "api.openai.com", &text).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let reply = rig.send(rig.job().await, b"").await;
+            assert_eq!(reply.end, Heard::Refused(TellerRefusal::Unmaskable));
+            assert!(reply.head.is_none(), "{header}");
+        }
+    });
+}
+
+/// Longer than either side may have in flight, both ways at once: the
+/// upstream answers each piece as it takes it.
+#[test]
+fn long_bodies_cross_whole_in_both_directions() {
+    run(async {
+        let authority = Authority::new();
+        let server = upstream(&authority, "api.openai.com", |stream| async move {
+            let (mut from, mut to) = tokio::io::split(stream);
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(from.read_u8().await.unwrap());
+            }
+            to.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n")
+                .await
+                .unwrap();
+            // The request's own chunks are the answer's.
+            let mut last = Vec::new();
+            let mut piece = vec![0; 100_000];
+            while !last.ends_with(b"\r\n0\r\n\r\n") {
+                let read = from.read(&mut piece).await.unwrap();
+                assert!(read > 0);
+                to.write_all(&piece[..read]).await.unwrap();
+                to.flush().await.unwrap();
+                last = [&last[last.len().saturating_sub(7)..], &piece[..read]].concat();
+            }
+            String::from_utf8(head).unwrap()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let body: Vec<u8> = (0..5_000_000u32).map(|at| (at % 251) as u8).collect();
+        let reply = rig.send(rig.job().await, &body).await;
+        assert_eq!(reply.end, Heard::Whole);
+        assert!(reply.body == body);
+        assert!(
+            server
+                .did
+                .await
+                .unwrap()
+                .contains("transfer-encoding: chunked")
+        );
+    });
+}
+
+#[test]
+fn a_limit_ends_an_answer_where_it_is_met() {
+    run(async {
+        let authority = Authority::new();
+        let text = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n12345";
+        let server = answering(&authority, "api.openai.com", text).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let job = rig.job().await;
+        let limited = with(job.clone(), |job| job.limits.response_bytes = 4);
+        let reply = rig.send(limited, b"").await;
+        assert_eq!(reply.end, Heard::Refused(TellerRefusal::TooLarge));
+        let exact = with(job, |job| job.limits.response_bytes = 5);
+        assert_eq!(rig.send(exact, b"").await.end, Heard::Whole);
+    });
+}
+
+#[test]
+fn an_upstream_that_never_ends_is_ended_by_the_clock() {
+    run(async {
+        let authority = Authority::new();
+        let server = upstream(&authority, "api.openai.com", |mut stream| async move {
+            request(&mut *stream).await;
+            // Until the teller hangs up.
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let job = with(rig.job().await, |job| job.limits.timeout_ms = 300);
+        let reply = rig.send(job, b"").await;
+        assert_eq!(reply.end, Heard::Refused(TellerRefusal::Timeout));
+        assert!(server.did.await.unwrap());
+    });
+}
+
+/// The home is told nothing it could take for an answer, or for a request
+/// that was never made.
+#[test]
+fn an_upstream_that_breaks_off_leaves_no_answer() {
+    run(async {
+        for (text, head) in [
+            ("", false),
+            ("HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nhalf", true),
+        ] {
+            let authority = Authority::new();
+            let server = answering(&authority, "api.openai.com", text).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let reply = rig.send(rig.job().await, b"x").await;
+            assert_eq!(reply.end, Heard::Cut, "{text:?}");
+            assert_eq!(reply.head.is_some(), head, "{text:?}");
+        }
+    });
+}
+
+#[test]
+fn a_home_that_leaves_takes_its_request_with_it() {
+    run(async {
+        let authority = Authority::new();
+        let (tell, asked) = oneshot::channel();
+        let tell = std::sync::Mutex::new(Some(tell));
+        let server = upstream(&authority, "api.openai.com", move |mut stream| {
+            let tell = tell.lock().unwrap().take();
+            async move {
+                request(&mut *stream).await;
+                let _ = tell.unwrap().send(());
+                stream.read_u8().await.is_err()
+            }
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let job = rig.job().await;
+        let mut client = rig.connect();
+        client.say(job).await;
+        client.say(Flow::End).await;
+        asked.await.unwrap();
+        drop(client);
+        assert!(server.did.await.unwrap());
+    });
+}
+
+/// The home was opened again while a request of the old opening was still
+/// being given its body.
+#[test]
+fn a_request_of_an_opening_that_ended_is_not_sent() {
+    run(async {
+        let authority = Authority::new();
+        let server = upstream(&authority, "api.openai.com", |mut stream| async move {
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let job = rig.job().await;
+        let mut client = rig.connect();
+        client.say(job).await;
+        client.say(Frame::Data(b"x".to_vec())).await;
+        rig.open(2).await;
+        let reply = client.send(b"").await;
+        assert_eq!(reply.end, Heard::Refused(TellerRefusal::StaleGeneration));
+        assert!(server.did.await.unwrap(), "not a byte of it was sent");
+    });
+}
+
+/// The first words of a connection, and what they may be.
+#[test]
+fn a_frame_this_wire_has_no_place_for_ends_the_connection() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let end = Frame::from(Flow::End).write().unwrap();
+        for bytes in [
+            b"\0\0\0\x01x{".as_slice(),
+            b"\xff\xff\xff\xffc",
+            b"\0\0\0\x02c{}",
+            b"GET / HTTP/1.1\r\n\r\n",
+            &end,
+        ] {
+            let mut client = rig.connect();
+            client.stream.write_all(bytes).await.unwrap();
+            assert!(client.hear().await.is_none(), "{bytes:?}");
+        }
+        assert!(!rig.teller.is_warm(), "no key was read for any of them");
+    });
+}
+
+/// Written by another implementation than this one.
+#[test]
+fn the_vectors_open() {
+    use crate::{envelope, intake, keyring::Keyring};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/teller_intake.json"
+    );
+    let vectors: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let text = vectors["keyring"].to_string();
+    folder
+        .replace("keyring.json", text.as_bytes(), 0o400)
+        .unwrap();
+    let keyring = Keyring::load(&folder, false).unwrap();
+    assert_eq!(
+        serde_json::to_value(keyring.intake().public()).unwrap(),
+        vectors["intake"]
+    );
+    for case in prima::testkit::cases(&vectors["cases"]) {
+        let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
+        assert_eq!(binding.canonical().unwrap(), case["aad"], "{}", case["why"]);
+        let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
+        let envelope: Envelope = serde_json::from_value(case["envelope"].clone()).unwrap();
+        for opened in [
+            intake::open(keyring.intake(), &binding, &sealed).unwrap(),
+            envelope::open(&keyring, &binding, &envelope).unwrap(),
+        ] {
+            let text = std::str::from_utf8(opened.expose_secret()).unwrap();
+            assert_eq!(text, case["document"], "{}", case["why"]);
+            assert!(intake::credential(binding.kind, &opened).is_some());
+        }
+    }
+}

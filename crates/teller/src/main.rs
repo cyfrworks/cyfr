@@ -6,18 +6,35 @@
 
 use std::process::ExitCode;
 
-use teller::Config;
+use teller::{Config, Stop};
 
 /// A configuration a person has to change: starting it again will not help.
 const EXIT_REFUSED: u8 = 78;
 
+/// A panic ends the process, and with it every key it holds. What it says
+/// is where, and not what it was told.
+fn end_on_panic() {
+    std::panic::set_hook(Box::new(|panic| {
+        if let Some(place) = panic.location() {
+            eprintln!("cyfr-teller: panicked at {place}");
+        }
+        std::process::abort();
+    }));
+}
+
 fn main() -> ExitCode {
-    let served = Config::read(std::env::args().skip(1)).and_then(|config| teller::serve(&config));
+    end_on_panic();
+    let served = Config::read(std::env::args().skip(1))
+        .map_err(Stop::from)
+        .and_then(|config| teller::serve(&config));
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("cyfr-teller: {why}");
-            ExitCode::from(EXIT_REFUSED)
+            match why {
+                Stop::Refused(_) => ExitCode::from(EXIT_REFUSED),
+                Stop::Failed(_) => ExitCode::FAILURE,
+            }
         }
     }
 }

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The teller's own folder, held by one teller at a time.
+//!
+//! Every file is reached from the folder's own descriptor, so what was
+//! checked when it was opened is what is read and written after.
+
+use std::fs::File;
+use std::io::{self, Read as _, Write as _};
+use std::os::fd::OwnedFd;
+use std::path::Path;
+
+use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags};
+use rustix::io::Errno;
+use zeroize::Zeroizing;
+
+use crate::{Refused, Stop};
+
+/// More than any file here holds.
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+pub(crate) struct Folder(OwnedFd);
+
+impl Folder {
+    /// The folder at `path`, which must be the user `own`'s and nobody
+    /// else's to read.
+    pub(crate) fn open(path: &Path, own: u32) -> Result<Self, Stop> {
+        let folder = rustix::fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())
+            .map_err(|why| Refused::Folder(format!("cannot be opened: {why}")))?;
+        let stat = rustix::fs::fstat(&folder).map_err(Stop::failed("reading --dir"))?;
+        if stat.st_uid != own {
+            return Err(Refused::Folder("is another user's".to_owned()).into());
+        }
+        if stat.st_mode & 0o077 != 0 {
+            return Err(
+                Refused::Folder("is open to other users: it must be 0700".to_owned()).into(),
+            );
+        }
+        rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive)
+            .map_err(Stop::failed("another teller holds --dir"))?;
+        Ok(Self(folder))
+    }
+
+    /// What `name` holds, or none when there is no such file.
+    pub(crate) fn read(&self, name: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        let file = match rustix::fs::openat(&self.0, name, READ, Mode::empty()) {
+            Ok(file) => File::from(file),
+            Err(Errno::NOENT) => return Ok(None),
+            Err(why) => return Err(why.into()),
+        };
+        let length = file.metadata()?.len();
+        if length > MAX_FILE_BYTES {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        // Room for one byte more, so that the last read finds the end and
+        // the buffer never moves.
+        let mut bytes = Zeroizing::new(Vec::with_capacity(length as usize + 1));
+        file.take(length).read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+
+    /// Puts `bytes` in the place of what `name` held, whole or not at all,
+    /// and answers once they would survive a power cut.
+    pub(crate) fn replace(&self, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+        let new = format!("{name}.new");
+        match rustix::fs::unlinkat(&self.0, &new, AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => {}
+            Err(why) => return Err(why.into()),
+        }
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = rustix::fs::openat(&self.0, &new, flags, Mode::from_raw_mode(mode))?;
+        let mut file = File::from(file);
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        rustix::fs::renameat(&self.0, &new, &self.0, name)?;
+        rustix::fs::fsync(&self.0)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+    use crate::testing::Scratch;
+
+    fn own() -> u32 {
+        rustix::process::getuid().as_raw()
+    }
+
+    #[test]
+    fn a_folder_anybody_else_may_read_is_refused() {
+        let scratch = Scratch::new();
+        for mode in [0o750, 0o701, 0o704, 0o770, 0o777] {
+            std::fs::set_permissions(scratch.path(), Permissions::from_mode(mode)).unwrap();
+            assert!(
+                matches!(
+                    Folder::open(scratch.path(), own()),
+                    Err(Stop::Refused(Refused::Folder(_)))
+                ),
+                "{mode:o}"
+            );
+        }
+        std::fs::set_permissions(scratch.path(), Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(
+            Folder::open(scratch.path(), own() + 1),
+            Err(Stop::Refused(Refused::Folder(_)))
+        ));
+        assert!(matches!(
+            Folder::open(&scratch.path().join("none"), own()),
+            Err(Stop::Refused(Refused::Folder(_)))
+        ));
+        assert!(Folder::open(scratch.path(), own()).is_ok());
+    }
+
+    #[test]
+    fn one_teller_holds_a_folder() {
+        let scratch = Scratch::new();
+        let held = scratch.folder();
+        assert!(matches!(
+            Folder::open(scratch.path(), own()),
+            Err(Stop::Failed(_))
+        ));
+        drop(held);
+        scratch.folder();
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole() {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        assert!(folder.read("floor").unwrap().is_none());
+        // What a teller that was cut off left behind is in nobody's way.
+        std::fs::write(scratch.path().join("floor.new"), "half").unwrap();
+        for text in ["first", "second"] {
+            folder.replace("floor", text.as_bytes(), 0o400).unwrap();
+            assert_eq!(**folder.read("floor").unwrap().unwrap(), *text.as_bytes());
+        }
+        let mode = std::fs::metadata(scratch.path().join("floor")).unwrap();
+        assert_eq!(mode.permissions().mode() & 0o777, 0o400);
+        assert!(!scratch.path().join("floor.new").exists());
+    }
+}

@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What the tests of more than one file stand on.
+
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use hpke::aead::AesGcm256;
+use hpke::kdf::HkdfSha256;
+use hpke::kem::DhP256HkdfSha256;
+use hpke::rand_core::{TryCryptoRng, TryRng};
+use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_seal_with_rng};
+use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::teller::{
+    Binding, CredentialKind, Envelope, IntakeKey, Job, Placement, RequestHead, Sealed, SendLimits,
+    Template,
+};
+use prima::{AthanorId, EntryId, Generation, HomeId, b64};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+
+use crate::folder::Folder;
+
+/// A private folder of the test's own, removed with it.
+pub(crate) struct Scratch(PathBuf);
+
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "cyfr-teller-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+        Self(path)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(crate) fn folder(&self) -> Folder {
+        let own = rustix::process::getuid().as_raw();
+        Folder::open(&self.0, own).unwrap()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn home() -> HomeId {
+    HomeId::parse("abcdefghijklmnop").unwrap()
+}
+
+pub(crate) fn opening(generation: u64) -> Generation {
+    Generation::new(generation).unwrap()
+}
+
+pub(crate) fn binding() -> Binding {
+    Binding {
+        home: home(),
+        athanor: AthanorId::parse("ath_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
+        entry: EntryId::parse("ent_01a09fee-045b-770b-b745-a62792bb8799").unwrap(),
+        revision: 1,
+        kind: CredentialKind::ApiKey,
+        destination: Destination {
+            hosts: vec![HostPattern::parse("api.openai.com").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Post],
+            paths: vec![PathPrefix::parse("/v1").unwrap()],
+        },
+        disclosable: false,
+        oauth: None,
+    }
+}
+
+/// A chat platform's bot.
+pub(crate) fn bot() -> Binding {
+    let mut bot = binding();
+    bot.kind = CredentialKind::Chat;
+    bot.destination.hosts = vec![HostPattern::parse("api.telegram.org").unwrap()];
+    bot.destination.paths = vec![];
+    bot
+}
+
+pub(crate) fn header() -> Placement {
+    Placement::Header {
+        name: "authorization".to_owned(),
+        template: Template::parse("Bearer {}").unwrap(),
+    }
+}
+
+pub(crate) fn path() -> Placement {
+    Placement::Path {
+        template: Template::parse("/bot{}/sendMessage").unwrap(),
+    }
+}
+
+pub(crate) fn send_job(url: &str, headers: &[(&str, &str)]) -> Job {
+    Job::Send {
+        generation: opening(1),
+        binding: Box::new(binding()),
+        envelope: Envelope(String::new()),
+        head: RequestHead {
+            method: Method::Post,
+            url: url.to_owned(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+        },
+        address: "104.18.6.192:443".parse().unwrap(),
+        placement: header(),
+        limits: SendLimits {
+            request_bytes: 8 * 1024 * 1024,
+            response_bytes: 8 * 1024 * 1024,
+            timeout_ms: 20_000,
+        },
+    }
+}
+
+/// The system's random bytes, as `hpke` asks for them.
+pub(crate) struct Draws;
+
+impl TryRng for Draws {
+    type Error = std::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok(u32::from_le_bytes(*crate::keyring::random()))
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(u64::from_le_bytes(*crate::keyring::random()))
+    }
+
+    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
+        getrandom::fill(bytes).unwrap();
+        Ok(())
+    }
+}
+
+impl TryCryptoRng for Draws {}
+
+/// `document` as the kernel's form seals it.
+pub(crate) fn seal_as_a_browser(key: &IntakeKey, binding: &Binding, document: &[u8]) -> Sealed {
+    let public = b64::decode_url(&key.public_key).unwrap();
+    let (enc, ciphertext) = single_shot_seal_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+        &OpModeS::Base,
+        &<DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&public).unwrap(),
+        format!("cyfr-teller/v1/intake{}", key.kid).as_bytes(),
+        document,
+        binding.canonical().unwrap().as_bytes(),
+        &mut Draws,
+    )
+    .unwrap();
+    Sealed {
+        kid: key.kid.clone(),
+        enc: b64::encode_url(&enc.to_bytes()),
+        ciphertext: b64::encode_url(&ciphertext),
+    }
+}
+
+/// A certificate authority of the test's own.
+pub(crate) struct Authority(CertifiedIssuer<'static, KeyPair>);
+
+impl Authority {
+    pub(crate) fn new() -> Self {
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let key = KeyPair::generate().unwrap();
+        Self(CertifiedIssuer::self_signed(params, key).unwrap())
+    }
+
+    pub(crate) fn pem(&self) -> String {
+        self.0.pem()
+    }
+
+    /// What a server that is `name` presents.
+    pub(crate) fn server(&self, name: &str) -> rustls::ServerConfig {
+        let key = KeyPair::generate().unwrap();
+        let params = CertificateParams::new(vec![name.to_owned()]).unwrap();
+        let certificate = params.signed_by(&key, &self.0).unwrap();
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate.der().clone()],
+                key.serialize_der().try_into().unwrap(),
+            )
+            .unwrap()
+    }
+}
