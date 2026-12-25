@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Bridge } from "../src/app.ts";
+import { Confirmations } from "../src/confirm.ts";
+import { Forms } from "../src/forms.ts";
+import { Frames } from "../src/frames.ts";
+import type { ToApp } from "../src/wire/port.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+
+const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
+
+/** The application's bridge over a fake home, with everything the application was told. */
+function bridged() {
+  const document: FakeDocument = fakeDocument();
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const told: ToApp[] = [];
+  const stage = document.createElement("main");
+  const store = new FakeStore();
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message) });
+  const bridge = new Bridge(sync, frames, forms, (message) => void told.push(message));
+  const sent = () => home.sent.slice(1);
+  return { bridge, home, told, sent, stage, forms };
+}
+
+test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
+  const { bridge, told, sent } = bridged();
+  for (const [id, op] of ["vault.intake", "vault.put", "channel.pair", "system.settle", "vault.list", "__proto__"].entries()) {
+    bridge.heard({ t: "op", id, op, args: {}, idem: "k" });
+  }
+  bridge.heard({ t: "sub", id: 20, stream: "system.cards", args: {}, credit: 8 });
+  bridge.heard({ t: "sub", id: 21, stream: "message.send", args: {}, credit: 8 });
+  await settle();
+
+  assert.deepEqual(sent(), []);
+  const refusals = told.filter((message) => message.t === "ret") as Json[];
+  assert.equal(refusals.length, 6);
+  for (const { refusal } of refusals) assert.deepEqual([refusal.class, refusal.reason, refusal.stage], ["forbidden", "kernel_only", "surface"]);
+  assert.deepEqual(told.filter((message) => message.t !== "ret"), [
+    { t: "end", id: 20, reason: "refused" },
+    { t: "end", id: 21, reason: "refused" },
+  ]);
+});
+
+test("what the application may ask is carried, and answered to the one that asked", async () => {
+  const { bridge, home, told, sent } = bridged();
+  bridge.heard({ t: "op", id: 7, op: "message.send", args: { body: "hi" }, idem: "k1" });
+  bridge.heard({ t: "sub", id: 8, stream: "thread.events", args: { thread: "t" }, credit: 4, cursor: "3" });
+  bridge.heard({ t: "credit", id: 8, n: 2 });
+  assert.deepEqual(sent(), [
+    { t: "call", id: 1, op: "message.send", args: { body: "hi" }, idem: "k1" },
+    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, cursor: "3", credit: 4 },
+    { t: "credit", id: 2, n: 2 },
+  ]);
+
+  home.say({ t: "ret", id: 1, ok: { sent: { seq: 4 } } });
+  home.say({ t: "ev", id: 2, seq: 4, data: { turn: { id: "x", state: "working" } } });
+  home.say({ t: "end", id: 2, reason: "gap" });
+  await settle();
+  assert.deepEqual(told, [
+    { t: "ev", id: 8, seq: 4, data: { turn: { id: "x", state: "working" } } },
+    { t: "end", id: 8, reason: "gap" },
+    { t: "ret", id: 7, ok: { sent: { seq: 4 } } },
+  ]);
+
+  // Its streams end with it.
+  bridge.heard({ t: "sub", id: 9, stream: "thread.events", args: { thread: "t" }, credit: 4 });
+  bridge.heard({ t: "sub", id: 10, stream: "thread.events", args: { thread: "t" }, credit: 4 });
+  bridge.heard({ t: "unsub", id: 9 });
+  bridge.end();
+  assert.deepEqual(sent().slice(-2), [
+    { t: "unsub", id: 3 },
+    { t: "unsub", id: 4 },
+  ]);
+});
+
+test("a message that is none of the application's is dropped unread", async () => {
+  const { bridge, told, sent } = bridged();
+  for (const message of [
+    null,
+    "op",
+    [],
+    { t: "op", id: 1, op: "message.send", args: {} },
+    { t: "op", id: 1, op: "message.send", args: {}, idem: "k", confirmation: "card_1" },
+    { t: "op", id: -1, op: "message.send", args: {}, idem: "k" },
+    { t: "op", id: 1, op: "message.send", args: "<b>", idem: "k" },
+    { t: "call", id: 1, op: "message.send", args: {}, idem: "k" },
+    { t: "sub", id: 1, stream: "thread.events", args: {} },
+    { t: "place_frame", frame_id: FRAME, rect: { x: 0, y: 0, width: "9", height: 9 }, visible: true },
+    { t: "close_frame", frame_id: "../" },
+    { t: "host", id: 1, act: "open_link", arg: "https://evil.example" },
+    { t: "settle", card: "card_1", verdict: "allow_always" },
+    { t: "toString" },
+  ]) {
+    bridge.heard(message);
+  }
+  await settle();
+  assert.deepEqual([told, sent()], [[], []]);
+});
+
+test("a tincture opens in a frame of the kernel's, at the page the home named", async () => {
+  const { bridge, home, told, sent, stage } = bridged();
+  bridge.heard({ t: "open_frame", id: 3, entry: "t:local.weather-lookup" });
+  assert.deepEqual(sent()[0]?.op, "frame.open");
+  home.say({ t: "ret", id: 1, ok: { opened: { frame: FRAME, entry: "t:local.weather-lookup:0.5.0", path: `/_t/${FRAME}/index.html`, title: "Weather Lookup" } } });
+  await settle();
+  assert.deepEqual(told, [{ t: "ret", id: 3, ok: { frame_id: FRAME, entry: "t:local.weather-lookup:0.5.0", title: "Weather Lookup" } }]);
+  const [frame] = (stage as unknown as FakeElement).elements;
+  assert.deepEqual([frame?.getAttribute("sandbox"), frame?.getAttribute("allow"), frame?.getAttribute("src")], ["allow-scripts", "", `/_t/${FRAME}/index.html`]);
+
+  // A page that is not that frame's own is not opened.
+  bridge.heard({ t: "open_frame", id: 4, entry: "t:local.weather-lookup" });
+  home.say({ t: "ret", id: 2, ok: { opened: { frame: FRAME.replace("8798", "8799"), entry: "e", path: "/account/sign", title: "" } } });
+  await settle();
+  assert.equal((told.at(-1) as Json).refusal.class, "corrupt");
+  assert.equal((stage as unknown as FakeElement).elements.length, 1);
+
+  bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 10, y: 20, width: 300, height: 200 }, visible: true });
+  bridge.heard({ t: "close_frame", frame_id: FRAME });
+  assert.equal((stage as unknown as FakeElement).elements.length, 0);
+  assert.deepEqual(sent().at(-1), { t: "frame", frame_id: FRAME, msg: { t: "close" } });
+});
+
+test("the application asks for a form, and learns only how it ended", async () => {
+  const { bridge, told, forms } = bridged();
+  bridge.heard({ t: "host", id: 5, act: "secret_form" });
+  const dialog = forms.dialog as unknown as FakeElement;
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Add a credential");
+  dialog.querySelectorAll("button")[0]?.click();
+  await settle();
+  assert.deepEqual(told, [{ t: "ret", id: 5, ok: { state: "closed" } }]);
+});

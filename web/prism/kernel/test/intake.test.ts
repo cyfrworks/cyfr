@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
+import { Confirmations } from "../src/confirm.ts";
+import { Forms } from "../src/forms.ts";
+import { type Credential, newEntry, readIntake, sealedPut } from "../src/intake.ts";
+import { canonical } from "../src/jcs.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
+import { curve, open } from "./teller.ts";
+
+const HOME = "abcdefghijklmnop";
+const ATHANOR = "ath_01a09fee-045b-770b-b745-a62792bb8798";
+const SECRET = "sk-test-not-a-real-key-4729";
+const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+const confirm = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD };
+
+async function teller() {
+  const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
+  const point = new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
+  return { key, intake: { home: HOME, athanor: ATHANOR, kid: "k1", public_key: toBase64Url(point) } };
+}
+
+/** Opens a `vault.put` as a home's teller does: under the binding its own arguments spell. */
+async function opened(key: CryptoKeyPair, args: Json): Promise<Json> {
+  const { entry, revision, kind, destination, disclosable, sealed } = args;
+  const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable };
+  const plain = await open(
+    key,
+    utf8(`cyfr-teller/v1/intake${sealed.kid}`),
+    utf8(canonical(binding)),
+    fromBase64Url(sealed.enc)!,
+    fromBase64Url(sealed.ciphertext)!,
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+const typed: Credential = {
+  name: "OpenAI",
+  kind: "api_key",
+  destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] },
+};
+
+test("a new entry's id is a version 7 UUID of now", () => {
+  const entry = newEntry(0x0123456789ab);
+  assert.match(entry, /^ent_01234567-89ab-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(entry, newEntry(0x0123456789ab));
+});
+
+test("an intake is read whole or not at all", async () => {
+  const { intake } = await teller();
+  assert.deepEqual(readIntake({ intake }), intake);
+  for (const answer of [null, {}, { intake: { ...intake, public_key: "BHB1YmxpYw" } }, { intake: { ...intake, kid: "" } }, { intake: { ...intake, home: 7 } }]) {
+    assert.equal(readIntake(answer), undefined);
+  }
+});
+
+test("a secret is sealed to the teller under the binding the call's own arguments spell", async () => {
+  const { key, intake } = await teller();
+  const args = await sealedPut(intake, typed, SECRET);
+  assert.deepEqual(Object.keys(args).sort(), ["destination", "disclosable", "entry", "kind", "name", "revision", "sealed"]);
+  assert.deepEqual([args.revision, args.disclosable, args.sealed.kid, args.sealed.enc.length], [1, false, "k1", 87]);
+  assert.equal(JSON.stringify(args).includes(SECRET), false);
+  assert.deepEqual(await opened(key, args), { value: SECRET });
+
+  // Any other fact than those it was sealed under, and it does not open.
+  for (const changed of [
+    { destination: { ...typed.destination, hosts: ["api.openai.com", "evil.example"] } },
+    { destination: { ...typed.destination, paths: [] } },
+    { disclosable: true },
+    { kind: "chat" },
+    { revision: 2 },
+    { entry: newEntry() },
+    { sealed: { ...args.sealed, kid: "k2" } },
+  ]) {
+    await assert.rejects(opened(key, { ...args, ...changed }), JSON.stringify(changed));
+  }
+  // The name is no part of the binding: it is a label, and may change.
+  assert.deepEqual(await opened(key, { ...args, name: "Other" }), { value: SECRET });
+});
+
+test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {
+  fakeDocument();
+  const { key, intake } = await teller();
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const store = new FakeStore();
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const dialog = forms.dialog as unknown as FakeElement;
+
+  const filled = forms.secret();
+  const [name, secret, hosts, paths, methods] = dialog.querySelectorAll("input") as FakeElement[];
+  const [kind] = dialog.querySelectorAll("select") as FakeElement[];
+  assert.deepEqual([secret?.getAttribute("type"), secret?.getAttribute("autocomplete"), kind?.value, methods?.value], ["password", "off", "api_key", "POST"]);
+  name!.value = " OpenAI ";
+  secret!.value = SECRET;
+  hosts!.value = "API.OpenAI.com, api.example.com";
+  paths!.value = "/v1";
+  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+
+  const asked = home.sent.at(-1) as Json;
+  assert.deepEqual([asked.op, asked.args], ["vault.intake", {}]);
+  home.say({ t: "ret", id: asked.id, ok: { intake } });
+  await until(() => home.sent.at(-1)?.op === "vault.put");
+
+  const put = home.sent.at(-1) as Json;
+  assert.equal(put.op, "vault.put");
+  assert.deepEqual(put.args.destination, { hosts: ["api.openai.com", "api.example.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] });
+  assert.deepEqual([put.args.name, put.args.kind, put.args.disclosable, put.args.revision], ["OpenAI", "api_key", false, 1]);
+  assert.deepEqual(await opened(key, put.args), { value: SECRET });
+  // The secret is in nothing the kernel sent or kept, and no longer in the form.
+  assert.equal(JSON.stringify(home.sockets).includes(SECRET), false);
+  assert.equal(secret?.value, "");
+
+  home.say({ t: "ret", id: put.id, refusal: confirm });
+  assert.deepEqual(await filled, { state: "signing" });
+  assert.equal(dialog.open, false);
+  assert.equal(JSON.stringify([...store.held]).includes(SECRET), false);
+  assert.deepEqual(Object.keys(JSON.parse(store.getItem("cyfr.waiting") ?? "{}")), [CARD]);
+
+  // Once the call was made again and stored, its entry is a bot a chat can name.
+  forms.done({ op: "vault.put", args: { ...put.args, kind: "chat" }, idem: put.idem }, { ok: { stored: { entry: put.args.entry, revision: 1 } } });
+  assert.deepEqual(dialog.querySelectorAll("h2").map((made) => made.textContent), ["Stored"]);
+  void forms.pair();
+  assert.deepEqual(dialog.querySelectorAll("option").map((option) => [option.getAttribute("value"), option.textContent]), [
+    ["telegram", "Telegram"],
+    [put.args.entry, "OpenAI"],
+  ]);
+  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args], ["channel.pair", { platform: "telegram", bot: put.args.entry }]);
+});
+
+test("a refusal is said in the form, and a pairing's code is shown by the kernel alone", async () => {
+  fakeDocument();
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const store = new FakeStore();
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const dialog = forms.dialog as unknown as FakeElement;
+
+  const filled = forms.secret();
+  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR cannot keep secrets right now.", stage: "handler" } });
+  await settle();
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "Your CYFR cannot keep secrets right now.");
+
+  // With no bot stored there is nothing to pair, and nothing to submit.
+  void forms.pair();
+  assert.deepEqual(await filled, { state: "closed" });
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Cancel"]);
+
+  forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
+  assert.deepEqual(dialog.querySelectorAll("p")[0]?.children, ["PAIR-4729"]);
+  forms.done(undefined, { refusal: { class: "forbidden", reason: "signature_invalid", message: "That signature is not for this card.", stage: "handler" } });
+  assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That was not done");
+});

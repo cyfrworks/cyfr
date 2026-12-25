@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
+import { type Json, settle, wired } from "./fakes.ts";
+
+const confirm = {
+  class: "confirmation_required",
+  reason: "confirmation_required",
+  message: "Confirm this change first.",
+  stage: "fresh",
+  card: "card_01a09fee-045b-770b-b745-a62792bb8798",
+};
+
+test("a socket says hello, and nothing is asked before the home is ready", async () => {
+  const { sync, home, told } = wired();
+  sync.start();
+  const answer = sync.call("message.send", { body: "hi" }, "k1");
+  home.last.heard.open();
+  assert.deepEqual(home.sent, [{ t: "hello", v: 1 }]);
+
+  home.say({ t: "ready", activation: "act_1", session_expires: 1790000000000, app: "app1" });
+  assert.deepEqual(told.ready, [{ activation: "act_1", session_expires: 1790000000000, app: "app1" }]);
+  assert.deepEqual(told.connected, [true]);
+  assert.deepEqual(home.sent[1], { t: "call", id: 1, op: "message.send", args: { body: "hi" }, idem: "k1" });
+
+  home.say({ t: "ret", id: 1, ok: { sent: { seq: 1 } } });
+  assert.deepEqual(await answer, { ok: { sent: { seq: 1 } } });
+});
+
+test("a call is answered what was done, or why not and with which card", async () => {
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const waits = sync.call("vault.put", { entry: "e" }, "k1");
+  const unread = sync.call("vault.put", { entry: "e" }, "k2");
+  const again = sync.call("vault.put", { entry: "e" }, "k1", confirm.card);
+  assert.deepEqual(home.sent.at(-1), { t: "call", id: 3, op: "vault.put", args: { entry: "e" }, idem: "k1", confirmation: confirm.card });
+
+  home.say({ t: "ret", id: 1, refusal: confirm });
+  home.say({ t: "ret", id: 2, refusal: { ...confirm, card: undefined } });
+  home.say({ t: "ret", id: 3, ok: { stored: { entry: "e", revision: 1 } } });
+  home.say({ t: "ret", id: 3, ok: "twice" });
+  assert.deepEqual(await waits, { refusal: confirm });
+  assert.deepEqual(await again, { ok: { stored: { entry: "e", revision: 1 } } });
+  const outcome = (await unread) as Json;
+  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason], ["corrupt", "unreadable_answer"]);
+});
+
+test("a stream is sent against its credit, and lane 0 needs none", () => {
+  const { sync, home } = wired();
+  const cards: unknown[] = [];
+  const events: unknown[] = [];
+  const ended: string[] = [];
+  sync.start();
+  home.greet();
+  sync.sub("system.cards", {}, { ev: (_seq, data) => cards.push(data), end: (reason) => ended.push(reason) });
+  const thread = sync.sub("thread.events", { thread: "t" }, { ev: (seq, data) => events.push([seq, data]), end: (reason) => ended.push(reason) }, 2);
+  assert.deepEqual(home.sent.slice(1), [
+    { t: "sub", id: 1, stream: "system.cards", args: {} },
+    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, credit: 2 },
+  ]);
+
+  home.say({ t: "ev", id: 1, seq: 5, data: "card" });
+  home.say({ t: "ev", id: 2, seq: "8", data: "said" });
+  home.say({ t: "ev", id: 9, seq: 1, data: "nobody's" });
+  home.say({ t: "ev", id: 2, data: "no seq" });
+  sync.credit(thread, 3);
+  sync.credit(1, 3);
+  assert.deepEqual(home.sent.at(-1), { t: "credit", id: 2, n: 3 });
+  assert.deepEqual([cards, events], [["card"], [["8", "said"]]]);
+  assert.deepEqual(ended, []);
+});
+
+test("a lost socket is opened again, later each time, and asks again as it asked", async () => {
+  const { sync, home, clock, told } = wired();
+  sync.start();
+  home.greet();
+  sync.sub("system.cards", {}, { ev() {}, end() {} });
+  sync.sub("thread.events", { thread: "t" }, { ev() {}, end() {} }, 4);
+  home.say({ t: "ev", id: 1, seq: 5, data: {} });
+  home.say({ t: "ev", id: 2, seq: 8, data: {} });
+  const answer = sync.call("message.send", { body: "hi" }, "k1");
+
+  home.last.heard.close();
+  assert.deepEqual(told.connected, [true, false]);
+  assert.equal(home.sockets.length, 1);
+  clock.advance(250);
+  assert.equal(home.sockets.length, 2);
+
+  // A socket that never opens is given up after the silence bound, and the wait doubles.
+  home.last.heard.close();
+  clock.advance(499);
+  assert.equal(home.sockets.length, 2);
+  clock.advance(1);
+  assert.equal(home.sockets.length, 3);
+
+  home.greet("app2");
+  assert.deepEqual(home.sent, [
+    { t: "hello", v: 1, resume: "act_1" },
+    { t: "sub", id: 1, stream: "system.cards", args: {}, cursor: 5 },
+    { t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, cursor: 8, credit: 3 },
+    { t: "call", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" },
+  ]);
+  assert.equal(told.ready.at(-1)?.app, "app2");
+  home.say({ t: "ret", id: 3, ok: 1 });
+  assert.deepEqual(await answer, { ok: 1 });
+
+  // Once it answered, the next loss waits the first wait again.
+  home.last.heard.close();
+  clock.advance(250);
+  assert.equal(home.sockets.length, 4);
+});
+
+test("a socket that says nothing for ten seconds is taken for gone", () => {
+  const { sync, home, clock, told } = wired();
+  sync.start();
+  home.greet();
+  clock.advance(SILENCE_MS - 1);
+  home.say({ t: "ping" });
+  assert.deepEqual(home.sent.at(-1), { t: "pong" });
+  clock.advance(SILENCE_MS - 1);
+  assert.equal(home.last.closed, false);
+  clock.advance(1);
+  assert.equal(home.last.closed, true);
+  assert.deepEqual(told.connected, [true, false]);
+  // What a socket that was given up still says is not heard.
+  const [gone] = home.sockets;
+  gone!.heard.message(JSON.stringify({ t: "frame", frame_id: "f", msg: {} }));
+  assert.deepEqual(told.frames, []);
+});
+
+test("a revoke ends every stream and call, and opens nothing again", async () => {
+  const { sync, home, clock, told } = wired();
+  const ended: string[] = [];
+  sync.start();
+  home.greet();
+  sync.sub("system.cards", {}, { ev() {}, end: (reason) => ended.push(reason) });
+  const answer = sync.call("message.send", { body: "hi" }, "k1");
+  home.say({ t: "revoke", reason: "signed_out" });
+
+  assert.deepEqual(ended, ["signed_out"]);
+  assert.deepEqual(told.revoked, ["signed_out"]);
+  assert.equal(((await answer) as Json).refusal.class, "unauthenticated");
+  assert.equal(home.last.closed, true);
+  clock.advance(60_000);
+  assert.equal(home.sockets.length, 1);
+
+  // Signed in again, it starts afresh.
+  sync.start();
+  home.last.heard.open();
+  home.say({ t: "revoke", reason: "no_session" });
+  assert.deepEqual(told.revoked, ["signed_out", "no_session"]);
+});
+
+test("a stream the home ends is over, and a frame's message goes to its frame", () => {
+  const { sync, home, told } = wired();
+  const ended: string[] = [];
+  sync.start();
+  home.greet();
+  const id = sync.sub("thread.events", { thread: "t" }, { ev() {}, end: (reason) => ended.push(reason) }, 1);
+  home.say({ t: "end", id, reason: "gap" });
+  home.say({ t: "ev", id, seq: 1, data: {} });
+  sync.unsub(id);
+  assert.deepEqual(ended, ["gap"]);
+  assert.equal(home.sent.some(({ t }) => t === "unsub"), false);
+
+  home.say({ t: "frame", frame_id: "frm_1", msg: { t: "result", id: 1, ok: 2 } });
+  home.say({ t: "frame", msg: {} });
+  home.last.heard.message("not json");
+  home.last.heard.message("[]");
+  assert.deepEqual(told.frames, [["frm_1", { t: "result", id: 1, ok: 2 }]]);
+  assert.equal(sync.frame("frm_1", { t: "invoke" }), true);
+  assert.deepEqual(home.sent.at(-1), { t: "frame", frame_id: "frm_1", msg: { t: "invoke" } });
+});
+
+test("more than a frame holds is refused here, and nothing of it is sent", async () => {
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const big = "x".repeat(FRAME_BYTES);
+  const outcome = (await sync.call("message.send", { body: big }, "k1")) as Json;
+  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "too_large", "surface"]);
+  assert.equal(sync.frame("frm_1", { big }), false);
+  assert.equal(home.sent.length, 1);
+  await settle();
+});
