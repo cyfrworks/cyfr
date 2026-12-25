@@ -57,12 +57,10 @@ pub trait PackSource: Send + Sync {
 pub struct Fences;
 
 impl Fences {
-    /// Whether `run` is one of `rows` and `attempt` is the one it has open:
-    /// not one that ended, was taken over, or never was.
-    ///
-    /// `rows` tell no time. An attempt nobody holds any more is ended by
-    /// whoever next looks at it with a clock, which each call of its
-    /// runner and Opus's own upkeep do, and holds until then.
+    /// Whether `run` is one of `rows` and `attempt` is the one it has open
+    /// at the time of the transaction `rows` are read in: not one that
+    /// ended, was taken over, or never was, and not one nobody holds any
+    /// more, whether or not anything has ended it yet.
     pub fn holds(
         &self,
         rows: &AthanorRead<'_, '_>,

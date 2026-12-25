@@ -22,7 +22,7 @@ use prima::locus::host_api::Pin;
 use prima::{CardId, EntryRef, PersonId, Refusal, RunId, ScopeSet, Seq, StandingId};
 
 use crate::core::{Asked, Line, Url};
-use crate::runs::{RunEnd, RunEvent, RunState, RunView, UncertainPost};
+use crate::runs::{EXPIRED, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_LINE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN, ATTEMPT, BY_KEY, CLAIM,
     CLOSE, END, EVENTS, EXITED, HOLDS, LAPSE, LINE, ORPHAN, OUTPUT, OWED, OpusTables, PARKED, PIN,
@@ -157,12 +157,20 @@ pub(crate) struct Attempt {
 impl Attempt {
     /// Whether nobody holds it any more at `now`.
     pub(crate) fn lapsed(&self, now: u64) -> bool {
-        let until = match self.runner {
-            None => self.claim_until,
-            Some(_) => self.lease_until,
-        };
-        now > until
+        lapsed(
+            self.runner.is_some(),
+            self.claim_until,
+            self.lease_until,
+            now,
+        )
     }
+}
+
+/// Whether nobody holds an attempt any more at `now`: no runner claimed it
+/// by the time it had, or the one that did has not renewed by its lease's
+/// end.
+fn lapsed(claimed: bool, claim_until: u64, lease_until: u64, now: u64) -> bool {
+    now >= if claimed { lease_until } else { claim_until }
 }
 
 impl Record for Attempt {
@@ -414,6 +422,9 @@ pub(crate) struct Run {
     pub(crate) function: String,
     /// How it ended, if it has.
     pub(crate) end: Option<RunEnd>,
+    /// Whether a runner claimed its attempt, and the attempt's two
+    /// deadlines.
+    held: (bool, u64, u64),
 }
 
 impl Record for Run {
@@ -439,6 +450,11 @@ impl Record for Run {
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
             function: row.text("function")?.to_owned(),
             end,
+            held: (
+                optional(row, "runner")?.is_some(),
+                natural(row, "claim_until")?,
+                natural(row, "lease_until")?,
+            ),
         })
     }
 }
@@ -458,15 +474,21 @@ impl Record for Card {
     }
 }
 
-/// The run as its person sees it, or none of this athanor's.
+/// The run as its person sees it at the time of `rows`, or none of this
+/// athanor's. A run whose attempt nobody holds any more is seen ended so,
+/// whether or not anything has written that down yet.
 pub(crate) fn view(rows: &impl ScopedRead, id: RunId) -> Result<Option<RunView>, StoreError> {
     let Some(run) = run(rows, id)? else {
         return Ok(None);
     };
     let named = id.to_string();
     let named = [("run_id", Value::Text(&named))];
+    let (claimed, claim_until, lease_until) = run.held;
     let state = match run.end {
         Some(end) => RunState::Ended(end),
+        None if lapsed(claimed, claim_until, lease_until, rows.now().0) => {
+            RunState::Ended(RunEnd::Failed(EXPIRED))
+        }
         // It waits at the card one of its calls waits at, if one does.
         None => match rows.one::<_, Card>(PARKED, named)? {
             Some(card) => RunState::Parked(card.0),
@@ -509,10 +531,15 @@ pub(crate) fn by_key(rows: &impl ScopedRead, key: &str) -> Result<Option<RunId>,
 }
 
 /// Whether `run` is one of this athanor's and its attempt at `fence` has
-/// not ended.
+/// not ended and is still held at the time of `rows`.
 pub(crate) fn holds(rows: &impl ScopedRead, run: RunId, fence: u64) -> Result<bool, StoreError> {
-    let run = run.to_string();
-    let open = [("run_id", Value::Text(&run)), ("fence", stored(fence))];
+    let (run, now) = (run.to_string(), rows.now().0);
+    let open = [
+        ("run_id", Value::Text(&run)),
+        ("fence", stored(fence)),
+        ("claim_until", stored(now)),
+        ("lease_until", stored(now)),
+    ];
     let open: Option<Count> = rows.one(HOLDS, open)?;
     Ok(open.is_some_and(|open| open.0 > 0))
 }

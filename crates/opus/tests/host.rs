@@ -1246,12 +1246,15 @@ async fn an_attempt_no_runner_claims_in_time_is_nobody_s() {
     let (home, mut worker) = home(vec![], FakeCustody::default()).await;
     let run = home.start(HTTP, "api#fetch", json!({})).await;
     let started = worker.started.recv().await.unwrap();
-    home.clock.advance_ms(30_000);
+    home.clock.advance_ms(29_999);
     assert!(home.holds(run).await);
     assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
     home.clock.advance_ms(1);
-    // Opus ends it by itself. No caller is believed to be it, and it is no
-    // longer running.
+    // No caller is believed to be it, and it is no longer running, before
+    // anything has ended it. Opus ends it by itself, and it is as it was
+    // seen.
+    assert!(!home.holds(run).await);
+    assert!(expired(&home, run).await);
     home.tends().await;
     assert!(!home.holds(run).await);
     assert!(expired(&home, run).await);
@@ -1301,8 +1304,12 @@ async fn an_attempt_is_its_runner_s_for_as_long_as_it_renews() {
     );
 
     // It renews no more: at its lease's end it is nobody's.
-    // Its next call finds it so, whether or not anything looked before.
-    home.clock.advance_ms(10_001);
+    // It is seen so at once, with what nobody could vouch for still its,
+    // and its next call finds it so, whether or not anything looked before.
+    home.clock.advance_ms(10_000);
+    assert!(!home.holds(run).await);
+    assert!(expired(&home, run).await);
+    assert_eq!(home.run(run).await.unwrap().uncertain_posts.len(), 1);
     assert_eq!(
         runner.call(Callback::TakeRate, rate).await.refused().0,
         "ended"
@@ -1531,4 +1538,49 @@ async fn a_home_that_lost_its_lease_answers_no_call_and_hands_no_credential_over
     // It is the home's own lease that is lost, and not the attempt's.
     let read = home.sanctum.store().read(|_| Ok::<_, prima::Refusal>(()));
     assert_eq!(read.await.unwrap_err().class, Class::NotOwner);
+}
+
+#[tokio::test]
+async fn an_attempt_past_its_time_opens_nothing_in_any_transaction_before_anything_ends_it() {
+    // A home whose Gate decides by its own rows, as a home's does. Nothing
+    // of Opus's own runs here: no upkeep, and no call of a runner after the
+    // attempt's time.
+    let mut worker = Worker::serve().await;
+    let (home, browser) =
+        Home::open_live(&worker.url, NOWHERE, Hosts::default(), listed(&[])).await;
+    let start = || home.start_as(&browser, None, HTTP, "api#fetch", json!({}));
+    let running = async |run| home.run(run).await.unwrap().state == RunState::Running;
+
+    // One no runner has claimed, up to the time it may be claimed by.
+    let run = start().await.unwrap();
+    worker.started.recv().await.unwrap();
+    home.clock.advance_ms(29_999);
+    assert!(home.holds(run).await);
+    assert_eq!(home.enters(run).await, Ok(()));
+    assert!(running(run).await);
+    home.clock.advance_ms(1);
+    assert!(!home.holds(run).await);
+    assert!(home.enters(run).await.is_err());
+    assert!(expired(&home, run).await);
+
+    // One a runner attached to, up to its lease's end.
+    let run = start().await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+    home.clock.advance_ms(179_999);
+    assert!(home.holds(run).await);
+    assert_eq!(home.enters(run).await, Ok(()));
+    assert!(running(run).await);
+    home.clock.advance_ms(1);
+    assert!(!home.holds(run).await);
+    assert!(home.enters(run).await.is_err());
+    assert!(expired(&home, run).await);
+    // Its runner's next call is answered the same, and writes it down.
+    let rate = r#"{"bucket":"b"}"#;
+    assert_eq!(
+        runner.call(Callback::TakeRate, rate).await.refused().0,
+        "ended"
+    );
+    assert!(expired(&home, run).await);
 }

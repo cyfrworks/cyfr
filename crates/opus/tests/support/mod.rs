@@ -25,7 +25,10 @@ use prima::locus::worker::{
     Assignment, Attempt, AttemptKeys, Dispatch, DispatchKind, Root, Token, open_attempt_keys,
 };
 use prima::{CardId, Catalog, PersonId, Refusal, RunId, Secret};
-use sanctum::testing::{AllowGate, FakeCustody, LineAnswer, NoQuota, Parts, athanor_of, person};
+use sanctum::testing::{
+    AllowGate, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_of,
+    person,
+};
 use sanctum::{RawCall, Sanctum};
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -210,6 +213,54 @@ impl sanctum::ExecutionFences for RunFences {
     }
 }
 
+/// Where a test's browser is.
+const ORIGIN: &str = "https://home.example";
+
+/// The test's account, signed in to a home whose Gate decides by its own
+/// rows: the caller its browser is, who it is there, and their athanor.
+async fn signed_in(sanctum: &Arc<Sanctum>) -> (sanctum::Caller, PersonId, prima::AthanorId) {
+    let people = sanctum.people();
+    let asked = people.challenge(ORIGIN).await.unwrap();
+    let answer = sanctum::SignInAnswer {
+        signed: alice().passkey_signs(&asked.request),
+        origin: ORIGIN.to_owned(),
+        ingress: prima::Ingress::Loopback,
+    };
+    let session = people.sign_in(answer).await.unwrap();
+    let browser = people.session(&session.token, ORIGIN, prima::Ingress::Loopback);
+    let browser = browser.await.unwrap();
+    let me = browser.person();
+    let browser = sanctum::Caller::from(browser);
+    // Their athanor is the one a call of theirs enters. The call that
+    // finds it is refused by its handler, and does nothing.
+    let nothing = Refusal::new(
+        prima::Class::Conflict,
+        prima::Reason::new("only_looking"),
+        "Nothing was asked for.",
+    );
+    let args = json!({ "entry": "r:local.http", "function": "api#fetch", "input": {} });
+    let call = RawCall::new(to_raw_value(&args).unwrap().into());
+    let found = Arc::new(std::sync::Mutex::new(None));
+    let (store, kept, refused) = (sanctum.store().clone(), found.clone(), nothing.clone());
+    let answered = sanctum.gate().answer::<RunStart>(
+        &browser,
+        call,
+        |call| {
+            Box::pin(async move {
+                let entered = store.write(Lane::Normal, move |tx| {
+                    Ok::<_, Refusal>(call.enter(tx)?.athanor())
+                });
+                *kept.lock().unwrap() = Some(entered.await?);
+                Err(refused)
+            })
+        },
+        |_| Box::pin(async move { Err(nothing) }),
+    );
+    assert!(answered.await.is_err());
+    let athanor = found.lock().unwrap().expect("the call was let in");
+    (browser, me, athanor)
+}
+
 /// A home whose first person holds the shipped entries.
 pub struct Home {
     pub sanctum: Arc<Sanctum>,
@@ -225,6 +276,8 @@ pub struct Home {
     /// The work the home's parts started, which a test runs.
     pub tasks: Arc<sanctum::testing::Inline>,
     pub me: PersonId,
+    /// The athanor of `me`.
+    pub athanor: prima::AthanorId,
 }
 
 impl Home {
@@ -240,6 +293,29 @@ impl Home {
         egress: EgressPolicy,
         custody: FakeCustody,
     ) -> Self {
+        let places = (worker, host_api, hosts, egress);
+        Self::of(Some(lines), places, custody).await.0
+    }
+
+    /// The same home with the Gate a home has, which decides by its own
+    /// rows: its one person is an account that signed in, and the caller
+    /// their browser is.
+    pub async fn open_live(
+        worker: &str,
+        host_api: &str,
+        hosts: Hosts,
+        egress: EgressPolicy,
+    ) -> (Self, sanctum::Caller) {
+        let places = (worker, host_api, hosts, egress);
+        let (home, browser) = Self::of(None, places, FakeCustody::default()).await;
+        (home, browser.expect("its person signed in"))
+    }
+
+    async fn of(
+        lines: Option<Vec<LineAnswer>>,
+        (worker, host_api, hosts, egress): (&str, &str, Hosts, EgressPolicy),
+        custody: FakeCustody,
+    ) -> (Self, Option<sanctum::Caller>) {
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
         let parts = Parts {
@@ -249,20 +325,34 @@ impl Home {
             custody: custody.custody(),
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(RunFences),
+            directory: Arc::new(Directory::holding(&[&alice()])),
             ..Parts::default()
         };
-        let gate = AllowGate::lines(lines);
-        let rights = gate.rights.clone();
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
-        let sanctum = Arc::new(gate.sanctum(parts));
+        let live = lines.is_none();
+        let (sanctum, rights) = match lines {
+            Some(lines) => {
+                let gate = AllowGate::lines(lines);
+                let rights = gate.rights.clone();
+                (gate.sanctum(parts), rights)
+            }
+            None => (LiveGate.sanctum(parts), Default::default()),
+        };
+        let sanctum = Arc::new(sanctum);
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
         let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota));
-        let me = sanctum::testing::people().seated[0];
+        let (browser, me, athanor) = if live {
+            let (browser, me, athanor) = signed_in(&sanctum).await;
+            (Some(browser), me, athanor)
+        } else {
+            let me = sanctum::testing::people().seated[0];
+            (None, me, athanor_of(me))
+        };
         let filling = compendium.clone();
         let filled = sanctum.store().write(Lane::Normal, move |tx| {
             let shipped = filling.seed().shipped(&seed())?;
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             filling.seed().fill(&tx.athanor(&grant), &shipped)?;
             Ok::<_, Refusal>(())
         });
@@ -278,7 +368,7 @@ impl Home {
             .clone()
             .opus(sanctum.clone(), compendium.clone(), endpoint);
         let opus = Arc::new(opus);
-        Self {
+        let home = Self {
             sanctum,
             compendium,
             opus,
@@ -288,7 +378,9 @@ impl Home {
             clock,
             tasks,
             me,
-        }
+            athanor,
+        };
+        (home, browser)
     }
 
     /// `run.start` by the home's first person, through the Gate.
@@ -340,9 +432,10 @@ impl Home {
     }
 
     pub async fn run_of(&self, who: PersonId, run: RunId) -> Option<RunView> {
-        let opus = self.opus.clone();
+        let (opus, me, athanor) = (self.opus.clone(), self.me, self.athanor);
         let read = self.sanctum.store().read(move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor_of(who));
+            let theirs = if who == me { athanor } else { athanor_of(who) };
+            let grant = arca::testkit::athanor(tx, theirs);
             opus.runs().get(&tx.athanor(&grant), run)
         });
         read.await.unwrap()
@@ -350,9 +443,9 @@ impl Home {
 
     /// Every event the run has said.
     pub async fn events(&self, run: RunId) -> Vec<Value> {
-        let (opus, me) = (self.opus.clone(), self.me);
+        let (opus, athanor) = (self.opus.clone(), self.athanor);
         let read = self.sanctum.store().read(move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             opus.runs().events(&tx.athanor(&grant), run, prima::Seq(0))
         });
         read.await
@@ -364,9 +457,9 @@ impl Home {
 
     /// The person answers `card`, as whoever hears of it tells Opus.
     pub async fn settle(&self, card: CardId, allowed: bool) {
-        let (opus, me) = (self.opus.clone(), self.me);
+        let (opus, athanor) = (self.opus.clone(), self.athanor);
         let settled = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             opus.runs().card_settled(&tx.athanor(&grant), card, allowed)
         });
         settled.await.unwrap();
@@ -375,22 +468,36 @@ impl Home {
     /// Whether the Gate of this opening would believe a caller that says
     /// it is `run`'s first attempt.
     pub async fn holds(&self, run: RunId) -> bool {
-        let me = self.me;
+        let athanor = self.athanor;
         let read = self.sanctum.store().read(move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             opus::ports::Fences.holds(&tx.athanor(&grant), run, prima::Generation::FIRST)
         });
         read.await.unwrap()
+    }
+
+    /// What Sanctum says to `run`'s first attempt going on for its person,
+    /// in a transaction of the writer that begins now.
+    pub async fn enters(&self, run: RunId) -> Result<(), Refusal> {
+        let (sanctum, me) = (self.sanctum.clone(), self.me);
+        let claim = sanctum::Execution::Run {
+            run,
+            attempt: prima::Generation::FIRST,
+        };
+        let entered = self.sanctum.store().write(Lane::Normal, move |tx| {
+            Ok::<_, Refusal>(sanctum.enter_execution(tx, me, claim, None).map(drop))
+        });
+        entered.await.unwrap()
     }
 
     /// Whether the Gate of this opening is told of `entry` in its first
     /// person's athanor.
     pub async fn knows(&self, entry: &str) -> bool {
         use sanctum::EntryFacts;
-        let me = self.me;
+        let athanor = self.athanor;
         let entry = prima::EntryRef::parse(entry).unwrap();
         let read = self.sanctum.store().read(move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             compendium::ports::Facts.manifest(&tx.athanor(&grant), &entry)
         });
         read.await.unwrap().is_some()
@@ -406,10 +513,10 @@ impl Home {
         std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
         std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
         let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
-        let (me, filling) = (self.me, self.compendium.clone());
+        let (athanor, filling) = (self.athanor, self.compendium.clone());
         let filled = self.sanctum.store().write(Lane::Normal, move |tx| {
             let shipped = filling.seed().read(&root, &entry)?;
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             filling.seed().fill(&tx.athanor(&grant), &[shipped])?;
             Ok::<_, Refusal>(())
         });
@@ -427,9 +534,9 @@ impl Home {
 
     /// Its person stops the run.
     pub async fn stop(&self, run: RunId) {
-        let (me, opus) = (self.me, self.opus.clone());
+        let (athanor, opus) = (self.athanor, self.opus.clone());
         let stopped = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let grant = arca::testkit::athanor(tx, athanor);
             opus.runs().end(&tx.athanor(&grant), run)
         });
         stopped.await.unwrap();

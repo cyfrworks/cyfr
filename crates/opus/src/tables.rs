@@ -44,8 +44,8 @@ arca::statements! { OpusTables;
     // Every attempt nobody holds any more: unclaimed past its time to be
     // claimed, or claimed and past its lease.
     LAPSE = update opus_attempts set "ended = 'failed', refusal = :refusal, kill_owed = 1"
-        where "ended IS NULL AND ((runner IS NULL AND claim_until < :claim_until)
-            OR (runner IS NOT NULL AND lease_until < :lease_until))";
+        where "ended IS NULL AND ((runner IS NULL AND claim_until <= :claim_until)
+            OR (runner IS NOT NULL AND lease_until <= :lease_until))";
     // Every attempt another opening gave out and left open.
     ORPHAN = update opus_attempts set "ended = 'failed', refusal = :refusal, kill_owed = 1"
         where "ended IS NULL AND opening <> :opening";
@@ -55,14 +55,19 @@ arca::statements! { OpusTables;
     ADD_POST = insert opus_uncertain (run_id, n, op, post_key);
 
     // A run of this athanor, with how its attempt stands.
-    RUN = query "SELECT r.entry, r.function, r.output, a.ended, a.refusal
+    RUN = query "SELECT r.entry, r.function, r.output, a.ended, a.refusal, a.runner,
+        a.claim_until, a.lease_until
         FROM own_opus_runs r JOIN opus_attempts a ON a.run_id = r.run_id
         WHERE r.run_id = :run_id";
     ADD_RUN = insert opus_runs (run_id, entry, function, call_key, output);
     BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key";
+    // Whether an attempt of a run of this athanor is open and still held at
+    // the time given for both of its deadlines.
     HOLDS = query "SELECT count(*) AS n
         FROM own_opus_runs r JOIN opus_attempts a ON a.run_id = r.run_id
-        WHERE r.run_id = :run_id AND a.fence = :fence AND a.ended IS NULL";
+        WHERE r.run_id = :run_id AND a.fence = :fence AND a.ended IS NULL
+            AND ((a.runner IS NULL AND a.claim_until > :claim_until)
+                OR (a.runner IS NOT NULL AND a.lease_until > :lease_until))";
     OUTPUT = update opus_runs set "output = :output" where "run_id = :run_id";
     // The posts of a run of this athanor.
     UNSURE = query "SELECT u.op, u.post_key
