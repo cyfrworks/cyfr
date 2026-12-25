@@ -865,6 +865,28 @@ async fn a_credential_is_not_handed_over_for_a_run_that_ended_while_its_host_was
 }
 
 #[tokio::test]
+async fn a_request_the_teller_cannot_vouch_for_is_answered_lost_and_never_as_unsent() {
+    let unsure = prima::Refusal::new(
+        Class::Uncertain,
+        prima::Reason::new("send_uncertain"),
+        "It may have been sent.",
+    );
+    let custody = FakeCustody::default().answers(Err(unsure));
+    let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let answered = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    let (error, fields) = answered.refused();
+    assert_eq!(error, "lost");
+    assert!(fields.contains(CALL_ONE));
+    // The teller was handed it, once.
+    assert_eq!(home.custody.asked().len(), 1);
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+}
+
+#[tokio::test]
 async fn a_call_whose_lookup_never_answers_is_answered_at_its_deadline() {
     let mut worker = Worker::serve().await;
     let hosts = Hosts::default()

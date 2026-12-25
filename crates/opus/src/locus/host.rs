@@ -117,9 +117,6 @@ const JSON: &str = "application/json";
 const HEAD_WITHIN: Duration = Duration::from_secs(10);
 const BODY_WITHIN: Duration = Duration::from_secs(30);
 const WRITE_WITHIN: Duration = Duration::from_secs(30);
-/// How long a call may take to be decided: what the keeper waits for its
-/// answer (`host_api.json`'s `timeouts_ms`).
-const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// `io`, or `Broken` when it is not done in time.
 async fn within<T>(
@@ -242,13 +239,7 @@ where
                 callback,
                 args,
             };
-            // The keeper waits this long for an answer and no longer, so
-            // nothing a call waits for, a lookup among them, is waited for
-            // past it.
-            let answered = tokio::time::timeout(CALL_WITHIN, opus.host_call(call));
-            answered
-                .await
-                .unwrap_or_else(|_| Answer::refused("unavailable"))
+            opus.host_call(call).await
         }
         Err(why) => Answer::refused(why.name()),
     };

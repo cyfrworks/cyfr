@@ -395,13 +395,26 @@ impl Home {
 }
 
 /// What a call was answered.
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq)]
 pub enum Reply {
     /// Refused before its body was opened, in the clear.
     Plain(u16, String),
     Ok(Value),
     Refused(String, Members),
     Frames(Vec<Frame>),
+}
+
+/// Which answer it is, with a refusal's name and never a body: a failed
+/// assertion prints nothing a response held.
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Plain(status, _) => write!(f, "a refusal in the clear at status {status}"),
+            Self::Ok(_) => f.write_str("ok"),
+            Self::Refused(error, _) => write!(f, "refused {error}"),
+            Self::Frames(frames) => write!(f, "{} frames", frames.len()),
+        }
+    }
 }
 
 impl Reply {

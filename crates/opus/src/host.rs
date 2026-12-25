@@ -45,6 +45,28 @@ const MAX_WAIT_MS: u64 = 20_000;
 const MAX_EVENT_BYTES: usize = 64 * 1024;
 const MAX_EVENTS: usize = 4_096;
 
+/// How long a call may take to be decided: what the keeper waits for its
+/// answer (`host_api.json`'s `timeouts_ms`).
+const CALL_WITHIN: Duration = Duration::from_secs(30);
+
+/// What the teller answered a request it was handed, or none when nobody
+/// can say whether the request was sent: the teller said so itself, or said
+/// nothing within `within`.
+async fn handed_over(
+    send: impl Future<Output = Result<sanctum::Attached, Refusal>>,
+    within: Duration,
+) -> Option<Result<sanctum::Attached, NotSent>> {
+    match tokio::time::timeout(within, send).await {
+        Ok(Ok(response)) => Some(Ok(response)),
+        Err(_) => None,
+        Ok(Err(why)) if why.class == Class::Uncertain => None,
+        Ok(Err(why)) => Some(Err(NotSent {
+            kind: "request_failed",
+            message: why.message.into_owned(),
+        })),
+    }
+}
+
 /// The attempt is no longer the one open, or is another runner's.
 const LOST: &str = "lost";
 /// The run ended, and nothing more is asked of it.
@@ -256,8 +278,21 @@ impl Opus {
         answered.unwrap_or_else(|_| Answer::refused("unavailable"))
     }
 
-    /// Answers one verified call of a runner.
+    /// Answers one verified call of a runner, within what the keeper waits
+    /// for an answer: nothing a call waits for is waited for past it. A
+    /// request that carries a credential bounds itself, since giving it up
+    /// before the teller is asked and after are not the same answer.
     pub(crate) async fn host_call(&self, call: Call) -> Answer {
+        if call.callback == Callback::AttachedFetch {
+            return self.decided(call).await;
+        }
+        let decided = tokio::time::timeout(CALL_WITHIN, self.decided(call));
+        decided
+            .await
+            .unwrap_or_else(|_| Answer::refused("unavailable"))
+    }
+
+    async fn decided(&self, call: Call) -> Answer {
         let store = self.sanctum.store();
         let home = store.home();
         let attempt = &call.fields.attempt;
@@ -750,69 +785,84 @@ impl Opus {
                 Err(why) => answered(Answer::refused(why)),
             }
         });
-        let admitted = match decided.await {
-            Ok(Attaching::Go(admitted)) => *admitted,
-            Ok(Attaching::Answered(answer)) => return named(answer),
-            Err(_) => return named(Answer::refused("unavailable")),
-        };
-        let Admitted {
-            allowed,
-            placement,
-            limits,
-        } = admitted;
-        // Allowed, and only now looked up. The teller dials what the home
-        // pins: a public address, or a private one of a host the operator
-        // listed.
-        let judged = self.judged(&url).await;
-        let Some(address) = chosen(&judged) else {
-            let kind = match blocked(&judged) {
-                "resolution" => "dns_error",
-                _ => "private_ip_blocked",
+        // Everything before the teller is asked is bounded as any call is,
+        // and a call given up here has sent nothing.
+        let ready = async {
+            let admitted = match decided.await {
+                Ok(Attaching::Go(admitted)) => *admitted,
+                Ok(Attaching::Answered(answer)) => return Err(answer),
+                Err(_) => return Err(Answer::refused("unavailable")),
             };
-            return named(Answer::guest(
-                kind,
-                "That address is not one CYFR sends to.",
-            ));
+            let Admitted {
+                allowed,
+                placement,
+                limits,
+            } = admitted;
+            // Allowed, and only now looked up. The teller dials what the home
+            // pins: a public address, or a private one of a host the operator
+            // listed.
+            let judged = self.judged(&url).await;
+            let Some(address) = chosen(&judged) else {
+                let kind = match blocked(&judged) {
+                    "resolution" => "dns_error",
+                    _ => "private_ip_blocked",
+                };
+                return Err(Answer::guest(
+                    kind,
+                    "That address is not one CYFR sends to.",
+                ));
+            };
+            let timeout = prima::locus::authority::parse_duration(&limits.timeout);
+            let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
+            let timeout_ms = timeout.unwrap_or(30_000);
+            let attach = Attach {
+                head: RequestHead {
+                    method: request.method,
+                    url: url.form(),
+                    headers: request.headers,
+                },
+                address: SocketAddr::new(address, url.port),
+                placement,
+                limits: SendLimits {
+                    request_bytes: limits.max_request_size,
+                    response_bytes: limits.max_response_size,
+                    timeout_ms,
+                },
+                body: request.body,
+            };
+            // The lookup took its time, and the run may have ended in it: the
+            // credential is handed over only for an attempt that is still the
+            // one open, as a transaction of the writer finds it now. That
+            // transaction is the one that holds the home's lease.
+            let at = of.clone();
+            let still = self.write(move |tx| Ok(at.live(tx, false, |_| ())));
+            match still.await {
+                Ok(Ok(())) => {}
+                Ok(Err(why)) => return Err(Answer::refused(why)),
+                Err(_) => return Err(Answer::refused("unavailable")),
+            }
+            Ok((allowed, attach, timeout_ms))
         };
-        let timeout = prima::locus::authority::parse_duration(&limits.timeout);
-        let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
-        let timeout_ms = timeout.unwrap_or(30_000);
-        let attach = Attach {
-            head: RequestHead {
-                method: request.method,
-                url: url.form(),
-                headers: request.headers,
-            },
-            address: SocketAddr::new(address, url.port),
-            placement,
-            limits: SendLimits {
-                request_bytes: limits.max_request_size,
-                response_bytes: limits.max_response_size,
-                timeout_ms,
-            },
-            body: request.body,
-        };
-        // The lookup took its time, and the run may have ended in it: the
-        // credential is handed over only for an attempt that is still the
-        // one open, as a transaction of this opening finds it now.
-        let at = of.clone();
-        let still = self.read(move |tx| Ok(at.live(tx, false, |_| ())));
-        match still.await {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => return named(Answer::refused(why)),
+        let ready = tokio::time::timeout(CALL_WITHIN, ready).await;
+        let (allowed, attach, timeout_ms) = match ready {
+            Ok(Ok(ready)) => ready,
+            Ok(Err(answer)) => return named(answer),
             Err(_) => return named(Answer::refused("unavailable")),
-        }
-        let sent = self.sanctum.custody().send(allowed, attach).await;
-        let sent = sent.map_err(|why| NotSent {
-            kind: "request_failed",
-            message: why.message.into_owned(),
-        });
-        // Its body is read no longer than the request may take.
-        let until = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
-        Answer::Frames {
-            call_id,
-            sent,
-            until,
+        };
+        // From here the request may be on its way. It is waited for as long
+        // as it may take, and its body is read no longer than that.
+        let within = Duration::from_millis(timeout_ms);
+        let until = tokio::time::Instant::now() + within;
+        let send = self.sanctum.custody().send(allowed, attach);
+        match handed_over(send, within).await {
+            Some(sent) => Answer::Frames {
+                call_id,
+                sent,
+                until,
+            },
+            // Nobody can say whether it was sent: the runner is told so, and
+            // never that it was not.
+            None => named(Answer::refused(LOST)),
         }
     }
 
@@ -1030,6 +1080,44 @@ mod tests {
         assert!((2_900_000..3_000_000).contains(&most), "{most}");
         assert!(!deliverable(most + 3));
         assert!(!deliverable(16 * 1024 * 1024));
+    }
+
+    fn response() -> sanctum::Attached {
+        sanctum::Attached {
+            status: 200,
+            headers: Vec::new(),
+            body: sanctum::Source::new(sanctum::testing::Listed(Default::default())),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_the_teller_was_handed_and_never_answered_is_of_unknown_fate() {
+        let within = Duration::from_secs(180);
+        let began = tokio::time::Instant::now();
+        // The teller has the request, and its head never comes.
+        let stalled = std::future::pending::<Result<sanctum::Attached, Refusal>>();
+        assert!(handed_over(stalled, within).await.is_none());
+        assert_eq!(began.elapsed(), within);
+
+        // It says itself that it cannot tell.
+        let unsure = Refusal::new(Class::Uncertain, Reason::new("send_uncertain"), "Perhaps.");
+        assert!(handed_over(async { Err(unsure) }, within).await.is_none());
+        // What it did not send is said to be not sent, and what it answered
+        // is its answer.
+        let refused = Refusal::new(Class::Unavailable, Reason::new("connect_failed"), "No.");
+        let not_sent = handed_over(async { Err(refused) }, within).await;
+        assert!(matches!(
+            not_sent,
+            Some(Err(NotSent {
+                kind: "request_failed",
+                ..
+            }))
+        ));
+        let answered = handed_over(async { Ok(response()) }, within).await;
+        assert!(matches!(
+            answered,
+            Some(Ok(sanctum::Attached { status: 200, .. }))
+        ));
     }
 
     #[test]
