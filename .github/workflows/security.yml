@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - 'apps/**'
+      - 'enterprise/**'
       - 'config/**'
       - 'scripts/**'
       - 'tests/**'
@@ -31,6 +32,7 @@ on:
     branches: [main]
     paths:
       - 'apps/**'
+      - 'enterprise/**'
       - 'config/**'
       - 'scripts/**'
       - 'tests/**'
@@ -117,7 +119,7 @@ jobs:
       matrix:
         # Every Go tree in the repository, each scanned under the Go version
         # its own go.mod names.
-        tree: [apps/codex, apps/locus/keeper]
+        tree: [apps/codex, apps/locus/keeper, enterprise]
     defaults:
       run:
         working-directory: ${{ matrix.tree }}

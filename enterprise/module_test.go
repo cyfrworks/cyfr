@@ -5,67 +5,147 @@
 package enterprise
 
 import (
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
 
 const module = "github.com/cyfrworks/cyfr/enterprise"
 
-// allowed is every module this one may ask for beside Go's own library:
-// none of CYFR's own, and none that could ask a home for anything.
-var allowed = []string{"golang.org/x/crypto", "golang.org/x/sys", "modernc.org/sqlite"}
+// packages are what this module may import beside Go's own library and
+// itself, each with what is below it: of golang.org/x/crypto that is ACME
+// alone. None is CYFR's own, and none could ask a home for anything.
+var packages = []string{"golang.org/x/crypto/acme", "golang.org/x/sys", "modernc.org/sqlite"}
 
-func of(path string, modules ...string) bool {
-	return slices.ContainsFunc(modules, func(one string) bool { return path == one || strings.HasPrefix(path, one+"/") })
+// modules are what those are in, and beneath is what the SQLite driver is
+// made of: every module there is to build this one, each by its whole name.
+var (
+	modules = []string{"golang.org/x/crypto", "golang.org/x/sys", "modernc.org/sqlite"}
+	beneath = []string{
+		"github.com/dustin/go-humanize", "github.com/google/uuid", "github.com/mattn/go-isatty", "github.com/ncruces/go-strftime",
+		"github.com/remyoudompheng/bigfft", "modernc.org/libc", "modernc.org/mathutil", "modernc.org/memory",
+	}
+)
+
+func mayImport(path string) bool {
+	return slices.ContainsFunc(append([]string{module}, packages...), func(one string) bool {
+		return path == one || strings.HasPrefix(path, one+"/")
+	})
 }
 
+// mayRequire is whether go.mod may have the module, as one that is imported
+// here or as one that is not.
+func mayRequire(path string, indirect bool) bool {
+	return slices.Contains(modules, path) || indirect && slices.Contains(beneath, path)
+}
+
+// goSays is what the go command answers.
+func goSays(t *testing.T, args ...string) *json.Decoder {
+	t.Helper()
+	said, err := exec.Command("go", args...).Output()
+	if err != nil {
+		var ended *exec.ExitError
+		if errors.As(err, &ended) {
+			t.Fatalf("go %v: %v: %s", args, err, ended.Stderr)
+		}
+		t.Fatal(err)
+	}
+	return json.NewDecoder(strings.NewReader(string(said)))
+}
+
+func TestWhatMayBeImported(t *testing.T) {
+	for path, may := range map[string]bool{
+		module + "/internal/homes": true, "golang.org/x/sys/unix": true, "modernc.org/sqlite": true,
+		"golang.org/x/crypto/acme": true, "golang.org/x/crypto/acme/autocert": true,
+		"golang.org/x/crypto": false, "golang.org/x/crypto/ssh": false, "golang.org/x/crypto/acmes": false,
+		"github.com/cyfr/codex/internal/access": false, "github.com/cyfr/locus/keeper": false,
+		module + "s": false, "github.com/cyfrworks/cyfr": false, "modernc.org/libc": false, "github.com/google/uuid": false,
+	} {
+		if mayImport(path) != may {
+			t.Errorf("%s may be imported: %v", path, !may)
+		}
+	}
+	for path, may := range map[string][2]bool{
+		"modernc.org/sqlite": {true, true}, "golang.org/x/crypto": {true, true}, "modernc.org/libc": {false, true},
+		"github.com/cyfr/codex": {false, false}, "github.com/cyfr/locus/keeper": {false, false}, "golang.org/x/net": {false, false},
+	} {
+		if got := [2]bool{mayRequire(path, false), mayRequire(path, true)}; got != may {
+			t.Errorf("%s may be required, and as indirect: %v", path, got)
+		}
+	}
+}
+
+// What is imported here, by the program and by any test, and what module each
+// package is of that is built with it.
 func TestNothingIsImportedThatMayNotBe(t *testing.T) {
-	read := 0
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
-			return err
+	own := 0
+	for packs := goSays(t, "list", "-deps", "-test", "-json=ImportPath,Standard,Module,Imports", "./..."); ; {
+		var one struct {
+			ImportPath string
+			Standard   bool
+			Module     *struct{ Path string }
+			Imports    []string
 		}
-		read++
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if err != nil {
-			return err
+		if err := packs.Decode(&one); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
 		}
-		for _, one := range file.Imports {
-			name, _ := strconv.Unquote(one.Path.Value)
+		if one.Standard || one.Module == nil {
+			continue
+		}
+		if one.Module.Path != module {
+			if !mayRequire(one.Module.Path, true) {
+				t.Errorf("%s is built with it, of %s", one.ImportPath, one.Module.Path)
+			}
+			continue
+		}
+		own++
+		for _, path := range one.Imports {
+			// A package as it is built for a test has the test's name after it.
+			path, _, _ = strings.Cut(path, " ")
 			// Go's own have no dot in what comes first.
-			if first, _, _ := strings.Cut(name, "/"); strings.Contains(first, ".") && !of(name, append(allowed, module)...) {
-				t.Errorf("%s imports %s", path, name)
+			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") && !mayImport(path) {
+				t.Errorf("%s imports %s", one.ImportPath, path)
 			}
 		}
-		return nil
-	})
-	if err != nil || read < 15 {
-		t.Errorf("%d files were read, %v", read, err)
+	}
+	if own < 15 {
+		t.Errorf("%d packages of this module were read", own)
 	}
 }
 
 func TestNoModuleIsAskedForThatMayNotBe(t *testing.T) {
-	text, err := os.ReadFile("go.mod")
-	if err != nil {
+	var is struct {
+		Module  struct{ Path string }
+		Require []struct {
+			Path     string
+			Indirect bool
+		}
+		Replace []struct{ Old, New struct{ Path string } }
+	}
+	if err := goSays(t, "mod", "edit", "-json").Decode(&is); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(text), "\nmodule "+module+"\n") {
-		t.Errorf("this is another module:\n%s", text)
+	if is.Module.Path != module {
+		t.Errorf("this is %s", is.Module.Path)
 	}
-	for line := range strings.Lines(string(text)) {
-		words := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
-		if strings.HasPrefix(line, "replace") {
-			t.Errorf("a module is another than it says: %s", line)
+	if len(is.Replace) != 0 {
+		t.Errorf("a module is another than it says: %v", is.Replace)
+	}
+	asked := map[string]bool{}
+	for _, one := range is.Require {
+		if asked[one.Path] = true; !mayRequire(one.Path, one.Indirect) {
+			t.Errorf("it asks for %s, as indirect: %v", one.Path, one.Indirect)
 		}
-		if len(words) == 2 && strings.HasPrefix(words[1], "v") && !of(words[0], allowed...) {
-			t.Errorf("it asks for %s", words[0])
+	}
+	for _, one := range beneath {
+		if !asked[one] {
+			t.Errorf("%s may be asked for, and is not", one)
 		}
 	}
 }

@@ -38,15 +38,37 @@ const maxAnswerHead = 256 << 10
 
 // router forwards every request to a home, or refuses it.
 type router struct {
-	homes   Homes
-	log     *slog.Logger
+	homes Homes
+	log   *slog.Logger
+	// lingers is how long a WebSocket has once its home is gone: enough for
+	// what the home said last. A client may leave its side open for ever.
+	lingers time.Duration
 	forward httputil.ReverseProxy
 }
 
-// New is the handler of the listener that an operator's proxy forwards to:
-// what that says of the client is believed, and nothing the client says.
-func New(homes Homes, log *slog.Logger) http.Handler {
-	return &router{homes: homes, log: log, forward: httputil.ReverseProxy{
+// NewServer serves the listener that an operator's proxy on this machine
+// forwards to: what that says of the client is believed, and nothing the
+// client says.
+func NewServer(homes Homes, log *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler: newRouter(homes, log, time.Second),
+		// net/http would answer `OPTIONS *` by itself, whoever it is for.
+		DisableGeneralOptionsHandler: true,
+		// Longer than a proxy keeps a connection it may use again, which is
+		// the one to close it. A stream may take as long as it does.
+		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 5 * time.Minute,
+		// As much as a home reads of a request's head.
+		MaxHeaderBytes: 64 << 10,
+		// What it would say by itself may have in it what went through.
+		ErrorLog: silent,
+	}
+}
+
+// silent is where what net/http writes by itself goes.
+var silent = stdlog.New(io.Discard, "", 0)
+
+func newRouter(homes Homes, log *slog.Logger, lingers time.Duration) http.Handler {
+	return &router{homes: homes, log: log, lingers: lingers, forward: httputil.ReverseProxy{
 		Rewrite: rewrite,
 		// Each request has a connection of its own, whose place it has: one
 		// that was kept would be one of a home that nobody visits.
@@ -57,8 +79,7 @@ func New(homes Homes, log *slog.Logger) http.Handler {
 		FlushInterval:  -1,
 		ModifyResponse: answered,
 		ErrorHandler:   unanswered,
-		// What it would say by itself may have in it what went through.
-		ErrorLog: stdlog.New(io.Discard, "", 0),
+		ErrorLog:       silent,
 	}}
 }
 
@@ -86,6 +107,11 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		r.log.Info("request", "home", through.visit.Home, "status", strconv.Itoa(through.status/100)+"xx",
 			"bytes_in", through.in.Load(), "bytes_out", through.out.Load(), "ms", time.Since(began).Milliseconds())
 	}()
+	if !isOrigin(request) {
+		through.status = http.StatusBadRequest
+		http.Error(w, "This is no request a CYFR takes.", http.StatusBadRequest)
+		return
+	}
 	visit, err := r.homes.Enter(request.Context(), hostname(request.Host))
 	through.visit = visit
 	if err != nil {
@@ -93,7 +119,18 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	defer visit.Leave()
-	r.forward.ServeHTTP(taken{w}, request.WithContext(context.WithValue(request.Context(), passageKey{}, through)))
+	done := make(chan struct{})
+	defer close(done)
+	r.forward.ServeHTTP(taken{w, visit, r.lingers, done}, request.WithContext(context.WithValue(request.Context(), passageKey{}, through)))
+}
+
+// isOrigin is whether the request asks for a path, or with OPTIONS for all
+// of them. One that names a host beside its Host has two, of which net/http
+// would take the one that no proxy chose the way by.
+func isOrigin(request *http.Request) bool {
+	path := strings.HasPrefix(request.RequestURI, "/")
+	all := request.RequestURI == "*" && request.Method == http.MethodOptions
+	return (path || all) && request.URL.Scheme == "" && request.URL.Host == ""
 }
 
 // refuse answers a request that no home is given, and with what.
@@ -160,7 +197,8 @@ func target(in *http.Request) *url.URL {
 		Scheme: "http", Host: hostname(in.Host),
 		Path: in.URL.Path, RawPath: in.URL.RawPath, RawQuery: in.URL.RawQuery, ForceQuery: in.URL.ForceQuery,
 	}
-	if path, _, _ := strings.Cut(in.RequestURI, "?"); strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
+	// What begins with two slashes Go would write with a scheme before it.
+	if path, _, _ := strings.Cut(in.RequestURI, "?"); !strings.HasPrefix(path, "//") {
 		at.Opaque = path
 	}
 	return at
@@ -218,7 +256,12 @@ func closeWrite(conn net.Conn) error {
 // taken is an answer whose connection is a WebSocket's from some point on.
 // What the client sent by then was read with its request, and is read again:
 // ReverseProxy goes on from the connection alone.
-type taken struct{ http.ResponseWriter }
+type taken struct {
+	http.ResponseWriter
+	visit   homes.Visit
+	lingers time.Duration
+	done    <-chan struct{}
+}
 
 func (t taken) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
@@ -227,6 +270,15 @@ func (t taken) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	go func() {
+		select {
+		case <-t.visit.Over:
+			end := time.Now().Add(t.lingers)
+			_ = conn.SetDeadline(end)
+			_ = t.visit.Conn.SetDeadline(end)
+		case <-t.done:
+		}
+	}()
 	return &resumed{conn, read.Reader}, read, nil
 }
 

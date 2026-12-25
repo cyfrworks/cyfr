@@ -50,7 +50,9 @@ type Host struct {
 	// OneUser has every folder and process be this process's own user's, for
 	// a test that does not run as root. Nothing keeps homes apart then.
 	OneUser bool
-	// Output is where the homes' processes write.
+	// Output is where the homes' processes write what is no answer and no
+	// status, or nil for nowhere. It is for a test to see: a home that could
+	// write to what cyfr-hostd writes to could write in its name.
 	Output *os.File
 }
 
@@ -87,7 +89,7 @@ func (h *Host) Unmake(row store.Home) error { return os.RemoveAll(row.Folder) }
 
 // Start starts the home's cyfrd: as the home's user, with an empty
 // environment, and with nothing open but its description, its listener, its
-// status pipe and what it writes to.
+// status pipe.
 func (h *Host) Start(row store.Home) (Process, error) {
 	at, by := place(row.Folder), h.owners(row)
 	if err := at.check(by); err != nil {
@@ -122,7 +124,9 @@ func (h *Host) Start(row store.Home) (Process, error) {
 	cmd := exec.Command(h.Cyfrd, control.Command()...)
 	cmd.Dir = "/"
 	cmd.Env = []string{}
-	cmd.Stdout, cmd.Stderr = h.Output, h.Output
+	if h.Output != nil {
+		cmd.Stdout, cmd.Stderr = h.Output, h.Output
+	}
 	cmd.ExtraFiles = make([]*os.File, 3)
 	for fd, file := range map[int]*os.File{control.DescriptionFD: description, control.ListenerFD: listener, control.StatusFD: said} {
 		cmd.ExtraFiles[fd-3] = file
@@ -279,13 +283,24 @@ func (p *process) Dial(ctx context.Context) (net.Conn, error) {
 	return new(net.Dialer).DialContext(ctx, "unix", p.socket)
 }
 
-// Answers asks the home until it answers. One that answers with an error of
-// its own is not open yet.
+// answers is whether a home that answers so is open. 200 is what one says
+// that is. 404 is what cyfrd says as long as it does not serve the path, and
+// goes from here once it does. Any other answer is of a home that is not
+// open, or that was not asked as it is to be.
+func answers(status int) bool {
+	return status == http.StatusOK || status == http.StatusNotFound
+}
+
+// Answers asks the home until it answers as one that is open.
 func (p *process) Answers(ctx context.Context) error {
-	asks := http.Client{Transport: &http.Transport{
-		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return p.Dial(ctx) },
-		DisableKeepAlives: true,
-	}}
+	asks := http.Client{
+		Transport: &http.Transport{
+			DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return p.Dial(ctx) },
+			DisableKeepAlives: true,
+		},
+		// What it answers itself is asked, and not where it sends whom.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	for {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+p.host+healthPath, nil)
 		if err != nil {
@@ -293,7 +308,7 @@ func (p *process) Answers(ctx context.Context) error {
 		}
 		if answer, err := asks.Do(request); err == nil {
 			_ = answer.Body.Close()
-			if answer.StatusCode < http.StatusInternalServerError {
+			if answers(answer.StatusCode) {
 				return nil
 			}
 		}

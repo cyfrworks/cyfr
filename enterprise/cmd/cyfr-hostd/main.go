@@ -8,10 +8,11 @@
 //	    [--listen 127.0.0.1:4001] [--prism DIR] [--seed DIR]
 //	    [--most-open N] [--quiet DURATION] [--first-user N] [--last-user N]
 //
-// It listens over plain HTTP, at an address of this machine or of a network
-// of its own, for the operator's proxy, which has the certificates and
-// forwards each request with its Host as it came. It runs as root, since
-// every home has two users of its own, whose numbers are of the given range.
+// It listens over plain HTTP, at an address of this machine alone, for the
+// operator's proxy there, which has the certificates and forwards each
+// request with its Host as it came. It runs as root, since every home has two
+// users of its own, whose numbers are of the given range. What a home's
+// process writes to its output goes nowhere.
 //
 // It exits 0 once told to stop (SIGTERM, SIGINT) and every home has closed,
 // 1 when it could not serve or a home did not close cleanly, and 64 on usage.
@@ -27,7 +28,6 @@ import (
 	"log"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -52,7 +52,7 @@ type options struct {
 }
 
 func read(args []string, says io.Writer) (options, error) {
-	o := options{host: homes.Host{Output: os.Stderr}}
+	var o options
 	flags := flag.NewFlagSet("cyfr-hostd serve", flag.ContinueOnError)
 	flags.SetOutput(says)
 	flags.StringVar(&o.root, "root", "", "the `folder` of hostd.db and of the homes")
@@ -75,20 +75,22 @@ func read(args []string, says io.Writer) (options, error) {
 	if err := flags.Parse(args[1:]); err != nil {
 		return o, err
 	}
-	switch at := o.listen.Addr().Unmap(); {
+	users := o.users.Check()
+	switch {
 	case flags.NArg() > 0:
 		return refuse("nothing follows the options")
 	case !filepath.IsAbs(o.root) || !filepath.IsAbs(o.host.Cyfrd):
 		return refuse("--root and --cyfrd are paths from the root")
 	case o.host.Directory == "":
 		return refuse("--directory is needed")
-	// What is said there is said in the clear.
-	case !at.IsLoopback() && !at.IsPrivate():
-		return refuse("--listen is an address of this machine alone, or of a private network")
+	// Whoever may connect there is believed about who asks, and what is said
+	// there is said in the clear.
+	case !o.listen.Addr().Unmap().IsLoopback():
+		return refuse("--listen is an address of this machine alone")
 	case o.open < 1 || o.quiet <= 0:
 		return refuse("--most-open and --quiet are more than nothing")
-	case o.users.First < 1_000 || o.users.Last <= o.users.First:
-		return refuse("--first-user is 1000 or more, and --last-user more than that")
+	case users != nil:
+		return refuse("--first-user and --last-user: " + users.Error())
 	}
 	o.root = filepath.Clean(o.root)
 	return o, nil
@@ -132,14 +134,7 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 	if err != nil {
 		return err
 	}
-	server := http.Server{
-		Handler: route.New(node, says),
-		// Longer than a proxy keeps a connection it may use again, which is
-		// the one to close it. A stream may take as long as it does.
-		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 5 * time.Minute,
-		// As much as a home reads of a request's head.
-		MaxHeaderBytes: 64 << 10,
-	}
+	server := route.NewServer(node, says)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	listening(listener.Addr())

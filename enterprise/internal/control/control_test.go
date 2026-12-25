@@ -72,7 +72,13 @@ func TestAContractThatIsNotTheOneKnownDoesNotRead(t *testing.T) {
 	if err := parse(func(map[string]json.RawMessage) {}); err != nil {
 		t.Fatal(err)
 	}
-	for name := range whole {
+	for name, section := range whole {
+		// Compact, so that what is changed below is found as it is written.
+		var short bytes.Buffer
+		if err := json.Compact(&short, section); err != nil {
+			t.Fatal(err)
+		}
+		whole[name] = short.Bytes()
 		if parse(func(c map[string]json.RawMessage) { delete(c, name) }) == nil {
 			t.Errorf("it reads without its %s", name)
 		}
@@ -82,9 +88,49 @@ func TestAContractThatIsNotTheOneKnownDoesNotRead(t *testing.T) {
 		"a bound it does not have": func(c map[string]json.RawMessage) {
 			c["bounds"] = bytes.Replace(c["bounds"], []byte("{"), []byte(`{"streams":1,`), 1)
 		},
+		"a section in capitals": func(c map[string]json.RawMessage) { c["Lines"] = c["lines"]; delete(c, "lines") },
+		"a section in both":     func(c map[string]json.RawMessage) { c["Lines"] = c["lines"] },
+		"a bound in capitals": func(c map[string]json.RawMessage) {
+			c["bounds"] = bytes.Replace(c["bounds"], []byte("connections"), []byte("Connections"), 1)
+		},
+		"a member of a line in capitals": func(c map[string]json.RawMessage) {
+			c["lines"] = bytes.Replace(c["lines"], []byte(`"activation":`), []byte(`"Activation":`), 1)
+		},
+		"a bound that is there twice": func(c map[string]json.RawMessage) {
+			c["bounds"] = bytes.Replace(c["bounds"], []byte("{"), []byte(`{"line_bytes":4096,`), 1)
+		},
+		"a home that faults and says exit": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte("true"), []byte("false"), 1)
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"why":"stalled","code":70,"exit_line":false`), []byte(`"why":"stalled","code":70,"exit_line":true`), 1)
+		},
+		"nobody who says exit": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.ReplaceAll(c["ends"], []byte("true"), []byte("false"))
+		},
+		"a second who says exit": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"code":0,"exit_line":false`), []byte(`"code":0,"exit_line":true`), 1)
+		},
+		"two ends of one name": func(c map[string]json.RawMessage) {
+			c["ends"] = bytes.Replace(c["ends"], []byte(`"stalled"`), []byte(`"held"`), 1)
+		},
+		"a hosted home that does not open": func(c map[string]json.RawMessage) {
+			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"hosted":true,"opens":true`), []byte(`"hosted":true,"opens":false`), 1)
+		},
+		"nothing that does not open": func(c map[string]json.RawMessage) {
+			c["descriptions"] = bytes.ReplaceAll(c["descriptions"], []byte(`"opens":false`), []byte(`"opens":true`))
+		},
 		"a section that is empty": func(c map[string]json.RawMessage) { c["lines"] = json.RawMessage("[]") },
 	} {
 		if parse(change) == nil {
+			t.Errorf("it reads with %s", what)
+		}
+	}
+	// As text, since no map has a name twice.
+	for what, twice := range map[string]string{
+		"a section that is there twice": strings.Replace(string(text), "{", `{"version":1,`, 1),
+		"something after it":            string(text) + "{}",
+		"its end cut off":               strings.TrimRight(string(text), "}\n "),
+	} {
+		if _, err := controltest.Parse([]byte(twice)); err == nil {
 			t.Errorf("it reads with %s", what)
 		}
 	}

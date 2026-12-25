@@ -91,10 +91,32 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
 	}
-	must(t, s.Closed(one.ID, Said{NextWake: new(sql.Null[int64])}))
-	one.NextWake = sql.Null[int64]{}
+	must(t, s.Closed(one.ID, Said{NextWake: new(sql.Null[int64]), Reported: true}))
+	one.NextWake, one.Reported = sql.Null[int64]{}, true
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
+	}
+}
+
+// What an operator has to see to is so until one has, whoever reads the file.
+func TestAHomeThatIsReportedIsSoUntilItIsReleased(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	one := home(1)
+	must(t, s.Add(one))
+	must(t, s.Closed(one.ID, Said{Reported: true}))
+	must(t, s.Close())
+	s = open(t, path)
+	must(t, s.Move(one.ID, Closed)) // As a node does that finds it running.
+	if got := rows(t, s); !got[0].Reported {
+		t.Errorf("it holds %+v", got)
+	}
+	must(t, s.Release(one.ID))
+	if got := rows(t, s); got[0].Reported {
+		t.Errorf("it holds %+v", got)
+	}
+	if err := s.change(one.ID, "reported = 2"); err == nil {
+		t.Error("it is reported twice")
 	}
 }
 
@@ -157,10 +179,16 @@ func TestTwoHomesShareNothing(t *testing.T) {
 	}
 	// What no home is, whoever it shares with.
 	for what, change := range map[string]func(*Home){
-		"one user for both":    func(h *Home) { h.UIDTeller = h.UIDCyfrd },
-		"a state there is not": func(h *Home) { h.State = "asleep" },
-		"no name":              func(h *Home) { h.Host = "" },
-		"no id":                func(h *Home) { h.ID = "" },
+		"root for a user":        func(h *Home) { h.UIDCyfrd = 0 },
+		"root for its teller":    func(h *Home) { h.UIDTeller = 0 },
+		"nobody for a user":      func(h *Home) { h.UIDCyfrd = 65_534 },
+		"a user of the machine":  func(h *Home) { h.UIDTeller = 999 },
+		"a user past the last":   func(h *Home) { h.UIDCyfrd = 1 << 32 },
+		"no user for its teller": func(h *Home) { h.UIDTeller = 65_535 },
+		"one user for both":      func(h *Home) { h.UIDTeller = h.UIDCyfrd },
+		"a state there is not":   func(h *Home) { h.State = "asleep" },
+		"no name":                func(h *Home) { h.Host = "" },
+		"no id":                  func(h *Home) { h.ID = "" },
 	} {
 		two := home(2)
 		change(&two)
@@ -178,7 +206,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Said{Generation: 1}),
+		"Closed": s.Closed("nobody", Said{Generation: 1}), "Release": s.Release("nobody"),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)

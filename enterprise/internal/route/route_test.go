@@ -11,13 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,6 +39,8 @@ type raw struct {
 	// entered and left are the connections it has been given a place for.
 	entered, left atomic.Int64
 	err           error
+	// over is closed once the home is gone.
+	over chan struct{}
 }
 
 func (r *raw) Enter(ctx context.Context, name string) (homes.Visit, error) {
@@ -53,14 +55,17 @@ func (r *raw) Enter(ctx context.Context, name string) (homes.Visit, error) {
 		return homes.Visit{}, err
 	}
 	r.entered.Add(1)
-	return homes.Visit{Home: "abcdefghijklmnop", Conn: conn, Leave: func() { r.left.Add(1) }}, nil
+	return homes.Visit{Home: "abcdefghijklmnop", Conn: conn, Over: r.over, Leave: func() { r.left.Add(1) }}, nil
 }
+
+// lingers is long enough here for what a home says last.
+const lingers = 100 * time.Millisecond
 
 // serves is a router before a home that has each connection answered so. It
 // answers what the router wrote down, once all is over.
 func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, address string, wrote func() string) {
 	t.Helper()
-	home = &raw{T: t, socket: filepath.Join(t.TempDir(), "http.sock")}
+	home = &raw{T: t, socket: filepath.Join(t.TempDir(), "http.sock"), over: make(chan struct{})}
 	listener, err := net.Listen("unix", home.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -79,8 +84,10 @@ func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, addr
 		}
 	}()
 	var log syncBuffer
-	server := httptest.NewUnstartedServer(New(home, slog.New(slog.NewJSONHandler(&log, nil))))
-	server.Config.ErrorLog = silent
+	server := httptest.NewUnstartedServer(nil)
+	written := slog.New(slog.NewJSONHandler(&log, nil))
+	server.Config = NewServer(home, written)
+	server.Config.Handler = newRouter(home, written, lingers)
 	server.Start()
 	t.Cleanup(server.Close)
 	return home, server.Listener.Addr().String(), func() string {
@@ -94,8 +101,6 @@ func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, addr
 		return log.String()
 	}
 }
-
-var silent = log.New(io.Discard, "", 0)
 
 type syncBuffer struct {
 	mu sync.Mutex
@@ -215,10 +220,50 @@ func TestWhatIsAskedForIsAskedForByteByByte(t *testing.T) {
 			t.Errorf("%s: of %s", uri, out.URL.Host)
 		}
 	}
-	// One that names a host of its own is asked for by what is after it.
-	out := rewritten(t, "GET http://user:word@"+host+"/a?b HTTP/1.1\r\nHost: other.example\r\n\r\n")
-	if out.URL.RequestURI() != "/a?b" || out.Host != host || out.URL.User != nil {
-		t.Errorf("%s of %s", out.URL, out.Host)
+}
+
+// A request that names a host beside its Host names two, and is nobody's:
+// whichever was chosen by, the other would be the way round it.
+func TestARequestNamesOneHost(t *testing.T) {
+	home, address, wrote := serves(t, func(net.Conn, *bufio.Reader) { t.Error("it reached a home") })
+	refused := []string{
+		"GET http://" + host + "/secret HTTP/1.1\r\nHost: other.example", "GET http://" + host + "/secret HTTP/1.1\r\nHost: " + host,
+		"GET http://other.example/secret HTTP/1.1\r\nHost: " + host, "GET https://" + host + "/ HTTP/1.1\r\nHost: " + host,
+		"GET http://user:secret@" + host + "/a?b HTTP/1.1\r\nHost: " + host, "OPTIONS http://" + host + " HTTP/1.1\r\nHost: " + host,
+		"CONNECT " + host + ":443 HTTP/1.1\r\nHost: " + host, "GET * HTTP/1.1\r\nHost: " + host,
+	}
+	for _, request := range refused {
+		answer := says(t, address, request+"\r\nConnection: close\r\n\r\n")
+		if !strings.HasPrefix(answer, "HTTP/1.1 400 ") {
+			t.Errorf("%s was answered %.60q", request, answer)
+		}
+	}
+	if home.entered.Load() != 0 {
+		t.Error("a home was woken for one of them")
+	}
+	if log := wrote(); strings.Contains(log, "secret") || strings.Count(log, `"home":"","status":"4xx"`) != len(refused) {
+		t.Errorf("it is written down as %s", log)
+	}
+}
+
+// net/http has an answer of its own for `OPTIONS *`, which is a request for
+// a home as any is.
+func TestARequestForAllPathsIsAHomes(t *testing.T) {
+	came := make(chan string, 1)
+	_, address, wrote := serves(t, func(conn net.Conn, from *bufio.Reader) {
+		came <- head(from)
+		_, _ = io.WriteString(conn, "HTTP/1.1 204 No Content\r\nAllow: GET\r\n\r\n")
+	})
+	for name, status := range map[string]string{host: "HTTP/1.1 204 ", "secret.example": "HTTP/1.1 421 "} {
+		if answer := says(t, address, "OPTIONS * HTTP/1.1\r\nHost: "+name+"\r\nConnection: close\r\n\r\n"); !strings.HasPrefix(answer, status) {
+			t.Errorf("%s was answered %s", name, answer)
+		}
+	}
+	if got := <-came; !strings.HasPrefix(got, "OPTIONS * HTTP/1.1\r\nHost: "+host+"\r\n") {
+		t.Errorf("the home was asked\n%s", got)
+	}
+	if log := wrote(); strings.Contains(log, "secret") || strings.Count(log, `"home":"","status":"4xx"`) != 1 || strings.Count(log, `"status":"2xx"`) != 1 {
+		t.Errorf("it is written down as %s", log)
 	}
 }
 
@@ -499,6 +544,63 @@ func TestWhatAClientSaysWithItsUpgradeIsNotLost(t *testing.T) {
 	_ = conn.(*net.TCPConn).CloseWrite()
 	if got := <-heard; got != early+"and later" {
 		t.Errorf("the home heard %d bytes: %.40q", len(got), got)
+	}
+}
+
+// A client may hear that the home has gone and go on as if it had not. What
+// the home said last it has time to hear.
+func TestAWebSocketIsOverAMomentAfterItsHome(t *testing.T) {
+	for _, one := range []struct {
+		why, last string
+		// says no more is a client that has ended its side.
+		saysNoMore bool
+	}{{"the home says goodbye", "goodbye", false}, {"it says nothing", "", false}, {"nor does the client", "", true}} {
+		t.Run(one.why, func(t *testing.T) {
+			t.Parallel()
+			last := one.last
+			ends, ended := make(chan struct{}), make(chan struct{})
+			home, conn, from := upgraded(t, func(conn *net.UnixConn, from *bufio.Reader) {
+				<-ends
+				_, _ = io.WriteString(conn, last)
+				if last == "" {
+					<-ended // What it left behind has its connection still.
+				}
+			})
+			defer close(ended)
+			if one.saysNoMore {
+				_ = conn.CloseWrite()
+			}
+			close(ends)
+			close(home.over)
+			began := time.Now()
+			if said, err := io.ReadAll(from); string(said) != last {
+				t.Errorf("the client heard %q, %v", said, err)
+			}
+			// The client says nothing, and does not go.
+			for home.left.Load() != 1 {
+				if time.Since(began) > 4*time.Second {
+					t.Fatal("its place was not given back")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if took := time.Since(began); took < lingers/2 {
+				t.Errorf("it was over after %s", took)
+			}
+			if one.saysNoMore {
+				return
+			}
+			// And neither side of it is there any more.
+			_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+			for {
+				if _, err := io.WriteString(conn, "anybody?"); err != nil {
+					if errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Error("the client may go on")
+					}
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
 	}
 }
 

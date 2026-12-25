@@ -57,12 +57,13 @@ func TestWhatItIsStartedWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.root != "/srv/cyfr" || o.listen.String() != "127.0.0.1:4001" || o.quiet != 10*time.Minute || o.host.OneUser || o.users != (homes.Users{First: 20_000, Last: 59_999}) {
+	if o.root != "/srv/cyfr" || o.listen.String() != "127.0.0.1:4001" || o.quiet != 10*time.Minute || o.host.OneUser || o.host.Output != nil || o.users != (homes.Users{First: 20_000, Last: 59_999}) {
 		t.Errorf("%+v", o)
 	}
 	with := func(more ...string) []string { return append(append([]string{}, least...), more...) }
 	for _, args := range [][]string{
-		with("--listen", "10.0.0.2:4001"), with("--listen", "[::1]:4001"), with("--listen", "[fd00::1]:80"),
+		with("--listen", "127.0.0.2:4001"), with("--listen", "[::1]:4001"), with("--listen", "[::ffff:127.0.0.1]:80"),
+		with("--last-user", "4294967293"),
 		with("--prism", "/usr/share/cyfr/prism", "--seed", "/usr/share/cyfr/seed", "--most-open", "1", "--quiet", "1s"),
 	} {
 		if _, err := read(args, io.Discard); err != nil {
@@ -74,9 +75,13 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"no program": {"serve", "--root", "/r", "--directory", "d"}, "no directory": least[:5],
 		"a root from here": with("--root", "srv"), "a program from here": with("--cyfrd", "cyfrd"),
 		"every address": with("--listen", "0.0.0.0:4001"), "every IPv6 address": with("--listen", "[::]:4001"),
+		"an address of a network": with("--listen", "10.0.0.2:4001"), "one of IPv6": with("--listen", "[fd00::1]:4001"),
 		"a public address": with("--listen", "9.9.9.9:4001"), "a name": with("--listen", "localhost:4001"),
 		"no home": with("--most-open", "0"), "no quiet": with("--quiet", "0s"), "less than none": with("--quiet", "-1s"),
 		"the machine's own users": with("--first-user", "0"), "no users": with("--last-user", "20000"),
+		"a user that would be root":    with("--first-user", "4294967296", "--last-user", "4294987296"),
+		"a user that would be another": with("--first-user", "4294987296", "--last-user", "4295027295"),
+		"a last user past the last":    with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
 		"something more": with("home"), "an option there is not": with("--home", "x"),
 	} {
 		var said strings.Builder
@@ -107,6 +112,26 @@ func TestARootThatIsNotThisUsersAloneIsRefused(t *testing.T) {
 	for _, path := range refused {
 		if prepare(path) == nil {
 			t.Errorf("%s was taken", path)
+		}
+	}
+}
+
+// Numbers that are no user's are refused before there is anything of theirs.
+func TestUsersThatWouldBeOthersLeaveNothingBehind(t *testing.T) {
+	root := filepath.Join(hosttest.Root(t, ""), "root")
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, first := range []string{"4294967296", "4294987296"} {
+		said, err := exec.Command(own, "hostd", "serve", "--root", root, "--cyfrd", own, "--directory", "https://accounts.example",
+			"--listen", "127.0.0.1:0", "--first-user", first, "--last-user", "5000000000").CombinedOutput()
+		var ended *exec.ExitError
+		if !errors.As(err, &ended) || ended.ExitCode() != usage || !strings.Contains(string(said), "the homes' users") {
+			t.Errorf("%s: %v, %s", first, err, said)
+		}
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Errorf("%s: it made something: %v", first, err)
 		}
 	}
 }
@@ -195,7 +220,7 @@ func rows(t *testing.T, root string) *store.Store {
 // them to end by themselves, and the next one opens them again, but for
 // those that are held.
 func TestADaemonThatStopsAndOneThatIsKilledLeaveNoHomeBehind(t *testing.T) {
-	root := hosttest.Root(t)
+	root := hosttest.Root(t, "")
 	if program := hosttest.Program(t, root); program != filepath.Join(root, "fakehome") {
 		if err := os.Symlink(program, filepath.Join(root, "fakehome")); err != nil {
 			t.Fatal(err)
@@ -210,7 +235,7 @@ func TestADaemonThatStopsAndOneThatIsKilledLeaveNoHomeBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}
-	for _, host := range []string{"home.example", "barred.example", "moving.example"} {
+	for _, host := range []string{"home.example", "barred.example", "moving.example", "refuses.example"} {
 		if ids[host], err = node.Create(host); err != nil {
 			t.Fatal(err)
 		}
@@ -233,6 +258,28 @@ func TestADaemonThatStopsAndOneThatIsKilledLeaveNoHomeBehind(t *testing.T) {
 	if status != http.StatusOK || first.Home != ids["home.example"] || first.Generation != 1 {
 		t.Errorf("it answered %d, %+v", status, first)
 	}
+	// One that ends with 78 is its operator's to see to, whoever serves it.
+	fault := filepath.Join(root, "homes", ids["refuses.example"], "home", "fault")
+	if err := os.WriteFile(fault, []byte("end rolled_back"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, status := d.ask("refuses.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("it answered %d", status)
+	}
+	if err := os.Remove(fault); err != nil {
+		t.Fatal(err)
+	}
+	held["refuses.example"] = store.Closed
+	// A home writes nothing in its daemon's name.
+	const forged = `{"level":"ERROR","msg":"forged"}` + "\n"
+	shout, err := http.NewRequest(http.MethodPost, "http://"+d.address+"/shout", strings.NewReader(forged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shout.Host = "home.example"
+	if got, err := http.DefaultClient.Do(shout); err != nil || got.Body.Close() != nil || got.StatusCode != http.StatusOK {
+		t.Errorf("it answered %v, %v", got, err)
+	}
 	for host := range held {
 		if _, status := d.ask(host); status != http.StatusServiceUnavailable {
 			t.Errorf("%s answered %d", host, status)
@@ -252,7 +299,8 @@ func TestADaemonThatStopsAndOneThatIsKilledLeaveNoHomeBehind(t *testing.T) {
 	if !hosttest.Gone(first.PID) {
 		t.Error("it stopped, and its home is there still")
 	}
-	if strings.Contains(said, "secret") || strings.Contains(said, "WARN") || strings.Count(said, `"msg":"request"`) != 3 {
+	if strings.Contains(said, "secret") || strings.Contains(said, "forged") || strings.Contains(said, "fakehome") ||
+		strings.Contains(said, "WARN") || strings.Count(said, `"msg":"request"`) != 6 {
 		t.Errorf("it wrote down\n%s", said)
 	}
 
@@ -275,8 +323,8 @@ func TestADaemonThatStopsAndOneThatIsKilledLeaveNoHomeBehind(t *testing.T) {
 		if want == "" {
 			want = store.Open // As it was, whatever has become of it.
 		}
-		if row.State != want {
-			t.Errorf("%s is written down as %s", row.Host, row.State)
+		if row.State != want || row.Reported != (row.Host == "refuses.example") {
+			t.Errorf("%s is written down as %+v", row.Host, row)
 		}
 	}
 

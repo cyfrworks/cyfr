@@ -4,9 +4,9 @@
 name: License Lint
 
 # The licence boundary (scripts/ci/license-boundary.py, whose header states
-# its rules): `apps/enterprise` is the one FSL-1.1-Apache-2.0 zone, all other
-# CYFR source is Apache-2.0, and both public images are labelled Apache-2.0
-# alone.
+# its rules): `apps/enterprise` and `enterprise` are the FSL-1.1-Apache-2.0
+# zones, all other CYFR source is Apache-2.0 and depends on neither, and both
+# public images are labelled Apache-2.0 alone.
 
 # No path filter: the boundary reads every tracked file, so any change can
 # break it.

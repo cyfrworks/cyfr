@@ -48,6 +48,9 @@ type Home struct {
 	Activation string
 	// Generation is the highest the home is known to have held.
 	Generation int64
+	// Reported is a home that ended in a way its operator has to see to, and
+	// that nobody else opens.
+	Reported bool
 }
 
 // layout is the version of the schema, which the file carries.
@@ -60,11 +63,12 @@ CREATE TABLE homes (
 	id TEXT PRIMARY KEY CHECK (length(id) = 16),
 	host TEXT NOT NULL UNIQUE CHECK (host <> ''),
 	state TEXT NOT NULL CHECK (state IN ('closed', 'waking', 'open', 'draining', 'barred', 'moving', 'removed')),
-	uid_cyfrd INTEGER NOT NULL UNIQUE,
-	uid_teller INTEGER NOT NULL UNIQUE CHECK (uid_teller <> uid_cyfrd),
+	uid_cyfrd INTEGER NOT NULL UNIQUE CHECK (uid_cyfrd BETWEEN 1000 AND 4294967293 AND uid_cyfrd NOT IN (65534, 65535)),
+	uid_teller INTEGER NOT NULL UNIQUE CHECK (uid_teller BETWEEN 1000 AND 4294967293 AND uid_teller NOT IN (65534, 65535, uid_cyfrd)),
 	folder TEXT NOT NULL UNIQUE,
 	next_wake INTEGER,
 	activation TEXT NOT NULL DEFAULT '',
+	reported INTEGER NOT NULL DEFAULT 0 CHECK (reported IN (0, 1)),
 	node_id TEXT,
 	witness_generation INTEGER NOT NULL DEFAULT 0,
 	witness_authority_rev INTEGER NOT NULL DEFAULT 0
@@ -149,7 +153,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -158,7 +162,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -179,8 +183,8 @@ func (s *Store) Add(h Home) error {
 		if taken {
 			return ErrTaken
 		}
-		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation)
+		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported)
 		return err
 	})
 }
@@ -209,22 +213,29 @@ func (s *Store) Opened(id, activation string) error {
 	return s.change(id, "state = ?, activation = ?", Open, activation)
 }
 
-// Said is what a home said last, before it was closed.
+// Release writes down that a home its operator had to see to may be opened.
+func (s *Store) Release(id string) error {
+	return s.change(id, "reported = 0")
+}
+
+// Said is what a home said last, before it was closed, and how it ended.
 type Said struct {
 	// Generation is the highest it held, or 0 when it said none.
 	Generation int64
 	// NextWake is when something of its own is due, if anything is, and nil
 	// when it said nothing of that.
 	NextWake *sql.Null[int64]
+	// Reported is whether its operator has to see to it now.
+	Reported bool
 }
 
 // Closed writes down that a home is closed, and what it said last. Of the
 // generations the row keeps the highest of all, and of when the home is due
 // what it has where nothing was said.
 func (s *Store) Closed(id string, said Said) error {
-	const set = "state = ?, witness_generation = max(witness_generation, ?)"
+	const set = "state = ?, reported = ?, witness_generation = max(witness_generation, ?)"
 	if said.NextWake == nil {
-		return s.change(id, set, Closed, said.Generation)
+		return s.change(id, set, Closed, said.Reported, said.Generation)
 	}
-	return s.change(id, set+", next_wake = ?", Closed, said.Generation, *said.NextWake)
+	return s.change(id, set+", next_wake = ?", Closed, said.Reported, said.Generation, *said.NextWake)
 }

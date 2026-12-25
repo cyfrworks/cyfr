@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -88,13 +89,23 @@ func Program(t testing.TB, root string) string {
 	if _, err := io.Copy(to, from); errors.Join(err, to.Close()) != nil {
 		t.Fatal(err)
 	}
+	// With what it reads, which may be in a folder that is another user's.
+	contract, err := os.ReadFile(controltest.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(root, controltest.Name)
+	if err := errors.Join(os.WriteFile(beside, contract, 0o600), os.Chmod(beside, 0o644)); err != nil {
+		t.Fatal(err)
+	}
 	return path
 }
 
-// Root is a hosting root that is gone after the test.
-func Root(t testing.TB) string {
+// Root is a hosting root in the folder in, or where the system has what is
+// temporary, that is gone after the test.
+func Root(t testing.TB, in string) string {
 	t.Helper()
-	root, err := os.MkdirTemp("", "hostd.")
+	root, err := os.MkdirTemp(in, "hostd.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +124,13 @@ func Root(t testing.TB) string {
 // may be nil. It is stopped with the test.
 func Start(t testing.TB, count int, change func(*homes.Config, *homes.Host)) *Node {
 	t.Helper()
-	n := &Node{TB: t, Root: Root(t), Log: new(Log)}
+	return StartIn(t, "", count, change)
+}
+
+// StartIn is Start, with the hosting root in the folder in.
+func StartIn(t testing.TB, in string, count int, change func(*homes.Config, *homes.Host)) *Node {
+	t.Helper()
+	n := &Node{TB: t, Root: Root(t, in), Log: new(Log)}
 	rows, err := store.New(filepath.Join(n.Root, "hostd.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +163,7 @@ func Start(t testing.TB, count int, change func(*homes.Config, *homes.Host)) *No
 		t.Fatal(err)
 	}
 	n.Address = listener.Addr().String()
-	n.server = &http.Server{Handler: route.New(n.Node, log), ReadHeaderTimeout: 10 * time.Second}
+	n.server = route.NewServer(n.Node, log)
 	go func() { _ = n.server.Serve(listener) }()
 	t.Cleanup(n.Halt)
 	return n

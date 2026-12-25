@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -51,20 +52,38 @@ func (d *deeds) take() []string {
 type rows struct {
 	*deeds
 	homes []store.Home
-	// fails is what cannot be written.
-	fails map[string]bool
+	// fails is what cannot be written, by how it begins, and during what is
+	// done, once, while it is.
+	fails  []string
+	during map[string]func()
+}
+
+// breaks has nothing be written that begins as one of these does.
+func (r *rows) breaks(what ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fails = what
 }
 
 func (r *rows) Homes() ([]store.Home, error) { return r.homes, nil }
 
 func (r *rows) write(what string) error {
 	r.did("%s", what)
-	if r.fails[what] {
+	r.mu.Lock()
+	during := r.during[what]
+	delete(r.during, what)
+	broken := slices.ContainsFunc(r.fails, func(one string) bool { return strings.HasPrefix(what, one) })
+	r.mu.Unlock()
+	if during != nil {
+		during()
+	}
+	if broken {
 		return errors.New("the disk is full")
 	}
 	return nil
 }
 
+func (r *rows) Release(string) error                { return r.write("row released") }
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
 func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
@@ -74,6 +93,9 @@ func (r *rows) Closed(_ string, said store.Said) error {
 		what += fmt.Sprintf(", due %d", said.NextWake.V)
 	} else if said.NextWake != nil {
 		what += ", not due"
+	}
+	if said.Reported {
+		what += ", reported"
 	}
 	return r.write(what)
 }
@@ -85,6 +107,8 @@ type machine struct {
 	started chan *fake
 	starts  []func(*fake)
 	fails   error
+	// here is who is at the home's socket.
+	here atomic.Pointer[fake]
 }
 
 func (m *machine) Make(home store.Home) error {
@@ -104,8 +128,9 @@ func (m *machine) Start(store.Home) (Process, error) {
 	}
 	p := &fake{
 		deeds: m.deeds, lines: make(chan control.Line, 16), ended: make(chan struct{}),
-		answers: make(chan struct{}), told: make(chan struct{}, 16), killed: make(chan struct{}),
+		answers: make(chan struct{}), told: make(chan struct{}, 16), killed: make(chan struct{}), machine: m,
 	}
+	m.here.Store(p)
 	m.started <- p
 	go m.starts[0](p)
 	if len(m.starts) > 1 {
@@ -117,6 +142,7 @@ func (m *machine) Start(store.Home) (Process, error) {
 // fake is a process that does what a test has it do.
 type fake struct {
 	*deeds
+	machine *machine
 	lines   chan control.Line
 	unheard error
 	answers chan struct{}
@@ -128,6 +154,8 @@ type fake struct {
 	away atomic.Bool
 	// peer is the home's end of its last connection.
 	peer atomic.Pointer[net.Conn]
+	// dialed is what happens, once, to whoever is about to connect.
+	dialed atomic.Pointer[func()]
 }
 
 func (p *fake) Lines() <-chan control.Line { return p.lines }
@@ -144,12 +172,22 @@ func (p *fake) Answers(ctx context.Context) error {
 	}
 }
 
+// Dial connects by the home's socket, at which there may be another by now.
 func (p *fake) Dial(context.Context) (net.Conn, error) {
-	if p.away.Load() {
+	if dialed := p.dialed.Swap(nil); dialed != nil {
+		(*dialed)()
+	}
+	there := p.machine.here.Load()
+	select {
+	case <-there.ended:
 		return nil, errors.New("nobody is there")
+	default:
+	}
+	if there.away.Load() {
+		return nil, errors.New("nobody lets it in")
 	}
 	ours, theirs := net.Pipe()
-	p.peer.Store(&theirs)
+	there.peer.Store(&theirs)
 	return ours, nil
 }
 
@@ -243,7 +281,7 @@ func with(t *testing.T, homes []store.Home, starts ...func(*fake)) bench {
 	t.Helper()
 	did := new(deeds)
 	b := bench{
-		T: t, deeds: did, rows: &rows{deeds: did, homes: homes, fails: map[string]bool{}},
+		T: t, deeds: did, rows: &rows{deeds: did, homes: homes, during: map[string]func(){}},
 		machine: &machine{deeds: did, starts: starts, started: make(chan *fake, 100)},
 	}
 	var err error
@@ -398,9 +436,6 @@ func TestAHomeIsDrainedOnceItWasQuietForLongEnough(t *testing.T) {
 		visit.Leave()
 		time.Sleep(time.Second)
 		b.is(store.Closed)
-		if b.home.visits != 0 {
-			b.Errorf("%d visits are left", b.home.visits)
-		}
 	}, lives)
 }
 
@@ -524,23 +559,36 @@ func TestTheBackOffBeginsAnewAfterAHomeThatWasWell(t *testing.T) {
 
 func TestAHomeThatWasNotLetInIsTriedAgainByItself(t *testing.T) {
 	on(t, func(b bench) {
-		b.refused()
+		if after := b.refused(); after != time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
 		b.did("row waking", "start", "row closed 0")
+		// Who asks meanwhile is told when, and starts nothing.
+		time.Sleep(time.Second / 2)
+		if after := b.refused(); after != time.Second/2 {
+			b.Errorf("told to come back after %s", after)
+		}
+		b.did()
 		// Nobody asks any more.
-		time.Sleep(time.Second)
+		time.Sleep(time.Second / 2)
 		b.did("row waking", "start", "row closed 0")
+		if after := b.refused(); after != 2*time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
 		time.Sleep(2 * time.Second)
 		b.is(store.Open)
 		b.did("row waking", "start", "row open act")
 	}, ends(75), ends(75), lives)
-	// A request does not wait for that.
+	// An operator need not wait for that.
 	on(t, func(b bench) {
 		b.refused()
-		b.enter().Leave()
+		if err := b.node.Open(b.Context(), "one"); err != nil {
+			b.Error(err)
+		}
 		time.Sleep(5 * time.Second)
 		b.did("row waking", "start", "row closed 0", "row waking", "start", "row open act")
 	}, ends(75), lives)
-	// An operator who closes it is done with it.
+	// One who closes it is done with it.
 	on(t, func(b bench) {
 		b.refused()
 		b.take()
@@ -565,6 +613,80 @@ func TestAHomeThatWasNotLetInIsTriedAgainByItself(t *testing.T) {
 	})
 }
 
+// However often it is asked for, a home that cannot open is started as often
+// as its back-off has it.
+func TestRequestsForAHomeThatCannotOpenDoNotStartItEachTime(t *testing.T) {
+	for _, code := range []int{70, 75} {
+		on(t, func(b bench) {
+			for range 6_000 {
+				b.refused()
+				time.Sleep(10 * time.Millisecond)
+			}
+			// At 0, 1, 3, 7, 15 and 31 s of the minute.
+			if starts := len(b.machine.started); starts != 6 {
+				b.Errorf("%d: it was started %d times in a minute", code, starts)
+			}
+		}, ends(code))
+	}
+}
+
+// meanwhile has something begin while what is written, and not be over before
+// it is.
+func (b bench) meanwhile(what string, do func()) {
+	b.rows.during[what] = func() {
+		begun := make(chan struct{})
+		go func() {
+			close(begun)
+			do()
+		}()
+		<-begun
+		for range 1_000 {
+			runtime.Gosched()
+		}
+	}
+}
+
+// Whoever closes the home, or stops the node, just as it is written down that
+// it is to be tried again is heeded.
+func TestAHomeThatIsClosedAsItEndsIsNotTriedAgain(t *testing.T) {
+	for what, does := range map[string]func(bench) error{
+		"it is closed":   func(b bench) error { return b.node.Close(b.Context(), "one") },
+		"the node stops": func(b bench) error { return b.node.Stop(b.Context()) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			on(t, func(b bench) {
+				done := make(chan struct{})
+				b.meanwhile("row closed 0", func() {
+					defer close(done)
+					_ = does(b)
+				})
+				b.refused()
+				<-done
+				b.did("row waking", "start", "row closed 0")
+				if b.home.again != nil {
+					b.Error("it is to be tried again")
+				}
+				time.Sleep(time.Hour)
+				b.did()
+			}, ends(75))
+		})
+	}
+	// Nor is one whose end could not be written at first.
+	on(t, func(b bench) {
+		b.rows.breaks("row closed")
+		b.refused()
+		if err := b.node.Close(b.Context(), "one"); !errors.Is(err, errUnwritten) {
+			b.Errorf("it closed with %v", err)
+		}
+		b.rows.breaks()
+		time.Sleep(time.Second)
+		b.is(store.Closed)
+		b.take()
+		time.Sleep(time.Hour)
+		b.did()
+	}, ends(75))
+}
+
 func TestAHomeThatTriesAgainWaitsForAPlace(t *testing.T) {
 	on(t, func(b bench) {
 		b.refused()
@@ -585,17 +707,40 @@ func TestAHomeThatRefusesIsStartedByItsOperatorAlone(t *testing.T) {
 			if after := b.refused(); after != time.Minute {
 				b.Errorf("told to come back after %s", after)
 			}
-			b.take()
+			b.did("row waking", "start", "row closed 0, reported")
 			time.Sleep(24 * time.Hour)
 			b.refused()
 			b.did()
+			// Not before it is written that it may.
+			b.rows.breaks("row released")
+			if err := b.node.Open(b.Context(), "one"); err == nil {
+				b.Error("it was opened")
+			}
+			b.refused()
+			b.did("row released")
+			b.rows.breaks()
 			if err := b.node.Open(b.Context(), "one"); err != nil {
 				b.Error(err)
 			}
-			b.did("row waking", "start", "row open act")
+			b.did("row released", "row waking", "start", "row open act")
 			b.enter().Leave()
 		}, ends(code), lives)
 	}
+	// Another node, of the same rows, knows it still.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Reported: true}}, lives)
+		if after := b.refused(); after != time.Minute {
+			t.Errorf("told to come back after %s", after)
+		}
+		b.did()
+		if err := b.node.Open(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		b.did("row released", "row waking", "start", "row open act")
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestAnOperatorNeedNotWaitForTheBackOff(t *testing.T) {
@@ -958,8 +1103,8 @@ func TestWhoComesTooLateToAHomeThatEndsHasItOpenedAgain(t *testing.T) {
 			time.Sleep(time.Millisecond)
 			p.ends(70)
 		}()
-		if after := b.refused(); after != time.Second || b.home.visits != 0 {
-			b.Errorf("told to come back after %s, with %d visits", after, b.home.visits)
+		if after := b.refused(); after != time.Second {
+			b.Errorf("told to come back after %s", after)
 		}
 	}, (*fake).opens)
 	// It goes on, and takes nobody: nothing is won by waiting.
@@ -967,8 +1112,8 @@ func TestWhoComesTooLateToAHomeThatEndsHasItOpenedAgain(t *testing.T) {
 		b.enter().Leave()
 		(<-b.machine.started).away.Store(true)
 		began := time.Now()
-		if after := b.refused(); after != time.Second || time.Since(began) != time.Second || b.home.visits != 0 {
-			b.Errorf("told to come back after %s, in %s, with %d visits", after, time.Since(began), b.home.visits)
+		if after := b.refused(); after != time.Second || time.Since(began) != time.Second || b.home.life.visits != 0 {
+			b.Errorf("told to come back after %s, in %s, with %d visits", after, time.Since(began), b.home.life.visits)
 		}
 		within, done := context.WithTimeout(b.Context(), time.Millisecond)
 		defer done()
@@ -1011,31 +1156,290 @@ func TestOneRequestStartsAHomeTwiceAtTheMost(t *testing.T) {
 }
 
 func TestWhatCannotBeWrittenIsNotActedOn(t *testing.T) {
+	// It is not started, and asking again and again is no way round that.
 	on(t, func(b bench) {
-		b.rows.fails["row waking"] = true
-		b.refused()
-		b.did("row waking", "row closed 0")
+		b.rows.breaks("row waking")
+		for range 3 {
+			if after := b.refused(); after != time.Second {
+				b.Errorf("told to come back after %s", after)
+			}
+		}
+		b.did("row waking")
+		b.rows.breaks()
+		time.Sleep(time.Second)
+		b.enter().Leave()
 	}, lives)
+	// Nor is anybody let in.
 	on(t, func(b bench) {
-		b.rows.fails["row open act"] = true
+		b.rows.breaks("row open")
 		b.refused()
 		b.did("row waking", "start", "row open act", "terminate", "row closed 0")
-		b.rows.fails = nil
+		b.rows.breaks()
 		time.Sleep(time.Second)
 	}, func(p *fake) {
 		p.opens()
 		<-p.told
 		p.ends(0)
 	})
-	// But a node that stops leaves no home behind, whatever is written of it.
+}
+
+// An open home that cannot be written down as draining is not ended: neither
+// by its operator, who is told, nor for being quiet.
+func TestAHomeThatCannotBeWrittenAsDrainingGoesOn(t *testing.T) {
 	on(t, func(b bench) {
-		b.rows.fails["row draining"], b.rows.fails["row closed 7, not due"] = true, true
 		b.enter().Leave()
 		b.take()
+		b.rows.breaks("row draining")
+		if err := b.node.Close(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "disk is full") {
+			b.Errorf("it closed with %v", err)
+		}
+		b.did("row draining")
+		b.is(store.Open)
+		b.enter().Leave()
+		// Once in each quiet window, and not all the time.
+		time.Sleep(3 * Quiet)
+		b.did("row draining", "row draining", "row draining")
+		b.is(store.Open)
+		b.enter().Leave()
+		b.rows.breaks()
+		time.Sleep(Quiet)
+		b.did("row draining", "terminate", "row closed 7, not due")
+	}, lives)
+}
+
+// One that has ended is not started while hostd.db has it as it was.
+func TestAHomeWhoseEndIsNotWrittenStaysShut(t *testing.T) {
+	on(t, func(b bench) {
+		b.enter().Leave()
+		b.take()
+		b.rows.breaks("row closed")
+		if err := b.node.Close(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "disk is full") {
+			b.Errorf("it closed with %v", err)
+		}
+		if len(b.node.places) != 0 {
+			b.Error("it has a place still")
+		}
+		for range 5 {
+			if after := b.refused(); after != time.Second {
+				b.Errorf("told to come back after %s", after)
+			}
+			if err := b.node.Open(b.Context(), "one"); !errors.Is(err, errUnwritten) {
+				b.Errorf("its operator opened it: %v", err)
+			}
+			time.Sleep(time.Second)
+		}
+		if did := b.take(); slices.Contains(did, "start") || len(did) < 6 {
+			b.Errorf("it did %v", did)
+		}
+		b.rows.breaks()
+		time.Sleep(time.Second)
+		b.is(store.Closed)
+		b.take()
+		b.enter().Leave()
+		b.did("row waking", "start", "row open act")
+	}, lives)
+	// Who waits for it is told, whether it was open or not.
+	on(t, func(b bench) {
+		b.rows.breaks("row closed")
+		if after := b.refused(); after != time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
+		b.rows.breaks()
+		time.Sleep(time.Second)
+		b.is(store.Closed)
+	}, ends(0), lives)
+}
+
+// A node that stops leaves no home behind, whatever cannot be written of it.
+func TestANodeThatStopsEndsWhatItCannotWriteOf(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
+		b.enter().Leave()
+		b.take()
+		b.rows.breaks("row draining", "row closed")
+		if err := b.node.Stop(t.Context()); err == nil || !strings.Contains(err.Error(), "disk is full") {
+			t.Errorf("it stopped with %v", err)
+		}
+		b.did("row draining", "terminate", "row closed 7, not due")
+		time.Sleep(time.Hour)
+		b.did()
+	})
+}
+
+// What a home says of being ready may come too late: when its time is up, or
+// when it is told to end. It is not so much as written down then.
+func TestAHomeThatIsReadyTooLateIsNeverOpen(t *testing.T) {
+	ready := func(p *fake) { p.lines <- control.Line{Kind: control.Ready, Activation: "late"} }
+	on(t, func(b bench) {
+		if after := b.refused(); after != time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
+		b.did("row waking", "start", "kill", "row closed 0")
+	}, func(p *fake) {
+		ready(p)
+		<-p.killed
+		close(p.answers)
+		time.Sleep(time.Second)
+		p.exit = control.Exit{Signal: syscall.SIGKILL}
+		close(p.ended)
+		close(p.lines)
+	}, lives)
+	on(t, func(b bench) {
+		waits := make(chan time.Duration)
+		go func() { waits <- b.refused() }()
+		b.is(store.Waking)
 		if err := b.node.Close(b.Context(), "one"); err != nil {
 			b.Error(err)
 		}
-		b.did("row draining", "terminate", "row closed 7, not due")
+		if after := <-waits; after != time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
+		b.did("row waking", "start", "terminate", "row closed 0")
+	}, func(p *fake) {
+		ready(p)
+		<-p.told
+		close(p.answers)
+		time.Sleep(time.Second)
+		p.ends(0)
+	})
+	// Closed just as it is written down as open, it is open, and drains.
+	on(t, func(b bench) {
+		closed := make(chan error, 1)
+		b.meanwhile("row open act", func() { closed <- b.node.Close(b.Context(), "one") })
+		if visit, err := b.node.Enter(b.Context(), host); err == nil {
+			visit.Leave()
+		}
+		if err := <-closed; err != nil {
+			b.Error(err)
+		}
+		if did := b.take(); !slices.Equal(did[:6], []string{"row waking", "start", "row open act", "row draining", "terminate", "row closed 7, not due"}) {
+			b.Errorf("it did %v", did)
+		}
+	}, lives)
+}
+
+// The home's next opening is at the socket of the last. A request that found
+// the last one open, and is held up before it connects, is not that one's.
+func TestARequestThatIsHeldUpDoesNotReachTheHomeBeforeItIsOpen(t *testing.T) {
+	for what, opens := range map[string]bool{"it opens": true, "it does not": false} {
+		t.Run(what, func(t *testing.T) {
+			on(t, func(b bench) {
+				b.enter().Leave()
+				first := <-b.machine.started
+				held, goOn := make(chan struct{}), make(chan struct{})
+				holds := func() {
+					close(held)
+					<-goOn
+				}
+				first.dialed.Store(&holds)
+				type entered struct {
+					visit Visit
+					err   error
+				}
+				request := make(chan entered, 1)
+				go func() {
+					visit, err := b.node.Enter(b.Context(), host)
+					request <- entered{visit, err}
+				}()
+				<-held
+				if err := b.node.Close(b.Context(), "one"); err != nil {
+					b.Error(err)
+				}
+				go func() { _ = b.node.Open(b.Context(), "one") }()
+				b.is(store.Waking)
+				second := <-b.machine.started
+				close(goOn)
+				synctest.Wait()
+				// It did get to the one that wakes, and has let go of it unasked.
+				if peer := second.peer.Load(); peer == nil {
+					b.Fatal("it did not get so far, and nothing was tested")
+				} else if _, err := (*peer).Read(make([]byte, 1)); err != io.EOF {
+					b.Errorf("the home that wakes is connected to: %v", err)
+				}
+				select {
+				case got := <-request:
+					b.Fatalf("it was let in while the home wakes: %+v", got)
+				default:
+				}
+				if !opens {
+					second.ends(0)
+					if got := <-request; !errors.As(got.err, new(*Refused)) {
+						b.Errorf("it was let in to a home that did not open: %v", got.err)
+					}
+					return
+				}
+				second.opens()
+				got := <-request
+				if got.err != nil {
+					b.Fatal(got.err)
+				}
+				got.visit.Leave()
+			}, lives, func(p *fake) {
+				if opens {
+					<-p.told
+					p.ends(0)
+				}
+			})
+		})
+	}
+}
+
+// Held up for so long that the next opening is open too, it is a visit of
+// that one, and keeps it open.
+func TestARequestThatIsHeldUpIsAVisitOfTheHomeItReaches(t *testing.T) {
+	on(t, func(b bench) {
+		b.enter().Leave()
+		held, goOn := make(chan struct{}), make(chan struct{})
+		holds := func() {
+			close(held)
+			<-goOn
+		}
+		(<-b.machine.started).dialed.Store(&holds)
+		request := make(chan Visit)
+		go func() { request <- b.enter() }()
+		<-held
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			b.Error(err)
+		}
+		b.enter().Leave()
+		close(goOn)
+		visit := <-request
+		time.Sleep(3 * Quiet)
+		b.is(store.Open)
+		select {
+		case <-visit.Over:
+			b.Error("it is told that the home is gone")
+		default:
+		}
+		visit.Leave()
+		time.Sleep(Quiet)
+		b.is(store.Closed)
+	}, lives)
+}
+
+// Who was connected to the home before it was closed is nobody's visit when
+// it opens again, however long they stay.
+func TestAConnectionThatOutlivesItsHomeDoesNotKeepTheNextOpen(t *testing.T) {
+	on(t, func(b bench) {
+		stays := b.enter()
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			b.Error(err)
+		}
+		select {
+		case <-stays.Over:
+		default:
+			b.Error("it is not told that the home is gone")
+		}
+		b.enter().Leave()
+		time.Sleep(Quiet)
+		b.is(store.Closed)
+		// Nor does it let the home be closed under somebody else by leaving.
+		next := b.enter()
+		stays.Leave()
+		time.Sleep(3 * Quiet)
+		b.is(store.Open)
+		next.Leave()
+		time.Sleep(Quiet)
 		b.is(store.Closed)
 	}, lives)
 }
@@ -1081,12 +1485,12 @@ func TestANewHomeHasItsFoldersBeforeItsRow(t *testing.T) {
 			}
 		}
 		b.did()
-		b.rows.fails["add "+host] = true
+		b.rows.breaks("add")
 		if _, err := b.node.Create(host); err == nil {
 			t.Error("a home was made that was not written down")
 		}
 		b.did("make /srv/homes/ 20000 20001", "add "+host, "unmake")
-		b.rows.fails = nil
+		b.rows.breaks()
 		if _, err := b.node.Create(host); err != nil {
 			t.Error(err)
 		}

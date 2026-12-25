@@ -28,6 +28,7 @@ type Rows interface {
 	Move(id string, to store.State) error
 	Opened(id, activation string) error
 	Closed(id string, said store.Said) error
+	Release(id string) error
 }
 
 // Machine is where the homes' folders and processes are.
@@ -105,18 +106,23 @@ type Node struct {
 	// A place for each home that has a process.
 	places chan struct{}
 
-	mu       sync.RWMutex
-	stopping bool
-	all      map[string]*Home // by id
-	byHost   map[string]*Home
-	given    map[int]bool // the users that are some home's
+	// stopped is closed as the node stops.
+	stopped chan struct{}
+
+	mu     sync.RWMutex
+	all    map[string]*Home // by id
+	byHost map[string]*Home
+	given  map[int]bool // the users that are some home's
 }
 
 // New is the node its rows tell of. A home that was running when they were
 // written is closed.
 func New(config Config) (*Node, error) {
+	if err := config.Users.Check(); err != nil {
+		return nil, err
+	}
 	n := &Node{
-		Config: config, places: make(chan struct{}, config.MostOpen),
+		Config: config, places: make(chan struct{}, config.MostOpen), stopped: make(chan struct{}),
 		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
 	}
 	rows, err := n.Rows.Homes()
@@ -136,7 +142,7 @@ func New(config Config) (*Node, error) {
 }
 
 func (n *Node) add(row store.Home) {
-	home := &Home{node: n, row: row, state: row.State}
+	home := &Home{node: n, row: row, state: row.State, reported: row.Reported}
 	n.all[row.ID] = home
 	n.given[row.UIDCyfrd], n.given[row.UIDTeller] = true, true
 	// A home that was removed keeps its users for as long as it has a row, and
@@ -153,7 +159,7 @@ func (n *Node) Create(host string) (string, error) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.stopping {
+	if n.stops() {
 		return "", errors.New("the node is stopping")
 	}
 	cyfrd, teller, err := n.Users.next(n.given, n.Known)
@@ -219,19 +225,34 @@ func (n *Node) Open(ctx context.Context, id string) error {
 }
 
 // Close drains the home, and answers once no process of it is left. The next
-// request opens it again. An end that was not clean is the error.
+// request opens it again. An end that was not clean is the error, and so is a
+// home that cannot be written down as draining, which goes on as it was.
 func (n *Node) Close(ctx context.Context, id string) error {
 	home, err := n.home(id)
 	if err != nil {
 		return err
 	}
-	return home.close(ctx)
+	return home.close(ctx, false)
 }
 
-// Stop closes every home at once, and opens none any more.
+// stops is whether the node opens no home any more.
+func (n *Node) stops() bool {
+	select {
+	case <-n.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Stop closes every home at once, and opens none any more. No home is left
+// for what cannot be written down of it: the next node reads whatever was
+// running as closed.
 func (n *Node) Stop(ctx context.Context) error {
 	n.mu.Lock()
-	n.stopping = true
+	if !n.stops() {
+		close(n.stopped)
+	}
 	homes := make([]*Home, 0, len(n.all))
 	for _, home := range n.all {
 		homes = append(homes, home)
@@ -241,7 +262,7 @@ func (n *Node) Stop(ctx context.Context) error {
 	var all sync.WaitGroup
 	for i, home := range homes {
 		all.Go(func() {
-			if err := home.close(ctx); err != nil {
+			if err := home.close(ctx, true); err != nil {
 				failed[i] = fmt.Errorf("%s: %w", home.row.ID, err)
 			}
 		})
@@ -253,9 +274,7 @@ func (n *Node) Stop(ctx context.Context) error {
 // place takes a place for one more home that has a process, if the node
 // opens homes and has one left. The home gives it back.
 func (n *Node) place() *Refused {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	if n.stopping {
+	if n.stops() {
 		return &Refused{"the node is stopping", soon}
 	}
 	select {

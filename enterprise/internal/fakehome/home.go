@@ -12,6 +12,7 @@
 //	/work, /rest[?next_wake=MS]  it is at work until it rests, and is due then
 //	/hold?ms=N                   after a while
 //	/end?why=WHY                 nothing: it ends as the contract has WHY
+//	/shout                       nothing, and to its output its caller's body
 //	an upgrade                   what it is sent, and a tally after its end
 //	anything else                what it is and what it was sent, as Answer
 //
@@ -102,7 +103,7 @@ func Main() {
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
 		return
 	}
-	contract, err := controltest.Read()
+	contract, err := controltest.Beside()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakehome:", err)
 		os.Exit(1)
@@ -205,7 +206,7 @@ func (h *home) run() (why string, err error) {
 	h.idle = true // It says nothing more of its work.
 	due := h.due
 	h.mu.Unlock()
-	if why == "drained" {
+	if h.contract.SaysExit(why) {
 		h.say(control.Line{Kind: control.Exited, NextWake: due, Generation: h.generation})
 	}
 	return why, nil
@@ -287,6 +288,9 @@ func (h *home) read() error {
 	}
 	if h.told, err = describes(h.contract, text, is.Description); err != nil {
 		return err
+	}
+	if !h.told.Opens {
+		return errors.New("its blobs are where no home of this release has them")
 	}
 	if h.told.ListenerFD != is.Listener || h.told.StatusFD != is.Status {
 		return errors.New("it is not told of the descriptors it was handed")
@@ -452,6 +456,10 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.due = &due
 			}
 		})
+	case r.URL.Path == "/shout":
+		text, _ := io.ReadAll(r.Body)
+		_, _ = os.Stdout.Write(text)
+		_, _ = os.Stderr.Write(text)
 	case r.URL.Path == "/end":
 		leave(h.contract.Code(r.URL.Query().Get("why")))
 	default:

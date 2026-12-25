@@ -24,6 +24,10 @@ func (p place) run() string          { return filepath.Join(string(p), "run") }
 func (p place) httpSocket() string   { return filepath.Join(p.run(), "http.sock") }
 func (p place) tellerSocket() string { return filepath.Join(p.run(), "teller.sock") }
 
+// longestSocket is the path of the socket there with the longest name, which
+// is made there or will be: the rollback witness's.
+func (p place) longestSocket() string { return filepath.Join(p.run(), "witness.sock") }
+
 // owners are whose a home's folders are: the machine's own user, the home's
 // two and the group they share, which has the number of cyfrd's user.
 type owners struct{ machine, machineGroup, cyfrd, teller, group int }
@@ -49,7 +53,7 @@ func (p place) folders(by owners) []folder {
 // make makes the folders, of which there is none yet. It leaves nothing
 // behind when it fails.
 func (p place) make(by owners) (err error) {
-	if longest := p.tellerSocket(); len(longest) > control.MaxSocketPath {
+	if longest := p.longestSocket(); len(longest) > control.MaxSocketPath {
 		return fmt.Errorf("%s is longer than the path of a socket may be", longest)
 	}
 	if err := os.Mkdir(string(p), 0o700); err != nil {

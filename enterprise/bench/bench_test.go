@@ -3,9 +3,14 @@
 
 // Package bench measures a node of twenty homes that all wake at once, and
 // rest again. It says how long a request for a closed home takes to its first
-// byte, and holds the node to leaving nothing behind:
+// byte and what an open home has of memory to itself, and holds the node to
+// leaving nothing behind:
 //
-//	go test -v ./bench/
+//	CYFR_BENCH_DIR=/srv/bench go test -v ./bench/
+//
+// CYFR_BENCH_DIR is a folder on the disk that is measured. Without it the
+// homes are where the system has what is temporary, which may be memory: then
+// no wake waits for a disk, and that is said.
 //
 // The numbers are of fake homes, so of cyfr-hostd's own part, and are said
 // and not held to a ceiling.
@@ -13,12 +18,17 @@ package bench
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
@@ -54,7 +64,9 @@ func visit(t *testing.T, n *hosttest.Node, home hosttest.Home) (time.Duration, f
 }
 
 func TestTwentyHomesWakeAtOnceAndRest(t *testing.T) {
-	n := hosttest.Start(t, count, func(c *homes.Config, _ *homes.Host) { c.Quiet = quiet })
+	dir := os.Getenv("CYFR_BENCH_DIR")
+	n := hosttest.StartIn(t, dir, count, func(c *homes.Config, _ *homes.Host) { c.Quiet = quiet })
+	on := filesystem(t, n.Root)
 	var (
 		mu         sync.Mutex
 		cold, warm []time.Duration
@@ -92,14 +104,14 @@ func TestTwentyHomesWakeAtOnceAndRest(t *testing.T) {
 	if len(left) != 0 {
 		t.Errorf("%d processes are there still", len(left))
 	}
-	t.Logf("%d homes, %d times, all at once:", count, rounds)
+	t.Logf("%d homes, %d times, all at once, on %s:", count, rounds, on)
 	t.Logf("woken    p50 %s, p95 %s, most %s", at(cold, 50), at(cold, 95), at(cold, 100))
 	t.Logf("open     p50 %s, p95 %s, most %s", at(warm, 50), at(warm, 95), at(warm, 100))
 	t.Logf("all closed after %s at the most, %s of which they rest", at(closing, 100), quiet)
 	t.Logf("left behind: %d processes, 0 sockets", len(left))
 
 	// One alone, as most are woken.
-	one := hosttest.Start(t, 1, func(c *homes.Config, _ *homes.Host) { c.Quiet = quiet })
+	one := hosttest.StartIn(t, dir, 1, func(c *homes.Config, _ *homes.Host) { c.Quiet = quiet })
 	var alone []time.Duration
 	for range count {
 		woke, _ := visit(t, one, one.Homes[0])
@@ -107,6 +119,59 @@ func TestTwentyHomesWakeAtOnceAndRest(t *testing.T) {
 		one.Closed(one.Homes[0])
 	}
 	t.Logf("one alone, %d times: woken p50 %s, p95 %s, most %s", count, at(alone, 50), at(alone, 95), at(alone, 100))
+}
+
+// Twenty that stay open, each a process of its own.
+func TestWhatAnOpenHomeHasOfMemory(t *testing.T) {
+	n := hosttest.StartIn(t, os.Getenv("CYFR_BENCH_DIR"), count, nil)
+	var private []int
+	for _, home := range n.Homes {
+		_, answer := visit(t, n, home)
+		private = append(private, privateKB(t, answer.PID))
+	}
+	slices.Sort(private)
+	t.Logf("%d open homes, each this test's own program: private memory p50 %.1f MB, most %.1f MB",
+		count, float64(private[count/2])/1024, float64(private[count-1])/1024)
+}
+
+// privateKB is what the process has in memory that no other has too.
+func privateKB(t *testing.T, pid int) (sum int) {
+	t.Helper()
+	text, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(text)) {
+		words := strings.Fields(line)
+		if len(words) == 3 && (words[0] == "Private_Clean:" || words[0] == "Private_Dirty:") {
+			kb, err := strconv.Atoi(words[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum += kb
+		}
+	}
+	if sum == 0 {
+		t.Errorf("process %d has nothing to itself", pid)
+	}
+	return sum
+}
+
+// filesystem is what the folder is on, by name where it is a usual one.
+func filesystem(t *testing.T, folder string) string {
+	t.Helper()
+	var about unix.Statfs_t
+	if err := unix.Statfs(folder, &about); err != nil {
+		t.Fatal(err)
+	}
+	names := map[int64]string{
+		unix.TMPFS_MAGIC: "tmpfs, which is memory: no wake waits for a disk", unix.EXT4_SUPER_MAGIC: "ext4", unix.XFS_SUPER_MAGIC: "xfs",
+		unix.BTRFS_SUPER_MAGIC: "btrfs", unix.OVERLAYFS_SUPER_MAGIC: "overlayfs",
+	}
+	if name, known := names[int64(about.Type)]; known {
+		return name
+	}
+	return fmt.Sprintf("a file system of type %#x", about.Type)
 }
 
 // at is the time that so many in a hundred are within.

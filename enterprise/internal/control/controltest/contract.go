@@ -5,7 +5,7 @@
 // contract between cyfr-hostd and a home, for the tests of the one and for
 // the fake of the other. What the file has and this does not is an error,
 // and so is what this has and the file does not: a section that is added or
-// goes is met here first.
+// goes is met here first. A name is one letter for letter, and there once.
 package controltest
 
 import (
@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 )
@@ -50,11 +52,7 @@ type Contract struct {
 		Code   control.Then `json:"code"`
 		Signal control.Then `json:"signal"`
 	} `json:"exits_unlisted"`
-	Ends []struct {
-		Why      string `json:"why"`
-		Code     int    `json:"code"`
-		ExitLine bool   `json:"exit_line"`
-	} `json:"ends"`
+	Ends       []End `json:"ends"`
 	HomeSocket []struct {
 		Why   string `json:"why"`
 		Home  int    `json:"home"`
@@ -97,10 +95,35 @@ type Contract struct {
 	} `json:"descriptions_unread"`
 }
 
+// Name is the contract's file.
+const Name = "host_control.json"
+
+// Path is where this checkout has the contract.
+func Path() string {
+	_, here, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(here), "../../../../contracts/vectors", Name)
+}
+
 // Read reads the contract from this checkout.
 func Read() (*Contract, error) {
-	_, here, _, _ := runtime.Caller(0)
-	text, err := os.ReadFile(filepath.Join(filepath.Dir(here), "../../../../contracts/vectors/host_control.json"))
+	text, err := os.ReadFile(Path())
+	if err != nil {
+		return nil, err
+	}
+	return Parse(text)
+}
+
+// Beside reads the contract from the folder this program is in, where it is
+// put for a program that cannot read this checkout, or from the checkout.
+func Beside() (*Contract, error) {
+	own, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	text, err := os.ReadFile(filepath.Join(filepath.Dir(own), Name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Read()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -109,14 +132,18 @@ func Read() (*Contract, error) {
 
 // Parse reads the contract's text.
 func Parse(text []byte) (*Contract, error) {
+	whole, err := Document(text)
+	if err != nil {
+		return nil, err
+	}
+	if err := named(reflect.TypeFor[Contract](), whole, "the contract"); err != nil {
+		return nil, err
+	}
 	contract := new(Contract)
 	read := json.NewDecoder(bytes.NewReader(text))
 	read.DisallowUnknownFields()
 	if err := read.Decode(contract); err != nil {
 		return nil, err
-	}
-	if _, err := read.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("the contract goes on after its end")
 	}
 	sections := reflect.ValueOf(contract).Elem()
 	for i := range sections.NumField() {
@@ -124,15 +151,148 @@ func Parse(text []byte) (*Contract, error) {
 			return nil, fmt.Errorf("the contract has no %s", sections.Type().Field(i).Tag.Get("json"))
 		}
 	}
-	return contract, nil
+	return contract, contract.holds()
 }
 
-// Code is what a home ends with that ends for the reason why.
-func (c *Contract) Code(why string) int {
+// holds is whether what the contract says of one thing agrees with what it
+// says of another.
+func (c *Contract) holds() error {
+	whys, says := map[string]bool{}, 0
+	for _, end := range c.Ends {
+		if whys[end.Why] {
+			return fmt.Errorf("the contract has two ends that are %s", end.Why)
+		}
+		if whys[end.Why] = true; end.ExitLine {
+			says++
+		}
+		// It is said last, by a home that closed cleanly and is about to end so.
+		if end.ExitLine && end.Code != 0 {
+			return fmt.Errorf("a home that ends with %d, %s, said exit", end.Code, end.Why)
+		}
+	}
+	if says != 1 || !c.end("drained").ExitLine {
+		return errors.New("a home that drained is the one that says exit")
+	}
+	opens := 0
+	for _, one := range c.Descriptions {
+		if one.Opens {
+			opens++
+		} else if one.Hosted {
+			return fmt.Errorf("cyfr-hostd writes what no home opens by: %s", one.Why)
+		}
+	}
+	if opens == 0 || opens == len(c.Descriptions) {
+		return fmt.Errorf("%d of %d descriptions open a home", opens, len(c.Descriptions))
+	}
+	return nil
+}
+
+// named fails where an object of what was read has a name that is another
+// than the one it is read for in as: encoding/json takes one in capitals for
+// it too.
+func named(as reflect.Type, read any, at string) error {
+	switch as.Kind() {
+	case reflect.Pointer:
+		return named(as.Elem(), read, at)
+	case reflect.Slice:
+		items, _ := read.([]any)
+		for _, item := range items {
+			if err := named(as.Elem(), item, at); err != nil {
+				return err
+			}
+		}
+	case reflect.Struct:
+		names := map[string]reflect.Type{}
+		for _, field := range reflect.VisibleFields(as) {
+			if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "" {
+				names[name] = field.Type
+			}
+		}
+		members, _ := read.(map[string]any)
+		for name, member := range members {
+			as, known := names[name]
+			if !known {
+				return fmt.Errorf("%s has a %q that nobody reads", at, name)
+			}
+			if err := named(as, member, at+", "+name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Document reads one JSON document whole, in which no object has a member
+// twice. A number is a json.Number.
+func Document(text []byte) (any, error) {
+	tokens := json.NewDecoder(bytes.NewReader(text))
+	tokens.UseNumber()
+	held, err := value(tokens)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tokens.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("something follows the document")
+	}
+	return held, nil
+}
+
+func value(tokens *json.Decoder) (any, error) {
+	token, err := tokens.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token {
+	case json.Delim('{'):
+		all := map[string]any{}
+		for tokens.More() {
+			name, err := tokens.Token()
+			if err != nil {
+				return nil, err
+			}
+			if _, twice := all[name.(string)]; twice {
+				return nil, fmt.Errorf("%q is there twice", name)
+			}
+			if all[name.(string)], err = value(tokens); err != nil {
+				return nil, err
+			}
+		}
+		_, err := tokens.Token()
+		return all, err
+	case json.Delim('['):
+		all := []any{}
+		for tokens.More() {
+			one, err := value(tokens)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, one)
+		}
+		_, err := tokens.Token()
+		return all, err
+	default:
+		return token, nil
+	}
+}
+
+// End is one way a home ends.
+type End struct {
+	Why      string `json:"why"`
+	Code     int    `json:"code"`
+	ExitLine bool   `json:"exit_line"`
+}
+
+func (c *Contract) end(why string) End {
 	for _, end := range c.Ends {
 		if end.Why == why {
-			return end.Code
+			return end
 		}
 	}
 	panic("the contract has no end that is " + why)
 }
+
+// Code is what a home ends with that ends for the reason why.
+func (c *Contract) Code(why string) int { return c.end(why).Code }
+
+// SaysExit is whether a home says exit before it ends for the reason why.
+func (c *Contract) SaysExit(why string) bool { return c.end(why).ExitLine }

@@ -117,6 +117,37 @@ jobs:
       - name: Check that no crate builds for a release with its test doubles
         run: scripts/v2/release-guards.sh
 
+  # Go, and no crate of the workspace's: any change that is one for this lane
+  # has it, as the workspace's own tests.
+  enterprise:
+    name: The hosting daemon
+    needs: classify
+    if: needs.classify.outputs.lane == 'fortress'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: enterprise
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
+
+      - name: Lint the daemon
+        run: go vet ./...
+
+      - name: Test the daemon, and have it wake twenty homes at once
+        run: go test -race -count=1 ./...
+
+      # Only root gives each home users of its own, and only there is it seen
+      # that none of them reads what is another's.
+      - name: Test the daemon as root, each home as its own users
+        run: sudo -E env "PATH=$PATH" go test -count=1 ./internal/homes/... ./test/...
+
   keeper:
     name: Carried, the keeper
     needs: classify

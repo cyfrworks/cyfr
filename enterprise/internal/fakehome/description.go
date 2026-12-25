@@ -11,7 +11,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/netip"
 	"net/url"
@@ -32,6 +31,9 @@ type description struct {
 	ListenerFD, StatusFD   int    // 0 where it is told of none
 	Connections            int
 	PeerConnections        int
+	// Opens is whether a home opens that is told so, where all it names is
+	// there: this release opens none whose blobs are in a bucket.
+	Opens bool
 }
 
 // refused is why a document is no description of a home, by the member that
@@ -159,17 +161,25 @@ func proxies(value any) ([]string, bool) {
 	return said, ok && once(said)
 }
 
-// address is an http or https address: a home's, and a path that ends in no
-// slash if it may have one.
+// segment is one segment of a path: RFC 3986's pchars, one at least.
+var segment = regexp.MustCompile(`^([A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$`)
+
+// address is an http or https address: a home's, and after it a path that
+// ends in no slash where pathToo. It has one spelling, so its scheme's own
+// port is not named, nor another with a zero before it.
 func address(pathToo bool) func(any) (string, bool) {
 	return func(value any) (string, bool) {
 		said, _ := text(value)
-		at, err := url.Parse(said)
-		if err != nil || at.Scheme != "http" && at.Scheme != "https" || !isHost(at.Hostname()) {
-			return said, false
+		scheme, after, _ := strings.Cut(said, "://")
+		own, known := map[string]string{"http": "80", "https": "443"}[scheme]
+		authority, path, hasPath := strings.Cut(after, "/")
+		host, port, hasPort := strings.Cut(authority, ":")
+		if hasPort {
+			number, err := strconv.ParseUint(port, 10, 16)
+			known = known && err == nil && port != own && strconv.FormatUint(number, 10) == port
 		}
-		held := at.User == nil && !strings.ContainsAny(said, "?#") && !strings.HasSuffix(said, "/")
-		return said, held && (pathToo || at.Path == "")
+		held := !slices.ContainsFunc(strings.Split(path, "/"), func(one string) bool { return !segment.MatchString(one) })
+		return said, known && isHost(host) && len(said) <= 2_048 && (!hasPath || pathToo && held)
 	}
 }
 
@@ -208,66 +218,13 @@ func certificates(value any) ([]string, bool) {
 	return said, ok
 }
 
-// document reads one JSON document whole, in which no object has a member
-// twice.
-func document(bytesOf []byte) (any, error) {
-	tokens := json.NewDecoder(bytes.NewReader(bytesOf))
-	tokens.UseNumber()
-	held, err := value(tokens)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tokens.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("something follows it")
-	}
-	return held, nil
-}
-
-func value(tokens *json.Decoder) (any, error) {
-	token, err := tokens.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch token {
-	case json.Delim('{'):
-		all := map[string]any{}
-		for tokens.More() {
-			name, err := tokens.Token()
-			if err != nil {
-				return nil, err
-			}
-			if _, twice := all[name.(string)]; twice {
-				return nil, errors.New("a member is there twice")
-			}
-			if all[name.(string)], err = value(tokens); err != nil {
-				return nil, err
-			}
-		}
-		_, err := tokens.Token()
-		return all, err
-	case json.Delim('['):
-		all := []any{}
-		for tokens.More() {
-			one, err := value(tokens)
-			if err != nil {
-				return nil, err
-			}
-			all = append(all, one)
-		}
-		_, err := tokens.Token()
-		return all, err
-	default:
-		return token, nil
-	}
-}
-
 // describes is what the text tells a home of itself, which came by the
 // descriptor cameBy, or 0 for a file.
 func describes(contract *controltest.Contract, said []byte, cameBy int) (d description, err error) {
 	if len(said) > contract.Bounds.DescriptionBytes {
 		return d, errors.New("the description is too long")
 	}
-	whole, err := document(said)
+	whole, err := controltest.Document(said)
 	if err != nil {
 		return d, fmt.Errorf("the description is no document: %w", err)
 	}
@@ -388,8 +345,10 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		places = append(places, place{"locus.host_bind", at.String()})
 		m.end()
 	}
+	d.Opens = true
 	if value, there := may(top, "blobs", anything); there {
-		blobs(object("blobs.", value), top)
+		at := blobs(object("blobs.", value), top)
+		d.Opens = at == filepath.Join(d.Folder, "blobs")
 	}
 	d.Connections, d.PeerConnections = contract.Bounds.Connections, contract.Bounds.PeerConnections
 	if value, there := may(top, "limits", anything); there {
@@ -421,8 +380,9 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	return d
 }
 
-func blobs(m, top members) {
-	_, folder := may(m, "path", path)
+// blobs is the folder the home's blobs are in, or nothing for a bucket.
+func blobs(m, top members) string {
+	at, folder := may(m, "path", path)
 	value, bucket := may(m, "s3", anything)
 	if bucket {
 		s3 := object("blobs.s3.", value)
@@ -450,4 +410,5 @@ func blobs(m, top members) {
 	if folder == bucket {
 		top.wrong("blobs", "has no place, or two")
 	}
+	return at
 }

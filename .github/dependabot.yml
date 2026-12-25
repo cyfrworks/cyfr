@@ -54,6 +54,7 @@ updates:
     directories:
       - /apps/codex
       - /apps/locus/keeper
+      - /enterprise
     schedule:
       interval: weekly
     groups:

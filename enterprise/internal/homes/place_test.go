@@ -4,14 +4,21 @@
 package homes
 
 import (
+	"context"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -107,15 +114,64 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 	}
 }
 
+// The longest is the rollback witness's, a byte longer than the teller's.
 func TestAHomeThatCannotHaveItsSocketsIsNotMade(t *testing.T) {
-	h, home := here(t)
-	home.Folder = filepath.Join(filepath.Dir(home.Folder), strings.Repeat("a", 107))
-	if err := h.Make(home); err == nil || !strings.Contains(err.Error(), "longer") {
-		t.Errorf("it was made: %v", err)
+	for bytes, made := range map[int]bool{control.MaxSocketPath: true, control.MaxSocketPath + 1: false} {
+		h, home := here(t)
+		root, err := os.MkdirTemp("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(root)
+		folder := filepath.Join(root, "homes") + "/"
+		home.Folder = folder + strings.Repeat("a", bytes-len(folder)-len("/run/witness.sock"))
+		if err := h.Make(home); (err == nil) != made || err != nil && !strings.Contains(err.Error(), "longer") {
+			t.Errorf("a path of %d bytes: %v", bytes, err)
+		}
+		if _, err := os.Lstat(home.Folder); os.IsNotExist(err) == made {
+			t.Errorf("a path of %d bytes: its folder: %v", bytes, err)
+		}
 	}
-	if _, err := os.Lstat(home.Folder); !os.IsNotExist(err) {
-		t.Errorf("it left its folder: %v", err)
+}
+
+// What a home answers of its health is what it is, and where it sends whoever
+// asks is not gone to.
+func TestAHomeIsOpenWhereItAnswersAsOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "http.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	// It answers what it is asked by, and `later` is 503 at first.
+	var asked atomic.Int64
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != healthPath || r.Method != http.MethodGet {
+			t.Errorf("it was asked for %s %s", r.Method, r.URL.Path)
+			return // 200: where a redirect leads, all is well.
+		}
+		code, err := strconv.Atoi(r.Host)
+		if err != nil {
+			code = map[bool]int{true: 503, false: 200}[asked.Add(1) < 3]
+		}
+		w.Header().Set("Location", "/login")
+		w.WriteHeader(code)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	var all sync.WaitGroup
+	for code, open := range map[string]bool{
+		"200": true, "404": true, "later": true, "204": false, "301": false, "302": false, "307": false, "400": false,
+		"401": false, "403": false, "405": false, "421": false, "426": false, "429": false, "500": false, "502": false, "503": false,
+	} {
+		all.Go(func() {
+			within, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer done()
+			if err := (&process{host: code, socket: path}).Answers(within); (err == nil) != open {
+				t.Errorf("%s: %v", code, err)
+			}
+		})
+	}
+	all.Wait()
 }
 
 func TestAHomesSocketIsThisUsersAloneAndListensBeforeAnybodyServesIt(t *testing.T) {

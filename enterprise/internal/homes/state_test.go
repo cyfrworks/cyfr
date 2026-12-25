@@ -6,6 +6,7 @@ package homes
 import (
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -135,6 +136,43 @@ func TestEveryHomeIsGivenTwoUsersThatNothingElseHas(t *testing.T) {
 	// The last number is given only with the one before it.
 	if _, _, err := (Users{First: 20000, Last: 20000}).next(nil, unknown); err == nil {
 		t.Error("one number was enough")
+	}
+}
+
+// A number that does not fit is cut off to another by whoever hands it to the
+// kernel: 1<<32 to root.
+func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
+	known := func(int) bool { return false }
+	for _, users := range []Users{
+		{0, 0}, {0, 59_999}, {999, 59_999}, {-1, 59_999}, {20_000, 20_000}, {20_001, 20_000}, {20_000, -1},
+		{20_000, 1 << 32}, {20_000, math.MaxUint32}, {20_000, math.MaxUint32 - 1},
+		{4_294_967_296, 4_294_967_299}, {4_294_987_296, 4_295_027_295}, {math.MinInt, math.MaxInt},
+	} {
+		if err := users.Check(); err == nil {
+			t.Errorf("%+v may be given", users)
+		}
+		if cyfrd, teller, err := users.next(nil, known); err == nil {
+			t.Errorf("%+v: %d and %d were given", users, cyfrd, teller)
+		}
+	}
+	for _, users := range []Users{{1_000, 1_001}, {20_000, 59_999}, {math.MaxUint32 - 3, math.MaxUint32 - 2}} {
+		cyfrd, teller, err := users.next(nil, known)
+		if err != nil || cyfrd != users.First || teller != users.Last && users.Last-users.First == 1 {
+			t.Errorf("%+v: %d and %d, %v", users, cyfrd, teller, err)
+		}
+	}
+	// Nobody's are passed over, and what is beside one with it.
+	for _, first := range []int{65_533, 65_534, 65_535} {
+		cyfrd, teller, err := Users{first, 65_540}.next(nil, known)
+		if err != nil || cyfrd < 65_536 || teller != cyfrd+1 {
+			t.Errorf("from %d: %d and %d, %v", first, cyfrd, teller, err)
+		}
+	}
+	// A node of such numbers is none, and has made nothing by then.
+	did := new(deeds)
+	_, err := New(Config{Users: Users{4_294_967_296, 4_294_987_296}, Rows: &rows{deeds: did}, Machine: &machine{deeds: did}, MostOpen: 1})
+	if err == nil || len(did.take()) != 0 {
+		t.Errorf("a node was made: %v", err)
 	}
 }
 

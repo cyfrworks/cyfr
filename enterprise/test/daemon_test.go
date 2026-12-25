@@ -7,6 +7,7 @@ package test
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -393,6 +394,21 @@ func TestAWebSocketKeepsAHomeOpenAndEndsWithIt(t *testing.T) {
 	if _, err := io.ReadAll(from); err != nil && !errors.Is(err, syscall.ECONNRESET) {
 		t.Errorf("the client was told %v", err)
 	}
+	// It stays connected on its side, which is nobody's visit when the home
+	// opens again.
+	next := n.ask(home.Host, "/")
+	if next.Generation != 3 {
+		t.Errorf("it opened again as %+v", next)
+	}
+	n.Closed(home)
+	if row := n.Rows()[home.ID]; row.Generation != 3 {
+		t.Errorf("it is written down as %+v", row)
+	}
+	// And it is over for the client before long.
+	n.Eventually("the client is let go", func() bool {
+		_, err := io.WriteString(conn, "anybody?")
+		return err != nil
+	})
 }
 
 // Whatever this process was started with is no home's: a runner of GitHub's
@@ -500,6 +516,10 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 		n.plant(home, "end "+end.Why)
 		all.Go(func() {
 			after := n.refused(home)
+			// None of them was open, and so none has said what it held.
+			if row := n.Rows()[home.ID]; row.Generation != 0 || row.NextWake.Valid || row.Reported != ((control.Exit{Code: end.Code}).Then() == control.Report) {
+				t.Errorf("%s: it is written down as %+v", end.Why, row)
+			}
 			then := (control.Exit{Code: end.Code}).Then()
 			want := map[control.Then]int{control.Wait: 1, control.BackOff: 1, control.Retry: 1, control.Report: 60}[then]
 			if after != want {
@@ -514,7 +534,8 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 				time.Sleep(time.Second)
 				n.ask(home.Host, "/")
 			case control.Retry:
-				// By itself.
+				// By itself, and by nobody who asks meanwhile.
+				n.refused(home)
 				n.Eventually(end.Why+": it is open", func() bool { return n.Rows()[home.ID].State == store.Open })
 			case control.Report:
 				time.Sleep(1500 * time.Millisecond)
@@ -536,6 +557,108 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 			t.Errorf("%s: it was open before: %+v", end.Why, got)
 		}
 	}
+	// One that is told to end says exit, as the contract has it of a home that
+	// drained, and is written down as it said. One that faults has not.
+	drained, stalled := n.Homes[0], n.Homes[1]
+	if err := n.close(drained); err != nil {
+		t.Error(err)
+	}
+	if _, _, err := n.Ask(http.MethodGet, stalled.Host, "/end?why=stalled", nil); err != nil {
+		t.Error(err)
+	}
+	n.Closed(stalled)
+	for home, why := range map[hosttest.Home]string{drained: "drained", stalled: "stalled"} {
+		if said := n.Rows()[home.ID].Generation == 1; said != contract.SaysExit(why) {
+			t.Errorf("a home that ended for being %s said exit: %v", why, said)
+		}
+	}
+}
+
+// A home that cannot open costs its node no process for each request.
+func TestRequestsForAHomeThatCannotOpenDoNotStartItEachTime(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	n.plant(home, "end held")
+	client := http.Client{Transport: new(http.Transport)}
+	defer client.CloseIdleConnections()
+	asked := 0
+	for until := time.Now().Add(2 * time.Second); time.Now().Before(until); asked++ {
+		got, _, err := n.AskBy(&client, http.MethodGet, home.Host, "/", nil)
+		if err != nil || got.StatusCode != http.StatusServiceUnavailable || got.Header.Get("Retry-After") == "" {
+			t.Fatalf("it answered %v, %v", got, err)
+		}
+	}
+	// As it is asked for, and after 1 s: not again before 3 s.
+	if starts := strings.Count(n.Log.String(), `"then":"retry"`); starts != 2 || asked < 100 {
+		t.Errorf("it was started %d times for %d requests", starts, asked)
+	}
+	n.unplant(home)
+}
+
+// gated is a machine whose homes' connections are held up, once.
+type gated struct {
+	homes.Machine
+	held, goOn chan struct{}
+	once       *sync.Once
+}
+
+type gatedProcess struct {
+	homes.Process
+	*gated
+}
+
+func (g *gated) Start(row store.Home) (homes.Process, error) {
+	p, err := g.Machine.Start(row)
+	if err != nil {
+		return nil, err
+	}
+	return gatedProcess{p, g}, nil
+}
+
+func (g gatedProcess) Dial(ctx context.Context) (net.Conn, error) {
+	g.once.Do(func() {
+		close(g.held)
+		<-g.goOn
+	})
+	return g.Process.Dial(ctx)
+}
+
+// Its next opening is at the same socket, and listens before it is open.
+func TestARequestThatIsHeldUpDoesNotReachTheHomeBeforeItIsOpen(t *testing.T) {
+	t.Parallel()
+	g := &gated{held: make(chan struct{}), goOn: make(chan struct{}), once: new(sync.Once)}
+	n := start(t, 1, func(c *homes.Config, _ *homes.Host) {
+		g.Machine, c.Machine, c.WakeWithin = c.Machine, g, 2*time.Second
+	})
+	home := n.Homes[0]
+	status := make(chan int, 2)
+	ask := func() {
+		got, _, err := n.Ask(http.MethodGet, home.Host, "/", nil)
+		if err != nil {
+			t.Error(err)
+			status <- 0
+			return
+		}
+		status <- got.StatusCode
+	}
+	go ask()
+	<-g.held
+	if err := n.close(home); err != nil {
+		t.Error(err)
+	}
+	// It serves, and says itself that it is not well.
+	n.plant(home, "unwell")
+	go ask()
+	n.Eventually("it wakes", func() bool { return n.Rows()[home.ID].State == store.Waking })
+	time.Sleep(500 * time.Millisecond)
+	close(g.goOn)
+	for range 2 {
+		if got := <-status; got != http.StatusServiceUnavailable {
+			t.Errorf("answered %d while it was not open", got)
+		}
+	}
+	n.unplant(home)
 }
 
 func TestAHomeThatFaultsTakesNoOtherWithIt(t *testing.T) {
