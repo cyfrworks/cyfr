@@ -6,6 +6,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::UnixStream;
 
@@ -45,7 +46,8 @@ fn teller(dir: &Path) -> Result<Teller, Stop> {
     Ok(Teller::new(folder, policy))
 }
 
-/// `serve` for a home that is this very user, which `serve` refuses.
-pub async fn serve_oneself(config: &Config) -> Result<(), Stop> {
-    process::accept(config, teller(&config.dir)?).await
+/// `serve` for a home that is this very user, which `serve` refuses, and
+/// with another idle time than its own.
+pub async fn serve_oneself(config: &Config, idle: Duration) -> Result<(), Stop> {
+    process::accept(config, teller(&config.dir)?, idle).await
 }

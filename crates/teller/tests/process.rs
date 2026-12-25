@@ -84,6 +84,11 @@ fn it_does_not_start_on_a_command_line_or_a_policy_it_cannot_read() {
     let scratch = Scratch::new();
     let bare = Command::new(env!("CARGO_BIN_EXE_cyfr-teller")).output();
     refused(&bare.unwrap(), "--home-uid");
+    // How long it waits is its own to say, and nobody's on a command line.
+    let told = teller(&scratch, own_user() + 1)
+        .args(["--idle-secs", "2"])
+        .output();
+    refused(&told.unwrap(), "--idle-secs");
     std::fs::write(scratch.path().join("policy.json"), "[]").unwrap();
     refused(
         &teller(&scratch, own_user() + 1).output().unwrap(),
@@ -150,11 +155,11 @@ async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
         dir: scratch.path().to_owned(),
         socket: socket(&scratch),
         home_uid: own_user(),
-        idle: Duration::from_millis(200),
     };
-    let serving = testkit::serve_oneself(&config);
+    let idle = Duration::from_millis(200);
+    let serving = testkit::serve_oneself(&config, idle);
     tokio::pin!(serving);
-    let cold = tokio::time::timeout(3 * config.idle, &mut serving).await;
+    let cold = tokio::time::timeout(3 * idle, &mut serving).await;
     assert!(cold.is_err(), "cold, it waits");
     assert!(!keyring.exists());
 

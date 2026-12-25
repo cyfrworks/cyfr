@@ -24,6 +24,9 @@ use crate::{Config, Refused, Stop, log};
 /// The most connections at once. The rest wait to be accepted.
 const MAX_CONNECTIONS: usize = 64;
 
+/// How long after its last job a teller that read its keys ends.
+const IDLE: Duration = Duration::from_secs(60);
+
 /// How long the jobs under way have once the process is told to stop.
 const STOP_WITHIN: Duration = Duration::from_secs(5);
 
@@ -97,13 +100,13 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
         .enable_all()
         .build()
         .map_err(Stop::failed("starting"))?;
-    runtime.block_on(accept(config, Teller::new(folder, policy)))
+    runtime.block_on(accept(config, Teller::new(folder, policy), IDLE))
 }
 
 /// Takes connections until it is told to stop, or until no job was under
-/// way for a while. A teller that has read no key has nothing to forget and
+/// way for as long as `idle`. A teller that has read no key has nothing to forget and
 /// waits as long as it takes.
-pub(crate) async fn accept(config: &Config, teller: Teller) -> Result<(), Stop> {
+pub(crate) async fn accept(config: &Config, teller: Teller, idle: Duration) -> Result<(), Stop> {
     let teller = Arc::new(teller);
     let mut stop =
         signal(SignalKind::terminate()).map_err(Stop::failed("listening for SIGTERM"))?;
@@ -125,7 +128,7 @@ pub(crate) async fn accept(config: &Config, teller: Teller) -> Result<(), Stop> 
                 Err(_) => sleep(ACCEPT_AGAIN).await,
             },
             Some(_) = jobs.join_next() => last = Instant::now(),
-            () = sleep_until(last + config.idle), if is_idle => break,
+            () = sleep_until(last + idle), if is_idle => break,
         }
     }
     drop(listener);
