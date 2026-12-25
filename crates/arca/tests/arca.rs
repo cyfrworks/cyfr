@@ -4,10 +4,18 @@
 //! Arca as a domain uses it: everything here is what another crate can
 //! reach.
 
+#[path = "arca/blobs.rs"]
+mod blobs;
+#[path = "arca/crash.rs"]
+mod crash;
 #[path = "arca/opening.rs"]
 mod opening;
 #[path = "arca/outbox.rs"]
 mod outbox;
+#[path = "arca/properties.rs"]
+mod properties;
+#[path = "arca/reserve.rs"]
+mod reserve;
 #[path = "arca/scoping.rs"]
 mod scoping;
 #[path = "arca/writer.rs"]
@@ -18,9 +26,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::testkit::{self, Clock};
 use arca::{
-    Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead, Head,
-    Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row,
-    ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
+    Access, AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead,
+    Export, Head, Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind,
+    Row, ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
     StoreError, Table, TableScope, Tx as _, Value, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
@@ -31,6 +39,17 @@ static_assertions::assert_not_impl_any!(SeatCheck<'static>: Clone, Default);
 static_assertions::assert_not_impl_any!(PurgeCap<'static>: Clone, Default);
 static_assertions::assert_not_impl_any!(WriteTx<'static>: Clone, Default);
 static_assertions::assert_not_impl_any!(Delivered<'static>: Clone, Default);
+static_assertions::assert_not_impl_any!(arca::ReadTx<'static>: Clone, Default);
+static_assertions::assert_not_impl_any!(arca::AthanorTx<'static, 'static>: Clone, Default);
+static_assertions::assert_not_impl_any!(arca::SharedTx<'static, 'static>: Clone, Default);
+static_assertions::assert_not_impl_any!(arca::SecurityTx<'static, 'static>: Clone, Default);
+static_assertions::assert_not_impl_any!(arca::Charge: Clone, Default);
+static_assertions::assert_not_impl_any!(arca::StagedBlob: Clone, Default);
+// None is read from a wire either.
+static_assertions::assert_not_impl_any!(SecurityCap: serde::de::DeserializeOwned);
+static_assertions::assert_not_impl_any!(AthanorGrant<'static>: serde::Deserialize<'static>);
+static_assertions::assert_not_impl_any!(SeatCheck<'static>: serde::Deserialize<'static>);
+static_assertions::assert_not_impl_any!(arca::Charge: serde::de::DeserializeOwned);
 
 /// A domain of every kind of table and statement there is but Sanctum's.
 enum NoteTables {}
@@ -81,6 +100,11 @@ arca::statements! { NoteTables;
     WITHDRAW = delete note_offers where "offer = :offer AND sender = :seat";
     PLACE = query "SELECT c.seq FROM note_cursors c WHERE c.consumer = :consumer";
     PARKED = query "SELECT p.seq FROM note_parked p WHERE p.consumer = :consumer ORDER BY p.seq";
+    // What a note of any scope says of the person who asks, and of whom.
+    SEATED = query "SELECT n.seq, :seat AS body FROM own_note_items n ORDER BY n.seq";
+    ATTACH = insert note_items (seq, body, body_blob);
+    WITHDRAW_ALL = delete note_offers where "1";
+    ATTACHED = query "SELECT n.body_blob AS body FROM own_note_items n WHERE n.seq = :seq";
 }
 
 /// The domain below it, which has the tables every tenant's row refers to.
@@ -96,6 +120,10 @@ impl Domain for People {
     const TABLES: &'static [Table] = &[Table {
         name: "sanctum_athanors",
         scope: TableScope::Security,
+    }];
+    const EXPORTS: &'static [Export] = &[Export {
+        table: "sanctum_athanors",
+        key: &["athanor_id"],
     }];
     const BLOBS: &'static [(&'static str, &'static str)] = &[];
     const SEARCH: &'static [arca::SearchIndex] = &[];
@@ -248,7 +276,7 @@ fn a_domain_declares_its_tables_and_statements() {
         .iter()
         .map(|statement| statement.name)
         .collect();
-    assert_eq!((names.len(), names[0], names[4]), (19, "PAGE", "ADD"));
+    assert_eq!((names.len(), names[0], names[4]), (23, "PAGE", "ADD"));
     assert_eq!(
         ADD.statement().shape,
         Shape::Insert {
@@ -257,7 +285,7 @@ fn a_domain_declares_its_tables_and_statements() {
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(NOTES.statements.len(), 19);
+    assert_eq!(NOTES.statements.len(), 23);
 }
 
 #[tokio::test]

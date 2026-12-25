@@ -12,6 +12,7 @@ use crate::db::Db;
 use crate::domain::{DomainSpec, SearchIndex, Shape, Statement, Table};
 use crate::event::ConsumerSpec;
 use crate::guard::{Mode, OWN, Reach, SCOPE, owner};
+use crate::holding::Referring;
 use crate::schema::{self, Problem, Reference};
 use crate::sql::{self, Text};
 
@@ -58,6 +59,7 @@ pub(crate) struct Plans {
     purges: HashMap<&'static str, Vec<Purge>>,
     /// The kinds of record this home's domains said they emit.
     pub(crate) emits: Vec<&'static str>,
+    pub(crate) blobs: Referring,
 }
 
 impl Plans {
@@ -81,6 +83,11 @@ impl Plans {
             plans.purges.insert(domain.prefix, purges(db, domain)?);
             let kinds = domain.emits.iter().map(|kind| kind.name());
             plans.emits.extend(kinds);
+        }
+        plans.blobs = referring(domains);
+        for sql in plans.blobs.all() {
+            db.judge(Mode::Own, sql, |_| ())
+                .map_err(|why| Problem::new("blobs", why))?;
         }
         Ok(plans)
     }
@@ -109,6 +116,19 @@ impl Plans {
     pub(crate) fn purge(&self, domain: &'static str) -> Option<&[Purge]> {
         self.purges.get(domain).map(Vec::as_slice)
     }
+}
+
+/// What asks every column that keeps a blob, of every domain.
+fn referring(domains: &[DomainSpec]) -> Referring {
+    let declared = domains.iter().flat_map(|domain| {
+        let columns = domain.blobs.iter();
+        columns.filter_map(|(name, column)| {
+            let table = domain.tables.iter().find(|table| table.name == *name)?;
+            let owner = owner(table.scope)?;
+            Some([*name, owner, *column].map(sql::name))
+        })
+    });
+    Referring::by(&declared.collect::<Vec<_>>())
 }
 
 /// What a prepared statement takes, and what it answers with.
@@ -405,9 +425,7 @@ fn purges(db: &Db, domain: &DomainSpec) -> Result<Vec<Purge>, Problem> {
             let found = schema::references(db, table.name)
                 .and_then(|references| Ok((references, schema::columns(db, table.name)?)));
             let (references, columns) = found.map_err(|why| Problem::new(table.name, why))?;
-            let mut key: Vec<_> = columns.iter().filter(|column| column.key > 0).collect();
-            key.sort_by_key(|column| column.key);
-            let key: Vec<_> = key.iter().map(|column| column.name.clone()).collect();
+            let key = schema::primary(&columns);
             left.push((table, owner, key, references));
         }
     }

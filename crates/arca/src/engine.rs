@@ -8,15 +8,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use prima::{Activation, Generation, HomeId, PersonId, ScopeId, Seq};
+use prima::{Activation, Generation, HomeId, PersonId, RestoreId, ScopeId, Seq};
 use rusqlite::types::ValueRef;
 use rusqlite::{ffi, params};
 use tokio::sync::watch;
 
+use crate::blob::Depot;
 use crate::db::{Db, defect, failed};
 use crate::domain::{Statement, TableScope};
 use crate::error::StoreError;
@@ -24,16 +25,21 @@ use crate::event::{Head, OutboxRecord};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
 use crate::plan::{Plan, Plans};
+use crate::points::Point;
+use crate::reserve::Reserve;
 use crate::schema::{RELEASE, number};
-use crate::store::{OpeningId, WallTime};
+use crate::store::{Lane, OpeningId, WallTime};
 use crate::tx::{Changed, Params, Purged, ReadTx, Row, Value, WriteTx};
 
-/// Where an opening reads the time, and which start of the machine it is.
-pub(crate) trait Times: Send + Sync {
+/// What an opening asks of the machine it runs on.
+pub(crate) trait Machine: Send + Sync {
     fn wall(&self) -> WallTime;
     /// Milliseconds since the machine started, asleep or not.
     fn boot_ms(&self) -> u64;
+    /// Which start of the machine it is.
     fn boot_id(&self) -> &str;
+    /// How much of the disk `folder` is on is free to its user.
+    fn free(&self, folder: &Path) -> std::io::Result<u64>;
 }
 
 /// The counters whoever reads on watches.
@@ -47,6 +53,9 @@ impl Heads {
         sender.clone()
     }
 }
+
+/// How long after a panic another at the same statement ends the opening.
+const PANIC_MS: u64 = 60_000;
 
 /// How long the journal grows before it is folded into the file.
 const LONG_JOURNAL: u64 = 4 * 1024 * 1024;
@@ -110,8 +119,11 @@ pub(crate) struct Engine {
     pub(crate) plans: Arc<Plans>,
     pub(crate) opening: OpeningId,
     pub(crate) claim: Claim,
-    pub(crate) times: Arc<dyn Times>,
+    pub(crate) machine: Arc<dyn Machine>,
     pub(crate) heads: Arc<Heads>,
+    /// What this opening knows of the bytes it stores.
+    pub(crate) depot: Arc<Depot>,
+    pub(crate) reserve: Arc<Reserve>,
     /// How long a transaction may run.
     pub(crate) budget: Option<Duration>,
     /// The writer's alone, unless its rows are of this process.
@@ -124,13 +136,27 @@ pub(crate) struct Engine {
     pub(crate) folding: Cell<bool>,
     /// Why the transaction that is open can come to nothing any more.
     pub(crate) broken: RefCell<Option<StoreError>>,
+    pub(crate) faults: Faults,
 }
 
-pub(crate) fn here(times: &dyn Times, locked: bool) -> Here {
+/// What this connection's transactions panicked at.
+#[derive(Default)]
+pub(crate) struct Faults {
+    /// The statement that is run or was run last, in the one that is open.
+    at: Cell<&'static str>,
+    /// Whether that one panicked.
+    now: Cell<bool>,
+    /// Where the last one did, and when since the machine started.
+    last: Cell<Option<(&'static str, u64)>>,
+    /// Whether the opening ends of it: it holds the home for nobody any more.
+    ended: Cell<bool>,
+}
+
+pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
     Here {
-        boot_id: times.boot_id().to_owned(),
-        boot_ms: times.boot_ms(),
-        wall_ms: times.wall().0,
+        boot_id: machine.boot_id().to_owned(),
+        boot_ms: machine.boot_ms(),
+        wall_ms: machine.wall().0,
         locked,
     }
 }
@@ -204,13 +230,59 @@ pub(crate) fn read_home(db: &Db) -> rusqlite::Result<Option<HomeId>> {
 }
 
 impl Engine {
+    /// Runs `f` for a domain that asked for it in `lane`. It has `budget`,
+    /// if it said how much it needs.
+    ///
+    /// One panic undoes its transaction. A second at the same statement so
+    /// soon is no accident, and whatever leads to it leads to a third: the
+    /// opening holds the home for nobody from then on, and its keeper is
+    /// told so at the next renewal.
+    pub(crate) fn asked<T, E: From<StoreError>>(
+        &self,
+        lane: Lane,
+        budget: Option<Duration>,
+        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.takes(lane)?;
+        self.faults.now.set(false);
+        let came_to = self.transact_in(Point::Write, budget, f);
+        if self.faults.now.take() {
+            let now = (self.faults.at.get(), self.machine.boot_ms());
+            let last = self.faults.last.replace(Some(now));
+            let again = |(at, when): (&str, u64)| at == now.0 && now.1 - when < PANIC_MS;
+            self.faults.ended.set(last.is_some_and(again));
+        }
+        came_to
+    }
+
     /// Runs `f` as one transaction. It stays if `f` answers `Ok` in time.
     pub(crate) fn transact<T, E: From<StoreError>>(
         &self,
         f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.transact_at(Point::Write, f)
+    }
+
+    /// The same, of Arca's own.
+    pub(crate) fn transact_at<T, E: From<StoreError>>(
+        &self,
+        at: Point,
+        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.transact_in(at, None, f)
+    }
+
+    fn transact_in<T, E: From<StoreError>>(
+        &self,
+        at: Point,
+        budget: Option<Duration>,
+        f: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        // A home whose transactions have all the time there is gives it to
+        // each.
+        let budget = self.budget.map(|usual| budget.unwrap_or(usual));
         let (mut f, mut came_to) = (Some(f), None);
-        self.write(&mut |tx| {
+        self.write(at, budget, &mut |tx| {
             came_to = f.take().map(|f| f(tx));
             matches!(came_to, Some(Ok(_)))
         })?;
@@ -228,11 +300,19 @@ impl Engine {
     }
 
     /// Runs `work` as one transaction, which stays if it answers so.
-    fn write(&self, work: &mut dyn FnMut(&WriteTx<'_>) -> bool) -> Result<(), StoreError> {
+    fn write(
+        &self,
+        at: Point,
+        budget: Option<Duration>,
+        work: &mut dyn FnMut(&WriteTx<'_>) -> bool,
+    ) -> Result<(), StoreError> {
         self.begin("BEGIN IMMEDIATE")?;
         let tx = WriteTx::begin(self);
         let worked = || {
             let keep = work(&tx);
+            if keep && let Err(why) = self.referred_to(&tx.published()) {
+                self.broken.replace(Some(why));
+            }
             // What it did between two statements took time as well, whatever
             // it says that came of it.
             if self.db.late() {
@@ -240,9 +320,9 @@ impl Engine {
             }
             keep
         };
-        let kept = self.guarded(worked).and_then(|keep| {
+        let kept = self.guarded(budget, worked).and_then(|keep| {
             if keep {
-                self.commit()?;
+                self.commit(at)?;
             }
             Ok(keep)
         });
@@ -262,19 +342,25 @@ impl Engine {
     /// Runs `work` on one snapshot.
     fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
-        let read = self.guarded(|| work(&ReadTx::begin(self)));
+        let read = self.guarded(self.budget, || work(&ReadTx::begin(self)));
         self.rollback();
         read
     }
 
     /// Runs what a domain wrote, for as long as a transaction may. One that
     /// panicked or was stopped comes to nothing, whatever it says.
-    fn guarded<T>(&self, work: impl FnOnce() -> T) -> Result<T, StoreError> {
-        self.db.limit(self.budget);
+    fn guarded<T>(
+        &self,
+        budget: Option<Duration>,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, StoreError> {
+        self.db.limit(budget);
+        self.faults.at.set("");
         // What a panic left half done is rolled back, and nothing it had is
         // used after it.
         let done = catch_unwind(AssertUnwindSafe(work));
         self.db.limit(None);
+        self.faults.now.set(done.is_err());
         match (done, self.broken.take()) {
             (Err(_), _) => Err(StoreError::Internal),
             (Ok(_), Some(why)) => Err(why),
@@ -288,10 +374,13 @@ impl Engine {
     fn begin(&self, how: &str) -> Result<(), StoreError> {
         self.broken.take();
         self.rollback();
+        if self.faults.ended.get() {
+            return Err(StoreError::NotOwner);
+        }
         let begun = self.db.run(how, []);
         begun.map_err(|why| failed("begin", &why))?;
         let held = read_lease(&self.db).map(|lease| {
-            let now = self.times.boot_ms();
+            let now = self.machine.boot_ms();
             lease.is_some_and(|lease| lease.held_by(self.claim, now))
         });
         let refused = match held {
@@ -303,10 +392,10 @@ impl Engine {
         Err(refused)
     }
 
-    fn commit(&self) -> Result<(), StoreError> {
-        let committed = self.db.run("COMMIT", []);
+    fn commit(&self, at: Point) -> Result<(), StoreError> {
+        let committed = self.db.commit(at);
         self.wrote.set(true);
-        committed.map(drop).map_err(|why| failed("commit", &why))
+        committed.map_err(|why| failed("commit", &why))
     }
 
     /// Undoes what is open, if anything still is: a commit that worked ended
@@ -340,6 +429,7 @@ impl Engine {
         run: impl FnOnce(&Db) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         self.going()?;
+        self.faults.at.set(statement);
         run(&self.db).map_err(|why| self.broke(statement, &why))
     }
 
@@ -371,6 +461,7 @@ impl Engine {
     ) -> Result<Changed, StoreError> {
         let name = plan.statement.name;
         self.going()?;
+        self.faults.at.set(name);
         if !place.admits(plan.reach) {
             let why = format!("it reaches {:?} and is run at {place:?}", plan.reach);
             return Err(defect(name, &why));
@@ -438,7 +529,8 @@ impl Engine {
         })
     }
 
-    /// Deletes up to `limit` of the rows `scope` has in `domain`'s tables.
+    /// Deletes up to `limit` of the rows `scope` has in `domain`'s tables,
+    /// and lets go of the blobs that nothing refers to without them.
     pub(crate) fn purge(
         &self,
         domain: &'static str,
@@ -471,7 +563,29 @@ impl Engine {
                 left -= i64::try_from(gone).unwrap_or(left);
             }
         }
+        if self.unrefer(scope, left)? == left {
+            return Ok(Purged::More);
+        }
         Ok(Purged::Done)
+    }
+
+    /// Takes the restore `id` for done.
+    pub(crate) fn restored(&self, id: RestoreId) -> Result<(), StoreError> {
+        let done = self.own("server_meta", |db| {
+            db.run(
+                "UPDATE server_meta SET restore_marker = NULL, last_restore_id = ?1, \
+                 authority_rev = authority_rev + 1 WHERE id = 1 AND restore_marker = ?1",
+                [id.to_string()],
+            )
+        })?;
+        if done == 1 {
+            Ok(())
+        } else {
+            Err(defect(
+                "server_meta",
+                "the home does not declare this restore",
+            ))
+        }
     }
 
     /// Holds the home from `asked` on, if it is still this opening's, and
@@ -518,7 +632,7 @@ impl Engine {
     /// Writes the lease as `next` has it, and says until when it is held.
     fn lease(&self, next: impl FnOnce(&Lease, Here) -> Option<Lease>) -> Result<u64, StoreError> {
         self.begin("BEGIN IMMEDIATE")?;
-        let here = here(&*self.times, false);
+        let here = here(&*self.machine, false);
         let now = here.wall_ms;
         let written = read_lease(&self.db).and_then(|lease| {
             // `begin` read that there is one.
@@ -531,7 +645,7 @@ impl Engine {
             Ok(lease.until())
         });
         let ended = written.map_err(|why| failed("leases", &why));
-        let ended = ended.and_then(|until| self.commit().map(|()| until));
+        let ended = ended.and_then(|until| self.commit(Point::Lease).map(|()| until));
         if ended.is_err() {
             self.rollback();
         }

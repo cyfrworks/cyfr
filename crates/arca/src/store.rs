@@ -8,6 +8,7 @@ use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 #[cfg(feature = "testkit")]
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,14 +18,16 @@ use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 
-use crate::blob::{Blobs, Quota};
+use crate::blob::{Blobs, Depot, Quota};
 use crate::domain::DomainSpec;
-use crate::engine::{Engine, Heads, Times};
+use crate::engine::{Engine, Heads, Machine};
 use crate::error::StoreError;
 use crate::event::Head;
+use crate::holding;
 use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::queue::{Queue, Refused};
+use crate::reserve::{Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
 use crate::witness::SecurityCap;
@@ -32,6 +35,8 @@ use crate::witness::SecurityCap;
 /// How long a transaction may run. A renewal of the lease waits for one at
 /// most, and has many times as long.
 const BUDGET: Duration = Duration::from_millis(250);
+/// How long one may that says it needs longer.
+const LONGEST: Duration = Duration::from_secs(2);
 /// How often at least whoever renews the lease looks at the clock while it
 /// waits, and how long at most it waits before it tries again.
 const TICK: Duration = Duration::from_millis(250);
@@ -69,21 +74,37 @@ pub enum OpenError {
     Held,
     /// The folder is another home's. Nothing was written.
     AnotherHome,
+    /// The folder, or its `blobs`, is another user's or is not shut to every
+    /// other. Whoever set the home up says whose it is.
+    Exposed,
+    /// The machine does not let this user open or write a file of the home.
+    Denied,
     /// The file is older than one already served. Nothing was written.
     RolledBack {
         row: Generation,
         floor: Generation,
     },
-    /// A newer release wrote the file, or one of its migrations changed.
+    /// A newer release wrote the file: it had a migration that this one does
+    /// not know.
     UnknownMigration {
         domain: String,
         name: String,
     },
-    /// A migration is due and the disk has no room for it.
-    Full,
-    /// A statement or table of a domain is not what this release allows.
+    /// The file had another migration by this name than this release has.
+    ChangedMigration {
+        domain: String,
+        name: String,
+    },
+    /// The disk has no room for what the opening has to write, which this
+    /// much free would be.
+    Full {
+        needs_bytes: u64,
+    },
+    /// A statement, a table or a migration of a domain is not what a home
+    /// may have, and why. It is the release's fault, whatever the home.
     Refused {
         statement: &'static str,
+        why: String,
     },
     Failed(StoreError),
 }
@@ -91,14 +112,19 @@ pub enum OpenError {
 /// Which of the writer's queues a transaction waits in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
-    /// The lease, revocations and shutdown: always first.
+    /// The lease, shutdown, a declared restore, and whatever only takes
+    /// authority away: always first, and done though the disk is nearly full
+    /// (`ReserveState::Depleted`).
     Control,
+    /// Everything else. It is refused while the reserve is depleted.
     Normal,
-    /// Decision records.
+    /// Decision records. What is refused is written down too, so a depleted
+    /// reserve does not stop them. Only so many wait, and one more is
+    /// refused with what it is of.
     Audit,
 }
 
-/// Whether the home may take on more than it gives up.
+/// Whether the disk has room for the home to take on more than it gives up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReserveState {
     Ok,
@@ -119,14 +145,17 @@ impl OpeningId {
 
 /// Work for whoever has a connection. It answers whoever asked by itself.
 pub(crate) type Job = Box<dyn FnOnce(&Engine) + Send>;
+/// Work that waits for the disk and has no connection.
+pub(crate) type Handling = Box<dyn FnOnce() + Send>;
 
 /// Who runs a home's transactions.
 pub(crate) enum Workers {
     /// Threads that each have a connection: the one that writes, and those
-    /// that read.
+    /// that read. Those that handle blobs have none, and ask the others.
     Threads {
         writer: Arc<Queue<Job>>,
         reading: Arc<Queue<Job>>,
+        handling: Arc<Queue<Handling>>,
     },
     /// Whoever asks, as they ask, on the one connection there is. What a
     /// test sees of such a home does not hang on how threads are scheduled.
@@ -145,7 +174,9 @@ pub(crate) struct Whole {
 impl Workers {
     fn ask(&self, lane: Lane, reads: bool, job: Job) -> Result<(), StoreError> {
         match self {
-            Self::Threads { writer, reading } => {
+            Self::Threads {
+                writer, reading, ..
+            } => {
                 let queue = if reads { reading } else { writer };
                 queue.push(lane, job).map_err(|why| match why {
                     Refused::Full => StoreError::Unavailable,
@@ -161,10 +192,29 @@ impl Workers {
         }
     }
 
+    fn handle(&self, job: Handling) -> Result<(), StoreError> {
+        match self {
+            Self::Threads { handling, .. } => {
+                let pushed = handling.push(Lane::Normal, job);
+                pushed.map_err(|_| StoreError::NotOwner)
+            }
+            #[cfg(feature = "testkit")]
+            Self::Asker(_) => {
+                job();
+                Ok(())
+            }
+        }
+    }
+
     /// Takes no more. What was asked for is still done.
     fn close(&self) {
         match self {
-            Self::Threads { writer, .. } => writer.close(),
+            Self::Threads {
+                writer, handling, ..
+            } => {
+                writer.close();
+                handling.close();
+            }
             #[cfg(feature = "testkit")]
             Self::Asker(held) => {
                 held.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -175,13 +225,16 @@ impl Workers {
 
 /// The home's file, held by this process.
 #[derive(Clone)]
-pub struct Store(Arc<Inner>);
+pub struct Store(pub(crate) Arc<Inner>);
 
 pub(crate) struct Inner {
     pub(crate) home: HomeId,
+    pub(crate) opening: OpeningId,
     pub(crate) claim: Claim,
-    pub(crate) times: Arc<dyn Times>,
+    pub(crate) machine: Arc<dyn Machine>,
     pub(crate) heads: Arc<Heads>,
+    pub(crate) depot: Arc<Depot>,
+    pub(crate) reserve: Arc<Reserve>,
     pub(crate) workers: Workers,
     pub(crate) alarms: Alarms,
     /// Ends once every connection is closed.
@@ -196,11 +249,11 @@ impl Drop for Inner {
 }
 
 /// The machine this process runs on.
-struct Machine {
+struct ThisMachine {
     boot_id: String,
 }
 
-impl Machine {
+impl ThisMachine {
     fn new() -> Result<Self, OpenError> {
         let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
             .map_err(|_| OpenError::Failed(StoreError::Unavailable))?;
@@ -210,7 +263,7 @@ impl Machine {
     }
 }
 
-impl Times for Machine {
+impl Machine for ThisMachine {
     fn wall(&self) -> WallTime {
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
         let since = since.unwrap_or_default().as_millis();
@@ -225,6 +278,11 @@ impl Times for Machine {
 
     fn boot_id(&self) -> &str {
         &self.boot_id
+    }
+
+    fn free(&self, folder: &Path) -> std::io::Result<u64> {
+        let disk = rustix::fs::statvfs(folder)?;
+        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 }
 
@@ -250,9 +308,10 @@ impl Store {
             home,
             floor,
             domains,
-            times: Arc::new(Machine::new()?),
+            machine: Arc::new(ThisMachine::new()?),
             budget: Some(BUDGET),
             random,
+            marks: Marks::HOME,
         };
         let folder = folder.to_owned();
         let (to, opened) = oneshot::channel();
@@ -283,7 +342,20 @@ impl Store {
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
-        self.ask(lane, false, move |engine| engine.transact(f))
+        self.ask(lane, false, move |engine| engine.asked(lane, None, f))
+            .await
+    }
+
+    /// `write` for one that says it needs longer, and how long. It has no
+    /// longer than two seconds: a renewal of the lease may wait behind it.
+    pub async fn write_within<T, E, F>(&self, lane: Lane, budget: Duration, f: F) -> Result<T, E>
+    where
+        F: for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E> + Send + 'static,
+        T: Send + 'static,
+        E: From<StoreError> + Send + 'static,
+    {
+        let budget = Some(budget.min(LONGEST));
+        self.ask(lane, false, move |engine| engine.asked(lane, budget, f))
             .await
     }
 
@@ -320,6 +392,31 @@ impl Store {
         answer.await.unwrap_or(Err(StoreError::NotOwner.into()))
     }
 
+    /// The same for a thread of Arca's own, which waits for the answer.
+    pub(crate) fn ask_now<T: Send + 'static>(
+        &self,
+        reads: bool,
+        work: impl FnOnce(&Engine) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let (to, answer) = mpsc::channel();
+        let job = move |engine: &Engine| drop(to.send(work(engine)));
+        self.0.workers.ask(Lane::Normal, reads, Box::new(job))?;
+        answer.recv().unwrap_or(Err(StoreError::NotOwner))
+    }
+
+    /// Has `work` done by a thread that may wait for the disk. It is done
+    /// though nobody waits for it any more.
+    pub(crate) async fn handle<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let (to, answer) = oneshot::channel();
+        let store = self.clone();
+        let job = move || drop(to.send(work(&store)));
+        self.0.workers.handle(Box::new(job))?;
+        answer.await.unwrap_or(Err(StoreError::Internal))
+    }
+
     /// Answers after `wait`, whatever the writer is at.
     pub(crate) async fn later(&self, wait: Duration) {
         self.0.alarms.after(wait).await;
@@ -333,7 +430,27 @@ impl Store {
     }
 
     pub fn blobs(&self, quota: Arc<dyn Quota>) -> Blobs {
-        Blobs { quota }
+        Blobs {
+            store: self.clone(),
+            quota,
+        }
+    }
+
+    /// Deletes the bytes that nobody holds: those let go of, those staged
+    /// and never published, and those a crash left. It says how many blobs
+    /// they were. `cyfrd` calls it once the home is open and now and then
+    /// after. It goes a little at a time and lets others past, and it is
+    /// done while the disk is nearly full as well: it is what frees it.
+    pub async fn collect(&self) -> Result<u64, StoreError> {
+        self.handle(holding::collect).await
+    }
+
+    pub(crate) fn depot(&self) -> &Arc<Depot> {
+        &self.0.depot
+    }
+
+    pub(crate) fn opening(&self) -> OpeningId {
+        self.0.opening
     }
 
     /// Rises each time what `head` counts does. A reader that missed some
@@ -348,7 +465,7 @@ impl Store {
 
     /// The time, as a transaction opened now has it.
     pub fn now(&self) -> WallTime {
-        self.0.times.wall()
+        self.0.machine.wall()
     }
 
     /// Which opening this is.
@@ -360,9 +477,10 @@ impl Store {
         self.0.claim.generation
     }
 
-    /// Whether the disk has room, from memory.
+    /// Whether the disk has room, from memory. It is looked at every few
+    /// seconds, and nothing is written of what is found.
     pub fn reserve(&self) -> ReserveState {
-        ReserveState::Ok
+        self.0.reserve.state()
     }
 }
 
@@ -414,14 +532,14 @@ impl LeaseKeeper {
 
     /// Waits a while, and not past the time to take the home for lost.
     async fn tick(&self) {
-        let left = self.until.saturating_sub(self.store.0.times.boot_ms());
+        let left = self.until.saturating_sub(self.store.0.machine.boot_ms());
         let wait = TICK.min(Duration::from_millis(left));
         self.store.later(wait).await;
     }
 
     /// The time, while the home is still taken for this opening's.
     fn in_time(&self) -> Result<u64, LeaseLost> {
-        let now = self.store.0.times.boot_ms();
+        let now = self.store.0.machine.boot_ms();
         if now < self.until {
             Ok(now)
         } else {

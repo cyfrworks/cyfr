@@ -5,9 +5,7 @@
 //! found to be the one that was served last.
 
 use std::cell::{Cell, RefCell};
-use std::fs::{DirBuilder, OpenOptions};
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
@@ -20,19 +18,27 @@ use prima::{Activation, Generation, HomeId, RestoreId};
 use rusqlite::{ErrorCode, params};
 use tokio::sync::watch;
 
+use crate::blob::Depot;
 use crate::db::{Db, Site, failed};
+use crate::disk;
 use crate::domain::DomainSpec;
 use crate::engine::{
-    Engine, Folder, Heads, Times, ending, here, read_back, read_home, read_lease, write_lease,
+    Engine, Faults, Folder, Heads, Machine, ending, here, read_back, read_home, read_lease,
+    write_lease,
 };
 use crate::error::StoreError;
 use crate::guard::Names;
+use crate::holding;
 use crate::lease::{self, Claim, Denied, Lease};
+use crate::objects::Objects;
 use crate::plan::Plans;
+use crate::points::Point;
 use crate::queue::Queue;
-use crate::schema::{self, ARCA, ARCA_MIGRATIONS, Problem, number};
+use crate::reserve::{self, Marks, Monitor, Reserve};
+use crate::schema::{self, ARCA, ARCA_MIGRATIONS, Problem, Strange, number};
 use crate::store::{
-    FileStanding, Inner, Job, Lane, LeaseKeeper, OpenError, Opening, OpeningId, Store, Workers,
+    FileStanding, Handling, Inner, Job, Lane, LeaseKeeper, OpenError, Opening, OpeningId, Store,
+    Workers,
 };
 use crate::wait::Alarms;
 use crate::witness::SecurityCap;
@@ -42,6 +48,9 @@ use crate::store::Whole;
 
 /// How many snapshots are read at a time.
 const READERS: usize = 3;
+/// How many blobs are written and read at a time. Each waits for the disk,
+/// and for nobody who could wait for it.
+const HANDLERS: usize = 2;
 
 /// What an opening goes by.
 pub(crate) struct Terms<'d> {
@@ -49,17 +58,48 @@ pub(crate) struct Terms<'d> {
     pub(crate) home: HomeId,
     pub(crate) floor: Option<Generation>,
     pub(crate) domains: &'d [DomainSpec],
-    pub(crate) times: Arc<dyn Times>,
+    pub(crate) machine: Arc<dyn Machine>,
     /// How long a transaction may run.
     pub(crate) budget: Option<Duration>,
     /// Ten random bytes for each id it makes.
     pub(crate) random: fn() -> [u8; 10],
+    /// What is kept free on the disk.
+    pub(crate) marks: Marks,
+}
+
+impl Terms<'_> {
+    fn full(&self) -> OpenError {
+        OpenError::Full {
+            needs_bytes: self.marks.clear(),
+        }
+    }
+
+    /// Why SQLite did not do a step of the opening.
+    fn stopped(&self, step: &'static str) -> impl Fn(rusqlite::Error) -> OpenError {
+        let full = self.full();
+        move |why| match why.sqlite_error_code() {
+            Some(ErrorCode::DiskFull) => full.clone(),
+            // Whoever is writing holds the home, or is taking it.
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => OpenError::Held,
+            Some(ErrorCode::CannotOpen | ErrorCode::ReadOnly | ErrorCode::PermissionDenied) => {
+                OpenError::Denied
+            }
+            _ => OpenError::Failed(failed(step, &why)),
+        }
+    }
+
+    fn unwritable(&self, why: std::io::Error) -> OpenError {
+        match why.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => self.full(),
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => OpenError::Denied,
+            _ => OpenError::Failed(StoreError::Unavailable),
+        }
+    }
 }
 
 /// A home that is this opening's, before anyone has a handle to it.
 pub(crate) struct Taken {
     claim: Claim,
-    home: HomeId,
     standing: FileStanding,
 }
 
@@ -100,38 +140,27 @@ impl From<Fault> for OpenError {
         match fault {
             Fault::Domain(problem) => Self::Refused {
                 statement: problem.of,
+                why: problem.why,
             },
             Fault::Home(why) => why,
         }
     }
 }
 
-/// Why SQLite did not do a step of the opening.
-fn stopped(step: &'static str) -> impl Fn(rusqlite::Error) -> OpenError {
-    move |why| match why.sqlite_error_code() {
-        Some(ErrorCode::DiskFull) => OpenError::Full,
-        // Whoever is writing holds the home, or is taking it.
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => OpenError::Held,
-        _ => OpenError::Failed(failed(step, &why)),
-    }
-}
-
-fn unwritable(why: std::io::Error) -> OpenError {
-    match why.kind() {
-        ErrorKind::StorageFull => OpenError::Full,
-        _ => OpenError::Failed(StoreError::Unavailable),
-    }
-}
-
-/// Opens the home in `folder`.
-pub(crate) fn folder(folder: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> {
+/// Opens the home in `place`.
+pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> {
     schema::ordered(terms.domains)?;
-    private(folder)?;
-    let path = folder.join("home.db");
+    disk::folder(place).map_err(|why| terms.unwritable(why))?;
+    shut(place, terms)?;
+    let blobs = place.join("blobs");
+    if blobs.exists() {
+        shut(&blobs, terms)?;
+    }
+    let path = place.join("home.db");
     let folder = Folder {
-        lock: made(&folder.join("lock"))?,
+        lock: made(&place.join("lock"), terms)?,
         held: Cell::new(false),
-        journal: folder.join("home.db-wal"),
+        journal: place.join("home.db-wal"),
     };
     let locked = folder.hold();
     let names = Arc::new(Names::of(terms.domains));
@@ -144,27 +173,80 @@ pub(crate) fn folder(folder: &Path, terms: &Terms<'_>) -> Result<Opening, Fault>
     };
     fit(&path, look, &names, terms, locked)?;
 
+    // What follows writes, though the disk be full: that is what the last
+    // opening kept room for.
+    let reserve = Reserve::of(place, terms.machine.clone(), terms.marks);
+    reserve.ease();
     if locked {
-        made(&path)?;
+        made(&path, terms)?;
     }
-    let db = Db::open(Site::File(&path), names.clone()).map_err(stopped("open"))?;
+    let db = Db::open(Site::File(&path), names.clone()).map_err(terms.stopped("open"))?;
     let taken = take(&db, terms, locked)?;
     let plans = Arc::new(ready(&db, terms, taken.claim)?);
     let mut readers = Vec::new();
     for _ in 0..READERS {
-        let db = Db::open(Site::Snapshot(&path), names.clone()).map_err(stopped("open"))?;
-        schema::views(&db, terms.domains).map_err(stopped("views"))?;
+        let db = Db::open(Site::Snapshot(&path), names.clone()).map_err(terms.stopped("open"))?;
+        schema::views(&db, terms.domains).map_err(terms.stopped("views"))?;
         readers.push(db);
     }
-    let until = believed(&db)?;
-    Ok(start(db, readers, folder, plans, taken, until, terms)?)
+    let objects = Objects::open(blobs).map_err(|why| terms.unwritable(why))?;
+    reserve.look();
+    let parts = Parts {
+        opening: OpeningId::next(),
+        plans,
+        depot: Arc::new(Depot::new(objects, taken.claim.activation)),
+        reserve: Arc::new(reserve),
+        heads: Arc::default(),
+    };
+    let until = believed(&db, terms)?;
+    Ok(start(db, readers, folder, parts, taken, until, terms)?)
+}
+
+/// What every connection of an opening shares.
+#[derive(Clone)]
+struct Parts {
+    opening: OpeningId,
+    plans: Arc<Plans>,
+    depot: Arc<Depot>,
+    reserve: Arc<Reserve>,
+    heads: Arc<Heads>,
+}
+
+impl Parts {
+    fn engine(&self, db: Db, folder: Option<Folder>, claim: Claim, terms: &Terms<'_>) -> Engine {
+        let Self {
+            opening,
+            plans,
+            depot,
+            reserve,
+            heads,
+        } = self.clone();
+        Engine {
+            db,
+            plans,
+            opening,
+            claim,
+            machine: terms.machine.clone(),
+            heads,
+            depot,
+            reserve,
+            budget: terms.budget,
+            folder,
+            failures: RefCell::default(),
+            wrote: Cell::default(),
+            folding: Cell::default(),
+            broken: RefCell::default(),
+            faults: Faults::default(),
+        }
+    }
 }
 
 /// When this opening takes the home for lost, by the lease as it is in the
 /// file: what came after it was written took time already.
-fn believed(db: &Db) -> Result<u64, OpenError> {
+fn believed(db: &Db, terms: &Terms<'_>) -> Result<u64, OpenError> {
     let lease = read_lease(db).and_then(|lease| read_back(lease.ok_or(())));
-    lease.map(|lease| lease.until()).map_err(stopped("leases"))
+    let until = lease.map(|lease| lease.until());
+    until.map_err(terms.stopped("leases"))
 }
 
 /// Opens a home that is of this process alone, and gone with it. Whoever
@@ -173,15 +255,20 @@ fn believed(db: &Db) -> Result<u64, OpenError> {
 pub(crate) fn memory(terms: &Terms<'_>) -> Result<Opening, Fault> {
     schema::ordered(terms.domains)?;
     let (engine, taken) = bench(terms, "")?;
-    let heads = engine.heads.clone();
-    let opening = engine.opening;
-    let until = believed(&engine.db)?;
+    let parts = Parts {
+        opening: engine.opening,
+        plans: engine.plans.clone(),
+        depot: engine.depot.clone(),
+        reserve: engine.reserve.clone(),
+        heads: engine.heads.clone(),
+    };
+    let until = believed(&engine.db, terms)?;
     let (closing, closed) = watch::channel(());
     let workers = Workers::Asker(Mutex::new(Some(Box::new(Whole {
         engine,
         _closing: closing,
     }))));
-    Ok(given(opening, workers, heads, closed, taken, until, terms))
+    Ok(given(&parts, workers, closed, taken, until, terms))
 }
 
 /// The connection of such a home. `rules` are statements run before its
@@ -189,48 +276,35 @@ pub(crate) fn memory(terms: &Terms<'_>) -> Result<Opening, Fault> {
 #[cfg(feature = "testkit")]
 pub(crate) fn bench(terms: &Terms<'_>, rules: &str) -> Result<(Engine, Taken), Fault> {
     let names = Arc::new(Names::of(terms.domains));
-    let db = Db::open(Site::Memory, names).map_err(stopped("open"))?;
-    db.batch(rules).map_err(stopped("open"))?;
+    let db = Db::open(Site::Memory, names).map_err(terms.stopped("open"))?;
+    db.batch(rules).map_err(terms.stopped("open"))?;
     let taken = take(&db, terms, true)?;
     let plans = Arc::new(ready(&db, terms, taken.claim)?);
-    let engine = Engine {
-        db,
-        plans,
+    let reserve = Reserve::memory(terms.machine.clone(), terms.marks);
+    reserve.look();
+    let objects = Objects::Memory(Mutex::default());
+    let parts = Parts {
         opening: OpeningId::next(),
-        claim: taken.claim,
-        times: terms.times.clone(),
+        plans,
+        depot: Arc::new(Depot::new(objects, taken.claim.activation)),
+        reserve: Arc::new(reserve),
         heads: Arc::default(),
-        budget: terms.budget,
-        folder: None,
-        failures: RefCell::default(),
-        wrote: Cell::default(),
-        folding: Cell::default(),
-        broken: RefCell::default(),
     };
-    Ok((engine, taken))
+    Ok((parts.engine(db, None, taken.claim, terms), taken))
 }
 
-/// Makes the home's folder, or fails unless the one that is there is this
-/// user's and shut to every other.
-fn private(folder: &Path) -> Result<(), OpenError> {
-    match DirBuilder::new().mode(0o700).create(folder) {
-        Err(why) if why.kind() == ErrorKind::AlreadyExists => {}
-        made => made.map_err(unwritable)?,
-    }
-    let found = folder.metadata().map_err(unwritable)?;
-    let own = found.uid() == rustix::process::geteuid().as_raw();
-    if found.is_dir() && own && found.mode() & 0o077 == 0 {
+/// Fails unless `folder` is this user's and shut to every other.
+fn shut(folder: &Path, terms: &Terms<'_>) -> Result<(), OpenError> {
+    if disk::is_private(folder).map_err(|why| terms.unwritable(why))? {
         Ok(())
     } else {
-        Err(OpenError::Failed(StoreError::Unavailable))
+        Err(OpenError::Exposed)
     }
 }
 
 /// The file at `path`, made if it is not there, for nobody else to open.
-fn made(path: &Path) -> Result<std::fs::File, OpenError> {
-    let mut open = OpenOptions::new();
-    let open = open.read(true).write(true).create(true).truncate(false);
-    open.mode(0o600).open(path).map_err(unwritable)
+fn made(path: &Path, terms: &Terms<'_>) -> Result<std::fs::File, OpenError> {
+    disk::file(path).map_err(|why| terms.unwritable(why))
 }
 
 /// Fails unless the file may be opened, having written nothing: an opening
@@ -243,20 +317,20 @@ fn fit(
     terms: &Terms<'_>,
     locked: bool,
 ) -> Result<(), OpenError> {
-    let here = here(&*terms.times, locked);
+    let here = here(&*terms.machine, locked);
     let empty = match path.metadata() {
         Ok(found) => found.len() == 0,
         Err(why) if why.kind() == ErrorKind::NotFound => true,
-        Err(why) => return Err(unwritable(why)),
+        Err(why) => return Err(terms.unwritable(why)),
     };
     if empty {
         lease::admit(None, terms.floor, false, &here)?;
         return Ok(());
     }
-    let db = Db::open(look, names.clone()).map_err(stopped("open"))?;
-    let found = found(&db)?;
+    let db = Db::open(look, names.clone()).map_err(terms.stopped("open"))?;
+    let found = found(&db, terms)?;
     let (row, restored) = match &found {
-        Some((lease, marker)) => (Some(lease), marker.is_some()),
+        Some(found) => (Some(&found.lease), found.marker.is_some()),
         None => (None, false),
     };
     lease::admit(row, terms.floor, restored, &here)?;
@@ -267,16 +341,29 @@ fn fit(
 }
 
 fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
-    let strange = schema::unknown(db, terms.domains).map_err(stopped("migrations"))?;
-    match strange {
-        Some((domain, name)) => Err(OpenError::UnknownMigration { domain, name }),
-        None => Ok(()),
-    }
+    let strange = schema::strange(db, terms.domains).map_err(terms.stopped("migrations"))?;
+    Err(match strange {
+        None => return Ok(()),
+        Some(Strange {
+            domain,
+            name,
+            changed: true,
+        }) => OpenError::ChangedMigration { domain, name },
+        Some(Strange { domain, name, .. }) => OpenError::UnknownMigration { domain, name },
+    })
 }
 
-/// The lease of the file, and the restore it declares. A file with nothing
-/// in it has neither, and one with other tables than a home's is none.
-fn found(db: &Db) -> Result<Option<(Lease, Option<RestoreId>)>, OpenError> {
+/// What a home's file says of itself.
+struct Found {
+    lease: Lease,
+    /// The restore it declares.
+    marker: Option<RestoreId>,
+}
+
+/// What the file says. One with nothing in it says nothing, and one with
+/// other tables than a home's is none. Another home's is refused.
+fn found(db: &Db, terms: &Terms<'_>) -> Result<Option<Found>, OpenError> {
+    let stopped = |step| terms.stopped(step);
     let tables = "SELECT count(*), total(name = 'leases') FROM sqlite_schema";
     let counted = db.row(tables, [], |row| {
         Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)? > 0.0))
@@ -300,18 +387,21 @@ fn found(db: &Db) -> Result<Option<(Lease, Option<RestoreId>)>, OpenError> {
         },
     );
     let lease = lease.map_err(stopped("leases"))?;
-    Ok(Some((
-        lease,
-        marker.map_err(stopped("server_meta"))?.flatten(),
-    )))
+    let home = read_home(db).and_then(|home| read_back(home.ok_or(())));
+    if home.map_err(stopped("server_meta"))? != terms.home {
+        return Err(OpenError::AnotherHome);
+    }
+    let marker = marker.map_err(stopped("server_meta"))?.flatten();
+    Ok(Some(Found { lease, marker }))
 }
 
 /// Takes the home in one commit: Arca's tables where there are none, and
 /// the lease on a generation past every one that was served.
 fn take(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenError> {
-    db.run("BEGIN IMMEDIATE", []).map_err(stopped("begin"))?;
+    let begun = db.run("BEGIN IMMEDIATE", []);
+    begun.map_err(terms.stopped("begin"))?;
     let taken = take_open(db, terms, locked).and_then(|taken| {
-        db.run("COMMIT", []).map_err(stopped("commit"))?;
+        db.commit(Point::Take).map_err(terms.stopped("commit"))?;
         Ok(taken)
     });
     if taken.is_err() && db.in_transaction() {
@@ -321,11 +411,12 @@ fn take(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenError> {
 }
 
 fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenError> {
-    let here = here(&*terms.times, locked);
+    let stopped = |step| terms.stopped(step);
+    let here = here(&*terms.machine, locked);
     // Read again: another opening may have come first.
-    let found = found(db)?;
+    let found = found(db, terms)?;
     let (row, marker) = match &found {
-        Some((lease, marker)) => (Some(lease), *marker),
+        Some(found) => (Some(&found.lease), found.marker),
         None => (None, None),
     };
     let generation = lease::admit(row, terms.floor, marker.is_some(), &here)?;
@@ -341,12 +432,6 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
         });
         made.map_err(stopped("server_meta"))?;
     }
-    let home = read_home(db).and_then(|home| read_back(home.ok_or(())));
-    let home = home.map_err(stopped("server_meta"))?;
-    // Refused before its generation is raised: nothing of it is written.
-    if home != terms.home {
-        return Err(OpenError::AnotherHome);
-    }
     let claim = Claim {
         activation: Activation::mint(here.wall_ms, (terms.random)()),
         generation,
@@ -356,8 +441,7 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
     written.map_err(stopped("leases"))?;
     Ok(Taken {
         claim,
-        home,
-        standing: match (found, marker) {
+        standing: match (&found, marker) {
             (_, Some(id)) => FileStanding::RestoreDeclared(id),
             (Some(_), None) => FileStanding::Continued,
             (None, None) => FileStanding::Fresh,
@@ -368,6 +452,7 @@ fn take_open(db: &Db, terms: &Terms<'_>, locked: bool) -> Result<Taken, OpenErro
 /// Brings the file to this release and finds every statement of it fit to
 /// run.
 fn ready(db: &Db, terms: &Terms<'_>, claim: Claim) -> Result<Plans, Fault> {
+    let stopped = |step| terms.stopped(step);
     schema::numbered(terms.domains)?;
     let pending = schema::pending(db, terms.domains).map_err(stopped("migrations"))?;
     if !pending.is_empty() {
@@ -381,15 +466,18 @@ fn ready(db: &Db, terms: &Terms<'_>, claim: Claim) -> Result<Plans, Fault> {
     for migration in pending {
         let name = migration.2.name;
         held(db, terms, claim, |db| {
-            let ran = schema::migrate(db, migration, terms.times.wall().0);
+            let ran = schema::migrate(db, migration, terms.machine.wall().0);
             ran.map_err(|why| match why.sqlite_error_code() {
-                Some(ErrorCode::DiskFull) => Fault::Home(OpenError::Full),
+                Some(ErrorCode::DiskFull) => Fault::Home(terms.full()),
                 _ => Fault::Domain(Problem::new(name, why)),
             })
         })?;
     }
     schema::check(db, terms.domains)?;
-    held(db, terms, claim, |db| Ok(schema::index(db, terms.domains)?))?;
+    held(db, terms, claim, |db| {
+        schema::index(db, terms.domains)?;
+        Ok(holding::keep(db, terms.marks).map_err(stopped("storage_reserve"))?)
+    })?;
     schema::views(db, terms.domains).map_err(stopped("views"))?;
     let plans = Plans::compile(db, terms.domains)?;
     match schema::whole(db).map_err(stopped("quick_check"))? {
@@ -407,18 +495,19 @@ fn held(
     claim: Claim,
     step: impl FnOnce(&Db) -> Result<(), Fault>,
 ) -> Result<(), Fault> {
+    let stopped = |step| terms.stopped(step);
     let lease = || read_lease(db).and_then(|lease| read_back(lease.ok_or(())));
     db.run("BEGIN IMMEDIATE", []).map_err(stopped("begin"))?;
     let done = lease().map_err(stopped("leases")).map_err(Fault::Home);
     let done = done.and_then(|lease| {
-        if !lease.held_by(claim, terms.times.boot_ms()) {
+        if !lease.held_by(claim, terms.machine.boot_ms()) {
             return Err(OpenError::Held.into());
         }
         step(db)?;
-        let lease = ending(lease.renewed(&here(&*terms.times, false)));
+        let lease = ending(lease.renewed(&here(&*terms.machine, false)));
         let written = lease.and_then(|lease| write_lease(db, &lease));
         written.map_err(stopped("leases"))?;
-        db.run("COMMIT", []).map_err(stopped("commit"))?;
+        db.commit(Point::Prepare).map_err(stopped("commit"))?;
         Ok(())
     });
     if done.is_err() && db.in_transaction() {
@@ -432,32 +521,18 @@ fn start(
     db: Db,
     readers: Vec<Db>,
     folder: Folder,
-    plans: Arc<Plans>,
+    parts: Parts,
     taken: Taken,
     until: u64,
     terms: &Terms<'_>,
 ) -> Result<Opening, OpenError> {
-    let opening = OpeningId::next();
-    let heads = Arc::new(Heads::default());
-    let engine = |db, folder: Option<Folder>| Engine {
-        db,
-        plans: plans.clone(),
-        opening,
-        claim: taken.claim,
-        times: terms.times.clone(),
-        heads: heads.clone(),
-        budget: terms.budget,
-        folder,
-        failures: RefCell::default(),
-        wrote: Cell::default(),
-        folding: Cell::default(),
-        broken: RefCell::default(),
-    };
+    let engine = |db, folder| parts.engine(db, folder, taken.claim, terms);
     let writer = Arc::new(Queue::<Job>::default());
     let reading = Arc::new(Queue::<Job>::default());
+    let handling = Arc::new(Queue::<Handling>::default());
     let spawn = |name: &str, work: Box<dyn FnOnce() + Send>| {
         let thread = thread::Builder::new().name(name.to_owned());
-        thread.spawn(work).map_err(unwritable)
+        thread.spawn(work).map_err(|why| terms.unwritable(why))
     };
     let mut threads = Vec::new();
     for db in readers {
@@ -465,22 +540,39 @@ fn start(
         let work = move || serve(&jobs, &engine);
         threads.push(spawn("arca-reader", Box::new(work))?);
     }
+    for _ in 0..HANDLERS {
+        let jobs = handling.clone();
+        let work = move || {
+            while let Some(job) = jobs.pop() {
+                let _ = catch_unwind(AssertUnwindSafe(job));
+            }
+        };
+        threads.push(spawn("arca-blobs", Box::new(work))?);
+    }
+    let monitor = Monitor::start(parts.reserve.clone(), reserve::EVERY);
+    let monitor = monitor.map_err(|why| terms.unwritable(why))?;
     let (closing, closed) = watch::channel(());
     let (engine, jobs, reads) = (engine(db, Some(folder)), writer.clone(), reading.clone());
     let work = move || {
         serve(&jobs, &engine);
         // The last to close folds the journal into the file, and only the
-        // writer can. The lock goes with the engine, after both.
+        // writer can. The lock goes with the engine, after everyone who is
+        // at the folder.
         reads.close();
-        for reader in threads {
-            let _ = reader.join();
+        for other in threads {
+            let _ = other.join();
         }
+        monitor.end();
         drop(engine);
         drop(closing);
     };
     spawn("arca-writer", Box::new(work))?;
-    let workers = Workers::Threads { writer, reading };
-    Ok(given(opening, workers, heads, closed, taken, until, terms))
+    let workers = Workers::Threads {
+        writer,
+        reading,
+        handling,
+    };
+    Ok(given(&parts, workers, closed, taken, until, terms))
 }
 
 /// Does every job there is, until there are no more to come. What a domain
@@ -499,19 +591,21 @@ fn serve(jobs: &Queue<Job>, engine: &Engine) {
 
 /// The handles to a home that is open.
 fn given(
-    opening: OpeningId,
+    parts: &Parts,
     workers: Workers,
-    heads: Arc<Heads>,
     closed: watch::Receiver<()>,
     taken: Taken,
     until: u64,
     terms: &Terms<'_>,
 ) -> Opening {
     let store = Store::new(Inner {
-        home: taken.home,
+        home: terms.home,
+        opening: parts.opening,
         claim: taken.claim,
-        times: terms.times.clone(),
-        heads,
+        machine: terms.machine.clone(),
+        heads: parts.heads.clone(),
+        depot: parts.depot.clone(),
+        reserve: parts.reserve.clone(),
         workers,
         alarms: Alarms::default(),
         closed,
@@ -522,7 +616,7 @@ fn given(
             until,
         },
         store,
-        cap: SecurityCap::of(opening),
+        cap: SecurityCap::of(parts.opening),
         standing: taken.standing,
     }
 }
@@ -538,7 +632,7 @@ mod tests {
     /// second.
     struct Slow(AtomicU64);
 
-    impl Times for Slow {
+    impl Machine for Slow {
         fn wall(&self) -> WallTime {
             WallTime(1)
         }
@@ -550,6 +644,48 @@ mod tests {
         fn boot_id(&self) -> &str {
             "slow"
         }
+
+        fn free(&self, _folder: &Path) -> std::io::Result<u64> {
+            Ok(u64::MAX)
+        }
+    }
+
+    /// Which of these it is says whether starting the home again helps.
+    #[test]
+    fn what_stopped_an_opening_is_told_by_its_kind() {
+        let terms = Terms {
+            home: HomeId::mint([0; 10]),
+            floor: None,
+            domains: &[],
+            machine: Arc::new(Slow(AtomicU64::new(0))),
+            budget: None,
+            random: || [0; 10],
+            marks: Marks {
+                mark: 3,
+                reserve: 4,
+            },
+        };
+        let full = OpenError::Full { needs_bytes: 7 };
+        let corrupt = OpenError::Failed(StoreError::Corrupt { statement: "step" });
+        for (code, why) in [
+            (rusqlite::ffi::SQLITE_FULL, full.clone()),
+            (rusqlite::ffi::SQLITE_BUSY, OpenError::Held),
+            (rusqlite::ffi::SQLITE_CANTOPEN, OpenError::Denied),
+            (rusqlite::ffi::SQLITE_READONLY, OpenError::Denied),
+            (rusqlite::ffi::SQLITE_NOTADB, corrupt),
+        ] {
+            let failed = rusqlite::ffi::Error::new(code);
+            let failed = rusqlite::Error::SqliteFailure(failed, None);
+            assert_eq!(terms.stopped("step")(failed), why);
+        }
+        for (kind, why) in [
+            (ErrorKind::StorageFull, full),
+            (ErrorKind::PermissionDenied, OpenError::Denied),
+            (ErrorKind::ReadOnlyFilesystem, OpenError::Denied),
+            (ErrorKind::Other, OpenError::Failed(StoreError::Unavailable)),
+        ] {
+            assert_eq!(terms.unwritable(kind.into()), why);
+        }
     }
 
     #[tokio::test]
@@ -559,9 +695,10 @@ mod tests {
             home: HomeId::mint([0; 10]),
             floor: None,
             domains: &[],
-            times: times.clone(),
+            machine: times.clone(),
             budget: None,
             random: || [0; 10],
+            marks: Marks::HOME,
         };
         let opening = memory(&terms).unwrap();
         let row = opening.store.ask(Lane::Control, false, |engine: &Engine| {

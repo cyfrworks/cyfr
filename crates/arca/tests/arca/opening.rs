@@ -21,12 +21,13 @@ fn open(folder: &Folder, floor: Option<u64>, clock: &Clock) -> Result<Opening, O
     testkit::opening_in(folder, floor, DOMAINS, clock)
 }
 
-/// Every file of the home, but for what SQLite shares between connections.
-/// That one is not even looked at: closing it would let go of their locks.
+/// Every file of the home, but for what SQLite shares between connections,
+/// and none of its blobs. That one is not even looked at: closing it would
+/// let go of their locks.
 fn files(folder: &Folder) -> BTreeMap<String, Vec<u8>> {
     let files = std::fs::read_dir(&**folder).unwrap();
     let files = files.map(|file| file.unwrap());
-    let kept = files.filter(|file| file.file_name() != "home.db-shm");
+    let kept = files.filter(|file| file.file_name() != "home.db-shm" && file.path().is_file());
     kept.map(|file| {
         let name = file.file_name().into_string().unwrap();
         (name, std::fs::read(file.path()).unwrap())
@@ -87,7 +88,7 @@ async fn every_opening_goes_on_from_the_last() {
     assert_eq!(count(&first.store).await, Err(StoreError::NotOwner));
     // All it wrote is in the one file.
     let left: Vec<_> = files(&folder).into_keys().collect();
-    assert_eq!(left, ["home.db", "lock"]);
+    assert_eq!(left, ["home.db", "lock", "reserve"]);
 
     let second = open(&folder, Some(1), &clock).unwrap();
     assert_eq!(second.standing, FileStanding::Continued);
@@ -380,21 +381,25 @@ async fn a_file_with_a_migration_this_release_does_not_know_is_refused() {
     let first = open(&folder, None, &clock).unwrap();
     first.lease.release().await.unwrap();
     let whole = files(&folder);
-    let unknown = |domain: &str, name: &str| {
-        Some(OpenError::UnknownMigration {
-            domain: domain.to_owned(),
-            name: name.to_owned(),
-        })
+    let named = |domain: &str, name: &str| (domain.to_owned(), name.to_owned());
+    let unknown = |domain: &str, number: &str| {
+        let (domain, name) = named(domain, number);
+        Some(OpenError::UnknownMigration { domain, name })
+    };
+    let another = |domain: &str, number: &str| {
+        let (domain, name) = named(domain, number);
+        Some(OpenError::ChangedMigration { domain, name })
     };
     let added = "INSERT INTO migrations VALUES ('note_', 3, 'sha256:00', '9.9.9', 1)";
-    let changed = "UPDATE migrations SET digest = 'sha256:00' WHERE number = 2";
-    let gone = "UPDATE migrations SET domain = 'gone_' WHERE number = 2";
-    let own = "INSERT INTO migrations VALUES ('arca_', 2, 'sha256:00', '9.9.9', 1)";
+    let changed = "UPDATE migrations SET digest = 'sha256:00' \
+                   WHERE domain = 'note_' AND number = 2";
+    let gone = "UPDATE migrations SET domain = 'gone_' WHERE domain = 'note_' AND number = 2";
+    let own = "INSERT INTO migrations VALUES ('arca_', 9, 'sha256:00', '9.9.9', 1)";
     for (sql, refused) in [
         (added, unknown("note_", "0003")),
-        (changed, unknown("note_", "0002")),
+        (changed, another("note_", "0002")),
         (gone, unknown("gone_", "0002")),
-        (own, unknown("arca_", "0002")),
+        (own, unknown("arca_", "0009")),
     ] {
         std::fs::write(folder.join("home.db"), &whole["home.db"]).unwrap();
         testkit::by_hand(&folder, sql);
@@ -610,8 +615,108 @@ async fn a_home_is_shut_to_every_other_user() {
     for shared in [0o750, 0o705, 0o701] {
         std::fs::set_permissions(&*folder, Permissions::from_mode(shared)).unwrap();
         let refused = open(&folder, None, &clock).err();
-        assert_eq!(refused, Some(OpenError::Failed(StoreError::Unavailable)));
+        assert_eq!(refused, Some(OpenError::Exposed));
+        std::fs::set_permissions(&*folder, Permissions::from_mode(0o700)).unwrap();
+        // Nor is what holds its blobs, or anything where that should be.
+        let blobs = folder.join("blobs");
+        std::fs::set_permissions(&blobs, Permissions::from_mode(shared)).unwrap();
+        let before = files(&folder);
+        assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Exposed));
+        assert_eq!(files(&folder), before);
+        std::fs::set_permissions(&blobs, Permissions::from_mode(0o700)).unwrap();
     }
+}
+
+/// Someone has to change something first, and is told so.
+#[tokio::test]
+async fn a_home_whose_files_the_machine_keeps_from_it_is_denied() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = open(&folder, None, &clock).unwrap();
+    first.lease.release().await.unwrap();
+    for (path, mode) in [("lock", 0o600), ("home.db", 0o600), ("", 0o700)] {
+        let path = folder.join(path);
+        std::fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+        let refused = open(&folder, None, &clock).err();
+        std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+        assert_eq!(refused, Some(OpenError::Denied), "{}", path.display());
+    }
+    assert!(open(&folder, None, &clock).is_ok());
+}
+
+#[tokio::test]
+async fn a_restore_is_declared_until_the_commit_that_did_it() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = admitted(open(&folder, None, &clock).unwrap()).await;
+    first.lease.release().await.unwrap();
+    let [declared, other] = [4, 5].map(|n| RestoreId::mint(1, [n; 10]));
+    let declare = format!("UPDATE server_meta SET restore_marker = '{declared}'");
+    testkit::by_hand(&folder, &declare);
+    let meta = || {
+        let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+        let meta = "SELECT coalesce(restore_marker, ''), coalesce(last_restore_id, ''), \
+                    authority_rev FROM server_meta";
+        file.query_row(meta, [], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .unwrap()
+    };
+    // In a folder and in none.
+    let placed = open(&folder, None, &clock).unwrap();
+    let in_memory = home(&clock).await;
+    testkit::declare_restore(&in_memory.store, declared);
+    for (opening, on_disk) in [(placed, true), (in_memory, false)] {
+        let cap = std::sync::Arc::new(opening.cap);
+        let restores = |id: RestoreId, says: Result<(), StoreError>| {
+            let cap = cap.clone();
+            opening.store.write(Lane::Control, move |tx| {
+                let security = tx.security(&cap);
+                security.run(ADMIT, [("athanor_id", Value::Text("ath_new"))])?;
+                security.restored(id)?;
+                says
+            })
+        };
+        // Another is not the one that is declared.
+        let failed = Err(StoreError::Internal);
+        assert_eq!(restores(other, Ok(())).await, failed);
+        // Whatever comes to nothing leaves it declared, with all it did.
+        let undone = Err(StoreError::Unavailable);
+        assert_eq!(restores(declared, undone.clone()).await, undone);
+        assert_eq!(restores(declared, Ok(())).await, Ok(()));
+        // It is done once.
+        let again = opening.store.write(Lane::Control, move |tx| {
+            let rows = tx.security(&cap).read().one(ADMITTED, ())?;
+            assert_eq!(rows, Some(Num(3)));
+            tx.security(&cap).restored(declared)
+        });
+        assert_eq!(again.await, failed);
+        opening.lease.release().await.unwrap();
+        if on_disk {
+            assert_eq!(meta(), (String::new(), declared.to_string(), 1));
+        }
+    }
+    let next = open(&folder, None, &clock).unwrap();
+    assert_eq!(next.standing, FileStanding::Continued);
+}
+
+/// A file of the release before this one had no blobs.
+#[tokio::test]
+async fn a_file_from_before_an_arca_migration_is_brought_to_it() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = open(&folder, None, &clock).unwrap();
+    note(&first.store, 1).await.unwrap();
+    first.lease.release().await.unwrap();
+    testkit::by_hand(
+        &folder,
+        "DROP TABLE blobs; DROP TABLE storage_reserve;
+         DELETE FROM migrations WHERE domain = 'arca_' AND number = 2",
+    );
+    let next = open(&folder, None, &clock).unwrap();
+    assert_eq!(count(&next.store).await, Ok(Some(Num(1))));
+    assert_eq!(next.store.collect().await, Ok(0));
 }
 
 /// Where the home's folder really is, is for whoever set it up to say.

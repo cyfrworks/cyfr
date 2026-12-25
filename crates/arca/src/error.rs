@@ -15,6 +15,9 @@ pub enum StoreError {
     Timeout,
     /// The disk is full, or the file could not be written.
     Unavailable,
+    /// The disk is nearly full, and what is left is for taking authority
+    /// away (`Lane::Control`).
+    Depleted,
     /// A row of the same key is there, or one it refers to is not.
     Constraint { statement: &'static str },
     /// The file is not what this release wrote.
@@ -29,6 +32,7 @@ impl fmt::Display for StoreError {
             Self::NotOwner => f.write_str("this opening does not hold the home"),
             Self::Timeout => f.write_str("the transaction ran past its time"),
             Self::Unavailable => f.write_str("the store could not be written"),
+            Self::Depleted => f.write_str("the disk has no room to take on more"),
             Self::Constraint { statement } => write!(f, "{statement} met a constraint"),
             Self::Corrupt { statement } => write!(f, "{statement} read what no release wrote"),
             Self::Internal => f.write_str("the transaction failed"),
@@ -51,6 +55,11 @@ impl From<StoreError> for Refusal {
                 Class::Unavailable,
                 "store_unavailable",
                 "The home could not save that just now.",
+            ),
+            StoreError::Depleted => (
+                Class::Unavailable,
+                "storage_depleted",
+                "This home is almost out of disk space.",
             ),
             StoreError::Constraint { .. } => (
                 Class::Conflict,

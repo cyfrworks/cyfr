@@ -8,22 +8,33 @@ mod bench;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use prima::{AthanorId, Generation, HomeId, PersonId, Revision, ScopeId, Seq, SharedThreadId};
+use prima::{
+    AthanorId, Generation, HomeId, PersonId, RestoreId, Revision, ScopeId, Seq, SharedThreadId,
+};
 
 use crate::domain::{DomainSpec, Statements, TableScope};
-use crate::engine::Times;
+use crate::engine::Machine;
 use crate::event::{Consumer, Delivered, OutboxRecord};
 use crate::open::{self, Fault, Terms};
-use crate::store::{OpenError, Opening, Store, WallTime};
+use crate::points::ending;
+use crate::reserve::Marks;
+use crate::store::{OpenError, Opening, Store, WallTime, Workers};
 use crate::tx::{Tx, WriteTx};
 use crate::witness::{Access, AthanorGrant, SeatCheck, SecurityCap, StandingRev};
+
+pub use crate::points::Point;
 
 /// When a test's clock starts.
 pub const EPOCH: WallTime = WallTime(1_789_305_249_602);
 
-/// A clock a test moves by hand.
+/// What a test's home keeps free on the disk of its machine: with less than
+/// this it is depleted, and with twice as much it takes on more again.
+pub const MARK: u64 = 64 * 1024;
+
+/// A machine whose clocks a test moves by hand, and whose disk it fills.
 #[derive(Clone)]
 pub struct Clock(Arc<Hands>);
 
@@ -31,6 +42,7 @@ struct Hands {
     wall: AtomicU64,
     /// Since the machine started. A home's lease goes by it.
     boot: AtomicU64,
+    free: AtomicU64,
 }
 
 impl Clock {
@@ -53,9 +65,15 @@ impl Clock {
         self.advance_ms(ms);
         self.0.boot.fetch_add(ms, Ordering::Relaxed);
     }
+
+    /// Leaves this much of the disk free. A home learns of it at its next
+    /// look (`look_at_disk`).
+    pub fn leave_free(&self, bytes: u64) {
+        self.0.free.store(bytes, Ordering::Relaxed);
+    }
 }
 
-impl Times for Clock {
+impl Machine for Clock {
     fn wall(&self) -> WallTime {
         self.now()
     }
@@ -67,12 +85,17 @@ impl Times for Clock {
     fn boot_id(&self) -> &str {
         "a test's machine"
     }
+
+    fn free(&self, _folder: &Path) -> std::io::Result<u64> {
+        Ok(self.0.free.load(Ordering::Relaxed))
+    }
 }
 
 pub fn clock() -> Clock {
     Clock(Arc::new(Hands {
         wall: AtomicU64::new(EPOCH.0),
         boot: AtomicU64::new(0),
+        free: AtomicU64::new(1 << 40),
     }))
 }
 
@@ -81,10 +104,14 @@ fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]
         home: HomeId::mint([0; 10]),
         floor,
         domains,
-        times: Arc::new(clock.clone()),
+        machine: Arc::new(clock.clone()),
         // A test on a busy machine is slow and not wrong.
         budget: None,
         random: || [0; 10],
+        marks: Marks {
+            mark: MARK,
+            reserve: MARK,
+        },
     }
 }
 
@@ -146,6 +173,31 @@ pub fn by_hand(folder: &Path, sql: &str) {
     let file = rusqlite::Connection::open(folder.join("home.db"));
     let written = file.and_then(|file| file.execute_batch(sql));
     written.expect("the file is a home's");
+}
+
+/// Has the home look at its disk, as it does every few seconds by itself.
+pub fn look_at_disk(store: &Store) {
+    store.0.reserve.look();
+}
+
+/// Has a home of `opening_with_domains` declare the restore `id`, as a file
+/// does that was put back from a snapshot.
+pub fn declare_restore(store: &Store, id: RestoreId) {
+    let Workers::Asker(held) = &store.0.workers else {
+        panic!("a home in a folder is written `by_hand` before it is opened");
+    };
+    let held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    let engine = &held.as_ref().expect("the home is open").engine;
+    let declares = "UPDATE server_meta SET restore_marker = ? WHERE id = 1";
+    let declared = engine.db.run(declares, [id.to_string()]);
+    declared.expect("a home has the row");
+}
+
+/// Ends this process, as a kill does, right before the change `point` or
+/// right after it, once it went past there `passes` times. Nothing of it is
+/// run after: no destructor, and no other thread.
+pub fn die_at(point: Point, after: bool, passes: u32) {
+    ending::set(point, after, passes);
 }
 
 /// The store alone, for a test that needs no Sanctum.

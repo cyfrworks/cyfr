@@ -224,6 +224,7 @@ fn made(sql: &'static str, tables: &'static [Table]) -> Option<String> {
             sql,
         }]),
         tables,
+        exports: &[],
         blobs: &[],
         search: &[],
         statements: &[],
@@ -305,6 +306,140 @@ fn a_table_is_made_as_its_scope_asks() {
             found.as_ref().is_some_and(|found| found.contains(why)),
             "{sql} is refused for {found:?}, not {why}"
         );
+    }
+}
+
+/// What a domain above may refer to is what the one below said it may.
+#[test]
+fn a_table_refers_to_a_key_the_domain_below_exports() {
+    const LOWER: &[Table] = &[table("low_rows", TableScope::Either)];
+    const UPPER: &[Table] = &[table("made_rows", TableScope::Either)];
+    const KEY: Export = Export {
+        table: "low_rows",
+        key: &["scope_id", "n"],
+    };
+    const NAME: Export = Export {
+        key: &["name", "scope_id"],
+        ..KEY
+    };
+    let both = |refers: &str, exports: &[Export]| {
+        let low = DomainSpec {
+            prefix: "low_",
+            after: &[],
+            migrations: kept([Migration {
+                name: "0001_low",
+                sql: "CREATE TABLE low_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+                      name TEXT NOT NULL, PRIMARY KEY (scope_id, n), UNIQUE (scope_id, name)) \
+                      STRICT",
+            }]),
+            tables: LOWER,
+            exports: kept(exports),
+            ..PEOPLE
+        };
+        let sql = format!(
+            "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+             of INTEGER, name TEXT, PRIMARY KEY (scope_id, n), \
+             FOREIGN KEY {refers}) STRICT"
+        );
+        let up = DomainSpec {
+            prefix: "made_",
+            after: &["low_"],
+            migrations: kept([Migration {
+                name: "0001_made",
+                sql: sql.leak(),
+            }]),
+            tables: UPPER,
+            exports: &[],
+            ..low
+        };
+        testkit::unfit(&[
+            DomainSpec {
+                statements: &[],
+                ..low
+            },
+            DomainSpec {
+                statements: &[],
+                ..up
+            },
+        ])
+    };
+    let by_key = "(scope_id, of) REFERENCES low_rows (scope_id, n)";
+    let by_name = "(scope_id, name) REFERENCES low_rows (scope_id, name)";
+    assert_eq!(both(by_key, &[KEY]), None);
+    // One that names no column is to the primary key.
+    assert_eq!(both("(scope_id, of) REFERENCES low_rows", &[KEY]), None);
+    assert_eq!(both(by_name, &[KEY, NAME]), None);
+    for (refers, exports, why) in [
+        (
+            by_key,
+            &[][..],
+            "made_rows: it refers to low_rows (scope_id, n), a key low_",
+        ),
+        (
+            by_name,
+            &[KEY][..],
+            "made_rows: it refers to low_rows (scope_id, name), a key low_",
+        ),
+        (
+            "(scope_id, of) REFERENCES low_rows",
+            &[NAME][..],
+            "made_rows: it refers to low_rows (scope_id, n), a key low_",
+        ),
+        // What is exported is a key, of a table of the domain's own.
+        (
+            by_key,
+            &[Export { key: &["n"], ..KEY }][..],
+            "low_rows: has no key (n)",
+        ),
+        (
+            by_key,
+            &[Export {
+                table: "low_more",
+                ..KEY
+            }][..],
+            "low_more: has no key (scope_id, n)",
+        ),
+    ] {
+        let found = both(refers, exports).unwrap_or_default();
+        assert!(found.starts_with(why), "{refers}: {found}, not {why}");
+    }
+}
+
+/// A column the collector asks what refers to a blob. One it could not ask
+/// would lose what it holds.
+#[test]
+fn a_column_that_keeps_a_blob_is_text_of_a_tenants_table() {
+    const ROWS: &[Table] = &[
+        table("made_rows", TableScope::Either),
+        table("made_places", TableScope::Home),
+    ];
+    let declares = |table: &'static str, column: &'static str| {
+        let spec = DomainSpec {
+            prefix: "made_",
+            after: &[],
+            migrations: kept([Migration {
+                name: "0001_made",
+                sql: "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+                      kept TEXT, bytes BLOB, PRIMARY KEY (scope_id, n)) STRICT; \
+                      CREATE TABLE made_places (kept TEXT NOT NULL PRIMARY KEY) STRICT",
+            }]),
+            tables: ROWS,
+            exports: &[],
+            blobs: kept([(table, column)]),
+            statements: &[],
+            ..PEOPLE
+        };
+        testkit::unfit(&[spec])
+    };
+    assert_eq!(declares("made_rows", "kept"), None);
+    for (table, column) in [
+        ("made_rows", "bytes"),
+        ("made_rows", "gone"),
+        ("made_places", "kept"),
+        ("made_more", "kept"),
+    ] {
+        let why = format!("{table}: has no text {column} of a tenant's that keeps a blob");
+        assert_eq!(declares(table, column), Some(why));
     }
 }
 
@@ -390,6 +525,7 @@ fn a_table_is_of_the_domain_with_the_longest_name_it_begins_with() {
             sql: "CREATE TABLE note_deep_rows (scope_id TEXT NOT NULL PRIMARY KEY) STRICT",
         }],
         tables: &[table("note_deep_rows", TableScope::Either)],
+        exports: &[],
         blobs: &[],
         search: &[],
         statements: &[],
@@ -570,6 +706,65 @@ async fn a_seat_shows_what_is_between_the_person_who_has_it_and_another() {
         let withdraw = [("offer", Value::Integer(1))];
         assert_eq!(to.run(WITHDRAW, withdraw), Ok(Changed(0)));
         assert_eq!(from.run(WITHDRAW, withdraw), Ok(Changed(1)));
+        Ok::<_, StoreError>(())
+    });
+    done.await.unwrap();
+}
+
+/// A table of either kind of scope shows the same statement different rows,
+/// and one that asks who sits there is asked where nobody does.
+#[tokio::test]
+async fn a_seat_is_who_was_seated_and_nobody_where_no_seat_is() {
+    let (athanor, thread, person) = ids();
+    let beside = SharedThreadId::mint(1, [6; 10]);
+    let done = home(&testkit::clock()).await.store;
+    let done = done.write(Lane::Normal, move |tx| {
+        let grant = testkit::athanor(tx, athanor);
+        let mine = tx.athanor(&grant);
+        let whose = PersonId::mint(1, [7; 10]);
+        let seats = [(thread, person), (thread, whose), (beside, person)];
+        let seats = seats.map(|(thread, person)| testkit::seated(tx, thread, person));
+        let [here, theirs, there] = seats.each_ref().map(|seat| tx.shared(seat));
+        add(&mine, 1, "mine")?;
+        add(&here, 2, "ours")?;
+        add(&there, 3, "beside")?;
+        let said = |rows: &arca::SharedTx<'_, '_>| {
+            let who: Vec<Body> = rows.many(SEATED, ())?;
+            let which: Vec<Num> = rows.many(SEATED, ())?;
+            Ok::<_, StoreError>((which, who))
+        };
+        let expected = |number, who: PersonId| Ok((vec![Num(number)], vec![Body(who.to_string())]));
+        // Two of one thread see one row, each as themselves, and one who
+        // sits in two sees that of each.
+        assert_eq!(said(&here), expected(2, person));
+        assert_eq!(said(&theirs), expected(2, whose));
+        assert_eq!(said(&there), expected(3, person));
+        // Nobody sits in an athanor. It is not taken for nobody's rows.
+        let missing = mine.many::<_, Num>(SEATED, ());
+        assert_eq!(missing, Err(StoreError::Internal));
+        // Nor does its owner say that they do, or another that they are it.
+        let me = person.to_string();
+        let forged = [("seat", Value::Text(&me))];
+        assert_eq!(
+            mine.many::<_, Num>(SEATED, forged),
+            Err(StoreError::Internal)
+        );
+        assert_eq!(
+            theirs.many::<_, Num>(SEATED, forged),
+            Err(StoreError::Internal)
+        );
+        // A thread's rows are neither changed from beside nor from an
+        // athanor.
+        for number in [1, 2, 3] {
+            let own = |of| Ok(Changed(u64::from(number == of)));
+            let edit = [
+                ("seq", Value::Integer(number)),
+                ("body", Value::Text("changed")),
+            ];
+            assert_eq!(mine.run(EDIT, edit), own(1));
+            assert_eq!(theirs.run(EDIT, edit), own(2));
+            assert_eq!(there.run(EDIT, edit), own(3));
+        }
         Ok::<_, StoreError>(())
     });
     done.await.unwrap();

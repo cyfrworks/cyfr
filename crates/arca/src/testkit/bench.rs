@@ -333,6 +333,7 @@ mod tests {
             name: "try_rows",
             scope: TableScope::Either,
         }],
+        exports: &[],
         blobs: &[],
         search: &[],
         statements: &[query("ROWS", "SELECT t.seq FROM own_try_rows t")],

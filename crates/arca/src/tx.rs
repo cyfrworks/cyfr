@@ -42,6 +42,89 @@
 //! }
 //! ```
 //!
+//! A thread's rows are no different, neither to write:
+//!
+//! ```
+//! # use arca::{SeatCheck, SharedTx, WriteTx};
+//! fn open<'t, 'x>(tx: &'t WriteTx<'x>, seat: &SeatCheck<'x>) -> SharedTx<'t, 'x> {
+//!     tx.shared(seat)
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use arca::{SeatCheck, SharedTx, WriteTx};
+//! fn keep<'x>(tx: &WriteTx<'x>, seat: &SeatCheck<'x>) -> SharedTx<'static, 'x> {
+//!     tx.shared(seat)
+//! }
+//! ```
+//!
+//! nor to read, and neither is what the transaction itself answers with:
+//!
+//! ```compile_fail
+//! # use arca::{ReadTx, SeatCheck, SharedRead};
+//! fn keep<'x>(tx: &ReadTx<'x>, seat: &SeatCheck<'x>) -> SharedRead<'static, 'x> {
+//!     tx.shared(seat)
+//! }
+//! ```
+//!
+//! ```
+//! # use arca::{AthanorGrant, ScopedRead, WriteTx};
+//! fn in_one<T>(_transaction: impl for<'x> FnOnce(&WriteTx<'x>) -> T) {}
+//! fn ends(enter: for<'x> fn(&WriteTx<'x>) -> AthanorGrant<'x>) {
+//!     in_one(move |tx| tx.athanor(&enter(tx)).scope());
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use arca::{AthanorGrant, ScopedRead, WriteTx};
+//! fn in_one<T>(_transaction: impl for<'x> FnOnce(&WriteTx<'x>) -> T) {}
+//! fn leaks(enter: for<'x> fn(&WriteTx<'x>) -> AthanorGrant<'x>) {
+//!     in_one(move |tx| tx.athanor(&enter(tx)));
+//! }
+//! ```
+//!
+//! A snapshot writes nothing:
+//!
+//! ```
+//! # use arca::{AthanorTx, Change, Domain, ScopedTx, StoreError};
+//! fn change<D: Domain>(rows: &AthanorTx<'_, '_>, of: &'static Change<D>) -> Result<(), StoreError> {
+//!     rows.run(of, ()).map(drop)
+//! }
+//! ```
+//!
+//! ```compile_fail,E0599
+//! # use arca::{AthanorRead, Change, Domain, ScopedTx, StoreError};
+//! fn change<D: Domain>(rows: &AthanorRead<'_, '_>, of: &'static Change<D>) -> Result<(), StoreError> {
+//!     rows.run(of, ()).map(drop)
+//! }
+//! ```
+//!
+//! and what deletes an erased scope neither reads it nor writes:
+//!
+//! ```
+//! # use arca::{Domain, PurgeTx, Purged, StoreError};
+//! fn erase<D: Domain>(gone: &PurgeTx<'_, '_>) -> Result<Purged, StoreError> {
+//!     gone.rows::<D>(100)
+//! }
+//! ```
+//!
+//! ```compile_fail,E0599
+//! # use arca::{Domain, PurgeTx, Query, Record, ScopedRead, StoreError};
+//! fn look<D: Domain, R: Record>(
+//!     gone: &PurgeTx<'_, '_>,
+//!     of: &'static Query<D>,
+//! ) -> Result<Vec<R>, StoreError> {
+//!     gone.many(of, ())
+//! }
+//! ```
+//!
+//! ```compile_fail,E0599
+//! # use arca::{Change, Domain, PurgeTx, ScopedTx, StoreError};
+//! fn change<D: Domain>(gone: &PurgeTx<'_, '_>, of: &'static Change<D>) -> Result<(), StoreError> {
+//!     gone.run(of, ()).map(drop)
+//! }
+//! ```
+//!
 //! The security tables are opened by Sanctum's capability alone:
 //!
 //! ```
@@ -61,13 +144,14 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 
-use prima::{PersonId, ScopeId, Seq};
+use prima::{PersonId, RestoreId, ScopeId, Seq};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::domain::{Change, Domain, Query};
 use crate::engine::{Engine, Place};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
+use crate::objects::Object;
 use crate::store::{OpeningId, WallTime};
 use crate::witness::{AthanorGrant, Brand, PurgeCap, SeatCheck, SecurityCap};
 
@@ -181,6 +265,8 @@ pub struct WriteTx<'x> {
     /// What to tell and to signal once it commits.
     told: RefCell<Vec<Tell>>,
     raised: RefCell<Vec<Head>>,
+    /// What it published. It commits if a row refers to each.
+    published: RefCell<Vec<Object>>,
     _brand: Brand<'x>,
 }
 
@@ -196,15 +282,20 @@ impl<'x> WriteTx<'x> {
     pub(crate) fn begin(engine: &'x Engine) -> Self {
         Self {
             engine,
-            now: engine.times.wall(),
+            now: engine.machine.wall(),
             told: RefCell::default(),
             raised: RefCell::default(),
+            published: RefCell::default(),
             _brand: PhantomData,
         }
     }
 
     pub(crate) fn engine(&self) -> &'x Engine {
         self.engine
+    }
+
+    pub(crate) fn published(&self) -> Vec<Object> {
+        self.published.borrow().clone()
     }
 
     /// What is owed once it has committed.
@@ -217,7 +308,7 @@ impl<'x> ReadTx<'x> {
     pub(crate) fn begin(engine: &'x Engine) -> Self {
         Self {
             engine,
-            now: engine.times.wall(),
+            now: engine.machine.wall(),
             _brand: PhantomData,
         }
     }
@@ -290,6 +381,22 @@ impl<'x> WriteTx<'x> {
         let seq = self.engine.emit(scope, record, self.now)?;
         self.raise(Head::of(record.kind));
         Ok(seq)
+    }
+
+    fn publish(
+        &self,
+        scope: ScopeId,
+        staged: &StagedBlob,
+        holder: &HolderId,
+        charge: &Charge,
+    ) -> Result<BlobRef, StoreError> {
+        if charge.payer() != staged.payer {
+            let why = "it was staged for another payer";
+            return Err(crate::db::defect("blobs", why));
+        }
+        let blob = self.engine.publish(scope, staged, holder, self.now)?;
+        self.published.borrow_mut().push((scope, blob.digest));
+        Ok(blob)
     }
 }
 
@@ -404,6 +511,10 @@ pub trait ScopedTx: ScopedRead {
     /// Tells whoever watches `head` to look again, once this commits.
     fn signal(&self, head: Head);
 
+    /// Has `held_by` hold what was staged, charged to whoever `charge` is.
+    /// The same transaction writes the digest into a column its domain
+    /// declared in `blobs { … }`: one that does not is undone. A holder that
+    /// holds the same bytes already goes on holding them once.
     fn publish_blob(
         &self,
         staged: StagedBlob,
@@ -411,6 +522,10 @@ pub trait ScopedTx: ScopedRead {
         charge: Charge,
     ) -> Result<BlobRef, StoreError>;
 
+    /// Lets go of all `held_by` holds in this scope, and of what it was
+    /// charged. The bytes stay for as long as another holds the same. One
+    /// whose row is deleted without this is let go of by the collector, but
+    /// not before nothing of the scope refers to the same bytes.
     fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError>;
 }
 
@@ -650,15 +765,15 @@ macro_rules! scoped_tx {
 
             fn publish_blob(
                 &self,
-                _staged: StagedBlob,
-                _held_by: HolderId,
-                _charge: Charge,
+                staged: StagedBlob,
+                held_by: HolderId,
+                charge: Charge,
             ) -> Result<BlobRef, StoreError> {
-                todo!()
+                self.tx.publish(self.scope, &staged, &held_by, &charge)
             }
 
-            fn release_blob(&self, _held_by: HolderId) -> Result<(), StoreError> {
-                todo!()
+            fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
+                self.tx.engine.let_go(self.scope, &held_by)
             }
         }
     )+};
@@ -729,6 +844,16 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
 
     pub fn signal(&self, head: Head) {
         self.tx.raise(head);
+    }
+
+    /// Says that what the restore `id` had to take away is taken away: the
+    /// home does not declare it any more, and remembers it as its last. It
+    /// is the last statement of the transaction that did that, so the next
+    /// opening finds either all of it done or the restore still declared.
+    ///
+    /// It fails unless the home declares this very restore.
+    pub fn restored(&self, id: RestoreId) -> Result<(), StoreError> {
+        self.tx.engine.restored(id)
     }
 }
 

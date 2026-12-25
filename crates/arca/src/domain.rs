@@ -30,6 +30,14 @@ pub struct Table {
     pub scope: TableScope,
 }
 
+/// A key of a table that the tables of domains above may refer to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Export {
+    pub table: &'static str,
+    /// Its primary key, or another that no two rows share.
+    pub key: &'static [&'static str],
+}
+
 /// A full-text index over one column of a tenant's table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchIndex {
@@ -55,7 +63,13 @@ pub trait Domain: Send + Sync + 'static {
     const AFTER: &'static [&'static str];
     const MIGRATIONS: &'static [Migration];
     const TABLES: &'static [Table];
-    /// The columns that keep a blob alive, each a table and a column.
+    /// The keys a domain above may refer to with a foreign key. It is what
+    /// this one holds still for others: a key that is not here may change.
+    /// Nothing else of a table is another domain's, and no statement of
+    /// another reads one.
+    const EXPORTS: &'static [Export] = &[];
+    /// The columns that keep a blob alive, each a table of a tenant and a
+    /// column of the blob's digest as text.
     const BLOBS: &'static [(&'static str, &'static str)];
     const SEARCH: &'static [SearchIndex];
 }
@@ -152,6 +166,7 @@ pub struct DomainSpec {
     pub after: &'static [&'static str],
     pub migrations: &'static [Migration],
     pub tables: &'static [Table],
+    pub exports: &'static [Export],
     pub blobs: &'static [(&'static str, &'static str)],
     pub search: &'static [SearchIndex],
     pub statements: &'static [Statement],
@@ -167,6 +182,7 @@ impl DomainSpec {
             after: D::AFTER,
             migrations: D::MIGRATIONS,
             tables: D::TABLES,
+            exports: D::EXPORTS,
             blobs: D::BLOBS,
             search: D::SEARCH,
             statements: D::ALL,
@@ -196,6 +212,7 @@ impl DomainSpec {
 ///     AquaTables, prefix = "aqua_", after = ["sanctum_"];
 ///     migrations = "migrations/";
 ///     tables { aqua_messages: Either, aqua_threads: Athanor }
+///     exports { aqua_threads (athanor_id, thread_id) }
 ///     blobs { aqua_messages.body_blob }
 ///     search { aqua_messages_fts = fts5 over aqua_messages (body) }
 /// }
@@ -206,6 +223,7 @@ macro_rules! domain {
         $domain:ident, prefix = $prefix:literal, after = [$($after:literal),* $(,)?];
         migrations = "migrations/";
         tables { $($table:ident: $scope:ident),* $(,)? }
+        $(exports { $($export:ident ($($key:ident),+ $(,)?)),* $(,)? })?
         $(blobs { $($blob_table:ident.$blob_column:ident),* $(,)? })?
         $(search { $($index:ident = fts5 over $over:ident ($column:ident)),* $(,)? })?
     ) => {
@@ -218,6 +236,10 @@ macro_rules! domain {
                 name: stringify!($table),
                 scope: $crate::TableScope::$scope,
             }),*];
+            const EXPORTS: &'static [$crate::Export] = &[$($($crate::Export {
+                table: stringify!($export),
+                key: &[$(stringify!($key)),+],
+            }),*)?];
             const BLOBS: &'static [(&'static str, &'static str)] =
                 &[$($((stringify!($blob_table), stringify!($blob_column))),*)?];
             const SEARCH: &'static [$crate::SearchIndex] = &[$($($crate::SearchIndex {
