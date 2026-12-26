@@ -25,6 +25,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -607,5 +608,61 @@ func TestWhatIsWrittenDownIsTheDaemonsOwn(t *testing.T) {
 	}
 	if !hosttest.Gone(is.PID) {
 		t.Error("it stopped, and its home is there still")
+	}
+}
+
+// Each home's Locus is made with it, runs beside it, and goes with it.
+func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
+	t.Parallel()
+	root, engine := daemons(t), locustest.New(t)
+	profiles := t.TempDir()
+	for _, name := range []string{"guard.json", "keeper.json"} {
+		if err := os.WriteFile(filepath.Join(profiles, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := must(t, root, "--locus", "cyfr-locus", "--locus-profiles", profiles, "--engine", engine.Socket)
+	id, _ := creates(t, root, "home.example")
+	if networks, volumes := engine.Kept(); networks != 1 || volumes != 3 {
+		t.Errorf("there are %d networks and %d volumes", networks, volumes)
+	}
+	key, err := os.ReadFile(filepath.Join(root, "homes", id, "locus.keys"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, status := d.ask("home.example"); status != http.StatusOK {
+		t.Errorf("it answered %d", status)
+	}
+	eventually(t, "its Locus runs", func() bool { return len(engine.Containers()) == 2 })
+	// It ends with the node, and before it.
+	said := d.ends(d.terminate)
+	if left := engine.Containers(); len(left) != 0 {
+		t.Errorf("there is %v", left)
+	}
+	if secret := strings.TrimSpace(string(key)); strings.Contains(said, secret) {
+		t.Errorf("its key is in\n%s", said)
+	}
+	if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "programs  /var/lib/volumes/cyfr-"+id+"-homes") {
+		t.Errorf("a snapshot is of\n%s", parts)
+	}
+	does(t, root, "home", "remove", id)
+	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
+		t.Errorf("there are %d networks and %d volumes", networks, volumes)
+	}
+	// An engine that is not there is in no home's way.
+	engine.Hang(true)
+	d = must(t, root, "--engine", "/none", "--locus", "cyfr-locus", "--locus-profiles", profiles)
+	if _, said, exit := types(t, root, "home", "create", "--address", "https://home.example"); exit != operator.NotDone || !strings.Contains(said, "Locus") {
+		t.Errorf("a home is made without its Locus with %d: %s", exit, said)
+	}
+	d.ends(d.terminate)
+}
+
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never: " + what)
+		}
 	}
 }

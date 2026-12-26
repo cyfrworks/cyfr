@@ -17,6 +17,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -47,12 +48,15 @@ type hosting struct {
 	rows *store.Store
 	// made are the certificates that a CA made, or nil.
 	made *route.ACME
+	// loci are the homes' Loci, or nil.
+	loci *locus.Loci
+	says *slog.Logger
 }
 
 // opens is the homes under the root, once nothing is left running of them.
 // alone is an operator's command, and not a node that serves.
 func opens(ctx context.Context, o options, alone bool, says *slog.Logger) (h *hosting, err error) {
-	h = &hosting{}
+	h = &hosting{says: says}
 	if h.rows, err = store.New(databaseOf(o.root)); err != nil {
 		return nil, err
 	}
@@ -65,6 +69,16 @@ func opens(ctx context.Context, o options, alone bool, says *slog.Logger) (h *ho
 		if o.host.Groups, err = cgroup.Open(""); err != nil {
 			return nil, fmt.Errorf("the homes' processes are to have groups of their own: %w", err)
 		}
+	}
+	if o.locus.Image != "" {
+		o.locus.Log = says
+		if err := o.locus.Read(o.profiles); err != nil {
+			return nil, err
+		}
+		if h.loci, err = locus.New(o.locus); err != nil {
+			return nil, err
+		}
+		o.host.Islands = h.loci
 	}
 	if o.mode == terminate && o.certificate == "" {
 		h.made = &route.ACME{
@@ -91,8 +105,22 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
-// close is the end of it, once the node has stopped.
-func (h *hosting) close() error { return h.rows.Close() }
+// settleWithin is how long the homes' Loci have to end once every home has:
+// as long as one of them may take, and a while.
+const settleWithin = time.Minute
+
+// close is the end of it, once the node has stopped. A Locus that is there
+// still is the next node's to end, which finds it.
+func (h *hosting) close() error {
+	if h.loci != nil {
+		within, done := context.WithTimeout(context.Background(), settleWithin)
+		defer done()
+		if err := h.loci.Settle(within); err != nil {
+			h.says.Error("the homes have closed", "why", err)
+		}
+	}
+	return h.rows.Close()
+}
 
 // serve serves the homes under the root until it is told to stop, and then
 // closes them all. listening is told where it does.

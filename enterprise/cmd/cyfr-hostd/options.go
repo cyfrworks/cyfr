@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/acme"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 )
 
@@ -43,6 +44,10 @@ type options struct {
 	open             int
 	users            homes.Users
 	host             homes.Host
+	// locus is what each home has a Locus by, whose image is empty where none
+	// has one. profiles is the folder of what its containers are held by.
+	locus    locus.Config
+	profiles string
 }
 
 // read is what serve is started with. What is wrong with it is said.
@@ -67,6 +72,12 @@ func read(args []string, says io.Writer) (options, error) {
 	flags.DurationVar(&o.quiet, "quiet", homes.Quiet, "how long a home rests before it is closed")
 	flags.IntVar(&o.users.First, "first-user", o.users.First, "the first `number` of the homes' users")
 	flags.IntVar(&o.users.Last, "last-user", o.users.Last, "the last `number` of the homes' users")
+	flags.StringVar(&o.locus.Image, "locus", "", "the `image` that each home has a Locus of its own by (default: none has one, and runs nothing)")
+	flags.StringVar(&o.profiles, "locus-profiles", "/usr/local/share/cyfr/locus", "the `folder` of guard.json and keeper.json, their seccomp profiles, and of apparmor-profile, the name of the keeper's")
+	flags.TextVar(&o.locus.Net, "locus-net", netip.MustParsePrefix("10.212.0.0/16"), "the private `network` that each home's Locus has eight addresses of")
+	flags.IntVar(&o.locus.Processors, "locus-processors", 4, "how many processors one home's Locus may keep busy")
+	flags.StringVar(&o.locus.Engine.Socket, "engine", "/var/run/docker.sock", "the `socket` of the container engine")
+	work := flags.Int64("locus-memory", 4096, "how much memory one home's Locus may have, in `MiB`")
 	memory := flags.Int64("home-memory", o.host.HomeLimits.Memory>>20, "how much memory a home's process may have, in `MiB`")
 	refuse := func(why string) (options, error) {
 		fmt.Fprintln(says, "cyfr-hostd: "+why)
@@ -110,10 +121,14 @@ func read(args []string, says io.Writer) (options, error) {
 		return refuse("--most-open and --quiet are more than nothing")
 	case *memory < 64 || *memory > 1<<30:
 		return refuse("--home-memory is 64 MiB at the least")
+	case *work < 1024 || *work > 1<<30 || o.locus.Processors < 1:
+		return refuse("--locus-memory is 1024 MiB at the least, and --locus-processors one")
+	case !filepath.IsAbs(o.profiles) || !filepath.IsAbs(o.locus.Engine.Socket):
+		return refuse("--locus-profiles and --engine are paths from the root")
 	case users != nil:
 		return refuse("--first-user and --last-user: " + users.Error())
 	}
-	o.root, o.host.HomeLimits.Memory = filepath.Clean(o.root), *memory<<20
+	o.root, o.host.HomeLimits.Memory, o.locus.Memory = filepath.Clean(o.root), *memory<<20, *work<<20
 	return o, nil
 }
 

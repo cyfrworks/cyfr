@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
@@ -227,6 +229,80 @@ func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
 	}
 	if got, _, err := n.Ask("GET", home.Host, "/", nil); err != nil || got.StatusCode != 421 {
 		t.Errorf("its name is answered with %v, %v", got, err)
+	}
+}
+
+// islands are Loci that are written down and not there.
+type islands struct {
+	mu   sync.Mutex
+	did  []string
+	none bool
+}
+
+const islandSecret = "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f"
+
+func (i *islands) does(what string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.did = append(i.did, what)
+	return nil
+}
+
+func (i *islands) Make(context.Context, store.Home) error   { return i.does("make") }
+func (i *islands) Unmake(context.Context, store.Home) error { return i.does("unmake") }
+func (i *islands) Begin(store.Home)                         { _ = i.does("begin") }
+func (i *islands) End(store.Home)                           { _ = i.does("end") }
+func (i *islands) Kept(_ context.Context, home store.Home) (string, error) {
+	return "/volumes/" + home.ID, nil
+}
+func (i *islands) Endpoint(store.Home) (*control.Locus, error) {
+	if i.none {
+		return nil, nil
+	}
+	return &control.Locus{
+		Worker: "http://10.212.0.2:4200", Service: "wrk_locus", HostAPI: "http://10.212.0.1:4300", HostBind: "10.212.0.1:4300", Secret: islandSecret,
+	}, nil
+}
+
+func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
+	t.Parallel()
+	is := new(islands)
+	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands = is })
+	home := n.Homes[0]
+	if got := n.ask(home.Host, "/"); got.Locus != "http://10.212.0.2:4200" {
+		t.Errorf("it is told that its Locus is at %q", got.Locus)
+	}
+	if err := n.close(home); err != nil {
+		t.Error(err)
+	}
+	// Without one it opens too.
+	is.none = true
+	if got := n.ask(home.Host, "/"); got.Locus != "" {
+		t.Errorf("it is told that its Locus is at %q", got.Locus)
+	}
+	// Its operator asks it for a link, and nothing of it is started for that.
+	if _, err := n.SetupLink(t.Context(), home.ID); err != nil {
+		t.Error(err)
+	}
+	if parts, err := n.Parts(t.Context()); err == nil {
+		t.Errorf("a snapshot is of %+v", parts)
+	}
+	if err := n.Bar(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if parts, err := n.Parts(t.Context()); err != nil || parts[0].Kept != "/volumes/"+home.ID {
+		t.Errorf("a snapshot is of %+v, %v", parts, err)
+	}
+	if want := []string{"make", "begin", "end", "begin", "end"}; !slices.Equal(is.did, want) {
+		t.Errorf("it did %v, and not %v", is.did, want)
+	}
+	if strings.Contains(n.Log.String(), islandSecret) {
+		t.Error("its secret is written down")
+	}
+	for _, name := range []string{"hostd.db", "hostd.db-wal"} {
+		if text, err := os.ReadFile(filepath.Join(n.Root, name)); err != nil || strings.Contains(string(text), islandSecret) {
+			t.Errorf("its secret is in %s, %v", name, err)
+		}
 	}
 }
 
