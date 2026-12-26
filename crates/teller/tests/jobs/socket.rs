@@ -273,6 +273,41 @@ fn a_message_of_an_opening_that_ended_is_not_sent() {
     });
 }
 
+/// Nothing more passes over a socket of an opening before the last one,
+/// though neither end says a word.
+#[test]
+fn a_socket_ends_with_the_opening_that_asked_for_it() {
+    run(async {
+        let authority = Authority::new();
+        let server = platform(&authority, |mut stream| async move {
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let mut client = opened(&rig).await;
+        // The same opening, greeting again.
+        rig.open(1).await;
+        client.say(Frame::Data(vec![0])).await;
+        assert!(!server.did.await.unwrap().1, "it is still passed on");
+
+        let server = platform(&authority, |mut stream| async move {
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let mut client = opened(&rig).await;
+        rig.open(2).await;
+        assert_eq!(
+            client.hear_refusal().await,
+            (TellerRefusal::StaleGeneration, true)
+        );
+        assert!(
+            server.did.await.unwrap().1,
+            "and the platform is hung up on"
+        );
+    });
+}
+
 /// Its status is all that is told of an answer that opens nothing.
 #[test]
 fn a_platform_that_does_not_open_says_why() {

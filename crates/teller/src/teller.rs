@@ -15,7 +15,7 @@ use prima::teller::{
 };
 use prima::{Generation, HomeId};
 use tokio::net::UnixStream;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::time::{Instant, timeout};
 
 use crate::document::Document;
@@ -59,6 +59,9 @@ pub(crate) struct Teller {
     pub(crate) policy: Policy,
     warm: Mutex<Option<Warm>>,
     sessions: Semaphore,
+    /// The last opening greeted, for the masks and sockets of those before
+    /// it.
+    served: watch::Sender<Option<Generation>>,
     pub(crate) refreshes: Refreshes,
     /// Where a test's upstream is (`testkit::Handed::open`).
     #[cfg(feature = "testkit")]
@@ -134,6 +137,7 @@ impl Teller {
             policy,
             warm: Mutex::new(None),
             sessions: Semaphore::new(MAX_SESSIONS),
+            served: watch::Sender::new(None),
             refreshes: Refreshes::default(),
             #[cfg(feature = "testkit")]
             upstream: None,
@@ -216,6 +220,24 @@ impl Teller {
         Ok(())
     }
 
+    /// Does `job`, a mask or a socket that an opening's own check let in,
+    /// until it is over or a later opening is greeted.
+    async fn while_served<T>(
+        &self,
+        generation: Generation,
+        job: impl Future<Output = Result<T, Ended>>,
+    ) -> Result<T, Ended> {
+        let mut served = self.served.subscribe();
+        // The last greeting is looked at first: one that came between the
+        // job's own check and this is not missed.
+        let is_over = served.wait_for(|last| last.is_some_and(|last| generation < last));
+        tokio::select! {
+            biased;
+            _ = is_over => Err(TellerRefusal::StaleGeneration.into()),
+            done = job => done,
+        }
+    }
+
     /// The credential an envelope holds, for a job of an opening that is
     /// still served.
     pub(crate) fn opened(
@@ -250,7 +272,12 @@ impl Teller {
     ) -> Result<(Option<Generation>, IntakeKey), TellerRefusal> {
         self.with_keys(|folder, warm| {
             let floor = match opening {
-                Some(generation) => warm.floor.raise(folder, home, generation)?,
+                Some(generation) => {
+                    let floor = warm.floor.raise(folder, home, generation)?;
+                    // Under the lock, so that no earlier one is told last.
+                    self.served.send_replace(Some(generation));
+                    floor
+                }
                 None => warm.floor.probe(home)?,
             };
             // A key that could not be replaced is given out a while longer.
@@ -423,7 +450,10 @@ impl Teller {
             Job::Mask {
                 generation,
                 disclosed,
-            } => self.mask(home, generation, &disclosed, entry).await,
+            } => {
+                let masked = self.mask(home, generation, &disclosed, entry);
+                self.while_served(generation, masked).await
+            }
             Job::Verify {
                 generation,
                 binding,
@@ -458,7 +488,8 @@ impl Teller {
                     message,
                     timeout_ms,
                 };
-                self.socket(home, &job, entry, sent).await
+                let relayed = self.socket(home, &job, entry, sent);
+                self.while_served(generation, relayed).await
             }
         }
     }
@@ -472,4 +503,38 @@ pub(crate) async fn within<T>(
     timeout(Duration::from_millis(ms), job)
         .await
         .unwrap_or(Err(TellerRefusal::Timeout.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Scratch, home, opening};
+
+    /// A later opening is greeted between a session's own check and its
+    /// first turn, or in the middle of it: either way it is over.
+    #[tokio::test]
+    async fn a_session_never_outlives_its_opening() {
+        let scratch = Scratch::new();
+        let teller = Teller::new(scratch.folder(), Policy::nothing_more());
+        let greeted = |generation| teller.hello(home(), Some(opening(generation))).unwrap();
+        let endless = || std::future::pending::<Result<(), Ended>>();
+        let within = Duration::from_secs(5);
+        let ended = |it| matches!(it, Ok(Err(Ended::Refused(TellerRefusal::StaleGeneration))));
+
+        greeted(1);
+        assert!(teller.admits(home(), opening(1)).is_ok());
+        greeted(2);
+        let session = teller.while_served(opening(1), endless());
+        assert!(ended(timeout(within, session).await));
+
+        let session = teller.while_served(opening(2), endless());
+        tokio::pin!(session);
+        let a_while = Duration::from_millis(20);
+        // A greeting that raises nothing, and one that is refused.
+        greeted(2);
+        assert!(teller.hello(home(), Some(opening(1))).is_err());
+        assert!(timeout(a_while, &mut session).await.is_err());
+        greeted(3);
+        assert!(ended(timeout(within, session).await));
+    }
 }

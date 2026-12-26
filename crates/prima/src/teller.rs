@@ -581,6 +581,7 @@ pub const INJECT_WITHIN_MS: u64 = 30_000;
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 
 /// The opening a `hello` raises the floor to. Without one it is a probe.
+/// The masks and sockets an earlier opening still has are refused there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Opening {

@@ -364,6 +364,36 @@ fn as_many_masks_as_may_be_open_leave_room_for_every_other_job() {
     });
 }
 
+/// The home was opened again: what the opening before it still has masked is
+/// over, wherever it stood, and gives its place back.
+#[test]
+fn a_mask_ends_with_the_opening_that_asked_for_it() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        let mut open = Vec::new();
+        for _ in 0..32 {
+            open.push(mask(&rig, &held).await);
+        }
+        rig.open(1).await;
+        open[0].say(Frame::Data(b"as before".to_vec())).await;
+        assert_eq!(piece(&mut open[0]).await, b"as before");
+
+        rig.open(2).await;
+        for client in &mut open {
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::StaleGeneration, false)
+            );
+        }
+        let of_the_last = Job::Mask {
+            generation: opening(2),
+            disclosed: vec![held],
+        };
+        assert_eq!(rig.ask(of_the_last).await, Answer::Masking);
+    });
+}
+
 /// A teller that was started since masks as the one before it did.
 #[test]
 fn a_mask_is_made_of_the_envelopes_alone() {
