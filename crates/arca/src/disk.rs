@@ -105,6 +105,19 @@ pub(crate) fn file(path: &Path) -> io::Result<File> {
     }
 }
 
+/// A handle by which this process may have locked a file. It lets go of the
+/// lock as it goes, and not only of the handle: a process that was started
+/// meanwhile has the same one until it runs its own program, and would keep
+/// the lock for as long.
+struct Locking(File);
+
+impl Drop for Locking {
+    fn drop(&mut self) {
+        // One that cannot be let go of goes with the last handle.
+        let _ = self.0.unlock();
+    }
+}
+
 /// The lock of a home's folder. Whoever holds the file that has its name has
 /// the folder, and lets go of it when the process ends, however it does.
 ///
@@ -115,7 +128,7 @@ pub(crate) fn file(path: &Path) -> io::Result<File> {
 /// knows that the last holder is gone.
 pub(crate) struct Lock {
     path: PathBuf,
-    file: File,
+    file: Locking,
     held: bool,
 }
 
@@ -126,8 +139,8 @@ impl Lock {
     /// Holds the lock of the home in `folder` if nobody else does.
     pub(crate) fn of(folder: &Path) -> io::Result<Self> {
         let path = folder.join("lock");
-        let file = file(&path)?;
-        let held = file.try_lock().is_ok();
+        let file = Locking(file(&path)?);
+        let held = file.0.try_lock().is_ok();
         Ok(Self { path, file, held })
     }
 
@@ -135,7 +148,7 @@ impl Lock {
     /// replaced meanwhile says nothing of who has the home now.
     pub(crate) fn holds(&self) -> bool {
         let same = |now: Metadata| {
-            let own = self.file.metadata();
+            let own = self.file.0.metadata();
             own.is_ok_and(|own| (own.dev(), own.ino()) == (now.dev(), now.ino()))
         };
         self.held && self.path.metadata().is_ok_and(same)
@@ -147,8 +160,8 @@ impl Lock {
         let folder = self.path.parent().unwrap_or(&self.path);
         let part = folder.join(LOCK_PART);
         delete(&part, Point::Clear)?;
-        let own = file(&part)?;
-        own.try_lock().map_err(io::Error::from)?;
+        let own = Locking(file(&part)?);
+        own.0.try_lock().map_err(io::Error::from)?;
         let named = alone(folder, || name(&part, &self.path, Point::LockTaken))?;
         // Someone who had the lock is at what comes with it still.
         named.ok_or(ErrorKind::WouldBlock)?;
@@ -178,10 +191,10 @@ const PATIENCE: Duration = Duration::from_millis(250);
 /// Runs `work` while nobody else runs any on `folder`, which its own handle
 /// says, whichever file is its lock. None if someone does for too long.
 fn alone<T>(folder: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
-    let handle = File::open(folder)?;
+    let handle = Locking(File::open(folder)?);
     let until = Instant::now() + PATIENCE;
     loop {
-        match handle.try_lock() {
+        match handle.0.try_lock() {
             Ok(()) => return work().map(Some),
             Err(TryLockError::WouldBlock) if Instant::now() < until => {
                 thread::sleep(Duration::from_millis(1));
@@ -331,12 +344,33 @@ mod tests {
         assert!(second.holds() && !first.holds());
         drop(first);
         // It is held, and is not the home's.
-        early.held = early.file.try_lock().is_ok();
+        early.held = early.file.0.try_lock().is_ok();
         assert!(early.held && !early.holds());
         assert!(!Lock::of(&home.0).unwrap().holds());
         // The one that has it lets go of it as it goes.
         drop(second);
         assert!(Lock::of(&home.0).unwrap().holds());
+    }
+
+    /// A process that is being started has every handle of the one that starts
+    /// it, until it runs its own program.
+    #[test]
+    fn a_lock_is_let_go_of_though_another_process_has_its_handle() {
+        let name = format!("arca-inherited-{}", std::process::id());
+        let home = Home(std::env::temp_dir().join(name));
+        folder(&home.0).unwrap();
+        let first = Lock::of(&home.0).unwrap();
+        assert!(first.holds());
+        // What a fork copies is the handle and not the lock, as this does.
+        let inherited = first.file.0.try_clone().unwrap();
+        drop(first);
+        let mut second = Lock::of(&home.0).unwrap();
+        assert!(second.holds());
+        // Nor is one kept that never got its place.
+        let replaced = second.replace();
+        assert!(replaced.is_ok() && second.holds());
+        drop(inherited);
+        assert!(second.holds());
     }
 
     /// Whichever comes first is through before the other begins.
