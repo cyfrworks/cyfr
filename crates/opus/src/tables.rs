@@ -37,6 +37,7 @@ arca::domain! {
         opus_sessions: Athanor,
         opus_attached: Home,
         opus_tool_servers: Athanor,
+        opus_file_trees: Athanor,
         opus_files: Athanor,
         opus_file_offers: Shared,
         opus_file_receipts: Athanor,
@@ -309,6 +310,77 @@ arca::statements! { OpusTables;
     READ_TO = query "SELECT r.boot, r.seen FROM opus_usage_reports r WHERE r.role = :role";
     ADD_REPORT = insert opus_usage_reports (role, boot, seen);
     SET_REPORT = update opus_usage_reports set "boot = :boot, seen = :seen" where "role = :role";
+
+    // --- Files ---
+
+    FILE_TREE = query "SELECT t.revision, t.run_id, t.generation FROM own_opus_file_trees t";
+    ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
+    REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
+
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at
+        FROM own_opus_files f WHERE f.path = :path";
+    FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
+        WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
+    // The next folder that has a file of its own, up to where a folder ends.
+    NEXT_FOLDER = query "SELECT f.folder FROM own_opus_files f
+        WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder LIMIT 1";
+    FILES_UNDER = query "SELECT f.path, f.holder FROM own_opus_files f
+        WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
+    FILES_HELD = query "SELECT count(*) AS n FROM own_opus_files f";
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at);
+    SET_FILE = update opus_files set "digest = :digest, size = :size, revision = :revision, written_at = :written_at"
+        where "path = :path";
+    MOVE_FILE = update opus_files set "path = :to, folder = :folder" where "path = :path";
+    // Everything in the folder `:from`, which ends at `:end`.
+    MOVE_FOLDER = update opus_files
+        set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1)"
+        where "path > :from AND path < :end";
+    DROP_FILE = delete opus_files where "path = :path";
+
+    // An offer is its two people's: whoever else sits in the thread finds
+    // none of it here, and changes none.
+    OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at
+        FROM own_opus_file_offers o
+        WHERE o.offer_id = :offer_id AND :seat IN (o.sender, o.recipient) ORDER BY o.n";
+    OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at
+        FROM own_opus_file_offers o
+        WHERE o.offer_id IN (SELECT i.offer_id FROM own_opus_file_offers i
+            WHERE i.n = 1 AND i.offer_id < :offer_id AND :seat IN (i.sender, i.recipient)
+            ORDER BY i.offer_id DESC LIMIT :most)
+        ORDER BY o.offer_id DESC, o.n";
+    OPEN_OFFERS = query "SELECT o.offer_id, o.sender, o.recipient FROM own_opus_file_offers o
+        WHERE o.n = 1 AND o.state = 'offered' AND :seat IN (o.sender, o.recipient) ORDER BY o.offer_id";
+    OFFERED_UNDER = query "SELECT o.offer_id, o.expires_at FROM own_opus_file_offers o
+        WHERE o.n = 1 AND o.sender = :seat AND o.call_key = :call_key";
+    ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, snapshot,
+        holder, state, offered_at, expires_at, call_key);
+    // The first end stands, and lets the copies go.
+    END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
+        where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
+
+    RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place, r.completer, r.completer_until
+        FROM own_opus_file_receipts r WHERE r.offer_id = :offer_id ORDER BY r.n";
+    ADD_RECEIPT = insert opus_file_receipts (offer_id, n, name, folder, size, digest, custody, holder,
+        state, place, completer, completer_until);
+    CLAIM_RECEIPT = update opus_file_receipts set "place = :place, completer = :completer, completer_until = :completer_until"
+        where "offer_id = :offer_id AND n = :n";
+    PUBLISHED = update opus_file_receipts set "state = 'published', place = :place"
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'received'";
+    COMPLETED = update opus_file_receipts set "state = 'completed', custody = NULL, holder = NULL, completer = NULL, completer_until = NULL"
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'published'";
+    UNCLAIM = update opus_file_receipts set "completer = NULL, completer_until = NULL"
+        where "offer_id = :offer_id AND n = :n AND completer = :completer";
+
+    // Whether an athanor's transfers are what this execution goes on for, and
+    // there is anything left of them to do.
+    TRANSFERS = query "SELECT count(*) AS n FROM own_opus_file_trees t
+        JOIN opus_file_sweeps s ON s.run_id = t.run_id AND s.generation = t.generation
+        WHERE t.run_id = :run_id AND t.generation = :generation";
+    DUE_SWEEPS = query "SELECT s.kind, s.offer_id, s.scope_id, s.person_id, s.run_id, s.generation
+        FROM opus_file_sweeps s WHERE s.due_at <= :due_at ORDER BY s.due_at LIMIT :most";
+    ADD_SWEEP = insert opus_file_sweeps (kind, offer_id, scope_id, person_id, run_id, generation, due_at);
+    PUT_OFF = update opus_file_sweeps set "due_at = :due_at" where "kind = :kind AND offer_id = :offer_id";
+    DROP_SWEEP = delete opus_file_sweeps where "kind = :kind AND offer_id = :offer_id";
 
     // --- What the home's own lists have of a scope that is erased ---
 

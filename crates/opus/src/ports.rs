@@ -51,21 +51,23 @@ pub trait PackSource: Send + Sync {
     ) -> Result<Vec<PackMount>, Refusal>;
 }
 
-/// Which attempt of each run is open, as the rows it is asked in say.
+/// Which attempt of each run is open, and what a person's own transfers go
+/// on as, as the rows it is asked in say.
 pub struct Fences;
 
 impl Fences {
     /// Whether `run` is one of `rows` and `attempt` is the one it has open
     /// at the time of the transaction `rows` are read in: not one that
     /// ended, was taken over, or never was, and not one nobody holds any
-    /// more, whether or not anything has ended it yet.
+    /// more, whether or not anything has ended it yet. What a person's
+    /// transfers go on as is open while there is one of theirs to see to.
     pub fn holds(
         &self,
         rows: &AthanorRead<'_, '_>,
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        Ok(crate::rows::holds(rows, run, attempt)?)
+        Ok(crate::rows::holds(rows, run, attempt)? || crate::files::holds(rows, run, attempt)?)
     }
 }
 

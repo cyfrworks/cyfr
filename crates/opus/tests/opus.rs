@@ -17,6 +17,8 @@
 mod backends;
 #[path = "opus/builds.rs"]
 mod builds;
+#[path = "opus/files.rs"]
+mod files;
 #[path = "opus/host.rs"]
 mod host;
 #[path = "opus/scripted.rs"]

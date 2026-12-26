@@ -17,7 +17,6 @@ use super::*;
 #[test]
 fn every_record_has_a_consumer_and_every_consumer_a_record() {
     let apart = [
-        "sanctum.seat.changed has no consumer",
         "compendium.build.ended has no consumer",
         "opus.schedule.fired has no consumer",
         "opus.webhook.received has no consumer",

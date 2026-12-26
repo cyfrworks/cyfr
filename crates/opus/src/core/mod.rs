@@ -6,6 +6,7 @@
 
 pub(crate) mod budget;
 pub(crate) mod feed;
+pub(crate) mod files;
 pub(crate) mod fire;
 mod line;
 pub(crate) mod run;
