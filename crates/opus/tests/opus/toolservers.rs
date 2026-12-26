@@ -6,6 +6,11 @@
 //! it says, and what a call of one of its tools comes to. The teller, and
 //! every server behind it, is the test's.
 
+#[path = "toolservers/accounts.rs"]
+mod accounts;
+#[path = "toolservers/answers.rs"]
+mod answers;
+
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -30,7 +35,7 @@ use sanctum::testing::{
     Signatures, alice, answers_kept, athanor_of, people, person, revokes, store,
 };
 use sanctum::{
-    Caller, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
+    Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
     TurnClaim, VaultEntry, unrepeatable,
 };
 use serde_json::value::to_raw_value;
@@ -132,7 +137,9 @@ impl Home {
             signatures,
             rights,
             decisions,
-            ..Self::of(hosts, egress, |parts| gate.sanctum(parts))
+            ..Self::of(hosts, egress, FakeCustody::custody, |parts| {
+                gate.sanctum(parts)
+            })
         };
         home.rights.keep(home.me, entry(1, true, only(HOST, None)));
         home
@@ -142,7 +149,11 @@ impl Home {
     /// person's browser.
     async fn live() -> (Self, Caller) {
         let gate = |parts| LiveGate.sanctum(parts);
-        let mut home = Self::of(hosts(), listed(&[]), gate);
+        // What the teller is asked of is what the home's rows keep.
+        // Where accounts are renewed is found once a test lets it be.
+        let hosts = hosts().at(accounts::PROVIDER, public());
+        let hosts = hosts.holding(accounts::PROVIDER);
+        let mut home = Self::of(hosts, listed(&[]), FakeCustody::unkept, gate);
         let (browser, me, _) = signed_in(&home.sanctum).await;
         home.me = me;
         let key = entry(1, true, only(HOST, None));
@@ -150,14 +161,19 @@ impl Home {
         (home, browser)
     }
 
-    fn of(hosts: Hosts, egress: EgressPolicy, gate: impl FnOnce(Parts) -> Sanctum) -> Self {
+    fn of(
+        hosts: Hosts,
+        egress: EgressPolicy,
+        client: impl FnOnce(&FakeCustody) -> Custody,
+        gate: impl FnOnce(Parts) -> Sanctum,
+    ) -> Self {
         let (clock, tasks) = (arca::testkit::clock(), Arc::new(Inline::default()));
         let (custody, fences) = (FakeCustody::default(), Fences::default());
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
-            custody: custody.custody(),
+            custody: client(&custody),
             fences: Arc::new(Open(fences.clone())),
             tools: Arc::new(opus::ports::ToolTable),
             directory: Arc::new(Directory::holding(&[&alice()])),
@@ -1216,27 +1232,6 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
     assert_eq!(written.iter().filter(|it| of_calls(it)).count(), 8);
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_server_that_never_ends_its_answer_is_waited_for_no_longer_than_it_may_take() {
-    let home = Home::with(json!([tool("get")])).await;
-    let head = Answer::Head {
-        status: 200,
-        headers: Vec::new(),
-    };
-    let (_, let_go) = home
-        .custody
-        .clone()
-        .stalls(Some((head, vec![b"{".to_vec()])));
-    let refused = home
-        .call(&person(home.me), uses(None, "get", json!({})))
-        .await;
-    assert_eq!(
-        why(refused),
-        (Class::Uncertain, "tool_use_uncertain".to_owned())
-    );
-    assert!(let_go.is_cancelled(), "the teller is let go of");
-}
-
 #[tokio::test]
 async fn a_tool_that_changed_since_its_caller_read_it_is_not_used() {
     let home = Home::with(json!([tool("get")])).await;
@@ -1351,64 +1346,6 @@ async fn a_call_of_a_failing_server_has_it_asked_once_more_and_says_why_it_canno
     let call = json!({ "server": "new", "tool": "get", "arguments": {} });
     home.call(&who, raw(None, &call)).await.unwrap();
     assert_eq!(home.stands(home.me, "new").await["state"], "connected");
-}
-
-#[tokio::test]
-async fn a_server_of_the_older_revision_is_greeted_again_once_its_session_is_over() {
-    let home = Home::open();
-    home.connects(json!({ "server": "github", "at": home.at(URL) }))
-        .await
-        .unwrap();
-    let greets = |session: &str| {
-        let id = home.asked.fetch_add(1, Ordering::Relaxed) + 1;
-        let result = json!({ "capabilities": { "tools": {} } });
-        let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string();
-        home.responds(200, &[("Mcp-Session-Id", session)], answer.as_bytes());
-        home.responds(202, &[], b"");
-    };
-    let is_older = || {
-        home.asked.fetch_add(1, Ordering::Relaxed);
-        home.responds(400, &[], b"Bad Request: no session");
-    };
-    is_older();
-    greets("session-0001");
-    home.answers(json!({ "tools": [tool("get")] }));
-    home.round().await;
-    let who = person(home.me);
-    home.answers(json!({ "content": [] }));
-    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
-    let session = |job: &Job| {
-        let Job::Send { head, .. } = job else {
-            unreachable!()
-        };
-        let mut headers = head.headers.iter();
-        let found = headers.find(|(name, _)| name == "mcp-session-id");
-        found.map(|(_, value)| value.clone())
-    };
-    let last = || session(&home.custody.asked().pop().unwrap().0);
-    assert_eq!(last().as_deref(), Some("session-0001"));
-    // The session is over: nothing was done, and it is asked once more.
-    home.asked.fetch_add(1, Ordering::Relaxed);
-    home.responds(404, &[], b"");
-    is_older();
-    greets("session-0002");
-    home.answers(json!({ "content": [] }));
-    let before = home.sent().len();
-    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
-    let methods = home
-        .sent()
-        .split_off(before)
-        .into_iter()
-        .map(|(_, _, method)| method);
-    let expected = [
-        "tools/call",
-        "server/discover",
-        "initialize",
-        "notifications/initialized",
-        "tools/call",
-    ];
-    assert_eq!(methods.collect::<Vec<_>>(), expected);
-    assert_eq!(last().as_deref(), Some("session-0002"));
 }
 
 #[tokio::test]

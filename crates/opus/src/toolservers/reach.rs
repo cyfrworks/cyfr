@@ -3,25 +3,30 @@
 
 //! How a request to a server leaves the home, and what lets it.
 //!
-//! Each is decided by itself. Its host is looked up, every address it is at
-//! is judged by the one rule, and the request is pinned to one that may be
-//! reached. Then, in one transaction, whoever it is for is found to have the
-//! right still, the server and its tool to be as they were, and the
-//! credential its person confirmed is given leave to go there once. Only
-//! after that has committed does the teller send it.
+//! Each is decided by itself. In one transaction whoever it is for is found
+//! to have the right still, the server and its tool to be as they were, and
+//! the credential its person confirmed to have leave to go there once. An
+//! account's token that is about to end is renewed then, its host is looked
+//! up, every address it is at is judged by the one rule, and the request is
+//! pinned to one that may be reached. All of that takes its time, so a
+//! second transaction, of the writer, decides it over again, and what that
+//! one gives leave to is what goes. Only after it has committed does the
+//! teller send it. Until then nothing has left, and whatever goes wrong is
+//! said to be so.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, WriteTx};
+use arca::{AthanorGrant, Lane, Tx};
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits};
 use prima::{Class, PersonId, Reason, Refusal};
+use sanctum::cards::Allowed;
 use sanctum::{Admitted, Attach, Attached as Answered};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use super::asks::entered;
 use super::rows::{self, Server};
@@ -60,8 +65,19 @@ const UNATTACHED: Refusal = Refusal::new(
     Reason::new("tool_server_without_credential"),
     "CYFR reaches a server only with a credential of your vault for now.",
 );
+const NOT_IN_TIME: Refusal = Refusal::new(
+    Class::Timeout,
+    Reason::new("tool_server_not_asked_in_time"),
+    "The server could not be asked in time.",
+);
+/// The teller has the request, and has not said what came of it.
+const UNHEARD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_uncertain"),
+    "The request may or may not have been sent.",
+);
+
 /// On whose behalf a server is asked something.
-#[derive(Clone)]
 pub(super) enum Whose {
     /// A call of a tool that was declared so.
     Call(Arc<Admitted<ToolserverCall>>, Digest),
@@ -78,19 +94,19 @@ impl Whose {
         }
     }
 
-    /// Enters whose it is in the transaction before a request leaves, if
+    /// Enters whose it is in a transaction before a request leaves, if
     /// everything it stands on is still so in it.
     fn stands<'x>(
         &self,
         opus: &Opus,
-        tx: &WriteTx<'x>,
+        tx: &impl Tx<'x>,
         server: &Server,
     ) -> Result<AthanorGrant<'x>, Refusal> {
         match self {
             Self::Asking(person) => entered(opus, tx, *person, server.ask, server.revision),
             Self::Call(op, digest) => {
                 let owner = op.enter(tx)?;
-                let rows = tx.athanor(&owner);
+                let rows = tx.read_athanor(&owner);
                 let same = rows::asked(&rows, server.ask, server.revision)?;
                 let tool = rows::tool(&rows, &server.name, &op.args().tool)?;
                 let as_it_was = tool.is_some_and(|tool| tool.digest == *digest);
@@ -134,15 +150,13 @@ impl Opus {
         whose: Whose,
     ) -> Result<Box<dyn Transport>, Refusal> {
         match &server.at {
-            At::Url(address) => Ok(Box::new(Http {
-                at: Url::parse(&address.url).ok_or(rows::CORRUPT)?,
-                posts: Outward {
-                    opus: self.clone(),
-                    server: server.clone(),
-                    attached: address.attached.clone(),
-                    whose,
-                },
-            })),
+            At::Url(address) => Ok(Box::new(Http(Arc::new(Outward {
+                opus: self.clone(),
+                to: Url::parse(&address.url).ok_or(rows::CORRUPT)?,
+                attached: address.attached.clone(),
+                server: server.clone(),
+                whose,
+            })))),
             At::Program(name) => {
                 let person = whose.person();
                 let (opus, server) = (self.clone(), server.clone());
@@ -157,53 +171,72 @@ impl Opus {
 /// What lets out the requests to one server for one of whom it serves.
 struct Outward {
     opus: Opus,
-    server: Server,
+    to: Url,
     attached: Option<Attached>,
+    server: Server,
     whose: Whose,
 }
 
-impl Posts for Outward {
-    fn is_attached(&self) -> bool {
-        self.attached.is_some()
+impl Outward {
+    /// Leave to attach the credential its person signed for to the one
+    /// request of the digest `line`, if all it stands on is so in `tx`.
+    fn leave<'x>(&self, tx: &impl Tx<'x>, line: Digest) -> Result<Allowed, Refusal> {
+        let owner = self.whose.stands(&self.opus, tx, &self.server)?;
+        let signed = self.server.as_signed()?.ok_or(UNATTACHED)?;
+        let cards = self.opus.sanctum.cards();
+        cards.tool_server(tx, &owner, &signed, Method::Post, line)
     }
 
-    fn post<'a>(&'a self, to: &'a Url, post: Post) -> BoxFuture<'a, Result<Answered, Refusal>> {
+    /// `post` as the teller is to send it, and the leave to. It has not left.
+    async fn readies(self: Arc<Self>, post: Post) -> Result<(Allowed, Attach), Refusal> {
+        let attached = self.attached.as_ref().ok_or(UNATTACHED)?;
+        let (name, template) = placed(attached)?;
+        let head = RequestHead {
+            method: Method::Post,
+            url: self.to.form(),
+            headers: post.headers,
+        };
+        let request = rows::json(&(&head, Digest::of(&post.body)))?;
+        let line = Digest::of(request.as_bytes());
+        let store = self.opus.sanctum.store();
+        let of = self.clone();
+        let allowed = store.read(move |tx| of.leave(tx, line)).await?;
+        self.opus.renewed(allowed).await?;
+        let address = self.opus.pins(&self.to).await?;
+        // The renewal and the lookup took their time. The credential is
+        // handed over, as it is by now, for what a transaction of the writer
+        // finds so, and commits.
+        let of = self.clone();
+        let allowed = store.write(Lane::Normal, move |tx| of.leave(tx, line));
+        let allowed = allowed.await?;
+        let left = post.until.saturating_duration_since(Instant::now());
+        let attach = Attach {
+            line,
+            head,
+            address,
+            placement: Placement::Header { name, template },
+            field: None,
+            limits: SendLimits {
+                request_bytes: post.body.len() as u64,
+                response_bytes: post.most as u64,
+                timeout_ms: u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
+            },
+            body: post.body,
+        };
+        Ok((allowed, attach))
+    }
+}
+
+impl Posts for Arc<Outward> {
+    fn post(&self, post: Post) -> BoxFuture<'_, Result<Answered, Refusal>> {
         Box::pin(async move {
-            let address = self.opus.pins(to).await?;
-            let attached = self.attached.as_ref().ok_or(UNATTACHED)?;
-            let (name, template) = placed(attached)?;
-            let head = RequestHead {
-                method: Method::Post,
-                url: to.form(),
-                headers: post.headers,
-            };
-            let request = rows::json(&(&head, Digest::of(&post.body)))?;
-            let line = Digest::of(request.as_bytes());
-            let (opus, server) = (self.opus.clone(), self.server.clone());
-            let (whose, cards) = (self.whose.clone(), self.opus.sanctum.cards());
-            // The lookup took its time. The credential is handed over for
-            // what a transaction of the writer finds so now, and commits.
-            let allowed = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
-                let owner = whose.stands(&opus, tx, &server)?;
-                let signed = server.as_signed()?.ok_or(UNATTACHED)?;
-                cards.tool_server(tx, &owner, &signed, Method::Post, line)
-            });
-            let allowed = allowed.await?;
-            let left = post.until.saturating_duration_since(Instant::now());
-            let attach = Attach {
-                line,
-                head,
-                address,
-                placement: Placement::Header { name, template },
-                field: None,
-                limits: SendLimits {
-                    request_bytes: post.body.len() as u64,
-                    response_bytes: post.most as u64,
-                    timeout_ms: u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
-                },
-                body: post.body,
-            };
-            self.opus.sanctum.custody().send(allowed, attach).await
+            let until = post.until;
+            let ready = timeout_at(until, self.clone().readies(post)).await;
+            let (allowed, attach) = ready.map_err(|_| NOT_IN_TIME)??;
+            // From here it may be on its way.
+            let custody = self.opus.sanctum.custody();
+            let sent = timeout_at(until, custody.send(allowed, attach)).await;
+            sent.map_err(|_| UNHEARD)?
         })
     }
 }

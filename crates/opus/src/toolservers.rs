@@ -384,9 +384,9 @@ impl ToolServers<'_> {
         })
     }
 
-    /// Uses a tool of a server its caller connected, once. Nothing is sent to a server that is no
-    /// longer as it was found here, and what came of one whose answer was
-    /// lost is not known.
+    /// Uses a tool of a server its caller connected, once. Nothing is sent to
+    /// a server that is no longer as it was found here, and what came of one
+    /// whose answer was lost is not known.
     pub async fn call(
         &self,
         op: Admitted<ToolserverCall>,
@@ -593,9 +593,12 @@ impl ToolServers<'_> {
         drop(due.await);
     }
 
-    /// Uses `tool` of `server` once. A server that knows nobody by the
-    /// session it was asked in did nothing, and is greeted and asked once
-    /// more.
+    /// Uses `tool` of `server` once. Where its server ended the session it
+    /// was asked in, nothing was done, and whoever is told so opens another
+    /// (MCP 2025-03-26, Transports, Session Management, 4): it is asked in
+    /// that one, once more and no more than that. A program that was started
+    /// again is one such, which was given nothing. After any other answer it
+    /// is not asked again, whatever that says.
     async fn uses(
         &self,
         op: &Arc<Admitted<ToolserverCall>>,
@@ -617,25 +620,26 @@ impl ToolServers<'_> {
             schema: &schema,
             arguments: op.args().arguments.value(),
         };
-        for _ in 0..2 {
-            let greeted = match links.greeted(server) {
-                Some(greeted) => greeted,
-                None => {
-                    // Its tool was asked for nothing yet, whatever came of
-                    // this.
-                    let greeted = client.greets(until).await.map_err(unanswered)?.0;
-                    links.greets(server, greeted.clone());
-                    greeted
-                }
-            };
-            match client.uses(&greeted, &what, until).await {
-                Ok(used) => return Ok(used),
-                Err(Unanswered::Refused(why)) => return Err(why),
-                Err(Unanswered::Lost(_)) => return Err(UNCERTAIN),
-                Err(Unanswered::Forgotten | Unanswered::Older) => links.forgets(server.ask),
+        let greeted = match links.greeted(server) {
+            Some(greeted) => greeted,
+            None => {
+                // Its tool was asked for nothing yet, whatever came of this.
+                let greeted = client.greets(until).await.map_err(unanswered)?.0;
+                links.greets(server, greeted.clone());
+                greeted
             }
+        };
+        let mut used = client.uses(&greeted, &what, until).await;
+        if used == Err(Unanswered::Forgotten) {
+            links.forgets(server.ask);
+            let greeted = client.shakes_hands(until).await.map_err(unanswered)?.0;
+            links.greets(server, greeted.clone());
+            used = client.uses(&greeted, &what, until).await;
         }
-        Err(GREETED_IN_VAIN)
+        used.map_err(|why| match why {
+            Unanswered::Lost(_) => UNCERTAIN,
+            why => unanswered(why),
+        })
     }
 }
 
@@ -650,8 +654,8 @@ fn is_a_program(rows: &impl ScopedRead, at: &At) -> Result<(), Refusal> {
 /// Why a server that was asked for nothing but itself is not spoken to.
 fn unanswered(why: Unanswered) -> Refusal {
     match why {
-        Unanswered::Refused(why) | Unanswered::Lost(why) => why,
-        Unanswered::Forgotten | Unanswered::Older => GREETED_IN_VAIN,
+        Unanswered::Refused(why) | Unanswered::Unread(why) | Unanswered::Lost(why) => why,
+        Unanswered::Forgotten => GREETED_IN_VAIN,
     }
 }
 

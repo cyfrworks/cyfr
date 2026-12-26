@@ -4,6 +4,13 @@
 //! A server at a URL: each message is a request of its own (Streamable
 //! HTTP), and its answer is the response's body, as one document or as an
 //! event stream.
+//!
+//! A request is sent once. It carries a credential, which goes to the one
+//! address its person signed for, so none is sent on to where a server says.
+//! What a status says of the request is said in one place (`said_by`): that
+//! nothing was done, or nothing at all.
+
+use std::time::Duration;
 
 use prima::json::Value;
 use prima::mask::Forms;
@@ -16,13 +23,11 @@ use super::client::NO_ANSWER;
 use super::events::Events;
 use super::message::{self, Fault, Message, Revision, SESSION_HEADER};
 use super::{Greeting, Heard, Sent, Transport, Unanswered};
-use crate::core::Url;
-use crate::core::tools::{SENT_ELSEWHERE, follows};
 
-/// How often a request is sent on by where it was sent.
-const MAX_HOPS: usize = 4;
-/// The most bytes that are read of why a request was turned away.
+/// The most bytes that are read of why a request was turned away, and how
+/// long they are waited for.
 const MAX_REASON_BYTES: usize = 64 * 1024;
+const REASON_WITHIN: Duration = Duration::from_secs(5);
 
 const LATE: Refusal = Refusal::new(
     Class::Timeout,
@@ -47,7 +52,13 @@ const TROUBLED: Refusal = Refusal::new(
 const TURNED_AWAY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_turned_away"),
-    "The server does not take CYFR's requests at this address.",
+    "The server turned CYFR's request away.",
+);
+const SENT_ELSEWHERE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("tool_server_sends_elsewhere"),
+    "The server sends whoever asks it to another address. If it is one you trust, connect \
+     that address.",
 );
 const TOO_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
@@ -60,32 +71,26 @@ const NOT_LET_IN: Refusal = Refusal::new(
     "The server does not take the credential it is sent.",
 );
 
-/// One request before it is known where it goes out and what is attached.
+/// One request to a server, before a credential is attached.
 pub(crate) struct Post {
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
     /// The most bytes of its answer.
     pub(crate) most: usize,
+    /// When it is waited for no longer.
     pub(crate) until: Instant,
 }
 
-/// What lets one request out of the home.
+/// What lets the requests to one server out of the home.
 pub(crate) trait Posts: Send + Sync {
-    /// Whether a credential goes with every request, which is for the
-    /// address its person signed for alone.
-    fn is_attached(&self) -> bool;
-
-    /// Decides by itself whether `post` may go to `to`, and sends it there
-    /// once. A refusal of class `uncertain` says that it may have left, and
-    /// any other that it did not.
-    fn post<'a>(&'a self, to: &'a Url, post: Post) -> BoxFuture<'a, Result<Attached, Refusal>>;
+    /// Decides by itself whether `post` may go to its server, and sends it
+    /// there once, by the time it says. A refusal of class `uncertain` says
+    /// that it may have left, and any other that it did not.
+    fn post(&self, post: Post) -> BoxFuture<'_, Result<Attached, Refusal>>;
 }
 
-/// The server at `at`.
-pub(crate) struct Http<P> {
-    pub(crate) at: Url,
-    pub(crate) posts: P,
-}
+/// The server that `0` lets requests out to.
+pub(crate) struct Http<P>(pub(crate) P);
 
 fn header<'h>(headers: &'h [(String, String)], name: &str) -> Option<&'h str> {
     let named = headers.iter().find(|(it, _)| it.eq_ignore_ascii_case(name));
@@ -153,79 +158,76 @@ async fn answer(
     events.finish().and_then(read).ok_or(NO_ANSWER)
 }
 
-impl<P: Posts> Http<P> {
-    /// Sends the request where it goes, and on where that sends it, each
-    /// time decided anew.
-    async fn post(&self, sent: &Sent<'_>) -> Result<Attached, Unanswered> {
-        let mut to = self.at.clone();
-        for _ in 0..=MAX_HOPS {
-            let mut headers = vec![
-                ("content-type".to_owned(), "application/json".to_owned()),
-                (
-                    "accept".to_owned(),
-                    "application/json, text/event-stream".to_owned(),
-                ),
-            ];
-            headers.extend(sent.headers.iter().cloned());
-            let session = sent.session.map(str::to_owned);
-            headers.extend(session.map(|session| (SESSION_HEADER.to_owned(), session)));
-            let post = Post {
-                headers,
-                body: sent.text.clone().into_bytes(),
-                most: sent.most,
-                until: sent.until,
-            };
-            let posted = timeout_at(sent.until, self.posts.post(&to, post)).await;
-            let answered = match posted {
-                Err(_) => return Err(Unanswered::Lost(LATE)),
-                Ok(Err(why)) if why.class == Class::Uncertain => {
-                    return Err(Unanswered::Lost(TROUBLED));
-                }
-                Ok(Err(why)) => return Err(Unanswered::Refused(why)),
-                Ok(Ok(answered)) => answered,
-            };
-            // Any other that sends on would have it asked for in another
-            // way, which is no message.
-            if !matches!(answered.status, 307 | 308) {
-                return Ok(answered);
-            }
-            if self.posts.is_attached() {
-                return Err(Unanswered::Refused(SENT_ELSEWHERE));
-            }
-            let place = header(&answered.headers, "location").unwrap_or_default();
-            to = follows(&to, place, sent.session.is_some()).map_err(Unanswered::Refused)?;
-        }
-        Err(Unanswered::Refused(TURNED_AWAY))
-    }
+/// What a status alone says of the request it answers, or none where the body
+/// is its answer. `in_session` is whether the request named a session.
+fn said_by(status: u16, in_session: bool) -> Option<Unanswered> {
+    use Unanswered::{Forgotten, Lost, Refused, Unread};
+    Some(match status {
+        200..=299 => return None,
+        // It is to be asked for somewhere else, and was not done here.
+        301 | 302 | 307 | 308 => Refused(SENT_ELSEWHERE),
+        401 | 403 => Refused(NOT_LET_IN),
+        // A server says so of a session it ended, and of nothing else that
+        // names one (MCP 2025-03-26, Transports, Session Management, 3).
+        404 if in_session => Forgotten,
+        // Whoever answers waited no longer, for the request or for what its
+        // server made of it, and does not say how far that was.
+        408 | 499 => Lost(TROUBLED),
+        429 => Refused(TOO_OFTEN),
+        400..=499 => Unread(TURNED_AWAY),
+        // It met trouble, or was done and is told of somewhere else.
+        _ => Lost(TROUBLED),
+    })
+}
 
+impl<P: Posts> Http<P> {
     async fn heard(&self, sent: Sent<'_>) -> Result<Heard, Unanswered> {
-        let of = self.post(&sent).await?;
-        let status = of.status;
-        let session = header(&of.headers, SESSION_HEADER).map(str::to_owned);
-        let body = |of, left| Body {
+        let mut headers = vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            (
+                "accept".to_owned(),
+                "application/json, text/event-stream".to_owned(),
+            ),
+        ];
+        headers.extend(sent.headers);
+        let session = sent.session.map(str::to_owned);
+        headers.extend(session.map(|session| (SESSION_HEADER.to_owned(), session)));
+        let posted = self.0.post(Post {
+            headers,
+            body: sent.text.into_bytes(),
+            most: sent.most,
+            until: sent.until,
+        });
+        let of = posted.await.map_err(|why| match why.class {
+            Class::Uncertain => Unanswered::Lost(TROUBLED),
+            _ => Unanswered::Refused(why),
+        })?;
+        let mut body = Body {
             of,
-            left,
+            left: sent.most,
             until: sent.until,
         };
-        match status {
-            200..=299 => {}
-            401 | 403 => return Err(Unanswered::Refused(NOT_LET_IN)),
-            404 if sent.session.is_some() => return Err(Unanswered::Forgotten),
-            429 => return Err(Unanswered::Refused(TOO_OFTEN)),
-            // A server that knows nothing of the revision turns away what it
-            // cannot read, and one that speaks it says why in its own words.
-            400..=499 if sent.revision == Revision::Current => {
-                let why = body(of, MAX_REASON_BYTES).whole().await;
-                let current = why.is_ok_and(|why| message::is_current(&why));
-                return Err(if current {
-                    Unanswered::Refused(TURNED_AWAY)
+        match said_by(body.of.status, sent.session.is_some()) {
+            None => {}
+            // One that speaks the current revision says why in its own words
+            // (MCP 2026-07-28, Streamable HTTP, Backward Compatibility).
+            Some(Unanswered::Unread(why)) => {
+                body.left = MAX_REASON_BYTES;
+                body.until = body.until.min(Instant::now() + REASON_WITHIN);
+                let unread = sent.revision == Revision::Current
+                    && !body
+                        .whole()
+                        .await
+                        .is_ok_and(|why| message::is_current(&why));
+                return Err(if unread {
+                    Unanswered::Unread(why)
                 } else {
-                    Unanswered::Older
+                    Unanswered::Refused(why)
                 });
             }
-            300..=499 => return Err(Unanswered::Refused(TURNED_AWAY)),
-            _ => return Err(Unanswered::Lost(TROUBLED)),
+            Some(why) => return Err(why),
         }
+        let session = header(&body.of.headers, SESSION_HEADER).map(str::to_owned);
         let Some(id) = sent.id else {
             return Ok(Heard {
                 answer: None,
@@ -235,7 +237,7 @@ impl<P: Posts> Http<P> {
         // Whoever has the session's name is taken for this home: it is given
         // to nobody a server says it to.
         let masks = sent.session.map(|name| Forms::of_credentials(&[name]));
-        let came = answer(body(of, sent.most), id, masks).await;
+        let came = answer(body, id, masks).await;
         Ok(Heard {
             answer: Some(came.map_err(Unanswered::Lost)?),
             session,

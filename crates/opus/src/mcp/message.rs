@@ -29,9 +29,10 @@ const ENCODED_END: &str = "?=";
 
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
 pub(crate) const INVALID_PARAMS: i64 = -32602;
-/// The highest code that only a server of the current revision answers. The
-/// others were there before it.
-const CURRENT_ONLY: i64 = -32020;
+/// The codes the current revision has for itself (MCP 2026-07-28, Basic, Error
+/// Codes). A server that says one knows the revision, and any other error
+/// says nothing of it: JSON-RPC's own were there before.
+const CURRENT_ALONE: std::ops::RangeInclusive<i64> = -32099..=-32020;
 
 /// What a server may speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,14 @@ pub(crate) struct Fault {
 impl std::fmt::Debug for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "fault {}", self.code)
+    }
+}
+
+impl Fault {
+    /// Whether only a server of the current revision says so: it read the
+    /// request, and wants it otherwise.
+    pub(crate) fn is_current(&self) -> bool {
+        CURRENT_ALONE.contains(&self.code)
     }
 }
 
@@ -192,9 +201,11 @@ fn code(error: &Value) -> i64 {
 }
 
 /// Whether `bytes`, which came with a request turned away, are what only a
-/// server of the current revision says: it read the request, and wants it
-/// otherwise.
+/// server of the current revision says.
 pub(crate) fn is_current(bytes: &[u8]) -> bool {
     let said = json::read(bytes).ok();
-    said.is_some_and(|said| said.get("error").is_some_and(|it| code(it) <= CURRENT_ONLY))
+    said.is_some_and(|said| {
+        let code = said.get("error").map(code);
+        code.is_some_and(|code| CURRENT_ALONE.contains(&code))
+    })
 }

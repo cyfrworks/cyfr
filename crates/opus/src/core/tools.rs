@@ -55,12 +55,6 @@ const TOO_MANY_TOOLS: Refusal = Refusal::new(
     Reason::new("tool_server_too_many_tools"),
     "The server offers more tools than CYFR keeps of one. Say which of them it may offer.",
 );
-pub(crate) const SENT_ELSEWHERE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("tool_server_sends_elsewhere"),
-    "The server sends whoever asks it to another address. If it is one you trust, connect \
-     that address.",
-);
 
 /// Whether `name` is one a server is called by: lowercase letters, digits
 /// and `-`.
@@ -225,26 +219,6 @@ pub(crate) fn address(text: &str, is_private: impl Fn(&str) -> bool) -> Result<U
     let over_tls = url.scheme == "https" || is_private(url.name());
     let fits = url.form().len() <= MAX_ADDRESS_BYTES && !text.contains('#');
     (over_tls && fits).then_some(url).ok_or(NO_ADDRESS)
-}
-
-/// Where a request to `from` is sent on to, which its answer calls `place`.
-/// It is never sent from an address over TLS to one in the clear, and one
-/// that is `bound` to its server, by a session, goes to no other.
-pub(crate) fn follows(from: &Url, place: &str, bound: bool) -> Result<Url, Refusal> {
-    let place = place.split_once('#').map_or(place, |(place, _)| place);
-    let to = if place.starts_with('/') && !place.starts_with("//") {
-        Some(Url {
-            target: place.to_owned(),
-            ..from.clone()
-        })
-    } else {
-        Url::parse(place)
-    };
-    let whole = |to: &Url| to.target.bytes().all(|b| b.is_ascii_graphic());
-    let to = to.filter(whole).ok_or(SENT_ELSEWHERE)?;
-    let kept = from.scheme != "https" || to.scheme == "https";
-    let reached = kept && (!bound || from.same_origin(&to));
-    reached.then_some(to).ok_or(SENT_ELSEWHERE)
 }
 
 /// `text` as far as `most` bytes go without cutting a character, and
@@ -490,41 +464,6 @@ mod tests {
         let query = "?author=a&keywords=b&project_key=c&max_tokens=5&code_lang=ex&%zz=1&%ff=1\
                      &state=one&fields=one&fragment=one&stripe=one";
         assert!(typed(&format!("https://tools.example/mcp{query}")).is_ok());
-    }
-
-    #[test]
-    fn a_request_is_sent_on_within_its_server_and_never_out_of_tls() {
-        let from = Url::parse("https://tools.example/mcp").unwrap();
-        let to = |place, bound| follows(&from, place, bound).map(|url| url.form());
-        for place in [
-            "/mcp/",
-            "https://tools.example/mcp/",
-            "https://TOOLS.example:443/mcp/#x",
-        ] {
-            assert_eq!(
-                to(place, true).unwrap(),
-                "https://tools.example/mcp/",
-                "{place}"
-            );
-        }
-        let elsewhere = "https://other.example/mcp";
-        assert_eq!(to(elsewhere, false).unwrap(), elsewhere);
-        for place in [
-            elsewhere,
-            "https://tools.example:8443/mcp",
-            "//other.example/mcp",
-        ] {
-            assert_eq!(to(place, true).unwrap_err(), SENT_ELSEWHERE, "{place}");
-        }
-        for place in [
-            "",
-            "mcp/",
-            "http://tools.example/mcp",
-            "/a b",
-            "ftp://a.example/",
-        ] {
-            assert_eq!(to(place, false).unwrap_err(), SENT_ELSEWHERE, "{place}");
-        }
     }
 
     #[test]

@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use arca::{AthanorGrant, Head, Lane, WriteTx};
+use arca::{AthanorGrant, Head, Lane, Tx};
 use prima::digest::Digest;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
@@ -51,7 +51,7 @@ const GONE: Refusal = Refusal::new(
 /// it was at `revision`.
 pub(super) fn entered<'x>(
     opus: &Opus,
-    tx: &WriteTx<'x>,
+    tx: &impl Tx<'x>,
     person: PersonId,
     ask: RunId,
     revision: u64,
