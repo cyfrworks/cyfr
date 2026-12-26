@@ -5,12 +5,16 @@
 
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Delivered, PurgeCap, SeatCheck, WriteTx};
-use prima::{Class, Reason, Refusal, ScopeId};
+use arca::{
+    Access, AthanorGrant, Change, Changed, Delivered, Domain, HolderId, Params, PurgeCap, ScopedTx,
+    SeatCheck, SharedTx, StandingRev, StoreError, WriteTx,
+};
+use prima::{Class, PersonId, Reason, Refusal, ScopeId};
 
 use crate::Core;
+use crate::events::{SEAT_CHANGED, SeatChanged};
 use crate::live::{Live, whose};
-use crate::rows::{AthanorState, ThreadState};
+use crate::rows::{AthanorState, SharedThreadRow, ThreadState};
 
 /// Where the record's scope can be entered.
 pub enum Entered<'x> {
@@ -19,6 +23,43 @@ pub enum Entered<'x> {
     Seats(Vec<SeatCheck<'x>>),
     /// The scope is gone, or the record is the home's own.
     Nothing,
+}
+
+/// Someone who lost their seat in a shared thread nobody sits in any more. A
+/// consumer ends as theirs what they had begun there. It is no seat, and
+/// nothing of the thread is read by it: a statement that changes rows finds
+/// them as `:seat`, and answers how many it changed.
+///
+/// ```compile_fail,E0277
+/// fn reads(rows: &impl arca::ScopedRead) {
+///     let _ = rows.scope();
+/// }
+/// fn looks(left: &sanctum::Left<'_, '_>) {
+///     reads(left);
+/// }
+/// ```
+pub struct Left<'t, 'x> {
+    person: PersonId,
+    rows: SharedTx<'t, 'x>,
+}
+
+impl Left<'_, '_> {
+    pub fn person(&self) -> PersonId {
+        self.person
+    }
+
+    pub fn run<D: Domain>(
+        &self,
+        change: &'static Change<D>,
+        params: impl Params,
+    ) -> Result<Changed, StoreError> {
+        self.rows.run(change, params)
+    }
+
+    /// Lets go of all `held_by` holds there, and of what it was charged.
+    pub fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError> {
+        self.rows.release_blob(held_by)
+    }
 }
 
 pub struct Reactions {
@@ -66,6 +107,44 @@ impl Reactions {
             Err(why) if why.class == Class::Unauthenticated => Ok(Entered::Nothing),
             Err(why) => Err(why),
         }
+    }
+
+    /// Whoever lost their seat by `record`, for a consumer of `SEAT_CHANGED`,
+    /// once nobody sits in its thread. None while anybody does, by whose seat
+    /// the thread is entered, and once the thread is being erased, which has
+    /// everything of it deleted.
+    pub fn left<'t, 'x>(
+        &self,
+        tx: &'t WriteTx<'x>,
+        record: &Delivered<'x>,
+    ) -> Result<Option<Left<'t, 'x>>, Refusal> {
+        let Some(ScopeId::Shared(thread)) = record.scope() else {
+            return Ok(None);
+        };
+        if !record.is(SEAT_CHANGED) {
+            return Ok(None);
+        }
+        let SeatChanged {
+            thread: of,
+            person,
+            seated,
+        } = record.read()?;
+        let rows = self.core.rows(tx);
+        let erasing = |row: &SharedThreadRow| row.state == ThreadState::Purging;
+        let is_left = !seated
+            && of == thread
+            && self.core.judge.sitting(&rows, thread)?.is_empty()
+            && !rows.thread(thread)?.as_ref().is_some_and(erasing);
+        Ok(is_left.then(|| {
+            // It opens the thread's rows for `Left` alone, which hands neither
+            // it nor them to anybody.
+            let standing = StandingRev(record.source_revision());
+            let seat = SeatCheck::mint(&self.core.cap, tx, thread, person, standing);
+            Left {
+                person,
+                rows: tx.shared(&seat),
+            }
+        }))
     }
 
     /// For a consumer of a `…purging` record, once `tx` shows the scope is

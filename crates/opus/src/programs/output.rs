@@ -17,6 +17,7 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 use sanctum::{Items, Raw, Reader, Source};
 
+use super::brain::Yields;
 use super::held::{Live, lock};
 use super::sessions::over_by;
 use crate::Opus;
@@ -324,7 +325,9 @@ async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, O
                 is_cut: false,
             };
             let of = Reader::Session(asked.owner.of.clone());
-            let place = pulls.opus.place(live.person, Use::Stream, SESSION_WAITS);
+            // A brain that rests gives its own up to whoever has work.
+            let (opus, rested) = (&pulls.opus, Yields(&pulls.opus));
+            let place = opus.place_beside(live.person, Use::Stream, SESSION_WAITS, &rested);
             let place = place.await.map_err(|_| Over::BUSY)?;
             let masked = place.masks(of, Source::new(raw)).await;
             // What it was shown is forgotten once its session is over. A mask

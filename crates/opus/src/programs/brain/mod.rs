@@ -25,7 +25,7 @@ use prima::{Class, Reason, Refusal, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
 pub use rests::BrainWoke;
-pub(super) use rests::Rests;
+pub(super) use rests::{Rests, Yields};
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};

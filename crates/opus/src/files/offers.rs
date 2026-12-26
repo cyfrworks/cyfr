@@ -11,13 +11,14 @@
 //!
 //! An offer is its two people's. Each reaches it by their own seat, and
 //! every statement asks for one of the two. It ends once, by one statement
-//! that lets its copies go whoever ends it (`ends`).
+//! that lets its copies go whoever ends it (`ends`), and with either's seat
+//! where nobody else does (`LostSeats`).
 
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Reaction, Record,
-    Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StoreError, Tx, Value, WriteTx,
+    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Params, Reaction,
+    Record, Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::flow::Widening;
@@ -29,7 +30,7 @@ use prima::{
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{
-    Admitted, Clearance, Entered, Execution, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged,
+    Admitted, Clearance, Entered, Execution, Left, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged,
 };
 
 use super::sweep::{self, Kind};
@@ -201,11 +202,38 @@ pub(super) fn find(rows: &impl ScopedRead, id: OfferId) -> Result<Offer, Refusal
     whole(rows).pop().ok_or(NO_OFFER)
 }
 
+/// One of the two of an offer, as whom it is ended: by their seat, or by what
+/// is left of it in a thread nobody sits in.
+pub(super) trait Ends {
+    fn ends(&self, params: impl Params) -> Result<(), StoreError>;
+    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError>;
+}
+
+impl Ends for SharedTx<'_, '_> {
+    fn ends(&self, params: impl Params) -> Result<(), StoreError> {
+        self.run(END_OFFER, params).map(drop)
+    }
+
+    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError> {
+        self.release_blob(holder)
+    }
+}
+
+impl Ends for Left<'_, '_> {
+    fn ends(&self, params: impl Params) -> Result<(), StoreError> {
+        self.run(END_OFFER, params).map(drop)
+    }
+
+    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError> {
+        self.release_blob(holder)
+    }
+}
+
 /// Ends the open offer `id` as `state`, which lets its copies go and gives
 /// its sender back what they were charged. It is asked by one of its two.
 pub(super) fn ends(
     tx: &WriteTx<'_>,
-    rows: &SharedTx<'_, '_>,
+    by: &impl Ends,
     id: OfferId,
     state: OfferState,
 ) -> Result<(), Refusal> {
@@ -214,10 +242,11 @@ pub(super) fn ends(
         ("state", Value::Text(state.name())),
         ("offer_id", Value::Text(&offer)),
     ];
-    rows.run(END_OFFER, ended)?;
-    rows.release_blob(holder(id))?;
-    sweep::settled(&tx.home::<OpusTables>(), Kind::Offer, id)?;
-    rows.signal(OFFER_CHANGED);
+    by.ends(ended)?;
+    by.lets_go(holder(id))?;
+    let home = tx.home::<OpusTables>();
+    sweep::settled(&home, Kind::Offer, id)?;
+    home.signal(OFFER_CHANGED);
     Ok(())
 }
 
@@ -644,10 +673,11 @@ impl Files<'_> {
 /// How many offers one transaction ends.
 const ENDED_AT_ONCE: usize = 200;
 
-/// An open offer, and the two people it is between.
+/// An open offer, the two people it is between and when it was made.
 struct Between {
     id: OfferId,
     of: [PersonId; 2],
+    offered_at: u64,
 }
 
 impl Record for Between {
@@ -658,13 +688,36 @@ impl Record for Between {
                 id(row, "sender", PersonId::parse)?,
                 id(row, "recipient", PersonId::parse)?,
             ],
+            offered_at: natural(row, "offered_at")?,
         })
     }
 }
 
+/// Ends what `left` had offered in a thread that nobody sits in any more.
+/// What they were offered there is ended with its own sender's record: they
+/// have left as well. The home's own list says which there are, since nobody
+/// may read the thread.
+fn ends_left(tx: &WriteTx<'_>, left: &Left<'_, '_>, scope: ScopeId) -> Result<Reaction, Refusal> {
+    let open = sweep::open_offers(
+        &tx.home::<OpusTables>(),
+        scope,
+        left.person(),
+        ENDED_AT_ONCE,
+    )?;
+    for id in &open {
+        ends(tx, left, *id, OfferState::Ended)?;
+    }
+    Ok(if open.len() == ENDED_AT_ONCE {
+        Reaction::More
+    } else {
+        Reaction::Done
+    })
+}
+
 /// Ends the open offers between two people who no longer both sit in a
-/// thread, once one of them has left it. Whoever of the two is still there
-/// is by whose seat it is done.
+/// thread, once one of them has left it, and those there were as they left
+/// where both sit there again by then. Whoever of the two is still there is
+/// by whose seat it is done. Where nobody is, whoever left ends their own.
 pub(crate) struct LostSeats(pub(crate) Arc<Sanctum>);
 
 impl Consumer for LostSeats {
@@ -679,19 +732,29 @@ impl Consumer for LostSeats {
     const REDUCES_AUTHORITY: bool = true;
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        let SeatChanged { seated, .. } = record.read()?;
+        let SeatChanged {
+            thread,
+            person,
+            seated,
+        } = record.read()?;
         if seated {
             return Ok(Reaction::Done);
         }
-        if let Entered::Seats(seats) = self.0.reactions().enter(tx, record)? {
+        let reactions = self.0.reactions();
+        if let Some(left) = reactions.left(tx, record)? {
+            return ends_left(tx, &left, ScopeId::Shared(thread));
+        }
+        if let Entered::Seats(seats) = reactions.enter(tx, record)? {
             let there: Vec<_> = seats.iter().map(SeatCheck::person).collect();
             let mut ended = 0;
             for seat in &seats {
                 let rows = tx.shared(seat);
                 let open: Vec<Between> = rows.many(OPEN_OFFERS, ())?;
-                let left = open
-                    .iter()
-                    .filter(|offer| !offer.of.iter().all(|person| there.contains(person)));
+                let left = open.iter().filter(|offer| {
+                    let was_there = offer.offered_at <= record.at().0;
+                    let both = offer.of.iter().all(|person| there.contains(person));
+                    !both || (offer.of.contains(&person) && was_there)
+                });
                 for offer in left {
                     if ended == ENDED_AT_ONCE {
                         return Ok(Reaction::More);

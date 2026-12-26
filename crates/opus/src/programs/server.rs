@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use prima::json::{self, Value, object};
 use prima::task::{BoxFuture, Exit};
-use prima::{Class, Generation, PersonId, Reason, Refusal};
+use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -716,6 +716,15 @@ impl Transport for AsServer {
 pub(super) struct Talks(Mutex<BTreeMap<String, Arc<Slot>>>);
 
 impl Talks {
+    /// The session of the program `server`'s process, if it was greeted and
+    /// nobody waits for anything of it.
+    pub(super) fn idle(&self, server: &str) -> Option<RunId> {
+        let slot = lock(&self.0).get(server).cloned()?;
+        let talk = slot.talk()?;
+        let is_idle = lock(&talk.waits).is_empty();
+        is_idle.then_some(talk.live.id)
+    }
+
     /// That of the program `server`. Each that nothing is in and nobody looks
     /// at is forgotten.
     pub(super) fn of(&self, server: &str) -> Arc<Slot> {

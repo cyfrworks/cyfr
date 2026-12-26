@@ -80,22 +80,36 @@ arca::statements! { SanctumTables;
     ADD_ATHANOR = insert sanctum_athanors (athanor_id, person_id, name, state, security_rev, archived_at);
     SET_ATHANOR = update sanctum_athanors set "state = :state, security_rev = :security_rev, archived_at = :archived_at" where "athanor_id = :athanor_id";
 
-    // What is deleted of an athanor that is being erased, each table after
-    // those that refer to it, and the athanor last.
-    PURGE_CARD_EVENTS = delete sanctum_card_events where "athanor_id = :athanor_id";
-    PURGE_CARDS = delete sanctum_cards where "athanor_id = :athanor_id";
-    PURGE_ANSWERS = delete sanctum_answers where "athanor_id = :athanor_id";
-    PURGE_DISCLOSURES = delete sanctum_disclosures where "athanor_id = :athanor_id";
-    PURGE_SHARE_USES = delete sanctum_share_uses where "athanor_id = :athanor_id";
-    PURGE_SHARES = delete sanctum_shares where "athanor_id = :athanor_id";
-    PURGE_ENVELOPES = delete sanctum_vault_envelopes where "athanor_id = :athanor_id";
-    PURGE_ENTRIES = delete sanctum_vault_entries where "athanor_id = :athanor_id";
-    PURGE_CHANNELS = delete sanctum_channels where "athanor_id = :athanor_id";
-    PURGE_STANDINGS = delete sanctum_standings where "athanor_id = :athanor_id";
-    PURGE_FRAMES = delete sanctum_frames where "athanor_id = :athanor_id";
-    PURGE_VISITS = delete sanctum_frames where "person_id = :person_id";
-    PURGE_SESSIONS = delete sanctum_sessions where "person_id = :person_id";
-    PURGE_DEVICES = delete sanctum_devices where "person_id = :person_id";
+    // What is deleted of an athanor that is being erased, up to so many rows
+    // of it at a time.
+    PURGE_CARD_EVENTS = delete sanctum_card_events
+        where "rowid IN (SELECT gone.rowid FROM sanctum_card_events gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_CARDS = delete sanctum_cards
+        where "rowid IN (SELECT gone.rowid FROM sanctum_cards gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_ANSWERS = delete sanctum_answers
+        where "rowid IN (SELECT gone.rowid FROM sanctum_answers gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_DISCLOSURES = delete sanctum_disclosures
+        where "rowid IN (SELECT gone.rowid FROM sanctum_disclosures gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_SHARE_USES = delete sanctum_share_uses
+        where "rowid IN (SELECT gone.rowid FROM sanctum_share_uses gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_SHARES = delete sanctum_shares
+        where "rowid IN (SELECT gone.rowid FROM sanctum_shares gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_ENVELOPES = delete sanctum_vault_envelopes
+        where "rowid IN (SELECT gone.rowid FROM sanctum_vault_envelopes gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_ENTRIES = delete sanctum_vault_entries
+        where "rowid IN (SELECT gone.rowid FROM sanctum_vault_entries gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_CHANNELS = delete sanctum_channels
+        where "rowid IN (SELECT gone.rowid FROM sanctum_channels gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_STANDINGS = delete sanctum_standings
+        where "rowid IN (SELECT gone.rowid FROM sanctum_standings gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_FRAMES = delete sanctum_frames
+        where "rowid IN (SELECT gone.rowid FROM sanctum_frames gone WHERE gone.athanor_id = :athanor_id LIMIT :most)";
+    PURGE_VISITS = delete sanctum_frames
+        where "rowid IN (SELECT gone.rowid FROM sanctum_frames gone WHERE gone.person_id = :person_id LIMIT :most)";
+    PURGE_SESSIONS = delete sanctum_sessions
+        where "rowid IN (SELECT gone.rowid FROM sanctum_sessions gone WHERE gone.person_id = :person_id LIMIT :most)";
+    PURGE_DEVICES = delete sanctum_devices
+        where "rowid IN (SELECT gone.rowid FROM sanctum_devices gone WHERE gone.person_id = :person_id LIMIT :most)";
     DROP_ATHANOR = delete sanctum_athanors where "athanor_id = :athanor_id";
 
     THREAD = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE shared_thread_id = :shared_thread_id";
@@ -150,12 +164,12 @@ arca::statements! { SanctumTables;
     ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
-    ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
-    ENTRIES = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name, entry_id";
-    ENTRY_OF_GRANT = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE grant_hash = :grant_hash";
-    CLIENTS = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE kind = 'oauth_client' AND state = 'live' ORDER BY preferred DESC, entry_id";
-    ADD_ENTRY = insert sanctum_vault_entries (entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at);
-    SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
+    ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
+    ENTRIES = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name, entry_id";
+    ENTRY_OF_GRANT = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE grant_hash = :grant_hash";
+    CLIENTS = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE kind = 'oauth_client' AND state = 'live' ORDER BY preferred DESC, entry_id";
+    ADD_ENTRY = insert sanctum_vault_entries (entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at);
+    SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, entered = :entered, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
 
     DROP_ENTRY = delete sanctum_vault_entries where "entry_id = :entry_id";
 
@@ -777,6 +791,7 @@ impl Record for EntryRow {
             preferred: read.flag("preferred")?,
             state: read.parsed("state", entry_state_of)?,
             revision: read.number("revision")?,
+            entered: read.number("entered")?,
             oauth: read.maybe_parsed("oauth", |text| serde_json::from_str(text))?,
             sign_in_url: read.maybe_text("sign_in_url")?.map(str::to_owned),
             scopes: read
@@ -829,6 +844,7 @@ fn entry(row: &EntryRow) -> Kept<Binds> {
         ("preferred", flag(row.preferred)),
         ("state", text(entry_state_word(row.state))),
         ("revision", number(row.revision)),
+        ("entered", number(row.entered)),
         ("oauth", maybe(oauth, text)),
         ("sign_in_url", maybe(row.sign_in_url.as_ref(), text)),
         ("scopes", maybe(scopes, text)),
@@ -1913,12 +1929,18 @@ impl RowsMut<'_, '_> {
         self.run(SET_ATHANOR, athanor(row).only(&names))
     }
 
-    /// Deletes everything Sanctum keeps of `athanor`, which is its
-    /// `person`'s, and the athanor last: with it go the visits others made
-    /// there, and those its person made elsewhere, which are of a session of
-    /// theirs. The person stays known to the door, and what the Gate wrote of
-    /// their calls stays written.
-    pub(crate) fn purge_athanor(&self, athanor: AthanorId, person: PersonId) -> Kept<()> {
+    /// Deletes up to `most` rows of what Sanctum keeps of `athanor`, which is
+    /// its `person`'s, each table after those that refer to it. The athanor
+    /// goes last, once it has nothing else: true when it did. With it go the
+    /// visits others made there, and those its person made elsewhere, which
+    /// are of a session of theirs. The person stays known to the door, and
+    /// what the Gate wrote of their calls stays written.
+    pub(crate) fn purge_athanor(
+        &self,
+        athanor: AthanorId,
+        person: PersonId,
+        most: u64,
+    ) -> Kept<bool> {
         let of_athanor = [
             PURGE_CARD_EVENTS,
             PURGE_CARDS,
@@ -1932,13 +1954,19 @@ impl RowsMut<'_, '_> {
             PURGE_STANDINGS,
             PURGE_FRAMES,
         ];
-        for change in of_athanor {
-            self.run(change, Binds(vec![("athanor_id", text(athanor))]))?;
+        let of_athanor = of_athanor.map(|change| (change, ("athanor_id", text(athanor))));
+        let of_person = [PURGE_VISITS, PURGE_SESSIONS, PURGE_DEVICES];
+        let of_person = of_person.map(|change| (change, ("person_id", text(person))));
+        let mut left = most;
+        for (change, whose) in of_athanor.into_iter().chain(of_person) {
+            let binds = Binds(vec![whose, ("most", number(left))]);
+            left = left.saturating_sub(self.tx.run(change, binds)?.0);
+            if left == 0 {
+                return Ok(false);
+            }
         }
-        for change in [PURGE_VISITS, PURGE_SESSIONS, PURGE_DEVICES] {
-            self.run(change, Binds(vec![("person_id", text(person))]))?;
-        }
-        self.run(DROP_ATHANOR, Binds(vec![("athanor_id", text(athanor))]))
+        self.run(DROP_ATHANOR, Binds(vec![("athanor_id", text(athanor))]))?;
+        Ok(true)
     }
 
     /// Deletes a shared thread nobody sits in, with what is left of its

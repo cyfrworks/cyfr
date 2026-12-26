@@ -4,14 +4,15 @@
 //! A teller of the test's own, over the socket a home reaches one by. It
 //! holds no key: what it seals for a program says which revision of the
 //! credential it was asked for, and it masks that wherever a program writes
-//! it, however it is cut.
+//! it, however it is cut. It renews an account for as long as the test says.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use prima::teller::{
-    Answer, Control, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, Recipient, Variable,
+    Answer, Control, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Grant, Job, Recipient,
+    TellerRefusal, Variable,
 };
 use sanctum::Custody;
 use serde_json::{Map, Value};
@@ -42,6 +43,11 @@ struct Said {
     raw: Mutex<Vec<u8>>,
     /// Whether it masks nothing any more.
     is_down: AtomicBool,
+    /// The revision of each account it was asked to renew.
+    renews: Mutex<Vec<u64>>,
+    /// Until when what it renews one to is good. None while the provider
+    /// renews nothing.
+    good_until: Mutex<Option<u64>>,
 }
 
 pub struct Teller {
@@ -86,6 +92,17 @@ impl Teller {
     /// Whether it can mask nothing from here on.
     pub fn is_down(&self, is_down: bool) {
         self.said.is_down.store(is_down, Ordering::Relaxed);
+    }
+
+    /// What an account is renewed to is good until `at` from here on, or the
+    /// provider renews none.
+    pub fn renews_until(&self, at: Option<u64>) {
+        *self.said.good_until.lock().unwrap() = at;
+    }
+
+    /// The revision of each account it was asked to renew.
+    pub fn renews(&self) -> Vec<u64> {
+        self.said.renews.lock().unwrap().clone()
     }
 
     /// Of how many credentials each stream so far was masked.
@@ -134,6 +151,25 @@ async fn serves(mut stream: UnixStream, said: Arc<Said>) {
             let environment = Value::Object(programs.collect::<Map<_, _>>()).to_string();
             let sealed = to.seal(environment.as_bytes(), &nonce()).unwrap();
             says(&mut stream, Answer::Disclosed { sealed }).await;
+        }
+        Control::Job(Job::Exchange {
+            grant: Grant::Refresh { account, .. },
+            ..
+        }) => {
+            said.renews.lock().unwrap().push(account.binding.revision);
+            let good_until = *said.good_until.lock().unwrap();
+            let answer = match good_until {
+                Some(at) => Answer::Granted {
+                    envelope: Envelope("renewed".to_owned()),
+                    expires_at: Some(at),
+                    scopes: None,
+                },
+                None => Answer::Refused {
+                    why: TellerRefusal::GrantRefused,
+                    sent: true,
+                },
+            };
+            says(&mut stream, answer).await;
         }
         Control::Job(Job::Mask { disclosed, .. }) if !said.is_down.load(Ordering::Relaxed) => {
             said.masks.lock().unwrap().push(disclosed.len());

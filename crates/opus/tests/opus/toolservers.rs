@@ -126,6 +126,8 @@ fn entry(number: u8, live: bool, destination: Destination) -> VaultEntry {
         destination,
         disclosable: false,
         live,
+        entered: 1,
+        expires_at: None,
     }
 }
 

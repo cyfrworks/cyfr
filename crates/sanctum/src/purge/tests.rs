@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What an erased athanor had here goes so many rows at a time, all of it and
+//! nobody else's.
+
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use arca::testkit::{by_hand, opening_in, read_by_hand};
+use arca::{Delivery, Shape, Statements};
+use prima::{AthanorId, PersonId};
+
+use super::*;
+use crate::testing::{self, Parts, athanor_of, people};
+use crate::{Foundation, Sanctum};
+
+/// A home's folder, which goes with the test however it ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("sanctum-purge-{}-{next}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
+        made.unwrap();
+        Self(folder)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The one value each row of `sql` has.
+fn asked(folder: &Path, sql: &str) -> Vec<String> {
+    let rows = read_by_hand(folder, sql).into_iter();
+    rows.map(|mut row| row.remove(0).1).collect()
+}
+
+fn count(folder: &Path, of: &str) -> u64 {
+    let counted = asked(folder, &format!("SELECT count(*) FROM {of}"));
+    counted[0].parse().unwrap()
+}
+
+/// Sanctum over the home in `folder`, and what keeps that open.
+fn sanctum(folder: &Path) -> (Sanctum, arca::LeaseKeeper) {
+    let parts = Parts::default();
+    let opening = opening_in(folder, None, &parts.domains(), &parts.clock);
+    let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+    let base = Foundation::new(opening.store, opening.cap);
+    (base.open(parts.ports()), opening.lease)
+}
+
+/// Has `person` be of the home, with `many` rows in each table that keeps
+/// something of an athanor or of its person's.
+fn has(folder: &Path, person: PersonId, many: u32) {
+    let athanor = athanor_of(person);
+    let rows = |table: &str, columns: &str, values: &str| {
+        format!(
+            "INSERT INTO {table} ({columns})
+             WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {many})
+             SELECT {values} FROM n;\n"
+        )
+    };
+    let mut sql = format!(
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+             account_log, read_at, paused)
+         VALUES ('{person}', 'account of {person}', 0, 'denied', 1, '', 0, 0);
+         INSERT INTO sanctum_athanors (athanor_id, person_id, name, state, security_rev)
+         VALUES ('{athanor}', '{person}', 'It', 'archived', 1);\n"
+    );
+    for (table, columns, values) in [
+        (
+            "sanctum_sessions",
+            "session_id, token_hash, person_id, address, signing_kid, ingress, opened_at,
+             expires_at, ended",
+            format!("'s{athanor}' || i, 't{athanor}' || i, '{person}', '', '', '', 0, 0, 1"),
+        ),
+        (
+            "sanctum_devices",
+            "device_kid, person_id, name, state, at",
+            format!("'d{athanor}' || i, '{person}', '', 'removed', 0"),
+        ),
+        (
+            "sanctum_standings",
+            "standing_id, athanor_id, kind, state, security_rev, made_at",
+            format!("'n{athanor}' || i, '{athanor}', 'channel', 'revoked', 1, 0"),
+        ),
+        (
+            "sanctum_channels",
+            "standing_id, athanor_id, allow_once, code_tries, label, token_hash",
+            format!("'n{athanor}' || i, '{athanor}', 0, 0, '', 'c{athanor}' || i"),
+        ),
+        (
+            "sanctum_vault_entries",
+            "entry_id, athanor_id, name, kind, destination, disclosable, preferred, state, revision,
+             entered",
+            format!("'e{athanor}' || i, '{athanor}', '', 'api_key', '', 0, 0, 'revoked', 1, 1"),
+        ),
+        (
+            "sanctum_vault_envelopes",
+            "entry_id, revision, athanor_id, binding, sealed",
+            format!("'e{athanor}' || i, 1, '{athanor}', '', ''"),
+        ),
+        (
+            "sanctum_shares",
+            "share_id, athanor_id, subject_kind, subject, audience_kind, state, made_at",
+            format!("'h{athanor}' || i, '{athanor}', 'entry', '', 'everyone', 'revoked', 0"),
+        ),
+        (
+            "sanctum_share_uses",
+            "share_id, person_id, day, athanor_id, uses",
+            format!("'h{athanor}' || i, '{person}', i, '{athanor}', 1"),
+        ),
+        (
+            "sanctum_cards",
+            "card_id, athanor_id, kind, asker, digest, shown, revision, state, seq",
+            format!(
+                "'k{athanor}' || i, '{athanor}', 'line', '', '', '', 1, 'spent',
+                 (SELECT count(*) FROM sanctum_cards) + i"
+            ),
+        ),
+        (
+            "sanctum_card_events",
+            "athanor_id, card_id, revision, state",
+            format!("'{athanor}', 'k{athanor}' || i, 1, 'spent'"),
+        ),
+        (
+            "sanctum_answers",
+            "answer_id, athanor_id, caller, line, kind, verdict, named, about",
+            format!("'a{athanor}' || i, '{athanor}', '', i, '', 'deny', '', ''"),
+        ),
+        (
+            "sanctum_disclosures",
+            "athanor_id, recipient, entry_id, revision, field, at",
+            format!("'{athanor}', 'r{athanor}' || i, 'e{athanor}' || i, 1, '', 0"),
+        ),
+        (
+            "sanctum_frames",
+            "frame_id, person_id, athanor_id, session_id, entry, manifest, binding, expires_at,
+             state",
+            format!(
+                "'f{athanor}' || i, '{person}', '{athanor}', 's{athanor}' || i, '', '', '', 0,
+                 'ended'"
+            ),
+        ),
+    ] {
+        sql.push_str(&rows(table, columns, &values));
+    }
+    by_hand(folder, &sql);
+}
+
+/// `person` has a frame open in the athanor of `whose`.
+fn visits(folder: &Path, person: PersonId, whose: PersonId) {
+    let (theirs, athanor) = (athanor_of(person), athanor_of(whose));
+    by_hand(
+        folder,
+        &format!(
+            "INSERT INTO sanctum_frames (frame_id, person_id, athanor_id, session_id, entry,
+                 manifest, binding, expires_at, state)
+             VALUES ('v{theirs}', '{person}', '{athanor}', 's{theirs}1', '', '', '', 0, 'ended')"
+        ),
+    );
+}
+
+/// Every table that says whose athanor a row is, but for the athanors' own.
+fn of_an_athanor(folder: &Path) -> Vec<&'static str> {
+    let names = |table: &&str| {
+        let columns =
+            format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = 'athanor_id'");
+        asked(folder, &columns) == ["1"]
+    };
+    let tables = crate::DOMAIN.tables.iter().map(|table| table.name);
+    let mut named: Vec<_> = tables.filter(names).collect();
+    named.retain(|table| *table != "sanctum_athanors");
+    named
+}
+
+/// How many rows the home has of `athanor` and of its `person`, in each table
+/// that says so.
+fn kept(folder: &Path, athanor: AthanorId, person: PersonId) -> Vec<(&'static str, u64)> {
+    let mut kept = Vec::new();
+    for table in of_an_athanor(folder) {
+        let of = format!("{table} WHERE athanor_id = '{athanor}'");
+        kept.push((table, count(folder, &of)));
+    }
+    for table in ["sanctum_frames", "sanctum_sessions", "sanctum_devices"] {
+        let of = format!("{table} WHERE person_id = '{person}'");
+        kept.push((table, count(folder, &of)));
+    }
+    kept
+}
+
+/// All the rows Sanctum has of anyone's.
+fn rows(folder: &Path) -> u64 {
+    let tables = crate::DOMAIN.tables.iter();
+    let own = tables.filter(|table| table.scope == arca::TableScope::Security);
+    own.map(|table| count(folder, table.name)).sum()
+}
+
+#[tokio::test]
+async fn an_erased_athanor_goes_so_many_rows_at_a_time_and_whole() {
+    const MANY: u32 = 700;
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let (sanctum, _lease) = sanctum(folder);
+    let [gone, stays, _] = people().seated;
+    has(folder, gone, MANY);
+    has(folder, stays, 3);
+    let others = kept(folder, athanor_of(stays), stays);
+    visits(folder, gone, stays);
+    visits(folder, stays, gone);
+    let all = kept(folder, athanor_of(gone), gone);
+    assert!(all.len() >= 14, "{all:?}");
+    for (table, count) in &all {
+        assert!(*count >= u64::from(MANY), "{table} has {count}");
+    }
+
+    testing::purging(&sanctum, gone).await;
+    let there = format!("sanctum_athanors WHERE athanor_id = '{}'", athanor_of(gone));
+    let (mut left, mut commits) = (rows(folder), 0);
+    loop {
+        let delivered = testing::erase(&sanctum).await.unwrap();
+        let now = rows(folder);
+        commits += 1;
+        match delivered {
+            Delivery::More(_) => {
+                assert_eq!(left - now, BATCH, "the commit {commits}");
+                assert_eq!(count(folder, &there), 1, "it goes last");
+            }
+            Delivery::Passed(_) => {
+                assert!(left - now <= BATCH, "{} went at once", left - now);
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+        left = now;
+    }
+    assert!(commits > 13 * u64::from(MANY) / BATCH);
+
+    assert_eq!(count(folder, &there), 0);
+    for (table, count) in kept(folder, athanor_of(gone), gone) {
+        assert_eq!(count, 0, "{table}");
+    }
+    assert_eq!(kept(folder, athanor_of(stays), stays), others);
+    // The door knows them still.
+    let known = format!("sanctum_people WHERE person_id = '{gone}'");
+    assert_eq!(count(folder, &known), 1);
+}
+
+/// However much the home has of others, a batch looks at the rows it deletes
+/// alone: they are found by a key, and so is whatever refers to one of them.
+#[test]
+fn what_is_erased_is_found_by_key() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    drop(sanctum(folder));
+    let mut erased = Vec::new();
+    for statement in SanctumTables::ALL {
+        let whole = ["DROP_ATHANOR", "DROP_THREAD"].contains(&statement.name);
+        let erases = whole || statement.name.starts_with("PURGE_");
+        let Shape::Delete { table, condition } = &statement.shape else {
+            continue;
+        };
+        if !erases {
+            continue;
+        }
+        erased.push(*table);
+        // It is planned whatever it is given.
+        let mut condition = (*condition).to_owned();
+        for param in [":athanor_id", ":person_id", ":shared_thread_id", ":most"] {
+            condition = condition.replace(param, "1");
+        }
+        let plan = format!("EXPLAIN QUERY PLAN DELETE FROM {table} WHERE {condition}");
+        for step in read_by_hand(folder, &plan) {
+            let (_, step) = step.into_iter().find(|(name, _)| name == "detail").unwrap();
+            assert!(!step.starts_with("SCAN"), "{}: {step}", statement.name);
+        }
+    }
+    assert!(erased.len() >= 17, "{erased:?}");
+    for table in crate::DOMAIN.tables {
+        let unfound = format!(
+            "SELECT f.\"table\" FROM pragma_foreign_key_list('{0}') f WHERE NOT EXISTS (
+                 SELECT 1 FROM pragma_index_list('{0}') i JOIN pragma_index_info(i.name) c
+                 WHERE i.partial = 0 AND c.seqno = 0 AND c.name = f.\"from\")",
+            table.name
+        );
+        let mut unfound = asked(folder, &unfound);
+        unfound.retain(|of| erased.contains(&of.as_str()));
+        assert_eq!(unfound, Vec::<String>::new(), "{} refers to", table.name);
+    }
+}

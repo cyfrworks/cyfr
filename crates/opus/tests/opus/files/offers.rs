@@ -5,6 +5,10 @@
 //! `apps/arca/test/arca/file_offers_test.exs` that V2 has are named beside
 //! what holds them here.
 
+use arca::Lane;
+use arca::testkit;
+use sanctum::testing::athanor_of;
+
 use super::*;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -430,4 +434,96 @@ async fn offers_are_listed_a_page_at_a_time() {
         (made[..16].to_vec(), Some(&*made[15]))
     );
     assert_eq!(page(next.as_deref()).await, (made[16..].to_vec(), None));
+}
+
+/// Files offered in the thread two people have between them, which closes for
+/// both as either is let in no more. What the home does about that by itself
+/// has not begun.
+async fn between_two() -> (Home, String) {
+    let mut home = Home::new().await;
+    home.thread = home.pairs().await;
+    home.writes(home.sender, "data/a", "ten bytes.").await;
+    let offer = home.offers(&["data/a"]).await;
+    assert_eq!(home.used(home.sender).await, 20);
+    (home, offer)
+}
+
+impl Home {
+    /// The thread the sender and the recipient have between them.
+    async fn pairs(&self) -> SharedThreadId {
+        let threads = self.sanctum.shared_threads();
+        let (own, other) = (athanor_of(self.sender), self.recipient);
+        let paired = self.sanctum.store().write(Lane::Normal, move |tx| {
+            threads.pair(tx, &testkit::athanor(tx, own), other)
+        });
+        paired.await.unwrap()
+    }
+
+    /// Has the home hear of every seat that was taken away, until `is_so`.
+    async fn hears_who_left(&self, is_so: impl AsyncFn() -> bool) {
+        self.opus.start();
+        let (cancel, hears) = self.tasks.take("opus.offer").expect("it was started");
+        let hears = tokio::spawn(hears);
+        let soon = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !is_so().await {
+                tokio::task::yield_now().await;
+            }
+        });
+        let soon = soon.await;
+        cancel.cancel();
+        hears.await.unwrap();
+        soon.expect("it is done as soon as it is heard of");
+    }
+}
+
+/// Nobody is left to enter a pair by once it closes. Its sender pays for no
+/// copy from then on, and whoever opens it again finds the offer ended.
+#[tokio::test]
+async fn an_offer_ends_as_the_pair_it_was_made_in_closes() {
+    let (home, _) = between_two().await;
+    sanctum::testing::unseated(&home.sanctum, home.recipient).await;
+    home.hears_who_left(async || home.used(home.sender).await == 10)
+        .await;
+    assert!(!home.copied(b"ten bytes.").await);
+    assert_eq!(home.pairs().await, home.thread);
+    for who in [home.sender, home.recipient] {
+        assert_eq!(home.stands(who).await, ["ended"]);
+    }
+}
+
+/// The two may be back before anybody saw to what they left. What was offered
+/// before ends all the same, and what was offered since does not.
+#[tokio::test]
+async fn an_offer_of_before_a_pair_closed_is_not_open_as_it_opens_again() {
+    let (home, offer) = between_two().await;
+    sanctum::testing::unseated(&home.sanctum, home.sender).await;
+    home.clock.advance_ms(1_000);
+    assert_eq!(home.pairs().await, home.thread);
+    home.clock.advance_ms(1_000);
+    let since = home.offers(&["data/a"]).await;
+    assert_eq!(home.used(home.sender).await, 30);
+    home.hears_who_left(async || home.used(home.sender).await == 20)
+        .await;
+    let stands = home.sees(home.recipient).await.into_iter();
+    let stands: Vec<_> = stands
+        .map(|it| (it["offer"].clone(), it["state"].clone()))
+        .collect();
+    let expected = [(since, "offered"), (offer, "ended")];
+    assert_eq!(
+        stands,
+        expected.map(|(id, state)| (json!(id), json!(state)))
+    );
+}
+
+/// The same of a group, which everyone leaves one after the other.
+#[tokio::test]
+async fn an_offer_ends_as_the_last_of_a_group_leaves() {
+    let home = Home::new().await;
+    home.writes(home.sender, "data/a", "ten bytes.").await;
+    home.offers(&["data/a"]).await;
+    for who in [home.other, home.sender, home.recipient] {
+        sanctum::testing::unseated(&home.sanctum, who).await;
+    }
+    home.hears_who_left(async || home.used(home.sender).await == 10)
+        .await;
 }

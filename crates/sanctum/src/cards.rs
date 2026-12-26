@@ -35,6 +35,7 @@ use crate::ops::{SystemSettle, SystemSettleAnswer};
 use crate::people::signed_by;
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
+use crate::vault::VaultEntry;
 use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
@@ -280,6 +281,18 @@ impl Disclosure {
             field: row.field,
             to,
         })
+    }
+
+    /// The credential it is of.
+    pub(crate) fn held(&self) -> &Attachable {
+        &self.held
+    }
+
+    /// The same leave, of the same credential as it was renewed to `held`.
+    /// That is written down beside what was, which its reader may have been
+    /// shown before.
+    pub(crate) fn renewed(self, rows: &RowsMut<'_, '_>, held: Attachable, at: u64) -> Kept<Self> {
+        Self::recorded(rows, held, self.field, self.to, at)
     }
 
     /// One a test's Gate allows, whose home keeps no rows.
@@ -791,6 +804,22 @@ impl Cards {
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
 
+    /// What the environment of `program` of `owner`'s holds of their vault, if
+    /// it may be shown all of it now: a credential for each of
+    /// `Program::environment`, in its order. It is read as `program_session`
+    /// reads it, and is refused alike. Nothing is written down, and this is
+    /// leave to disclose nothing.
+    pub fn program_may<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        owner: &AthanorGrant<'x>,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
+        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let judge = &self.core.judge;
+        judge.program_may(&self.core, &rows, athanor, program)
+    }
+
     /// Leave to disclose what the environment of `program` of `owner`'s holds
     /// to its session `to` (`Custody::disclose`): a leave for each of
     /// `Program::environment`, in its order, or none at all. Each is written
@@ -900,6 +929,16 @@ pub(crate) trait Asking: Send + Sync {
         line: Digest,
     ) -> Result<Allowed, Refusal>;
 
+    /// What a program's environment holds, if it may be shown it
+    /// (`Cards::program_may`).
+    fn program_may(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal>;
+
     /// Leave to disclose a program's environment to its session
     /// (`Cards::program_session`).
     fn program_session(
@@ -972,6 +1011,16 @@ impl Asking for Live {
         line: Digest,
     ) -> Result<Allowed, Refusal> {
         deck::tool_server(core, rows, athanor, server, method, line)
+    }
+
+    fn program_may(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
+        deck::program_may(core, rows, athanor, program)
     }
 
     fn program_session(

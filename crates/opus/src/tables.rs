@@ -397,7 +397,7 @@ arca::statements! { OpusTables;
             WHERE i.n = 1 AND i.offer_id < :offer_id AND :seat IN (i.sender, i.recipient)
             ORDER BY i.offer_id DESC LIMIT :most)
         ORDER BY o.offer_id DESC, o.n";
-    OPEN_OFFERS = query "SELECT o.offer_id, o.sender, o.recipient FROM own_opus_file_offers o
+    OPEN_OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.offered_at FROM own_opus_file_offers o
         WHERE o.n = 1 AND o.state = 'offered' AND :seat IN (o.sender, o.recipient) ORDER BY o.offer_id";
     OFFERED_UNDER = query "SELECT o.offer_id, o.expires_at FROM own_opus_file_offers o
         WHERE o.n = 1 AND o.sender = :seat AND o.call_key = :call_key";
@@ -429,6 +429,9 @@ arca::statements! { OpusTables;
         WHERE t.run_id = :run_id AND t.generation = :generation";
     DUE_SWEEPS = query "SELECT s.kind, s.offer_id, s.scope_id, s.person_id, s.run_id, s.generation
         FROM opus_file_sweeps s WHERE s.due_at <= :due_at ORDER BY s.due_at LIMIT :most";
+    // What one person offered in one thread and is open.
+    OPEN_OFFERS_OF = query "SELECT s.offer_id FROM opus_file_sweeps s
+        WHERE s.scope_id = :scope_id AND s.kind = 'offer' AND s.person_id = :person_id LIMIT :most";
     ADD_SWEEP = insert opus_file_sweeps (kind, offer_id, scope_id, person_id, run_id, generation, due_at);
     PUT_OFF = update opus_file_sweeps set "due_at = :due_at" where "kind = :kind AND offer_id = :offer_id";
     DROP_SWEEP = delete opus_file_sweeps where "kind = :kind AND offer_id = :offer_id";

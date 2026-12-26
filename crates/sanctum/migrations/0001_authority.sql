@@ -140,6 +140,8 @@ CREATE TABLE sanctum_channels (
     CHECK (token_hash IS NULL OR (chat IS NULL AND code_hash IS NULL))
 ) STRICT;
 
+CREATE INDEX sanctum_channels_by_athanor ON sanctum_channels (athanor_id);
+
 -- An account at a provider names the provider, the client it is of and the
 -- endpoint its tokens are traded at. A client names the same, and the
 -- provider's page its people are sent to. While somebody is at that page
@@ -157,6 +159,9 @@ CREATE TABLE sanctum_vault_entries (
     preferred INTEGER NOT NULL CHECK (preferred IN (0, 1)),
     state TEXT NOT NULL CHECK (state IN ('live', 'suspended', 'revoked', 'authorizing')),
     revision INTEGER NOT NULL,
+    -- The revision its person last entered it as, or authorized or narrowed
+    -- it as. Those after are the home's renewing an account's tokens.
+    entered INTEGER NOT NULL,
     oauth TEXT,
     sign_in_url TEXT,
     scopes TEXT,
@@ -167,6 +172,7 @@ CREATE TABLE sanctum_vault_entries (
     grant_expires_at INTEGER
 ) STRICT;
 
+CREATE INDEX sanctum_vault_entries_by_athanor ON sanctum_vault_entries (athanor_id);
 -- One that ended gives its name back.
 CREATE UNIQUE INDEX sanctum_vault_entries_by_name ON sanctum_vault_entries (athanor_id, name)
     WHERE state <> 'revoked';
@@ -183,6 +189,8 @@ CREATE TABLE sanctum_vault_envelopes (
     sealed TEXT NOT NULL,
     PRIMARY KEY (entry_id, revision)
 ) STRICT;
+
+CREATE INDEX sanctum_vault_envelopes_by_athanor ON sanctum_vault_envelopes (athanor_id);
 
 -- The owner's. Its subject is a credential by its id, or a tincture or a
 -- reagent by its reference. Its audience is one person, those seated in one
@@ -211,6 +219,8 @@ CREATE TABLE sanctum_share_uses (
     uses INTEGER NOT NULL,
     PRIMARY KEY (share_id, person_id, day)
 ) STRICT;
+
+CREATE INDEX sanctum_share_uses_by_athanor ON sanctum_share_uses (athanor_id);
 
 -- A frame's request keeps the call it would make and the frame that asked,
 -- and once the call was made what it came to: `null`, or why it was refused.
@@ -261,6 +271,7 @@ CREATE TABLE sanctum_card_events (
 ) STRICT;
 
 CREATE INDEX sanctum_card_events_by_athanor ON sanctum_card_events (athanor_id, seq);
+CREATE INDEX sanctum_card_events_by_card ON sanctum_card_events (card_id);
 
 -- A standing answer to one kind of call by one caller. One for any caller
 -- names none. `about` is what it answers, in one line of its person's own,
@@ -298,6 +309,7 @@ CREATE TABLE sanctum_disclosures (
 ) STRICT;
 
 CREATE INDEX sanctum_disclosures_by_entry ON sanctum_disclosures (entry_id, revision);
+CREATE INDEX sanctum_disclosures_by_athanor ON sanctum_disclosures (athanor_id);
 
 CREATE TABLE sanctum_frames (
     frame_id TEXT PRIMARY KEY,
@@ -315,7 +327,7 @@ CREATE TABLE sanctum_frames (
 
 CREATE INDEX sanctum_frames_by_session ON sanctum_frames (session_id);
 CREATE INDEX sanctum_frames_by_person ON sanctum_frames (person_id);
-CREATE INDEX sanctum_frames_by_athanor ON sanctum_frames (athanor_id) WHERE state = 'open';
+CREATE INDEX sanctum_frames_by_athanor ON sanctum_frames (athanor_id, state);
 
 CREATE TABLE sanctum_decisions (
     decision_id INTEGER PRIMARY KEY,
