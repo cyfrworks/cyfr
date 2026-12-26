@@ -36,6 +36,7 @@ mod frames;
 mod gate;
 mod grants;
 mod handlers;
+mod link;
 mod live;
 #[path = "gen.rs"]
 pub mod ops;
@@ -61,6 +62,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
+use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
@@ -89,6 +91,7 @@ pub use gate::{
     unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
+pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
 pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, NewSession, People, SessionToken, SignInAnswer,
 };
@@ -151,6 +154,9 @@ struct Core {
     connections: Arc<devices::Connections>,
     unlocking: devices::Unlocking,
     installation: devices::Installation,
+    /// What this opening knows of the link: its control channels, the
+    /// sockets peers hold and who is joining.
+    link: Arc<link::Roster>,
 }
 
 impl Core {
@@ -206,6 +212,12 @@ impl Foundation {
         })
     }
 
+    /// Gives the home a setup token in the place of any it had, and answers
+    /// it, once: whoever opens it first administers the home.
+    pub async fn mint_setup_token(&self) -> Result<Secret<String>, Refusal> {
+        people::mint_setup(&self.store, &self.cap).await
+    }
+
     /// Takes away, in one transaction, every authority that acts by itself.
     pub async fn restore(&self, id: RestoreId) -> Result<Restored, RestoreError> {
         restore::restore(self, id).await
@@ -251,6 +263,7 @@ impl Sanctum {
             connections: Arc::default(),
             unlocking: devices::Unlocking::default(),
             installation: devices::Installation::default(),
+            link: Arc::default(),
         });
         let gate = Gate::new(core.clone(), ports.handlers);
         Self {
@@ -299,6 +312,17 @@ impl Sanctum {
 
     pub fn frames(&self) -> Frames {
         Frames::new(self.core.clone())
+    }
+
+    /// Gives the home a setup token in the place of any it had, and answers
+    /// it, once (`Foundation::mint_setup_token`).
+    pub async fn mint_setup_token(&self) -> Result<Secret<String>, Refusal> {
+        people::mint_setup(&self.core.store, &self.core.cap).await
+    }
+
+    /// Who may reach the home through the link.
+    pub fn link(&self) -> Link {
+        Link::new(self.core.clone())
     }
 
     pub fn people(&self) -> People {

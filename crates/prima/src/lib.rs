@@ -28,6 +28,7 @@ pub mod ingress;
 pub mod jcs;
 pub mod json;
 pub mod limits;
+pub mod link;
 pub mod locus;
 pub mod mac;
 pub mod mask;
@@ -49,7 +50,7 @@ pub use id::{
     OfferId, PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, ShareId,
     SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
-pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, Peer};
+pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, OriginRule, Peer};
 pub use op::{Catalog, OpDecl, OpName, Operation, Plane, Stream, StreamDecl, StreamName};
 pub use refusal::{Class, GateRejection, Reason, Refusal, Stage};
 pub use secret::Secret;

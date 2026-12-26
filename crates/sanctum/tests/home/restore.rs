@@ -152,8 +152,10 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             let state = moved(Machine::Share, &row["state"], "revoke");
             set(&mut row, "state", &state);
         }
+        "sanctum_link_peers" => set(&mut row, "state", "suspended"),
         "sanctum_seats"
         | "sanctum_door"
+        | "sanctum_setup"
         | "sanctum_answers"
         | "sanctum_vault_envelopes"
         | "sanctum_share_uses"
@@ -357,6 +359,7 @@ async fn a_restore_takes_from_every_table_what_acts_by_itself_and_leaves_the_res
         "sanctum_frames",
         "sanctum_channels",
         "sanctum_vault_entries",
+        "sanctum_link_peers",
     ] {
         let rows = &before[table];
         let stay = rows

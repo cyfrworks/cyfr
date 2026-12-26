@@ -79,6 +79,8 @@ mod rates;
 mod restore;
 #[path = "home/sessions.rs"]
 mod sessions;
+#[path = "home/setup.rs"]
+mod setup;
 #[path = "home/shares.rs"]
 mod shares;
 #[path = "home/standings.rs"]

@@ -1,5 +1,5 @@
 {
-  "$comment": "How a request may be answered before the Gate, entry for entry: prima::AdmissionEntry names the same set, and a listener's routes are these or a door. `origin` is `browser` where a request must carry this home's exact Origin, `machine` where it may carry none, and null where no credential is read. `ingress` names the only listeners an entry answers on, or is null for every one.",
+  "$comment": "How a request may be answered before the Gate, entry for entry: prima::AdmissionEntry names the same set, and a listener's routes are these or a door. `origin` says what a request that presents or is given a credential under the entry is held to: `browser` where it must carry this home's exact Origin, `machine` where it may carry none and one it carries must be this home's, and null where no credential is read. A GET under a `browser` entry is the kernel document, the same bytes for everyone: it reads no credential and is held to no Origin, and the document posts what its address carried to the same path. `ingress` names the only listeners an entry answers on, or is null for every one.",
   "doors": [
     { "route": "POST /api/v2/call/<name>", "serves": "one operation" },
     { "route": "GET /sync", "serves": "the one WebSocket" }
@@ -7,9 +7,9 @@
   "entries": [
     {
       "name": "ShellAssets",
-      "routes": ["GET /", "GET /login", "GET /_k/<hash>.js", "GET /_app/<hash>/*"],
+      "routes": ["GET /", "GET /login", "GET /setup", "GET /invite", "GET /_k/<hash>.js", "GET /_app/<hash>/*"],
       "served_by": "emissary",
-      "decided_by": "Nothing: the same bytes for everyone.",
+      "decided_by": "Nothing: the same bytes for everyone. A setup token or an invitation's code stays in the address's fragment, which no request carries.",
       "origin": null,
       "ingress": null
     },
@@ -22,6 +22,38 @@
       "ingress": null
     },
     {
+      "name": "Setup",
+      "routes": ["POST /auth/setup"],
+      "served_by": "emissary",
+      "decided_by": "This home's one-use setup token, beside an account key's signature over this home's challenge.",
+      "origin": "browser",
+      "ingress": null
+    },
+    {
+      "name": "Invite",
+      "routes": ["POST /auth/invite"],
+      "served_by": "emissary",
+      "decided_by": "A one-use invitation's code, beside an account key's signature over this home's challenge.",
+      "origin": "browser",
+      "ingress": null
+    },
+    {
+      "name": "DeviceUnlock",
+      "routes": ["GET /auth/device/complete", "POST /auth/device/complete"],
+      "served_by": "emissary",
+      "decided_by": "A one-use ticket a device was issued over its channel, good at the address the device reached this home at.",
+      "origin": "browser",
+      "ingress": null
+    },
+    {
+      "name": "DeviceChannel",
+      "routes": ["GET /device/websocket"],
+      "served_by": "emissary",
+      "decided_by": "A device's certificate and its proof of its key for the connection, or a first device's hello: its key, its signature over this home's challenge and what admits its account.",
+      "origin": "machine",
+      "ingress": null
+    },
+    {
       "name": "FrameAssets",
       "routes": ["GET /_t/<frame_id>/*"],
       "served_by": "emissary",
@@ -30,10 +62,26 @@
       "ingress": null
     },
     {
-      "name": "ChatSignature",
-      "routes": [],
+      "name": "OAuthCallback",
+      "routes": ["GET /auth/oauth/callback", "POST /auth/oauth/callback"],
       "served_by": "emissary",
-      "decided_by": "The bridge's own authenticated connection to its platform.",
+      "decided_by": "A one-use state that names one pending grant of the session's own person.",
+      "origin": "browser",
+      "ingress": null
+    },
+    {
+      "name": "WebhookSignature",
+      "routes": ["POST /hooks/<slug>"],
+      "served_by": "emissary",
+      "decided_by": "A shared secret's signature over the raw body, which the teller checks.",
+      "origin": "machine",
+      "ingress": null
+    },
+    {
+      "name": "ChatSignature",
+      "routes": ["POST /chat/<platform>/<channel_id>"],
+      "served_by": "emissary",
+      "decided_by": "The platform's signature over what it pushes, or the bridge's own authenticated connection to its platform.",
       "origin": "machine",
       "ingress": null
     },
@@ -44,6 +92,30 @@
       "decided_by": "A one-use pairing code in a verified chat message.",
       "origin": null,
       "ingress": null
+    },
+    {
+      "name": "LinkAdmit",
+      "routes": ["GET /link/control"],
+      "served_by": "emissary",
+      "decided_by": "The link's secret for its control channel, and for every other request by that listener the one peer it names, as that peer stands.",
+      "origin": "machine",
+      "ingress": ["tunnel"]
+    },
+    {
+      "name": "Health",
+      "routes": ["GET /api/health", "GET /api/health/ready"],
+      "served_by": "emissary",
+      "decided_by": "Nothing: whether the home answers, and whether it takes anything new.",
+      "origin": null,
+      "ingress": null
+    },
+    {
+      "name": "Telemetry",
+      "routes": ["GET /api/health/metrics"],
+      "served_by": "emissary",
+      "decided_by": "The listener it came in by. Counts and timings, and nothing that names anyone.",
+      "origin": null,
+      "ingress": ["loopback"]
     },
     {
       "name": "HostApi",

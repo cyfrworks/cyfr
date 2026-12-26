@@ -19,6 +19,7 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
 use prima::identity::{Key, State};
 use prima::json;
+use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::task::Token;
 use prima::{
@@ -32,11 +33,12 @@ use crate::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
 use crate::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
 use crate::device::wire::{Admission, Hello, Standing, is_name};
 use crate::gate::{Going, PersonCaller};
+use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
     Arrival, Curves, Drawn, NewSession, draw, end_session, end_sessions_where, held_of, keep,
-    known_by, reading, sign_in_at, ticket_known_by,
+    known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
 };
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
 use crate::tables::{Rows, RowsMut};
@@ -355,6 +357,8 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.connections.end(tx, kid);
     core.unlocking.forget(kid, |_| true);
     rows.signal(DEVICES);
+    // The installation it said hello through stands no more.
+    core.link.changed(tx);
     Ok(())
 }
 
@@ -655,6 +659,11 @@ pub struct Asking {
     name: String,
     /// The hash of the invitation's code it brought.
     invitation: Option<Digest>,
+    /// The digest of the setup token it brought. One spelled as none is
+    /// kept as what no token hashes to, and opens nothing.
+    setup: Option<Digest>,
+    /// The installation it came through the link by.
+    peer: Option<PeerKey>,
     request: Request,
     home: Home,
     ingress: Ingress,
@@ -673,6 +682,7 @@ impl Asking {
 pub struct Waits {
     kid: Digest,
     person: PersonId,
+    peer: Option<PeerKey>,
     home: Home,
     ingress: Ingress,
 }
@@ -768,32 +778,49 @@ fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Re
 /// not be read is refused as `Class::Unavailable`.
 pub struct Devices {
     core: Arc<Core>,
+    /// The installation whoever has the channel came through the link by.
+    peer: Option<PeerKey>,
 }
 
 impl Devices {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
+        Self { core, peer: None }
+    }
+
+    /// The same for a device whose channel came through the link by the
+    /// installation `peer`: once the device is let in, the installation is
+    /// listed as its person's, for as long as the device is.
+    pub fn through(self, peer: PeerKey) -> Self {
+        let peer = Some(peer);
+        Self { peer, ..self }
     }
 
     /// Takes the hello of a device the home has no certificate of, and asks
-    /// it to sign in at `origin`, where it reached the home. The home keeps
-    /// no setup token: the first account it meets is let in, whatever it
-    /// brings, by a device as by a browser. One that calls itself what its
-    /// person could not be shown is refused, whether or not it is known.
+    /// it to sign in at `origin`, where it reached the home. What it brings
+    /// to be let in by, the home's setup token or an invitation's code, is
+    /// held to the home's rows once it has signed, as a browser's is. One
+    /// that calls itself what its person could not be shown is refused,
+    /// whether or not it is known.
     pub fn hello(&self, origin: &str, ingress: Ingress, hello: Hello) -> Result<Asking, Refusal> {
         if !is_name(&hello.display_name) {
             return Err(NOT_A_NAME);
         }
         let request = sign_in_at(&self.core, origin)?;
-        let invitation = match &hello.admission {
-            Some(Admission::Invitation(code)) => Some(known_by(code)),
-            Some(Admission::Setup(_)) | None => None,
+        let (invitation, setup) = match &hello.admission {
+            Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
+            Some(Admission::Setup(token)) => {
+                let closed = Digest::of(&[]);
+                (None, Some(setup_known_by(token).unwrap_or(closed)))
+            }
+            None => (None, None),
         };
         Ok(Asking {
             kid: hello.kid,
             account: hello.identifier.to_string(),
             name: hello.display_name,
             invitation,
+            setup,
+            peer: self.peer,
             home: request.audience.clone(),
             request,
             ingress,
@@ -820,6 +847,10 @@ impl Devices {
             reading,
             signer: asking.kid,
             invitation: asking.invitation,
+            setup: asking.setup,
+            // The installation is listed with the device, once that is let
+            // in.
+            peer: None,
             ids: [entropy::bytes()?, entropy::bytes()?],
         };
         let held = core.clone();
@@ -858,11 +889,15 @@ impl Devices {
                     return Ok(Greeted::Waits(Waits {
                         kid: device.kid,
                         person: id,
+                        peer: asking.peer,
                         home: asking.home,
                         ingress: asking.ingress,
                     }));
                 }
             };
+            if let Some(peer) = &asking.peer {
+                link::came_through(&held, tx, peer, id, Some(device.kid))?;
+            }
             let let_in = connected(&held, tx, &device, (issued, true), at)?;
             Ok(Greeted::LetIn(Box::new(let_in)))
         });
@@ -873,7 +908,7 @@ impl Devices {
     /// in, or none while it waits still. One they refused is refused.
     pub async fn settled(&self, waits: &Waits) -> Result<Option<LetIn>, Refusal> {
         let core = self.core.clone();
-        let (kid, of) = (waits.kid, waits.person);
+        let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
@@ -890,6 +925,9 @@ impl Devices {
                 Some(certificate) => certificate,
                 None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
             };
+            if let Some(peer) = &peer {
+                link::came_through(&core, tx, peer, of, Some(kid))?;
+            }
             let at = (&home, ingress);
             connected(&core, tx, &device, (issued, true), at).map(Some)
         });

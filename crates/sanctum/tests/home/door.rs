@@ -49,7 +49,7 @@ macro_rules! call {
 }
 
 /// What an account that signs in at the test's address hands over.
-async fn signed(home: &Home, account: &Account) -> SignInAnswer {
+pub(super) async fn signed(home: &Home, account: &Account) -> SignInAnswer {
     let asked = home.sanctum.people().challenge(ORIGIN).await.unwrap();
     SignInAnswer {
         signed: account.passkey_signs(&asked.request),
@@ -59,14 +59,14 @@ async fn signed(home: &Home, account: &Account) -> SignInAnswer {
 }
 
 /// The caller of a session that was just opened.
-async fn caller_of(home: &Home, opened: sanctum::NewSession) -> Caller {
+pub(super) async fn caller_of(home: &Home, opened: sanctum::NewSession) -> Caller {
     let people = home.sanctum.people();
     let caller = people.session(&opened.token, ORIGIN, Ingress::Loopback);
     caller.await.unwrap().into()
 }
 
 /// Invites someone as `admin`, and says the invitation and its code.
-async fn invites(home: &Home, admin: &Caller) -> (String, String) {
+pub(super) async fn invites(home: &Home, admin: &Caller) -> (String, String) {
     let args = raw(json!({ "label": "Bob" }));
     let invited = answer(call!(
         home,
@@ -78,6 +78,24 @@ async fn invites(home: &Home, admin: &Caller) -> (String, String) {
     let invited = &invited["invited"];
     let said = |name: &str| invited[name].as_str().unwrap().to_owned();
     (said("invitation"), said("code"))
+}
+
+/// Takes the invitation `invitation` back, as `admin`.
+pub(super) async fn takes_back(home: &Home, admin: &Caller, invitation: &str) {
+    let named = raw(json!({ "invitation": invitation }));
+    answer(call!(
+        home,
+        admin,
+        InvitationRevoke,
+        InvitationHandlers::revoke,
+        named
+    ));
+}
+
+/// Lets `account` in no more, as `admin`.
+pub(super) async fn keeps_out(home: &Home, admin: &Caller, account: &Account) {
+    let named = raw(json!({ "account": account.identifier }));
+    answer(call!(home, admin, DoorDeny, DoorHandlers::deny, named));
 }
 
 /// Bob comes in by an invitation of `admin`'s.
@@ -94,13 +112,13 @@ fn not_admitted() -> (Class, String) {
 }
 
 /// Why a sign-in was refused.
-fn refused(opened: Result<sanctum::NewSession, Refusal>) -> (Class, String) {
+pub(super) fn refused(opened: Result<sanctum::NewSession, Refusal>) -> (Class, String) {
     let why = opened.map(drop).unwrap_err();
     (why.class, why.reason.as_str().to_owned())
 }
 
 /// One page of the door, as `admin` is shown it.
-async fn door(home: &Home, admin: &Caller, show: &str) -> Value {
+pub(super) async fn door(home: &Home, admin: &Caller, show: &str) -> Value {
     let args = raw(json!({ "show": show }));
     let page = answer(call!(home, admin, DoorList, DoorHandlers::list, args));
     assert_eq!(page[show]["more"], false);
@@ -977,7 +995,12 @@ async fn all_that_is_kept_of_an_athanor_goes_with_it_and_nothing_else() {
         while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
         let now = kept(&folder);
         for (table, rows) in &mut expected {
-            let of_person = ["sanctum_sessions", "sanctum_devices", "sanctum_frames"];
+            let of_person = [
+                "sanctum_sessions",
+                "sanctum_devices",
+                "sanctum_frames",
+                "sanctum_link_peers",
+            ];
             let of_person = of_person.contains(&table.as_str());
             rows.retain(|row| {
                 let theirs = of_person && row["person_id"] == person_is;

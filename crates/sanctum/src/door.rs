@@ -233,8 +233,10 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
         rows.set_athanor(&athanor)?;
         place_changed(&rows, &person, athanor.id, StandingChange::Suspended)?;
     }
-    // Whatever they opened or started is told once this has committed.
+    // Whatever they opened or started is told once this has committed, and
+    // so is whoever holds a socket an installation of theirs opened.
     core.rights.end_person(tx, id);
+    core.link.changed(tx);
     Ok(())
 }
 
