@@ -28,8 +28,12 @@ export type Rejection = { reason: string; message: string; stage: Stage } & (
 export type Call = { t: "call"; id: number; op: string; args: object; idem?: string; confirmation?: string };
 
 const members = ["class", "reason", "message", "stage", "card"];
-const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}";
-const cardId = new RegExp(`^card_${uuid}$`);
+/** A UUIDv7 of RFC 9562's variant in lowercase, as every id of the home's ends. */
+export const uuidv7 = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const cardId = new RegExp(`^card_${uuidv7}$`);
+
+/** Whether `value` is a card's id. A name of anything else is none, whatever holds it. */
+export const isCardId = (value: unknown): value is string => typeof value === "string" && cardId.test(value);
 
 /** `value` as a rejection, or nothing when it is none. */
 export function readRejection(value: unknown): Rejection | undefined {
@@ -46,7 +50,7 @@ export function readRejection(value: unknown): Rejection | undefined {
   // answers nothing.
   const held =
     said.class === "confirmation_required"
-      ? typeof said.card === "string" && cardId.test(said.card)
+      ? isCardId(said.card)
       : !("card" in said);
   return held ? (value as Rejection) : undefined;
 }

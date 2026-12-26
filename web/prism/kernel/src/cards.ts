@@ -8,6 +8,7 @@
 
 import { el, trapFocus } from "./dom.ts";
 import { isObject } from "./wire/port.ts";
+import { isCardId } from "./wire/rejection.ts";
 import type { Outcome } from "./sync.ts";
 
 export const verdicts = ["deny", "allow_once", "allow_always", "cancel", "sign", "approve", "dismiss"] as const;
@@ -67,7 +68,7 @@ export function readCard(value: unknown): Card | undefined {
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
     known &&
-    typeof card === "string" &&
+    isCardId(card) &&
     Number.isSafeInteger(revision) &&
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&

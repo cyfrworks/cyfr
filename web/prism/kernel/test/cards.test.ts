@@ -393,6 +393,12 @@ test("what is no card is not shown", () => {
     { ...line, title: { html: "<b>" } },
     { ...line, kind: "notice" },
     { ...line, kind: "constructor", verdicts: [] },
+    // A card is named by a card's id, and by nothing every object has.
+    { ...line, card: "toString" },
+    { ...line, card: "__proto__" },
+    { ...line, card: "card_1" },
+    { ...line, card: line.card.replace("-b745-", "-c745-") },
+    { ...line, card: 7 },
     { ...line, title: "" },
     { ...line, payload: { html: "<b>" } },
     // A kind is answered what its own row says, and nothing of another's.
@@ -415,6 +421,38 @@ test("what is no card is not shown", () => {
     assert.equal(readCard(item), undefined);
   }
   assert.equal(dialog.open, false);
+});
+
+test("a name every object has is no card of this tab's: nothing is held, signed or settled under one", async () => {
+  const { home, store, confirmations } = layered();
+  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  assert.equal(confirmations.holds(CARD), true);
+  const sent = home.sent.length;
+  const none = ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf", "", "card_1", CARD.replace("-b745-", "-0745-"), CARD.replace("-b745-", "-c745-")];
+  const refused = async () => {
+    for (const name of none) {
+      assert.equal(confirmations.holds(name), false, name);
+      for (const framed of [false, true]) {
+        assert.deepEqual(await confirmations.signed(name, 1, "c2lnbmVk", framed), { outcome: { refusal: elsewhere() } }, name);
+      }
+    }
+    assert.equal(home.sent.length, sent);
+  };
+  await refused();
+
+  // Nor is one a call the tab's storage was made to hold under such a name.
+  const kept = '{"op":"key.create","args":{},"idem":"k2"}';
+  store.setItem("cyfr.waiting", `{${none.map((name) => `${JSON.stringify(name)}:${kept}`).join(",")}}`);
+  await refused();
+  // And storage that holds no calls at all holds none.
+  for (const held of ['"card"', "7", "[]", "null", "{"]) {
+    store.setItem("cyfr.waiting", held);
+    assert.equal(confirmations.holds(CARD), false, held);
+    assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, held);
+  }
+  assert.equal(home.sent.length, sent);
 });
 
 test("a change is signed on the account's pages, settled, and made again to the letter", async () => {

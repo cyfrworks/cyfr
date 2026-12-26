@@ -10,6 +10,8 @@
 
 import type { Card } from "./cards.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
+import { isObject } from "./wire/port.ts";
+import { isCardId } from "./wire/rejection.ts";
 
 /** The tab's own storage. */
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
@@ -88,7 +90,7 @@ export class Confirmations {
 
   /** Whether the call `card` was raised for is this tab's to make again. */
   holds(card: string): boolean {
-    return card in this.#waiting();
+    return this.#asked(card) !== undefined;
   }
 
   /** The session is over: no call it held is made in another. */
@@ -111,8 +113,8 @@ export class Confirmations {
    * and what it was answered, or to the settlement's answer alone.
    */
   async signed(card: string, revision: number, signed: string, framed = false): Promise<{ asked?: Asked; outcome: Outcome }> {
-    const asked = this.#waiting()[card];
-    if (!asked && !framed) return { outcome: { refusal: elsewhere() } };
+    const asked = this.#asked(card);
+    if (!isCardId(card) || (!asked && !framed)) return { outcome: { refusal: elsewhere() } };
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
     if ("refusal" in settled || !asked) return { outcome: settled };
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
@@ -126,8 +128,15 @@ export class Confirmations {
     return this.#sync.call("system.settle", { card: card.card, revision: card.revision, verdict }, crypto.randomUUID());
   }
 
+  /** The call kept for `card`: its own, under a card's id. What every object has (`toString`, `__proto__`) is no call. */
+  #asked(card: string): Asked | undefined {
+    const waiting = this.#waiting();
+    return isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
+  }
+
   #waiting(): Record<string, Asked> {
-    return held<Record<string, Asked>>(this.#store, WAITING) ?? {};
+    const kept = held<unknown>(this.#store, WAITING);
+    return isObject(kept) ? (kept as Record<string, Asked>) : {};
   }
 
   #keep(waiting: Record<string, Asked>): void {
