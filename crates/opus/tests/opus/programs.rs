@@ -1,0 +1,458 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The programs a person runs, in a home whose Locus is a service that hears
+//! it as the real one does. Each test plays the program.
+
+#[path = "programs/brain.rs"]
+mod brain;
+#[path = "programs/browser.rs"]
+mod browser;
+#[path = "programs/crash.rs"]
+mod crash;
+#[path = "programs/definitions.rs"]
+mod definitions;
+#[path = "programs/dropped.rs"]
+mod dropped;
+#[path = "programs/keys.rs"]
+mod keys;
+#[path = "programs/looped.rs"]
+mod looped;
+#[path = "programs/packs.rs"]
+mod packs;
+#[path = "programs/server.rs"]
+mod server;
+#[path = "programs/service.rs"]
+mod service;
+#[path = "programs/shown.rs"]
+mod shown;
+#[path = "programs/teller.rs"]
+mod teller;
+#[path = "programs/terminal.rs"]
+mod terminal;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use arca::LeaseKeeper;
+use arca::testkit::{Clock, opening_in};
+use compendium::Compendium;
+use compendium::testkit::FakeBuilds;
+use opus::ops::{
+    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
+    ProgramUpdate, program::Written,
+};
+use opus::testkit::NoPacks;
+use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
+use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
+use prima::task::{BoxFuture, Canceller, Tasks, Work};
+use prima::{
+    AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
+    StandingId, TurnId, b64,
+};
+use sanctum::testing::{
+    AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Parts, alice, athanor_kept,
+    athanor_of, people, person,
+};
+use sanctum::{
+    Caller, Event, Execution, ExecutionFences, Foundation, RawCall, RawSubject, Sanctum, Source,
+    TurnClaim,
+};
+use serde_json::value::to_raw_value;
+use serde_json::{Value, json};
+
+use self::teller::Teller;
+use crate::support::{SERVICE, root, signed_in, signs};
+
+/// How the last session opened of `program` stands, as it is listed.
+fn stands(program: &Value) -> (String, Option<String>) {
+    let said = |it: &Value, name: &str| it[name].as_str().map(str::to_owned);
+    let named = |it: &Value| said(it, "session");
+    let (open, ended) = (&program["sessions"][0], &program["ended"][0]);
+    if named(open) > named(ended) {
+        (said(open, "state").unwrap(), None)
+    } else {
+        ("ended".to_owned(), said(ended, "reason"))
+    }
+}
+
+/// The turns a test does, each at the fence it is open at.
+#[derive(Clone, Default)]
+struct Turns(Arc<Mutex<BTreeMap<TurnId, Generation>>>);
+
+impl Turns {
+    /// The step `fence` of the turn `n` of `person`'s, which `standing`
+    /// started, goes on from here, and no earlier one of it.
+    fn begins(
+        &self,
+        (n, fence): (u8, u64),
+        person: PersonId,
+        standing: Option<StandingId>,
+    ) -> TurnClaim {
+        let (turn, fence) = (TurnId::mint(1, [n; 10]), Generation::new(fence).unwrap());
+        self.0.lock().unwrap().insert(turn, fence);
+        TurnClaim::new(turn, fence, person, standing)
+    }
+}
+
+/// What Opus holds open, and the turns a test does.
+struct Open(Turns);
+
+impl ExecutionFences for Open {
+    fn holds(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<bool, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
+            Execution::Turn { turn, fence } => {
+                Ok(self.0.0.lock().unwrap().get(&turn) == Some(&fence))
+            }
+        }
+    }
+}
+
+/// What a home starts beside its test. Whatever a server of tools is spoken
+/// with by goes on by itself, as in any home, and a test goes on with the rest
+/// where it says so.
+struct Started(Arc<Inline>, Arc<Mutex<Vec<Canceller>>>);
+
+impl Tasks for Started {
+    fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
+        self.0.effect(name, work);
+    }
+
+    fn run(&self, name: &'static str, work: Work) {
+        self.0.run(name, work);
+        if name == "opus.tools_program" {
+            let (cancel, work) = self.0.take(name).expect("it was started now");
+            self.1.lock().unwrap().push(cancel);
+            tokio::spawn(work);
+        }
+    }
+}
+
+/// A home whose people run programs.
+struct Home {
+    sanctum: Arc<Sanctum>,
+    opus: Arc<Opus>,
+    backends: FakeBackends,
+    /// What the home speaks to it with.
+    locus: Arc<LocusClient>,
+    /// The turns that are under way.
+    turns: Turns,
+    clock: Clock,
+    tasks: Arc<Inline>,
+    /// What cancels each task a server of tools was started by.
+    speaking: Arc<Mutex<Vec<Canceller>>>,
+    who: Caller,
+    me: PersonId,
+    /// What keeps the home its own, for one that is in a folder.
+    lease: Option<LeaseKeeper>,
+    /// What seals and masks for it, for one whose programs are shown any of
+    /// its person's credentials.
+    teller: Option<Teller>,
+}
+
+fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
+    LocusEndpoint {
+        worker: "http://127.0.0.1:1".to_owned(),
+        service: SERVICE.to_owned(),
+        host_api: "http://127.0.0.1:1".to_owned(),
+        root: root(),
+        builds: None,
+        egress: EgressPolicy::default(),
+        backends: Some(backends),
+    }
+}
+
+impl Home {
+    /// One whose Gate lets everybody in and asks nobody to sign.
+    async fn open() -> Self {
+        Self::with(Arc::new(NoPacks)).await
+    }
+
+    /// The same, whose people have these packs.
+    async fn with(packs: Arc<dyn PackSource>) -> Self {
+        let backends = FakeBackends::serve().await;
+        let at = backends.endpoint();
+        Self::of((backends, at), packs, None, |parts| {
+            (AllowGate::default().sanctum(parts), None)
+        })
+    }
+
+    /// One whose Gate decides as a home's does, by its own rows, for its
+    /// person's browser.
+    async fn live() -> Self {
+        let backends = FakeBackends::serve().await;
+        let at = backends.endpoint();
+        let teller = Some(Teller::serve());
+        let home = Self::of((backends, at), Arc::new(NoPacks), teller, |parts| {
+            (LiveGate.sanctum(parts), None)
+        });
+        home.signed_in().await
+    }
+
+    /// The home in `folder`, made there if there is none, whose service is at
+    /// `at`. It decides as a home does.
+    async fn within(folder: &Path, backends: FakeBackends, at: BackendsEndpoint) -> Self {
+        let home = Self::of((backends, at), Arc::new(NoPacks), None, |parts| {
+            let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
+            let base = Foundation::new(opening.store, opening.cap);
+            (base.open(parts.ports()), Some(opening.lease))
+        });
+        home.signed_in().await
+    }
+
+    async fn signed_in(self) -> Self {
+        let (who, me, _) = signed_in(&self.sanctum).await;
+        Self { who, me, ..self }
+    }
+
+    /// Lets the home go, for whoever opens it next.
+    async fn gives_up(self) -> FakeBackends {
+        let lease = self.lease.expect("the home is in a folder");
+        lease.release().await.unwrap();
+        self.backends
+    }
+
+    fn of(
+        (backends, at): (FakeBackends, BackendsEndpoint),
+        packs: Arc<dyn PackSource>,
+        teller: Option<Teller>,
+        gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
+    ) -> Self {
+        let (tasks, turns) = (Arc::new(Inline::default()), Turns::default());
+        let speaking = Arc::default();
+        let custody = match &teller {
+            Some(teller) => teller.custody(),
+            None => FakeCustody::default().custody(),
+        };
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            tasks: Arc::new(Started(tasks.clone(), Arc::clone(&speaking))),
+            catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
+            custody,
+            fences: Arc::new(Open(turns.clone())),
+            tools: Arc::new(opus::ports::ToolTable),
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
+        let (sanctum, lease) = gate(parts);
+        let sanctum = Arc::new(sanctum);
+        let builds = Arc::new(FakeBuilds::default());
+        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let locus = Arc::new(LocusClient::new(Some(endpoint(at))));
+        let opus = Opus::new(
+            sanctum.clone(),
+            Arc::new(compendium),
+            locus.clone(),
+            packs,
+            Arc::new(NoQuota),
+        );
+        let me = people().seated[0];
+        Self {
+            sanctum,
+            opus: Arc::new(opus),
+            backends,
+            locus,
+            turns,
+            clock,
+            tasks,
+            speaking,
+            who: person(me),
+            me,
+            lease,
+            teller,
+        }
+    }
+
+    /// Goes on with what the home started as `name`, until what is answered
+    /// is cancelled.
+    fn runs(&self, name: &str) -> Canceller {
+        let (cancel, work) = self.tasks.take(name).expect("it was started");
+        tokio::spawn(work);
+        cancel
+    }
+
+    /// Has the home speak to its Locus by itself, until what is answered is
+    /// cancelled.
+    fn speaks(&self) -> prima::task::Canceller {
+        self.opus.start();
+        self.runs("opus.programs")
+    }
+
+    // --- What its people ask ---
+
+    async fn creates(&self, args: &Value) -> Result<Value, GateRejection> {
+        self.create(raw(args)).await
+    }
+
+    async fn create(&self, raw: RawCall) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ProgramCreate>(
+            &self.who,
+            raw,
+            |call| Box::pin(async move { ProgramHandlers::create(&*first, call).await }),
+            |call| Box::pin(async move { again.create_repeat(call).await }),
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn update(&self, raw: RawCall) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ProgramUpdate>(
+            &self.who,
+            raw,
+            |call| Box::pin(async move { ProgramHandlers::update(&*first, call).await }),
+            |call| Box::pin(async move { again.update_repeat(call).await }),
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn deletes(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramDelete>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::delete(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    /// The programs of whoever asks, if they may.
+    async fn asks_for_them(&self) -> Result<Vec<Value>, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramList>(
+            &self.who,
+            raw(&json!({})),
+            |call| Box::pin(async move { ProgramHandlers::list(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        let mut listed = read(answered.await?.get());
+        Ok(serde_json::from_value(listed["programs"]["programs"].take()).unwrap())
+    }
+
+    /// The person's programs, as they see them.
+    async fn lists(&self) -> Vec<Value> {
+        self.asks_for_them().await.unwrap()
+    }
+
+    /// How the last session opened of the first program stands: its state and
+    /// why it ended.
+    async fn stands(&self) -> (String, Option<String>) {
+        stands(&self.lists().await[0])
+    }
+
+    async fn acts(&self, raw: RawCall) -> Result<Value, GateRejection> {
+        // No two things happen at one time, so that the last one is told.
+        self.clock.advance_ms(1);
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ProgramSession>(
+            &self.who,
+            raw,
+            |call| Box::pin(async move { ProgramHandlers::session(&*first, call).await }),
+            |call| Box::pin(async move { again.session_repeat(call).await }),
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    /// Opens a terminal of the program `name`.
+    async fn opens(&self, name: &str) -> Result<RunId, GateRejection> {
+        let opened = self.acts(raw(&opening(name))).await?;
+        let session = opened["opened"]["session"].as_str().unwrap();
+        Ok(RunId::parse(session).unwrap())
+    }
+
+    async fn types(&self, name: &str, session: RunId, text: &str) -> Result<(), GateRejection> {
+        self.acts(raw(&typing(name, session, text))).await.map(drop)
+    }
+
+    async fn closes(&self, name: &str, session: RunId) -> Result<(), GateRejection> {
+        let args = json!({ "program": name, "act": { "close": { "session": session } } });
+        self.acts(raw(&args)).await.map(drop)
+    }
+
+    /// What the terminal shows from here on, or from after what was read.
+    async fn watches(
+        &self,
+        name: &str,
+        session: RunId,
+        after: Option<u64>,
+    ) -> Result<Source<Event<Written>>, GateRejection> {
+        let subject = json!({ "program": name, "session": session });
+        let subject = RawSubject(to_raw_value(&subject).unwrap().into());
+        let grant = self
+            .sanctum
+            .gate()
+            .open::<ProgramOutput>(&self.who, subject)
+            .await?;
+        Ok(ProgramHandlers::output(&*self.opus, grant, after.map(Seq)).await?)
+    }
+
+    fn athanor(&self) -> AthanorId {
+        athanor_of(self.me)
+    }
+}
+
+fn read(answer: &str) -> Value {
+    serde_json::from_str(answer).unwrap()
+}
+
+fn raw(args: &Value) -> RawCall {
+    RawCall::new(to_raw_value(args).unwrap().into())
+}
+
+/// The same call under a key.
+fn keyed(key: &str, args: &Value) -> RawCall {
+    RawCall {
+        idem: Some(key.to_owned()),
+        ..raw(args)
+    }
+}
+
+/// A program at its terminal alone, with a folder of its own.
+fn shell() -> Value {
+    json!({
+        "program": "shell", "way": "terminal", "command": "the-shell",
+        "folder": { "kept": { "megabytes": 64 } },
+    })
+}
+
+fn opening(name: &str) -> Value {
+    json!({ "program": name, "act": { "open": { "columns": 80, "rows": 24 } } })
+}
+
+fn typing(name: &str, session: RunId, text: &str) -> Value {
+    let write = json!({ "session": session, "base64": b64::encode(text.as_bytes()) });
+    json!({ "program": name, "act": { "write": write } })
+}
+
+/// A terminal that shows whatever is typed, and ends at `exit`.
+fn echoes(heard: Heard<'_>) -> Vec<Does> {
+    match heard {
+        Heard::Started(_) => vec![Does::Writes(b"$ ".to_vec())],
+        Heard::Bytes(b"exit") => vec![Does::Writes(b"bye".to_vec()), Does::Exits(3)],
+        Heard::Bytes(bytes) => vec![Does::Writes(bytes.to_vec())],
+        Heard::Line(_) | Heard::Resized(_) => Vec::new(),
+    }
+}
+
+/// The next of what a terminal shows, as text, the end of it as why.
+async fn shows(source: &mut Source<Event<Written>>) -> String {
+    match source.next().await.expect("the stream goes on").data {
+        Written::Base64(text) => String::from_utf8(b64::decode(&text).unwrap()).unwrap(),
+        Written::Missed(missed) => format!("missed {missed}"),
+        Written::Ended(ended) => format!("ended: {}", ended.reason.unwrap_or_default()),
+    }
+}
+
+fn refused(rejected: &GateRejection) -> (Class, &str) {
+    let refusal = rejected.refusal();
+    (refusal.class, refusal.reason.as_str())
+}

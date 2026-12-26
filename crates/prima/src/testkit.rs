@@ -150,9 +150,7 @@ pub fn cases(value: &Value) -> &[Value] {
 }
 
 pub fn text(value: &Value) -> &str {
-    value
-        .as_str()
-        .unwrap_or_else(|| panic!("not a text: {value}"))
+    value.as_str().expect("not a text")
 }
 
 pub fn integer(value: &Value) -> u64 {

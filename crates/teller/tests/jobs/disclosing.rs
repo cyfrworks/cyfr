@@ -33,8 +33,8 @@ fn key() -> Key {
 fn call() -> CallFields {
     CallFields {
         attempt: Attempt {
-            athanor_id: bundle().athanor.to_string(),
-            execution_id: "exec_1".to_owned(),
+            athanor_id: format!("{}/{}", bundle().home, bundle().athanor),
+            execution_id: format!("{}/exec_1", bundle().home),
             attempt: "att_1".to_owned(),
             fence: 2,
             generation: 7,

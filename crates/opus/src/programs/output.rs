@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a program writes, on its way to whoever reads it.
+//!
+//! The service keeps a bounded end of it, and is asked for the next of it
+//! only when somebody reads. Whatever a program writes that was given a
+//! credential passes the teller's mask before anything else is done with it,
+//! and what cannot be masked is shown to nobody. None of it is stored or
+//! logged.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use prima::Refusal;
+use prima::task::BoxFuture;
+use sanctum::{Items, Raw, Reader, Source};
+
+use super::held::{Live, lock};
+use super::sessions::over_by;
+use crate::Opus;
+use crate::core::session::Over;
+use crate::locus::backends::answer::{Ended, Reading};
+use crate::locus::backends::client::Undone;
+use crate::locus::backends::message::Mode;
+use crate::locus::backends::{Code, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
+use crate::places::{SESSION_WAITS, Use};
+
+/// How long the service is asked again that says nothing, and how often.
+const RETRIES: u32 = 60;
+const RETRY_EVERY: Duration = Duration::from_secs(1);
+/// How often in a row a mask is begun anew that came to nothing.
+const MASKS: u32 = 3;
+/// The most bytes of one piece of what a terminal shows, as `program.output`
+/// has it, and of all that is held of it here for whoever is slow.
+const PIECE_BYTES: usize = 32_000;
+pub(super) const TAIL_BYTES: usize = 256 * 1024;
+
+/// What there is next of what a process writes.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Next {
+    Wrote(Vec<u8>),
+    /// So many of what the service had are gone before anybody read them.
+    Missed(u64),
+    Over(Over),
+}
+
+/// What is on its way from the service, and how far it was read there.
+#[derive(Default)]
+struct Came {
+    after: u64,
+    next: VecDeque<Next>,
+}
+
+/// What the process of one session writes, as the service has it, asked for
+/// as it is wanted. Whoever stops waiting has lost nothing.
+struct Pulls {
+    opus: Opus,
+    live: Arc<Live>,
+    came: Mutex<Came>,
+}
+
+/// How the end of a process that ended reads.
+fn ended_by(ended: Ended) -> Over {
+    match ended.ended_by {
+        Some(_) => Over::MEMORY,
+        None => Over::exited(ended.exit_code),
+    }
+}
+
+impl Pulls {
+    async fn pull(&self) -> Next {
+        let mut unheard = 0;
+        loop {
+            let after = {
+                let mut came = lock(&self.came);
+                if let Some(next) = came.next.pop_front() {
+                    return next;
+                }
+                came.after
+            };
+            let asked = tokio::select! {
+                biased;
+                () = self.live.ended.cancelled() => {
+                    return Next::Over(self.live.over().cloned().unwrap_or(Over::CLOSED));
+                }
+                () = self.live.right.cancelled() => return Next::Over(Over::RIGHT_ENDED),
+                asked = self.ask(after) => asked,
+            };
+            match asked {
+                Ok(()) => unheard = 0,
+                Err(Some(over)) => return Next::Over(over),
+                Err(None) if unheard < RETRIES => {
+                    unheard += 1;
+                    tokio::time::sleep(RETRY_EVERY).await;
+                }
+                Err(None) => return Next::Over(Over::UNREACHED),
+            }
+        }
+    }
+
+    /// Asks the service once for what there is past `after`. None is where
+    /// it did not say, and may if it is asked again.
+    async fn ask(&self, after: u64) -> Result<(), Option<Over>> {
+        let undone = |undone| match undone {
+            Undone::Lost => None,
+            // One it has no room to hear now is asked again as well.
+            Undone::Refused(refused) => {
+                if refused.code == Code::StaleBoot
+                    && let Some(asked) = self.live.asked()
+                {
+                    self.opus.held.restarted(&asked.owner.of.boot);
+                }
+                over_by(refused.code)
+            }
+        };
+        let named = self.opus.process(&self.live).await;
+        let Ok(named) = named else {
+            return Err(self.live.over().cloned());
+        };
+        let backends = self.opus.locus.backends().map_err(|_| None)?;
+        let asked = self.live.asked().ok_or(None)?;
+        let of = &asked.owner.of;
+        let wait = MAX_RECV_WAIT_MS;
+        match super::rows::mode(self.live.way) {
+            Mode::Terminal => {
+                let reading = backends.output(of, &named, after, wait).await;
+                self.comes(after, reading.map_err(undone)?, |bytes| bytes);
+            }
+            Mode::Run => {
+                let reading = backends.recv(of, &named, after, wait).await;
+                self.comes(after, reading.map_err(undone)?, |line| {
+                    let mut line = line.into_bytes();
+                    line.push(b'\n');
+                    line
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn comes<T>(&self, after: u64, reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+        let mut came = lock(&self.came);
+        came.after = reading.past(after);
+        if reading.dropped > 0 {
+            came.next.push_back(Next::Missed(reading.dropped));
+        }
+        let entries = reading.entries.into_iter();
+        came.next
+            .extend(entries.map(|entry| Next::Wrote(bytes(entry.of))));
+        if let Some(ended) = reading.ended {
+            came.next.push_back(Next::Over(ended_by(ended)));
+        }
+    }
+}
+
+/// One unbroken run of it, on its way through the teller's mask. It stops
+/// before what is no part of it, and leaves that where it is.
+struct Unbroken {
+    pulls: Arc<Pulls>,
+    is_cut: bool,
+}
+
+impl Items<Raw> for Unbroken {
+    fn next(&mut self) -> BoxFuture<'_, Option<Raw>> {
+        Box::pin(async move {
+            if self.is_cut {
+                return None;
+            }
+            match self.pulls.pull().await {
+                Next::Wrote(bytes) => Some(Raw::Data(bytes)),
+                stop => {
+                    // What a program wrote that ended by itself is whole.
+                    // Anything else may stop within a credential.
+                    let whole = matches!(&stop, Next::Over(over) if over.is_exit());
+                    lock(&self.pulls.came).next.push_front(stop);
+                    self.is_cut = true;
+                    (!whole).then_some(Raw::Cut)
+                }
+            }
+        })
+    }
+}
+
+/// What there is next of what a process writes in lines.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Line {
+    /// One line, whole and without its end.
+    Said(Vec<u8>),
+    Over(Over),
+}
+
+/// What one process writes, as it may be shown.
+pub(super) struct Written {
+    pulls: Arc<Pulls>,
+    /// What came of a line that is not whole yet.
+    begun: Vec<u8>,
+    /// Up to where no line ends in it.
+    looked: usize,
+    /// The mask it goes through now, for one that is given a credential.
+    masked: Option<Source<Result<Vec<u8>, Refusal>>>,
+    /// How many masks in a row came to nothing.
+    failed: u32,
+}
+
+impl Written {
+    pub(super) fn of(opus: &Opus, live: &Arc<Live>) -> Self {
+        Self {
+            pulls: Arc::new(Pulls {
+                opus: opus.clone(),
+                live: live.clone(),
+                came: Mutex::default(),
+            }),
+            begun: Vec::new(),
+            looked: 0,
+            masked: None,
+            failed: 0,
+        }
+    }
+
+    /// The next line of a process that is spoken to in lines. Whoever speaks
+    /// with it counts on every one: with one that was lost it is over.
+    pub(super) async fn line(&mut self) -> Line {
+        loop {
+            let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
+            if let Some(at) = ends {
+                let rest = self.begun.split_off(self.looked + at + 1);
+                let mut line = std::mem::replace(&mut self.begun, rest);
+                line.pop();
+                self.looked = 0;
+                return Line::Said(line);
+            }
+            self.looked = self.begun.len();
+            // Masked, a line may be longer than it was.
+            if self.begun.len() > 2 * MAX_LINE_BYTES {
+                return self.breaks(Over::driver("too_large"));
+            }
+            match self.next().await {
+                Next::Wrote(bytes) => self.begun.extend(bytes),
+                Next::Missed(_) => return self.breaks(Over::driver("dropped")),
+                Next::Over(over) => return Line::Over(over),
+            }
+        }
+    }
+
+    fn breaks(&self, over: Over) -> Line {
+        self.keeps(Next::Over(over.clone()));
+        Line::Over(over)
+    }
+
+    /// The next of it. Once it is over it says so each time.
+    pub(super) async fn next(&mut self) -> Next {
+        if !self.pulls.live.is_shown {
+            let next = self.pulls.pull().await;
+            return self.keeps(next);
+        }
+        loop {
+            if self.masked.is_none() {
+                let stop = {
+                    let mut came = lock(&self.pulls.came);
+                    let is_stop = |next: &Next| !matches!(next, Next::Wrote(_));
+                    let stops = came.next.front().is_some_and(is_stop);
+                    stops.then(|| came.next.pop_front()).flatten()
+                };
+                if let Some(stop) = stop {
+                    return self.keeps(stop);
+                }
+                match masks(&self.pulls).await {
+                    Ok(masked) => self.masked = Some(masked),
+                    Err(over) => return self.keeps(Next::Over(over)),
+                }
+            }
+            let Some(masked) = &mut self.masked else {
+                continue;
+            };
+            match masked.next().await {
+                Some(Ok(bytes)) => {
+                    self.failed = 0;
+                    if !bytes.is_empty() {
+                        return Next::Wrote(bytes);
+                    }
+                }
+                None => self.masked = None,
+                // What was on its way through it is shown to nobody.
+                Some(Err(_)) => {
+                    self.masked = None;
+                    self.failed += 1;
+                    if self.failed >= MASKS {
+                        return self.keeps(Next::Over(Over::UNSHOWN));
+                    }
+                    return Next::Missed(1);
+                }
+            }
+        }
+    }
+
+    /// The end is there for whoever asks again.
+    fn keeps(&self, next: Next) -> Next {
+        if let Next::Over(_) = &next {
+            let mut came = lock(&self.pulls.came);
+            came.next.clear();
+            came.next.push_front(next.clone());
+        }
+        next
+    }
+}
+
+/// Begins to mask what comes next, once the process runs: whom it was shown
+/// to is written down by then.
+async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, Over> {
+    let live = &pulls.live;
+    for tried in 0..MASKS {
+        if tried > 0 {
+            tokio::time::sleep(RETRY_EVERY).await;
+        }
+        if let Some(over) = live.over() {
+            return Err(over.clone());
+        }
+        let ready = pulls.opus.process(live).await;
+        if let (Ok(_), Some(asked)) = (ready, live.asked()) {
+            let raw = Unbroken {
+                pulls: pulls.clone(),
+                is_cut: false,
+            };
+            let of = Reader::Session(asked.owner.of.clone());
+            let place = pulls.opus.place(live.person, Use::Stream, SESSION_WAITS);
+            let place = place.await.map_err(|_| Over::BUSY)?;
+            let masked = place.masks(of, Source::new(raw)).await;
+            // What it was shown is forgotten once its session is over. A mask
+            // that was begun after may know nothing of it.
+            if let (Ok(masked), None) = (masked, live.over()) {
+                return Ok(masked.masked);
+            }
+        }
+        if let Some(over) = live.over() {
+            return Err(over.clone());
+        }
+    }
+    Err(Over::UNSHOWN)
+}
+
+/// The end of what a terminal showed, for whoever reads it, each at their
+/// own pace. Its pieces are numbered from 1 over all there ever were, with
+/// those nobody was in time for.
+#[derive(Default)]
+pub(super) struct Tail(Mutex<Shown>);
+
+#[derive(Default)]
+struct Shown {
+    pieces: VecDeque<Vec<u8>>,
+    bytes: usize,
+    /// The number of the last piece there was.
+    last: u64,
+    over: Option<Over>,
+}
+
+/// What a reader at one place of a terminal is given next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Told {
+    Piece(Vec<u8>),
+    Missed(u64),
+    Over(Over),
+}
+
+impl Tail {
+    pub(super) fn takes(&self, next: Next) {
+        let mut shown = lock(&self.0);
+        match next {
+            Next::Wrote(bytes) => {
+                for piece in bytes.chunks(PIECE_BYTES) {
+                    shown.bytes += piece.len();
+                    shown.pieces.push_back(piece.to_vec());
+                    shown.last += 1;
+                }
+                while shown.bytes > TAIL_BYTES
+                    && let Some(oldest) = shown.pieces.pop_front()
+                {
+                    shown.bytes -= oldest.len();
+                }
+            }
+            // What is held no longer leads to what comes next. A reader is
+            // told of all of it that was not in time.
+            Next::Missed(missed) => {
+                shown.pieces.clear();
+                shown.bytes = 0;
+                shown.last += missed;
+            }
+            Next::Over(over) => {
+                shown.over.get_or_insert(over);
+            }
+        }
+    }
+
+    /// The place of whoever reads from the oldest piece there is, or goes on
+    /// after the piece `after`.
+    pub(super) fn begins(&self, after: Option<u64>) -> u64 {
+        let shown = lock(&self.0);
+        let oldest = shown.last - shown.pieces.len() as u64;
+        after.map_or(oldest, |after| after.min(shown.last))
+    }
+
+    /// What comes after `place`, with the place it leads to. None where that
+    /// is still to be written.
+    pub(super) fn after(&self, place: u64) -> Option<(u64, Told)> {
+        let shown = lock(&self.0);
+        let before = shown.last - shown.pieces.len() as u64;
+        if place < before {
+            return Some((before, Told::Missed(before - place)));
+        }
+        let at = usize::try_from(place - before).ok()?;
+        match shown.pieces.get(at) {
+            Some(piece) => Some((place + 1, Told::Piece(piece.clone()))),
+            None => {
+                let over = shown.over.clone()?;
+                Some((place + 1, Told::Over(over)))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wrote(tail: &Tail, bytes: usize) {
+        tail.takes(Next::Wrote(vec![b'x'; bytes]));
+    }
+
+    /// Everything after `place` that is there.
+    fn read(tail: &Tail, mut place: u64) -> Vec<(u64, Told)> {
+        let mut read = Vec::new();
+        while let Some((next, told)) = tail.after(place) {
+            let is_over = matches!(told, Told::Over(_));
+            read.push((next, told));
+            place = next;
+            if is_over {
+                break;
+            }
+        }
+        read
+    }
+
+    fn sizes(read: &[(u64, Told)]) -> Vec<(u64, i64)> {
+        let size = |told: &Told| match told {
+            Told::Piece(bytes) => bytes.len() as i64,
+            Told::Missed(missed) => -(*missed as i64),
+            Told::Over(_) => 0,
+        };
+        read.iter().map(|(at, told)| (*at, size(told))).collect()
+    }
+
+    #[test]
+    fn each_reader_of_a_terminal_goes_at_its_own_pace() {
+        let tail = Tail::default();
+        assert_eq!((tail.begins(None), tail.after(0)), (0, None));
+        wrote(&tail, 3);
+        wrote(&tail, PIECE_BYTES + 5);
+        let all = [(1, 3), (2, PIECE_BYTES as i64), (3, 5)];
+        assert_eq!(sizes(&read(&tail, tail.begins(None))), all);
+        assert_eq!(sizes(&read(&tail, tail.begins(Some(2)))), all[2..]);
+        // One that names a place there is not begins at the last there is.
+        assert_eq!(tail.begins(Some(9)), 3);
+        tail.takes(Next::Over(Over::exited(Some(0))));
+        assert_eq!(read(&tail, 3), [(4, Told::Over(Over::exited(Some(0))))]);
+    }
+
+    #[test]
+    fn whoever_is_slow_loses_the_oldest_and_is_told_how_much() {
+        let tail = Tail::default();
+        let whole = TAIL_BYTES / PIECE_BYTES;
+        for _ in 0..whole + 3 {
+            wrote(&tail, PIECE_BYTES);
+        }
+        let first = sizes(&read(&tail, 0))[0];
+        assert_eq!(first, (3, -3));
+        assert_eq!(read(&tail, 0).len(), 1 + whole);
+        // A new reader begins at the oldest, and has missed nothing.
+        assert_eq!(tail.begins(None), 3);
+        // The service had some that nobody was in time for.
+        tail.takes(Next::Missed(7));
+        wrote(&tail, 1);
+        let last = whole as u64 + 3;
+        assert_eq!(sizes(&read(&tail, last)), [(last + 7, -7), (last + 8, 1)]);
+        let from_first = sizes(&read(&tail, 3));
+        assert_eq!(from_first, [(last + 7, 3 - last as i64 - 7), (last + 8, 1)]);
+    }
+}

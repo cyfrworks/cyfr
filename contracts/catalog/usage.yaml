@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: usage
+owner: opus
+
+operations:
+  usage.read:
+    summary: How much memory what you ran took, day by day.
+    effect: read
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last day, as days since 1970-01-01. Without it, today.
+        until: { $ref: "#/$defs/Day" }
+        days: { type: integer, minimum: 1, maximum: 31 }
+    answers:
+      usage:
+        type: object
+        additionalProperties: false
+        required: [yours, others]
+        properties:
+          yours:
+            type: array
+            maxItems: 500
+            items: { $ref: "#/$defs/Used" }
+          # Everyone else here, each day as one total.
+          others:
+            type: array
+            maxItems: 31
+            items: { $ref: "#/$defs/Total" }
+          # Everyone else here by who they are, for an administrator of the
+          # home and for nobody else.
+          people:
+            type: array
+            maxItems: 500
+            items: { $ref: "#/$defs/Theirs" }
+    words:
+      title: Memory used
+      labels: { until: Until, days: Days }
+
+$defs:
+  Day: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # Megabytes held, times the seconds they were held.
+  Amount: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Used:
+    type: object
+    additionalProperties: false
+    required: [day, kind, amount]
+    properties:
+      day: { $ref: "#/$defs/Day" }
+      kind: { type: string, enum: [run, build, program, terminal, computer] }
+      # The program's name, for a program.
+      program: { type: string, minLength: 1, maxLength: 64 }
+      amount: { $ref: "#/$defs/Amount" }
+  # What it was, and not which program: a program is called what its person
+  # called it.
+  Theirs:
+    type: object
+    additionalProperties: false
+    required: [person, day, kind, amount]
+    properties:
+      person:
+        type: string
+        minLength: 40
+        maxLength: 40
+        x-rust: prima::PersonId
+        examples: [usr_01a09fee-07cc-791f-a598-e7f90608c9e2]
+      day: { $ref: "#/$defs/Day" }
+      kind: { type: string, enum: [run, build, program, terminal, computer] }
+      amount: { $ref: "#/$defs/Amount" }
+  Total:
+    type: object
+    additionalProperties: false
+    required: [day, amount]
+    properties:
+      day: { $ref: "#/$defs/Day" }
+      amount: { $ref: "#/$defs/Amount" }

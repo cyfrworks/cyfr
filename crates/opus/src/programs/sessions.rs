@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Sessions of programs: how one is opened, who may go on with it, and the
+//! one place it ends.
+//!
+//! A session goes on as an execution its athanor's rows hold open, at the
+//! generation of whoever holds it, so that what it does is entered for with
+//! nobody there. It is written down before its process is asked for, and the
+//! name its process has is, too. Once it was asked for it is asked for again
+//! by that name alone, which is the same process however often it is, and
+//! never at another start of the service: it may have run there.
+
+use std::sync::Arc;
+
+use arca::{AthanorGrant, AthanorTx, Head, Lane, OutboxRecord, RecordKind, ScopedTx, WriteTx};
+use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, RunId, StandingId};
+use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
+use serde_json::json;
+
+use super::held::{Asked, Held, Holds, Live, New, Wanted, lock};
+use super::rows::{self, Opens, Program, Session};
+use super::{NO_PROGRAM, NO_SESSION, NOT_KNOWN, UNANSWERED, not_done};
+use crate::Opus;
+use crate::core::program::PROGRAM;
+use crate::core::session::{Faults, No, Over, State, in_words};
+use crate::locus::backends::client::Undone;
+use crate::locus::backends::message::{Open, Process, Size};
+use crate::locus::backends::{Code, Lifetime};
+use crate::locus::random;
+use crate::ops::program::Way;
+use crate::runs::undecided;
+use crate::tables::OpusTables;
+
+/// Rises when a program is changed, and when a session of one opens, runs or
+/// ends.
+pub const PROGRAMS_CHANGED: Head = Head::new("opus.program.changed");
+/// Rises when a session of a program ends.
+pub const SESSION_ENDED: Head = Head::of(SESSION_ENDS);
+/// Owed when a session of a program ends, in its athanor's scope.
+pub const SESSION_ENDS: RecordKind = sanctum::PROGRAM_SESSION_ENDED;
+
+const OTHER_WAY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_other_way"),
+    "The program is not used so. Its terminal is the one way every program has.",
+);
+pub(super) const TOO_MANY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_sessions_limit"),
+    "The program has as many sessions open as it may. Close one first.",
+);
+const HELD_BACK: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("program_held_back"),
+    "The program ended badly too often.",
+);
+const ALREADY_OPEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_already_open"),
+    "The browser is open already, and it is one at a time.",
+);
+const SUPERSEDED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("session_superseded"),
+    "Another goes on with this session since.",
+);
+pub(super) const SESSION_OVER: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("session_ended"),
+    "The session has ended.",
+);
+
+/// The refusal of whatever would start a program again that is held back for
+/// so long yet.
+fn held_back(faults: Faults, wait_ms: u64) -> Refusal {
+    let message = format!(
+        "The program ended badly {} times in a row. It can be started again in {}. Its terminal \
+         opens at any time.",
+        faults.count,
+        in_words(wait_ms),
+    );
+    Refusal {
+        message: message.into(),
+        ..HELD_BACK
+    }
+}
+
+/// The most sessions of one program that go on at once, as the service has
+/// it, and how many that are over are kept beside them.
+const MAX_OPEN: usize = 16;
+pub(super) const MAX_OVER: usize = 4;
+/// How often a session is made ready for a service that starts again each
+/// time.
+const TRIES: usize = 3;
+
+/// Enters a person's rows in the transaction it is handed, if whoever asks
+/// for them may still do so there.
+pub(crate) type Enter =
+    Arc<dyn for<'x> Fn(&WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> + Send + Sync>;
+
+/// `enter` as `Enter` has it.
+pub(crate) fn entering<F>(enter: F) -> Enter
+where
+    F: for<'x> Fn(&WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> + Send + Sync + 'static,
+{
+    Arc::new(enter)
+}
+
+/// A session somebody asks for.
+pub(super) struct Wants {
+    /// The program, as its person calls it.
+    pub(super) program: String,
+    pub(super) way: Way,
+    /// What its process runs under, where the last one there has to be gone
+    /// first. None for one that runs beside every other.
+    pub(super) key: Option<String>,
+    /// The words after its command, and its terminal's size.
+    pub(super) argv: Vec<String>,
+    pub(super) size: Option<Size>,
+    pub(super) call_key: Option<String>,
+    /// Who answers for it, and what of theirs it is started by.
+    pub(super) person: PersonId,
+    pub(super) standing: Option<StandingId>,
+    /// Whether it is for looking after the program: its terminal, where its
+    /// person finds out what is wrong with it, and its own updater. However
+    /// often the program ended badly, these are not held back.
+    pub(super) repairs: bool,
+}
+
+/// The refusal of whatever is asked of a session that ended so.
+pub(super) fn over(over: Option<&Over>) -> Refusal {
+    match over {
+        Some(over) => Refusal {
+            message: format!("The session has ended. {}", over.says()).into(),
+            ..SESSION_OVER
+        },
+        None => SESSION_OVER,
+    }
+}
+
+/// How a session ended that the service refuses so, where it says that it
+/// did.
+pub(super) fn over_by(code: Code) -> Option<Over> {
+    Some(match code {
+        Code::StaleBoot => Over::RESTARTED,
+        Code::StaleEpoch => Over::CHANGED,
+        Code::UnknownOwner | Code::Lapsed | Code::EpochAhead | Code::UnknownSession => Over::LET_GO,
+        Code::LifetimeOver => Over::GONE,
+        _ => return None,
+    })
+}
+
+/// Whether `run` is a session of `rows` that goes on, held at `attempt`.
+pub(crate) fn holds(
+    rows: &impl arca::ScopedRead,
+    run: RunId,
+    attempt: Generation,
+) -> Result<bool, Refusal> {
+    Ok(rows::holds(rows, run, attempt)?)
+}
+
+/// Ends the session `id` in its athanor's rows, and owes its end to whoever
+/// waits for it and its process's to the service. The first end stands, one
+/// that only the home's own list has too: false when it had ended.
+pub(super) fn settle(
+    held: &Arc<Held>,
+    tx: &WriteTx<'_>,
+    rows: &AthanorTx<'_, '_>,
+    id: RunId,
+    over: &Over,
+) -> Result<bool, Refusal> {
+    let first = rows::first_end(rows, id)?;
+    let over = first.as_ref().unwrap_or(over);
+    if !rows::end(rows, id, over)? {
+        return Ok(false);
+    }
+    if first.is_some() {
+        rows::written_end(rows, id)?;
+    } else {
+        rows::end_attached(rows, id, over, true)?;
+    }
+    ended(rows, id)?;
+    goes(held, tx, id, over);
+    Ok(first.is_none())
+}
+
+/// Owes the end of `id` to whoever waits for it. The last session of its
+/// program's version ends that, too: what the version was shown is forgotten
+/// with it. An end that was the program's own fault is held against it,
+/// whichever version ran. At its terminal its person sees how it ended, and
+/// opens it again themselves or does not.
+fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
+    let of = rows::session(rows, id)?.ok_or(rows::CORRUPT)?;
+    if let (Some(over), Some(program)) = (&of.reason, rows::program_of(rows, &of.server)?)
+        && of.way != Way::Terminal
+        && of.epoch == program.epoch
+    {
+        let faults = program.faults.after(over, of.opened, rows.now().0);
+        rows::has_faults(rows, &of.server, faults)?;
+    }
+    let is_over = rows::version_over(rows, &of.server, of.epoch)?;
+    let over = is_over.then_some(ProgramVersion {
+        server: of.server,
+        epoch: of.epoch,
+    });
+    let session = id.to_string();
+    rows.emit(OutboxRecord {
+        kind: SESSION_ENDS,
+        source_id: session.clone(),
+        source_revision: Revision(1),
+        payload: json!(ProgramSessionEnded { session, over }),
+    })?;
+    rows.signal(PROGRAMS_CHANGED);
+    Ok(())
+}
+
+/// Has this opening let go of the session once its end has committed.
+fn goes(held: &Arc<Held>, tx: &WriteTx<'_>, id: RunId, over: &Over) {
+    let (held, over) = (held.clone(), over.clone());
+    tx.after_commit(move || held.ended(id, over));
+}
+
+/// Ends the session `id` with nobody's rows entered: whoever answers for it
+/// is let in for this alone, as the session's own. Of a person the home lets
+/// in no more nothing is entered, and the home's own list says how it ended
+/// until they are (`written_down`).
+pub(super) fn settle_anywhere(
+    opus: &Opus,
+    tx: &WriteTx<'_>,
+    id: RunId,
+    over: &Over,
+) -> Result<bool, Refusal> {
+    let home = tx.home::<OpusTables>();
+    let Some(of) = rows::attached(&home, id)? else {
+        return Ok(false);
+    };
+    let claim = Execution::Run {
+        run: id,
+        attempt: of.generation,
+    };
+    // What it was started by may act no more, and that is no reason to
+    // leave it open: ending it takes away and gives nothing.
+    match opus.sanctum.enter_execution(tx, of.person, claim, None) {
+        Ok(grant) => settle(&opus.held, tx, &tx.athanor(&grant), id, over),
+        Err(why) if undecided(&why) => Err(why),
+        Err(_) => {
+            let first = rows::end_attached(&home, id, over, false)?;
+            home.signal(SESSION_ENDED);
+            goes(&opus.held, tx, id, over);
+            Ok(first)
+        }
+    }
+}
+
+/// Writes down the ends of this athanor's sessions that only the home's own
+/// list says, now that its person is let in again.
+pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
+    for (id, over) in rows::unwritten(rows)? {
+        if rows::end(rows, id, &over)? {
+            ended(rows, id)?;
+        }
+        rows::written_end(rows, id)?;
+    }
+    Ok(())
+}
+
+/// Ends every session of `athanor` that `standing` started, or every one
+/// where its person's own place in the home is gone.
+pub(crate) fn ends_under(
+    opus: &Opus,
+    tx: &WriteTx<'_>,
+    athanor: AthanorId,
+    standing: Option<StandingId>,
+) -> Result<(), Refusal> {
+    let home = tx.home::<OpusTables>();
+    for id in rows::attached_under(&home, athanor, standing)? {
+        settle_anywhere(opus, tx, id, &Over::RIGHT_ENDED)?;
+    }
+    Ok(())
+}
+
+impl Opus {
+    /// Ends every session an earlier opening of the home left. It only takes
+    /// away, and a home whose disk is nearly full opens all the same.
+    pub(crate) async fn left_sessions(&self) -> Result<(), Refusal> {
+        let store = self.sanctum.store();
+        let opening = store.generation().get();
+        loop {
+            let opus = self.clone();
+            let left = store.write(Lane::Control, move |tx| {
+                let left = rows::attached_before(&tx.home::<OpusTables>(), opening)?;
+                for id in &left {
+                    settle_anywhere(&opus, tx, *id, &Over::REOPENED)?;
+                }
+                Ok::<_, Refusal>(!left.is_empty())
+            });
+            if !left.await? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Opens a session, and answers it once its process runs, or once the
+    /// service was asked for it and did not say: it is `opening` then, and
+    /// whoever uses it asks again. One that could not be asked for, or that
+    /// the service refused, has ended.
+    ///
+    /// It is whoever's asks, from before anything of it is written down:
+    /// wherever they stop waiting for this, it is over.
+    pub(super) async fn opens(&self, wants: Wants, enter: Enter) -> Result<Holds, Refusal> {
+        // Taken before anything is entered, so that no end of the right is
+        // missed.
+        let right = self.sanctum.watch_execution(wants.person, wants.standing);
+        let boot = self.greeted().await?;
+        let store = self.sanctum.store();
+        let id = RunId::mint(store.now().0, random()?);
+        let (wanted, is_wanted) = Wanted::new(&self.held, id);
+        let (opus, opening) = (self.clone(), store.generation().get());
+        let live = store.write(Lane::Normal, move |tx| {
+            let owner = enter(tx)?;
+            let rows = tx.athanor(&owner);
+            written_down(&rows)?;
+            let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
+            // What was let go of, and whose end nobody wrote down yet, does
+            // not count.
+            for live in opus.held.all() {
+                if live.server == program.server
+                    && let Some(ended) = live.over()
+                {
+                    settle(&opus.held, tx, &rows, live.id, ended)?;
+                }
+            }
+            let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
+            has_room(&rows, &program, wants.way)?;
+            if let Some(wait) = program.faults.held_back_ms(tx.now().0)
+                && !wants.repairs
+            {
+                return Err(held_back(program.faults, wait));
+            }
+            let program = opus.lets_have(tx, &owner, program, &boot)?;
+            let key = wants.key.unwrap_or_else(|| id.to_string());
+            let new = Opens {
+                id,
+                person: wants.person,
+                standing: wants.standing,
+                program: &program,
+                way: wants.way,
+                call_key: wants.call_key,
+                opening,
+                process_key: &key,
+            };
+            rows::add_session(&rows, &new)?;
+            rows.signal(PROGRAMS_CHANGED);
+            let live = Arc::new(Live::new(New {
+                id,
+                athanor: owner.athanor(),
+                person: wants.person,
+                server: program.server,
+                epoch: program.epoch,
+                way: wants.way,
+                is_shown: program.definition.shown().next().is_some(),
+                loads_packs: program.definition.wire(program.way).packs,
+                folder: program.folder,
+                process_key: key,
+                argv: wants.argv,
+                size: wants.size,
+                now: tx.now().0,
+                right,
+            }));
+            let begun = live.clone();
+            tx.after_commit(move || opus.held.begins(begun, &is_wanted));
+            Ok::<_, Refusal>(live)
+        });
+        let live = Holds::new(live.await?, wanted);
+        match self.process(&live).await {
+            Ok(_) => Ok(live),
+            Err(why) if live.over().is_some() => Err(why),
+            Err(_) if live.asked().is_some() => Ok(live),
+            Err(why) => {
+                self.ends(&live, Over::refused("unavailable")).await;
+                Err(why)
+            }
+        }
+    }
+
+    /// What the service calls the session's process. It is asked for until
+    /// the service says that it runs, by one at a time.
+    pub(super) async fn process(&self, live: &Live) -> Result<String, Refusal> {
+        let named = live.named.get_or_try_init(|| self.starts(live));
+        tokio::select! {
+            biased;
+            () = live.ended.cancelled() => Err(over(live.over())),
+            named = named => named.cloned(),
+        }
+    }
+
+    async fn starts(&self, live: &Live) -> Result<String, Refusal> {
+        let backends = self.locus.backends()?;
+        for _ in 0..TRIES {
+            let (asked, is_first) = match live.asked() {
+                Some(asked) => (asked, false),
+                None => (self.prepares(live).await?, true),
+            };
+            let opened = match self.holds_packs(live, &asked).await? {
+                Ok(packs) => {
+                    *lock(&live.packs) = packs;
+                    // From here on it may run, whatever is heard of it.
+                    *lock(&live.asked) = Some(asked.clone());
+                    let open = Open {
+                        process: asked.process.clone(),
+                        argv: live.argv.clone(),
+                        size: live.size,
+                        packs,
+                    };
+                    backends.open(&asked.owner.of, open).await
+                }
+                Err(undone) => Err(undone),
+            };
+            match opened {
+                Ok(opened) => {
+                    self.runs_now(live).await?;
+                    return Ok(opened.session);
+                }
+                Err(Undone::Lost) => return Err(UNANSWERED),
+                // Another start of the service never heard of it, and it was
+                // asked of no earlier one: it is made ready anew.
+                Err(Undone::Refused(refused)) if is_first && refused.code == Code::StaleBoot => {
+                    self.held.restarted(&asked.owner.of.boot);
+                    *lock(&live.asked) = None;
+                }
+                Err(Undone::Refused(refused)) => {
+                    let ended = over_by(refused.code);
+                    if refused.code == Code::StaleBoot {
+                        self.held.restarted(&asked.owner.of.boot);
+                    }
+                    let refusal = ended.as_ref().map(|ended| over(Some(ended)));
+                    let ended = ended.unwrap_or_else(|| Over::refused(refused.code.name()));
+                    self.ends(live, ended).await;
+                    return Err(refusal.unwrap_or(not_done(refused.code)));
+                }
+            }
+        }
+        Err(UNANSWERED)
+    }
+
+    /// Has the service run the session's program, and writes down the name
+    /// of the process that is about to be asked for.
+    async fn prepares(&self, live: &Live) -> Result<Asked, Refusal> {
+        for _ in 0..TRIES {
+            let boot = self.greeted().await?;
+            let Some(owner) = self.synced(live, &boot).await? else {
+                continue;
+            };
+            let lifetime = Lifetime::new(&boot, random()?);
+            let process = Process {
+                program: PROGRAM.to_owned(),
+                home_id: live.folder.clone(),
+                key: live.process_key.clone(),
+                mode: rows::mode(live.way),
+                lifetime,
+            };
+            let (id, name) = (live.id, process.lifetime.as_str().to_owned());
+            let is_open = self.sanctum.store().write(Lane::Normal, move |tx| {
+                Ok::<_, Refusal>(rows::asks(&tx.home::<OpusTables>(), id, &name)?)
+            });
+            if !is_open.await? {
+                return Err(over(live.over()));
+            }
+            return Ok(Asked { owner, process });
+        }
+        Err(UNANSWERED)
+    }
+
+    /// Writes down that the session's process runs, if it goes on.
+    async fn runs_now(&self, live: &Live) -> Result<(), Refusal> {
+        let (enter, id) = (self.as_session(live), live.id);
+        let runs = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&enter(tx)?);
+            rows::runs(&rows, id)?;
+            rows.signal(PROGRAMS_CHANGED);
+            Ok(())
+        });
+        match runs.await {
+            Err(why) if !undecided(&why) => {
+                // Whoever it was opened for may act no more, or it has ended.
+                self.ends(live, Over::RIGHT_ENDED).await;
+                Err(why)
+            }
+            said => said,
+        }
+    }
+
+    /// Enters the rows of whoever answers for the session, for as long as it
+    /// goes on and they are let in.
+    pub(super) fn as_session(&self, live: &Live) -> Enter {
+        let (sanctum, person, run) = (self.sanctum.clone(), live.person, live.id);
+        let attempt = live.generation();
+        entering(move |tx| {
+            sanctum.enter_execution(tx, person, Execution::Run { run, attempt }, None)
+        })
+    }
+
+    /// Has the rows say that the session ended so, unless it was found to
+    /// have ended otherwise first, and whatever ran of it be ended. What
+    /// could not be written down is written by whoever pays what is owed.
+    pub(super) async fn ends(&self, live: &Live, over: Over) {
+        live.finds(over.clone());
+        let over = live.over().cloned().unwrap_or(over);
+        let (opus, id) = (self.clone(), live.id);
+        let ended = self.sanctum.store().write(Lane::Control, move |tx| {
+            settle_anywhere(&opus, tx, id, &over)
+        });
+        if ended.await.is_err() {
+            self.held.owes.notify_one();
+        }
+    }
+
+    /// What becomes of the session when the service said `undone` to
+    /// something it was asked for it: whether it is over, and what whoever
+    /// asked is told.
+    pub(super) async fn meets(&self, live: &Live, undone: Undone) -> Refusal {
+        let Undone::Refused(refused) = undone else {
+            return NOT_KNOWN;
+        };
+        let Some(ended) = over_by(refused.code) else {
+            return not_done(refused.code);
+        };
+        if refused.code == Code::StaleBoot
+            && let Some(asked) = live.asked()
+        {
+            self.held.restarted(&asked.owner.of.boot);
+        }
+        self.ends(live, ended).await;
+        over(live.over())
+    }
+
+    /// The session `id`, if whoever `enter`s its athanor's rows may do
+    /// something with it there now, and one that several use may still have
+    /// what it was shown. `by` is the generation it is held at, for one who
+    /// holds it. `of` says which it has to be.
+    pub(super) async fn admits(
+        &self,
+        id: RunId,
+        by: Option<Generation>,
+        enter: Enter,
+        of: impl Fn(&Program, &Session) -> bool + Send + 'static,
+    ) -> Result<Arc<Live>, Refusal> {
+        let (opus, held) = (self.clone(), self.held.live(id));
+        let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let owner = enter(tx)?;
+            let program = stands(&tx.athanor(&owner), id, by, of)?;
+            if let Some(live) = held.filter(|live| live.is_shared()) {
+                opus.may_still_have(tx, &owner, &program, &live)?;
+            }
+            Ok::<_, Refusal>(tx.now().0)
+        });
+        let now = admitted.await?;
+        let live = self.held.live(id).ok_or(SESSION_OVER)?;
+        live.uses(now);
+        Ok(live)
+    }
+
+    /// Has whoever `enter`s its athanor's rows go on with `live`, which was
+    /// held at `by`. From then on nothing is done for whoever had it. It is
+    /// new work: a session that may not have what it was shown any more, or
+    /// whose person's vault has something newer, is gone on with by nobody.
+    pub(super) async fn takes_over(
+        &self,
+        live: &Arc<Live>,
+        by: Generation,
+        enter: Enter,
+    ) -> Result<Generation, Refusal> {
+        let (opus, taken) = (self.clone(), live.clone());
+        let next = by.next().ok_or(SESSION_OVER)?;
+        let taking = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let owner = enter(tx)?;
+            let rows = tx.athanor(&owner);
+            let program = stands(&rows, taken.id, Some(by), |_, _| true)?;
+            if !opus.may_still_have(tx, &owner, &program, &taken)? {
+                return Err(over(Some(&Over::RENEWED)));
+            }
+            rows::takes(&rows, taken.id, next)?;
+            tx.after_commit(move || taken.is_held_by(next));
+            Ok::<_, Refusal>(next)
+        });
+        taking.await
+    }
+}
+
+/// The program of the session `id` of `rows`. It is refused to whoever holds
+/// the session at `by`, where they may do nothing with it now. None is any of
+/// its person's.
+fn stands(
+    rows: &AthanorTx<'_, '_>,
+    id: RunId,
+    by: Option<Generation>,
+    of: impl Fn(&Program, &Session) -> bool,
+) -> Result<Program, Refusal> {
+    let session = rows::session(rows, id)?.ok_or(NO_SESSION)?;
+    let program = rows::program_of(rows, &session.server)?.ok_or(NO_SESSION)?;
+    if !of(&program, &session) {
+        return Err(NO_SESSION);
+    }
+    let by = by.unwrap_or(session.generation);
+    match session.stands(&program).admits(by) {
+        Ok(()) => Ok(program),
+        Err(No::Older) => Err(SUPERSEDED),
+        Err(No::Ended) => Err(over(session.reason.as_ref())),
+    }
+}
+
+/// Whether one more session of `program` may be opened, used as `way`. Of
+/// those that are over the first that ended are forgotten for it.
+fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, way: Way) -> Result<(), Refusal> {
+    if way != Way::Terminal && way != program.way {
+        return Err(OTHER_WAY);
+    }
+    let sessions = rows::sessions_of(rows, &program.server)?;
+    let (over, open): (Vec<_>, Vec<_>) = sessions.iter().partition(|it| it.state == State::Ended);
+    if way == Way::Browser && open.iter().any(|it| it.way == way) {
+        return Err(ALREADY_OPEN);
+    }
+    if open.len() >= MAX_OPEN {
+        return Err(TOO_MANY);
+    }
+    for old in over.iter().skip(MAX_OVER - 1) {
+        rows::drop_session(rows, old.id)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sanctum::testing::people;
+
+    use super::*;
+    use crate::triggers::tests::Home;
+
+    /// Its person was let in no more as it ended, so only the home's own list
+    /// says how. Whoever ends it once they are back writes that end down, and
+    /// it is owed once.
+    #[tokio::test]
+    async fn a_session_has_the_end_it_came_to_first() {
+        let home = Home::open().await;
+        let (id, athanor) = (RunId::mint(1, [1; 10]), home.athanor());
+        let held = Arc::<Held>::default();
+        let definition =
+            json!({ "command": "shell", "environment": [], "folder": { "scratch": {} } });
+        let program = Program {
+            name: "shell".to_owned(),
+            server: "prg_1".to_owned(),
+            way: Way::Brain,
+            definition: serde_json::from_value(definition).unwrap(),
+            revision: 1,
+            epoch: 1,
+            folder: None,
+            shown: None,
+            faults: Faults::default(),
+        };
+        let ends = home.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            rows::add_program(&rows, &program, &None)?;
+            let new = Opens {
+                id,
+                person: people().seated[0],
+                standing: None,
+                program: &program,
+                way: program.way,
+                call_key: None,
+                opening: 1,
+                process_key: "one",
+            };
+            rows::add_session(&rows, &new)?;
+            assert!(rows::end_attached(
+                &rows,
+                id,
+                &Over::exited(Some(3)),
+                false
+            )?);
+            for _ in 0..2 {
+                assert!(
+                    !settle(&held, tx, &rows, id, &Over::CLOSED)?,
+                    "it had ended"
+                );
+            }
+            assert!(
+                rows::attached(&rows, id)?.is_none(),
+                "nothing is owed for it"
+            );
+            let ended = rows::session(&rows, id)?.unwrap().reason;
+            let program = rows::program_of(&rows, &program.server)?.unwrap();
+            Ok::<_, Refusal>((ended, program.faults.count))
+        });
+        let as_it_was = (Some(Over::exited(Some(3))), 1);
+        assert_eq!(ends.await.unwrap(), as_it_was);
+    }
+}

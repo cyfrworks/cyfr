@@ -1,0 +1,605 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a run is shown of a credential, and what it may do and say once it
+//! was.
+
+use prima::dest::Destination;
+use prima::json::{self, Value};
+use prima::teller::{CredentialKind, Recipient};
+use prima::{EntryId, RunId};
+use sanctum::testing::{card_state, disclosed, renews, sealed as sealed_for, settle, store};
+use sanctum::{Reader, VaultEntry};
+
+use super::children::{asks_for, guest};
+use super::events::deltas;
+use super::*;
+use crate::teller::{SECRET, Teller};
+
+const SIGNER: &str = "r:local.signer";
+
+/// A reagent with a key it reads, an account it reads, and one it never
+/// does, which may start another and call a tool.
+async fn holds_signer(home: &Home) {
+    let attach = json!({ "in": "header", "name": "Authorization", "template": "Bearer {value}" });
+    let declares = json!({
+        "asks": ["send_it"],
+        "caps": {
+            "egress": { "domains": ["*.service.test"] },
+            "storage": { "paths": ["data/"], "actions": ["read", "write", "list", "delete"] },
+        },
+        "dependencies": { "static": ["r:local.http:2.0.4"] },
+        "needs": {
+            "key": { "type": "api_key:service.test", "reason": "to sign", "fields": ["value"] },
+            "account": { "type": "oauth:github.com", "reason": "to read", "fields": [] },
+            "bearer": {
+                "type": "oauth:gitlab.com", "reason": "to send", "fields": ["token"],
+                "hosts": ["*.service.test"], "attach": attach,
+            },
+        },
+    });
+    home.holds_reagent("signer", declares).await;
+}
+
+fn get(ask_no: u64, field: &str) -> String {
+    format!(r#"{{"ask_no":{ask_no},"field":"{field}"}}"#)
+}
+
+fn token(ask_no: u64, provider: &str) -> String {
+    format!(r#"{{"ask_no":{ask_no},"provider":"{provider}"}}"#)
+}
+
+fn closes(runner: &Runner, output: &serde_json::Value) -> String {
+    json!({ "outcome": {
+        "attempt": runner.attempt.attempt, "execution_id": runner.attempt.execution_id,
+        "fence": 1, "output": output, "status": "completed", "uncertain": [],
+    }})
+    .to_string()
+}
+
+fn sealed(text: &str) -> Result<Answer, prima::Refusal> {
+    Ok(Answer::Disclosed {
+        sealed: text.to_owned(),
+    })
+}
+
+/// A teller that is asked to look at `texts` before a card shows them, and
+/// finds nothing: it has each by itself, and all of them run together.
+pub(super) fn finds_nothing(custody: FakeCustody, texts: &[&str]) -> FakeCustody {
+    let looked = format!("{}\n{}", texts.join("\n"), texts.concat());
+    custody.answers_with(Ok(Answer::Masking), vec![looked.into_bytes()])
+}
+
+#[tokio::test]
+async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened() {
+    let lines = vec![
+        LineAnswer::Ask(card()),
+        LineAnswer::Allow,
+        LineAnswer::Allow,
+    ];
+    let custody = FakeCustody::default().answers(sealed("what-only-its-runner-opens"));
+    let another = [
+        "github.com",
+        "access_token",
+        "Need",
+        "account",
+        "GitHub.com",
+    ];
+    let custody = finds_nothing(custody, &another).answers(sealed("another"));
+    let (home, mut worker) = home(lines, custody).await;
+    holds_signer(&home).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
+
+    // Every get waits for its own answer.
+    let asked = runner.call(Callback::SecretGet, &get(1, "value")).await;
+    assert_eq!(
+        asked.refused(),
+        ("asked".to_owned(), r#"{"ask_no":1}"#.to_owned())
+    );
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Parked(card()));
+    assert!(home.custody.asked().is_empty());
+    home.settle(card(), true).await;
+
+    let fields = runner.fields();
+    let shown = runner
+        .call_as(
+            Callback::SecretGet,
+            &get(1, "value"),
+            fields.clone(),
+            |_| {},
+        )
+        .await;
+    // It does not open as an answer of the home's, which could not seal it.
+    assert_eq!(
+        shown,
+        Reply::Plain(200, "what-only-its-runner-opens".to_owned())
+    );
+    let asked = home.custody.asked();
+    let [(Job::Disclose { values, to, .. }, _)] = asked.as_slice() else {
+        panic!("one value is asked for")
+    };
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].field, "value");
+    let Recipient::Runner { call, .. } = to else {
+        panic!("it is a runner's")
+    };
+    assert_eq!(**call, fields);
+
+    // That number is used up, and the same field is asked for anew.
+    let again = runner.call(Callback::SecretGet, &get(1, "value")).await;
+    assert_eq!(again.refused().0, "spent");
+    let other = runner.call(Callback::SecretGet, &get(1, "token")).await;
+    assert_eq!(guest(other), "disclosure_refused");
+    let another = runner
+        .call(Callback::OauthToken, &token(2, "GitHub.com"))
+        .await;
+    assert_eq!(another, Reply::Plain(200, "another".to_owned()));
+    let asked = home.custody.asked();
+    let [_, (Job::Mask { .. }, _), (Job::Disclose { values, .. }, _)] = asked.as_slice() else {
+        panic!("another value is asked for")
+    };
+    assert_eq!(values[0].field, "access_token");
+    assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+}
+
+#[tokio::test]
+async fn what_no_need_has_or_a_need_only_attaches_is_shown_to_nobody() {
+    let (home, mut worker) = home(vec![LineAnswer::Allow; 9], FakeCustody::default()).await;
+    holds_signer(&home).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
+    for (callback, args, kind, message) in [
+        (
+            Callback::SecretGet,
+            get(1, "other"),
+            "secret_denied",
+            "other",
+        ),
+        (
+            Callback::SecretGet,
+            get(2, "token"),
+            "disclosure_refused",
+            "token",
+        ),
+        (
+            Callback::OauthToken,
+            token(3, "gitlab.com"),
+            "disclosure_refused",
+            "gitlab.com",
+        ),
+        (
+            Callback::OauthToken,
+            token(4, "elsewhere.test"),
+            "denied",
+            "No need of its is for elsewhere.test.",
+        ),
+        // A key is no account, whoever's it is at.
+        (
+            Callback::OauthToken,
+            token(5, "service.test"),
+            "denied",
+            "No need of its is for service.test.",
+        ),
+    ] {
+        let (error, fields) = runner.call(callback, &args).await.refused();
+        assert_eq!(error, "guest_error");
+        assert_eq!(
+            value(&fields),
+            json_of(json!({ "message": message, "type": kind }))
+        );
+    }
+    // Each refusal is told, and nothing was asked of its person or of the
+    // teller: the run still starts what it may.
+    let told = home.events(run).await.len();
+    assert_eq!(told, 5);
+    assert!(home.custody.asked().is_empty());
+    let started = asks_for("ck_1", "r:local.http:2.0.4");
+    runner.call(Callback::AdmitChild, &started).await.ok();
+    for unread in [
+        r#"{"ask_no":1}"#,
+        r#"{"ask_no":0,"field":"value"}"#,
+        r#"{"ask_no":1,"field":""}"#,
+    ] {
+        assert_eq!(
+            runner.call(Callback::SecretGet, unread).await.refused().0,
+            "lost"
+        );
+    }
+}
+
+fn json_of(json: serde_json::Value) -> Value {
+    value(&json.to_string())
+}
+
+#[tokio::test]
+async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
+    let call = r#"{"action":"call","args":{"arguments":{},"server":"notes","tool":"add"},"name":"toolserver"}"#;
+    // The teller shows it, and the teller cannot be reached: from the moment
+    // it was about to be shown one, the run is one that was.
+    for shown in [true, false] {
+        let custody = FakeCustody::default();
+        let custody = if shown {
+            custody.answers(sealed("it"))
+        } else {
+            custody
+        };
+        let (home, mut worker) = home(vec![LineAnswer::Allow; 4], custody).await;
+        holds_signer(&home).await;
+        let (_, _, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
+        let started = asks_for("ck_1", "r:local.http:2.0.4");
+        runner.call(Callback::AdmitChild, &started).await.ok();
+        let answered = runner.call(Callback::SecretGet, &get(1, "value")).await;
+        assert_eq!(matches!(answered, Reply::Plain(200, _)), shown);
+
+        let another = asks_for("ck_2", "r:local.http:2.0.4");
+        let child = runner.call(Callback::AdmitChild, &another).await;
+        assert_eq!(guest(child), "credential_holder");
+        let tool = runner.call(Callback::ToolCall, call).await;
+        assert_eq!(guest(tool), "credential_holder");
+        assert!(home.servers.asked().is_empty());
+        // The one it had started is handed over again under its key: it was
+        // asked for before anything was shown.
+        runner.call(Callback::AdmitChild, &started).await.ok();
+    }
+}
+
+/// A home whose Gate decides by its own rows, with a teller at its socket,
+/// one credential code may see, and a run of the reagent that reads it.
+pub(super) struct Shown {
+    pub home: Home,
+    pub teller: Teller,
+    pub run: RunId,
+    pub runner: Runner,
+    pub browser: sanctum::Caller,
+    worker: Worker,
+}
+
+/// The one credential there is.
+fn key() -> EntryId {
+    EntryId::mint(1, [5; 10])
+}
+
+/// A run of the reagent that its person lets read it.
+async fn reads(
+    home: &Home,
+    worker: &mut Worker,
+    browser: &sanctum::Caller,
+    named: &str,
+) -> (RunId, Runner) {
+    let run = home.start_as(browser, None, SIGNER, "api#go", json!({}));
+    let run = run.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, named);
+    runner.attach(&started).await.ok();
+    let card = waits(home, run, &mut runner, 1).await;
+    answers(home, browser, (card, 0), "allow_once").await;
+    home.settle(card, true).await;
+    let shown = runner.call(Callback::SecretGet, &get(1, "value")).await;
+    assert_eq!(shown.ok().as_text(), Some(SECRET));
+    (run, runner)
+}
+
+/// The card `run` waits at, once it asks for the credential.
+async fn waits(home: &Home, run: RunId, runner: &mut Runner, ask_no: u64) -> CardId {
+    let asked = runner
+        .call(Callback::SecretGet, &get(ask_no, "value"))
+        .await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    card
+}
+
+impl Shown {
+    async fn new() -> Self {
+        let (worker, teller) = (Worker::serve().await, Teller::serve());
+        let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+        let (home, browser) = Home::open_with(
+            &worker.url,
+            NOWHERE,
+            hosts,
+            listed(&[]),
+            custody,
+            teller.custody(),
+        )
+        .await;
+        Self::of(home, browser, worker, teller).await
+    }
+
+    /// The same of a home in `folder`, whose runs reach the files it keeps
+    /// there.
+    pub async fn within(folder: &std::path::Path) -> Self {
+        let (worker, teller) = (Worker::serve().await, Teller::serve());
+        let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+        let home = Home::within_with(folder, &worker.url, hosts, custody, teller.custody());
+        let (home, browser) = home.await;
+        Self::of(home.on_its_own_files(), browser, worker, teller).await
+    }
+
+    async fn of(home: Home, browser: sanctum::Caller, mut worker: Worker, teller: Teller) -> Self {
+        holds_signer(&home).await;
+        let destination = Destination {
+            hosts: vec![HostPattern::parse("api.service.test").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Get],
+            paths: Vec::new(),
+        };
+        let entry = VaultEntry {
+            entry: key(),
+            revision: 1,
+            name: "service.test".to_owned(),
+            destination,
+            disclosable: true,
+            live: true,
+        };
+        store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
+        let (run, runner) = reads(&home, &mut worker, &browser, "run_one").await;
+        Self {
+            home,
+            teller,
+            run,
+            runner,
+            worker,
+            browser,
+        }
+    }
+
+    async fn says(&mut self, events: &[&str]) -> Reply {
+        let args = deltas(&self.runner.attempt, events);
+        self.runner.call(Callback::PushDeltas, &args).await
+    }
+
+    /// What has been written down of what it said.
+    async fn said(&self) -> Vec<String> {
+        let events = self.home.events(self.run).await;
+        events.iter().map(json::write).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_shown_secret_is_written_down_as_shown_and_masked_in_all_the_run_says() {
+    let mut shown = Shown::new().await;
+    let reader = Reader::Attempt {
+        run: shown.run,
+        attempt: prima::Generation::FIRST,
+    };
+    assert_eq!(disclosed(&shown.home.sanctum, reader).await.len(), 1);
+
+    let ok = value(r#"["{\"ok\":true}","{\"ok\":true}"]"#);
+    let inside = format!(r#"{{"text":"it is {SECRET}, keep it"}}"#);
+    let said = shown.says(&[r#"{"text":"hello"}"#, &inside]).await;
+    assert_eq!(said.ok(), ok);
+    let written = [
+        r#"{"text":"hello"}"#,
+        r#"{"text":"it is [REDACTED], keep it"}"#,
+    ];
+    assert_eq!(shown.said().await, written);
+
+    // In base64 too, and in what it returns.
+    let encoded = prima::b64::encode(SECRET.as_bytes());
+    let output = json!({ "ok": [SECRET, encoded, "the rest"] });
+    let masked = json_of(json!({ "ok": ["[REDACTED]", "[REDACTED]", "the rest"] }));
+    let close = closes(&shown.runner, &output);
+    // What its parent's guest would be handed is what is kept.
+    let closed = shown.runner.call(Callback::Complete, &close).await;
+    assert_eq!(closed.ok(), masked);
+    let state = shown.home.run(shown.run).await.unwrap().state;
+    assert_eq!(state, RunState::Ended(RunEnd::Completed(masked)));
+    // The same close again is not answered with what was posted.
+    let again = shown.runner.call(Callback::Complete, &close).await;
+    assert_eq!(again.refused().0, "ended");
+}
+
+/// In a home as it opens: once a run has ended, the card it waits at is
+/// withdrawn and what it was shown is forgotten, with the envelope that only
+/// it could still read. A run that goes on keeps all of its own.
+#[tokio::test]
+async fn what_a_run_that_ended_was_shown_is_forgotten() {
+    let mut shown = Shown::new().await;
+    let (home, browser) = (&shown.home, &shown.browser);
+    let (other, mut goes_on) = reads(home, &mut shown.worker, browser, "run_two").await;
+    // They were both shown what the credential was until now.
+    renews(&home.sanctum, key()).await;
+    let ended = waits(home, shown.run, &mut shown.runner, 2).await;
+    let open = waits(home, other, &mut goes_on, 2).await;
+    let kept = async || sealed_for(&home.sanctum, home.me).await;
+    let both = vec![(key(), 1), (key(), 2)];
+    let (envelopes, readers) = kept().await;
+    assert_eq!((&envelopes, readers.len()), (&both, 2));
+
+    home.sanctum.start();
+    let (stop, hears) = home.tasks.take("sanctum.run").expect("a home hears of it");
+    let hears = tokio::spawn(hears);
+    let forgets = async |left: usize| {
+        let patience = std::time::Duration::from_secs(10);
+        let forgotten = async {
+            while kept().await.1.len() != left {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        };
+        let forgotten = tokio::time::timeout(patience, forgotten).await;
+        forgotten.expect("it is forgotten");
+    };
+    home.stop(shown.run).await;
+    forgets(1).await;
+    assert_eq!(card_state(&home.sanctum, ended).await, "withdrawn");
+    assert_eq!(card_state(&home.sanctum, open).await, "open");
+    let reader = |run| Reader::Attempt {
+        run,
+        attempt: prima::Generation::FIRST,
+    };
+    assert_eq!(disclosed(&home.sanctum, reader(shown.run)).await.len(), 0);
+    assert_eq!(disclosed(&home.sanctum, reader(other)).await.len(), 1);
+    assert_eq!(kept().await.0, both, "the other still reads the first");
+
+    home.stop(other).await;
+    forgets(0).await;
+    assert_eq!(card_state(&home.sanctum, open).await, "withdrawn");
+    assert_eq!(kept().await.0, [(key(), 2)]);
+    stop.cancel();
+    hears.await.unwrap();
+    assert_eq!(home.sanctum.store().parked().await.unwrap(), []);
+}
+
+/// Cut anywhere, its two halves said in two calls: neither half is ever read
+/// by anyone, and what was said around them is.
+#[tokio::test]
+async fn a_secret_cut_in_two_by_two_events_is_in_neither() {
+    let mut shown = Shown::new().await;
+    let mut expected = Vec::new();
+    for at in [1, 7, SECRET.len() - 1] {
+        let (one, other) = SECRET.split_at(at);
+        let delta = |text: &str| format!(r#"{{"text":"{text}","type":"text.delta"}}"#);
+        shown.says(&[&delta("so: "), &delta(one)]).await.ok();
+        expected.push(delta("so: "));
+        // What could be the beginning of it waits, with what follows it.
+        assert_eq!(shown.said().await, expected, "cut at {at}");
+        shown.says(&[r#"{"n":1}"#]).await.ok();
+        assert_eq!(shown.said().await, expected, "cut at {at}");
+        shown.says(&[&delta(other), &delta(". done")]).await.ok();
+        let masked = delta("[REDACTED]");
+        expected.extend([
+            masked.clone(),
+            r#"{"n":1}"#.to_owned(),
+            masked.clone(),
+            masked,
+        ]);
+        assert_eq!(shown.said().await, expected, "cut at {at}");
+    }
+    // What only began like it is what was said, once it is known.
+    let (one, _) = SECRET.split_at(5);
+    let begun = format!(r#"{{"text":"{one}"}}"#);
+    shown.says(&[&begun]).await.ok();
+    assert_eq!(shown.said().await, expected);
+    shown.says(&[r#"{"text":"!"}"#]).await.ok();
+    expected.extend([begun.clone(), r#"{"text":"!"}"#.to_owned()]);
+    assert_eq!(shown.said().await, expected);
+
+    // And so is what waits as the run closes, before its end is told.
+    shown.says(&[&begun]).await.ok();
+    let close = closes(&shown.runner, &json!({ "ok": null }));
+    shown.runner.call(Callback::Complete, &close).await.ok();
+    expected.push(begun);
+    assert_eq!(shown.said().await, expected);
+}
+
+#[tokio::test]
+async fn where_the_mask_cannot_be_had_nothing_is_kept() {
+    let mut shown = Shown::new().await;
+    shown.says(&[r#"{"text":"before"}"#]).await.ok();
+    shown.teller.goes_away(true);
+    let said = shown.says(&[r#"{"text":"nothing of note"}"#]).await;
+    assert_eq!(said.refused().0, "unavailable");
+    assert_eq!(shown.said().await, [r#"{"text":"before"}"#]);
+    // What it returned is not kept either, and the run says why it ended.
+    let close = closes(&shown.runner, &json!({ "ok": SECRET }));
+    for _ in 0..2 {
+        let (error, fields) = shown
+            .runner
+            .call(Callback::Complete, &close)
+            .await
+            .refused();
+        assert_eq!(error, "failed");
+        assert!(!fields.contains(SECRET));
+    }
+    let view = shown.home.run(shown.run).await.unwrap();
+    assert!(
+        matches!(&view.state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "output_unmasked"),
+        "{:?}",
+        view.state
+    );
+    assert_eq!(shown.said().await, [r#"{"text":"before"}"#]);
+}
+
+#[tokio::test]
+async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
+    for away in [false, true] {
+        let mut shown = Shown::new().await;
+        shown.teller.goes_away(away);
+        let failed = json!({ "outcome": {
+            "abandoned": false, "attempt": shown.runner.attempt.attempt, "error": format!("no {SECRET}"),
+            "execution_id": shown.runner.attempt.execution_id, "fence": 1, "status": "failed",
+            "uncertain": [],
+        }});
+        let told = shown
+            .runner
+            .call(Callback::Fail, &failed.to_string())
+            .await
+            .ok();
+        let expected = if away {
+            "It did not finish."
+        } else {
+            "no [REDACTED]"
+        };
+        assert_eq!(told.as_text(), Some(expected));
+        let state = shown.home.run(shown.run).await.unwrap().state;
+        assert!(matches!(state, RunState::Ended(RunEnd::Failed(_))));
+    }
+}
+
+/// The teller looks once at what a holder asks its person, and what it finds
+/// nothing in goes to a card as it is.
+#[tokio::test]
+async fn what_a_holder_asks_leave_for_is_looked_at_first() {
+    let mut shown = Shown::new().await;
+    let masks = |shown: &Shown| {
+        let asked = shown.teller.asked();
+        asked.iter().filter(|it| **it == "mask").count()
+    };
+    // What it asked for before it held anything was looked at by nobody.
+    assert_eq!(masks(&shown), 0);
+    let ask = json!({
+        "action": "send_it", "ask_no": 2, "operation": "PUT /k",
+        "summary": "send the key",
+    });
+    let ask = ask.to_string();
+    for looked in [1, 1] {
+        // Asked again, it waits at the card it has.
+        let asked = shown.runner.call(Callback::QuestionAsk, &ask).await;
+        assert_eq!(asked.ok(), value(r#"{"pending":true}"#));
+        assert_eq!(masks(&shown), looked);
+    }
+    let state = shown.home.run(shown.run).await.unwrap().state;
+    assert!(matches!(state, RunState::Parked(_)));
+}
+
+/// What waits of a run goes with it, whichever way it ends.
+#[tokio::test]
+async fn what_waits_of_a_run_that_ended_is_said_by_nobody() {
+    let mut shown = Shown::new().await;
+    let (one, other) = SECRET.split_at(4);
+    shown.says(&[&format!(r#"{{"text":"{one}"}}"#)]).await.ok();
+    shown.home.stop(shown.run).await;
+    let late = shown.says(&[&format!(r#"{{"text":"{other}"}}"#)]).await;
+    assert_eq!(late.refused().0, "ended");
+    assert_eq!(shown.said().await, Vec::<String>::new());
+}
+
+/// A card that a scripted line raised is settled by the record a home owes.
+#[tokio::test]
+async fn a_secret_its_person_denies_is_not_shown() {
+    let denied = prima::Refusal::new(Class::Forbidden, prima::Reason::new("line_denied"), "No.");
+    let lines = vec![
+        LineAnswer::Ask(card()),
+        LineAnswer::Refuse(denied),
+        LineAnswer::Allow,
+    ];
+    let (home, mut worker) = home(lines, FakeCustody::default()).await;
+    holds_signer(&home).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
+    runner
+        .call(Callback::SecretGet, &get(1, "value"))
+        .await
+        .refused();
+    settle(&home.sanctum, home.me, card(), false).await;
+    home.settle(card(), false).await;
+    for _ in 0..2 {
+        let no = runner.call(Callback::SecretGet, &get(1, "value")).await;
+        assert_eq!(no.refused().0, "line_denied");
+    }
+    // It holds nothing, and says and does what any run does.
+    assert!(home.custody.asked().is_empty());
+    let started = asks_for("ck_1", "r:local.http:2.0.4");
+    runner.call(Callback::AdmitChild, &started).await.ok();
+}

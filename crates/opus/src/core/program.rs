@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person says of a program, and what is made of it: whether it may
+//! be run so, what they are warned of, and what the backends service is told
+//! to run.
+
+use std::collections::BTreeMap;
+
+use prima::digest::Digest;
+use prima::teller;
+use prima::{Class, EntryId, Reason, Refusal};
+use serde::{Deserialize, Serialize};
+
+use crate::locus::backends::LITERAL_ENV_NAMES;
+use crate::locus::backends::message::{self, Unread, Why};
+use crate::ops::program::{Folder, Variable, VariableIs, Way};
+
+/// What the backends service calls the one program of each owner.
+pub(crate) const PROGRAM: &str = "program";
+
+/// The field a credential that is no bundle is disclosed by.
+pub(crate) const WHOLE: &str = "value";
+
+const NAME: Refusal = refused(
+    "program_name",
+    "A program is called by lowercase letters, digits and -, and by a letter or a digit first and last.",
+);
+const NO_COMMAND: Refusal = refused("program_command", "A program needs a command.");
+const VAULT_IN_COMMAND: Refusal = refused(
+    "program_command_credential",
+    "A command names no credential: whatever else the program starts can read it. Give it in the environment.",
+);
+const VARIABLE: Refusal = refused(
+    "program_variable",
+    "A variable is called by capital letters, digits and _, and by no digit first.",
+);
+const VARIABLE_TAKEN: Refusal = refused(
+    "program_variable_reserved",
+    "One of these variables is set for every program, and cannot be given.",
+);
+const VARIABLE_TWICE: Refusal = refused("program_variable_twice", "Name each variable once.");
+const TEXT: Refusal = refused(
+    "program_variable_text",
+    "Only NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG are given as a text. Give any other from your vault.",
+);
+const HOSTS: Refusal = refused(
+    "program_hosts",
+    "Name each host once and exactly: no wildcard, address, scheme or port. Without any it may reach every public one.",
+);
+const UNRUNNABLE: Refusal = refused("program_invalid", "A program cannot be run so.");
+
+const fn refused(reason: &'static str, sentence: &'static str) -> Refusal {
+    Refusal::new(Class::InvalidArgument, Reason::new(reason), sentence)
+}
+
+/// A program as its person signed for it, all but its name and how it is
+/// used.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Definition {
+    pub(crate) command: String,
+    pub(crate) environment: Vec<Variable>,
+    pub(crate) folder: Folder,
+    pub(crate) hosts: Option<Vec<String>>,
+}
+
+/// Whether `name` is one a program may have.
+pub(crate) fn check_name(name: &str) -> Result<(), Refusal> {
+    let is_in = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let stands = name.bytes().all(|b| is_in(b) || b == b'-')
+        && name.bytes().next().is_some_and(is_in)
+        && name.bytes().next_back().is_some_and(is_in);
+    stands.then_some(()).ok_or(NAME)
+}
+
+impl Definition {
+    /// Whether it may be run, used as `way`. What the backends service would
+    /// refuse is refused here, by the very rule it has.
+    pub(crate) fn check(&self, way: Way) -> Result<(), Refusal> {
+        self.wire(way).check().map_err(why)?;
+        for Variable { name, is } in &self.environment {
+            if let VariableIs::Text(text) = is
+                && (!LITERAL_ENV_NAMES.contains(&name.as_str()) || text.contains('\0'))
+            {
+                return Err(TEXT);
+            }
+        }
+        Ok(())
+    }
+
+    /// It as the backends service runs it.
+    pub(crate) fn wire(&self, way: Way) -> message::Program {
+        let is_brain = way == Way::Brain;
+        let driver = Driver::of(&self.command).filter(|_| is_brain);
+        let folder = match &self.folder {
+            Folder::Scratch(_) => message::Folder::Scratch,
+            Folder::Kept(kept) => message::Folder::Kept {
+                max_bytes: Some(kept.megabytes << 20),
+                // What a person works with side by side is on one computer.
+                // Their browser and their servers of tools are each alone.
+                shared: is_brain,
+            },
+        };
+        message::Program {
+            name: PROGRAM.to_owned(),
+            command: self.command.clone(),
+            env_names: self.environment.iter().map(|it| it.name.clone()).collect(),
+            // A person's packs are on the disk their kept folders are on, and
+            // go with it.
+            packs: driver.is_some_and(|it| it.packs) && folder != message::Folder::Scratch,
+            folder,
+            hosts: self.hosts.clone(),
+        }
+    }
+
+    pub(crate) fn is_kept(&self) -> bool {
+        matches!(self.folder, Folder::Kept(_))
+    }
+
+    /// What of its person's vault its environment holds, in its order.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, &str)> {
+        self.environment.iter().filter_map(|it| match &it.is {
+            VariableIs::Text(_) => None,
+            VariableIs::Credential(shown) => {
+                Some((shown.entry, shown.field.as_deref().unwrap_or(WHOLE)))
+            }
+        })
+    }
+
+    /// Its environment as whoever seals it is told of it: a text as it is,
+    /// and a credential by its place among those it is shown.
+    pub(crate) fn sealed_as(&self) -> BTreeMap<String, BTreeMap<String, teller::Variable>> {
+        let mut shown = 0;
+        let variables = self.environment.iter().map(|it| {
+            let holds = match &it.is {
+                VariableIs::Text(text) => teller::Variable::Text(text.clone()),
+                VariableIs::Credential(_) => {
+                    shown += 1;
+                    teller::Variable::Value(shown - 1)
+                }
+            };
+            (it.name.clone(), holds)
+        });
+        BTreeMap::from([(PROGRAM.to_owned(), variables.collect())])
+    }
+
+    /// Of all of it and of how it is used: another is another program to
+    /// whoever gave it a credential.
+    pub(crate) fn digest(&self, way: Way) -> Result<Digest, serde_json::Error> {
+        let written = serde_json::to_vec(&(way, self))?;
+        Ok(Digest::of(&written))
+    }
+
+    /// What whoever wrote its command is told of it: where a credential of
+    /// its environment gets onto a command line, which everything the program
+    /// starts can read. It reads the command's own text, and nothing of what
+    /// a program it starts does.
+    pub(crate) fn warnings(&self) -> Vec<String> {
+        // A line that goes on in the next is one before the shell reads it.
+        let command = self.command.replace("\\\n", "");
+        let bound = self.environment.iter().filter_map(|it| {
+            let is_shown = matches!(it.is, VariableIs::Credential(_));
+            is_shown.then_some(it.name.as_str())
+        });
+        let mut bound: Vec<&str> = bound.collect();
+        bound.sort_unstable();
+        let (named, beside): (Vec<_>, Vec<_>) =
+            bound.into_iter().partition(|name| expands(&command, name));
+        let mut warnings: Vec<String> = named
+            .iter()
+            .map(|name| {
+                format!(
+                    "The command has {name} in it, so its credential is on a command line, where \
+                     everything the program starts can read it. Have the program read its \
+                     environment instead."
+                )
+            })
+            .collect();
+        let computes = COMPUTES.iter().find(|form| command.contains(**form));
+        if let Some(form) = computes.filter(|_| !beside.is_empty()) {
+            let form = form.trim();
+            warnings.push(format!(
+                "The command has {form} in it, which can put the credential of any variable on a \
+                 command line, where everything the program starts can read it."
+            ));
+        }
+        warnings
+    }
+}
+
+/// What a shell computes as it runs a command, which can name any variable.
+const COMPUTES: [&str; 8] = ["$(", "`", "$[", "${!", "${ ", "${\t", "${\n", "${|"];
+
+/// Whether a shell puts the variable `name` into `command`.
+fn expands(command: &str, name: &str) -> bool {
+    command.match_indices('$').any(|(at, _)| {
+        let named = &command[at + 1..];
+        let named = named.strip_prefix('{').unwrap_or(named);
+        let after = named.strip_prefix(name);
+        let goes_on = |after: &str| {
+            let next = after.bytes().next();
+            next.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        };
+        after.is_some_and(|after| !goes_on(after))
+    })
+}
+
+/// What is wrong with a program that no message carries, as a sentence.
+fn why(unread: Unread) -> Refusal {
+    match (unread.of, unread.why) {
+        ("command", Why::VaultReference) => VAULT_IN_COMMAND,
+        ("command", _) => NO_COMMAND,
+        ("env_names", Why::Duplicate) => VARIABLE_TWICE,
+        ("env_names", Why::ReservedEnvName) => VARIABLE_TAKEN,
+        ("env_names", _) => VARIABLE,
+        ("hosts", _) => HOSTS,
+        _ => UNRUNNABLE,
+    }
+}
+
+/// A driver of a program that is used as a brain, as Locus ships it
+/// (`drivers.json`). What holds of one holds of whatever command names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Driver {
+    pub(crate) word: &'static str,
+    /// Whether its program loads its person's packs.
+    pub(crate) packs: bool,
+    /// The most of one tool's description its program takes, in UTF-16 code
+    /// units, and the most bytes of all of a turn's tools.
+    pub(crate) max_description: Option<usize>,
+    pub(crate) max_tools: Option<usize>,
+}
+
+impl Driver {
+    pub(crate) const ALL: [Self; 5] = [
+        Self {
+            word: "cyfr-claude-code",
+            packs: true,
+            max_description: Some(16_384),
+            max_tools: None,
+        },
+        Self {
+            word: "cyfr-codex",
+            packs: true,
+            max_description: None,
+            max_tools: None,
+        },
+        Self {
+            word: "cyfr-antigravity",
+            packs: false,
+            max_description: None,
+            max_tools: Some(57_000),
+        },
+        Self {
+            word: "cyfr-opencode",
+            packs: false,
+            max_description: None,
+            max_tools: None,
+        },
+        Self {
+            word: "cyfr-grok",
+            packs: false,
+            max_description: None,
+            max_tools: None,
+        },
+    ];
+
+    /// The driver `command` starts, by its word or by where Locus has it.
+    pub(crate) fn of(command: &str) -> Option<Self> {
+        let first = command.split_whitespace().next()?;
+        let first = first.strip_prefix("/opt/cyfr/bin/").unwrap_or(first);
+        Self::ALL.into_iter().find(|it| it.word == first)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const ENTRY: &str = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+
+    fn said(command: &str, environment: Value) -> Definition {
+        let said = json!({
+            "command": command, "environment": environment,
+            "folder": {"kept": {"megabytes": 512}}, "hosts": null,
+        });
+        serde_json::from_value(said).unwrap()
+    }
+
+    fn shown(name: &str) -> Value {
+        json!({"name": name, "is": {"credential": {"entry": ENTRY}}})
+    }
+
+    fn text(name: &str, text: &str) -> Value {
+        json!({"name": name, "is": {"text": text}})
+    }
+
+    #[test]
+    fn a_program_is_called_by_a_word_of_its_own() {
+        for name in ["a", "7", "claude-code", "a--b", "0-0"] {
+            assert_eq!(check_name(name), Ok(()), "{name}");
+        }
+        for name in ["", "-", "-a", "a-", "A", "a_b", "a b", "é", "a.b"] {
+            assert_eq!(check_name(name), Err(NAME), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_could_not_be_run_is_refused_by_what_is_wrong() {
+        let whole = said("npx server", json!([shown("API_TOKEN"), text("TZ", "UTC")]));
+        assert_eq!(whole.check(Way::Mcp), Ok(()));
+        for (command, environment, expected) in [
+            (" \t\n", json!([]), NO_COMMAND),
+            ("a\0b", json!([]), NO_COMMAND),
+            ("run Vault:key", json!([]), VAULT_IN_COMMAND),
+            ("run", json!([shown("api_token")]), VARIABLE),
+            ("run", json!([shown("1A")]), VARIABLE),
+            ("run", json!([shown("HOME")]), VARIABLE_TAKEN),
+            ("run", json!([shown("CYFR_X")]), VARIABLE_TAKEN),
+            ("run", json!([shown("A"), shown("A")]), VARIABLE_TWICE),
+            ("run", json!([text("API_TOKEN", "hunter2")]), TEXT),
+            ("run", json!([text("TERM", "dumb")]), TEXT),
+            ("run", json!([text("DEBUG", "a\0")]), TEXT),
+        ] {
+            assert_eq!(said(command, environment).check(Way::Mcp), Err(expected));
+        }
+        let hosts = |hosts: &[&str]| Definition {
+            hosts: Some(hosts.iter().map(|&host| host.to_owned()).collect()),
+            ..whole.clone()
+        };
+        assert_eq!(hosts(&["api.example.com", "b"]).check(Way::Brain), Ok(()));
+        for wrong in [
+            &[][..],
+            &["a", "a"],
+            &["*.example.com"],
+            &["https://a"],
+            &["a:443"],
+            &["10.0.0.1"],
+            &["A.example"],
+            &["a."],
+        ] {
+            assert_eq!(hosts(wrong).check(Way::Brain), Err(HOSTS), "{wrong:?}");
+        }
+    }
+
+    /// A folder of its own is held to what its person said, a brain works
+    /// beside its person's others, and only one that loads their packs and
+    /// keeps a folder has them.
+    #[test]
+    fn a_program_is_run_as_its_way_and_its_driver_say() {
+        let kept = |shared| message::Folder::Kept {
+            max_bytes: Some(512 << 20),
+            shared,
+        };
+        let of = |command: &str, way| said(command, json!([])).wire(way);
+        assert_eq!(of("cyfr-codex codex", Way::Brain).folder, kept(true));
+        assert_eq!(of("cyfr-codex codex", Way::Terminal).folder, kept(false));
+        for (command, way, packs) in [
+            ("cyfr-codex codex", Way::Brain, true),
+            (" /opt/cyfr/bin/cyfr-claude-code claude", Way::Brain, true),
+            ("cyfr-codex codex", Way::Terminal, false),
+            ("cyfr-grok grok", Way::Brain, false),
+            ("codex", Way::Brain, false),
+            ("env cyfr-codex", Way::Brain, false),
+        ] {
+            assert_eq!(of(command, way).packs, packs, "{command}");
+        }
+        let scratch = Definition {
+            folder: serde_json::from_value(json!({"scratch": {}})).unwrap(),
+            ..said("cyfr-codex codex", json!([]))
+        };
+        let run = scratch.wire(Way::Brain);
+        assert_eq!((run.folder, run.packs), (message::Folder::Scratch, false));
+    }
+
+    #[test]
+    fn an_environment_is_told_by_its_texts_and_the_places_of_its_credentials() {
+        let field = json!({"name": "B", "is": {"credential": {"entry": ENTRY, "field": "id"}}});
+        let program = said("run", json!([shown("C"), text("TZ", "UTC"), field]));
+        let entry = EntryId::parse(ENTRY).unwrap();
+        let fields: Vec<_> = program.shown().collect();
+        assert_eq!(fields, [(entry, WHOLE), (entry, "id")]);
+        let sealed = &program.sealed_as()[PROGRAM];
+        assert_eq!(sealed["C"], teller::Variable::Value(0));
+        assert_eq!(sealed["B"], teller::Variable::Value(1));
+        assert_eq!(sealed["TZ"], teller::Variable::Text("UTC".to_owned()));
+        assert_eq!(sealed.len(), 3);
+        // Any other is another, also by how it is used.
+        let of = |it: &Definition, way| it.digest(way).unwrap();
+        assert_eq!(of(&program, Way::Mcp), of(&program.clone(), Way::Mcp));
+        assert_ne!(of(&program, Way::Mcp), of(&program, Way::Brain));
+        assert_ne!(
+            of(&program, Way::Mcp),
+            of(&said("run", json!([])), Way::Mcp)
+        );
+    }
+
+    #[test]
+    fn a_credential_on_a_command_line_is_warned_of() {
+        let warns = |command: &str| {
+            let environment = json!([shown("TOKEN"), shown("KEY"), text("TZ", "UTC")]);
+            said(command, environment).warnings()
+        };
+        for command in [
+            "run --token $TOKEN",
+            "run ${TOKEN}",
+            "run \"${TOKEN:-x}\"",
+            "run '$TOKEN'",
+            "run $TO\\\nKEN",
+        ] {
+            let warned = warns(command);
+            assert_eq!(warned.len(), 1, "{command}");
+            assert!(
+                warned[0].starts_with("The command has TOKEN in it"),
+                "{warned:?}"
+            );
+        }
+        assert_eq!(warns("run $TOKEN $KEY").len(), 2);
+        for form in COMPUTES {
+            let warned = warns(&format!("run {form}x"));
+            assert_eq!(warned.len(), 1, "{form:?}");
+        }
+        // One it names itself, and one it may compute.
+        assert_eq!(warns("run $TOKEN `x`").len(), 2);
+        for command in [
+            "run",
+            "run $TOKENS $TZ",
+            "printenv TOKEN | run",
+            "run $ TOKEN",
+        ] {
+            assert_eq!(warns(command), [] as [&str; 0], "{command}");
+        }
+        let none = said("run $(date)", json!([text("TZ", "UTC")]));
+        assert_eq!(none.warnings(), [] as [&str; 0]);
+    }
+
+    /// The drivers are the ones Locus ships, each with what its program
+    /// takes.
+    #[test]
+    fn the_drivers_are_those_locus_ships() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = "../../apps/locus/keeper/internal/drivers/drivers.json";
+        let shipped = std::fs::read(folder.join(file)).unwrap();
+        let shipped: Value = serde_json::from_slice(&shipped).unwrap();
+        let ours = Driver::ALL.map(|it| {
+            let mut tools = json!({});
+            for (name, most) in [
+                ("max_description", it.max_description),
+                ("max_bytes", it.max_tools),
+            ] {
+                if let Some(most) = most {
+                    tools[name] = json!(most);
+                }
+            }
+            json!([it.word, it.packs, tools])
+        });
+        let of = |it: &Value| json!([it["driver"], it["packs"], it["tools"]]);
+        let shipped = shipped["drivers"].as_array().unwrap().iter().map(of);
+        assert_eq!(shipped.collect::<Vec<_>>(), ours);
+    }
+}

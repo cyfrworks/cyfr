@@ -30,6 +30,7 @@ use prima::task::{BoxFuture, Exit, Token};
 use prima::{
     AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage, StandingId,
 };
+use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 use crate::Core;
@@ -71,6 +72,13 @@ const ATHANOR: &str = "Athanor";
 /// Owed when an athanor is made, in its own scope: whoever puts something in
 /// every one of them does so now.
 pub const ATHANOR_MADE: RecordKind = RecordKind::new("sanctum.athanor.made");
+
+/// What an `ATHANOR_MADE` record says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AthanorMade {
+    /// Whose it is, for as long as it is there.
+    pub person: PersonId,
+}
 
 /// Every reason a sign-in or a signature is not believed, said alike.
 const REFUSED: Refusal = Refusal::new(
@@ -825,7 +833,7 @@ fn make_athanor(
         kind: ATHANOR_MADE,
         source_id: made.id.to_string(),
         source_revision: Revision(made.rev),
-        payload: serde_json::Value::Null,
+        payload: serde_json::to_value(AthanorMade { person }).map_err(|_| StoreError::Internal)?,
     };
     Ok(rows.emit(made.id, record)?)
 }

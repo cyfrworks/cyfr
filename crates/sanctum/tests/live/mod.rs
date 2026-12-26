@@ -223,8 +223,8 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
     let key = Secret::new([7; 32]);
     let call = CallFields {
         attempt: Attempt {
-            athanor_id: wide.athanor.to_string(),
-            execution_id: RunId::mint(1, [1; 10]).to_string(),
+            athanor_id: format!("{}/{}", wide.home, wide.athanor),
+            execution_id: format!("{}/{}", wide.home, RunId::mint(1, [1; 10])),
             attempt: "att_1".to_owned(),
             fence: OPENING.get(),
             generation: 7,

@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Asking a server what it offers: when, and what is kept of it.
+//!
+//! Nobody need be there. Each asking goes on for whoever connected the
+//! server, as an attempt of theirs whose run is the server's own ask and
+//! whose fence is the server's revision (`ports::Fences`): one of a server
+//! that was changed or disconnected meanwhile enters nothing, and neither
+//! does one of somebody the home lets in no more.
+
+use std::time::Duration;
+
+use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
+use prima::digest::Digest;
+use prima::task::{Exit, Work};
+use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
+use sanctum::Execution;
+use tokio::time::Instant;
+
+use super::reach::Whose;
+use super::rows::{self, Server};
+use super::{ToolServers, unanswered};
+use crate::Opus;
+use crate::core::tools::{self, Declared};
+use crate::mcp::client::{Client, schema_of};
+use crate::ops::toolserver::{At, ServerState};
+use crate::runs::undecided;
+use crate::tables::OpusTables;
+
+/// Rises when a server is due to be asked.
+pub(super) const ASKS: Head = Head::new("opus.toolserver.asks");
+
+/// How long a server has to say what it offers.
+const ASK_WITHIN: Duration = Duration::from_secs(15);
+/// How long an asking is its own that has begun: one that was cut off with
+/// the home is due again after it.
+const HELD_MS: u64 = 60_000;
+/// How many are begun at once, how soon more are looked for, and how often
+/// it is looked where none is due.
+const AT_ONCE: u64 = 16;
+const SOON: Duration = Duration::from_secs(1);
+const LOOKED_FOR_EVERY: Duration = Duration::from_secs(60);
+
+const GONE: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("server_changed"),
+    "The server was changed meanwhile.",
+);
+
+/// Enters the rows of `person` for as long as the server asked by `ask` is as
+/// it was at `revision`.
+pub(super) fn entered<'x>(
+    opus: &Opus,
+    tx: &impl Tx<'x>,
+    person: PersonId,
+    ask: RunId,
+    revision: u64,
+) -> Result<AthanorGrant<'x>, Refusal> {
+    let claim = Execution::Run {
+        run: ask,
+        attempt: Generation::new(revision).ok_or(GONE)?,
+    };
+    // Whoever connected it did so themselves, and no standing of theirs.
+    opus.sanctum.enter_execution(tx, person, claim, None)
+}
+
+impl ToolServers<'_> {
+    /// Asks the server of `ask` what it offers, for `person`, and keeps it.
+    /// Why it does not answer as it should is kept too, in the home's own
+    /// words, and what it offered before stays.
+    pub(super) async fn asks(&self, ask: RunId, person: PersonId, revision: u64) {
+        let (opus, store) = (self.opus.clone(), self.opus.sanctum.store());
+        let begun = store.write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
+            let server = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
+            let now = tx.now().0;
+            rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
+                (ask.asked_at, ask.due_at) = (Some(now), Some(now + HELD_MS));
+            })?;
+            Ok::<_, Refusal>(server)
+        });
+        let server = match begun.await {
+            Ok(server) => server,
+            Err(why) => {
+                if !undecided(&why) {
+                    self.rests(ask, revision).await;
+                }
+                return;
+            }
+        };
+        let offers = self.offers(&server, person).await;
+        let opus = self.opus.clone();
+        let kept = store.write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
+            let found = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
+            // What a program said, or did, is not of the one it is by now.
+            if found.runs != server.runs {
+                return Err(GONE);
+            }
+            match &offers {
+                Ok((tools, digest)) => rows::connected(&rows, &found, tools, *digest)?,
+                Err(why) => rows::failing(&rows, &found, &why.message)?,
+            }
+            let now = tx.now().0;
+            rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
+                ask.failed = match &offers {
+                    Ok(_) => 0,
+                    Err(_) => ask.failed.saturating_add(1),
+                };
+                ask.due_at = tools::asked_next(now, ask.used_at, ask.failed);
+            })?;
+            Ok::<_, Refusal>(())
+        });
+        // It, or the program it is, was changed or removed meanwhile, or the
+        // home let go of whoever it was asked for.
+        if kept.await.is_err() {
+            self.opus.links.forgets(ask);
+        }
+    }
+
+    /// Has each server of `rows` that is the program `name` be asked now,
+    /// where nobody has asked that program yet: whoever adds, changes or
+    /// removes one does so in the same commit. A program that is defined as
+    /// it was is asked nothing anew.
+    pub(crate) fn asks_anew(
+        tx: &WriteTx<'_>,
+        rows: &impl ScopedRead,
+        name: &str,
+    ) -> Result<(), Refusal> {
+        let (now, home) = (tx.now().0, tx.home::<OpusTables>());
+        for server in rows::servers(rows)? {
+            let is_it = matches!(&server.at, At::Program(program) if program == name);
+            if is_it && matches!(server.state, ServerState::Unasked) {
+                rows::change_ask(&home, server.ask, |ask| {
+                    (ask.asked_at, ask.due_at, ask.failed) = (None, Some(now), 0);
+                })?;
+                home.signal(ASKS);
+            }
+        }
+        Ok(())
+    }
+
+    /// What `server` says it offers, and the digest of all of it.
+    async fn offers(
+        &self,
+        server: &Server,
+        person: PersonId,
+    ) -> Result<(Vec<Declared>, Digest), Refusal> {
+        let until = Instant::now() + ASK_WITHIN;
+        let transport = self.opus.reaches(server, Whose::Asking(person))?;
+        let client = Client {
+            transport: &*transport,
+            numbers: &self.opus.links.numbers,
+        };
+        self.opus.links.forgets(server.ask);
+        let (greeted, has_tools) = client.greets(until).await.map_err(unanswered)?;
+        let listed = if has_tools {
+            client.tools(&greeted, until).await.map_err(unanswered)?
+        } else {
+            Vec::new()
+        };
+        self.opus.links.greets(server, greeted);
+        let listed = listed.iter().map(|tool| (tool, schema_of(tool)));
+        let tools = tools::taken(listed, server.patterns.as_deref(), &server.place())?;
+        let digest = tools::digest_of(&tools);
+        Ok((tools, digest))
+    }
+
+    /// Has the server of `ask` be asked no more until somebody uses it, if
+    /// it is as it was: whoever it is asked for may do nothing here now.
+    async fn rests(&self, ask: RunId, revision: u64) {
+        let rested = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
+                if ask.revision == revision {
+                    ask.due_at = None;
+                }
+            })
+        });
+        drop(rested.await);
+    }
+
+    /// Asks every server that is due, for as long as the home is open.
+    pub(crate) fn rounds(&self) -> Work {
+        let opus = self.opus.clone();
+        Box::new(move |token| {
+            let opus = opus.clone();
+            let mut due = opus.sanctum.store().signal(ASKS);
+            Box::pin(async move {
+                loop {
+                    due.mark_unchanged();
+                    let next = round(&opus).await;
+                    tokio::select! {
+                        biased;
+                        () = token.cancelled() => return Exit::Done,
+                        () = tokio::time::sleep(next) => {}
+                        changed = due.changed() => {
+                            if changed.is_err() {
+                                return Exit::Done;
+                            }
+                        }
+                    }
+                }
+            })
+        })
+    }
+}
+
+/// Begins to ask every server that is due, each by itself: one that does not
+/// answer keeps no other waiting. It answers how long after this the next
+/// round is.
+async fn round(opus: &Opus) -> Duration {
+    let store = opus.sanctum.store();
+    let next = store.read(|tx| {
+        let next = rows::next_due(&tx.home::<OpusTables>())?;
+        Ok::<_, Refusal>((next, tx.now().0))
+    });
+    let Ok((Some(next), now)) = next.await else {
+        return LOOKED_FOR_EVERY;
+    };
+    if next > now {
+        return Duration::from_millis(next - now).min(LOOKED_FOR_EVERY);
+    }
+    let begun = store.write(Lane::Normal, |tx| {
+        let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
+        let due = rows::due(&home, now, AT_ONCE)?;
+        for ask in &due {
+            rows::change_ask(&home, ask.id, |ask| ask.due_at = Some(now + HELD_MS))?;
+        }
+        Ok::<_, Refusal>(due)
+    });
+    let Ok(begun) = begun.await else {
+        return LOOKED_FOR_EVERY;
+    };
+    for ask in begun {
+        let of = opus.clone();
+        let asks = async move {
+            let servers = of.tool_servers();
+            servers.asks(ask.id, ask.person, ask.revision).await;
+        };
+        let tasks = opus.sanctum.tasks();
+        tasks.effect("opus.tool_server", Box::pin(asks));
+    }
+    SOON
+}

@@ -22,8 +22,8 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, OpDecl, OpName, Operation,
-    PersonId, Reason, Refusal, Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
+    Operation, PersonId, Reason, Refusal, Stage, StandingId,
 };
 
 use crate::authority::StandingKind;
@@ -207,15 +207,23 @@ pub(crate) struct Disclosure {
     to: Reader,
 }
 
+/// The sessions of a program at one version, whichever opening of the home had
+/// them and whichever start of their service. What each of those was shown is
+/// written down under a name that begins with this one and a `:`. The length
+/// of the server's name is said before it, so that no other name, whatever is
+/// in it, begins so.
+pub(crate) fn sessions_of(athanor: AthanorId, server: &str, epoch: u64) -> String {
+    format!("session:{athanor}:{epoch}:{}:{server}", server.len())
+}
+
 /// Who a disclosure is to, as its row names them and as whoever masks what
 /// they write finds it by.
 pub(crate) fn recipient(to: &Reader) -> String {
     match to {
         Reader::Attempt { run, attempt } => format!("run:{run}:{}", attempt.get()),
         Reader::Session(owner) => {
-            let (athanor, server) = (owner.athanor, &owner.server);
-            let (generation, epoch, boot) = (owner.generation, owner.epoch, &owner.boot);
-            format!("session:{athanor}:{generation}:{epoch}:{boot}:{server}")
+            let version = sessions_of(owner.athanor, &owner.server, owner.epoch);
+            format!("{version}:{}:{}", owner.generation, owner.boot)
         }
     }
 }
@@ -257,6 +265,11 @@ impl Disclosure {
     #[cfg(feature = "testkit")]
     pub(crate) fn unrecorded(held: Attachable, field: String, to: Reader) -> Self {
         Self { held, field, to }
+    }
+
+    /// The home whose credential it is.
+    pub(crate) fn home(&self) -> HomeId {
+        self.held.binding.home
     }
 
     /// The credential and the field `to` was allowed. None for anyone else.
@@ -534,6 +547,25 @@ impl Cards {
     /// answered to this very question, or by raising a card in `tx`.
     pub fn check(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         self.core.judge.line(&self.core, tx, line)
+    }
+
+    /// Whether its person allowed what `by` asked about at `fence` under
+    /// `number`, and that number lets nothing on by itself any more. A yes to
+    /// one use was used, or its time is up. A yes for good is a standing
+    /// answer, which `check` finds under any number for as long as it stands.
+    ///
+    /// Once none stands `check` refuses that number, as it does one that was
+    /// refused, and this alone tells the two apart. The same thing again is
+    /// another question, for another number; what was refused stays so.
+    pub fn is_used_up<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        by: Actor,
+        fence: Generation,
+        number: u64,
+    ) -> Result<bool, Refusal> {
+        let rows = self.core.rows(tx);
+        deck::is_used_up(&rows, by, fence, (number, tx.now().0))
     }
 
     /// Settles a card as `system.settle` was called: with a verdict the

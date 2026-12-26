@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: feed
+owner: opus
+
+operations:
+  # It is a standing of its person's, and acts for them while they are away.
+  feed.set:
+    summary: Keep what a reagent's function returns fresh, for a page to read by name.
+    # It runs that function, as run.start does.
+    effect: execute
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name, label, entry, function, input, shape, every_minutes]
+      properties:
+        # What a page reads it by. One you have of this name is replaced.
+        name: { $ref: "#/$defs/Name" }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        # At the version that is active now, or the one named.
+        entry:
+          type: string
+          minLength: 5
+          maxLength: 200
+          x-rust: prima::EntryRef
+          examples: ["r:local.http"]
+        function: { type: string, minLength: 1, maxLength: 200 }
+        input: { x-document: { maxBytes: 4096 } }
+        # What the page counts on: the shape a result has to hold to, as
+        # feed.json writes one. A result that does not is not kept, and the
+        # one before it stays.
+        shape: { x-document: { maxBytes: 16384 } }
+        # A whole part of an hour.
+        every_minutes: { type: integer, minimum: 1, maximum: 60 }
+    answers:
+      set:
+        type: object
+        additionalProperties: false
+        required: [feed, name]
+        properties:
+          feed: { $ref: "#/$defs/StandingId" }
+          name: { $ref: "#/$defs/Name" }
+    words:
+      title: Keep this fresh
+      sentence: It runs under your name until you end it, whether you are here or not.
+      labels:
+        name: Called
+        label: Shown as
+        entry: Reagent
+        function: Function
+        input: With
+        shape: Holds to
+        every_minutes: Every so many minutes
+
+  feed.list:
+    summary: What is kept fresh for your pages.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those after the one of this name.
+        after: { $ref: "#/$defs/Name" }
+    answers:
+      feeds:
+        type: object
+        additionalProperties: false
+        required: [feeds]
+        properties:
+          feeds:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Feed" }
+          # There are more, after the one of this name.
+          next: { $ref: "#/$defs/Name" }
+    words:
+      title: Feeds
+      labels: { after: After }
+
+  feed.delete:
+    summary: End a feed for good.
+    effect: destructive
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/$defs/Name" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name: { $ref: "#/$defs/Name" }
+    words:
+      title: End this feed
+      sentence: It runs no more, and its pages have nothing of it to read.
+      labels: { name: Feed }
+
+streams:
+  # The last result each feed kept, and each one after it.
+  feed.values:
+    summary: What your feeds last returned, and each new result.
+    subject:
+      type: object
+      additionalProperties: false
+      properties:
+        # That one alone.
+        name: { $ref: "#/$defs/Name" }
+    item: { $ref: "#/$defs/Value" }
+    lane: bulk
+    kind: journal
+    replay_window: { items: 1 }
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+
+$defs:
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  Name: { type: string, minLength: 1, maxLength: 64 }
+  Value:
+    type: object
+    additionalProperties: false
+    required: [feed, name, label, revision, at, result]
+    properties:
+      feed: { $ref: "#/$defs/StandingId" }
+      name: { $ref: "#/$defs/Name" }
+      label: { type: string, minLength: 1, maxLength: 120 }
+      revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # Its one member is `value`: what the function returned, of the shape
+      # the feed was set with.
+      result: { x-document: { maxBytes: 65552 } }
+  Feed:
+    type: object
+    additionalProperties: false
+    required: [feed, name, label, state, entry, function, every_minutes]
+    properties:
+      feed: { $ref: "#/$defs/StandingId" }
+      name: { $ref: "#/$defs/Name" }
+      label: { type: string, minLength: 1, maxLength: 120 }
+      # One that is paused was paused by you, by a restore, or because its
+      # reagent was removed.
+      state: { type: string, enum: [active, paused] }
+      # At the version it runs.
+      entry:
+        type: string
+        minLength: 5
+        maxLength: 200
+        x-rust: prima::EntryRef
+        examples: ["r:local.http:2.0.4"]
+      function: { type: string, minLength: 1, maxLength: 200 }
+      every_minutes: { type: integer, minimum: 1, maximum: 60 }
+      next: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      last: { $ref: "#/$defs/Last" }
+  # The last time it ran, and its run.
+  Last:
+    type: object
+    additionalProperties: false
+    required: [at]
+    properties:
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      run: { $ref: "#/$defs/RunId" }
+  RunId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]

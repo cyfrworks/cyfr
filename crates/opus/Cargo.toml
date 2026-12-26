@@ -14,7 +14,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["compendium/testkit", "sanctum/testkit"]
+testkit = ["compendium/testkit", "sanctum/testkit", "tokio/rt"]
 
 [dependencies]
 arca.workspace = true
@@ -32,5 +32,9 @@ arca = { workspace = true, features = ["testkit"] }
 getrandom.workspace = true
 opus = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
 static_assertions.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "test-util"] }
+trybuild.workspace = true
+wit-component = { workspace = true, features = ["dummy-module"] }
+wit-parser.workspace = true

@@ -324,6 +324,33 @@ pub(crate) fn allows_once(row: &CardRow, now: u64) -> bool {
     row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce) && !lapsed(row, now)
 }
 
+/// Whether what `by` asked about under `number` was allowed, and the card lets
+/// nothing on by itself at `now`: what it allowed once was done or is too
+/// late, and what it allowed for good is the standing answer's to say. A card
+/// nobody answered was not allowed, nor one that was refused, nor one there is
+/// none of.
+pub(crate) fn is_used_up(
+    rows: &Rows<'_, '_>,
+    by: Actor,
+    fence: Generation,
+    (number, now): (u64, u64),
+) -> Result<bool, Refusal> {
+    let asker = asker(by, fence).ok_or(NOT_A_LINE)?;
+    let person = by.person().ok_or(NOT_A_LINE)?;
+    let Some(athanor) = rows.athanor_of(person)? else {
+        return Ok(false);
+    };
+    let row = rows.card_asked(athanor.id, &asker, number)?;
+    Ok(row.is_some_and(|row| match row.state {
+        CardState::Spent => true,
+        CardState::Settled => match row.verdict {
+            Some(Verdict::AllowOnce) => lapsed(&row, now),
+            verdict => verdict == Some(Verdict::AllowAlways),
+        },
+        CardState::Open | CardState::Left | CardState::Expired | CardState::Withdrawn => false,
+    }))
+}
+
 /// Ends the time in which what was allowed on `row` may be used, however the
 /// clock is set from here on.
 pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
@@ -1228,13 +1255,15 @@ fn named(
 
 /// Whether `by` may ask a line of this kind at all: a secret is shown to an
 /// attempt of the run that asks and to no other, a reagent asks for itself
-/// as it runs, and a tool is a turn's.
+/// as it runs, and the home's own operations are tools of a turn alone: a
+/// run calls those its manifest names. An outside server's are asked about
+/// for whoever uses one.
 fn may_ask(by: Actor, kind: &LineKind) -> bool {
     match (by, kind) {
         (Actor::Run { id, .. }, LineKind::Secret { to, .. }) => {
             matches!(to, Reader::Attempt { run, .. } if *run == id)
         }
-        (Actor::Run { .. }, LineKind::Tool { .. })
+        (Actor::Run { .. }, LineKind::Tool { server: None, .. })
         | (Actor::Turn { .. }, LineKind::Secret { .. } | LineKind::Ask { .. }) => false,
         (Actor::Run { .. } | Actor::Turn { .. }, _) => true,
         (Actor::Person(_) | Actor::Standing { .. } | Actor::Home, _) => false,

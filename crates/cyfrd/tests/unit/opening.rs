@@ -17,11 +17,27 @@ use super::*;
 #[test]
 fn every_record_has_a_consumer_and_every_consumer_a_record() {
     let apart = [
-        "sanctum.standing.changed has no consumer",
-        "sanctum.seat.changed has no consumer",
         "compendium.build.ended has no consumer",
+        "opus.schedule.fired has no consumer",
+        "opus.webhook.received has no consumer",
+        "sanctum.run waits for aqua.turn.ended, which nobody emits",
     ];
     assert_eq!(arca::unheard(DOMAINS), apart);
+}
+
+/// Each statement and each consumer of every domain is judged against the
+/// file as it opens. What Sanctum hears of work that ended goes by the names
+/// that whoever does the work gives its records.
+#[test]
+fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
+    drop(arca::testkit::opening_with_domains(
+        &arca::testkit::clock(),
+        DOMAINS,
+    ));
+    let mut consumers = DOMAINS.iter().flat_map(|domain| domain.consumers);
+    let hears = consumers.find(|it| it.name == "sanctum.run").unwrap();
+    let ends = [opus::RUN_ENDS, opus::SESSION_ENDS, sanctum::TURN_ENDED];
+    assert_eq!(hears.subscribes, ends);
 }
 
 #[test]

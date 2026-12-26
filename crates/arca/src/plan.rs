@@ -596,14 +596,17 @@ fn purge(table: &Table, owner: &str, key: &[String], references: &[Reference]) -
             columns("gone."),
         )
     });
-    format!(
-        "DELETE FROM main.{table} WHERE ({}) IN (SELECT {} FROM main.{table} AS gone \
-         WHERE gone.{} = {SCOPE}(){} LIMIT ?1)",
-        columns(""),
+    let some = format!(
+        "SELECT {} FROM main.{table} AS gone WHERE gone.{} = {SCOPE}(){} LIMIT ?1",
         columns("gone."),
         sql::name(owner),
         last.collect::<String>(),
         table = sql::name(table.name),
+    );
+    format!(
+        "DELETE FROM main.{} WHERE {}",
+        sql::name(table.name),
+        sql::among(&columns(""), &some)
     )
 }
 

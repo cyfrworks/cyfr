@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Feeds: what a reagent's function last returned, kept fresh under a name.
+//!
+//! A feed runs one at a time. What a run of it returned is kept if it holds
+//! to the shape the feed was set with, in the transaction that hears that
+//! the run ended; the result before it stays otherwise.
+
+use std::sync::Arc;
+
+use arca::{
+    AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, Reaction, ReadTx, Record, Row,
+    ScopedRead, ScopedTx, Value, WriteTx,
+};
+use prima::json::{self, Document};
+use prima::task::BoxFuture;
+use prima::{Class, EntryRef, Reason, Refusal, RunId, Seq, StandingId};
+use sanctum::authority::StandingKind;
+use sanctum::{Admitted, Entered, Event, Grant, Source};
+
+use crate::core::feed::Binding;
+use crate::core::fire::Due;
+use crate::core::shape::Wrong;
+use crate::ops::feed::{self, FeedState};
+use crate::ops::schedule::{self, When};
+use crate::ops::{
+    FeedDelete, FeedDeleteAnswer, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer, FeedSetArgs,
+    FeedValues,
+};
+use crate::runs::{Begun, Origin, RUN_ENDS, RunEnd, RunEnded};
+use crate::tables::{
+    ADD_FEED, ADD_RESULT, CURSORS, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, GIVEN_UP,
+    KEEP_RESULT, LAST_RESULT, OpusTables, RESULTS, SET_FEED,
+};
+use crate::triggers::{self, Acts, Count, Kind, Last, stored};
+use crate::watch::{Look, watch};
+use crate::{Opus, rows};
+
+/// Rises when a feed keeps a result.
+const FEED_RESULTS: Head = Head::new("opus.feed.results");
+
+const NOT_FOUND: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("feed_not_found"),
+    "You have no feed of that name.",
+);
+
+/// The most results one look finds.
+const AT_ONCE: u64 = 16;
+/// The most characters of where a binding is wrong that are said.
+const PLACE_CHARS: usize = 200;
+
+/// A feed as its athanor's rows have it.
+pub(crate) struct Feed {
+    pub(crate) id: StandingId,
+    pub(crate) binding: Binding,
+    /// Its reagent at the version it runs.
+    pub(crate) version: EntryRef,
+    /// When it runs next. None for one that is paused.
+    pub(crate) next: Option<u64>,
+    /// The five fields of its interval, and when they have it run.
+    when: When,
+    pub(crate) due: Due,
+    /// The last time it ran as it is set now, and its run.
+    last: Option<Last>,
+}
+
+fn binding(row: &Row<'_>) -> Result<Binding, arca::StoreError> {
+    let read = json::read(row.text("binding")?.as_bytes()).map_err(|_| triggers::CORRUPT)?;
+    Binding::read(&read).map_err(|_| triggers::CORRUPT)
+}
+
+impl Record for Feed {
+    fn read(row: &Row<'_>) -> Result<Self, arca::StoreError> {
+        let binding = binding(row)?;
+        let when = When::Cron(schedule::Cron {
+            expression: binding.expression(),
+            zone: 0,
+        });
+        Ok(Self {
+            id: triggers::standing(row)?,
+            due: triggers::due(&when).ok_or(triggers::CORRUPT)?,
+            when,
+            last: triggers::last(row)?,
+            binding,
+            version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
+            next: triggers::number(row, "due_at")?,
+        })
+    }
+}
+
+/// The last result of a feed, as its stream says it.
+struct Kept(Event<feed::Value>);
+
+impl Record for Kept {
+    fn read(row: &Row<'_>) -> Result<Self, arca::StoreError> {
+        let number = |name| triggers::number(row, name)?.ok_or(triggers::CORRUPT);
+        let (binding, revision) = (binding(row)?, number("revision")?);
+        let result = Document::parse(row.text("result")?).map_err(|_| triggers::CORRUPT)?;
+        Ok(Self(Event {
+            seq: Seq(revision),
+            data: feed::Value {
+                at: number("result_at")?,
+                feed: triggers::standing(row)?,
+                label: binding.label,
+                name: binding.name,
+                result,
+                revision,
+            },
+        }))
+    }
+}
+
+pub(crate) fn find(
+    rows: &impl ScopedRead,
+    id: StandingId,
+) -> Result<Option<Feed>, arca::StoreError> {
+    let id = id.to_string();
+    rows.one(FEED, [("standing_id", Value::Text(&id))])
+}
+
+/// The feed a page reads by `name`.
+fn named(rows: &impl ScopedRead, name: &str) -> Result<Option<Feed>, arca::StoreError> {
+    rows.one(FEED_NAMED, [("name", Value::Text(name))])
+}
+
+/// Runs the feed of `acts` for `due_at`, unless a run of it still goes on:
+/// what that returns is as fresh as there is.
+pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Refusal> {
+    let (rows, id) = (&acts.rows, acts.id);
+    let Some(feed) = find(rows, id)? else {
+        triggers::silence(rows, id)?;
+        return Ok(None);
+    };
+    if acts.passes(Kind::Feed, &feed.due, due_at)? {
+        return Ok(None);
+    }
+    acts.moves_on(Kind::Feed, &feed.due)?;
+    if !rows::open(rows, Some(id))?.is_empty() {
+        return Ok(None);
+    }
+    let (function, args) = (&feed.binding.function, &feed.binding.args);
+    let begun = acts.begins_in_time(Origin::Feed, &feed.version, function, args)?;
+    acts.fires(&feed.when, &feed.due, due_at)?;
+    acts.started(FEED_STARTED, begun.as_ref().map(|begun| begun.id))?;
+    Ok(begun)
+}
+
+/// What a page is sent of `result`, if it is one it can be sent.
+fn document(result: &json::Value) -> Option<String> {
+    let text = format!(r#"{{"value":{}}}"#, json::write(result));
+    Document::parse(&text).ok().map(|_| text)
+}
+
+/// Keeps `result` as the last of the feed `id`, at a place of its own among
+/// all its athanor's feeds have kept.
+fn keep(rows: &AthanorTx<'_, '_>, id: StandingId, result: &str) -> Result<(), Refusal> {
+    let last: Option<Count> = ScopedRead::one(rows, LAST_RESULT, ())?;
+    let revision = ("revision", stored(last.map_or(0, |last| last.0) + 1));
+    ScopedTx::run(rows, ADD_RESULT, [revision])?;
+    ScopedTx::run(rows, FORGET_RESULTS, [revision])?;
+    let id = id.to_string();
+    let kept = [
+        ("result", Value::Text(result)),
+        revision,
+        ("result_at", stored(rows.now().0)),
+        ("standing_id", Value::Text(&id)),
+    ];
+    ScopedTx::run(rows, KEEP_RESULT, kept)?;
+    rows.signal(FEED_RESULTS);
+    Ok(())
+}
+
+/// Keeps what `run` returned, where it is one that a feed started as it is
+/// set now, and that returned what the feed was set for.
+fn hears(rows: &AthanorTx<'_, '_>, run: RunId) -> Result<(), Refusal> {
+    let ran = rows::run(rows, run)?.filter(|ran| ran.origin == Origin::Feed);
+    let Some((Some(id), Some(RunEnd::Completed(result)))) = ran.map(|ran| (ran.standing, ran.end))
+    else {
+        return Ok(());
+    };
+    let last = |feed: &Feed| feed.last.as_ref().and_then(|last| last.run);
+    let feed = find(rows, id)?.filter(|feed| last(feed) == Some(run));
+    let takes = |feed: Feed| feed.binding.takes(&result).is_ok();
+    match document(&result).filter(|_| feed.is_some_and(takes)) {
+        Some(result) => keep(rows, id, &result),
+        None => Ok(()),
+    }
+}
+
+/// Keeps what each run of a feed returned.
+pub(crate) struct Results(pub(crate) Opus);
+
+impl Consumer for Results {
+    type Domain = OpusTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "opus.feed",
+        subscribes: &[RUN_ENDS],
+        cursors: CURSORS,
+        parked: GIVEN_UP,
+    };
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let Self(opus) = self;
+        let RunEnded { run } = record.read()?;
+        if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
+            hears(&tx.athanor(&grant), run)?;
+        }
+        Ok(Reaction::Done)
+    }
+}
+
+/// What `args` bind, or where they do not and why, by the names the caller
+/// gave them under.
+fn bound(args: &FeedSetArgs) -> Result<Binding, Refusal> {
+    let binding = json::object([
+        ("name", args.name.as_str().into()),
+        ("label", args.label.as_str().into()),
+        (
+            "reference",
+            args.entry.unversioned().to_string().as_str().into(),
+        ),
+        ("function", args.function.as_str().into()),
+        ("args", args.input.value().clone()),
+        ("interval_minutes", args.every_minutes.into()),
+        ("result_shape", args.shape.value().clone()),
+        ("actions", json::Value::List(Vec::new())),
+    ]);
+    Binding::read(&binding).map_err(|wrong| unbound(&wrong))
+}
+
+fn unbound(wrong: &Wrong) -> Refusal {
+    const NOT_SET: Refusal = Refusal::new(
+        Class::InvalidArgument,
+        Reason::new("feed_invalid"),
+        "The feed was not set.",
+    );
+    let at = wrong.at.strip_prefix('/').unwrap_or(&wrong.at);
+    let (first, rest) = at.split_once('/').unwrap_or((at, ""));
+    let argument = match first {
+        "reference" => "entry",
+        "args" => "input",
+        "interval_minutes" => "every_minutes",
+        "result_shape" => "shape",
+        other => other,
+    };
+    let place = [argument, rest].join("/");
+    let shown = place.trim_end_matches('/').chars();
+    let place: String = shown
+        .filter(|c| !c.is_control())
+        .take(PLACE_CHARS)
+        .collect();
+    let (word, why) = wrong.why.said();
+    Refusal {
+        message: format!("The feed was not set. At {place}, {why} ({word}).").into(),
+        ..NOT_SET
+    }
+}
+
+pub struct Feeds<'o> {
+    pub(crate) opus: &'o Opus,
+}
+
+impl Feeds<'_> {
+    /// Sets the feed of a name. One that is set so already goes on as it is,
+    /// and one that is set otherwise is another feed under the same
+    /// standing: what it was at stops, and it runs at once.
+    pub(crate) async fn set(&self, op: Admitted<FeedSet>) -> Result<FeedSetAnswer, Refusal> {
+        let binding = bound(op.args())?;
+        let opus = self.opus.clone();
+        let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            let (grant, args) = (op.enter(tx)?, op.args());
+            let rows = tx.athanor(&grant);
+            let function = triggers::function(&opus, &rows, &args.entry, &args.function);
+            let (version, _) = function?;
+            let name = binding.name.clone();
+            let before = named(&rows, &name)?;
+            let same = |it: &Feed| it.binding == binding && it.version == version;
+            let is_same = before.as_ref().is_some_and(same);
+            let (text, entry) = (json::write(&binding.write()), binding.reference.to_string());
+            let at_version = version.to_string();
+            let said = [
+                ("binding", Value::Text(&text)),
+                ("entry", Value::Text(&entry)),
+                ("version", Value::Text(&at_version)),
+            ];
+            let id = match before {
+                Some(before) if is_same && before.next.is_some() => {
+                    return Ok(FeedSetAnswer::Set {
+                        feed: before.id,
+                        name,
+                    });
+                }
+                Some(before) => {
+                    if !is_same {
+                        while triggers::stop(&rows, Some(before.id))? {}
+                        let named = before.id.to_string();
+                        let named = ("standing_id", Value::Text(&named));
+                        let [binding, entry, version] = said;
+                        ScopedTx::run(&rows, SET_FEED, [binding, entry, version, named])?;
+                    }
+                    before.id
+                }
+                None => {
+                    triggers::has_room(&rows)?;
+                    let ceiling = crate::schedules::ceiling(StandingKind::Feed);
+                    let id = opus.sanctum.standings().mint(tx, &grant, ceiling)?;
+                    let named = id.to_string();
+                    let [binding, entry, version] = said;
+                    let first = [
+                        ("standing_id", Value::Text(&named)),
+                        ("name", Value::Text(&name)),
+                        binding,
+                        entry,
+                        version,
+                        ("result", Value::Null),
+                        ("revision", Value::Null),
+                        ("result_at", Value::Null),
+                        ("last_at", Value::Null),
+                        ("last_run", Value::Null),
+                    ];
+                    ScopedTx::run(&rows, ADD_FEED, first)?;
+                    id
+                }
+            };
+            opus.sanctum.standings().reenable(tx, &grant, id, None)?;
+            triggers::due_at(&rows, id, Kind::Feed, Some(rows.now().0))?;
+            Ok(FeedSetAnswer::Set { feed: id, name })
+        });
+        set.await
+    }
+
+    pub(crate) async fn list(&self, op: Admitted<FeedList>) -> Result<FeedListAnswer, Refusal> {
+        let listed = self.opus.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let after = op.args().after.as_deref().unwrap_or_default();
+            let (found, more) = triggers::page(triggers::after(&rows, FEEDS, after)?);
+            let shown = |it: Feed| feed::Feed {
+                feed: it.id,
+                state: match it.next {
+                    Some(_) => FeedState::Active,
+                    None => FeedState::Paused,
+                },
+                name: it.binding.name,
+                label: it.binding.label,
+                entry: it.version,
+                function: it.binding.function,
+                every_minutes: it.binding.minutes,
+                next: it.next,
+                last: it.last.map(|Last { at, run }| feed::Last { at, run }),
+            };
+            let feeds: Vec<_> = found.into_iter().map(shown).collect();
+            let next = feeds.last().filter(|_| more).map(|it| it.name.clone());
+            Ok(FeedListAnswer::Feeds { feeds, next })
+        });
+        listed.await
+    }
+
+    /// Ends a feed for good, with what it last returned, and stops its run.
+    pub(crate) async fn delete(
+        &self,
+        op: Admitted<FeedDelete>,
+    ) -> Result<FeedDeleteAnswer, Refusal> {
+        let opus = self.opus.clone();
+        let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let (grant, name) = (op.enter(tx)?, op.args().name.clone());
+            let feed = named(&tx.athanor(&grant), &name)?.ok_or(NOT_FOUND)?;
+            triggers::end(&opus, tx, &grant, feed.id)?;
+            Ok(FeedDeleteAnswer::Deleted { name })
+        });
+        ended.await
+    }
+
+    /// The last result of each feed, or of the one named, and each one after
+    /// it.
+    pub(crate) async fn values(
+        &self,
+        grant: Grant<FeedValues>,
+        after: Option<Seq>,
+    ) -> Result<Source<Event<feed::Value>>, Refusal> {
+        let (grant, store) = (Arc::new(grant), self.opus.sanctum.store().clone());
+        let of = store.clone();
+        let read = move |after: Seq| {
+            let (grant, store) = (grant.clone(), of.clone());
+            let looks = move |tx: &ReadTx<'_>| {
+                let (rows, name) = (grant.read(tx)?, &grant.subject().name);
+                let which = [
+                    ("after", stored(after.0)),
+                    ("name", triggers::text(name)),
+                    ("most", stored(AT_ONCE)),
+                ];
+                let kept: Vec<Kept> = rows.many(RESULTS, which)?;
+                let more = kept.len() as u64 == AT_ONCE;
+                let events: Vec<_> = kept.into_iter().map(|kept| kept.0).collect();
+                let upto = events.last().map_or(after, |last| last.seq);
+                Ok(Look { events, upto, more })
+            };
+            Box::pin(async move { store.read(looks).await }) as BoxFuture<'static, _>
+        };
+        let heads = [FEED_RESULTS; 2];
+        watch(&store, heads, after.unwrap_or_default(), read).await
+    }
+}

@@ -18,6 +18,7 @@ use crate::objects::Object;
 use crate::points::Point;
 use crate::reserve::Marks;
 use crate::schema::number;
+use crate::sql;
 use crate::store::{Lane, ReserveState, WallTime};
 
 /// What `storage_reserve` calls the disk the home's folder is on.
@@ -68,8 +69,10 @@ impl Engine {
     }
 
     /// Charges `payer` for `bytes`, unless that is past `limit` with all they
-    /// store and all they were charged for besides. It fails where the disk
-    /// has no room for all of them, with all it was promised for.
+    /// store and all they were charged for besides. What was staged for them
+    /// and nobody has any more, and so nobody can publish, is not theirs to
+    /// pay for while it waits to be collected. It fails where the disk has no
+    /// room for all of them, with all it was promised for.
     pub(crate) fn charge(
         &self,
         payer: AthanorId,
@@ -78,10 +81,13 @@ impl Engine {
     ) -> Result<Option<Charge>, StoreError> {
         self.transact(Point::Charge, Lane::Normal, |_| {
             let room = limit.map_or(Ok(u64::MAX), |limit| {
+                let had = self.had();
                 let stored = self.own("blobs", |db| {
                     let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
-                               WHERE charged_to = ? AND state IN ('staged', 'live')";
-                    db.row(sum, [payer.to_string()], |row| unsigned(row, 0))
+                               WHERE charged_to = ?1 AND state IN ('staged', 'live') \
+                               AND (state = 'live' \
+                               OR instr(?2, char(10) || held_by || char(10)) > 0)";
+                    db.row(sum, params![payer.to_string(), had], |row| unsigned(row, 0))
                 });
                 Ok(limit.saturating_sub(stored?.unwrap_or(0)))
             })?;
@@ -241,40 +247,36 @@ impl Engine {
         Ok(i64::try_from(gone).unwrap_or(limit))
     }
 
+    /// Every staging somebody has, each on a line of its own, and a line
+    /// before the first.
+    fn had(&self) -> String {
+        let had = self.depot.stagings().into_iter();
+        let had = had.map(|staging| staging + "\n");
+        ["\n".to_owned()].into_iter().chain(had).collect()
+    }
+
     /// Lets go of what a page of the rows after `after` holds for nobody: a
     /// staging nobody has any more, and a blob that no row of its holder
     /// refers to, whoever else holds the same. It answers where the page
-    /// ended, if that is not at the end.
+    /// ended, and nothing where there was no row after `after`.
     ///
     /// One that was let go of stays so, whatever refers to it since: nobody
     /// was charged for it again, and its bytes may be gone.
     pub(crate) fn reconcile(&self, after: &Row) -> Result<Option<Row>, StoreError> {
         self.transact(Point::Drop, Lane::Control, |_| {
             let last = self.own("blobs", |db| {
-                let last = "SELECT scope_id, digest, held_by FROM blobs \
+                let last = "SELECT * FROM (SELECT scope_id, digest, held_by FROM blobs \
                             WHERE (scope_id, digest, held_by) > (?, ?, ?) \
-                            ORDER BY scope_id, digest, held_by LIMIT 1 OFFSET ?";
-                let after = params![after.0, after.1, after.2, PAGE - 1];
-                db.row(last, after, key)
+                            ORDER BY scope_id, digest, held_by LIMIT ?) \
+                            ORDER BY scope_id DESC, digest DESC, held_by DESC LIMIT 1";
+                db.row(last, params![after.0, after.1, after.2, PAGE], key)
             })?;
-            // Each on a line of its own, and a line before the first.
-            let had = self.depot.stagings().into_iter();
-            let had: String = ["\n".to_owned()]
-                .into_iter()
-                .chain(had.map(|staging| staging + "\n"))
-                .collect();
-            let to: &Row = &last.clone().unwrap_or_default();
+            let Some(to) = &last else {
+                return Ok(None);
+            };
+            let had = self.had();
             self.own("blobs", |db| {
-                let within = params![
-                    after.0,
-                    after.1,
-                    after.2,
-                    last.is_none(),
-                    to.0,
-                    to.1,
-                    to.2,
-                    had
-                ];
+                let within = params![after.0, after.1, after.2, to.0, to.1, to.2, had];
                 db.run(&self.plans.blobs.reconcile, within)
             })?;
             Ok(last)
@@ -388,8 +390,7 @@ pub(crate) struct Referring {
     /// Lets go of up to `?2` blobs of the scope `?1` that nothing refers to.
     unrefer: String,
     /// Lets go of what nothing refers to and of the stagings that are not in
-    /// `?8`, from the row after `?1`, `?2`, `?3` to `?5`, `?6`, `?7`, or to the
-    /// end.
+    /// `?7`, from the row after `?1`, `?2`, `?3` to `?4`, `?5`, `?6`.
     reconcile: String,
 }
 
@@ -422,15 +423,20 @@ impl Referring {
                  AND held_by = ?3 AND state = 'live') = {given}"
             ),
             unrefer: format!(
-                "UPDATE blobs SET state = 'dropping' WHERE (scope_id, digest, held_by) IN \
-                 (SELECT scope_id, digest, held_by FROM blobs WHERE scope_id = ?1 \
-                 AND state = 'live' AND NOT {any} LIMIT ?2)"
+                "UPDATE blobs SET state = 'dropping' WHERE {}",
+                sql::among(
+                    "scope_id, digest, held_by",
+                    &format!(
+                        "SELECT scope_id, digest, held_by FROM blobs WHERE scope_id = ?1 \
+                         AND state = 'live' AND NOT {any} LIMIT ?2"
+                    )
+                )
             ),
             reconcile: format!(
                 "UPDATE blobs SET state = 'dropping' \
                  WHERE (scope_id, digest, held_by) > (?1, ?2, ?3) \
-                 AND (?4 OR (scope_id, digest, held_by) <= (?5, ?6, ?7)) \
-                 AND ((state = 'staged' AND instr(?8, char(10) || held_by || char(10)) = 0) \
+                 AND (scope_id, digest, held_by) <= (?4, ?5, ?6) \
+                 AND ((state = 'staged' AND instr(?7, char(10) || held_by || char(10)) = 0) \
                  OR (state = 'live' AND NOT {any}))"
             ),
         }

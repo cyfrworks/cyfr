@@ -88,7 +88,7 @@ pub use cards::{
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
 
-pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
+pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
 pub use rates::unhurried;
 pub use shares::{lend, let_in, resident, seat, unseat};
@@ -1141,8 +1141,6 @@ pub async fn sweep(sanctum: &Sanctum) -> usize {
 /// puts its own in its place.
 pub struct Parts {
     pub clock: Clock,
-    /// Sanctum's own domain, as `cyfrd` opens a home with it.
-    pub own: DomainSpec,
     /// The domains whose tables the test's home has beside Sanctum's own, in
     /// layer order.
     pub domains: Vec<DomainSpec>,
@@ -1163,7 +1161,6 @@ impl Default for Parts {
     fn default() -> Self {
         Self {
             clock: clock(),
-            own: crate::DOMAIN,
             domains: Vec::new(),
             catalog: crate::ops::declare(Catalog::default()),
             handlers: Arc::new(Nothing),
@@ -1188,7 +1185,7 @@ impl Parts {
     /// Every domain of the test's home, as it is opened with them: Sanctum's
     /// own first.
     pub fn domains(&self) -> Vec<DomainSpec> {
-        let own = [self.own].into_iter();
+        let own = [crate::DOMAIN].into_iter();
         own.chain(self.domains.iter().copied()).collect()
     }
 

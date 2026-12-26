@@ -40,7 +40,8 @@ pub(crate) struct Call {
     pub(crate) gone: Token,
 }
 
-/// Why an attached request was not sent, as its guest is told.
+/// Why an attached request was not sent, or what came of it is not passed
+/// on, as its guest is told.
 pub(crate) struct NotSent {
     pub(crate) kind: &'static str,
     pub(crate) message: String,
@@ -49,6 +50,13 @@ pub(crate) struct NotSent {
 /// What a call is answered.
 pub(crate) enum Answer {
     Ok(Value),
+    /// What the teller sealed as the answer to this very call, passed on
+    /// unopened.
+    Sealed(String),
+    /// Nothing at all. What was asked may have been done, and nobody can say:
+    /// its runner tells its guest so, where any answer would say that it was
+    /// or that it was not.
+    Unsure,
     /// A refusal by name, with what it carries beside it.
     Refused {
         error: &'static str,
@@ -191,7 +199,13 @@ where
             Err(why) => return refuse(write, 401, why.name()).await,
         };
         if !opus.nonces.fresh(&dispatch.boot, &dispatch.nonce, now) {
-            return refuse(write, 401, "replayed").await;
+            // A batch of events is never sent again: one that is, is answered
+            // as a call whose sender is gone.
+            let (status, error) = match callback {
+                Callback::ReportEvents => (200, "lost"),
+                _ => (401, "replayed"),
+            };
+            return refuse(write, status, error).await;
         }
         let body = within(BODY_WITHIN, http::read_exactly(read, length)).await?;
         if Digest::of(&body) != named {
@@ -258,9 +272,16 @@ where
         }
         Err(why) => Answer::refused(why.name()),
     };
-    let plain = match answer {
-        Answer::Ok(value) => write_ok(&value),
-        Answer::Refused { error, fields } => write_error(error, &fields),
+    let seal = |plain: &str| {
+        let iv = random().map_err(|_| Broken)?;
+        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
+        sealed.map_err(|_| Broken)
+    };
+    let mut sealed = match answer {
+        Answer::Ok(value) => seal(&write_ok(&value))?,
+        Answer::Refused { error, fields } => seal(&write_error(error, &fields))?,
+        Answer::Sealed(sealed) => sealed,
+        Answer::Unsure => return Err(Broken),
         Answer::Frames {
             call_id,
             sent,
@@ -272,12 +293,6 @@ where
             };
         }
     };
-    let seal = |plain: &str| {
-        let iv = random().map_err(|_| Broken)?;
-        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
-        sealed.map_err(|_| Broken)
-    };
-    let mut sealed = seal(&plain)?;
     // The keeper reads an answer to a bound, and takes one past it for none:
     // it is told so in an answer it can read.
     if sealed.len() > MAX_ANSWER_BYTES {

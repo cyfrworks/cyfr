@@ -54,7 +54,7 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
       "vault.put",
     ],
   );
-  assert.equal(names.length, 71);
+  assert.equal(names.length, 107);
   for (const { name, stream, kernelOnly } of names) {
     assert.equal(stream ? mayRead(name) : mayCall(name), !kernelOnly, name);
     // A stream is no operation, and an operation no stream.

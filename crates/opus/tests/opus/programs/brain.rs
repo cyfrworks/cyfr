@@ -1,0 +1,852 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A program a person's Aqua thinks with, from the turn that opens it to the
+//! one that finds it gone.
+
+use std::time::Duration;
+
+use opus::testkit::locus::backends::{Code, Operation};
+use opus::testkit::programs::brain::FakeBrain;
+use opus::{
+    Brain, BrainAnswer, BrainAsks, BrainBlock, BrainCall, BrainFailure, BrainLeft, BrainNo,
+    BrainPost, BrainPosted, BrainReply, BrainSaid, BrainSession, BrainStart, BrainStop, BrainTool,
+    BrainUpdated, ProgramUser,
+};
+use prima::ThreadId;
+use prima::json::Members;
+use sanctum::Admitted;
+
+use super::*;
+
+pub(super) const COMMAND: &str = "cyfr-claude-code";
+
+pub(super) fn thinker() -> Value {
+    json!({
+        "program": "thinker", "way": "brain", "command": COMMAND,
+        "folder": { "kept": { "megabytes": 64 } },
+    })
+}
+
+pub(super) fn thread(n: u8) -> ThreadId {
+    ThreadId::mint(1, [n; 10])
+}
+
+/// What a brain of the first thread is started with.
+pub(super) fn starting() -> BrainStart {
+    BrainStart {
+        program: "thinker".to_owned(),
+        thread: thread(1),
+        model: None,
+        effort: None,
+        access: None,
+        goes_on: None,
+        instructions: Some("Be kind.".to_owned()),
+        tools: vec![BrainTool {
+            name: "files".to_owned(),
+            description: "Your person's files.".to_owned(),
+            parameters: Members::default(),
+        }],
+    }
+}
+
+/// The same, on a session the program had.
+pub(super) fn going_on(session: &str, pending: &[&str]) -> BrainStart {
+    let pending = pending.iter().map(|&it| it.to_owned()).collect();
+    let name = session.to_owned();
+    BrainStart {
+        goes_on: Some(BrainSession { name, pending }),
+        ..starting()
+    }
+}
+
+pub(super) fn saying(id: &str, text: &str) -> BrainPost {
+    BrainPost {
+        id: id.to_owned(),
+        content: vec![BrainBlock::Text(text.to_owned())],
+        context: Vec::new(),
+    }
+}
+
+/// What a brain says, for whoever compares it: the kind and the words of it.
+fn told(said: &BrainSaid) -> String {
+    match said {
+        BrainSaid::Writes { text, .. } => format!("writes {text}"),
+        BrainSaid::Said { text, .. } => format!("said {text}"),
+        BrainSaid::Runs(run) => format!("runs {}", run.name),
+        BrainSaid::Calls(call) => format!("calls {} as {}", call.tool, call.call),
+        BrainSaid::Asks(question) => format!("asks {}", question.question),
+        BrainSaid::Unasked(question) => format!("unasked {question}"),
+        BrainSaid::Used(used) => format!("used {}", used.of),
+        BrainSaid::Rests { answered, .. } => format!("rests after {}", answered.join(" ")),
+        BrainSaid::Failed { says, .. } => format!("failed: {says}"),
+        BrainSaid::NotTaken { post, why } => format!("not taken {post}: {}", why.says),
+        BrainSaid::Background(on) => format!("goes on with {}", on.join(" ")),
+        BrainSaid::Woke => "woke".to_owned(),
+        BrainSaid::Over(over) => format!("over: {}", over.reason),
+    }
+}
+
+pub(super) async fn hears(brain: &mut Brain) -> String {
+    told(&brain.next().await.expect("it is not over"))
+}
+
+/// The end of it, whatever it says before.
+pub(super) async fn over(brain: &mut Brain) -> (String, BrainLeft) {
+    loop {
+        if let BrainSaid::Over(over) = brain.next().await.expect("its end is told") {
+            assert_eq!(brain.next().await, None);
+            return (over.reason, over.left);
+        }
+    }
+}
+
+impl Home {
+    async fn with_brain() -> (Self, FakeBrain) {
+        Self::thinking(|_| None).await
+    }
+
+    /// One whose program answers what it is told as `script` says.
+    async fn thinking(
+        script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
+    ) -> (Self, FakeBrain) {
+        let home = Self::open().await;
+        let brain = FakeBrain::scripted(&home.backends, COMMAND, script);
+        home.creates(&thinker()).await.unwrap();
+        (home, brain)
+    }
+
+    /// The turn `n` begins, at `fence`.
+    pub(super) fn turn(&self, n: u8, fence: u64) -> TurnClaim {
+        self.turns.begins((n, fence), self.me, None)
+    }
+
+    pub(super) async fn thinks(
+        &self,
+        turn: &TurnClaim,
+        start: BrainStart,
+    ) -> Result<Brain, Refusal> {
+        // No two things happen at one time, so that the last one is told.
+        self.clock.advance_ms(1);
+        self.opus.programs().brain(turn, start).await
+    }
+
+    /// A call of the person's that asks a program something: any of theirs
+    /// will do.
+    pub(super) async fn asking(&self) -> ProgramUser {
+        let asked = Arc::new(std::sync::Mutex::new(None));
+        let kept = asked.clone();
+        let answered = self.sanctum.gate().answer::<ProgramList>(
+            &self.who,
+            raw(&json!({})),
+            |call| {
+                *kept.lock().unwrap() = Some(Arc::new(call));
+                Box::pin(async {
+                    Ok(opus::ops::ProgramListAnswer::Programs {
+                        programs: Vec::new(),
+                    })
+                })
+            },
+            sanctum::unrepeatable,
+        );
+        answered.await.unwrap();
+        let asked: Option<Arc<Admitted<ProgramList>>> = asked.lock().unwrap().take();
+        ProgramUser::of_call(&asked.unwrap())
+    }
+}
+
+#[tokio::test]
+async fn a_brain_is_opened_for_a_turn_and_goes_on_with_the_next() {
+    let (home, program) = Home::with_brain().await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    assert!(brain.began().fresh);
+    assert_eq!(brain.began().session, "session-1");
+    let posted = brain.post(saying("p1", "Hello.")).await;
+    assert_eq!(posted, Ok(BrainPosted::Taken));
+    assert!(!brain.is_at_rest());
+    assert_eq!(hears(&mut brain).await, "said Hello.");
+    assert_eq!(hears(&mut brain).await, "rests after p1");
+    assert!(brain.is_at_rest());
+    assert_eq!(brain.rest().await, None);
+    // It was started with what it was to be, once.
+    let started = program.heard("start");
+    assert_eq!(started[0]["system"], "Be kind.");
+    assert_eq!(started[0]["tools"][0]["name"], "files");
+    let turn = home.turn(2, 1);
+    let mut brain = home
+        .thinks(&turn, going_on("session-1", &[]))
+        .await
+        .unwrap();
+    assert!(!brain.began().fresh);
+    brain.post(saying("p2", "Again.")).await.unwrap();
+    assert_eq!(hears(&mut brain).await, "said Again.");
+    let told: Vec<_> = program.told();
+    let names: Vec<_> = told.iter().map(|it| it["t"].as_str().unwrap()).collect();
+    assert_eq!(names, ["start", "work", "post", "work", "post"]);
+    assert_ne!(told[1]["work"], told[3]["work"]);
+    assert_eq!(home.backends.running().len(), 1);
+    // One that is not done is not left to rest, and says what is not known.
+    brain.next().await;
+    let over = brain.end().await;
+    assert_eq!(
+        (&*over.reason, over.left),
+        ("It was closed.", BrainLeft::default())
+    );
+}
+
+/// One that rests is what the next turn has only where it was started so,
+/// and on the session the turn goes on with.
+#[tokio::test]
+async fn a_brain_that_was_started_otherwise_is_started_anew() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut starts = Vec::new();
+    let other_model = BrainStart {
+        model: Some("large".to_owned()),
+        ..going_on("session-1", &[])
+    };
+    for start in [
+        starting(),
+        starting(),
+        other_model,
+        going_on("session-9", &[]),
+        going_on("session-9", &["p7"]),
+    ] {
+        let turn = home.turn(1, 1);
+        let mut brain = home.thinks(&turn, start).await.unwrap();
+        starts.push(program.heard("start").len());
+        let id = format!("p{}", starts.len());
+        brain.post(saying(&id, "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        assert_eq!(brain.rest().await, None);
+    }
+    assert_eq!(starts, [1, 2, 3, 4, 5]);
+    // Each took the place of the one before it.
+    home.backends.until_running(1).await;
+    let pending = &program.heard("start")[4]["pending"];
+    assert_eq!(*pending, json!(["p7"]));
+}
+
+/// A tool the program calls is handed over and answered once, and what it
+/// asks its person is, too.
+#[tokio::test]
+async fn whoever_has_the_turn_answers_its_calls_and_its_questions() {
+    let (home, program) = Home::thinking(|told| {
+        let id = &told["id"];
+        let accepted = json!({ "t": "accepted", "id": id });
+        Some(match told["t"].as_str().unwrap() {
+            "post" => vec![
+                accepted,
+                json!({ "t": "ask", "ask": "k", "name": "files", "arguments": { "list": {} } }),
+                json!({ "t": "question", "question": "q", "kind": "permission", "text": "Run it?",
+                    "decline": false,
+                    "options": [{ "id": "yes", "label": "Yes", "is": "allow_once" }] }),
+            ],
+            "reply" => vec![
+                accepted,
+                json!({ "t": "idle", "answered": ["p"], "stop": "end_turn" }),
+            ],
+            _ => return None,
+        })
+    })
+    .await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p", "Go.")).await.unwrap();
+    let Some(BrainSaid::Calls(call)) = brain.next().await else {
+        panic!("it calls a tool");
+    };
+    let BrainCall { call, tool, .. } = call;
+    assert_eq!((&*call, &*tool), ("k", "files"));
+    let Some(BrainSaid::Asks(question)) = brain.next().await else {
+        panic!("it asks its person");
+    };
+    let BrainAsks::Leave { text, options, .. } = question.asks else {
+        panic!("it asks for leave");
+    };
+    assert_eq!((&*text, &*options[0].id), ("Run it?", "yes"));
+    let answered = brain.answer("k", "Three files.".to_owned(), false).await;
+    assert_eq!(answered, Ok(BrainPosted::Taken));
+    let again = brain.answer("k", "Three files.".to_owned(), false).await;
+    assert_eq!(again.unwrap_err().reason.as_str(), "brain_not_waiting");
+    // An answer the question does not take is not given to the program.
+    let unfit = brain.reply("q", &BrainReply::Declined).await.unwrap_err();
+    assert_eq!(unfit.reason.as_str(), "brain_answer_unfit");
+    let replied = brain
+        .reply("q", &BrainReply::Chosen("yes".to_owned()))
+        .await;
+    assert_eq!(replied, Ok(BrainPosted::Taken));
+    assert_eq!(hears(&mut brain).await, "rests after p");
+    assert_eq!(program.heard("answer").len(), 1);
+    assert_eq!(program.heard("reply").len(), 1);
+    assert_eq!(brain.rest().await, None);
+}
+
+/// A tool nobody offered it is none its driver would pass on.
+#[tokio::test]
+async fn a_call_of_a_tool_it_was_not_offered_is_the_end_of_it() {
+    let (home, _) = Home::thinking(|told| {
+        let calls = json!({ "t": "ask", "ask": "k", "name": "vault", "arguments": {} });
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        (told["t"] == "post").then(|| vec![accepted, calls])
+    })
+    .await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p", "Go.")).await.unwrap();
+    let (reason, left) = over(&mut brain).await;
+    assert_eq!(reason, "The program stopped before it was done.");
+    assert_eq!(left.uncertain, ["p"]);
+    assert_eq!(
+        home.stands().await.1.unwrap(),
+        "The program stopped before it was done."
+    );
+}
+
+/// The program says which posts of a session it still has, and that the
+/// session is gone where it is.
+#[tokio::test]
+async fn a_session_of_the_programs_goes_on_or_is_gone() {
+    let (home, program) = Home::thinking(|told| {
+        (told["t"] == "start" && !told["session"].is_null()).then(|| {
+            vec![if told["session"] == "lost" {
+                json!({ "t": "gone" })
+            } else {
+                json!({ "t": "started", "session": told["session"], "fresh": false,
+                    "held": ["p1"] })
+            }]
+        })
+    })
+    .await;
+    let _speaks = home.speaks();
+    let turn = home.turn(1, 1);
+    let brain = home.thinks(&turn, going_on("kept", &["p1", "p2"])).await;
+    let brain = brain.unwrap();
+    let began = brain.began();
+    assert!(!began.fresh);
+    assert_eq!(
+        (&*began.held, &*began.uncertain),
+        (&["p1".to_owned()][..], &["p2".to_owned()][..])
+    );
+    drop(brain);
+    let brain = home.thinks(&turn, going_on("lost", &["p1"])).await.unwrap();
+    let began = brain.began();
+    assert!(began.fresh);
+    assert_eq!(
+        (&*began.session, &*began.uncertain),
+        ("session-1", &["p1".to_owned()][..])
+    );
+    // It was asked to go on once, and then started with nothing before it.
+    let starts = program.heard("start");
+    assert_eq!(starts.len(), 3);
+    assert_eq!(
+        (&starts[2]["session"], &starts[2]["pending"]),
+        (&Value::Null, &Value::Null)
+    );
+}
+
+/// One the program takes only between its turns is given to it then.
+#[tokio::test]
+async fn a_post_the_program_takes_later_is_given_once_its_turn_is_over() {
+    let turns = std::sync::atomic::AtomicU32::new(0);
+    let (home, program) = Home::thinking(move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let nth = turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = &told["id"];
+        match nth {
+            0 => Some(vec![json!({ "t": "accepted", "id": id })]),
+            1 => Some(vec![
+                json!({ "t": "later", "id": id }),
+                json!({ "t": "idle", "answered": ["p1"], "stop": "end_turn" }),
+            ]),
+            _ => None,
+        }
+    })
+    .await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    assert_eq!(
+        brain.post(saying("p1", "One.")).await,
+        Ok(BrainPosted::Taken)
+    );
+    assert_eq!(
+        brain.post(saying("p2", "Two.")).await,
+        Ok(BrainPosted::Later)
+    );
+    assert_eq!(hears(&mut brain).await, "rests after p1");
+    assert!(!brain.is_at_rest());
+    assert_eq!(hears(&mut brain).await, "said Two.");
+    assert_eq!(hears(&mut brain).await, "rests after p2");
+    let posts = program.heard("post");
+    assert_eq!((posts.len(), &posts[1]), (3, &posts[2]));
+}
+
+/// What a program says for why it failed can hold what its person keeps.
+#[tokio::test]
+async fn a_credential_in_the_programs_own_words_is_masked() {
+    let secret = "sk-ant-api03-SAMPLEONLYsampleonlySAMPLEONLYsampleonlySAMPLE";
+    let (home, _) = Home::thinking(move |told| {
+        let id = &told["id"];
+        Some(match (told["t"].as_str().unwrap(), id.as_str()) {
+            ("post", Some("p1")) => {
+                let words = format!("curl -H 'Authorization: Basic {secret}' was refused.");
+                vec![FakeBrain::refuses(id, "The program did not answer", &words)]
+            }
+            ("post", _) => vec![
+                json!({ "t": "accepted", "id": id }),
+                json!({ "t": "error", "type": "authentication",
+                    "message": format!("Authorization: Bearer {secret}") }),
+                json!({ "t": "idle", "answered": [id], "stop": "error" }),
+            ],
+            _ => return None,
+        })
+    })
+    .await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    let Ok(BrainPosted::Refused(why)) = brain.post(saying("p1", "Hi.")).await else {
+        panic!("it was refused");
+    };
+    assert!(!why.says.contains("SAMPLE"), "{}", why.says);
+    assert!(matches!(why.how, BrainNo::NotDone { .. }));
+    brain.post(saying("p2", "Hi.")).await.unwrap();
+    let Some(BrainSaid::Failed { kind, says }) = brain.next().await else {
+        panic!("it failed");
+    };
+    assert_eq!(kind, BrainFailure::Authentication);
+    assert!(
+        says.starts_with("Authorization:") && !says.contains("SAMPLE"),
+        "{says}"
+    );
+    let Some(BrainSaid::Rests { stop, .. }) = brain.next().await else {
+        panic!("its turn is over");
+    };
+    assert_eq!(stop, BrainStop::Error);
+}
+
+// --- What a break leaves ---
+
+/// The service does each of these and nobody hears it.
+#[tokio::test]
+async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
+    let (home, program) = Home::with_brain().await;
+    // The same process is asked for again.
+    home.backends.loses(Operation::Open);
+    let turn = home.turn(1, 1);
+    let mut brain = home.thinks(&turn, starting()).await.unwrap();
+    assert_eq!(home.backends.running().len(), 1);
+    home.backends.loses(Operation::Send);
+    let no = brain.post(saying("p", "Once.")).await.unwrap_err();
+    assert_eq!(no.class, Class::Uncertain);
+    let (reason, left) = over(&mut brain).await;
+    assert_eq!(reason, "What runs your programs stopped answering.");
+    assert_eq!(left.uncertain, ["p"]);
+    // Nobody says it again by itself, and it says nothing after.
+    let no = brain.post(saying("p2", "Twice.")).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "session_ended");
+    assert_eq!(program.heard("post").len(), 1);
+    assert_eq!(
+        home.stands().await.1.unwrap(),
+        "What runs your programs stopped answering."
+    );
+}
+
+/// The service refused it, so the program surely was not given it.
+#[tokio::test(start_paused = true)]
+async fn a_post_the_program_surely_was_not_given_is_given_again() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    home.backends.refuses(Operation::Send, Code::Unavailable);
+    home.backends.refuses(Operation::Send, Code::Unavailable);
+    let posted = brain.post(saying("p", "Once.")).await;
+    assert_eq!(posted, Ok(BrainPosted::Later));
+    assert_eq!(program.heard("post").len(), 0);
+    assert_eq!(hears(&mut brain).await, "said Once.");
+    assert_eq!(program.heard("post").len(), 1);
+}
+
+#[tokio::test]
+async fn the_services_next_start_ends_a_brain_at_its_work() {
+    let (home, program) = Home::thinking(|told| {
+        (told["t"] == "post").then(|| vec![json!({ "t": "accepted", "id": told["id"] })])
+    })
+    .await;
+    let turn = home.turn(1, 1);
+    let mut brain = home.thinks(&turn, starting()).await.unwrap();
+    brain.post(saying("p1", "One.")).await.unwrap();
+    home.backends.starts_again();
+    let (reason, left) = over(&mut brain).await;
+    assert_eq!(reason, "What runs your programs started again.");
+    assert_eq!(left.uncertain, ["p1"]);
+    // A new one goes on with the program's own session, on the new start.
+    let brain = home.thinks(&turn, going_on("session-1", &["p1"])).await;
+    assert_eq!(brain.unwrap().began().uncertain, ["p1"]);
+    assert_eq!(program.heard("start").len(), 2);
+}
+
+/// Whatever was open when the program's process ended is told by name.
+#[tokio::test]
+async fn a_brain_that_dies_says_what_nobody_answered() {
+    let (home, _) = Home::thinking(|told| {
+        (told["t"] == "post").then(|| {
+            vec![
+                json!({ "t": "accepted", "id": told["id"] }),
+                json!({ "t": "ask", "ask": "k", "name": "files", "arguments": {} }),
+            ]
+        })
+    })
+    .await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p", "Go.")).await.unwrap();
+    assert_eq!(hears(&mut brain).await, "calls files as k");
+    let (process, _) = home.backends.running().remove(0);
+    home.backends.has(&process, vec![Does::Exits(2)]);
+    let (reason, left) = over(&mut brain).await;
+    assert_eq!(reason, "It ended with status 2.");
+    assert_eq!(
+        (left.uncertain, left.calls),
+        (vec!["p".to_owned()], vec!["k".to_owned()])
+    );
+}
+
+// --- Whose it is ---
+
+/// Only the step that has the turn is heard, in the transaction that would
+/// have it said.
+#[tokio::test]
+async fn a_step_that_was_started_over_says_nothing_more() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut old = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    let turn = home.turn(1, 2);
+    let no = old.post(saying("p", "Late.")).await.unwrap_err();
+    assert_eq!(no.class, Class::Stale);
+    // The next step has a brain of its own, and the old one's is over.
+    let mut new = home.thinks(&turn, starting()).await.unwrap();
+    assert_eq!(over(&mut old).await.0, "It was closed.");
+    new.post(saying("p", "In time.")).await.unwrap();
+    assert_eq!(hears(&mut new).await, "said In time.");
+    assert_eq!(program.heard("post").len(), 1);
+}
+
+#[tokio::test]
+async fn a_program_that_is_changed_takes_its_brain_with_it() {
+    let (home, _) = Home::with_brain().await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    let mut changed = thinker();
+    changed["seen"] = 1.into();
+    changed.as_object_mut().unwrap().remove("way");
+    changed["hosts"] = json!(["api.example.com"]);
+    home.update(raw(&changed)).await.unwrap();
+    assert_eq!(over(&mut brain).await.0, "The program was changed.");
+    let no = brain.post(saying("p", "Hi.")).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "session_ended");
+}
+
+/// Whoever lets go of a brain has ended it, however they did.
+#[tokio::test]
+async fn a_brain_nobody_holds_is_ended() {
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    home.backends.until_running(1).await;
+    drop(brain);
+    home.backends.until_running(0).await;
+    assert_eq!(
+        home.stands().await,
+        ("ended".to_owned(), Some("It was closed.".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn only_a_program_that_thinks_is_a_brain_and_takes_so_many_tools() {
+    let (home, _) = Home::with_brain().await;
+    home.creates(&shell()).await.unwrap();
+    let turn = home.turn(1, 1);
+    let of = |program: &str| BrainStart {
+        program: program.to_owned(),
+        ..starting()
+    };
+    for (program, reason) in [("shell", "program_no_brain"), ("none", "program_not_found")] {
+        let no = home.thinks(&turn, of(program)).await.unwrap_err();
+        assert_eq!(no.reason.as_str(), reason);
+    }
+    let mut start = starting();
+    start.tools[0].description = "x".repeat(16_385);
+    let no = home.thinks(&turn, start).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "brain_tools_too_large");
+    assert!(home.backends.running().is_empty());
+}
+
+// --- At rest ---
+
+/// One that rests is ended in its time, and sooner than one that has
+/// something running.
+#[tokio::test(start_paused = true)]
+async fn a_brain_at_rest_is_ended_in_its_time() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let work = TurnId::mint(1, [1; 10]).to_string();
+    for (on, least, most) in [(false, 1, 4), (true, 200, 260)] {
+        let turn = home.turn(1, 1);
+        let mut brain = home.thinks(&turn, starting()).await.unwrap();
+        brain.post(saying("p", "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        let running = home.backends.until_running(1).await;
+        if on {
+            let lines = vec![json!({ "t": "background", "on": ["npm run dev"] })];
+            FakeBrain::says(&home.backends, &running[0].0, &work, lines);
+            assert_eq!(hears(&mut brain).await, "goes on with npm run dev");
+            assert_eq!(brain.background(), ["npm run dev"]);
+        }
+        let since = tokio::time::Instant::now();
+        assert_eq!(brain.rest().await, None);
+        home.backends.until_running(0).await;
+        let rested = since.elapsed();
+        assert!(
+            rested > MINUTE * least && rested < MINUTE * most,
+            "{on}: {rested:?}"
+        );
+        assert_eq!(
+            home.stands().await.1.unwrap(),
+            "Nobody used it for a long time."
+        );
+    }
+}
+
+/// It began something by itself, as it rests or just before: whoever waits
+/// for that is told once, and the turn that goes on with it hears of it.
+#[tokio::test]
+async fn a_brain_that_wakes_is_told_of_and_goes_on() {
+    for rests_first in [true, false] {
+        let (home, _) = Home::with_brain().await;
+        let _speaks = home.speaks();
+        let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+        brain.post(saying("p", "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        let (process, _) = home.backends.running().remove(0);
+        let woke = vec![json!({ "t": "woke" })];
+        if rests_first {
+            assert_eq!(brain.rest().await, None);
+            FakeBrain::says(&home.backends, &process, "", woke);
+        } else {
+            FakeBrain::says(&home.backends, &process, "", woke);
+            assert_eq!(hears(&mut brain).await, "woke");
+            assert_eq!(brain.rest().await, None);
+        }
+        let woke = home.opus.programs().woke().await;
+        assert_eq!(
+            (woke.person, &*woke.program, woke.thread),
+            (home.me, "thinker", thread(1))
+        );
+        let turn = home.turn(2, 1);
+        let mut brain = home
+            .thinks(&turn, going_on("session-1", &[]))
+            .await
+            .unwrap();
+        if rests_first {
+            assert_eq!(hears(&mut brain).await, "woke");
+        }
+        assert_eq!(home.backends.running().len(), 1);
+    }
+}
+
+/// Whatever a program was started with that changed since is another start:
+/// its person's packs, whom it is signed in as, and its own session.
+#[tokio::test]
+async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
+    let kept = Arc::new(packs::Kept::default());
+    let home = Home::with(kept.clone()).await;
+    let program = FakeBrain::plays(&home.backends, COMMAND);
+    home.backends.plays("the-shell", || echoes);
+    home.with_files().await;
+    home.creates(&thinker()).await.unwrap();
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    // What changes, whether it goes to rest, and how often the next turn has
+    // it started anew.
+    for (at, (changes, rests, starts)) in [
+        ("nothing", true, 0),
+        ("packs", true, 1),
+        ("nothing", true, 0),
+        ("terminal", true, 1),
+        ("terminal before", false, 1),
+        // It began while somebody was there, who left it since.
+        ("nothing", false, 1),
+        ("nothing", true, 0),
+        ("session", true, 1),
+        ("nothing", true, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        brain.post(saying(&format!("p{at}"), "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        // Someone can be at the program's terminal already as it rests.
+        let terminal = match changes {
+            "terminal before" => Some(home.opens("thinker").await.unwrap()),
+            _ => None,
+        };
+        assert_eq!(brain.rest().await.is_none(), rests, "{at}: {changes}");
+        match changes {
+            "packs" => kept.has(vec![home.mounts("sums/SKILL.md", packs::SKILL)]),
+            "terminal" => {
+                let terminal = home.opens("thinker").await.unwrap();
+                home.closes("thinker", terminal).await.unwrap();
+            }
+            "session" => {
+                let (by, programs) = (home.asking().await, home.opus.programs());
+                let forgot = programs.forgets(&by, "thinker", "session-1").await;
+                assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
+            }
+            _ => {}
+        }
+        let before = program.heard("start").len();
+        let turn = home.turn(at as u8 + 2, 1);
+        brain = home
+            .thinks(&turn, going_on("session-1", &[]))
+            .await
+            .unwrap();
+        assert_eq!(
+            program.heard("start").len() - before,
+            starts,
+            "{at}: {changes}"
+        );
+        if let Some(terminal) = terminal {
+            home.closes("thinker", terminal).await.unwrap();
+        }
+    }
+}
+
+/// Whatever a program begins with can change while a brain of it is at work,
+/// and that is no brain to go on with then: it does not go to rest.
+#[tokio::test]
+async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let (by, programs) = (home.asking().await, home.opus.programs());
+    // Somebody is at its terminal all along.
+    let terminal = home.opens("thinker").await.unwrap();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    for (at, (changes, rests, starts)) in [
+        ("nothing", true, 0),
+        ("typing", false, 1),
+        ("forgetting", false, 1),
+        ("updating", false, 1),
+        ("nothing", true, 0),
+        // What was typed before it began can do its work only now.
+        ("showing", false, 1),
+        ("nothing", true, 0),
+        ("typing at rest", true, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let changed = async {
+            match changes {
+                "forgetting" => {
+                    let forgot = programs.forgets(&by, "thinker", "session-1").await;
+                    assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
+                }
+                "updating" => assert!(programs.updates(&by, "thinker").await.is_ok()),
+                "showing" => {
+                    let mut shown = home.watches("thinker", terminal, None).await.unwrap();
+                    assert!(shows(&mut shown).await.contains("hello"));
+                }
+                "nothing" => {}
+                _ => home.types("thinker", terminal, "login").await.unwrap(),
+            }
+        };
+        let mut changed = Some(changed);
+        if changes != "typing at rest" {
+            changed.take().unwrap().await;
+        }
+        brain.post(saying(&format!("p{at}"), "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        assert_eq!(brain.rest().await.is_none(), rests, "{at}: {changes}");
+        if let Some(changed) = changed {
+            changed.await;
+        }
+        let before = program.heard("start").len();
+        let turn = home.turn(at as u8 + 2, 1);
+        brain = home
+            .thinks(&turn, going_on("session-1", &[]))
+            .await
+            .unwrap();
+        let started = program.heard("start").len() - before;
+        assert_eq!(started, starts, "{at}: {changes}");
+    }
+}
+
+// --- What a program is asked once ---
+
+#[tokio::test]
+async fn a_program_is_asked_its_models_its_status_and_to_forget() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let (op, programs) = (home.asking().await, home.opus.programs());
+    let BrainAnswer::Answered(models) = programs.models(&op, "thinker").await.unwrap() else {
+        panic!("it has models");
+    };
+    assert_eq!((&*models.models[0].id, models.access.len()), ("large", 1));
+    let BrainAnswer::Answered(status) = programs.status(&op, "thinker").await.unwrap() else {
+        panic!("it says how it stands");
+    };
+    assert!(status.updates && !status.installs);
+    let forgot = programs.forgets(&op, "thinker", "session-1").await;
+    assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
+    assert_eq!(program.heard("forget")[0]["session"], "session-1");
+    // Each was a process of its own, and is gone.
+    home.backends.until_running(0).await;
+    let no = programs.models(&op, "none").await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "program_not_found");
+}
+
+/// What rests has the program as it was, so the next turn starts anew.
+#[tokio::test]
+async fn an_update_ends_what_rests_of_the_program() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p", "Hi.")).await.unwrap();
+    hears(&mut brain).await;
+    hears(&mut brain).await;
+    brain.rest().await;
+    let op = home.asking().await;
+    let updated = home.opus.programs().updates(&op, "thinker").await;
+    let changed = BrainUpdated::Changed {
+        before: Some("1.2.3".to_owned()),
+        now: Some("1.3.0".to_owned()),
+    };
+    assert_eq!(updated, Ok(BrainAnswer::Answered(changed)));
+    home.backends.until_running(0).await;
+    let brain = home
+        .thinks(&home.turn(2, 1), going_on("session-1", &[]))
+        .await;
+    assert!(!brain.unwrap().began().fresh);
+    assert_eq!(program.heard("start").len(), 2);
+}
+
+/// An update or a removal nobody heard the end of may have been done, and a
+/// question never was.
+#[tokio::test(start_paused = true)]
+async fn a_program_that_does_not_answer_is_asked_nothing_again() {
+    let (home, program) = Home::thinking(|_| Some(Vec::new())).await;
+    let _speaks = home.speaks();
+    let op = home.asking().await;
+    let programs = home.opus.programs();
+    let no = programs.models(&op, "thinker").await.unwrap_err();
+    assert_eq!(no.class, Class::Timeout);
+    let no = programs.updates(&op, "thinker").await.unwrap_err();
+    assert_eq!(no.class, Class::Uncertain);
+    // It said nothing twice, which holds the next start back.
+    home.clock.advance_ms(2_000);
+    let no = programs.forgets(&op, "thinker", "session-1").await;
+    assert_eq!(no.unwrap_err().class, Class::Uncertain);
+    assert_eq!(program.told().len(), 3);
+}

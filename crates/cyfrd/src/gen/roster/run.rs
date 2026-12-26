@@ -10,6 +10,26 @@ pub(super) mod run {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::opus::ops::RunHandlers> = owners.opus.clone();
         table
+            .operation::<
+                ::opus::ops::RunGet,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.get(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::RunList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::opus::ops::RunStart,
             >(
@@ -28,9 +48,33 @@ pub(super) mod run {
                     }
                 },
             );
+        table
+            .operation::<
+                ::opus::ops::RunStop,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.stop(call).await })
+                }
+            });
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
+                    ::opus::ops::RunEvents,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.events(grant, after).await })
+                });
+        }
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::opus::ops::RunGet>().await;
+        held.operation::<::opus::ops::RunList>().await;
         held.operation::<::opus::ops::RunStart>().await;
+        held.operation::<::opus::ops::RunStop>().await;
+        held.stream::<::opus::ops::RunEvents>().await;
     }
 }

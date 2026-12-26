@@ -66,7 +66,7 @@ use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
 pub use consumers::{
     ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
-    ProgramSessionEnded, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
+    ProgramSessionEnded, ProgramVersion, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
 };
 pub use custody::{
     Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,
@@ -88,7 +88,9 @@ pub use gate::{
     unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
-pub use people::{ATHANOR_MADE, Challenge, NewSession, People, SessionToken, SignInAnswer};
+pub use people::{
+    ATHANOR_MADE, AthanorMade, Challenge, NewSession, People, SessionToken, SignInAnswer,
+};
 pub use ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
@@ -118,6 +120,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         <frame_requests::FrameCalls as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
         <consumers::EntryChanges as arca::Consumer>::SPEC,
+        <consumers::EndedWork as arca::Consumer>::SPEC,
     ]);
 
 /// What every part of Sanctum reads and mints with.
@@ -392,6 +395,7 @@ impl Sanctum {
             core: self.core.clone(),
         });
         self.consumes(consumers::EntryChanges::of(self));
+        self.consumes(consumers::EndedWork::of(self));
         let core = self.core.clone();
         let sweeps = move |token| -> BoxFuture<'static, Exit> {
             Box::pin(purge::sweeps(core.clone(), token))

@@ -152,21 +152,13 @@ fn the_catalog_signs_for_what_the_table_names_and_nothing_else() {
         let row = signed.get(name).map(|(row, _)| *row);
         assert_eq!(op.fresh.as_deref(), row, "{name}");
     }
-    // An operation the table names and no family has yet is one of these,
-    // and of no other name: a row is of an operation that is, or is to be.
+    // Every operation the table names is one that is.
     let awaited: BTreeSet<&str> = signed
         .keys()
         .copied()
         .filter(|name| !declared.contains_key(name))
         .collect();
-    let expected = [
-        "program.create",
-        "program.update",
-        "toolserver.create",
-        "toolserver.update",
-        "webhook.create",
-    ];
-    assert_eq!(awaited, expected.into());
+    assert_eq!(awaited, BTreeSet::new());
 }
 
 /// What the kernel alone sends or reads is declared so, wherever the

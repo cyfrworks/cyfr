@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+use prima::task::BoxFuture;
+use prima::{Refusal, Seq};
+use sanctum::{Admitted, Event, Grant, Source};
+
+use crate::Opus;
+use crate::ops::{
+    FeedDelete, FeedDeleteAnswer, FeedHandlers, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer,
+    FeedValues, feed,
+};
+
+impl FeedHandlers for Opus {
+    fn delete(
+        &self,
+        call: Admitted<FeedDelete>,
+    ) -> BoxFuture<'_, Result<FeedDeleteAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().delete(call).await })
+    }
+
+    fn list(&self, call: Admitted<FeedList>) -> BoxFuture<'_, Result<FeedListAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().list(call).await })
+    }
+
+    fn set(&self, call: Admitted<FeedSet>) -> BoxFuture<'_, Result<FeedSetAnswer, Refusal>> {
+        Box::pin(async move { self.feeds().set(call).await })
+    }
+
+    fn values(
+        &self,
+        grant: Grant<FeedValues>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<feed::Value>>, Refusal>> {
+        Box::pin(async move { self.feeds().values(grant, after).await })
+    }
+}

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+use prima::task::BoxFuture;
+use prima::{Refusal, Seq};
+use sanctum::{Admitted, Event, Grant, Repeat, Source};
+
+use crate::ops::{
+    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramHandlers,
+    ProgramList, ProgramListAnswer, ProgramOutput, ProgramSession, ProgramSessionAnswer,
+    ProgramUpdate, ProgramUpdateAnswer, program,
+};
+use crate::{Acted, Opus, Programs};
+
+impl From<Acted> for ProgramSessionAnswer {
+    fn from(acted: Acted) -> Self {
+        match acted {
+            Acted::Opened(session) => Self::Opened {
+                session: session.to_string(),
+            },
+            Acted::Done(session) => Self::Done {
+                session: session.to_string(),
+            },
+        }
+    }
+}
+
+impl ProgramHandlers for Opus {
+    fn create(
+        &self,
+        call: Admitted<ProgramCreate>,
+    ) -> BoxFuture<'_, Result<ProgramCreateAnswer, Refusal>> {
+        Box::pin(async move {
+            let made = self.programs().create(call).await?;
+            Ok(ProgramCreateAnswer::Created(made))
+        })
+    }
+
+    fn create_repeat(
+        &self,
+        call: Repeat<ProgramCreate>,
+    ) -> BoxFuture<'_, Result<ProgramCreateAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let made = Programs::changed(&call.read(tx)?, &call)?;
+            Ok(ProgramCreateAnswer::Created(made))
+        }))
+    }
+
+    fn delete(
+        &self,
+        call: Admitted<ProgramDelete>,
+    ) -> BoxFuture<'_, Result<ProgramDeleteAnswer, Refusal>> {
+        Box::pin(async move {
+            let program = self.programs().delete(call).await?;
+            Ok(ProgramDeleteAnswer::Deleted { program })
+        })
+    }
+
+    fn list(
+        &self,
+        call: Admitted<ProgramList>,
+    ) -> BoxFuture<'_, Result<ProgramListAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let programs = Programs::listed(&tx.athanor(&call.enter(tx)?))?;
+            Ok(ProgramListAnswer::Programs { programs })
+        }))
+    }
+
+    fn session(
+        &self,
+        call: Admitted<ProgramSession>,
+    ) -> BoxFuture<'_, Result<ProgramSessionAnswer, Refusal>> {
+        Box::pin(async move { Ok(self.programs().act(call).await?.into()) })
+    }
+
+    fn session_repeat(
+        &self,
+        call: Repeat<ProgramSession>,
+    ) -> BoxFuture<'_, Result<ProgramSessionAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let opened = Programs::opened(&call.read(tx)?, &call)?;
+            Ok(Acted::Opened(opened).into())
+        }))
+    }
+
+    fn update(
+        &self,
+        call: Admitted<ProgramUpdate>,
+    ) -> BoxFuture<'_, Result<ProgramUpdateAnswer, Refusal>> {
+        Box::pin(async move {
+            let made = self.programs().update(call).await?;
+            Ok(ProgramUpdateAnswer::Updated(made))
+        })
+    }
+
+    fn update_repeat(
+        &self,
+        call: Repeat<ProgramUpdate>,
+    ) -> BoxFuture<'_, Result<ProgramUpdateAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let made = Programs::changed(&call.read(tx)?, &call)?;
+            Ok(ProgramUpdateAnswer::Updated(made))
+        }))
+    }
+
+    fn output(
+        &self,
+        grant: Grant<ProgramOutput>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<program::Written>>, Refusal>> {
+        Box::pin(async move { self.programs().output(grant, after).await })
+    }
+}

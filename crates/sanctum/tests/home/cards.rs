@@ -305,6 +305,19 @@ fn kinds() -> Vec<Kind> {
             caller: "Your Aqua",
             about: "Use send of Mail",
         },
+        Kind {
+            made: tool(Some("Mail"), "send"),
+            of_turn: false,
+            card: line(CardLine::Tool, "Use a tool"),
+            shown: vec![
+                ("Asked by", REAGENT, false),
+                ("Tool", "send", true),
+                ("Server", "Mail", false),
+            ],
+            line: "tool",
+            caller: REAGENT,
+            about: "Use send of Mail",
+        },
     ]
 }
 
@@ -429,6 +442,56 @@ async fn what_is_allowed_once_of_any_kind_is_its_askers_and_lapses() {
     }
 }
 
+/// A yes that was used, or that nobody used in its time, is told from a no
+/// by whoever asked, so that the same thing again is asked about again and a
+/// no is not.
+#[tokio::test]
+async fn a_yes_that_is_used_up_is_no_no() {
+    let (home, me) = home_that_asks().await;
+    for (nth, kind) in (0_u64..).zip(kinds()) {
+        let on = kind.line;
+        let line = |number: u64| {
+            let line = asks(&me, 100 * nth + number, "code", kind.made.clone());
+            if kind.of_turn { step(line) } else { line }
+        };
+        let is_used_up = async |number: u64| {
+            let (cards, line) = (home.sanctum.cards(), line(number));
+            let asked = home
+                .sanctum
+                .store()
+                .read(move |tx| cards.is_used_up(tx, line.by, line.fence, line.number));
+            asked.await.unwrap()
+        };
+        assert!(!is_used_up(1).await, "{on}: nobody asked");
+        let card = asked_card(home.checks(line(1)).await);
+        assert!(!is_used_up(1).await, "{on}: nobody answered");
+        answer(home.says(&me, card, "allow_once").await);
+        assert!(!is_used_up(1).await, "{on}: it may be done");
+        assert!(is_allowed(&home.checks(line(1)).await), "{on}");
+        assert!(is_used_up(1).await, "{on}: it was done");
+
+        home.asked_and(&me, line(2), "allow_once").await;
+        home.clock.advance_ms(2 * MINUTE_MS);
+        assert!(is_used_up(2).await, "{on}: its time is up");
+        home.asked_and(&me, line(3), "deny").await;
+        assert_eq!(refused(home.checks(line(3)).await), "line_denied");
+        assert!(!is_used_up(3).await, "{on}: it was refused");
+
+        // For good it is the standing answer that lets it on, under whichever
+        // number it is asked about, until that is taken back.
+        home.asked_and(&me, line(4), "allow_always").await;
+        assert!(is_used_up(4).await, "{on}: it is a standing answer");
+        assert!(is_allowed(&home.checks(line(5)).await), "{on}");
+        assert!(!is_used_up(5).await, "{on}: nobody was asked");
+        for stands in home.stands(&me).await {
+            answer(home.forget(&me, stands["answer"].as_str().unwrap()).await);
+        }
+        let again = asked_card(home.checks(line(5)).await);
+        answer(home.says(&me, again, "deny").await);
+        assert!(!is_used_up(5).await, "{on}: it was refused");
+    }
+}
+
 /// An answer that is taken back allows nothing from that commit on: neither
 /// the call it was given for, if that was not made yet, nor what was allowed
 /// once of the same.
@@ -469,7 +532,7 @@ async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
 }
 
 /// A secret is shown to the attempt that asks and to no other, a reagent
-/// asks only as it runs, and a tool is a turn's.
+/// asks only as it runs, and the home's own operations are a turn's tools.
 #[tokio::test]
 async fn a_line_is_asked_by_what_may_ask_it() {
     let (home, me) = home_that_asks().await;
@@ -1149,7 +1212,9 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
 async fn no_other_answer_is_for_any_caller() {
     let (home, me) = home_that_asks().await;
     for (number, kind) in (1..).zip(kinds()) {
-        let line = asks(&me, number, "code", kind.made);
+        // A turn's code and a run's are never the same one.
+        let by = if kind.of_turn { "aqua" } else { "code" };
+        let line = asks(&me, number, by, kind.made);
         let line = if kind.of_turn { step(line) } else { line };
         home.asked_and(&me, line, "allow_always").await;
         home.clock.advance_ms(1);

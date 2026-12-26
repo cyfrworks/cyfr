@@ -1,0 +1,484 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The runs a run starts, and what each may do to the other.
+
+use opus::Origin;
+use opus::testkit::starts;
+use prima::json::Value;
+use prima::locus::authority::Authority;
+use prima::locus::worker::Assignment;
+use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
+
+use super::*;
+
+pub(super) const PARENT: &str = "r:local.parent";
+const CHILD: &str = "r:local.child:1.0.0";
+
+/// A home whose first person holds a reagent that may start another, and
+/// itself, and what reads and writes their files.
+pub(super) async fn family(lines: Vec<LineAnswer>) -> (Home, Worker) {
+    let (home, worker) = home(lines, FakeCustody::default()).await;
+    let limits =
+        json!({ "limits": { "timeout": "2m", "rate_limit": { "requests": 7, "window": "1m" } } });
+    home.holds_reagent(
+        "child",
+        json!({ "caps": {
+            "limits": limits["limits"],
+            "storage": { "paths": ["data/"], "actions": ["read", "write"] },
+        }}),
+    )
+    .await;
+    home.holds_reagent(
+        "parent",
+        json!({
+            "caps": { "limits": { "timeout": "1m" } },
+            "dependencies": { "static": [CHILD, "r:local.parent:1.0.0", "r:local.gone:1.0.0"] },
+        }),
+    )
+    .await;
+    (home, worker)
+}
+
+pub(super) fn asks_for(key: &str, reference: &str) -> String {
+    format!(
+        r#"{{"args":{{"n":1}},"child_key":"{key}","function":"api#go","need":null,"reference":"{reference}"}}"#
+    )
+}
+
+/// The child `runner` starts under `key`, and its own runner.
+pub(super) async fn child(
+    runner: &mut Runner,
+    key: &str,
+    reference: &str,
+) -> (RunId, Assignment, Runner) {
+    let answer = runner
+        .call(Callback::AdmitChild, &asks_for(key, reference))
+        .await;
+    let (assignment, child) = runner.child(&answer.ok());
+    (id_of(&assignment), assignment, child)
+}
+
+fn id_of(assignment: &Assignment) -> RunId {
+    let (_, id) = assignment.attempt.execution_id.split_once('/').unwrap();
+    RunId::parse(id).unwrap()
+}
+
+/// What a guest is told a call was refused for.
+pub(super) fn guest(reply: Reply) -> String {
+    let (error, fields) = reply.refused();
+    assert_eq!(error, "guest_error", "{fields}");
+    let kind = value(&fields);
+    kind.get("type").unwrap().as_text().unwrap().to_owned()
+}
+
+fn released(key: &str) -> String {
+    format!(r#"{{"child_key":"{key}"}}"#)
+}
+
+const RATE: &str = r#"{"bucket":"b"}"#;
+
+#[tokio::test]
+async fn a_child_is_a_run_of_its_own_under_the_one_that_asked() {
+    let (home, mut worker) = family(vec![]).await;
+    let (parent, given, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let answer = runner
+        .call(Callback::AdmitChild, &asks_for("ck_1", CHILD))
+        .await
+        .ok();
+    assert_eq!(
+        answer.get("input").unwrap().as_text(),
+        Some(r#"{"args":{"n":1},"function":"api#go"}"#)
+    );
+    let (assignment, mut child) = runner.child(&answer);
+    let id = id_of(&assignment);
+
+    // It is told where it stands: under the run that asked, in its tree, on
+    // its runner's own service, and stopped no later than it.
+    let above = &given.assignment;
+    assert_eq!(
+        assignment.parent_execution_id.as_deref(),
+        Some(above.attempt.execution_id.as_str())
+    );
+    assert_eq!(assignment.root_execution_id, above.attempt.execution_id);
+    assert_eq!(assignment.boot, above.boot);
+    assert_eq!(assignment.member, above.member);
+    assert_eq!(assignment.attempt.service, above.attempt.service);
+    assert_eq!(assignment.actor, above.actor);
+    assert_eq!(assignment.timeout_ms, 120_000);
+    assert_eq!(assignment.deadline, above.deadline);
+    assert_eq!(assignment.reagent.reference, CHILD);
+    let authority = Authority::read(&assignment.authority).unwrap();
+    assert_eq!(authority.node.as_deref(), Some("r:local.child"));
+    assert_eq!(authority.limits.rate_requests, 7);
+    let chain = assignment.authority.get("chain").unwrap();
+    assert_eq!(chain, &value(r#"["r:local.parent","r:local.child"]"#));
+    assert_eq!(assignment.authority.get("depth"), Some(&value("1")));
+    // Its token is this home's, and a runner that claims it is its own.
+    let signed = prima::locus::worker::Token::from_wire(
+        answer
+            .get("assignment")
+            .unwrap()
+            .as_text()
+            .unwrap()
+            .to_owned(),
+    );
+    let key = crate::support::root().assign_key();
+    assert_eq!(
+        Assignment::verify(&signed, &key, crate::support::now_ms()),
+        Ok(assignment)
+    );
+
+    let view = home.run(id).await.unwrap();
+    assert_eq!(
+        (view.parent, view.origin),
+        (Some(parent), Origin::Interactive)
+    );
+    assert_eq!(view.state, RunState::Running);
+    assert_eq!(view.entry.to_string(), CHILD);
+    assert_eq!(
+        view.read_scopes,
+        ScopeSet::from_iter([ScopeId::Athanor(home.athanor)])
+    );
+    assert!(home.holds(id).await);
+    // The worker service is not asked to start it: it runs beside its parent.
+    assert!(worker.started.try_recv().is_err());
+
+    // It calls under its own keys, without a claim, and holds its own lease.
+    assert_eq!(
+        child.call(Callback::TakeRate, RATE).await.ok(),
+        value("true")
+    );
+    let digest = &home.run(id).await.unwrap().entry;
+    assert_eq!(digest.to_string(), CHILD);
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, child.attempt.attempt);
+    child.call(Callback::Renew, &renew).await.ok();
+    // And nothing under its parent's: they are another attempt's.
+    let mut fields = child.fields();
+    fields.attempt = runner.attempt.clone();
+    let forged = child
+        .call_as(Callback::TakeRate, RATE, fields, |_| {})
+        .await;
+    let plain = Reply::Plain(401, r#"{"v":4,"error":"bad_mac"}"#.to_owned());
+    assert_eq!(forged, plain);
+}
+
+#[tokio::test]
+async fn a_repeat_under_a_child_s_key_is_that_child_and_another_call_under_it_is_none() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (id, first, mut own) = child(&mut runner, "ck_1", CHILD).await;
+    let (again, second, _) = child(&mut runner, "ck_1", CHILD).await;
+    assert_eq!((id, &first.attempt), (again, &second.attempt));
+    assert_eq!(first.deadline, second.deadline);
+    // It took one place of the tree, whatever it was asked: seven are left.
+    for n in 2..=8 {
+        child(&mut runner, &format!("ck_{n}"), CHILD).await;
+    }
+    let full = asks_for("ck_9", CHILD);
+    assert_eq!(
+        guest(runner.call(Callback::AdmitChild, &full).await),
+        "resource_limit"
+    );
+
+    let other = asks_for("ck_1", CHILD).replace(r#""n":1"#, r#""n":2"#);
+    assert_eq!(
+        guest(runner.call(Callback::AdmitChild, &other).await),
+        "invalid_request"
+    );
+    let other = asks_for("ck_1", "r:local.parent:1.0.0");
+    assert_eq!(
+        guest(runner.call(Callback::AdmitChild, &other).await),
+        "invalid_request"
+    );
+
+    // Once it has ended its key names nothing that runs.
+    own.call(Callback::Complete, &completed(&own, 200))
+        .await
+        .ok();
+    let over = runner
+        .call(Callback::AdmitChild, &asks_for("ck_1", CHILD))
+        .await;
+    assert_eq!(over.refused().0, "lost");
+}
+
+#[tokio::test]
+async fn two_that_ask_at_once_under_one_key_are_handed_one_child() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, started, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let mut beside = Runner::of(&home.opus, &started, "run_one");
+    let asked = asks_for("ck_1", CHILD);
+    let (one, other) = tokio::join!(
+        runner.call(Callback::AdmitChild, &asked),
+        beside.call(Callback::AdmitChild, &asked)
+    );
+    let ids = [one, other].map(|reply| id_of(&runner.child(&reply.ok()).0));
+    assert_eq!(ids[0], ids[1]);
+}
+
+#[tokio::test]
+async fn a_child_the_manifest_does_not_name_is_refused_and_the_refusal_is_told() {
+    let (home, mut worker) = family(vec![]).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let mut refused = async |args: String| guest(runner.call(Callback::AdmitChild, &args).await);
+    // One its person holds, and one at another version than is named.
+    for undeclared in [
+        "r:local.http:2.0.4",
+        "r:local.child:1.0.1",
+        "t:local.canvas:0.15.6",
+    ] {
+        assert_eq!(refused(asks_for("ck_1", undeclared)).await, "tool_denied");
+    }
+    assert_eq!(
+        home.events(run).await,
+        vec![value(r#"{"denied":"child_undeclared"}"#); 3]
+    );
+    // One it names that its person does not hold.
+    assert_eq!(
+        refused(asks_for("ck_1", "r:local.gone:1.0.0")).await,
+        "dispatch_error"
+    );
+    let own = asks_for("ck_1", CHILD);
+    for malformed in [
+        asks_for("ck_1", "r:local.child"),
+        asks_for("ck_1", "child"),
+        own.replace("api#go", "go"),
+        own.replace(r#"{"n":1}"#, "[1]"),
+        own.replace(r#""need":null"#, r#""need":"source""#),
+    ] {
+        assert_eq!(refused(malformed).await, "invalid_request");
+    }
+    // None of them took anything: the tree may start as many as before.
+    for n in 1..=8 {
+        child(&mut runner, &format!("ck_{n}"), CHILD).await;
+    }
+}
+
+#[tokio::test]
+async fn a_ninth_level_is_not_reached() {
+    let (home, mut worker) = family(vec![]).await;
+    let (root, _, runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let itself = "r:local.parent:1.0.0";
+    let mut line = vec![(root, runner)];
+    for depth in 1..=8u64 {
+        let (_, above) = line.last_mut().unwrap();
+        let (id, assignment, own) = child(above, "ck", itself).await;
+        assert_eq!(assignment.authority.get("depth"), Some(&Value::from(depth)));
+        let chain = assignment.authority.get("chain").unwrap();
+        assert_eq!(chain.as_list().unwrap().len() as u64, depth + 1);
+        line.push((id, own));
+    }
+    let (_, deepest) = line.last_mut().unwrap();
+    let deeper = asks_for("ck", itself);
+    let deeper = deepest.call(Callback::AdmitChild, &deeper).await;
+    // It is told that it is too deep, and not that too many are open, which
+    // is so of any that is as deep as this.
+    let (error, told) = deeper.refused();
+    assert_eq!(error, "guest_error");
+    assert!(
+        told.contains("resource_limit") && told.contains("so deep"),
+        "{told}"
+    );
+
+    // All of them end with the first, each said to have been stopped, and
+    // none is answered anything more.
+    home.stop(root).await;
+    for (id, runner) in &mut line {
+        assert_eq!(
+            home.run(*id).await.unwrap().state,
+            RunState::Ended(RunEnd::Stopped)
+        );
+        assert_eq!(
+            runner.call(Callback::TakeRate, RATE).await.refused().0,
+            "ended"
+        );
+        assert!(!home.holds(*id).await);
+    }
+}
+
+#[tokio::test]
+async fn what_a_tree_may_start_is_spent_by_every_run_of_it() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut root) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (_, _, mut below) = child(&mut root, "mid", "r:local.parent:1.0.0").await;
+    // Seven more at once, wherever in the tree they are asked for.
+    let mut open = Vec::new();
+    for n in 0..7 {
+        let by = if n % 2 == 0 { &mut root } else { &mut below };
+        open.push(child(by, &format!("ck_{n}"), CHILD).await.2);
+    }
+    for by in [&mut root, &mut below] {
+        let more = asks_for("more", CHILD);
+        let more = by.call(Callback::AdmitChild, &more).await;
+        assert_eq!(guest(more), "resource_limit");
+    }
+    // One that ends makes room for one, until the tree has started all it may.
+    for n in 7..63 {
+        let mut ended = open.pop().unwrap();
+        ended
+            .call(Callback::Complete, &completed(&ended, 200))
+            .await
+            .ok();
+        let by = if n % 2 == 0 { &mut root } else { &mut below };
+        open.push(child(by, &format!("ck_{n}"), CHILD).await.2);
+    }
+    let mut last = open.pop().unwrap();
+    last.call(Callback::Complete, &completed(&last, 200))
+        .await
+        .ok();
+    let over = asks_for("over", CHILD);
+    let spent = root.call(Callback::AdmitChild, &over).await;
+    assert_eq!(guest(spent), "resource_limit");
+}
+
+#[tokio::test]
+async fn a_child_that_is_given_back_ends_and_makes_room() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (id, _, mut own) = child(&mut runner, "ck_1", CHILD).await;
+    for _ in 0..2 {
+        // The same again is as harmless as the first.
+        let back = runner.call(Callback::ReleaseChild, &released("ck_1")).await;
+        assert_eq!(back.ok(), value("true"));
+    }
+    let state = home.run(id).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "child_given_back"),
+        "{state:?}"
+    );
+    assert_eq!(
+        own.call(Callback::TakeRate, RATE).await.refused().0,
+        "ended"
+    );
+    for n in 2..=9 {
+        child(&mut runner, &format!("ck_{n}"), CHILD).await;
+    }
+
+    // Another run names none of them: a key is its own attempt's.
+    let (_, _, mut stranger) = attached(&home, &mut worker, PARENT, "api#go").await;
+    for key in ["ck_2", "nothing"] {
+        let taken = stranger.call(Callback::ReleaseChild, &released(key)).await;
+        assert_eq!(taken.refused().0, "lost");
+    }
+    let its_own = child(&mut stranger, "ck_2", CHILD).await.0;
+    assert_eq!(home.run(its_own).await.unwrap().state, RunState::Running);
+}
+
+/// The runner hands a parent its child's result once the home has answered
+/// the child's close: whatever the child read is the parent's by then.
+#[tokio::test]
+async fn a_parent_has_read_what_its_child_read_before_it_is_handed_its_result() {
+    let (home, mut worker) = family(vec![LineAnswer::Allow; 4]).await;
+    let (parent, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let own = ScopeId::Athanor(home.athanor);
+    let [studio, pair] = [1, 2].map(|n| ScopeId::Shared(SharedThreadId::mint(1, [n; 10])));
+    let scopes = async |run| home.run(run).await.unwrap().read_scopes;
+    home.papers.has(
+        home.athanor,
+        "data/studio.md",
+        b"of the studio",
+        ScopeSet::from_iter([studio]),
+    );
+    home.papers.has(
+        home.athanor,
+        "data/pair.md",
+        b"of the pair",
+        ScopeSet::from_iter([pair]),
+    );
+    let read = |path: &str| format!(r#"{{"action":"read","ask_no":1,"path":"{path}"}}"#);
+
+    let (first, _, mut one) = child(&mut runner, "ck_1", CHILD).await;
+    one.call(Callback::Storage, &read("data/studio.md"))
+        .await
+        .ok();
+    assert_eq!(scopes(first).await, ScopeSet::from_iter([own, studio]));
+    assert_eq!(scopes(parent).await, ScopeSet::from_iter([own]));
+    one.call(Callback::Complete, &completed(&one, 200))
+        .await
+        .ok();
+    assert_eq!(scopes(parent).await, ScopeSet::from_iter([own, studio]));
+
+    // Why one failed is handed on too, and one started after it is started
+    // with all its parent has read.
+    let (second, _, mut other) = child(&mut runner, "ck_2", CHILD).await;
+    assert_eq!(scopes(second).await, ScopeSet::from_iter([own, studio]));
+    other
+        .call(Callback::Storage, &read("data/pair.md"))
+        .await
+        .ok();
+    let failed = completed(&other, 200)
+        .replace(
+            r#""output":{"ok":{"status":200}}"#,
+            r#""abandoned":false,"error":"boom""#,
+        )
+        .replace("completed", "failed");
+    assert_eq!(
+        other.call(Callback::Fail, &failed).await.ok(),
+        value(r#""boom""#)
+    );
+    assert_eq!(
+        scopes(parent).await,
+        ScopeSet::from_iter([own, studio, pair])
+    );
+}
+
+#[tokio::test]
+async fn a_child_ends_when_the_run_that_asked_does_however_that_ends() {
+    let (home, mut worker) = family(vec![]).await;
+    for closes in [true, false] {
+        let (parent, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+        let (id, _, mut own) = child(&mut runner, "ck_1", CHILD).await;
+        if closes {
+            runner
+                .call(Callback::Complete, &completed(&runner, 200))
+                .await
+                .ok();
+        } else {
+            let exited = format!(
+                r#"{{"attempts":["{}"],"member":"{}","runner":"run_one"}}"#,
+                runner.attempt.attempt, runner.member
+            );
+            report(&home.opus, Callback::RunnerExited, &exited).await;
+        }
+        assert!(matches!(
+            home.run(parent).await.unwrap().state,
+            RunState::Ended(_)
+        ));
+        assert_eq!(
+            home.run(id).await.unwrap().state,
+            RunState::Ended(RunEnd::Stopped)
+        );
+        let late = own.call(Callback::Complete, &completed(&own, 200)).await;
+        assert_eq!(late.refused().0, "ended");
+        let nobody = runner
+            .call(Callback::AdmitChild, &asks_for("ck_2", CHILD))
+            .await;
+        assert_eq!(nobody.refused().0, "ended");
+    }
+    // One whose own time is up ends alone.
+    let (parent, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    home.clock.advance_ms(100_000);
+    let (id, _, _own) = child(&mut runner, "ck_1", CHILD).await;
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, runner.attempt.attempt);
+    home.clock.advance_ms(70_000);
+    runner.call(Callback::Renew, &renew).await.ok();
+    home.clock.advance_ms(110_000);
+    home.tends().await;
+    assert!(expired(&home, id).await);
+    assert_eq!(home.run(parent).await.unwrap().state, RunState::Running);
+}
+
+/// A child is asked for as whatever began its tree is.
+#[tokio::test]
+async fn a_child_of_a_schedule_s_run_is_a_schedule_s() {
+    let (home, mut worker) = family(vec![]).await;
+    let who = (home.me, home.athanor);
+    let begun = starts(&home.opus, who, Origin::Schedule, (PARENT, "api#go"));
+    let run = begun.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    runner.attach(&started).await.ok();
+    let (id, _, _) = child(&mut runner, "ck_1", CHILD).await;
+    let view = home.run(id).await.unwrap();
+    assert_eq!((view.origin, view.parent), (Origin::Schedule, Some(run)));
+}

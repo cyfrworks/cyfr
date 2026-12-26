@@ -25,18 +25,13 @@ operations:
       required: [entry, function, input]
       properties:
         # Without a version, the one that is active.
-        entry:
-          type: string
-          minLength: 5
-          maxLength: 200
-          x-rust: prima::EntryRef
-          examples: ["r:local.http"]
+        entry: { $ref: "#/$defs/Entry" }
         # An export of the reagent: `api#fetch`.
-        function: { type: string, minLength: 1, maxLength: 200 }
+        function: { $ref: "#/$defs/Function" }
         # The function's arguments by name, as its own types read them.
         input: { x-document: { maxBytes: 262144 } }
     answers:
-      # It runs, or waits at a card. `opus` streams what becomes of it.
+      # It runs, or waits at a card. run.events streams what becomes of it.
       started:
         type: object
         additionalProperties: false
@@ -47,6 +42,146 @@ operations:
       title: Run
       labels: { entry: Reagent, function: Function, input: With }
 
+  # It and every run it started end. What it had asked for by then may have
+  # happened, and run.get says what of it is not known.
+  run.stop:
+    summary: Stop a run.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: run, kind: run }
+    args:
+      type: object
+      additionalProperties: false
+      required: [run]
+      properties:
+        run: { $ref: "#/$defs/RunId" }
+    answers:
+      stopped:
+        type: object
+        additionalProperties: false
+        required: [run]
+        properties:
+          run: { $ref: "#/$defs/RunId" }
+      # It had ended by itself.
+      ended:
+        type: object
+        additionalProperties: false
+        required: [run, state]
+        properties:
+          run: { $ref: "#/$defs/RunId" }
+          state: { $ref: "#/$defs/State" }
+    words:
+      title: Stop this run
+      labels: { run: Run }
+
+  run.get:
+    summary: How a run stands, and what it returned.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    resource: { arg: run, kind: run }
+    args:
+      type: object
+      additionalProperties: false
+      required: [run]
+      properties:
+        run: { $ref: "#/$defs/RunId" }
+        # The byte of what it returned to read from, as a piece before named.
+        from: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    answers:
+      run:
+        type: object
+        additionalProperties: false
+        required: [run, uncertain]
+        properties:
+          run: { $ref: "#/$defs/Run" }
+          # What its function returned, as JSON, once it completed.
+          output: { type: string, maxLength: 32768 }
+          next: { type: integer, minimum: 1, maximum: 9007199254740991 }
+          # What it asked for whose effect nobody knows.
+          uncertain:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Uncertain" }
+    words:
+      title: Run
+      labels: { run: Run }
+
+  run.list:
+    summary: Your runs, the last one started first.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those started before this one.
+        before: { $ref: "#/$defs/RunId" }
+        # Those of this entry, at any version.
+        entry: { $ref: "#/$defs/Entry" }
+        # Those that have not ended.
+        open: { type: boolean }
+    answers:
+      runs:
+        type: object
+        additionalProperties: false
+        required: [runs]
+        properties:
+          runs:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Run" }
+          # There are more, before this one.
+          next: { $ref: "#/$defs/RunId" }
+    words:
+      title: Your runs
+      labels: { before: Before, entry: Reagent, open: Still going }
+
+streams:
+  # What it said and each state it was in, in order, until it ended.
+  run.events:
+    summary: What a run says and does while it runs.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [run]
+      properties:
+        run: { $ref: "#/$defs/RunId" }
+    item: { $ref: "#/$defs/RunEvent" }
+    lane: interactive
+    kind: journal
+    replay_window: { items: 4096 }
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+
 $defs:
   RunId:
     type: string
@@ -54,3 +189,73 @@ $defs:
     maxLength: 41
     x-rust: prima::RunId
     examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  Entry:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["r:local.http"]
+  Function: { type: string, minLength: 1, maxLength: 200 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  State:
+    type: string
+    enum: [admitted, running, parked, completed, failed, stopped, lapsed, uncertain]
+  Run:
+    type: object
+    additionalProperties: false
+    required: [run, entry, function, state, origin, started_at]
+    properties:
+      run: { $ref: "#/$defs/RunId" }
+      # At the version it runs.
+      entry: { $ref: "#/$defs/Entry" }
+      function: { $ref: "#/$defs/Function" }
+      state: { $ref: "#/$defs/State" }
+      # The card it waits at.
+      card: { $ref: "#/$defs/CardId" }
+      # Why it failed, for whoever reads it.
+      reason: { type: string, minLength: 1, maxLength: 1024 }
+      # What it came of. It is for whoever looks back, and is no right.
+      origin: { type: string, enum: [interactive, programmatic, schedule, webhook, feed] }
+      # What of yours started it while you were away.
+      standing: { $ref: "#/$defs/StandingId" }
+      # The run that asked for it.
+      parent: { $ref: "#/$defs/RunId" }
+      started_at: { $ref: "#/$defs/Time" }
+      ended_at: { $ref: "#/$defs/Time" }
+  Uncertain:
+    type: object
+    additionalProperties: false
+    required: [op, key]
+    properties:
+      op: { type: string, minLength: 1, maxLength: 64 }
+      key: { type: string, minLength: 1, maxLength: 200 }
+  RunEvent:
+    oneOf:
+      # An object of its own.
+      - type: object
+        additionalProperties: false
+        required: [said]
+        properties: { said: { x-document: { maxBytes: 65536 } } }
+      - type: object
+        additionalProperties: false
+        required: [state]
+        properties: { state: { $ref: "#/$defs/Stands" } }
+  Stands:
+    type: object
+    additionalProperties: false
+    required: [state]
+    properties:
+      state: { $ref: "#/$defs/State" }
+      card: { $ref: "#/$defs/CardId" }

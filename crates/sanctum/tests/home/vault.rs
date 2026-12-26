@@ -748,7 +748,10 @@ async fn a_credential_that_ended_leaves_nothing_sealed() {
         home.stores(&me, a_key("OpenAI", "api_key", KEY, revision))
             .await;
         if revision < 3 {
-            let reader = format!("run:{}:{revision}", RunId::mint(1, [1; 10]));
+            let reader = Reader::Attempt {
+                run: RunId::mint(1, [1; 10]),
+                attempt: Generation::new(revision).unwrap(),
+            };
             shown_to(&home.sanctum, person, &reader, (entry, revision)).await;
         }
     }
@@ -787,7 +790,11 @@ async fn a_replaced_revision_is_kept_only_for_who_was_shown_it() {
     assert_eq!(kept().await, [(entry, 1)]);
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 2)).await;
     assert_eq!(kept().await, [(entry, 2)]);
-    shown_to(&home.sanctum, person, "run:1:1", (entry, 2)).await;
+    let reader = Reader::Attempt {
+        run: RunId::mint(1, [2; 10]),
+        attempt: Generation::FIRST,
+    };
+    shown_to(&home.sanctum, person, &reader, (entry, 2)).await;
     home.seals();
     let change = json!({ "entry": KEY, "destination": to_paths(&["/v1"]) });
     answer(home.update(&me, change).await);

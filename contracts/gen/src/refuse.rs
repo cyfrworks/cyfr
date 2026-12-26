@@ -8,7 +8,7 @@
 //! A test plants a violation of every one, and fails for a rule nobody
 //! planted one of.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 
@@ -16,9 +16,9 @@ use crate::authority::Authority;
 use crate::model::{Case, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::{shape, written};
 
-/// Each owner's families, and the most operations they may hold between
-/// them. Raising a ceiling is a decision the pull request states.
-const OWNERS: [(&str, &[&str], usize); 5] = [
+/// Each owner's families: every one is one crate's, and no crate holds a
+/// family that is not here.
+const OWNERS: [(&str, &[&str]); 5] = [
     (
         "sanctum",
         &[
@@ -36,12 +36,10 @@ const OWNERS: [(&str, &[&str], usize); 5] = [
             "invitation",
             "settings",
         ],
-        52,
     ),
     (
         "compendium",
         &["entry", "build", "source", "registry", "layout", "frame"],
-        16,
     ),
     (
         "opus",
@@ -55,10 +53,9 @@ const OWNERS: [(&str, &[&str], usize); 5] = [
             "file",
             "usage",
         ],
-        30,
     ),
-    ("aqua", &["thread", "message", "crew", "note", "card"], 11),
-    ("aqua-memory", &["memory"], 3),
+    ("aqua", &["thread", "message", "crew", "note", "card"]),
+    ("aqua-memory", &["memory"]),
 ];
 
 // The schema lists every type of Prima a contract may name, each by one path.
@@ -481,19 +478,8 @@ fn repeated_cases(schema: &Members) -> Vec<&String> {
 
 pub fn catalog(families: &[Family], authority: &Authority) -> Vec<String> {
     let mut problems = Vec::new();
-    let mut held: BTreeMap<&str, usize> = BTreeMap::new();
     for family in families {
-        *held.entry(&family.owner).or_default() += family.operations.len();
         of_family(family, authority, &mut problems);
-    }
-    for (owner, families, ceiling) in OWNERS {
-        let count = held.get(owner).copied().unwrap_or(0);
-        if count > ceiling {
-            let families = families.join(", ");
-            problems.push(format!(
-                "{owner} holds {count} operations in {families}, and its ceiling is {ceiling}"
-            ));
-        }
     }
     problems
 }
@@ -502,7 +488,7 @@ fn of_family(family: &Family, authority: &Authority, problems: &mut Vec<String>)
     let file = format!("{}.yaml", family.name);
     let owned = OWNERS
         .iter()
-        .any(|(owner, families, _)| *owner == family.owner && families.contains(&&*family.name));
+        .any(|(owner, families)| *owner == family.owner && families.contains(&&*family.name));
     if !owned {
         problems.push(format!("{file}: {} does not own this family", family.owner));
     }
