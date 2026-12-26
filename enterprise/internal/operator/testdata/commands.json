@@ -1,5 +1,5 @@
 {
-  "comment": "What an operator types after `cyfr-hostd`, and what comes of it: every command, its flags, what it prints and how it ends. A home's id, its link and the folders are the fixture's own. CYFR_PIN=1 go test ./internal/operator/ writes it anew.",
+  "comment": "SPDX-License-Identifier: FSL-1.1-Apache-2.0. Copyright 2026 CYFR Works Inc. What an operator types after `cyfr-hostd`, and what comes of it: every command, its flags, what it prints and how it ends. A home's id, its link and the folders are the fixture's own. CYFR_PIN=1 go test ./internal/operator/ writes it anew.",
   "cases": [
     {
       "why": "a new home, and the link that sets it up",
