@@ -155,6 +155,7 @@ arca::statements! { CompendiumTables;
         FROM compendium_served s WHERE s.frame_id = :frame_id";
     FIRST_SERVED = query "SELECT s.frame_id FROM compendium_served s ORDER BY s.frame_id LIMIT 8";
     SERVES_NO_MORE = delete compendium_served where "frame_id = :frame_id";
+    SERVES_NONE_OF = delete compendium_served where "files_scope = :files_scope";
 }
 
 #[cfg(test)]

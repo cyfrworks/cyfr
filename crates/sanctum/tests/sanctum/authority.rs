@@ -350,11 +350,16 @@ fn a_scope_is_reached_by_what_its_row_needs() {
     assert_eq!(tables().refusal("anything"), None);
 
     // SECURITY.md §2.2: the door, invitations and the home's settings are
-    // its administrators', and every operation of them is of its scope.
+    // its administrators', and every operation of them is of its scope. So
+    // are the registries of whoever chose none, and no other of its family.
     assert_eq!(
         words(&written()["administered"]),
-        ["door", "invitation", "settings"]
+        ["door", "invitation", "registry.defaults", "settings"]
     );
+    assert!(tables().administers("registry.defaults"));
+    for name in ["registry.set", "registry", "registry.defaults.more"] {
+        assert!(!tables().administers(name), "{name}");
+    }
     for decl in own_operations() {
         let name = decl.name.as_str();
         let homes = ["door.", "invitation.", "settings."];

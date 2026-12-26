@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use compendium::ops::build::{Build, BuildState};
+use compendium::ops::source::Content;
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildToolchains,
     BuildToolchainsAnswer, BuildToolchainsArgs, BuildValidate, BuildValidateAnswer,
     BuildValidateArgs, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs,
+    SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
 use compendium::testkit::FakeBuilds;
 use compendium::{
@@ -18,7 +20,7 @@ use compendium::{
 };
 use prima::task::BoxFuture;
 use prima::{Class, Refusal, RunId};
-use sanctum::testing::{FakeCustody, NoQuota, athanor_of};
+use sanctum::testing::{FakeCustody, NoQuota, athanor_of, people, person};
 use sanctum::{RawCall, Sanctum};
 
 use crate::seed::{EMPTY_WIT, component};
@@ -166,6 +168,93 @@ async fn a_build_is_ordered_runs_by_itself_and_stores_its_version() {
         .map(drop)
         .unwrap_err();
     assert_eq!(refused.reason.as_str(), "version_exists");
+}
+
+/// A name and a version are one athanor's own: another builds the same with
+/// other bytes, and neither is told of the other's by anything it asks.
+#[tokio::test]
+async fn two_athanors_build_the_same_version_with_other_bytes() {
+    let [mine, theirs] = ["mine", "theirs"].map(|mark| {
+        let cargo = format!("{CARGO}# {mark}\n");
+        let files = [
+            ("Cargo.toml", cargo.as_str()),
+            ("cyfr-manifest.json", MANIFEST),
+        ];
+        files.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
+    });
+    let builds = FakeBuilds::default()
+        .builds(FakeBuilds::sources(&mine), Ok(output("mine")))
+        .builds(FakeBuilds::sources(&theirs), Ok(output("theirs")));
+    let home = Home::with(builds, &FakeCustody::default());
+    let people = [me(), people().seated[1]];
+    let whole = |named: &str| EntryInspectArgs {
+        entry: entry(named),
+        after: None,
+        file: None,
+        from: None,
+        functions: None,
+        log: None,
+    };
+    let mut ids = Vec::new();
+    for (of, files) in people.into_iter().zip([&mine, &theirs]) {
+        let caller = person(of);
+        // Whatever stands elsewhere, here there is no such entry, as there
+        // is none of a name nobody has.
+        let mut told = Vec::new();
+        for named in ["r:local.made", "r:local.made:1.0.0", "r:local.never:1.0.0"] {
+            let call = home.admit_as::<EntryInspect>(&caller, whole(named)).await;
+            told.push(EntryHandlers::inspect(&*home.compendium, call).await.err());
+        }
+        assert!(told[0].is_some() && told.iter().all(|it| *it == told[0]));
+        for (at, (path, bytes)) in (0..).zip(files) {
+            let args = SourceWriteArgs {
+                entry: entry("r:local.made"),
+                at,
+                path: path.clone(),
+                content: Some(Content::Text(String::from_utf8(bytes.clone()).unwrap())),
+                remove: None,
+            };
+            let call = home.admit_as::<SourceWrite>(&caller, args).await;
+            let written = SourceHandlers::write(&*home.compendium, call).await;
+            assert!(written.unwrap() == SourceWriteAnswer::Written { revision: at + 1 });
+        }
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = home.admit_as::<BuildCompile>(&caller, args).await;
+        let ordered = BuildHandlers::compile(&*home.compendium, call)
+            .await
+            .unwrap();
+        let BuildCompileAnswer::Build(build) = ordered;
+        ids.push(build.build);
+        home.tasks.settle().await;
+    }
+    let mut stored = Vec::new();
+    for (of, other) in [(0, 1), (1, 0)] {
+        let held = home.read(athanor_of(people[of]), |compendium, rows| {
+            let entries = compendium.entries();
+            entries.runnable(rows, &entry("r:local.made:1.0.0"))
+        });
+        let held = held.await.unwrap().artifact;
+        stored.push((held.digest, home.compendium.entries().artifact(&held).await));
+        // The other's build is no build here.
+        let args = EntryInspectArgs {
+            log: Some(ids[other]),
+            ..whole("r:local.made")
+        };
+        let call = home
+            .admit_as::<EntryInspect>(&person(people[of]), args)
+            .await;
+        let refused = EntryHandlers::inspect(&*home.compendium, call).await.err();
+        assert_eq!(refused.unwrap().class, Class::NotFound);
+    }
+    assert_ne!(stored[0].0, stored[1].0);
+    let bytes: Vec<_> = stored
+        .into_iter()
+        .map(|(_, bytes)| bytes.unwrap())
+        .collect();
+    assert_eq!(bytes, [component("mine"), component("theirs")]);
 }
 
 #[tokio::test]

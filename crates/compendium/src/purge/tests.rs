@@ -10,7 +10,14 @@ use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::testing::{NoQuota, athanor_of, people};
 
 use super::*;
-use crate::tables::{ADD_LAYOUT, ADD_SOURCE, ADD_STATE, LAYOUT, SOURCE, STATE_AFTER};
+use crate::rows;
+use crate::seed::Shipped;
+use crate::tables::{
+    ADD_ACTIVATION, ADD_LAYOUT, ADD_SOURCE, ADD_STATE, FIRST_SERVED, LAYOUT, SERVES, SOURCE,
+    STATE_AFTER,
+};
+use crate::testkit::seed_folder;
+use crate::version::Provenance;
 
 struct There;
 
@@ -109,6 +116,87 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
     assert_eq!(left.await.unwrap(), [(0, 0, 0), (7, 1, 1)]);
     store.collect().await.unwrap();
     assert!(blobs.read(&held[0]).await.is_err() && blobs.read(&held[1]).await.is_ok());
+}
+
+/// Two athanors hold the same versions, each its own rows and its own
+/// bytes: one is erased whole, a row at a time, and the other keeps them.
+#[tokio::test]
+async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
+    let Opening { store, cap, .. } =
+        opening_with_domains(&clock(), &[sanctum::DOMAIN, crate::DOMAIN]);
+    let [gone, stays] = [0, 1].map(|n| athanor_of(people().seated[n]));
+    let blobs = store.blobs(Arc::new(NoQuota));
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    let mut artifacts = Vec::new();
+    for of in [gone, stays] {
+        for Shipped(version) in shipped.clone() {
+            let bytes = version.artifact.clone();
+            let charge = blobs.charge(of, bytes.len() as u64).await.unwrap();
+            let scope = ScopeId::Athanor(of);
+            let staged = blobs.stage(scope, &charge, bytes).await.unwrap();
+            artifacts.push((of, staged.blob()));
+            let stored = store.write(Lane::Normal, move |tx| {
+                let rows = tx.athanor(&athanor(tx, of));
+                rows::store(&rows, &version, (staged, charge), &Provenance::Seed {})?;
+                let named = &version.manifest.entry;
+                let entry = named.unversioned().to_string();
+                let runs = [
+                    ("entry", Value::Text(&entry)),
+                    ("version", Value::Text(named.version().unwrap())),
+                    ("follows", Value::Text("release")),
+                    ("changes", Value::Null),
+                    ("revision", Value::Integer(1)),
+                ];
+                rows.run(ADD_ACTIVATION, runs)?;
+                let (frame, scope) = (format!("{of} {entry}"), scope.to_string());
+                let (digest, bytes) = (version.digest.to_string(), version.artifact.len());
+                let served = [
+                    ("frame_id", Value::Text(&frame)),
+                    ("entry", Value::Text(&entry)),
+                    ("manifest", Value::Text(&version.manifest.canonical)),
+                    ("files_scope", Value::Text(&scope)),
+                    ("files_digest", Value::Text(&digest)),
+                    ("files_bytes", Value::Integer(bytes as i64)),
+                ];
+                tx.home::<CompendiumTables>().run(SERVES, served)?;
+                Ok::<_, Refusal>(())
+            });
+            stored.await.unwrap();
+        }
+    }
+    let cap = Arc::new(cap);
+    loop {
+        let cap = cap.clone();
+        let went = store.write(Lane::Normal, move |tx| {
+            batch(tx, &PurgeCap::mint(&cap, tx, ScopeId::Athanor(gone)), 1)
+        });
+        if went.await.unwrap() == Reaction::Done {
+            break;
+        }
+    }
+    let every: Vec<_> = shipped.iter().map(|it| it.entry().clone()).collect();
+    let count = every.len();
+    let left = store.read(move |tx| {
+        let mut left = Vec::new();
+        for of in [gone, stays] {
+            let rows = tx.athanor(&athanor(tx, of));
+            let (mut versions, mut held) = (0, 0);
+            for entry in &every {
+                versions += rows::versions(&rows, entry)?.len();
+                held += usize::from(rows::origin(&rows, entry)?.is_some());
+                held += usize::from(rows::activated(&rows, entry)?.is_some());
+            }
+            left.push((versions, held));
+        }
+        let served: Vec<There> = tx.home::<CompendiumTables>().many(FIRST_SERVED, ())?;
+        Ok::<_, Refusal>((left, served.len()))
+    });
+    let expected = (vec![(0, 0), (count, 2 * count)], count);
+    assert_eq!(left.await.unwrap(), expected);
+    store.collect().await.unwrap();
+    for (of, artifact) in artifacts {
+        assert_eq!(blobs.read(&artifact).await.is_ok(), of == stays);
+    }
 }
 
 /// Nobody sits in a shared thread that is erased, and nobody has to.

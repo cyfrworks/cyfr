@@ -296,7 +296,10 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_leaves_the_home() {
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
         // What administers a home is offered where its administrator is.
-        let in_a_shell = !["layout", "frame"].contains(&family) && decl.scope != ScopeClass::Home;
+        let at_home = tables().administers(&name);
+        assert_eq!(at_home, name == "registry.defaults", "{name}");
+        assert_eq!(decl.scope == ScopeClass::Home, at_home, "{name}");
+        let in_a_shell = !["layout", "frame"].contains(&family) && !at_home;
         assert_eq!((decl.cli, decl.mcp), (in_a_shell, in_a_shell), "{name}");
         assert!(!decl.kernel_only && !decl.requestable, "{name}");
         if decl.effect == Effect::External {
@@ -320,10 +323,9 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_leaves_the_home() {
             Effect::Destructive,
         ];
         let reaches_out = decl.effect == Effect::External;
-        let at_home = decl.scope != ScopeClass::Home;
         assert_eq!(
             may(StandingKind::Key, &inside),
-            at_home && !reaches_out,
+            !at_home && !reaches_out,
             "{name}"
         );
         assert_eq!(

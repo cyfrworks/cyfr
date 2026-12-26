@@ -322,7 +322,7 @@ const OF_NAMED_OPERATIONS: [Held<Operation>; 4] = [
         |authority, op| op.fresh.is_some() && authority.row_of(&op.name).is_none(),
     ),
     (
-        "its family is the home's own to administer: it needs scope: home",
+        "it is the home's own to administer: it needs scope: home",
         |authority, op| authority.administers(&op.name) && op.scope != "home",
     ),
 ];
@@ -333,7 +333,7 @@ const OF_NAMED_STREAMS: [Held<Stream>; 2] = [
         |authority, stream| authority.reads_alone(&stream.name) && !stream.kernel_only,
     ),
     (
-        "its family is the home's own to administer: it needs scope: home",
+        "it is the home's own to administer: it needs scope: home",
         |authority, stream| authority.administers(&stream.name) && stream.scope != "home",
     ),
 ];

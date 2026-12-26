@@ -268,10 +268,6 @@ fn each_standing_is_held_to_the_ceiling_the_rules_give_it() {
     assert!(ceilings.iter().all(|it| it["home"] == false));
 }
 
-/// The one operation of the home's in a family that is each person's own:
-/// what its administrator chooses for everyone who chose nothing.
-const DEFAULTS_OF_ALL: &str = "registry.defaults";
-
 /// Whose rows an operation reaches is its scope's to say, and the rules
 /// say which scope: what administers the home is the home's, what acts on
 /// a shared thread is held to a seat in it, and an answer to a card is
@@ -281,7 +277,10 @@ const DEFAULTS_OF_ALL: &str = "registry.defaults";
 fn every_operation_reaches_what_the_rules_say_it_reaches() {
     let (suite, tables) = (Suite::catalog(), tables());
     let administered = words(&tables["administered"]);
-    assert_eq!(administered, ["door", "invitation", "settings"]);
+    assert_eq!(
+        administered,
+        ["door", "invitation", "registry.defaults", "settings"]
+    );
     let scope = |scope: &str| row(&tables, "scopes", "scope", scope).clone();
     // Whoever lacks what a scope needs is told what anyone is of what is
     // not there.
@@ -321,9 +320,9 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
         let written = &suite.written[&family.name]["operations"][&op.name];
         let scope = written["scope"].as_str().unwrap();
         let of_the_home = scope == "home";
-        let is_administered = administered.contains(&family.name.as_str());
-        let is_default = op.name == DEFAULTS_OF_ALL;
-        assert_eq!(of_the_home, is_administered || is_default, "{}", op.name);
+        let named = [family.name.as_str(), op.name.as_str()];
+        let is_administered = named.iter().any(|name| administered.contains(name));
+        assert_eq!(of_the_home, is_administered, "{}", op.name);
         homes += usize::from(of_the_home);
         // No standing reaches the home's scope, so nothing of it is offered
         // where a standing calls: the command line and an agent.
