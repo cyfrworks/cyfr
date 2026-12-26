@@ -3099,7 +3099,7 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
         .into_iter()
         .find_map(|(job, _)| match job {
             Job::Seal { binding, .. } => Some(binding.digest().unwrap().to_string()),
-            Job::Hello { .. } | Job::Send { .. } => None,
+            _ => None,
         });
     assert_eq!(sealed, Some(shown.clone()));
 
@@ -3394,7 +3394,7 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
         .into_iter()
         .find_map(|(job, _)| match job {
             Job::Send { binding, .. } => Some((binding.entry.to_string(), binding.kind)),
-            Job::Hello { .. } | Job::Seal { .. } => None,
+            _ => None,
         });
     let registry = prima::teller::CredentialKind::Registry;
     assert_eq!(attached, Some((KEY.to_owned(), registry)));
