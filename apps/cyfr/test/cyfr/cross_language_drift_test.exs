@@ -765,6 +765,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr/release_test.exs",
        ~w(declare_expr declared_prefix count_prefix id_pattern)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(name)},
+      {"enterprise/internal/homes/operator_test.go",
+       ~w(name declared_prefix count_prefix id_pattern)},
       {"tests/compose-proof/run.sh", ~w()},
       {"tests/pairing-proof/run.sh", ~w()}
     ],
@@ -874,6 +876,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/worker_api_test.exs", ~w(keys root_hex service)},
       {"apps/prima/test/prima/worker_auth_test.exs",
        ~w(assignment assignment_reads assignment_service_reads attempt body_checks boot call headers host_url keys member open_attempt_keys open_call report request root_hex root_text sealed_attempt_keys sealed_call sealed_frames service verify)},
+      {"enterprise/internal/locus/locus_test.go", ~w(root_hex)},
       {"tests/locus-runtime-image/runners.py", ~w(attempt boot report service)},
       {"tests/locus-runtime-image/worker_auth.py",
        ~w(assignment attempt boot call host_url keys member report root_hex root_text sealed_attempt_keys sealed_call sealed_frames service)}
