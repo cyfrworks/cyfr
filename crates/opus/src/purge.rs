@@ -48,7 +48,8 @@ impl Consumer for Purge {
 
 /// Deletes up to `most` rows of the scope `gone` names. The record comes
 /// again until none is left. What the home's own lists have of it goes with
-/// the first of them.
+/// the first of them, but for what was counted for it, of which there is more
+/// with each day: up to `most` rows of that go at a time, before its own do.
 pub(crate) fn batch<'x>(
     tx: &WriteTx<'x>,
     gone: &PurgeCap<'x>,
@@ -62,12 +63,18 @@ pub(crate) fn batch<'x>(
         DROP_SLUGS_OF,
         DROP_ATTACHED_OF,
         DROP_FOLDERS_OF,
-        DROP_USE_OF,
         DROP_COUNTED_OF,
         DROP_TOOL_ASKS_OF,
         DROP_SWEEPS_OF,
     ] {
         home.run(lists, [("scope", Value::Text(&scope))])?;
+    }
+    let counted = [
+        ("scope", Value::Text(&scope)),
+        ("most", Value::Integer(most.into())),
+    ];
+    if home.run(DROP_USE_OF, counted)?.0 == u64::from(most) {
+        return Ok(Reaction::More);
     }
     Ok(match tx.purge(gone).rows::<OpusTables>(most)? {
         Purged::More => Reaction::More,
@@ -80,6 +87,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::os::unix::fs::DirBuilderExt;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use arca::testkit::{by_hand, clock, opening_in, read_by_hand};
     use arca::{Lane, TableScope};
@@ -97,7 +105,9 @@ mod tests {
 
     impl Folder {
         fn new() -> Self {
-            let name = format!("opus-purge-{}", std::process::id());
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let next = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("opus-purge-{}-{next}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
             made.unwrap();
@@ -194,5 +204,40 @@ mod tests {
             kept.insert(*table);
         }
         assert_eq!(kept.len(), lists.len());
+    }
+
+    /// What was counted for an athanor goes so many rows at a time, as its own
+    /// rows do, and another's stays.
+    #[tokio::test]
+    async fn what_was_counted_for_an_erased_athanor_goes_in_batches() {
+        let held = Folder::new();
+        let folder = held.0.as_path();
+        let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
+        let opening = opening_in(folder, None, &domains, &clock()).unwrap();
+        let [gone, stays] = [0, 1].map(|n| ScopeId::Athanor(athanor_of(people().seated[n])));
+        for scope in [gone, stays] {
+            let counted = format!(
+                "INSERT INTO opus_usage (athanor_id, day, role, boot, kind, subject, amount)
+                 SELECT '{scope}', value, 'runtime', 'a', 'run', '', 1
+                 FROM json_each('[1, 2, 3, 4, 5]')"
+            );
+            by_hand(folder, &counted);
+        }
+
+        let mut cap = opening.cap;
+        for left in [3, 1, 0] {
+            let went = opening.store.write(Lane::Normal, move |tx| {
+                let reaction = batch(tx, &PurgeCap::mint(&cap, tx, gone), 2)?;
+                Ok::<_, Refusal>((reaction, cap))
+            });
+            let (reaction, back) = went.await.unwrap();
+            cap = back;
+            assert_eq!(reaction == Reaction::Done, left == 0);
+            let rows = "SELECT count(*) FROM opus_usage GROUP BY athanor_id ORDER BY count(*)";
+            let rows = asked(folder, rows);
+            let left = (left > 0).then(|| left.to_string());
+            let kept: Vec<_> = left.into_iter().chain(["5".to_owned()]).collect();
+            assert_eq!(rows, kept);
+        }
     }
 }

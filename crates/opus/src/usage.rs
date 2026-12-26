@@ -46,6 +46,9 @@ const POLL_EVERY: Duration = Duration::from_secs(5);
 const POLL_WITHIN: Duration = Duration::from_secs(30);
 /// The most pages of one role read at a time: all it can have at once.
 const MAX_PAGES: u64 = MAX_COUNTERS.div_ceil(pool::MAX_COUNTERS as u64);
+/// How many rows of old days go in one commit: nobody else writes while they
+/// do.
+const SWEPT: u64 = 1_000;
 /// The most rows one answer has of anyone's use.
 const MOST: usize = 500;
 
@@ -319,11 +322,15 @@ impl Usage<'_> {
     /// Lets go of the days that were kept long enough when it is `today`.
     async fn sweep(&self, today: u64) -> Result<(), StoreError> {
         let first = Days::kept(today).first;
-        let swept = self.opus.sanctum.store().write(Lane::Control, move |tx| {
-            let home = tx.home::<OpusTables>();
-            home.run(SWEEP_USE, [("day", stored(first))])
-        });
-        swept.await.map(drop)
+        loop {
+            let swept = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+                let batch = [("day", stored(first)), ("most", stored(SWEPT))];
+                tx.home::<OpusTables>().run(SWEEP_USE, batch)
+            });
+            if swept.await?.0 < SWEPT {
+                return Ok(());
+            }
+        }
     }
 }
 
