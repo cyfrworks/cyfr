@@ -34,6 +34,7 @@ use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
+use crate::locus::brain::SIGN_IN_WORD;
 use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::value::Id;
@@ -156,8 +157,8 @@ impl Programs<'_> {
             }
         };
         let live = Holds::new(live, &opus.held);
-        let mut mind = Mind::new(live, standing, start);
-        let began = opus.begins(&mut mind, tools, &enter).await;
+        let mut mind = Mind::new(live, standing, start, tools);
+        let began = opus.begins(&mut mind, &enter).await;
         let began = match began {
             Ok(began) => began,
             Err(why) => {
@@ -221,12 +222,7 @@ impl Opus {
 
     /// Starts the program, once its driver said hello: on the session it had,
     /// or on a new one where the program says that that is gone.
-    async fn begins(
-        &self,
-        mind: &mut Mind,
-        tools: Vec<Tool>,
-        enter: &Enter,
-    ) -> Result<BrainBegan, Refusal> {
+    async fn begins(&self, mind: &mut Mind, enter: &Enter) -> Result<BrainBegan, Refusal> {
         let gone = |mind: &Mind| over(mind.live.over());
         while !mind.is_greeted() {
             if let Came::Over = mind.hears(self).await {
@@ -249,7 +245,7 @@ impl Opus {
                 session: session.take(),
                 system: mind.start.instructions.clone(),
                 pending: resumes.then(|| pending.clone()),
-                tools: Some(tools.clone()),
+                tools: Some(mind.tools.clone()),
             });
             mind.writes(self, &command, enter).await?;
             loop {
@@ -308,6 +304,10 @@ impl Opus {
 }
 
 impl Brain {
+    /// The one word after its command that has such a program, at its
+    /// terminal, sign its person in by its own way.
+    pub const SIGN_IN: &'static str = SIGN_IN_WORD;
+
     /// How it began for this turn.
     pub fn began(&self) -> &BrainBegan {
         &self.began
@@ -397,6 +397,11 @@ impl Brain {
     /// left to rest.
     pub fn is_at_rest(&self) -> bool {
         self.mind.is_at_rest()
+    }
+
+    /// What the program has running while it waits, in words a person reads.
+    pub fn background(&self) -> Vec<String> {
+        self.mind.background()
     }
 
     /// Leaves it to wait for the thread's next turn, for as long as there is

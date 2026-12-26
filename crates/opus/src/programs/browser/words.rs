@@ -12,6 +12,7 @@ use prima::{Class, Reason, Refusal, ThreadId};
 use crate::core::credential::masked;
 use crate::locus::brain::MAX_DETAIL_BYTES;
 use crate::locus::brain::reason::held;
+use crate::locus::browser::PAGE_HOST;
 use crate::locus::browser::flight::{Ask, Cut, Failed, Heard};
 use crate::locus::browser::message::{Act, Size, Tab, Tabs, Whose};
 use crate::locus::browser::person::Person;
@@ -199,6 +200,12 @@ unsaid!(
     BrowserSaid,
     BrowserFailed,
 );
+
+impl BrowserPage {
+    /// The host of the address every such page has. No name server knows it,
+    /// and nothing but the page's own files answers there.
+    pub const HOST: &'static str = PAGE_HOST;
+}
 
 /// The name of a thread's window.
 pub(super) fn window(thread: ThreadId) -> String {

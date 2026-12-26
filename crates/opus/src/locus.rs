@@ -8,15 +8,14 @@
 pub(crate) mod authority;
 #[cfg_attr(
     not(feature = "testkit"),
-    expect(dead_code, reason = "no program's process is run in this release")
+    expect(dead_code, reason = "a test's service speaks the other side of it")
 )]
 pub(crate) mod backends;
-#[cfg_attr(not(test), expect(dead_code, reason = "no program session is run yet"))]
-pub(crate) mod brain;
 #[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no person's browser is driven yet")
+    not(feature = "testkit"),
+    expect(dead_code, reason = "a test's driver speaks the other side of it")
 )]
+pub(crate) mod brain;
 pub(crate) mod browser;
 pub(crate) mod builds;
 pub(crate) mod calls;
@@ -24,7 +23,7 @@ pub(crate) mod host;
 pub(crate) mod http;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "no program's process is run in this release")
+    expect(dead_code, reason = "no surface shows where a program signs in yet")
 )]
 pub(crate) mod logins;
 mod members;
@@ -211,10 +210,6 @@ impl LocusClient {
 
     /// The service that runs the home's programs, or the refusal of a home
     /// that has none.
-    #[cfg_attr(
-        not(feature = "testkit"),
-        expect(dead_code, reason = "no program's process is run in this release")
-    )]
     pub(crate) fn backends(&self) -> Result<&Backends, Refusal> {
         self.backends.as_ref().ok_or(UNAVAILABLE)
     }

@@ -387,8 +387,8 @@ async fn a_credential_in_the_programs_own_words_is_masked() {
         let id = &told["id"];
         Some(match (told["t"].as_str().unwrap(), id.as_str()) {
             ("post", Some("p1")) => {
-                let reason = format!("curl -H 'Authorization: Basic {secret}' was refused.");
-                vec![json!({ "t": "refused", "id": id, "reason": reason })]
+                let words = format!("curl -H 'Authorization: Basic {secret}' was refused.");
+                vec![FakeBrain::refuses(id, "The program did not answer", &words)]
             }
             ("post", _) => vec![
                 json!({ "t": "accepted", "id": id }),
@@ -597,6 +597,7 @@ async fn a_brain_at_rest_is_ended_in_its_time() {
             let lines = vec![json!({ "t": "background", "on": ["npm run dev"] })];
             FakeBrain::says(&home.backends, &running[0].0, &work, lines);
             assert_eq!(hears(&mut brain).await, "goes on with npm run dev");
+            assert_eq!(brain.background(), ["npm run dev"]);
         }
         let since = tokio::time::Instant::now();
         assert_eq!(brain.rest().await, None);
@@ -613,31 +614,42 @@ async fn a_brain_at_rest_is_ended_in_its_time() {
     }
 }
 
-/// It began something by itself: whoever waits for that is told once, and
-/// the turn that goes on with it hears what it began.
+/// It began something by itself, as it rests or just before: whoever waits
+/// for that is told once, and the turn that goes on with it hears of it.
 #[tokio::test]
 async fn a_brain_that_wakes_is_told_of_and_goes_on() {
-    let (home, _) = Home::with_brain().await;
-    let _speaks = home.speaks();
-    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
-    brain.post(saying("p", "Hi.")).await.unwrap();
-    hears(&mut brain).await;
-    hears(&mut brain).await;
-    assert_eq!(brain.rest().await, None);
-    let (process, _) = home.backends.running().remove(0);
-    let woke = vec![json!({ "t": "woke" })];
-    FakeBrain::says(&home.backends, &process, "", woke);
-    let woke = home.opus.programs().woke().await;
-    assert_eq!(
-        (woke.person, &*woke.program, woke.thread),
-        (home.me, "thinker", thread(1))
-    );
-    let brain = home
-        .thinks(&home.turn(2, 1), going_on("session-1", &[]))
-        .await;
-    let mut brain = brain.unwrap();
-    assert_eq!(hears(&mut brain).await, "woke");
-    assert_eq!(home.backends.running().len(), 1);
+    for rests_first in [true, false] {
+        let (home, _) = Home::with_brain().await;
+        let _speaks = home.speaks();
+        let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+        brain.post(saying("p", "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        let (process, _) = home.backends.running().remove(0);
+        let woke = vec![json!({ "t": "woke" })];
+        if rests_first {
+            assert_eq!(brain.rest().await, None);
+            FakeBrain::says(&home.backends, &process, "", woke);
+        } else {
+            FakeBrain::says(&home.backends, &process, "", woke);
+            assert_eq!(hears(&mut brain).await, "woke");
+            assert_eq!(brain.rest().await, None);
+        }
+        let woke = home.opus.programs().woke().await;
+        assert_eq!(
+            (woke.person, &*woke.program, woke.thread),
+            (home.me, "thinker", thread(1))
+        );
+        let turn = home.turn(2, 1);
+        let mut brain = home
+            .thinks(&turn, going_on("session-1", &[]))
+            .await
+            .unwrap();
+        if rests_first {
+            assert_eq!(hears(&mut brain).await, "woke");
+        }
+        assert_eq!(home.backends.running().len(), 1);
+    }
 }
 
 // --- What a program is asked once ---

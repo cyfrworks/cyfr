@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::super::locus::backends::{Does, FakeBackends, Heard, Plays};
 use crate::locus::browser::frame::{Decoder, encode};
+use crate::locus::browser::message::{FromDriver, Hello, ToDriver};
 use crate::locus::browser::{MAX_TO_DRIVER, VERSION};
 
 /// What a test has a driver do with a message: its own messages, or none
@@ -77,6 +78,17 @@ impl FakeBrowser {
         told
     }
 
+    /// The first message of one that runs, or that says why it does not.
+    pub fn hello(error: Option<&str>) -> Value {
+        let hello = FromDriver::Hello(Hello {
+            version: VERSION,
+            chunk: 49_152,
+            keep_ms: 120_000,
+            error: error.map(str::to_owned),
+        });
+        serde_json::from_str(&hello.body()).unwrap_or_default()
+    }
+
     /// The browser says `messages` by itself, in the process `session`.
     pub fn says(backends: &FakeBackends, session: &str, messages: &[Value]) {
         backends.has(session, messages.iter().map(framed).collect());
@@ -104,8 +116,7 @@ impl Process {
         let (id, number) = (&told["id"], told["id"].as_u64().unwrap_or_default());
         let done = json!({ "ok": {} });
         match told["t"].as_str().unwrap_or_default() {
-            "started" => vec![json!({ "t": "hello", "v": VERSION, "chunk": 49_152,
-                "keep_ms": 120_000 })],
+            "started" => vec![FakeBrowser::hello(None)],
             "req" => match told["of"].as_u64() {
                 Some(parts) if parts > 0 => {
                     self.puts.insert(number, parts);
@@ -135,8 +146,10 @@ impl Plays for Process {
             Heard::Bytes(bytes) => self.decoder.feed(bytes),
             Heard::Line(_) | Heard::Resized(_) => return Vec::new(),
         };
+        // What is no message of the home's is passed over, as a driver does.
         let told = bodies
             .iter()
+            .filter(|body| ToDriver::read(body).is_some())
             .filter_map(|body| serde_json::from_slice::<Value>(body).ok());
         let told: Vec<_> = told.collect();
         told.iter().flat_map(|told| self.hears(told)).collect()
