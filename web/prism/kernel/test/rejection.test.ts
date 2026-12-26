@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { classes, readRejection, stages } from "../src/wire/rejection.ts";
+import { isFrameId } from "../src/wire/port.ts";
+import { classes, isCardId, readRejection, stages } from "../src/wire/rejection.ts";
 
 const vectors = JSON.parse(
   readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"),
@@ -48,5 +49,20 @@ test("a ret is an answer or a rejection", () => {
     assert.deepEqual([ret.t, ret.id], ["ret", id], why);
     if ("ok" in ret) assert.deepEqual(ret.ok, ok, why);
     else assert.deepEqual(readRejection(ret.refusal), refusal, why);
+  }
+});
+
+test("an id ends in a UUIDv7 of RFC 9562's variant, and in no other", () => {
+  const { card, rejection } = vectors.confirm;
+  assert.equal(card[24], "b");
+  for (const variant of "0123456789abcdef") {
+    const tail = `${card.slice(5, 24)}${variant}${card.slice(25)}`;
+    const is = "89ab".includes(variant);
+    assert.equal(isCardId(`card_${tail}`), is, variant);
+    assert.equal(isFrameId(`frm_${tail}`), is, variant);
+    assert.equal(readRejection({ ...rejection, card: `card_${tail}` }) !== undefined, is, variant);
+  }
+  for (const none of [undefined, 7, "toString", "__proto__", card.toUpperCase(), `${card} `, card.replace("card_", "frm_")]) {
+    assert.equal(isCardId(none), false, String(none));
   }
 });

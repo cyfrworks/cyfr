@@ -91,7 +91,10 @@ impl Drop for Client {
 #[derive(Debug, PartialEq, Eq)]
 enum Heard {
     Whole,
+    /// Before any of the request went out.
     Refused(TellerRefusal),
+    /// Once some of it may have.
+    GivenUp(TellerRefusal),
     /// The connection ended without a last word.
     Cut,
 }
@@ -111,13 +114,14 @@ impl Client {
         }
     }
 
-    /// What the teller refuses the job for, whatever it said before.
-    async fn hear_refusal(&mut self) -> TellerRefusal {
+    /// What the teller refuses the job for, whatever it said before, and
+    /// whether some of a request may have gone out by then.
+    async fn hear_refusal(&mut self) -> (TellerRefusal, bool) {
         loop {
             match self.hear().await {
                 Some(Frame::Control(control)) => {
-                    if let Control::Answer(Answer::Refused { why }) = *control {
-                        return why;
+                    if let Control::Answer(Answer::Refused { why, sent }) = *control {
+                        return (why, sent);
                     }
                 }
                 Some(Frame::Data(_)) => {}
@@ -198,8 +202,12 @@ impl Client {
                     Control::Answer(Answer::Head { status, headers }) => {
                         reply.head = Some((status, headers));
                     }
-                    Control::Answer(Answer::Refused { why }) => {
-                        reply.end = Heard::Refused(why);
+                    Control::Answer(Answer::Refused { why, sent }) => {
+                        reply.end = if sent {
+                            Heard::GivenUp(why)
+                        } else {
+                            Heard::Refused(why)
+                        };
                         return reply;
                     }
                     Control::Flow(Flow::End) => {
@@ -665,7 +673,7 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
         let rig = Rig::new(None, &Authority::new());
         let intake = rig.open(1).await;
         let sealed = |document: &str| seal_as_a_browser(&intake, &binding(), document.as_bytes());
-        let refused = |why| Answer::Refused { why };
+        let refused = |why| Answer::Refused { why, sent: false };
 
         let good = sealed("{\"value\":\"sk-1\"}");
         assert!(matches!(
@@ -713,7 +721,7 @@ fn a_greeting_raises_the_floor_and_a_probe_does_not() {
         let rig = Rig::new(None, &Authority::new());
         let floor = async |generation| match rig.ask(hello(home(), generation)).await {
             Answer::Hello { floor, .. } => Ok(floor),
-            Answer::Refused { why } => Err(why),
+            Answer::Refused { why, sent: false } => Err(why),
             other => panic!("{other:?}"),
         };
         assert!(!rig.teller.is_warm());
@@ -792,7 +800,7 @@ fn an_encoded_answer_is_refused() {
             let server = answering(&authority, "api.openai.com", &text).await;
             let rig = Rig::new(Some(server.address), &authority);
             let reply = rig.send(rig.job().await, b"").await;
-            assert_eq!(reply.end, Heard::Refused(TellerRefusal::Unmaskable));
+            assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::Unmaskable));
             assert!(reply.head.is_none(), "{header}");
         }
     });
@@ -851,7 +859,7 @@ fn a_limit_ends_an_answer_where_it_is_met() {
         let job = rig.job().await;
         let limited = with(job.clone(), |job| job.limits.response_bytes = 4);
         let reply = rig.send(limited, b"").await;
-        assert_eq!(reply.end, Heard::Refused(TellerRefusal::TooLarge));
+        assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::TooLarge));
         let exact = with(job, |job| job.limits.response_bytes = 5);
         assert_eq!(rig.send(exact, b"").await.end, Heard::Whole);
     });
@@ -870,8 +878,45 @@ fn an_upstream_that_never_ends_is_ended_by_the_clock() {
         let rig = Rig::new(Some(server.address), &authority);
         let job = with(rig.job().await, |job| job.limits.timeout_ms = 300);
         let reply = rig.send(job, b"").await;
-        assert_eq!(reply.end, Heard::Refused(TellerRefusal::Timeout));
+        assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::Timeout));
         assert!(server.did.await.unwrap());
+    });
+}
+
+/// The clock runs out before the request goes out: while its body is
+/// waited for, and while a server takes its time to say who it is.
+#[test]
+fn a_request_the_clock_ends_before_it_goes_out_was_not_sent() {
+    run(async {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = silent.local_addr().unwrap();
+        let rig = Rig::new(Some(address), &Authority::new());
+        let job = with(rig.job().await, |job| job.limits.timeout_ms = 200);
+        let mut client = rig.connect();
+        client.say(job.clone()).await;
+        assert_eq!(client.hear_refusal().await, (TellerRefusal::Timeout, false));
+        let reply = rig.send(job, b"x").await;
+        assert_eq!(reply.end, Heard::Refused(TellerRefusal::Timeout));
+        silent.accept().await.unwrap();
+    });
+}
+
+/// Past what it may span with some of it on its way already.
+#[test]
+fn a_request_that_grows_too_large_as_it_goes_out_may_have_been_sent() {
+    run(async {
+        let authority = Authority::new();
+        let server = upstream(&authority, "api.openai.com", |mut stream| async move {
+            // Until the teller hangs up.
+            while stream.read_u8().await.is_ok() {}
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let most = 3 * 1024 * 1024;
+        let job = with(rig.job().await, |job| job.limits.request_bytes = most);
+        let reply = rig.send(job, &vec![b'x'; 4 * 1024 * 1024]).await;
+        assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::TooLarge));
+        server.did.await.unwrap();
     });
 }
 

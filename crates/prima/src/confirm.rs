@@ -9,12 +9,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::Ipv4Addr;
 
 use crate::b64;
 use crate::digest::Digest;
 use crate::id::{AthanorId, PersonId};
 use crate::identity::grammar::{
-    Fields, Home, Invalid, bytes, canonical, encoded, is_host, number, text, time, written,
+    Fields, Home, Invalid, bytes, canonical, encoded, is_host, is_shown, number, text, time,
+    written,
 };
 use crate::identity::sign_in::MAX_FRAGMENT_BYTES;
 use crate::json::{Members, Value};
@@ -248,12 +250,17 @@ impl Record {
     }
 }
 
-/// Whether `rp_id` is `host` or a domain above it.
+/// Whether `rp_id` is `host` or a domain above it. A name of one label is
+/// above every domain of its kind and nobody's own (`com`), and nothing is
+/// above an address.
 fn is_rp_of(rp_id: &str, host: &str) -> bool {
-    let above = host
-        .strip_suffix(rp_id)
-        .is_some_and(|below| below.is_empty() || below.ends_with('.'));
-    is_host(rp_id) && above
+    let above = || {
+        let below = host.strip_suffix(rp_id);
+        below.is_some_and(|below| below.ends_with('.'))
+            && rp_id.contains('.')
+            && host.parse::<Ipv4Addr>().is_err()
+    };
+    is_host(rp_id) && (rp_id == host || above())
 }
 
 impl Preview {
@@ -345,13 +352,11 @@ impl Detail {
         }
     }
 
-    /// Whether every text of it can be shown: none is empty or holds a
-    /// control character.
+    /// Whether every text of it can be shown.
     fn is_shown(&self) -> bool {
-        let shown = |text: &String| !text.is_empty() && !text.chars().any(|c| c.is_ascii_control());
         match self {
-            Self::Text(text) => shown(text),
-            Self::List(items) => items.iter().all(shown),
+            Self::Text(text) => is_shown(text),
+            Self::List(items) => items.iter().all(|item| is_shown(item)),
         }
     }
 }
@@ -511,6 +516,14 @@ mod tests {
         let record = (vectors.section("record"), text(vectors.section("digest")));
         let mut cases = vec![record];
         for case in vectors.cases("variations") {
+            // The two readers' stated difference: the carried one takes a
+            // name of one label for the relying party of what is below it.
+            if case["name"] == "another rp_id, a parent domain of the home" {
+                assert_eq!(text(&case["record"]["rp_id"]), "example");
+                let refused = Record::read(&value(&case["record"]));
+                assert_eq!(refused, Err(Unconfirmable::InvalidRpId));
+                continue;
+            }
             assert_ne!(text(&case["digest"]), record.1, "{}", case["name"]);
             cases.push((&case["record"], text(&case["digest"])));
         }
@@ -532,6 +545,74 @@ mod tests {
                 case["name"]
             );
         }
+    }
+
+    #[test]
+    fn a_relying_party_is_the_home_or_a_domain_of_its_own_above_it() {
+        for (rp_id, host) in [
+            ("alice.example.com", "alice.example.com"),
+            ("example.com", "alice.example.com"),
+            ("localhost", "localhost"),
+            ("cyfr", "cyfr"),
+            ("192.168.1.5", "192.168.1.5"),
+        ] {
+            assert!(is_rp_of(rp_id, host), "{rp_id} of {host}");
+        }
+        for (rp_id, host) in [
+            ("com", "alice.example.com"),
+            ("example", "alice.example"),
+            ("localhost", "alice.localhost"),
+            ("", "alice.example.com"),
+            (".com", "alice.example.com"),
+            ("ample.com", "alice.example.com"),
+            ("bob.example.com", "alice.example.com"),
+            ("www.alice.example.com", "alice.example.com"),
+            ("1.5", "192.168.1.5"),
+            ("168.1.5", "192.168.1.5"),
+        ] {
+            assert!(!is_rp_of(rp_id, host), "{rp_id} of {host}");
+        }
+    }
+
+    #[test]
+    fn a_preview_holds_no_text_that_is_read_in_another_order_than_written() {
+        // Shown as "invoice_exe.pdf" by whatever obeys it.
+        let hidden = "invoice_\u{202e}fdp.exe";
+        let of = |member: &str, said: Json| {
+            let mut preview = serde_json::json!({
+                "home": "https://alice.example",
+                "athanor": "Household",
+                "operation": "vault.create",
+                "resource": "github",
+                "details": { "a": "1" },
+                "labels": [["a", "First"]],
+            });
+            preview[member] = said;
+            Preview::read(&value(&preview))
+        };
+        let invalid = |name| Unconfirmable::Invalid(Invalid::field(name));
+        for (member, said, why) in [
+            ("athanor", hidden.into(), invalid("athanor")),
+            ("resource", hidden.into(), invalid("resource")),
+            (
+                "details",
+                serde_json::json!({ "a": hidden }),
+                Unconfirmable::NotShown("a".into()),
+            ),
+            (
+                "details",
+                serde_json::json!({ "a": ["1", "\u{9b}2J"] }),
+                Unconfirmable::NotShown("a".into()),
+            ),
+            (
+                "labels",
+                serde_json::json!([["a", hidden]]),
+                invalid("labels"),
+            ),
+        ] {
+            assert_eq!(of(member, said), Err(why), "{member}");
+        }
+        assert!(of("athanor", "البيت".into()).is_ok());
     }
 
     #[test]

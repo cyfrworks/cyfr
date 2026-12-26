@@ -38,7 +38,8 @@ pub enum Blocked {
     Documentation,
     /// A cloud's metadata service.
     Metadata,
-    /// Reserved, and routed nowhere.
+    /// Reserved, or given out by nobody: routed nowhere, or where only the
+    /// network it is met on can say.
     Reserved,
     /// One of this home's own networks.
     Own,
@@ -88,85 +89,108 @@ const PRIVATE_V4: [Ipv4Net; 4] = [
     v4(100, 64, 0, 0, 10),
 ];
 
-const BLOCKED_V6: [(Ipv6Net, Blocked); 6] = [
+/// Where every global unicast address is. What is outside it is refused but
+/// for the private range: routed nowhere, a network's own to translate or
+/// given out by nobody yet.
+const GLOBAL_V6: Ipv6Net = v6([0x2000, 0, 0], 3);
+
+/// The whole of IANA's special-purpose registry that `GLOBAL_V6` does not
+/// settle, but 6to4's, which `unwrapped` reads.
+const BLOCKED_V6: [(Ipv6Net, Blocked); 5] = [
     (v6([0xfe80, 0, 0], 10), Blocked::LinkLocal),
-    (v6([0xfec0, 0, 0], 10), Blocked::Reserved),
     (v6([0xff00, 0, 0], 8), Blocked::Multicast),
     (v6([0x2001, 0x0db8, 0], 32), Blocked::Documentation),
     (v6([0x3fff, 0, 0], 20), Blocked::Documentation),
-    (v6([0x0100, 0, 0], 64), Blocked::Reserved),
+    // The IETF's own assignments: Teredo, benchmarking and ORCHID among
+    // them.
+    (v6([0x2001, 0, 0], 23), Blocked::Reserved),
+];
+
+/// The assignments inside 2001::/23 that are reached from anywhere.
+const REACHED_V6: [Ipv6Net; 7] = [
+    // The anycast addresses of port control, TURN and service registration.
+    Ipv6Net::new_assert(Ipv6Addr::new(0x2001, 1, 0, 0, 0, 0, 0, 1), 128),
+    Ipv6Net::new_assert(Ipv6Addr::new(0x2001, 1, 0, 0, 0, 0, 0, 2), 128),
+    Ipv6Net::new_assert(Ipv6Addr::new(0x2001, 1, 0, 0, 0, 0, 0, 3), 128),
+    // AMT, AS112, ORCHIDv2 and drones' remote ids.
+    v6([0x2001, 3, 0], 32),
+    v6([0x2001, 4, 0x0112], 48),
+    v6([0x2001, 0x20, 0], 28),
+    v6([0x2001, 0x30, 0], 28),
 ];
 
 const PRIVATE_V6: Ipv6Net = v6([0xfc00, 0, 0], 7);
 
 /// The one classification of an address, asked before one is pinned and
-/// again before it is dialed. The first rule that matches decides:
+/// again before it is dialed. An IPv4 address carried in an IPv6 one is
+/// judged by itself, and the first rule that matches decides:
 ///
-/// 1. An IPv4 address carried in an IPv6 one is judged by itself.
-/// 2. What is never dialed is refused, whatever anyone allowed.
-/// 3. A private address passes only for a host the operator listed.
-/// 4. Every other address is public.
+/// 1. A cloud's metadata service is refused.
+/// 2. What is on one of this home's own networks is refused, by the address
+///    as it is written or by the one it carries.
+/// 3. What is never dialed is refused, whatever anyone allowed.
+/// 4. A private address passes only for a host the operator listed.
+/// 5. Every other address is public.
 pub fn judge(address: IpAddr, reach: Reach<'_>) -> Verdict {
-    let address = unwrapped(address);
-    if let Some(blocked) = blocked(address, reach.own) {
-        return Verdict::Refused(blocked);
+    let carried = unwrapped(address);
+    let metadata = match carried {
+        IpAddr::V4(v4) => METADATA_V4.contains(&v4),
+        IpAddr::V6(v6) => v6 == METADATA_V6,
+    };
+    if metadata {
+        return Verdict::Refused(Blocked::Metadata);
     }
-    let private = match address {
+    let is_own = |net: &IpNet| net.contains(&address) || net.contains(&carried);
+    if reach.own.iter().any(is_own) {
+        return Verdict::Refused(Blocked::Own);
+    }
+    let private = match carried {
         IpAddr::V4(v4) => PRIVATE_V4.iter().any(|net| net.contains(&v4)),
         IpAddr::V6(v6) => PRIVATE_V6.contains(&v6),
     };
     match (private, reach.private_host) {
-        (false, _) => Verdict::Public,
+        (false, _) => blocked(carried).map_or(Verdict::Public, Verdict::Refused),
         (true, true) => Verdict::Private,
         (true, false) => Verdict::Refused(Blocked::Private),
     }
 }
 
-fn blocked(address: IpAddr, own: &[IpNet]) -> Option<Blocked> {
-    let metadata = match address {
-        IpAddr::V4(v4) => METADATA_V4.contains(&v4),
-        IpAddr::V6(v6) => v6 == METADATA_V6,
-    };
-    if metadata {
-        return Some(Blocked::Metadata);
-    }
-    let listed = match address {
+/// Why an address that is not private is never dialed, if it is not.
+fn blocked(address: IpAddr) -> Option<Blocked> {
+    match address {
         IpAddr::V4(v4) => BLOCKED_V4
             .iter()
             .find(|(net, _)| net.contains(&v4))
             .map(|(_, why)| *why),
         IpAddr::V6(v6) if v6.is_unspecified() => Some(Blocked::Unspecified),
         IpAddr::V6(v6) if v6.is_loopback() => Some(Blocked::Loopback),
+        IpAddr::V6(v6) if REACHED_V6.iter().any(|net| net.contains(&v6)) => None,
         IpAddr::V6(v6) => BLOCKED_V6
             .iter()
             .find(|(net, _)| net.contains(&v6))
-            .map(|(_, why)| *why),
-    };
-    listed.or_else(|| {
-        own.iter()
-            .any(|net| net.contains(&address))
-            .then_some(Blocked::Own)
-    })
+            .map(|(_, why)| *why)
+            .or_else(|| (!GLOBAL_V6.contains(&v6)).then_some(Blocked::Reserved)),
+    }
 }
 
 /// The IPv4 address an IPv4-mapped, NAT64 or 6to4 address carries, or the
 /// address itself.
+///
+/// Where a network's own NAT64 prefix (64:ff9b:1::/48) puts the IPv4
+/// address is that network's to say (RFC 6052 §2.2), so none is read from
+/// it.
 fn unwrapped(address: IpAddr) -> IpAddr {
     let IpAddr::V6(v6) = address else {
         return address;
     };
-    let segments = v6.segments();
     let embedded = |high: u16, low: u16| {
         let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
         IpAddr::V4(Ipv4Addr::new(a, b, c, d))
     };
-    match segments {
-        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-            embedded(high, low)
-        }
-        [0x2002, high, low, ..] => embedded(high, low),
-        // 64:ff9b:1::/48, a network's own NAT64 prefix.
-        [0x64, 0xff9b, 1, _, _, _, high, low] => embedded(high, low),
+    match v6.segments() {
+        [0, 0, 0, 0, 0, 0xffff, high, low]
+        | [0x64, 0xff9b, 0, 0, 0, 0, high, low]
+        | [0x2002, high, low, ..] => embedded(high, low),
         _ => address,
     }
 }
@@ -291,6 +315,8 @@ mod tests {
         let own = [
             "172.16.231.0/24".parse().unwrap(),
             "2600:1::/64".parse().unwrap(),
+            "2002:909:909::/48".parse().unwrap(),
+            "64:ff9b:1:7::/64".parse().unwrap(),
         ];
         judge(
             address.parse().unwrap(),
@@ -333,6 +359,11 @@ mod tests {
             ("2001:db8::1", Blocked::Documentation),
             ("172.16.231.2", Blocked::Own),
             ("2600:1::7", Blocked::Own),
+            // As it is written, and by the address it carries.
+            ("2002:909:909::7", Blocked::Own),
+            ("::ffff:172.16.231.2", Blocked::Own),
+            // An own network says more of an address than its range does.
+            ("64:ff9b:1:7::1", Blocked::Own),
         ];
         for (address, why) in refused {
             // The operator's list opens none of these.
@@ -343,6 +374,142 @@ mod tests {
                     "{address}"
                 );
             }
+        }
+    }
+
+    /// Every block of IANA's IPv6 special-purpose address registry, by its
+    /// first address and its last, and what lies outside global unicast.
+    #[test]
+    fn no_special_purpose_ipv6_address_is_public_but_those_reached_from_anywhere() {
+        use Blocked::{Documentation, LinkLocal, Loopback, Multicast, Reserved, Unspecified};
+        let refused = [
+            ("::", "::", Unspecified),
+            ("::1", "::1", Loopback),
+            // IPv4-compatible.
+            ("::2", "::ffff:ffff", Reserved),
+            // IPv4-translated.
+            ("::ffff:0:0:0", "::ffff:0:ffff:ffff", Reserved),
+            // A network's own NAT64 prefix, wherever it holds an address.
+            (
+                "64:ff9b:1::",
+                "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            ("64:ff9b:1::808:808", "64:ff9b:1:808:8:800::", Reserved),
+            // Discard-only, and the dummy prefix after it.
+            ("100::", "100::ffff:ffff:ffff:ffff", Reserved),
+            ("100:0:0:1::", "100:0:0:1:ffff:ffff:ffff:ffff", Reserved),
+            // Teredo.
+            ("2001::", "2001:0:ffff:ffff:ffff:ffff:ffff:ffff", Reserved),
+            ("2001:1::", "2001:1::", Reserved),
+            (
+                "2001:1::4",
+                "2001:1:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            // Benchmarking.
+            ("2001:2::", "2001:2:0:ffff:ffff:ffff:ffff:ffff", Reserved),
+            ("2001:4::", "2001:4:111:ffff:ffff:ffff:ffff:ffff", Reserved),
+            // ORCHID.
+            (
+                "2001:10::",
+                "2001:1f:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            (
+                "2001:40::",
+                "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            (
+                "2001:db8::",
+                "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+                Documentation,
+            ),
+            (
+                "3fff::",
+                "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Documentation,
+            ),
+            // Segment routing.
+            (
+                "5f00::",
+                "5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            // Given out by nobody.
+            ("200::", "1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", Reserved),
+            (
+                "4000::",
+                "fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            (
+                "fe00::",
+                "fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            (
+                "fe80::",
+                "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                LinkLocal,
+            ),
+            (
+                "fec0::",
+                "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Reserved,
+            ),
+            (
+                "ff00::",
+                "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Multicast,
+            ),
+        ];
+        for (first, last, why) in refused {
+            for address in [first, last] {
+                for private_host in [false, true] {
+                    let judged = judged(address, private_host);
+                    assert_eq!(judged, Verdict::Refused(why), "{address}");
+                }
+            }
+        }
+        let public = [
+            ("2001:1::1", "2001:1::3"),
+            ("2001:3::", "2001:3:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2001:4:112::", "2001:4:112:ffff:ffff:ffff:ffff:ffff"),
+            ("2001:20::", "2001:3f:ffff:ffff:ffff:ffff:ffff:ffff"),
+            // Beside the IETF's assignments, and between the two ranges for
+            // documentation.
+            ("2000::", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2001:200::", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2001:db9::", "2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2620:4f:8000::", "2620:4f:8000:ffff:ffff:ffff:ffff:ffff"),
+            ("2003::", "3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("3fff:1000::", "3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+        ];
+        for (first, last) in public {
+            for address in [first, last] {
+                assert_eq!(judged(address, false), Verdict::Public, "{address}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_own_network_makes_no_address_public() {
+        let everything = ["::/0".parse().unwrap(), "0.0.0.0/0".parse().unwrap()];
+        let reach = Reach {
+            own: &everything,
+            private_host: true,
+        };
+        for (address, why) in [
+            ("5f00::1", Blocked::Own),
+            ("fd00::1", Blocked::Own),
+            ("2606:4700::1111", Blocked::Own),
+            ("fd00:ec2::254", Blocked::Metadata),
+            ("::ffff:169.254.169.254", Blocked::Metadata),
+        ] {
+            let judged = judge(address.parse().unwrap(), reach);
+            assert_eq!(judged, Verdict::Refused(why), "{address}");
         }
     }
 
@@ -378,7 +545,6 @@ mod tests {
             for spelled in [
                 format!("::ffff:{high:x}:{low:x}"),
                 format!("64:ff9b::{high:x}:{low:x}"),
-                format!("64:ff9b:1::{high:x}:{low:x}"),
                 format!("2002:{high:x}:{low:x}::1"),
             ] {
                 assert_eq!(judged(&spelled, false), plain, "{spelled}");

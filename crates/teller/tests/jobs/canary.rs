@@ -398,7 +398,10 @@ fn no_secret_leaves_by_any_job() {
             .await;
         socket.hear_word().await;
         socket.say(Flow::Inject).await;
-        assert_eq!(socket.hear_refusal().await, TellerRefusal::CredentialEchoed);
+        assert_eq!(
+            socket.hear_refusal().await,
+            (TellerRefusal::CredentialEchoed, true)
+        );
         drop(socket);
         jobs.insert("socket");
 

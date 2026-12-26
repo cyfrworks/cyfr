@@ -19,10 +19,6 @@ pub const CATALOG: &str = "contracts/catalog";
 pub const ADMISSION: &str = "contracts/admission.json";
 /// Who may do what: the tables the catalog is held to.
 pub const AUTHORITY: &str = "contracts/authority.json";
-/// That file, as this was built with it. A catalog is held to the tables
-/// its generator was built with, wherever it is read from, as a home is to
-/// those it was built with.
-pub const TABLES: &str = include_str!("../../authority.json");
 
 /// The workspace this is run in: the nearest folder up that holds the
 /// catalog's schema.
@@ -36,6 +32,13 @@ pub fn root() -> Result<PathBuf, String> {
 
 fn text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))
+}
+
+/// The tables of authority as the tree under `root` has them now. A catalog
+/// is held to the tables beside it, and `diff` compares the same file: what
+/// one judges by is what the other says changed.
+pub fn tables(root: &Path) -> Result<String, String> {
+    std::fs::read_to_string(root.join(AUTHORITY)).map_err(|why| format!("{AUTHORITY}: {why}"))
 }
 
 /// The one YAML document `text` spells. A member given twice is refused.
@@ -68,7 +71,7 @@ pub fn catalog(root: &Path) -> Result<Vec<Family>, String> {
         files.push((family.to_owned(), yaml(name, &text(&folder.join(name))?)?));
     }
     let authority: Value =
-        serde_json::from_str(TABLES).map_err(|why| format!("{AUTHORITY}: {why}"))?;
+        serde_json::from_str(&tables(root)?).map_err(|why| format!("{AUTHORITY}: {why}"))?;
     let families = read(&schema, &authority, &files)?;
 
     let admission: Value = serde_json::from_str(&text(&root.join(ADMISSION))?)
@@ -150,4 +153,78 @@ fn against(schema: &Value, def: &str, name: &str, value: &Value) -> Result<Vec<S
             )
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tree of this test's own with the catalog of this one, removed when
+    /// it ends.
+    struct Tree(PathBuf);
+
+    impl Tree {
+        fn new(name: &str) -> Self {
+            let name = format!("contracts-gen-load-{}-{name}", std::process::id());
+            let this = Self(std::env::temp_dir().join(name));
+            let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            std::fs::create_dir_all(this.0.join(CATALOG)).unwrap();
+            std::fs::create_dir_all(this.0.join(SCHEMA).parent().unwrap()).unwrap();
+            for path in [SCHEMA, ADMISSION, AUTHORITY] {
+                std::fs::copy(here.join(path), this.0.join(path)).unwrap();
+            }
+            for name in ["share.yaml", "thread.yaml"] {
+                let path = format!("{CATALOG}/{name}");
+                std::fs::copy(here.join(&path), this.0.join(&path)).unwrap();
+            }
+            this
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The tables are read from the tree each time a catalog is: a change of
+    /// the file is a change of what the next catalog is held to, in the same
+    /// run of the same program.
+    #[test]
+    fn a_catalog_is_held_to_the_tables_its_tree_has_now() {
+        let tree = Tree::new("tables");
+        let names = |families: Vec<Family>| -> Vec<String> {
+            families.into_iter().map(|family| family.name).collect()
+        };
+        assert_eq!(names(catalog(&tree.0).unwrap()), ["share", "thread"]);
+
+        // The tree no longer signs `share.create` for: its `fresh` names a
+        // row that the tables sign it for under none.
+        let written = tables(&tree.0).unwrap();
+        let mut without: Value = serde_json::from_str(&written).unwrap();
+        let mut unsigned = 0;
+        for row in without["fresh"].as_array_mut().unwrap() {
+            let signed = row["operations"].as_array_mut().unwrap();
+            let before = signed.len();
+            signed.retain(|signed| signed["name"] != "share.create");
+            unsigned += before - signed.len();
+        }
+        assert_eq!(unsigned, 1);
+        std::fs::write(tree.0.join(AUTHORITY), without.to_string()).unwrap();
+        let refused = catalog(&tree.0).unwrap_err();
+        let why = "share.yaml: share.create: fresh names a row, \
+                   and contracts/authority.json signs this for under none";
+        assert!(refused.lines().any(|line| line == why), "{refused}");
+
+        std::fs::write(tree.0.join(AUTHORITY), &written).unwrap();
+        assert_eq!(names(catalog(&tree.0).unwrap()), ["share", "thread"]);
+
+        // A tree without the file has no tables, and no catalog.
+        std::fs::remove_file(tree.0.join(AUTHORITY)).unwrap();
+        let refused = catalog(&tree.0).unwrap_err();
+        assert!(
+            refused.starts_with("contracts/authority.json: "),
+            "{refused}"
+        );
+    }
 }

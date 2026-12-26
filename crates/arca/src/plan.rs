@@ -39,8 +39,16 @@ pub(crate) struct Owed {
     pub(crate) pass: String,
     /// Keeps the record `?2` for a person.
     pub(crate) park: String,
-    /// Whether it is through with the record `?2`, and well.
-    pub(crate) through: String,
+    /// The last record it passed, or 0.
+    pub(crate) place: String,
+    /// Whether it gave up on the record `?2`.
+    pub(crate) gave_up: String,
+}
+
+impl Owed {
+    fn hears(&self, kind: &str) -> bool {
+        self.spec.subscribes.iter().any(|it| it.name() == kind)
+    }
 }
 
 /// Deletes some of what a scope left in one table.
@@ -49,12 +57,37 @@ pub(crate) struct Purge {
     pub(crate) table: Table,
     /// At most `?1` rows, of those no row of the table itself refers to.
     pub(crate) sql: String,
+    /// Whether the scope has any there.
+    pub(crate) left: String,
+}
+
+/// Where a domain's consumers keep the records they gave up on, those of an
+/// earlier release's among them.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    pub(crate) table: &'static str,
+    /// Every record in it, by who gave up on it.
+    pub(crate) sql: String,
+}
+
+/// Deletes the records that nobody is owed any more.
+#[derive(Debug, Default)]
+pub(crate) struct Prune {
+    /// Every kind there is a record of, whoever hears it.
+    pub(crate) kinds: String,
+    /// Up to `?4` of the kind `?1`, no later than the record `?2` and no
+    /// younger than `?3`, the oldest first. One that any consumer ever gave
+    /// up on stays.
+    pub(crate) sql: String,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Plans {
     statements: HashMap<(&'static str, &'static str), Plan>,
     owed: Vec<Owed>,
+    /// Each domain's that has one.
+    pub(crate) kept: Vec<Kept>,
+    pub(crate) prune: Prune,
     /// Each domain's tables, a table before those it refers to.
     purges: HashMap<&'static str, Vec<Purge>>,
     /// The kinds of record this home's domains said they emit.
@@ -80,10 +113,12 @@ impl Plans {
                 let owed = owed(db, domain, spec).map_err(|why| Problem::new(spec.name, why))?;
                 plans.owed.push(owed);
             }
+            plans.kept.extend(kept(db, domain)?);
             plans.purges.insert(domain.prefix, purges(db, domain)?);
             let kinds = domain.emits.iter().map(|kind| kind.name());
             plans.emits.extend(kinds);
         }
+        plans.prune = prune(db, &plans.kept).map_err(|why| Problem::new("outbox", why))?;
         plans.blobs = referring(domains);
         for sql in plans.blobs.all() {
             db.judge(Mode::Own, sql, |_| ())
@@ -109,8 +144,15 @@ impl Plans {
         self.owed.iter().find(|owed| owed.spec == *spec)
     }
 
-    pub(crate) fn consumers(&self) -> impl Iterator<Item = &Owed> {
-        self.owed.iter()
+    /// The consumers of `kind`.
+    pub(crate) fn hearing(&self, kind: &str) -> impl Iterator<Item = &Owed> {
+        self.owed.iter().filter(move |owed| owed.hears(kind))
+    }
+
+    /// The consumers of `kind` but `spec`.
+    pub(crate) fn beside(&self, spec: &ConsumerSpec, kind: &str) -> impl Iterator<Item = &Owed> {
+        self.hearing(kind)
+            .filter(|owed| owed.spec.name != spec.name)
     }
 
     pub(crate) fn purge(&self, domain: &'static str) -> Option<&[Purge]> {
@@ -257,11 +299,11 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
         }
         Shape::Insert { table, columns } => {
             let table = own(table)?;
-            let owner = owner(table.scope);
-            if columns.iter().any(|column| Some(*column) == owner) {
+            if columns.iter().any(|column| owns(table, column)) {
                 return Err("it names its owner's column, which Arca writes".to_owned());
             }
-            let scope = owner.map(|owner| (sql::name(owner), format!("{SCOPE}()")));
+            let scope = owner(table.scope);
+            let scope = scope.map(|owner| (sql::name(owner), format!("{SCOPE}()")));
             let given = columns
                 .iter()
                 .map(|column| (sql::name(column), format!(":{column}")));
@@ -281,10 +323,7 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
         } => {
             let table = own(table)?;
             let set = Text::read(set)?.assignments()?;
-            let owned = |(column, _): &(String, _)| {
-                owner(table.scope).is_some_and(|owner| column.eq_ignore_ascii_case(owner))
-            };
-            if set.iter().any(owned) {
+            if set.iter().any(|(column, _)| owns(table, column)) {
                 return Err("it sets its owner's column".to_owned());
             }
             let values = set.iter().map(|(_, value)| *value).collect::<Vec<_>>();
@@ -311,6 +350,12 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
             made(sql, change, reach)
         }
     }
+}
+
+/// Whether `column` is the one that says whose a row of `table` is, in any
+/// case: SQLite's names have none.
+fn owns(table: &Table, column: &str) -> bool {
+    owner(table.scope).is_some_and(|owner| column.eq_ignore_ascii_case(owner))
 }
 
 /// `condition`, of this scope's rows alone.
@@ -386,6 +431,30 @@ fn search(
     ))
 }
 
+/// The table that `domain`'s consumers keep what they gave up on in. It has
+/// one name in every release, by which it is found once they are gone.
+fn parked(domain: &DomainSpec) -> String {
+    format!("{}parked", domain.prefix)
+}
+
+/// What reads that table, if `domain` has it.
+fn kept(db: &Db, domain: &DomainSpec) -> Result<Option<Kept>, Problem> {
+    let name = parked(domain);
+    let Some(table) = domain.tables.iter().find(|table| table.name == name) else {
+        return Ok(None);
+    };
+    let sql = format!(
+        "SELECT given.consumer, given.seq, had.scope_id, had.kind, given.at \
+         FROM main.{} AS given JOIN main.outbox AS had ON had.seq = given.seq \
+         ORDER BY given.consumer, given.seq",
+        sql::name(table.name)
+    );
+    db.judge(Mode::Own, &sql, |_| ())
+        .map_err(|why| Problem::new(table.name, why))?;
+    let table = table.name;
+    Ok(Some(Kept { table, sql }))
+}
+
 /// What runs a consumer, once its two tables are found to be as Arca
 /// writes them.
 fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, String> {
@@ -394,6 +463,10 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
         if own.is_none_or(|table| table.scope != crate::TableScope::Home) {
             return Err(format!("{name} is no table of its domain's, of the home"));
         }
+    }
+    let kept = parked(domain);
+    if spec.parked != kept {
+        return Err(format!("what it gives up on is not kept in {kept}"));
     }
     let (cursors, parked) = (sql::name(spec.cursors), sql::name(spec.parked));
     let kinds = spec.subscribes.iter().map(|kind| sql::text(kind.name()));
@@ -413,16 +486,43 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
              ON CONFLICT (consumer) DO UPDATE SET seq = max(seq, excluded.seq)"
         ),
         park: format!("INSERT INTO main.{parked} (consumer, seq, at) VALUES (?1, ?2, ?3)"),
-        through: format!(
-            "SELECT {cursor} >= ?2 AND NOT EXISTS \
-             (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
+        place: format!("SELECT {cursor}"),
+        gave_up: format!(
+            "SELECT EXISTS (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
         ),
     };
-    for sql in [&owed.next, &owed.pass, &owed.park, &owed.through] {
+    let all = [&owed.next, &owed.pass, &owed.park, &owed.place];
+    for sql in all.into_iter().chain([&owed.gave_up]) {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| why.to_string())?;
     }
     Ok(owed)
+}
+
+/// What deletes the records that are owed to nobody and in no table of
+/// `kept`.
+fn prune(db: &Db, kept: &[Kept]) -> Result<Prune, String> {
+    let kept = kept.iter().map(|kept| {
+        let table = sql::name(kept.table);
+        format!(" AND seq NOT IN (SELECT seq FROM main.{table})")
+    });
+    let prune = Prune {
+        kinds: "WITH RECURSIVE kinds (kind) AS (SELECT min(kind) FROM main.outbox UNION ALL \
+                SELECT (SELECT min(kind) FROM main.outbox WHERE kind > kinds.kind) FROM kinds \
+                WHERE kinds.kind IS NOT NULL) SELECT kind FROM kinds WHERE kind IS NOT NULL"
+            .to_owned(),
+        sql: format!(
+            "DELETE FROM main.outbox WHERE seq IN (SELECT seq \
+             FROM main.outbox INDEXED BY outbox_age \
+             WHERE kind = ?1 AND at <= ?3 AND seq <= ?2{} ORDER BY at, seq LIMIT ?4)",
+            kept.collect::<String>()
+        ),
+    };
+    for sql in [&prune.kinds, &prune.sql] {
+        db.judge(Mode::Own, sql, |_| ())
+            .map_err(|why| why.to_string())?;
+    }
+    Ok(prune)
 }
 
 /// How to delete a scope's rows of every tenant's table of `domain`, a row
@@ -454,10 +554,20 @@ fn purges(db: &Db, domain: &DomainSpec) -> Result<Vec<Purge>, Problem> {
             return Err(Problem::new(left[0].0.name, why));
         };
         let (table, owner, key, references) = left.remove(free);
-        let sql = purge(table, owner, &key, &references);
-        db.judge(Mode::Change(domain.prefix), &sql, |_| ())
-            .map_err(|why| Problem::new(table.name, why))?;
-        purges.push(Purge { table: *table, sql });
+        let purge = Purge {
+            table: *table,
+            sql: purge(table, owner, &key, &references),
+            left: format!(
+                "SELECT EXISTS (SELECT 1 FROM main.{} WHERE {} = {SCOPE}())",
+                sql::name(table.name),
+                sql::name(owner)
+            ),
+        };
+        for sql in [&purge.sql, &purge.left] {
+            db.judge(Mode::Change(domain.prefix), sql, |_| ())
+                .map_err(|why| Problem::new(table.name, why))?;
+        }
+        purges.push(purge);
     }
     Ok(purges)
 }

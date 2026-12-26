@@ -379,6 +379,57 @@ async fn a_call_is_made_by_one_credential_from_the_homes_own_page() {
     assert_eq!(*house.thread.sent.lock().unwrap(), ["Hi"]);
 }
 
+/// A key that is no key is refused where it comes in: nobody's call under
+/// one is written down nowhere, whatever it holds, while the same call under
+/// a key is written down as refused.
+#[tokio::test]
+async fn a_key_that_is_none_is_refused_before_the_home_reads_it() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let hi = json!({ "body": "Hi" });
+    let call = || Ask::post("/api/v2/call/message.send", &hi);
+    let unreadable = refused("invalid_argument", "idempotency_key_unreadable");
+    let before = sanctum::testing::decided(&house.sanctum).await;
+    for key in [
+        "k".repeat(4 * 1024),
+        "k".repeat(129),
+        "k\tk".to_owned(),
+        "k 1".to_owned(),
+        "cl\u{e9}".to_owned(),
+    ] {
+        for ask in [call(), call().header("cookie", &cookie)] {
+            let reply = house.page(ask.header("idempotency-key", &key)).await;
+            assert_eq!((reply.status, reply.why()), (400, unreadable.clone()));
+        }
+    }
+    // A key given twice is no one key, whether the two agree or not.
+    for second in ["k1", "k2"] {
+        for ask in [call(), call().header("cookie", &cookie)] {
+            let twice = ask
+                .header("idempotency-key", "k1")
+                .header("idempotency-key", second);
+            let reply = house.page(twice).await;
+            assert_eq!((reply.status, reply.why()), (400, unreadable.clone()));
+        }
+    }
+    assert!(house.thread.sent.lock().unwrap().is_empty());
+    assert_eq!(sanctum::testing::decided(&house.sanctum).await, before);
+
+    // The longest key there is, by nobody: refused by the Gate, and kept.
+    let longest = "k".repeat(128);
+    let reply = house.page(call().header("idempotency-key", &longest)).await;
+    assert_eq!(reply.status, 401);
+    let after = sanctum::testing::decided(&house.sanctum).await;
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(after.last().unwrap().idem.as_deref(), Some(&*longest));
+    // And by its person, done.
+    let keyed = call()
+        .header("cookie", &cookie)
+        .header("idempotency-key", &longest);
+    assert_eq!(house.page(keyed).await.status, 200);
+    assert_eq!(*house.thread.sent.lock().unwrap(), ["Hi"]);
+}
+
 #[tokio::test]
 async fn a_call_carries_its_key_and_its_confirmation_beside_its_arguments() {
     let house = House::new();

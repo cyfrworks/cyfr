@@ -8,9 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use prima::b64;
-use prima::teller::{Answer, CredentialKind, Envelope, Grant, GrantCode, Held, Job, TellerRefusal};
+use prima::teller::{
+    Answer, Control, CredentialKind, Envelope, Frame, Grant, GrantCode, Held, Job, TellerRefusal,
+};
 use sha2::{Digest as _, Sha256};
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use crate::support::{Authority, binding_of, opening, send_job};
 use crate::{Heard, Rig, answering, request, run, upstream, with};
@@ -317,8 +319,25 @@ fn a_refresh_token_that_is_not_replaced_is_kept() {
     });
 }
 
+const TOKENS: &str = r#"{"access_token":"ya29.old","refresh_token":"1//old"}"#;
+
+/// What `job` is answered, or nothing where the connection ends without.
+async fn answered(rig: &Rig, job: Job) -> Option<Answer> {
+    let mut home = rig.connect();
+    home.say(job).await;
+    match home.hear().await? {
+        Frame::Control(control) => match *control {
+            Control::Answer(answer) => Some(answer),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A provider that says no or sends it elsewhere has taken nothing: the
+/// token is good for another asking.
 #[test]
-fn what_a_provider_does_not_grant_is_said_and_asked_again() {
+fn what_a_provider_does_not_take_is_said_and_asked_again() {
     run(async {
         for (status, body, why) in [
             (
@@ -327,50 +346,209 @@ fn what_a_provider_does_not_grant_is_said_and_asked_again() {
                 TellerRefusal::GrantRefused,
             ),
             (
-                "503 Service Unavailable",
-                "down",
-                TellerRefusal::GrantFailed,
-            ),
-            (
                 "200 OK",
-                r#"{"access_token":"a b"}"#,
-                TellerRefusal::GrantFailed,
+                r#"{"error":"bad_refresh_token"}"#,
+                TellerRefusal::GrantRefused,
             ),
+            ("429 Too Many", "wait", TellerRefusal::GrantFailed),
+            ("302 Found", "", TellerRefusal::GrantFailed),
         ] {
             let authority = Authority::new();
             let server = answering(&authority, HOSTS, &says(status, body)).await;
             let rig = Rig::new(Some(server.address), &authority);
             let client = client_of(&rig).await;
-            let document = r#"{"access_token":"ya29.old","refresh_token":"1//old"}"#;
-            let old = rig.hold(&account(), document).await;
+            let old = rig.hold(&account(), TOKENS).await;
             for asked in 1..3 {
                 let answer = rig.ask(refresh(&client, &old)).await;
-                assert_eq!(answer, Answer::Refused { why }, "{status}");
+                assert_eq!(answer, Answer::Refused { why, sent: true }, "{status}");
                 assert_eq!(server.connected.load(Ordering::Relaxed), asked);
             }
         }
     });
 }
 
-/// The provider had the request and its answer is lost: whether the token
-/// was spent nobody can say, and the home is told nothing.
+/// The provider had the request, and whether it took the token nobody can
+/// say. It is not sent the token again, and whoever asks with it is told
+/// what the first was. Another entry's, and one kept for this entry since,
+/// are nothing to do with it.
 #[test]
-fn a_provider_that_breaks_off_leaves_no_answer() {
+fn a_token_the_provider_may_have_taken_is_not_sent_again() {
+    run(async {
+        let long = says("200 OK", &" ".repeat(64 * 1024 + 1));
+        let refused = |why| Some(Answer::Refused { why, sent: true });
+        for (text, answer) in [
+            // Nothing, and then half an answer: the connection says so.
+            (String::new(), None),
+            (
+                "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{".to_owned(),
+                None,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: 0\r\n\r\n".to_owned(),
+                refused(TellerRefusal::Unmaskable),
+            ),
+            (long, refused(TellerRefusal::TooLarge)),
+            (
+                says("200 OK", r#"{"access_token":"a b"}"#),
+                refused(TellerRefusal::GrantFailed),
+            ),
+            (says("200 OK", "{}"), refused(TellerRefusal::GrantFailed)),
+            (
+                says("502 Bad Gateway", ""),
+                refused(TellerRefusal::GrantFailed),
+            ),
+        ] {
+            let authority = Authority::new();
+            let server = answering(&authority, HOSTS, &text).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let client = client_of(&rig).await;
+            let old = rig.hold(&account(), TOKENS).await;
+            let asked = || server.connected.load(Ordering::Relaxed);
+            for _ in 0..3 {
+                assert_eq!(answered(&rig, refresh(&client, &old)).await, answer);
+                assert_eq!(asked(), 1, "{answer:?}");
+            }
+            let mut another = account();
+            another.entry = prima::EntryId::mint(1, [0; 10]);
+            let another = rig.hold(&another, TOKENS).await;
+            assert_eq!(answered(&rig, refresh(&client, &another)).await, answer);
+            assert_eq!(asked(), 2);
+            // The same tokens, sealed once more, are not told apart from new
+            // ones.
+            let since = rig.hold(&account(), TOKENS).await;
+            assert_eq!(answered(&rig, refresh(&client, &since)).await, answer);
+            assert_eq!(asked(), 3);
+            assert_eq!(answered(&rig, refresh(&client, &old)).await, answer);
+            assert_eq!(asked(), 3, "the one before is remembered beside it");
+        }
+    });
+}
+
+/// A 503 may come of whoever is in front of a provider that has the request:
+/// those who ask at once are answered by the one that went out, as after any
+/// other failure of the provider's own.
+#[test]
+fn a_provider_that_fails_is_asked_once_by_all_who_ask_at_once() {
+    run(async {
+        for status in [
+            "500 Internal Server Error",
+            "502 Bad Gateway",
+            "503 Service Unavailable",
+            "504 Gateway Timeout",
+        ] {
+            let authority = Authority::new();
+            let server = answering(&authority, HOSTS, &says(status, "down")).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let client = client_of(&rig).await;
+            let old = rig.hold(&account(), TOKENS).await;
+            let ask = || rig.ask(refresh(&client, &old));
+            let (one, two, three) = tokio::join!(ask(), ask(), ask());
+            let why = TellerRefusal::GrantFailed;
+            for answer in [one, two, three] {
+                assert_eq!(answer, Answer::Refused { why, sent: true }, "{status}");
+            }
+            assert_eq!(server.connected.load(Ordering::Relaxed), 1, "{status}");
+        }
+    });
+}
+
+/// The clock ends a refresh its provider sits on, and the token may be
+/// spent as after any other end.
+#[test]
+fn a_refresh_the_clock_ends_is_not_sent_again() {
     run(async {
         let authority = Authority::new();
-        let server = answering(
-            &authority,
-            HOSTS,
-            "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{",
-        )
+        let server = upstream(&authority, HOSTS, |mut stream| async move {
+            request(&mut *stream).await;
+            // Until the teller hangs up.
+            stream.read_u8().await.is_err()
+        })
         .await;
         let rig = Rig::new(Some(server.address), &authority);
         let client = client_of(&rig).await;
-        let document = r#"{"access_token":"ya29.old","refresh_token":"1//old"}"#;
-        let old = rig.hold(&account(), document).await;
-        let mut home = rig.connect();
-        home.say(refresh(&client, &old)).await;
-        assert!(home.hear().await.is_none());
+        let old = rig.hold(&account(), TOKENS).await;
+        let soon = || {
+            let Job::Exchange { client, grant, .. } = refresh(&client, &old) else {
+                panic!("an exchange");
+            };
+            Job::Exchange {
+                generation: opening(1),
+                client,
+                grant,
+                timeout_ms: 300,
+            }
+        };
+        let why = TellerRefusal::Timeout;
+        // The second waits for the first, and has its answer or its own
+        // clock's.
+        let (first, second) = tokio::join!(rig.ask(soon()), rig.ask(soon()));
+        assert_eq!(first, Answer::Refused { why, sent: true });
+        assert!(matches!(second, Answer::Refused { why: it, .. } if it == why));
+        assert!(server.did.await.unwrap());
+        assert_eq!(rig.ask(refresh(&client, &old)).await, first);
+        assert_eq!(server.connected.load(Ordering::Relaxed), 1);
+    });
+}
+
+/// One that never reached its provider spent nothing.
+#[test]
+fn a_refresh_that_did_not_go_out_is_asked_again() {
+    run(async {
+        let authority = Authority::new();
+        let server = answering(&authority, "another.example.com", "").await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let client = client_of(&rig).await;
+        let old = rig.hold(&account(), TOKENS).await;
+        let why = TellerRefusal::TlsFailed;
+        for asked in 1..3 {
+            let answer = rig.ask(refresh(&client, &old)).await;
+            assert_eq!(answer, Answer::Refused { why, sent: false });
+            assert_eq!(server.connected.load(Ordering::Relaxed), asked);
+        }
+    });
+}
+
+/// Whatever its binding allows, no step of a grant is taken with a provider
+/// whose token endpoint is asked in the clear.
+#[test]
+fn a_token_endpoint_is_asked_over_tls_or_not_at_all() {
+    run(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let rig = Rig::new(Some(address), &Authority::new());
+        let in_the_clear = |mut binding: prima::teller::Binding| {
+            let oauth = binding.oauth.as_mut().unwrap();
+            oauth.token_endpoint = "http://oauth2.example.com/token".to_owned();
+            binding.destination.scheme = prima::dest::Scheme::Http;
+            binding.destination.port = 80;
+            binding
+        };
+        let secret = format!("{{\"client_secret\":\"{SECRET}\"}}");
+        let client = rig.hold(&in_the_clear(client()), &secret).await;
+        let old = rig.hold(&in_the_clear(account()), TOKENS).await;
+        let address = "104.18.6.192:80".parse().unwrap();
+        for grant in [
+            Grant::Begin,
+            Grant::Code {
+                code: GrantCode("4/0A".to_owned()),
+                attempt: client.envelope.clone(),
+                redirect_uri: "https://home.example/auth/oauth/callback".to_owned(),
+                account: old.binding.clone(),
+                address,
+            },
+            Grant::Refresh {
+                account: old,
+                address,
+            },
+        ] {
+            let mut asked = std::pin::pin!(rig.ask(job(&client, grant)));
+            let answer = tokio::select! {
+                answer = &mut asked => answer,
+                _ = listener.accept() => panic!("it is asked"),
+            };
+            let why = TellerRefusal::DestinationMismatch;
+            assert_eq!(answer, Answer::Refused { why, sent: false });
+        }
     });
 }
 
@@ -419,6 +597,6 @@ fn a_client_without_a_secret_is_asked_for_without_one() {
         };
         let answer = rig.ask(refresh(&nothing, &old)).await;
         let why = TellerRefusal::BindingMismatch;
-        assert_eq!(answer, Answer::Refused { why });
+        assert_eq!(answer, Answer::Refused { why, sent: false });
     });
 }

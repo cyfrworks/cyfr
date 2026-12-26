@@ -90,6 +90,7 @@ impl Repository {
         for path in [
             "contracts/schema/catalog.schema.json",
             "contracts/admission.json",
+            "contracts/authority.json",
         ] {
             let text = std::fs::read_to_string(workspace().join(path)).unwrap();
             this.write(path, &text);

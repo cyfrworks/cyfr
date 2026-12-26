@@ -80,6 +80,8 @@ function written(frame: object): string | undefined {
     return undefined;
   }
 }
+/** Whether the home takes `frame`: a call that is kept to be made later is asked this before anything is spent on it. */
+export const sendable = (frame: object): boolean => written(frame) !== undefined;
 const unsendable = () => refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.");
 
 export class Sync {

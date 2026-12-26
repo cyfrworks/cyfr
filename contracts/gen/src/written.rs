@@ -54,7 +54,7 @@ pub fn is_object(rust: &str, value: &Value) -> Option<bool> {
 }
 
 /// Whether `text` is an id of the kind `prefix` names: that, `_` and a
-/// UUIDv7 in lowercase.
+/// UUIDv7 of RFC 9562's variant in lowercase.
 pub fn is_id(prefix: &str, text: &str) -> bool {
     let tail = text
         .strip_prefix(prefix)
@@ -64,6 +64,7 @@ pub fn is_id(prefix: &str, text: &str) -> bool {
             && tail.bytes().enumerate().all(|(at, byte)| match at {
                 8 | 13 | 18 | 23 => byte == b'-',
                 14 => byte == b'7',
+                19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
                 _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
             })
     })
@@ -192,12 +193,21 @@ mod tests {
             "x".repeat(40),
             thread.replace("thr_", "ath_"),
             thread.replace("-770b-", "-470b-"),
+            // Version 7 of another variant than RFC 9562's.
+            thread.replace("-b745-", "-0745-"),
+            thread.replace("-b745-", "-7745-"),
+            thread.replace("-b745-", "-c745-"),
+            thread.replace("-b745-", "-f745-"),
             thread.to_uppercase().replace("THR", "thr"),
             thread.replace('-', "0"),
             thread.replace("a627", "g627"),
         ] {
             assert_eq!(other.len(), 40);
             assert_eq!(is_text("prima::ThreadId", &other), Some(false), "{other}");
+        }
+        for variant in ["8", "9", "a", "b"] {
+            let rfc = thread.replace("-b745-", &format!("-{variant}745-"));
+            assert_eq!(is_text("prima::ThreadId", &rfc), Some(true), "{rfc}");
         }
         for (home, is_one) in [
             ("abcdefghijklmnop", true),

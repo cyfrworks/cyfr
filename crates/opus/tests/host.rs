@@ -563,20 +563,29 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
 
 #[tokio::test]
 async fn a_request_the_teller_does_not_send_is_answered_as_one_error_frame() {
-    // No answer is scripted: the teller cannot be reached.
-    let (home, mut worker) = home(vec![LineAnswer::Allow], FakeCustody::default()).await;
-    let function = "model:chat/chat@1.0.0#models";
-    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
-    let answered = runner
-        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
-        .await;
-    let Reply::Frames(frames) = answered else {
-        panic!("answered {}", answered.kind())
-    };
-    let [Frame::Error { kind, .. }] = frames.as_slice() else {
-        panic!("one error frame, of {}", frames.len())
-    };
-    assert_eq!(kind, "request_failed");
+    let reason = prima::Reason::new("send_timeout");
+    let late = prima::Refusal::new(Class::Timeout, reason, "Too long.");
+    for custody in [
+        // No answer is scripted: the teller cannot be reached.
+        FakeCustody::default(),
+        // It ran out of time before any of the request went out.
+        FakeCustody::default().answers(Err(late)),
+    ] {
+        let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+        let function = "model:chat/chat@1.0.0#models";
+        let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+        let answered = runner
+            .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+            .await;
+        let Reply::Frames(frames) = answered else {
+            panic!("answered {}", answered.kind())
+        };
+        let [Frame::Error { kind, .. }] = frames.as_slice() else {
+            panic!("one error frame, of {}", frames.len())
+        };
+        assert_eq!(kind, "request_failed");
+        assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+    }
 }
 
 #[tokio::test]
@@ -955,27 +964,21 @@ async fn a_credential_is_not_handed_over_for_a_run_that_ended_while_its_host_was
 
 #[tokio::test]
 async fn a_request_the_teller_cannot_vouch_for_is_answered_lost_and_never_as_unsent() {
-    // The teller says it cannot tell, or that it ran out of time: either
-    // way the request may have reached the other side.
-    for (class, reason) in [
-        (Class::Uncertain, "send_uncertain"),
-        (Class::Timeout, "send_timeout"),
-    ] {
-        let unsure = prima::Refusal::new(class, prima::Reason::new(reason), "Perhaps.");
-        let custody = FakeCustody::default().answers(Err(unsure));
-        let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
-        let function = "model:chat/chat@1.0.0#models";
-        let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
-        let answered = runner
-            .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
-            .await;
-        let (error, fields) = answered.refused();
-        assert_eq!(error, "lost", "{reason}");
-        assert!(fields.contains(CALL_ONE));
-        // The teller was handed it, once.
-        assert_eq!(home.custody.asked().len(), 1);
-        assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
-    }
+    let reason = prima::Reason::new("send_uncertain");
+    let unsure = prima::Refusal::new(Class::Uncertain, reason, "Perhaps.");
+    let custody = FakeCustody::default().answers(Err(unsure));
+    let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let answered = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    let (error, fields) = answered.refused();
+    assert_eq!(error, "lost");
+    assert!(fields.contains(CALL_ONE));
+    // The teller was handed it, once.
+    assert_eq!(home.custody.asked().len(), 1);
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
 }
 
 #[tokio::test]
@@ -1273,14 +1276,17 @@ async fn a_request_of_unknown_fate_stays_with_its_run_however_the_run_ends() {
         op: op.to_owned(),
         key: key.to_owned(),
     };
-    let unsure = |class| prima::Refusal::new(class, prima::Reason::new("send_unsure"), "Perhaps.");
+    let unsure = || {
+        let reason = prima::Reason::new("send_unsure");
+        prima::Refusal::new(Class::Uncertain, reason, "Perhaps.")
+    };
     let custody = FakeCustody::default()
-        .answers(Err(unsure(Class::Timeout)))
-        .answers(Err(unsure(Class::Uncertain)));
+        .answers(Err(unsure()))
+        .answers(Err(unsure()));
     let (home, mut worker) = home(vec![LineAnswer::Allow; 2], custody).await;
     let function = "model:chat/chat@1.0.0#models";
 
-    // The teller ran out of time, and the function went on to return.
+    // The teller could not tell, and the function went on to return.
     let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     let lost = runner
         .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
@@ -1304,7 +1310,7 @@ async fn a_request_of_unknown_fate_stays_with_its_run_however_the_run_ends() {
         [post("fetch", CALL_ONE), post("storage", "n_storage")]
     );
 
-    // The teller could not tell, and the function failed.
+    // The same, and the function failed.
     let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     let lost = runner
         .call(Callback::AttachedFetch, &models(1, CALL_TWO, ""))
@@ -1366,9 +1372,9 @@ async fn an_attempt_no_runner_claims_in_time_is_nobody_s() {
 #[tokio::test]
 async fn an_attempt_is_its_runner_s_for_as_long_as_it_renews() {
     let custody = FakeCustody::default().answers(Err(prima::Refusal::new(
-        Class::Timeout,
-        prima::Reason::new("send_timeout"),
-        "Too long.",
+        Class::Uncertain,
+        prima::Reason::new("send_uncertain"),
+        "Perhaps.",
     )));
     let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
     let function = "model:chat/chat@1.0.0#models";

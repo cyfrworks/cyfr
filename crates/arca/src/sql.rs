@@ -60,6 +60,10 @@ fn in_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
 }
 
+/// What SQLite takes for a space where a token could begin, and for a part of
+/// a name inside one.
+const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
+
 /// The end of the run of `in_name` that begins at `from`.
 fn name_end(bytes: &[u8], from: usize) -> usize {
     let run = bytes[from..].iter().take_while(|byte| in_name(**byte));
@@ -84,20 +88,55 @@ fn quoted(source: &str, from: usize, close: u8) -> Result<(String, usize), Strin
     }
 }
 
+/// Whether the text of a table that is there says `ON CONFLICT REPLACE` of
+/// any of its keys. It may hold a comment, unlike what `Text` reads.
+pub(crate) fn replaces(table: &str) -> Result<bool, String> {
+    let text = Text::of(table, true)?;
+    let clause = ["on", "conflict", "replace"];
+    let said = |tokens: &[Token<'_>]| tokens.iter().zip(clause).all(|(it, word)| it.word(word));
+    Ok(text.tokens.windows(clause.len()).any(said))
+}
+
+/// The end of the comment that begins at `from`, if one does. One that is
+/// not closed goes to the end, as SQLite has it.
+fn comment_end(source: &str, from: usize) -> Option<usize> {
+    let rest = &source[from..];
+    let (opened, close) = match rest.as_bytes() {
+        [b'-', b'-', ..] => (2, "\n"),
+        [b'/', b'*', ..] => (2, "*/"),
+        _ => return None,
+    };
+    let closed = rest[opened..].find(close);
+    Some(closed.map_or(source.len(), |at| from + opened + at + close.len()))
+}
+
 impl<'s> Text<'s> {
     pub(crate) fn read(source: &'s str) -> Result<Self, String> {
+        Self::of(source, false)
+    }
+
+    /// Reads `source`, in which a comment is passed over or refused.
+    fn of(source: &'s str, comments: bool) -> Result<Self, String> {
         let bytes = source.as_bytes();
         let mut tokens = Vec::new();
         let (mut at, mut depth) = (0, 0u32);
         while let Some(&byte) = bytes.get(at) {
+            if bytes[at..].starts_with(BYTE_ORDER_MARK) {
+                at += BYTE_ORDER_MARK.len();
+                continue;
+            }
+            if let Some(end) = comment_end(source, at) {
+                if !comments {
+                    return Err("a comment stands beside a statement, not in it".into());
+                }
+                at = end;
+                continue;
+            }
             let next = bytes.get(at + 1).copied();
             let (kind, end) = match (byte, next) {
                 (b' ' | b'\t' | b'\n' | b'\r' | 0x0c, _) => {
                     at += 1;
                     continue;
-                }
-                (b'-', Some(b'-')) | (b'/', Some(b'*')) => {
-                    return Err("a comment stands beside a statement, not in it".into());
                 }
                 (b';' | 0, _) => return Err("it is more than one statement".into()),
                 (b'\'', _) => {
@@ -340,6 +379,37 @@ mod tests {
             assert!(names.iter().any(|it| it == name), "{name}");
         }
         assert!(!names.iter().any(|it| it == "main" || it == "g"));
+    }
+
+    /// It is a space only where a token could begin, as it is to SQLite.
+    #[test]
+    fn a_byte_order_mark_hides_no_word() {
+        let joins = |text: &str| Text::read(text).unwrap().joins_unsaid();
+        assert!(joins("SELECT 1 FROM a JOIN b \u{feff}USING (n)"));
+        assert!(joins("SELECT 1 FROM a \u{feff}\u{feff}NATURAL JOIN b"));
+        let names = |text: &str| Text::read(text).unwrap().names().collect::<Vec<_>>();
+        assert_eq!(names("\u{feff}note_items\u{feff}"), ["note_items\u{feff}"]);
+        let withs = Text::read("WITH \u{feff}own_x \u{feff}AS (SELECT 1) SELECT 1");
+        assert_eq!(withs.unwrap().withs(), ["own_x"]);
+    }
+
+    #[test]
+    fn a_table_that_replaces_is_found_whatever_stands_between() {
+        for table in [
+            "CREATE TABLE a (n INTEGER UNIQUE ON CONFLICT REPLACE)",
+            "CREATE TABLE a (n INTEGER, UNIQUE (n) on /* ; ) ' */ conflict -- it\n Replace)",
+            "CREATE TABLE a (n INTEGER, UNIQUE (n) ON \u{feff}CONFLICT \u{feff}REPLACE)",
+        ] {
+            assert_eq!(replaces(table), Ok(true), "{table}");
+        }
+        for table in [
+            "CREATE TABLE a (n INTEGER UNIQUE ON CONFLICT ABORT)",
+            "CREATE TABLE a (n INTEGER UNIQUE) -- ON CONFLICT REPLACE",
+            "CREATE TABLE a (n INTEGER UNIQUE) /* ON CONFLICT REPLACE",
+            "CREATE TABLE a (n TEXT DEFAULT ' ON CONFLICT REPLACE ' UNIQUE)",
+        ] {
+            assert_eq!(replaces(table), Ok(false), "{table}");
+        }
     }
 
     #[test]
