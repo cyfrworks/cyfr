@@ -40,6 +40,7 @@ pub mod ops;
 mod people;
 mod ports;
 mod reactions;
+mod restore;
 mod rows;
 mod settings;
 mod shared_threads;
@@ -96,7 +97,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
 /// What every part of Sanctum reads and mints with.
 struct Core {
     store: Store,
-    cap: SecurityCap,
+    cap: Arc<SecurityCap>,
     /// Every operation and stream of the home, with what each is called.
     catalog: Arc<prima::Catalog>,
     judge: Box<dyn gate::Judge>,
@@ -128,7 +129,7 @@ impl Core {
 /// restore runs here, before anything exists that it could take from.
 pub struct Foundation {
     store: Store,
-    cap: SecurityCap,
+    cap: Arc<SecurityCap>,
 }
 
 /// What a restore did.
@@ -151,7 +152,10 @@ pub enum RestoreError {
 
 impl Foundation {
     pub fn new(store: Store, cap: SecurityCap) -> Self {
-        Self { store, cap }
+        Self {
+            store,
+            cap: Arc::new(cap),
+        }
     }
 
     /// How much each person may store.
@@ -163,7 +167,7 @@ impl Foundation {
 
     /// Takes away, in one transaction, every authority that acts by itself.
     pub async fn restore(&self, id: RestoreId) -> Result<Restored, RestoreError> {
-        todo!()
+        restore::restore(self, id).await
     }
 
     /// The second stage. It takes the foundation whole, so the capability

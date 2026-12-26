@@ -57,12 +57,14 @@ mod account;
 mod cards;
 mod flow;
 mod reactions;
+mod restore;
 mod shares;
 mod standings;
 mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, request};
+pub use restore::{Filled, beneath, fill};
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a

@@ -520,6 +520,12 @@ impl Store {
     pub fn reserve(&self) -> ReserveState {
         self.0.reserve.state()
     }
+
+    /// How much of the disk has to be free for a home that found it full to
+    /// take on more again.
+    pub fn room(&self) -> u64 {
+        self.0.reserve.marks.clear()
+    }
 }
 
 /// Another opening holds the home, or this one could not renew in time.
