@@ -2089,28 +2089,21 @@ fn a_mark_on_a_cases_own_object_is_refused() {
     }
 }
 
+/// Each family is its one owner's, however many operations it has.
 #[test]
-fn an_owner_past_its_ceiling_is_refused() {
-    for (owner, families, ceiling) in OWNERS {
-        let holding = |count: usize| {
-            let mut family = Family::read(&base());
-            family.name = families[0].to_owned();
-            family.owner = owner.to_owned();
-            let operation = Operation {
-                name: format!("{}.rename", family.name),
-                ..family.operations[0].clone()
-            };
-            family.operations = vec![operation; count];
-            family.streams.clear();
-            family.defs.remove("Event");
-            catalog(&[family], &authority())
-        };
-        assert_eq!(holding(ceiling), [] as [String; 0], "{owner}");
-        let past = holding(ceiling + 1);
-        assert!(
-            past[0].ends_with(&format!("its ceiling is {ceiling}")),
-            "{past:?}"
-        );
+fn a_family_that_is_another_owner_s_is_refused() {
+    for (owner, families) in OWNERS {
+        for held in families {
+            for (by, _) in OWNERS {
+                let mut family = Family::read(&base());
+                (family.name, family.owner) = ((*held).to_owned(), by.to_owned());
+                family.operations.clear();
+                family.streams.clear();
+                let problems = catalog(&[family], &authority());
+                let refused = format!("{held}.yaml: {by} does not own this family");
+                assert_eq!(problems.contains(&refused), by != owner, "{problems:?}");
+            }
+        }
     }
 }
 
