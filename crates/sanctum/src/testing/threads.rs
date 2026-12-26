@@ -516,6 +516,20 @@ pub async fn cap(sanctum: &Sanctum, caps: Caps) {
     kept.await.expect("the settings are written");
 }
 
+/// `thread` is being erased from here on, whoever its rows still seat.
+pub async fn erasing(sanctum: &Sanctum, thread: SharedThreadId) {
+    let core = sanctum.core.clone();
+    let begun = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.thread(thread)? {
+            row.state = ThreadState::Purging;
+            rows.set_thread(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    begun.await.expect("the thread's row is written");
+}
+
 /// Takes every seat of `person`'s away, as the commit in which they leave
 /// the home does.
 pub async fn unseated(sanctum: &Sanctum, person: PersonId) {

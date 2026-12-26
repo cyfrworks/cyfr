@@ -63,7 +63,9 @@ mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, request};
-pub use threads::{KeptThread, by_device, cap, frame_in, kept_threads, neighbour, unseated};
+pub use threads::{
+    KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
+};
 
 const REV: StandingRev = StandingRev(Revision(1));
 

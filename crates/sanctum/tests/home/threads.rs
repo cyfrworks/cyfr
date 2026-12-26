@@ -12,7 +12,9 @@ use sanctum::ops::{
     SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
 };
-use sanctum::testing::{KeptThread, by_device, cap, frame_in, kept_threads, neighbour, unseated};
+use sanctum::testing::{
+    KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
+};
 use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, Unseated};
 
 use super::*;
@@ -520,6 +522,35 @@ async fn each_cap_holds_at_its_number_and_none_is_no_cap() {
     home.makes(&me, "Three").await;
     answer(home.adds(&me, thread, c).await);
     assert_eq!(home.kept(thread).await.seats, seated(&[a, c]));
+}
+
+#[tokio::test]
+async fn a_thread_that_is_being_erased_is_entered_by_nobody_and_opens_no_more() {
+    let home = home();
+    let me = home.alice().await;
+    let [(bob, b), _] = two(&home).await;
+    let missing = SharedThreadId::mint(1, [9; 10]);
+    let nothing = refusals(&home, &me, missing).await;
+    let thread = home.group(&me, &[b]).await;
+    let pair = home.pairs_up(&me, b).await;
+    for gone in [thread, pair] {
+        erasing(&home.sanctum, gone).await;
+        assert_eq!(refusals(&home, &me, gone).await, nothing);
+    }
+    // Neither of the two is given another until theirs is gone.
+    let again = home.thread(&bob, "pair", raw(json!({ "person": person_of(&me) })));
+    let erased = refused_by_owner(Class::Unavailable, "thread_being_erased");
+    assert_eq!(why(again.await), erased);
+    // It is no longer one of those its maker made.
+    let one = Caps {
+        shared_threads_made: Some(1),
+        ..no_caps()
+    };
+    cap(&home.sanctum, one).await;
+    home.makes(&me, "Another").await;
+    let past = home.thread(&me, "create", raw(json!({ "title": "Past" })));
+    let enough = refused_by_owner(Class::Conflict, "shared_threads_at_cap");
+    assert_eq!(why(past.await), enough);
 }
 
 #[tokio::test]
