@@ -2,7 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Opus for another crate's tests: runs that end as a test says, with no
-//! Locus behind them.
+//! Locus behind them, and a Locus that answers as a test says.
+
+pub mod locus;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;

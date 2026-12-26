@@ -7,6 +7,7 @@
 
 pub(crate) mod host;
 pub(crate) mod http;
+pub(crate) mod pool;
 
 use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
