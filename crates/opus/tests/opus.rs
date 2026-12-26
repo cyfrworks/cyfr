@@ -21,3 +21,5 @@ mod host;
 mod scripted;
 #[path = "opus/support.rs"]
 mod support;
+#[path = "opus/usage.rs"]
+mod usage;

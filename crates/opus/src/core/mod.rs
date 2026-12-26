@@ -8,6 +8,7 @@ pub(crate) mod budget;
 mod line;
 pub(crate) mod run;
 mod url;
+pub(crate) mod usage;
 
 pub(crate) use line::{Asked, Line, Standing, standing};
 pub(crate) use url::Url;

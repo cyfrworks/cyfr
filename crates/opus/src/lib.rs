@@ -63,6 +63,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>(
     .consuming(&[
         <runs::Settled as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
+        <usage::Counted as arca::Consumer>::SPEC,
     ]);
 
 /// The entry a host call is answered under, which `serve_host` alone
@@ -159,11 +160,15 @@ impl Opus {
 
     /// Starts what Opus does by itself: ending each attempt nobody holds
     /// any more, telling the worker service to end each run that was ended
-    /// here, once that end has committed, and telling the runs that wait at a
-    /// card what its person answered.
+    /// here, once that end has committed, telling the runs that wait at a card
+    /// what its person answered, and reading what the home's Locus counted.
     pub fn start(self: &Arc<Self>) {
         self.sanctum.tasks().run("opus.upkeep", self.upkeep());
+        self.sanctum
+            .tasks()
+            .run("opus.usage_reports", self.reads_usage());
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
         self.sanctum.consumes(purge::Purge(self.sanctum.clone()));
+        self.sanctum.consumes(usage::Counted);
     }
 }

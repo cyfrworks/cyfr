@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What each role of a home's Locus counted of the memory its work held, as
+//! the role answers for it (`locus_pool.json`).
+//!
+//! Every role is asked the same way under a key of its own: a request signed
+//! with it, whose body names the change to go on after, and a report of at
+//! most `MAX_COUNTERS` counters in the order they last changed. An answer is
+//! read strictly or not at all.
+
+use std::time::Duration;
+
+use prima::json::{self, Members, Value};
+use prima::locus::envelope::{self, AUTH_HEADER};
+use prima::locus::pool::HolderKind;
+use prima::mac::{Envelope, Field, FieldType, Key, is_value};
+
+use super::{LocusClient, http, now_ms};
+use crate::core::usage::Counter;
+
+/// The version every request and answer carries as `v`.
+pub(crate) const VERSION: u64 = 2;
+pub(crate) const ROUTE: &str = "/locus/v1/pool";
+/// The most counters one report has.
+pub(crate) const MAX_COUNTERS: usize = 256;
+/// The most bytes an answer spans. A report of the most counters, each as
+/// long as one is, is under it.
+const MAX_ANSWER_BYTES: usize = 256 * 1024;
+/// How long one answer is waited for.
+const ASK_WITHIN: Duration = Duration::from_secs(5);
+
+/// A role of a Locus that has a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    Runtime,
+    Builds,
+    Backends,
+}
+
+const FIELDS: &[(&str, FieldType)] = &[("ts", FieldType::Integer)];
+
+/// A request for the report of the role `label` is of.
+const fn asks(label: &'static str) -> Envelope {
+    Envelope {
+        label,
+        kind: "pool",
+        fields: FIELDS,
+    }
+}
+
+const RUNTIME: Envelope = asks("cyfr-locus/v1/runtime/pool");
+const BUILDS: Envelope = asks("cyfr-locus/v1/builds/pool");
+const BACKENDS: Envelope = asks("cyfr-locus/v1/backends/pool");
+
+impl Role {
+    pub(crate) const ALL: [Self; 3] = [Self::Runtime, Self::Builds, Self::Backends];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime",
+            Self::Builds => "builds",
+            Self::Backends => "backends",
+        }
+    }
+
+    /// The header of a request to it. No role's verifies as another's.
+    pub(crate) const fn envelope(self) -> &'static Envelope {
+        match self {
+            Self::Runtime => &RUNTIME,
+            Self::Builds => &BUILDS,
+            Self::Backends => &BACKENDS,
+        }
+    }
+
+    /// The key requests to it are signed with, from the one it holds. It
+    /// signs nothing else, and no other of the role's keys comes from it.
+    pub(crate) fn key(self, held: &Key) -> Option<Key> {
+        prima::mac::derive(held, self.envelope().label, &[]).ok()
+    }
+
+    fn sign(self, key: &Key, ts: u64, body: &[u8]) -> Option<String> {
+        self.envelope().sign(key, &[Field::Integer(ts)], body).ok()
+    }
+}
+
+/// A page of a role's report, of which a home keeps this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Report {
+    /// The start of what counts there: its numbers begin again with it.
+    pub(crate) boot: String,
+    /// In the order they last changed.
+    pub(crate) counters: Vec<Counter>,
+    /// Whether more changed after these.
+    pub(crate) more: bool,
+}
+
+/// The body that asks for what changed after the change `after`.
+fn request_body(after: u64) -> String {
+    // The version goes first, as every wire of a Locus writes it.
+    format!("{{\"v\":{VERSION},\"after\":{after}}}")
+}
+
+/// The report an answer at `status` has. Any other answer has none.
+pub(crate) fn read(status: u16, body: &[u8]) -> Option<Report> {
+    let answer = json::read_carried(body).ok().filter(|_| status == 200)?;
+    let members = answer.as_object().filter(|members| members.len() == 2)?;
+    (members.get("v")?.as_integer()? == VERSION).then_some(())?;
+    Report::read(members.get("report")?)
+}
+
+fn whole(members: &Members, name: &str) -> Option<u64> {
+    members.get(name)?.as_integer()
+}
+
+/// The text of `name`, which is `Some(None)` where there is no such member.
+fn optional(
+    members: &Members,
+    name: &str,
+    is: impl FnOnce(&str) -> bool,
+) -> Option<Option<String>> {
+    match members.get(name) {
+        None => Some(None),
+        Some(value) => Some(Some(value.as_text().filter(|text| is(text))?.to_owned())),
+    }
+}
+
+impl Report {
+    /// Exactly its members, each in its bounds.
+    fn read(value: &Value) -> Option<Self> {
+        let members = value.as_object()?;
+        let next = members.get("next");
+        (members.len() == 7 + usize::from(next.is_some())).then_some(())?;
+        let next = match next {
+            None => None,
+            Some(next) => Some(next.as_integer().filter(|next| *next > 0)?),
+        };
+        // What the machine holds as a whole is no person's use.
+        for name in ["budget", "work", "floor", "used"] {
+            whole(members, name)?;
+        }
+        let wall = members.get("wall")?.as_text()?;
+        ["given", "no_room", "lacking"]
+            .contains(&wall)
+            .then_some(())?;
+        let boot = members.get("boot")?.as_text()?;
+        let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        (boot.len() == 32 && boot.bytes().all(hex)).then_some(())?;
+        let counters = members.get("counters")?.as_list()?;
+        (counters.len() <= MAX_COUNTERS).then_some(())?;
+        let counters: Vec<Counter> = counters.iter().map(counter).collect::<Option<_>>()?;
+        counters
+            .is_sorted_by(|one, next| one.rev < next.rev)
+            .then_some(Self {
+                boot: boot.to_owned(),
+                counters,
+                more: next.is_some(),
+            })
+    }
+}
+
+/// One counter: exactly its members, each in its bounds.
+fn counter(value: &Value) -> Option<Counter> {
+    /// What it counted besides, which a home does not keep.
+    const BESIDES: [&str; 7] = [
+        "bytes",
+        "measured_ms",
+        "cpu_ms",
+        "peak_bytes",
+        "cap",
+        "machine",
+        "either",
+    ];
+    let members = value.as_object()?;
+    for name in BESIDES {
+        whole(members, name)?;
+    }
+    let athanor = optional(members, "athanor", is_value)?;
+    let subject = optional(members, "subject", is_subject)?;
+    let given = [&athanor, &subject].into_iter().flatten().count();
+    (members.len() == BESIDES.len() + 4 + given).then_some(())?;
+    let name = members.get("kind")?.as_text()?;
+    let kind = HolderKind::ALL.into_iter().find(|it| it.name() == name)?;
+    // An athanor has one computer, which is no row's.
+    (kind != HolderKind::Computer || subject.is_none()).then_some(())?;
+    Some(Counter {
+        rev: whole(members, "rev").filter(|rev| *rev > 0)?,
+        day: day(members.get("day")?.as_text()?)?,
+        athanor,
+        kind,
+        subject,
+        mib_ms: whole(members, "mib_ms")?,
+    })
+}
+
+/// 1 to 64 letters, digits and `._:-`.
+fn is_subject(text: &str) -> bool {
+    let of = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-');
+    (1..=64).contains(&text.len()) && text.bytes().all(of)
+}
+
+/// The day `text` is, as `YYYY-MM-DD`, since 1970-01-01.
+fn day(text: &str) -> Option<i64> {
+    let mut parts = text.splitn(3, '-');
+    let mut digits = |long: usize| {
+        let part = parts.next()?;
+        let spelled = part.len() == long && part.bytes().all(|b| b.is_ascii_digit());
+        spelled.then(|| part.parse::<i64>().ok()).flatten()
+    };
+    let (year, month, day) = (digits(4)?, digits(2)?, digits(2)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let february = 28 + i64::from(leap);
+    let long = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let before = usize::try_from(month - 1).ok()?;
+    (1..=*long.get(before)?).contains(&day).then_some(())?;
+    let months: i64 = long.iter().take(before).sum();
+    // How many days the years from 0 to `year` have, which is not among
+    // them: 0 is a leap year, as the calendar is carried back.
+    let years = |year: i64| year * 365 + (year + 3) / 4 - (year + 99) / 100 + (year + 399) / 400;
+    Some(years(year) - years(1970) + months + day - 1)
+}
+
+/// Asks the role at `base` for what changed after the change `after`, with
+/// a request signed by `key`. None when it says nothing that reads.
+pub(crate) async fn ask(role: Role, base: &str, key: &Key, after: u64) -> Option<Report> {
+    // Its listener is reached in the clear, on the island's own network.
+    let authority = envelope::base_url(base)?.strip_prefix("http://")?;
+    let body = request_body(after);
+    let header = role.sign(key, now_ms(), body.as_bytes())?;
+    let headers = [
+        (AUTH_HEADER, header.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let (most, within) = (MAX_ANSWER_BYTES, ASK_WITHIN);
+    let posted = http::post(authority, ROUTE, &headers, body.as_bytes(), most, within);
+    let (status, answer) = posted.await.ok()?;
+    read(status, &answer)
+}
+
+impl LocusClient {
+    /// Every role of the home's Locus that is there: where it answers, and
+    /// the key requests to it are signed with.
+    pub(crate) fn reporters(&self) -> Vec<(Role, &str, Key)> {
+        let given = |role| self.given(role).map(|(base, key)| (role, base, key));
+        Role::ALL.into_iter().filter_map(given).collect()
+    }
+
+    /// What this home was given of `role`: where it answers, and the key its
+    /// requests are signed with, if it has that role.
+    fn given(&self, role: Role) -> Option<(&str, Key)> {
+        let endpoint = self.endpoint.as_ref()?;
+        match role {
+            Role::Runtime => {
+                let worker = endpoint.root.worker_key(&endpoint.service).ok()?;
+                Some((&endpoint.worker, worker.pool()))
+            }
+            Role::Builds => {
+                let builds = endpoint.builds.as_ref()?;
+                let held = super::builds::request_key(&builds.key).ok()?;
+                Some((&builds.url, role.key(&held)?))
+            }
+            // This release speaks to none.
+            Role::Backends => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::Secret;
+    use prima::digest::Digest;
+    use prima::testkit::{cases, integer, text, unhex, vectors};
+
+    use super::*;
+
+    type Json = serde_json::Value;
+
+    fn wire() -> &'static Json {
+        vectors("locus_pool").section("wire")
+    }
+
+    fn key(hex: &Json) -> Key {
+        Secret::new(unhex(hex).try_into().unwrap())
+    }
+
+    fn same(one: &Key, other: &Key) -> bool {
+        // Two keys are one if they sign alike.
+        let signed = |key: &Key| Role::Runtime.sign(key, 1, b"").unwrap();
+        signed(one) == signed(other)
+    }
+
+    /// Every section of the file is somebody's to read: what holds Locus's
+    /// memory is its own and says nothing on a wire, `counter_kinds` is
+    /// Prima's, and of `wire` each member is read by a test here or by one of
+    /// the Locus a test plays (`testkit::locus::pool`).
+    #[test]
+    fn locus_pool_sections() {
+        vectors("locus_pool").assert_sections(
+            &["counter_kinds", "counters", "wire"],
+            &[
+                "allowance_bytes",
+                "allowance_ms",
+                "cap_bytes",
+                "floor_bytes",
+                "floor_runners",
+                "kinds",
+                "least_cap_bytes",
+                "machine_bytes",
+                "machine_ceiling_bytes",
+                "processors",
+                "room_wait_ms",
+                "stale_ms",
+            ],
+        );
+        let members: Vec<&str> = wire().as_object().unwrap().keys().map(|it| &**it).collect();
+        let mut read = vec![
+            "answer",
+            "auth_header",
+            "body",
+            "key_hex",
+            "reports",
+            "route",
+            "services",
+            "ts",
+            "version",
+        ];
+        read.extend(crate::testkit::locus::pool::READ);
+        read.sort_unstable();
+        let mut members = members;
+        members.sort_unstable();
+        assert_eq!(members, read);
+    }
+
+    #[test]
+    fn locus_pool_counters() {
+        let counters = vectors("locus_pool").section("counters").clone();
+        let most = [
+            integer(&counters["max_counters"]),
+            integer(&counters["report_counters"]),
+        ];
+        let held = [crate::core::usage::MAX_COUNTERS, MAX_COUNTERS as u64];
+        assert_eq!(most, held);
+    }
+
+    #[test]
+    fn locus_pool_wire_requests() {
+        let wire = wire();
+        assert_eq!(integer(&wire["version"]), VERSION);
+        assert_eq!(text(&wire["route"]), ROUTE);
+        assert_eq!(text(&wire["auth_header"]), AUTH_HEADER);
+        let body = text(&wire["body"]);
+        assert_eq!(request_body(512), body);
+        let services = wire["services"].as_object().unwrap();
+        assert_eq!(services.len(), Role::ALL.len());
+        for role in Role::ALL {
+            let service = &services[role.name()];
+            assert_eq!(text(&service["label"]), role.envelope().label);
+            // What the builds service holds is derived from what it was given.
+            let held = service.get("request_key_hex").unwrap_or(&wire["key_hex"]);
+            let signs = role.key(&key(held)).unwrap();
+            assert!(same(&signs, &key(&service["pool_key_hex"])));
+            let header = role.sign(&signs, integer(&wire["ts"]), body.as_bytes());
+            assert_eq!(header.as_deref(), Some(text(&service["header"])));
+        }
+    }
+
+    #[test]
+    fn locus_pool_wire_reports() {
+        let (mut taken, mut refused) = (0, 0);
+        for case in cases(&wire()["reports"]) {
+            let why = &case["why"];
+            let report = &case["report"];
+            // A refused one is written here as its answer would be.
+            let written = format!(r#"{{"v":2,"report":{report}}}"#);
+            let read_of = read(200, written.as_bytes());
+            let Some(answer) = case["answer"].as_str() else {
+                refused += 1;
+                assert_eq!(read_of, None, "{why}");
+                continue;
+            };
+            taken += 1;
+            let counter = |it: &Json| Counter {
+                rev: integer(&it["rev"]),
+                day: day(text(&it["day"])).unwrap(),
+                athanor: it.get("athanor").map(|it| text(it).to_owned()),
+                kind: HolderKind::ALL
+                    .into_iter()
+                    .find(|kind| it["kind"] == kind.name())
+                    .unwrap(),
+                subject: it.get("subject").map(|it| text(it).to_owned()),
+                mib_ms: integer(&it["mib_ms"]),
+            };
+            let counters = report["counters"].as_array().unwrap();
+            let expected = Report {
+                boot: text(&report["boot"]).to_owned(),
+                counters: counters.iter().map(counter).collect(),
+                more: report.get("next").is_some(),
+            };
+            assert_eq!(read(200, answer.as_bytes()), Some(expected), "{why}");
+            assert_eq!(read_of, read(200, answer.as_bytes()), "{why}");
+            assert!(answer.len() < MAX_ANSWER_BYTES);
+        }
+        assert_eq!((taken, refused), (19, 42));
+        let answer = text(&wire()["answer"]);
+        assert_eq!(read(200, answer.as_bytes()).unwrap().counters.len(), 1);
+    }
+
+    #[test]
+    fn what_is_no_answer_of_this_wire_has_no_report() {
+        let answer = text(&wire()["answer"]);
+        for status in [201, 400, 401, 413, 503] {
+            assert_eq!(read(status, answer.as_bytes()), None, "{status}");
+        }
+        for other in [
+            answer.replacen(r#""v":2"#, r#""v":1"#, 1),
+            answer.replacen(r#""v":2"#, r#""v":"2""#, 1),
+            answer.replacen(r#""v":2,"#, "", 1),
+            answer.replacen(r#""v":2"#, r#""v":2,"ok":true"#, 1),
+            format!("{answer}x"),
+            r#"{"v":2}"#.to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(read(200, other.as_bytes()), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_day_is_counted_from_the_first_of_1970() {
+        for (text, number) in [
+            ("1970-01-01", 0),
+            ("1970-03-01", 59),
+            ("1972-02-29", 789),
+            ("1972-03-01", 790),
+            ("1969-12-31", -1),
+            ("2000-02-29", 11_016),
+            ("2026-11-27", 20_784),
+            ("0000-01-01", -719_528),
+            ("0001-01-01", -719_162),
+            ("9999-12-31", 2_932_896),
+        ] {
+            assert_eq!(day(text), Some(number), "{text}");
+        }
+        for text in [
+            "1900-02-29",
+            "2026-02-29",
+            "2026-00-10",
+            "2026-13-01",
+            "2026-04-31",
+            "2026-04-00",
+            "2026-4-011",
+            "2026/04/01",
+            "+026-04-01",
+            "2026-04-1é",
+            "",
+        ] {
+            assert_eq!(day(text), None, "{text}");
+        }
+    }
+
+    /// The body a header is over is part of what it signs.
+    #[test]
+    fn a_header_is_over_its_body() {
+        let key = Secret::new([7; 32]);
+        let header = Role::Builds.sign(&key, 5, b"one").unwrap();
+        let read = Role::Builds.envelope().parse(&header).unwrap();
+        assert_eq!(read.body(), Digest::of(b"one"));
+    }
+}

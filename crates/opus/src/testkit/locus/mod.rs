@@ -6,3 +6,4 @@
 //! shipped role holds it to, and answers as the test said it would.
 
 pub mod builds;
+pub mod pool;

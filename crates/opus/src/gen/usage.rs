@@ -123,12 +123,6 @@ pub mod usage {
         pub day: u64,
         pub kind: TheirsKind,
         pub person: ::prima::PersonId,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub program: Option<String>,
     }
     ::prima::object_only!(Theirs);
     impl ::std::fmt::Debug for Theirs {
@@ -151,9 +145,6 @@ pub mod usage {
                 9007199254740991,
             )?;
             ::prima::op::check_written("person", &self.person, 40, 40)?;
-            if let Some(value) = &self.program {
-                ::prima::op::check_text("program", value, 1, 64)?;
-            }
             Ok(())
         }
     }

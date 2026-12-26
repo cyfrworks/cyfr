@@ -19,7 +19,6 @@ export interface Theirs {
   day: Day;
   kind: "run" | "build" | "program" | "terminal" | "computer";
   person: string;
-  program?: string;
 }
 
 export interface Total {

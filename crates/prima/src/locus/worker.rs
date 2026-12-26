@@ -25,6 +25,7 @@ pub(super) const LABEL: &str = "cyfr-locus/v1/runtime";
 pub(super) const ASSIGN: &str = "cyfr-locus/v1/runtime/assign";
 pub(super) const DISPATCH: &str = "cyfr-locus/v1/runtime/dispatch";
 pub(super) const DISPATCH_SEAL: &str = "cyfr-locus/v1/runtime/dseal";
+const POOL: &str = "cyfr-locus/v1/runtime/pool";
 pub(super) const ATTEMPT_CALL: &str = "cyfr-locus/v1/runtime/call";
 pub(super) const ATTEMPT_SEAL: &str = "cyfr-locus/v1/runtime/seal";
 pub(super) const ATTEMPT_KEYS: &str = "cyfr-locus/v1/runtime/attempt-keys";
@@ -123,6 +124,11 @@ impl WorkerKey {
     /// Seals the keys of an attempt started on the service.
     pub fn dispatch_seal(&self) -> Key {
         mac::derive(&self.0, DISPATCH_SEAL, &[]).expect("a label alone derives a key")
+    }
+
+    /// Signs requests for the service's report of the memory it counted.
+    pub fn pool(&self) -> Key {
+        mac::derive(&self.0, POOL, &[]).expect("a label alone derives a key")
     }
 }
 
@@ -874,6 +880,15 @@ mod tests {
 
     fn root(vectors: &Vectors) -> Root {
         Root::new(key(vectors.section("root_hex")))
+    }
+
+    #[test]
+    fn the_key_of_a_service_s_report_is_locus_pool_json_s() {
+        let wire = vectors("locus_pool").section("wire");
+        let held: [u8; 32] = unhex(&wire["key_hex"]).try_into().unwrap();
+        let pool = WorkerKey(Secret::new(held)).pool();
+        let expected = unhex(&wire["services"]["runtime"]["pool_key_hex"]);
+        assert_eq!(pool.expose_secret().as_slice(), expected);
     }
 
     #[test]
