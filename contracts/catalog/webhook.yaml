@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: webhook
+owner: opus
+
+operations:
+  # It is listed and ended with everything else that starts by itself:
+  # schedule.list and schedule.delete.
+  webhook.create:
+    summary: Let another service start something by sending to an address of its own.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    fresh: credential_issuance
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [title, signed_with, signature, starts]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        # A signing credential of your vault, which its sender signs with.
+        signed_with: { $ref: "#/$defs/EntryId" }
+        signature: { $ref: "#/$defs/Signature" }
+        starts: { $ref: "#/$defs/Starts" }
+    answers:
+      created:
+        type: object
+        additionalProperties: false
+        required: [webhook, path]
+        properties:
+          webhook: { $ref: "#/$defs/StandingId" }
+          # Under any address this CYFR is reached at.
+          path: { type: string, minLength: 1, maxLength: 200 }
+    words:
+      title: Make a webhook
+      sentence: Whoever can sign with this credential can start this under your name, until you end it.
+      labels: { title: Called, signed_with: Signed with, signature: Signature, starts: Starts }
+
+$defs:
+  EntryId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  ThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadId
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  Entry:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["r:local.http"]
+  # An HMAC-SHA-256 of the body as it was sent, in hexadecimal.
+  Signature:
+    type: object
+    additionalProperties: false
+    required: [header, delivery]
+    properties:
+      # The header that holds it, and what stands there before it:
+      # `x-hub-signature-256` and `sha256=`.
+      header: { type: string, minLength: 1, maxLength: 64 }
+      prefix: { type: string, maxLength: 32 }
+      # The header that tells one delivery from another. One sent twice is
+      # taken once.
+      delivery: { type: string, minLength: 1, maxLength: 64 }
+  Starts:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [reagent]
+        properties: { reagent: { $ref: "#/$defs/Reagent" } }
+      - type: object
+        additionalProperties: false
+        required: [thread]
+        properties: { thread: { $ref: "#/$defs/Note" } }
+  # A function that takes a `webhook` of host.wit's type. It is given the
+  # delivery beside this input.
+  Reagent:
+    type: object
+    additionalProperties: false
+    required: [entry, function, input]
+    properties:
+      entry: { $ref: "#/$defs/Entry" }
+      function: { type: string, minLength: 1, maxLength: 200 }
+      input: { x-document: { maxBytes: 65536 } }
+  Note:
+    type: object
+    additionalProperties: false
+    required: [thread, note]
+    properties:
+      thread: { $ref: "#/$defs/ThreadId" }
+      note: { type: string, minLength: 1, maxLength: 4096 }

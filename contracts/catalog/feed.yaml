@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: feed
+owner: opus
+
+operations:
+  # It is listed and ended with everything else that starts by itself:
+  # schedule.list and schedule.delete.
+  feed.set:
+    summary: Keep what a reagent's function returns fresh, for a page to read by name.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name, label, entry, function, input, every_minutes]
+      properties:
+        # What a page reads it by. One you have of this name is replaced.
+        name: { $ref: "#/$defs/Name" }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        # At the version that is active now, or the one named.
+        entry:
+          type: string
+          minLength: 5
+          maxLength: 200
+          x-rust: prima::EntryRef
+          examples: ["r:local.http"]
+        # One its manifest says the shape of the result of.
+        function: { type: string, minLength: 1, maxLength: 200 }
+        input: { x-document: { maxBytes: 4096 } }
+        # A whole part of an hour.
+        every_minutes: { type: integer, minimum: 1, maximum: 60 }
+    answers:
+      set:
+        type: object
+        additionalProperties: false
+        required: [feed, name]
+        properties:
+          feed: { $ref: "#/$defs/StandingId" }
+          name: { $ref: "#/$defs/Name" }
+    words:
+      title: Keep this fresh
+      sentence: It runs under your name until you end it, whether you are here or not.
+      labels:
+        name: Called
+        label: Shown as
+        entry: Reagent
+        function: Function
+        input: With
+        every_minutes: Every so many minutes
+
+streams:
+  # The last result each feed kept, and each one after it.
+  feed.values:
+    summary: What your feeds last returned, and each new result.
+    subject:
+      type: object
+      additionalProperties: false
+      properties:
+        # That one alone.
+        name: { $ref: "#/$defs/Name" }
+    item: { $ref: "#/$defs/Value" }
+    lane: bulk
+    kind: journal
+    replay_window: { items: 1 }
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+
+$defs:
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  Name: { type: string, minLength: 1, maxLength: 64 }
+  Value:
+    type: object
+    additionalProperties: false
+    required: [feed, name, label, revision, at, result]
+    properties:
+      feed: { $ref: "#/$defs/StandingId" }
+      name: { $ref: "#/$defs/Name" }
+      label: { type: string, minLength: 1, maxLength: 120 }
+      revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # As JSON, of the shape its manifest gives it.
+      result: { type: string, minLength: 1, maxLength: 65536 }

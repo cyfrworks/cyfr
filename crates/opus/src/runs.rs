@@ -3,34 +3,44 @@
 
 //! Runs: one started thing, and what became of it.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
-    AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, Reaction, RecordKind, ScopedRead,
-    ScopedTx, Store, WriteTx,
+    AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, OutboxRecord, Reaction, RecordKind,
+    ScopedRead, ScopedTx, WriteTx,
 };
 use compendium::Runnable;
 use prima::json::{self, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
-use prima::locus::worker::{Assignment, Attempt, Dispatched, Reagent, Start, seal_attempt_keys};
+use prima::locus::worker::{self, Assignment, Dispatched, Reagent, Start, seal_attempt_keys};
 use prima::{
-    CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq,
-    b64,
+    CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, Seq, StandingId, b64,
 };
-use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Repeat};
+use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Execution, Repeat, Sanctum};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use crate::locus::{Killed, LocusClient, attempt_id, execution_id, now_ms, random};
-use crate::ops::RunStart;
-use crate::tables::OpusTables;
-use crate::{Opus, rows};
+use crate::core::run::{Attempt, Closed};
+use crate::locus::{Killed, attempt_id, execution_id, now_ms, random};
+use crate::ops::{RunStart, RunStop};
+use crate::tables::{CURSORS, GIVEN_UP, OpusTables};
+use crate::{Opus, core, rows};
 
 /// Rises when a run is started.
 pub const RUN_STARTED: Head = Head::new("opus.run.started");
 /// Rises when a run says something more.
 pub const RUN_EVENTS: Head = Head::new("opus.run.events");
 /// Rises when a run ends.
-pub const RUN_ENDED: Head = Head::of(RecordKind::new("opus.run.ended"));
+pub const RUN_ENDED: Head = Head::of(RUN_ENDS);
+/// Owed when a run ends, in its athanor's scope.
+pub const RUN_ENDS: RecordKind = RecordKind::new("opus.run.ended");
+
+/// What an `opus.run.ended` record says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunEnded {
+    pub run: RunId,
+}
 
 /// How long a worker service has to claim an attempt it was given.
 const CLAIM_MS: u64 = 30_000;
@@ -38,6 +48,8 @@ const CLAIM_MS: u64 = 30_000;
 pub(crate) const LEASE_MS: u64 = 180_000;
 /// How often Opus looks for attempts nobody holds any more.
 const TEND_EVERY: Duration = Duration::from_secs(1);
+/// How long a close that is asked again is answered as it was.
+const KEPT_MS: u64 = 10 * 60 * 1_000;
 
 pub(crate) const EXPIRED: Refusal = Refusal::new(
     Class::Timeout,
@@ -50,7 +62,7 @@ const OPENING_GONE: Refusal = Refusal::new(
     "The home restarted while this ran.",
 );
 
-const NOT_FOUND: Refusal = Refusal::new(
+pub(crate) const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("run_not_found"),
     "There is no such run here.",
@@ -82,6 +94,7 @@ const REFUSED_BY_LOCUS: Refusal = Refusal::new(
 );
 
 /// What runs a run: Locus, or a test's script.
+#[derive(Clone)]
 pub(crate) enum Engine {
     Locus,
     #[cfg(feature = "testkit")]
@@ -91,10 +104,47 @@ pub(crate) enum Engine {
 /// Where a run is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunState {
+    /// It was given out, and nothing runs it yet.
+    Admitted,
     Running,
     /// It waits for its person at this card.
     Parked(CardId),
     Ended(RunEnd),
+}
+
+/// What a run came of. It is for whoever looks back, and is no right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// Its person asked for it, in a session of theirs or through their Aqua.
+    Interactive,
+    /// A key or a chat of theirs did.
+    Programmatic,
+    Schedule,
+    Webhook,
+    Feed,
+}
+
+impl Origin {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Interactive => "interactive",
+            Self::Programmatic => "programmatic",
+            Self::Schedule => "schedule",
+            Self::Webhook => "webhook",
+            Self::Feed => "feed",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        let all = [
+            Self::Interactive,
+            Self::Programmatic,
+            Self::Schedule,
+            Self::Webhook,
+            Self::Feed,
+        ];
+        all.into_iter().find(|origin| origin.name() == name)
+    }
 }
 
 /// How a run ended.
@@ -147,8 +197,16 @@ pub struct RunView {
     pub entry: EntryRef,
     pub function: String,
     pub state: RunState,
+    pub origin: Origin,
+    /// What of its person's started it while they were away.
+    pub standing: Option<StandingId>,
+    /// The run that asked for it.
+    pub parent: Option<RunId>,
     /// Everything it drew on.
     pub read_scopes: ScopeSet,
+    /// In Unix milliseconds.
+    pub started_at: u64,
+    pub ended_at: Option<u64>,
     /// The posts it made whose effect nobody knows. They stay with the run
     /// however it ended: an outcome says what the function returned, and
     /// not that everything it asked for is known to have happened or not.
@@ -223,7 +281,7 @@ impl Runs<'_> {
         match &self.opus.engine {
             Engine::Locus => {
                 rows::run(rows, id)?.ok_or(NOT_FOUND)?;
-                Ok(rows::events(rows, id, after)?)
+                Ok(rows::events(rows, id, after, crate::host::MAX_EVENTS)?)
             }
             // A scripted run says nothing.
             #[cfg(feature = "testkit")]
@@ -239,13 +297,7 @@ impl Runs<'_> {
     /// committed: nothing leaves the home for a stop that did not.
     pub fn end(&self, tx: &AthanorTx<'_, '_>, id: RunId) -> Result<(), Refusal> {
         match &self.opus.engine {
-            Engine::Locus => {
-                let known = rows::run(tx, id)?.is_some();
-                if known && rows::end(tx, id, &RunEnd::Stopped, true)? {
-                    tx.signal(RUN_ENDED);
-                }
-                Ok(())
-            }
+            Engine::Locus => settle(tx, id, &RunEnd::Stopped, Ending::HERE).map(drop),
             #[cfg(feature = "testkit")]
             Engine::Scripted(script) => {
                 if script.of(tx.scope(), id).is_some() {
@@ -254,6 +306,25 @@ impl Runs<'_> {
                 Ok(())
             }
         }
+    }
+
+    /// Stops a run and everything it asked for. How it had ended, if it had.
+    pub async fn stop(&self, op: Admitted<RunStop>) -> Result<Stopped, Refusal> {
+        let id = op.args().run;
+        let stopped = self.opus.sanctum.store().write(Lane::Control, {
+            let opus = self.opus.clone();
+            move |tx| {
+                let rows = tx.athanor(&op.enter(tx)?);
+                let runs = opus.runs();
+                let before = runs.get(&rows, id)?.ok_or(NOT_FOUND)?;
+                if let RunState::Ended(_) = before.state {
+                    return Ok(Stopped::Ended(before.state));
+                }
+                runs.end(&rows, id)?;
+                Ok(Stopped::Stopped)
+            }
+        });
+        stopped.await
     }
 
     /// Ends the run `person` asked for under `key`, if one was started, as
@@ -283,24 +354,40 @@ impl Runs<'_> {
         card: CardId,
         allowed: bool,
     ) -> Result<(), Refusal> {
-        if matches!(self.opus.engine, Engine::Locus) && rows::settle(tx, card, allowed)? > 0 {
+        if !matches!(self.opus.engine, Engine::Locus) {
+            return Ok(());
+        }
+        for run in rows::settle(tx, card, allowed)? {
+            let next = match rows::parked(tx, run)? {
+                Some(other) => rows::Told::State("parked", Some(other)),
+                None => rows::Told::State("running", None),
+            };
+            rows::tell(tx, run, &next)?;
             tx.signal(RUN_EVENTS);
         }
         Ok(())
     }
 }
 
+/// What became of a run that was to be stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stopped {
+    Stopped,
+    /// It had ended by itself, so.
+    Ended(RunState),
+}
+
 /// Tells the runs that wait at a card what its person answered. What they
 /// are told and this consumer's place are one commit.
-pub(crate) struct Settled(pub(crate) Arc<Opus>);
+pub(crate) struct Settled(pub(crate) Opus);
 
 impl Consumer for Settled {
     type Domain = OpusTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "opus.card",
         subscribes: &[CARD_SETTLED],
-        cursors: "opus_cursors",
-        parked: "opus_parked",
+        cursors: CURSORS,
+        parked: GIVEN_UP,
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -327,87 +414,281 @@ fn call_document(function: &str, arguments: &Value) -> String {
     ]))
 }
 
-/// What an admitted run is started with.
-struct Admission {
+/// A run, as whoever has its person's rows asks for it.
+pub(crate) struct NewRun<'a> {
+    pub(crate) person: PersonId,
+    /// What started it, and answers for it beside its person for as long as
+    /// it runs.
+    pub(crate) standing: Option<StandingId>,
+    pub(crate) origin: Origin,
+    pub(crate) entry: &'a EntryRef,
+    pub(crate) function: &'a str,
+    /// The function's arguments by name.
+    pub(crate) input: &'a Value,
+    /// The key it was asked for under.
+    pub(crate) key: Option<String>,
+}
+
+/// A run that is written down and not given out yet (`Opus::give_out`).
+#[must_use]
+pub(crate) struct Begun {
+    pub(crate) id: RunId,
     scope: ScopeId,
     person: PersonId,
     runnable: Runnable,
     input: String,
 }
 
+/// What ended a run, as whoever ends it knows it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ending {
+    pub(crate) closed: Closed,
+    /// Whether its worker service is still to be told.
+    pub(crate) kill: bool,
+}
+
+impl Ending {
+    /// It was ended here, and its worker service does not know.
+    pub(crate) const HERE: Self = Self {
+        closed: Closed::Lost,
+        kill: true,
+    };
+    /// It was never given out, or whatever ran it is gone.
+    pub(crate) const GONE: Self = Self {
+        closed: Closed::Exited,
+        kill: false,
+    };
+}
+
+/// Ends `run` in its athanor's rows, with every run it asked for, and lets
+/// go of all they held. Each end that was not written before is owed to
+/// whoever waits for it. The first end stands: false when it had ended.
+pub(crate) fn settle(
+    rows: &AthanorTx<'_, '_>,
+    run: RunId,
+    end: &RunEnd,
+    how: Ending,
+) -> Result<bool, Refusal> {
+    let Some(of) = rows::run(rows, run)? else {
+        return Ok(false);
+    };
+    let kept_until = rows.now().0 + KEPT_MS;
+    let mut any = false;
+    for id in core::run::close(&rows::tree(rows, of.root)?, run) {
+        let is_it = id == run;
+        // What it asked for runs where it does, and ends there with it.
+        let (end, closed) = if is_it {
+            (end, how.closed)
+        } else {
+            (&RunEnd::Stopped, Closed::Lost)
+        };
+        writes(rows, id, end, closed)?;
+        let leaves = rows::Leaves {
+            written: true,
+            kill: how.kill && is_it,
+            kept_until,
+        };
+        rows::end_live(rows, id, end, &leaves)?;
+        rows::let_go(rows, of.root, &id.to_string())?;
+        ended(rows, id)?;
+        any |= is_it;
+    }
+    Ok(any)
+}
+
+/// Writes down in its athanor how `run` ended and its attempt closed.
+fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Closed) -> Result<(), Refusal> {
+    if rows::end(rows, run, end)? {
+        let (state, _) = rows::spelled(end)?;
+        rows::tell(rows, run, &rows::Told::State(state, None))?;
+        rows::set_attempt(rows, run, Generation::FIRST, Attempt::Closed(how))?;
+    }
+    Ok(())
+}
+
+/// Owes the end of `run` to whoever waits for it.
+fn ended(rows: &impl ScopedTx, run: RunId) -> Result<(), Refusal> {
+    rows.emit(OutboxRecord {
+        kind: RUN_ENDS,
+        source_id: run.to_string(),
+        source_revision: Revision(1),
+        payload: json!(RunEnded { run }),
+    })?;
+    Ok(())
+}
+
+/// Ends `run` with nobody's rows entered: whoever answers for it is let in
+/// for this alone, as its attempt's own. Of a person the home lets in no
+/// more nothing is entered, and the home's own list says how it ended until
+/// they are (`written_down`).
+pub(crate) fn settle_anywhere(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    run: RunId,
+    end: &RunEnd,
+    how: Ending,
+) -> Result<bool, Refusal> {
+    let home = tx.home::<OpusTables>();
+    let live = rows::live(&home, run)?.filter(|live| !live.ended);
+    let Some(live) = live else {
+        return Ok(false);
+    };
+    rows::settling(&home, run)?;
+    let attempt = live.generation;
+    // What it was started by may act no more, and that is no reason to
+    // leave it open: ending it takes away and gives nothing.
+    match sanctum.enter_execution(tx, live.person, Execution::Run { run, attempt }, None) {
+        Ok(grant) => settle(&tx.athanor(&grant), run, end, how),
+        Err(why) if undecided(&why) => Err(why),
+        Err(_) => {
+            let leaves = rows::Leaves {
+                written: false,
+                kill: how.kill,
+                kept_until: tx.now().0 + KEPT_MS,
+            };
+            let first = rows::end_live(&home, run, end, &leaves)?;
+            home.signal(RUN_ENDED);
+            Ok(first)
+        }
+    }
+}
+
+/// Writes down the ends of this athanor's runs that only the home's own list
+/// says, now that its person is let in again.
+pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
+    for (run, end) in rows::unwritten(rows)? {
+        writes(rows, run, &end, Closed::Lost)?;
+        rows::written(rows, run)?;
+        ended(rows, run)?;
+    }
+    Ok(())
+}
+
+/// Whether a refusal says the home could not decide, and not that it
+/// decided against.
+pub(crate) fn undecided(why: &Refusal) -> bool {
+    use Class::{Cancelled, Corrupt, Internal, NotOwner, Timeout, Unavailable};
+    matches!(
+        why.class,
+        Cancelled | Corrupt | Internal | NotOwner | Timeout | Unavailable
+    )
+}
+
 impl Opus {
     /// Admits a run in one transaction, and starts it once that commits.
     async fn admit(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
         self.locus.endpoint()?;
-        let id = RunId::mint(now_ms(), random()?);
-        let compendium = self.compendium.clone();
-        let opening = self.sanctum.store().activation().to_string();
-        let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let grant = op.enter(tx)?;
-            let athanor = tx.athanor(&grant);
+        let opus = self.clone();
+        let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
             let args = op.args();
-            if args.input.value().as_object().is_none() {
-                return Err(NOT_ARGUMENTS);
-            }
-            let runnable = compendium.entries().runnable(&athanor, &args.entry)?;
-            let bytes = usize::try_from(runnable.artifact.size);
-            if !bytes.is_ok_and(crate::host::deliverable) {
-                return Err(UNDELIVERABLE);
-            }
-            // The standing it was started by answers for it for as long as
-            // it runs, beside its person.
-            let (person, standing) = (op.person(), op.standing());
-            let claim_until = tx.now().0 + CLAIM_MS;
-            rows::assign(&athanor, id, &opening, (person, standing), claim_until)?;
-            let key = op.key().map(|key| keyed(key.person(), key.key()));
-            rows::admit(&athanor, id, &runnable.entry, &args.function, key)?;
-            athanor.signal(RUN_STARTED);
-            Ok(Admission {
-                scope: athanor.scope(),
-                person,
-                input: call_document(&args.function, args.input.value()),
-                runnable,
-            })
+            opus.begin(
+                &rows,
+                NewRun {
+                    person: op.person(),
+                    standing: op.standing(),
+                    origin: match op.standing() {
+                        Some(_) => Origin::Programmatic,
+                        None => Origin::Interactive,
+                    },
+                    entry: &args.entry,
+                    function: &args.function,
+                    input: args.input.value(),
+                    key: op.key().map(|key| keyed(key.person(), key.key())),
+                },
+            )
         });
-        let admission = admitted.await?;
-        if let Err(why) = self.dispatch(id, admission).await {
-            // Whoever waits for it is told it ended, as of any other end.
-            let ended = self.sanctum.store().write(Lane::Normal, move |tx| {
-                let home = tx.home::<OpusTables>();
-                if rows::end(&home, id, &why, false)? {
-                    home.signal(RUN_ENDED);
-                }
-                Ok::<_, Refusal>(())
-            });
-            ended.await?;
-        }
+        let begun = begun.await?;
+        let id = begun.id;
+        self.give_out(begun).await?;
         Ok(id)
     }
 
-    /// Gives the run's attempt to the worker service. What it is refused
-    /// for is how the run ends.
-    async fn dispatch(&self, id: RunId, admission: Admission) -> Result<(), RunEnd> {
-        let Admission {
+    /// Writes down a run and its first attempt, in the transaction of
+    /// whatever asks for it. Whoever does gives it out once that has
+    /// committed, and not before.
+    pub(crate) fn begin(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        new: NewRun<'_>,
+    ) -> Result<Begun, Refusal> {
+        self.locus.endpoint()?;
+        if new.input.as_object().is_none() {
+            return Err(NOT_ARGUMENTS);
+        }
+        let runnable = self.compendium.entries().runnable(rows, new.entry)?;
+        let bytes = usize::try_from(runnable.artifact.size);
+        if !bytes.is_ok_and(crate::host::deliverable) {
+            return Err(UNDELIVERABLE);
+        }
+        let id = RunId::mint(now_ms(), random()?);
+        rows::admit(
+            rows,
+            &rows::Admits {
+                id,
+                entry: &runnable.entry,
+                manifest: runnable.manifest,
+                function: new.function,
+                origin: new.origin,
+                person: new.person,
+                standing: new.standing,
+                under: None,
+                key: new.key,
+                // Whatever its person has of their own is theirs to give it.
+                read_scopes: &ScopeSet::from_iter([rows.scope()]),
+                opening: &self.sanctum.store().activation().to_string(),
+                claim_until: rows.now().0 + CLAIM_MS,
+            },
+        )?;
+        rows.signal(RUN_STARTED);
+        Ok(Begun {
+            id,
+            scope: rows.scope(),
+            person: new.person,
+            input: call_document(new.function, new.input),
+            runnable,
+        })
+    }
+
+    /// Gives a run that is written down to the worker service. What it is
+    /// refused for is how it ends.
+    pub(crate) async fn give_out(&self, begun: Begun) -> Result<(), Refusal> {
+        let id = begun.id;
+        let Err(end) = self.dispatch(begun).await else {
+            return Ok(());
+        };
+        // Whoever waits for it is told it ended, as of any other end.
+        let sanctum = self.sanctum.clone();
+        let ended = self.sanctum.store().write(Lane::Normal, move |tx| {
+            settle_anywhere(&sanctum, tx, id, &end, Ending::GONE).map(drop)
+        });
+        ended.await
+    }
+
+    /// Gives the run's attempt to the worker service.
+    async fn dispatch(&self, begun: Begun) -> Result<(), RunEnd> {
+        let Begun {
+            id,
             scope,
             person,
             runnable,
             input,
-        } = admission;
+        } = begun;
         let failed = |why: Refusal| RunEnd::Failed(why);
         let endpoint = self.locus.endpoint().map_err(failed)?;
         let boot = self.locus.boot().await.map_err(failed)?;
         let store = self.sanctum.store();
         // Whatever it was for may have ended meanwhile, and it with that.
         let given_out = store.write(Lane::Normal, move |tx| {
-            let attempt = rows::attempt(&tx.home::<OpusTables>(), id)?;
-            Ok::<_, Refusal>(attempt.is_some_and(|attempt| !attempt.ended))
+            let live = rows::live(&tx.home::<OpusTables>(), id)?;
+            Ok::<_, Refusal>(live.is_some_and(|live| !live.ended))
         });
         if !given_out.await.map_err(failed)? {
             return Ok(());
         }
         let home = store.home();
         let fence = Generation::FIRST.get();
-        let attempt = Attempt {
+        let attempt = worker::Attempt {
             athanor_id: format!("{home}/{scope}"),
             execution_id: execution_id(home, id),
             attempt: attempt_id(home, id, fence),
@@ -482,30 +763,34 @@ impl Opus {
     /// takes away, and a home whose disk is nearly full opens all the same.
     pub(crate) async fn orphans(&self) -> Result<(), Refusal> {
         let store = self.sanctum.store();
-        let opening = store.activation().to_string();
-        let ended = store.write(Lane::Control, move |tx| {
-            let home = tx.home::<OpusTables>();
-            if rows::orphan(&home, &opening, &OPENING_GONE)? > 0 {
-                home.signal(RUN_ENDED);
+        loop {
+            let (sanctum, opening) = (self.sanctum.clone(), store.activation().to_string());
+            let left = store.write(Lane::Control, move |tx| {
+                let left = rows::orphaned(&tx.home::<OpusTables>(), &opening)?;
+                for run in &left {
+                    let end = RunEnd::Failed(OPENING_GONE);
+                    settle_anywhere(&sanctum, tx, *run, &end, Ending::HERE)?;
+                }
+                Ok::<_, Refusal>(!left.is_empty())
+            });
+            if !left.await? {
+                return Ok(());
             }
-            Ok::<_, Refusal>(())
-        });
-        ended.await
+        }
     }
 
     /// Ends each attempt nobody holds any more, and tells the worker
     /// service to end each run that was ended here: every time an end has
     /// committed, and every so often, until `token` is cancelled.
     pub(crate) fn upkeep(&self) -> prima::task::Work {
-        let locus = self.locus.clone();
-        let store = self.sanctum.store().clone();
+        let opus = self.clone();
         Box::new(move |token| {
-            let (locus, store) = (locus.clone(), store.clone());
-            let mut ended = store.signal(RUN_ENDED);
+            let opus = opus.clone();
+            let mut ended = opus.sanctum.store().signal(RUN_ENDED);
             Box::pin(async move {
                 let mut unreached = None;
                 loop {
-                    tend(&store, &locus, &mut unreached).await;
+                    tend(&opus, &mut unreached).await;
                     tokio::select! {
                         () = token.cancelled() => return prima::task::Exit::Done,
                         () = tokio::time::sleep(TEND_EVERY) => {}
@@ -532,12 +817,16 @@ impl Opus {
 /// round ends there, so that a service that is gone costs one wait a round,
 /// and the next round begins after it, so that a run whose kill is never
 /// answered keeps no other waiting.
-async fn tend(store: &Store, locus: &LocusClient, unreached: &mut Option<RunId>) {
-    let owed = store.write(Lane::Control, |tx| {
+async fn tend(opus: &Opus, unreached: &mut Option<RunId>) {
+    let (store, locus) = (opus.sanctum.store(), &opus.locus);
+    let sanctum = opus.sanctum.clone();
+    let owed = store.write(Lane::Control, move |tx| {
         let home = tx.home::<OpusTables>();
-        if rows::lapse(&home, tx.now().0, &EXPIRED)? > 0 {
-            home.signal(RUN_ENDED);
+        for run in rows::lapsing(&home, tx.now().0)? {
+            let end = RunEnd::Failed(EXPIRED);
+            settle_anywhere(&sanctum, tx, run, &end, Ending::HERE)?;
         }
+        rows::forget(&home, tx.now().0)?;
         Ok::<_, Refusal>(rows::owed(&home)?)
     });
     // A process that no longer holds the home tells nobody anything.
@@ -584,8 +873,12 @@ async fn tend(store: &Store, locus: &LocusClient, unreached: &mut Option<RunId>)
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use arca::Store;
     use compendium::testkit::FakeBuilds;
     use compendium::{Compendium, Shipped};
+    use prima::digest::Digest;
     use prima::locus::worker::Root;
     use prima::{Catalog, Secret, StandingId, TurnId};
     use sanctum::testing::{
@@ -645,7 +938,7 @@ mod tests {
             let call = sanctum.gate().admit::<RunStart>(&caller, call).await;
             let run = opus.runs().start(call.unwrap()).await.unwrap();
             let kept = store.write(Lane::Normal, move |tx| {
-                rows::attempt(&tx.home::<OpusTables>(), run)
+                rows::live(&tx.home::<OpusTables>(), run)
             });
             let kept = kept.await.unwrap().unwrap();
             assert_eq!((kept.person, kept.standing), (me, began));
@@ -825,9 +1118,23 @@ mod tests {
         let run = RunId::mint(u64::from(number), [number; 10]);
         let me = people().seated[0];
         let given = store.write(Lane::Normal, move |tx| {
-            let until = tx.now().0 + CLAIM_MS;
-            let home = tx.home::<OpusTables>();
-            rows::assign(&home, run, "an earlier opening", (me, None), until)
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            let rows = tx.athanor(&grant);
+            let new = rows::Admits {
+                id: run,
+                entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
+                manifest: Digest::of(b"its manifest"),
+                function: "api#fetch",
+                origin: Origin::Interactive,
+                person: me,
+                standing: None,
+                under: None,
+                key: None,
+                read_scopes: &ScopeSet::from_iter([rows.scope()]),
+                opening: "an earlier opening",
+                claim_until: tx.now().0 + CLAIM_MS,
+            };
+            rows::admit(&rows, &new)
         });
         given.await.unwrap();
         run
@@ -857,12 +1164,12 @@ mod tests {
         opus.settle().await.unwrap();
         let mut unreached = None;
         let kept = store.write(Lane::Control, move |tx| {
-            rows::attempt(&tx.home::<OpusTables>(), run)
+            rows::live(&tx.home::<OpusTables>(), run)
         });
         assert!(kept.await.unwrap().unwrap().ended);
         assert_eq!(owed(&store).await, [run]);
 
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         let killed = execution_id(store.home(), run);
         assert_eq!(service.asked().last().unwrap()[2], killed);
         assert_eq!(owed(&store).await, []);
@@ -891,7 +1198,7 @@ mod tests {
         // for a run it does not hold an end at another status than its own.
         for unsettled in [Kill::Lost, Kill::Refused, Kill::Disowned] {
             service.answers(true, unsettled);
-            tend(&store, &opus.locus, &mut unreached).await;
+            tend(&opus, &mut unreached).await;
             let asked = [
                 learns.clone(),
                 line("kill", BOOT, &of(both[0])),
@@ -903,7 +1210,7 @@ mod tests {
         }
         // It does not say its start: no kill is addressed to it.
         service.answers(false, Kill::Done);
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         assert_eq!(service.asked(), std::slice::from_ref(&learns));
         assert_eq!(owed(&store).await, both);
         assert_eq!(unreached, Some(both[0]));
@@ -911,7 +1218,7 @@ mod tests {
         // It holds neither any more, as one that started again does not. The
         // one it said nothing of is the last it is asked for.
         service.answers(true, Kill::NotHeld);
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         let asked = [
             learns,
             line("kill", BOOT, &of(both[1])),
@@ -924,10 +1231,10 @@ mod tests {
         let third = left_open(&store, 3).await;
         opus.settle().await.unwrap();
         service.answers(true, Kill::Done);
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         assert_eq!(service.asked(), [line("kill", BOOT, &of(third))]);
         assert_eq!(owed(&store).await, []);
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         assert!(service.asked().is_empty());
     }
 
@@ -947,7 +1254,7 @@ mod tests {
 
             let of = |run: RunId| execution_id(store.home(), run);
             service.sticks_at(&of(first), unsettled);
-            tend(&store, &opus.locus, &mut unreached).await;
+            tend(&opus, &mut unreached).await;
             let killed: Vec<String> = service
                 .asked()
                 .into_iter()
@@ -957,7 +1264,7 @@ mod tests {
             assert_eq!(killed, [of(first), of(second)]);
             assert_eq!(owed(&store).await, [first]);
 
-            tend(&store, &opus.locus, &mut unreached).await;
+            tend(&opus, &mut unreached).await;
             let again = service.asked();
             assert_eq!(again.last().unwrap()[2], of(first));
             assert_eq!(owed(&store).await, [first]);
@@ -987,7 +1294,7 @@ mod tests {
         };
 
         let mut unreached = None;
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         assert_eq!(killed(&service), [of(runs[0])]);
         assert_eq!(
             (owed(&store).await, unreached),
@@ -996,7 +1303,7 @@ mod tests {
 
         // The others first, and both are ended. Then the one it says nothing
         // to, which is still owed, and the first again the round after.
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         assert_eq!(killed(&service), [of(runs[1]), of(runs[2]), of(runs[0])]);
         assert_eq!(
             (owed(&store).await, unreached),
@@ -1005,7 +1312,7 @@ mod tests {
 
         // It answers at last.
         service.sticks_at(&of(runs[0]), Kill::Done);
-        tend(&store, &opus.locus, &mut unreached).await;
+        tend(&opus, &mut unreached).await;
         assert_eq!(killed(&service), [of(runs[0])]);
         assert_eq!((owed(&store).await, unreached), (vec![], None));
     }

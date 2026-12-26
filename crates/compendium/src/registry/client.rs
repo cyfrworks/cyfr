@@ -237,6 +237,9 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let body = body.unwrap_or_default();
         let bearer = Template::parse("Bearer {}").map_err(|_| CORRUPT)?;
         let attach = Attach {
+            // A registry's leave is for its credential, and names no one
+            // request.
+            line: allowed.line(),
             head: RequestHead {
                 method: request.method,
                 url: format!("{}{}", self.address, request.path),
@@ -247,6 +250,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
                 name: "authorization".to_owned(),
                 template: bearer,
             },
+            field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
                 response_bytes: request.most.max(MAX_LIST_BYTES) as u64,

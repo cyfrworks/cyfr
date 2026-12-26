@@ -117,9 +117,9 @@ async fn a_run_is_given_to_the_worker_service_as_one_attempt_of_one_reagent() {
     assert_eq!(authority.limits.rate_requests, 60);
     assert_eq!(authority.egress.domains, ["*"]);
 
-    // It is its person's, running, and nobody else's.
+    // It is its person's, given out, and nobody else's.
     let view = home.run(run).await.unwrap();
-    assert_eq!(view.state, RunState::Running);
+    assert_eq!(view.state, RunState::Admitted);
     assert_eq!(view.entry.to_string(), "r:local.http:2.0.4");
     assert_eq!(view.function, "api#fetch");
     let other = sanctum::testing::people().seated[1];
@@ -166,7 +166,7 @@ async fn a_run_ended_by_its_key_is_ended_whether_or_not_it_was_given_out() {
     let first = first.await.unwrap();
     worker.started.recv().await.unwrap();
     ends("k2").await;
-    assert_eq!(home.run(first).await.unwrap().state, RunState::Running);
+    assert_eq!(home.run(first).await.unwrap().state, RunState::Admitted);
     assert!(!told.has_changed().unwrap());
     ends("k1").await;
     let stopped = RunState::Ended(RunEnd::Stopped);
@@ -1343,7 +1343,7 @@ async fn an_attempt_no_runner_claims_in_time_is_nobody_s() {
     let started = worker.started.recv().await.unwrap();
     home.clock.advance_ms(29_999);
     assert!(home.holds(run).await);
-    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Admitted);
     home.clock.advance_ms(1);
     // No caller is believed to be it, and it is no longer running, before
     // anything has ended it. Opus ends it by itself, and it is as it was
@@ -1644,7 +1644,10 @@ async fn an_attempt_past_its_time_opens_nothing_in_any_transaction_before_anythi
     let (home, browser) =
         Home::open_live(&worker.url, NOWHERE, Hosts::default(), listed(&[])).await;
     let start = || home.start_as(&browser, None, HTTP, "api#fetch", json!({}));
-    let running = async |run| home.run(run).await.unwrap().state == RunState::Running;
+    let running = async |run| {
+        let state = home.run(run).await.unwrap().state;
+        matches!(state, RunState::Admitted | RunState::Running)
+    };
 
     // One no runner has claimed, up to the time it may be claimed by.
     let run = start().await.unwrap();

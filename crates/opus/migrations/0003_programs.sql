@@ -1,0 +1,73 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright 2026 CYFR Works Inc.
+
+-- The programs a person runs and the servers of tools they connected.
+
+CREATE TABLE opus_programs (
+    athanor_id TEXT    NOT NULL,
+    name       TEXT    NOT NULL,
+    -- What the backends service knows it by.
+    server_id  TEXT    NOT NULL,
+    way        TEXT    NOT NULL CHECK (way IN ('terminal', 'mcp', 'brain', 'browser')),
+    definition TEXT    NOT NULL,
+    revision   INTEGER NOT NULL,
+    epoch      INTEGER NOT NULL,
+    call_key   TEXT,
+    PRIMARY KEY (athanor_id, name),
+    UNIQUE (athanor_id, server_id)
+) STRICT;
+
+CREATE UNIQUE INDEX opus_programs_called ON opus_programs (athanor_id, call_key);
+
+-- A session of a program. `epoch` is its program's as it opened: one that
+-- the program has moved past is not its own any more.
+CREATE TABLE opus_sessions (
+    athanor_id  TEXT    NOT NULL,
+    session_id  TEXT    NOT NULL,
+    name        TEXT    NOT NULL,
+    generation  INTEGER NOT NULL,
+    epoch       INTEGER NOT NULL,
+    opening     TEXT    NOT NULL,
+    way         TEXT    NOT NULL CHECK (way IN ('terminal', 'mcp', 'brain', 'browser')),
+    folder_id   TEXT,
+    state       TEXT    NOT NULL CHECK (state IN ('opening', 'open', 'ended')),
+    reason      TEXT,
+    opened_at   INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, session_id)
+) STRICT;
+
+-- The sessions that are open or that the backends service is still to be told
+-- to end, by their own id, for whoever settles them with nobody's rows
+-- entered. It goes with its athanor (`opus.purge`).
+CREATE TABLE opus_attached (
+    session_id  TEXT    NOT NULL PRIMARY KEY,
+    athanor_id  TEXT    NOT NULL,
+    person_id   TEXT    NOT NULL,
+    standing_id TEXT,
+    server_id   TEXT    NOT NULL,
+    generation  INTEGER NOT NULL,
+    epoch       INTEGER NOT NULL,
+    opening     TEXT    NOT NULL,
+    settling    INTEGER NOT NULL CHECK (settling IN (0, 1)),
+    close_owed  INTEGER NOT NULL CHECK (close_owed IN (0, 1))
+) STRICT;
+
+CREATE INDEX opus_attached_of_an_athanor ON opus_attached (athanor_id);
+
+-- `reached` is how it is reached and `tools` what it last said it offers, both
+-- as JSON. `tools_digest` is of the second.
+CREATE TABLE opus_tool_servers (
+    athanor_id   TEXT    NOT NULL,
+    name         TEXT    NOT NULL,
+    reached      TEXT    NOT NULL,
+    patterns     TEXT,
+    revision     INTEGER NOT NULL,
+    state        TEXT    NOT NULL CHECK (state IN ('unasked', 'connected', 'failing')),
+    reason       TEXT,
+    tools        TEXT,
+    tools_digest TEXT,
+    call_key     TEXT,
+    PRIMARY KEY (athanor_id, name)
+) STRICT;
+
+CREATE UNIQUE INDEX opus_tool_servers_called ON opus_tool_servers (athanor_id, call_key);

@@ -290,8 +290,7 @@ pub struct Tables {
     // follows the catalog.
     #[serde(rename = "scopes")]
     _scopes: IgnoredAny,
-    #[serde(rename = "administered")]
-    _administered: IgnoredAny,
+    administered: Vec<String>,
     #[serde(rename = "refusals")]
     _refusals: IgnoredAny,
     #[serde(rename = "cards")]
@@ -396,6 +395,15 @@ impl Tables {
     /// answers none.
     pub fn surface(&self, kind: CallerKind) -> Option<Surface> {
         self.caller(kind)?.surface
+    }
+
+    /// Whether the operation or the stream of this name is the home's own to
+    /// administer, by itself or as one of its family: each is of the home's
+    /// scope.
+    pub fn administers(&self, name: &str) -> bool {
+        let family = name.split_once('.').map_or(name, |(family, _)| family);
+        let mut administered = self.administered.iter();
+        administered.any(|held| held == family || held == name)
     }
 
     /// May: whether a standing of `kind` that holds `effects` may call the

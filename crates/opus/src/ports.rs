@@ -5,15 +5,13 @@
 //! above.
 
 use std::net::IpAddr;
-use std::sync::Arc;
 
 use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
-use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Toolchain};
 use prima::task::BoxFuture;
 use prima::{Generation, Refusal, RunId};
 use sanctum::{ToolFacts, ToolProxy};
 
-use crate::locus::LocusClient;
+pub use crate::builds::BuildClient;
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -67,7 +65,7 @@ impl Fences {
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        Ok(crate::rows::holds(rows, run, attempt.get())?)
+        Ok(crate::rows::holds(rows, run, attempt)?)
     }
 }
 
@@ -85,28 +83,5 @@ impl ToolProxy for ToolTable {
         // `tool`.
         let _ = (rows, server, tool);
         Ok(None)
-    }
-}
-
-/// Runs Compendium's build orders on Locus. This release speaks its
-/// runtime role alone, so every order is refused as one nothing builds.
-pub struct BuildClient {
-    #[expect(dead_code, reason = "the builds role is not spoken to in this release")]
-    locus: Arc<LocusClient>,
-}
-
-impl BuildClient {
-    pub fn new(locus: Arc<LocusClient>) -> Self {
-        Self { locus }
-    }
-}
-
-impl BuildRunner for BuildClient {
-    fn run(&self, _order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
-        Box::pin(async { Err(BuildRefusal::Unavailable) })
-    }
-
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        Box::pin(async { Err(BuildRefusal::Unavailable) })
     }
 }

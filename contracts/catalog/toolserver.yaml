@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: toolserver
+owner: opus
+
+operations:
+  toolserver.create:
+    summary: Connect a server whose tools your Aqua and your reagents may use.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    fresh: program_definition
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server, at]
+      properties:
+        # Its name, of lowercase letters, digits and `-`.
+        server: { $ref: "#/$defs/Name" }
+        at: { $ref: "#/$defs/At" }
+        # The tools it may offer, each a name or a beginning before `*`.
+        # Without it, every one.
+        tools: { $ref: "#/$defs/Patterns" }
+    answers:
+      created: { $ref: "#/$defs/Kept" }
+    words:
+      title: Connect this server
+      sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
+      labels: { server: Called, at: At, tools: Tools }
+
+  # Whole: what is left out is as it is for a new one.
+  toolserver.update:
+    summary: Change how a tool server of yours is reached, or what it may offer.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    fresh: program_definition
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server, seen, at]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+        # The revision it was changed from.
+        seen: { $ref: "#/$defs/Revision" }
+        at: { $ref: "#/$defs/At" }
+        tools: { $ref: "#/$defs/Patterns" }
+    answers:
+      updated: { $ref: "#/$defs/Kept" }
+    words:
+      title: Change this server
+      sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
+      labels: { server: Called, seen: Changed from, at: At, tools: Tools }
+
+  toolserver.list:
+    summary: The tool servers you connected, or what one of them offers.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The tools of this one.
+        server: { $ref: "#/$defs/Name" }
+        # Those after the tool of this name.
+        after: { $ref: "#/$defs/ToolName" }
+    answers:
+      servers:
+        type: object
+        additionalProperties: false
+        required: [servers]
+        properties:
+          servers:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Server" }
+      tools:
+        type: object
+        additionalProperties: false
+        required: [tools]
+        properties:
+          tools:
+            type: array
+            maxItems: 16
+            items: { $ref: "#/$defs/Tool" }
+          next: { $ref: "#/$defs/ToolName" }
+    words:
+      title: Tool servers
+      labels: { server: Server, after: After }
+
+  toolserver.delete:
+    summary: Disconnect a tool server.
+    effect: destructive
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [server]
+        properties:
+          server: { $ref: "#/$defs/Name" }
+    words:
+      title: Disconnect this server
+      labels: { server: Server }
+
+  # What came of one whose answer was lost is not known, and it is not
+  # called again.
+  toolserver.call:
+    summary: Use a tool of a server you connected.
+    effect: external
+    planes: [external, run, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: never
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server, tool, arguments]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+        tool: { $ref: "#/$defs/ToolName" }
+        # As the tool's own schema has them.
+        arguments: { x-document: { maxBytes: 262144 } }
+    answers:
+      # What the tool answered, as JSON. It may say that it failed.
+      returned:
+        type: object
+        additionalProperties: false
+        required: [content, failed]
+        properties:
+          content: { type: string, minLength: 1, maxLength: 262144 }
+          failed: { type: boolean }
+    words:
+      title: Use this tool
+      labels: { server: Server, tool: Tool, arguments: With }
+
+$defs:
+  Name: { type: string, minLength: 1, maxLength: 40 }
+  ToolName: { type: string, minLength: 1, maxLength: 200 }
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  Patterns:
+    type: array
+    minItems: 1
+    maxItems: 64
+    items: { $ref: "#/$defs/ToolName" }
+  EntryId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  At:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [url]
+        properties: { url: { $ref: "#/$defs/Address" } }
+      # A program of yours that speaks MCP, by its name.
+      - type: object
+        additionalProperties: false
+        required: [program]
+        properties: { program: { $ref: "#/$defs/Name" } }
+  Address:
+    type: object
+    additionalProperties: false
+    required: [url]
+    properties:
+      url: { type: string, minLength: 9, maxLength: 2048 }
+      credential: { $ref: "#/$defs/Credential" }
+  # One of your vault, attached to every request. Its server alone is sent
+  # it, and no program and no reagent is shown it.
+  Credential:
+    type: object
+    additionalProperties: false
+    required: [entry, header]
+    properties:
+      entry: { $ref: "#/$defs/EntryId" }
+      header: { type: string, minLength: 1, maxLength: 64 }
+      # What the header says, with `{}` where the credential goes. Without
+      # it, the credential alone.
+      template: { type: string, minLength: 2, maxLength: 200 }
+  Kept:
+    type: object
+    additionalProperties: false
+    required: [server, revision]
+    properties:
+      server: { $ref: "#/$defs/Name" }
+      revision: { $ref: "#/$defs/Revision" }
+  Server:
+    type: object
+    additionalProperties: false
+    required: [server, revision, reached, state, tools]
+    properties:
+      server: { $ref: "#/$defs/Name" }
+      revision: { $ref: "#/$defs/Revision" }
+      reached:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [url]
+            properties: { url: { type: string, minLength: 9, maxLength: 2048 } }
+          - type: object
+            additionalProperties: false
+            required: [program]
+            properties: { program: { $ref: "#/$defs/Name" } }
+      state: { type: string, enum: [unasked, connected, failing] }
+      # What it, or this CYFR, last said of why it is failing.
+      reason: { type: string, minLength: 1, maxLength: 1024 }
+      # How many it offers, of those it may.
+      tools: { type: integer, minimum: 0, maximum: 1000 }
+  Tool:
+    type: object
+    additionalProperties: false
+    required: [tool, input_schema]
+    properties:
+      tool: { $ref: "#/$defs/ToolName" }
+      # As its server wrote it.
+      description: { type: string, maxLength: 2048 }
+      input_schema: { x-document: { maxBytes: 65536 } }

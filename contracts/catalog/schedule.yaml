@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: schedule
+owner: opus
+
+operations:
+  # What starts by itself is a standing of its person's, whatever starts it:
+  # a time, a delivery or an interval. Each has its own way of being made, and
+  # all of them are listed and ended here.
+  schedule.set:
+    summary: Start something at a time, or change when and what.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [title, when, starts]
+      properties:
+        # The one to change, whole. Without it, a new one is made.
+        schedule: { $ref: "#/$defs/StandingId" }
+        title: { $ref: "#/$defs/Title" }
+        when: { $ref: "#/$defs/When" }
+        starts: { $ref: "#/$defs/Starts" }
+        # It keeps its place and starts nothing. Without it, one that was
+        # paused goes on.
+        paused: { type: boolean }
+    answers:
+      set:
+        type: object
+        additionalProperties: false
+        required: [schedule]
+        properties:
+          schedule: { $ref: "#/$defs/StandingId" }
+          # When it next starts something, unless it is paused or over.
+          next: { $ref: "#/$defs/Time" }
+    words:
+      title: Schedule this
+      sentence: It goes on under your name until you end it, whether you are here or not.
+      labels: { schedule: Schedule, title: Called, when: When, starts: Starts, paused: Paused }
+
+  schedule.list:
+    summary: What starts by itself for you, by a time, a delivery or an interval.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: { $ref: "#/$defs/Kind" }
+        # Those after this one.
+        after: { $ref: "#/$defs/StandingId" }
+    answers:
+      triggers:
+        type: object
+        additionalProperties: false
+        required: [triggers]
+        properties:
+          triggers:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Trigger" }
+          # There are more, after this one.
+          next: { $ref: "#/$defs/StandingId" }
+    words:
+      title: What starts by itself
+      labels: { kind: Kind, after: After }
+
+  schedule.delete:
+    summary: End a schedule, a webhook or a feed for good.
+    effect: destructive
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: trigger, kind: trigger }
+    args:
+      type: object
+      additionalProperties: false
+      required: [trigger]
+      properties:
+        trigger: { $ref: "#/$defs/StandingId" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [trigger]
+        properties:
+          trigger: { $ref: "#/$defs/StandingId" }
+    words:
+      title: End this
+      sentence: It starts nothing more, and what it started that still runs is stopped.
+      labels: { trigger: What }
+
+$defs:
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  RunId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  ThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadId
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  Entry:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["r:local.http"]
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Title: { type: string, minLength: 1, maxLength: 120 }
+  Kind: { type: string, enum: [schedule, webhook, feed] }
+  When:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [cron]
+        properties: { cron: { $ref: "#/$defs/Cron" } }
+      # Once, at this time.
+      - type: object
+        additionalProperties: false
+        required: [at]
+        properties: { at: { $ref: "#/$defs/Time" } }
+  Cron:
+    type: object
+    additionalProperties: false
+    required: [expression, zone]
+    properties:
+      # Minute, hour, day, month and day of the week: `0 8 * * 1-5`.
+      expression: { type: string, minLength: 9, maxLength: 120 }
+      # How far its clock is from UTC, in minutes: 480 for UTC+08:00.
+      zone: { type: integer, minimum: -840, maximum: 840 }
+  Starts:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [reagent]
+        properties: { reagent: { $ref: "#/$defs/Reagent" } }
+      - type: object
+        additionalProperties: false
+        required: [thread]
+        properties: { thread: { $ref: "#/$defs/Note" } }
+  # A run of its own each time.
+  Reagent:
+    type: object
+    additionalProperties: false
+    required: [entry, function, input]
+    properties:
+      entry: { $ref: "#/$defs/Entry" }
+      function: { type: string, minLength: 1, maxLength: 200 }
+      input: { x-document: { maxBytes: 65536 } }
+  # A note to your Aqua, in a thread of yours.
+  Note:
+    type: object
+    additionalProperties: false
+    required: [thread, note]
+    properties:
+      thread: { $ref: "#/$defs/ThreadId" }
+      note: { type: string, minLength: 1, maxLength: 4096 }
+  Trigger:
+    type: object
+    additionalProperties: false
+    required: [trigger, kind, title, state, starts]
+    properties:
+      trigger: { $ref: "#/$defs/StandingId" }
+      kind: { $ref: "#/$defs/Kind" }
+      title: { $ref: "#/$defs/Title" }
+      # One that is paused was paused by you, by a restore, or because what
+      # it starts was removed.
+      state: { type: string, enum: [active, paused, over] }
+      starts: { $ref: "#/$defs/Started" }
+      when: { $ref: "#/$defs/When" }
+      # A feed's interval.
+      every_minutes: { type: integer, minimum: 1, maximum: 60 }
+      # Where a webhook's deliveries are sent.
+      path: { type: string, minLength: 1, maxLength: 200 }
+      next: { $ref: "#/$defs/Time" }
+      last: { $ref: "#/$defs/Last" }
+  # What it starts, and none of what that is given.
+  Started:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [reagent]
+        properties: { reagent: { $ref: "#/$defs/Entry" } }
+      - type: object
+        additionalProperties: false
+        required: [thread]
+        properties: { thread: { $ref: "#/$defs/ThreadId" } }
+  Last:
+    type: object
+    additionalProperties: false
+    required: [at]
+    properties:
+      at: { $ref: "#/$defs/Time" }
+      # The run it started, where it starts a reagent.
+      run: { $ref: "#/$defs/RunId" }

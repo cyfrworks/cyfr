@@ -10,55 +10,80 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("opus's `testkit` feature is for tests: a release build must not enable it");
 
+mod builds;
 mod core;
+mod feeds;
+mod files;
 mod handlers;
 mod host;
 mod locus;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
+mod programs;
+mod purge;
 mod rows;
 mod runs;
+mod schedules;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+mod toolservers;
+mod usage;
+mod watch;
+mod webhooks;
 
 use std::sync::Arc;
 
-use arca::Quota;
+use arca::{Blobs, Quota};
 use compendium::Compendium;
 use prima::Refusal;
 use prima::task::BoxFuture;
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+pub use feeds::Feeds;
+pub use files::Files;
 pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
+pub use programs::Programs;
 pub use runs::{
-    RUN_ENDED, RUN_EVENTS, RUN_STARTED, RunEnd, RunEvent, RunState, RunView, Runs, UncertainPost,
+    Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,
+    RunView, Runs, Stopped, UncertainPost,
 };
+pub use schedules::Schedules;
+pub use toolservers::ToolServers;
+pub use usage::Usage;
+pub use webhooks::Webhooks;
 
-/// Opus's tables and its own consumer, for `Store::open`.
+/// Opus's tables, the records its commits owe and its own consumers, for
+/// `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>()
-    .consuming(&[<runs::Settled as arca::Consumer>::SPEC]);
+    .emitting(&[RUN_ENDS])
+    .consuming(&[
+        <runs::Settled as arca::Consumer>::SPEC,
+        <purge::Purge as arca::Consumer>::SPEC,
+    ]);
 
 /// The entry a host call is answered under, which `serve_host` alone
 /// serves.
 pub const HOST_API: prima::AdmissionEntry = prima::AdmissionEntry::HostApi;
 
+/// Every part of Opus. Clones are the same one.
+#[derive(Clone)]
 pub struct Opus {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
     locus: Arc<LocusClient>,
     #[expect(dead_code, reason = "no program session is run in this release")]
     packs: Arc<dyn PackSource>,
-    #[expect(dead_code, reason = "a run stores no blob in this release")]
-    quota: Arc<dyn Quota>,
+    /// Where a person's files are kept, at the cost of whoever has them.
+    blobs: Blobs,
     engine: runs::Engine,
     /// Where a host's name is looked up.
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
-    nonces: locus::host::Nonces,
+    nonces: Arc<locus::host::Nonces>,
 }
 
 impl Opus {
@@ -69,20 +94,50 @@ impl Opus {
         packs: Arc<dyn PackSource>,
         quota: Arc<dyn Quota>,
     ) -> Self {
+        let blobs = sanctum.store().blobs(quota);
         Self {
             sanctum,
             compendium,
             locus,
             packs,
-            quota,
+            blobs,
             engine: runs::Engine::Locus,
             names: Arc::new(ports::SystemNames),
-            nonces: locus::host::Nonces::default(),
+            nonces: Arc::default(),
         }
     }
 
     pub fn runs(&self) -> Runs<'_> {
         Runs { opus: self }
+    }
+
+    /// A person's own files, and what is offered of them.
+    pub fn files(&self) -> Files<'_> {
+        Files { opus: self }
+    }
+
+    pub fn schedules(&self) -> Schedules<'_> {
+        Schedules { opus: self }
+    }
+
+    pub fn webhooks(&self) -> Webhooks<'_> {
+        Webhooks { opus: self }
+    }
+
+    pub fn feeds(&self) -> Feeds<'_> {
+        Feeds { opus: self }
+    }
+
+    pub fn programs(&self) -> Programs<'_> {
+        Programs { opus: self }
+    }
+
+    pub fn tool_servers(&self) -> ToolServers<'_> {
+        ToolServers { opus: self }
+    }
+
+    pub fn usage(&self) -> Usage<'_> {
+        Usage { opus: self }
     }
 
     /// Answers the host calls that come over one connection of the island's
@@ -108,6 +163,7 @@ impl Opus {
     /// card what its person answered.
     pub fn start(self: &Arc<Self>) {
         self.sanctum.tasks().run("opus.upkeep", self.upkeep());
-        self.sanctum.consumes(runs::Settled(self.clone()));
+        self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
+        self.sanctum.consumes(purge::Purge(self.sanctum.clone()));
     }
 }

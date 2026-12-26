@@ -29,14 +29,20 @@ use prima::net::{self, Blocked, Verdict};
 use prima::seal::sealed_len;
 use prima::task::Token;
 use prima::teller::{RequestHead, SendLimits};
-use prima::{Actor, Class, EntryRef, Generation, Reason, Refusal, RunId, ScopeId, b64};
+use prima::{Actor, Class, Generation, Reason, Refusal, RunId, ScopeId, b64};
 use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind, To};
 use sanctum::{Attach, Execution, Sanctum};
 
+use crate::core::budget::Kind;
+use crate::core::run::{Closed, Event};
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
 use crate::locus::{chosen, now_ms, random, read_attempt_id};
-use crate::runs::{EXPIRED, LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, UncertainPost};
+use crate::rows::Known;
+use crate::runs::{
+    EXPIRED, Ending, LEASE_MS, RUN_ENDED, RUN_EVENTS, RUNNER_EXITED, RunEnd, UncertainPost, settle,
+    settle_anywhere, undecided,
+};
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
 
@@ -46,7 +52,7 @@ const PIN_MS: u64 = 30_000;
 const MAX_WAIT_MS: u64 = 20_000;
 /// The most one event spans, and how many a run may say.
 const MAX_EVENT_BYTES: usize = 64 * 1024;
-const MAX_EVENTS: u64 = 4_096;
+pub(crate) const MAX_EVENTS: u64 = Kind::Emits.most().spent;
 
 /// How long a call may take to be decided: what the keeper waits for its
 /// answer (`host_api.json`'s `timeouts_ms`).
@@ -173,7 +179,7 @@ struct Of {
     generation: u64,
     scope: ScopeId,
     run: RunId,
-    fence: u64,
+    fence: Generation,
     runner: String,
 }
 
@@ -183,16 +189,18 @@ struct Live<'t, 'x> {
     home: HomeTx<'t, 'x, OpusTables>,
     /// The athanor of whoever the run answers to, entered for this attempt.
     rows: AthanorTx<'t, 'x>,
-    attempt: rows::Attempt,
-    /// What it runs, at its version.
-    entry: EntryRef,
+    attempt: rows::Live,
+    /// What it runs, at its version, and whom it is counted with.
+    run: rows::Run,
 }
 
 impl Live<'_, '_> {
     /// What the run runs, as its athanor holds that version: a version is
     /// never changed, so it is what the run was admitted with.
     fn runnable(&self, of: &Of) -> Result<Runnable, Refusal> {
-        of.compendium.entries().runnable(&self.rows, &self.entry)
+        of.compendium
+            .entries()
+            .runnable(&self.rows, &self.run.entry)
     }
 }
 
@@ -217,7 +225,7 @@ impl Of {
             return Err(Gone::Lost);
         }
         let home = tx.home::<OpusTables>();
-        let Some(attempt) = rows::attempt(&home, self.run)? else {
+        let Some(attempt) = rows::live(&home, self.run)? else {
             return Err(Gone::Lost);
         };
         if attempt.ended {
@@ -227,19 +235,16 @@ impl Of {
             None => claiming,
             Some(runner) => *runner == self.runner,
         };
-        if attempt.fence != self.fence || attempt.opening != self.member || !held {
+        if attempt.generation != self.fence || attempt.opening != self.member || !held {
             return Err(Gone::Lost);
         }
         if attempt.lapsed(tx.now().0) {
-            self.ends(&home, &RunEnd::Failed(EXPIRED))?;
+            self.ends(tx, &RunEnd::Failed(EXPIRED))?;
             return Err(Gone::Ended);
         }
-        let Some(fence) = Generation::new(self.fence) else {
-            return Err(Gone::Lost);
-        };
         let claim = Execution::Run {
             run: self.run,
-            attempt: fence,
+            attempt: self.fence,
         };
         let entered = self
             .sanctum
@@ -249,7 +254,7 @@ impl Of {
             // The home could not say, which ends nothing.
             Err(why) if undecided(&why) => return Err(Gone::Failed(why)),
             Err(_) => {
-                self.ends(&home, &RunEnd::Failed(UNANSWERED_FOR))?;
+                self.ends(tx, &RunEnd::Failed(UNANSWERED_FOR))?;
                 return Err(Gone::Lost);
             }
         };
@@ -258,28 +263,33 @@ impl Of {
         let Some(run) = run.filter(|_| rows.scope() == self.scope) else {
             return Err(Gone::Lost);
         };
+        let event = if claiming { Event::Attach } else { Event::Call };
+        let stands = rows::attempt(&rows, self.run, self.fence)?;
+        let Some(next) = stands.state.step(event) else {
+            return Err(Gone::Lost);
+        };
+        if next != stands.state {
+            rows::set_attempt(&rows, self.run, self.fence, next)?;
+        }
         Ok(Live {
             home,
             rows,
             attempt,
-            entry: run.entry,
+            run,
         })
     }
 
     /// Ends the run, and owes its worker service the word.
-    fn ends(&self, home: &HomeTx<'_, '_, OpusTables>, end: &RunEnd) -> Result<(), StoreError> {
-        if rows::end(home, self.run, end, true)? {
-            home.signal(RUN_ENDED);
-        }
-        Ok(())
+    fn ends(&self, tx: &WriteTx<'_>, end: &RunEnd) -> Result<(), Refusal> {
+        settle_anywhere(&self.sanctum, tx, self.run, end, Ending::HERE).map(drop)
     }
 
     /// Whether the attempt is held by a runner that is not this call's.
     fn claimed_by_another(&self, tx: &WriteTx<'_>) -> Result<bool, StoreError> {
-        let attempt = rows::attempt(&tx.home::<OpusTables>(), self.run)?;
+        let attempt = rows::live(&tx.home::<OpusTables>(), self.run)?;
         Ok(attempt.is_some_and(|attempt| {
             let another = attempt.runner.is_some_and(|runner| runner != self.runner);
-            another && attempt.fence == self.fence
+            another && attempt.generation == self.fence
         }))
     }
 
@@ -292,26 +302,16 @@ impl Of {
         posted: Digest,
         end: &End,
     ) -> Result<Option<Answer>, StoreError> {
-        let Some(attempt) = rows::attempt(&tx.home::<OpusTables>(), self.run)? else {
+        let Some(attempt) = rows::live(&tx.home::<OpusTables>(), self.run)? else {
             return Ok(None);
         };
         let its_runner = attempt.runner.as_deref() == Some(self.runner.as_str());
-        let same = attempt.fence == self.fence && attempt.opening == self.member && its_runner;
+        let same = attempt.generation == self.fence && attempt.opening == self.member && its_runner;
         let closed = attempt
             .closed
             .filter(|(outcome, _)| *outcome == posted && same);
         Ok(closed.map(|(_, too_large)| closed_answer(end, too_large)))
     }
-}
-
-/// Whether a refusal says the home could not decide, and not that it
-/// decided against.
-fn undecided(why: &Refusal) -> bool {
-    use Class::{Cancelled, Corrupt, Internal, NotOwner, Timeout, Unavailable};
-    matches!(
-        why.class,
-        Cancelled | Corrupt | Internal | NotOwner | Timeout | Unavailable
-    )
 }
 
 /// What a close is answered: what its runner posted, or that it returned
@@ -464,6 +464,9 @@ impl Opus {
         let (Some((run, fence)), Some(scope)) = (named, scope) else {
             return Answer::refused(LOST);
         };
+        let Some(generation) = Generation::new(fence) else {
+            return Answer::refused(LOST);
+        };
         if attempt.fence != fence || attempt.execution_id != crate::locus::execution_id(home, run) {
             return Answer::refused(LOST);
         }
@@ -474,7 +477,7 @@ impl Opus {
             generation: attempt.generation,
             scope,
             run,
-            fence,
+            fence: generation,
             runner: call.fields.runner.clone(),
         };
         let args = &call.args;
@@ -596,6 +599,9 @@ impl Opus {
                     // From here it is its runner's, for as long as it renews.
                     if live.attempt.runner.is_none() {
                         rows::claim(&live.home, of.run, &of.runner, lease_until)?;
+                        let runs = rows::Told::State("running", None);
+                        rows::tell(&live.rows, of.run, &runs)?;
+                        live.home.signal(RUN_EVENTS);
                     }
                     Ok(Answer::Ok(object([])))
                 }
@@ -676,15 +682,12 @@ impl Opus {
         if let Standing::Allowed(pin) = standing {
             return Ok((None, pin));
         }
-        let Some(fence) = Generation::new(live.attempt.fence) else {
-            return answered(by_number("line_denied", ask_no));
-        };
         let line = Line {
             by: Actor::Run {
                 id: of.run,
                 principal: live.attempt.person,
             },
-            fence,
+            fence: of.fence,
             number: ask_no,
             manifest: runnable.manifest,
             entry: Some(runnable.entry.clone()),
@@ -697,6 +700,10 @@ impl Opus {
             Checked::Asked(card) => (Asked::Open(card), Err(by_number("asked", ask_no))),
             Checked::Refused(_) => (Asked::Denied, Err(by_number("line_denied", ask_no))),
         };
+        if let Asked::Open(card) = state {
+            let waits = rows::Told::State("parked", Some(card));
+            rows::tell(&live.rows, of.run, &waits)?;
+        }
         rows::decide(&live.rows, of.run, ask_no, &core::Line { digest, state })?;
         live.home.signal(RUN_EVENTS);
         match allowed {
@@ -950,6 +957,10 @@ impl Opus {
                 limits: runnable.limits,
             })
         });
+        let post = UncertainPost {
+            op: "fetch".to_owned(),
+            key: call_id.clone(),
+        };
         // Everything before the teller is asked is bounded as any call is,
         // and a call given up here has sent nothing.
         let ready = async {
@@ -997,8 +1008,14 @@ impl Opus {
             // credential is handed over only for an attempt that a
             // transaction of the writer finds live now, and that commits.
             // That transaction is the one that holds the home's lease.
-            let at = of.clone();
-            let still = self.step(move |tx| Ok(at.live(tx, false).map(drop)?));
+            // It is written down there as sent, since it is from here on that
+            // nobody can take it back: a home that goes away meanwhile finds
+            // it so.
+            let (at, post) = (of.clone(), post.clone());
+            let still = self.step(move |tx| {
+                let live = at.live(tx, false)?;
+                Ok(rows::posted(&live.rows, at.run, &post, Known::Sent)?)
+            });
             still.await?;
             Ok((allowed, attach, timeout_ms))
         };
@@ -1009,6 +1026,7 @@ impl Opus {
             Err(_) => return named(Answer::refused("unavailable")),
         };
         if gone.is_cancelled() {
+            self.came(&of, post, Known::Answered).await;
             return named(Answer::refused(LOST));
         }
         // From here the request may be on its way. It is waited for as long
@@ -1017,27 +1035,33 @@ impl Opus {
         let until = tokio::time::Instant::now() + within;
         let send = self.sanctum.custody().send(allowed, attach);
         match handed_over(send, within, gone).await {
-            Some(sent) => Answer::Frames {
-                call_id,
-                sent,
-                until,
-            },
+            Some(sent) => {
+                self.came(&of, post, Known::Answered).await;
+                Answer::Frames {
+                    call_id,
+                    sent,
+                    until,
+                }
+            }
             // Nobody can say whether it was sent: the run keeps that, however
             // it ends, and the runner is told so, and never that it was not.
             None => {
-                let post = UncertainPost {
-                    op: "fetch".to_owned(),
-                    key: call_id.clone(),
-                };
-                let run = of.run;
-                let kept =
-                    self.write(move |tx| Ok(rows::unsure(&tx.home::<OpusTables>(), run, &post)?));
-                match kept.await {
-                    Ok(()) => named(Answer::refused(LOST)),
-                    Err(_) => named(Answer::refused("unavailable")),
-                }
+                self.came(&of, post, Known::Unknown).await;
+                named(Answer::refused(LOST))
             }
         }
+    }
+
+    /// Writes down what is `known` of `post` once it is over. A run that ended
+    /// meanwhile keeps it as it was sent, which says that nobody knows:
+    /// whoever was to be told is gone.
+    async fn came(&self, of: &Of, post: UncertainPost, known: Known) {
+        let at = of.clone();
+        let told = self.step(move |tx| {
+            let live = at.live(tx, false)?;
+            Ok(rows::posted(&live.rows, at.run, &post, known)?)
+        });
+        drop(told.await);
     }
 
     /// Waits for the person's answer to the call under a number, as long
@@ -1102,19 +1126,19 @@ impl Opus {
     async fn push_deltas(&self, of: Of, events: Vec<String>) -> Answer {
         self.answered(move |tx| {
             let live = of.live(tx, false)?;
-            let mut said = rows::said(&live.rows, of.run)?;
+            let (root, holder) = (live.run.root, of.run.to_string());
             let mut replies = Vec::with_capacity(events.len());
             for event in events {
                 let read = (event.len() <= MAX_EVENT_BYTES).then(|| json::read(event.as_bytes()));
                 let (kind, message) = match read {
                     None => ("request_too_large", "The event is too large."),
                     Some(Err(_)) => ("dispatch_error", "The event is not JSON."),
-                    Some(Ok(_)) if said >= MAX_EVENTS => {
+                    // What a run says is of what its whole tree may say.
+                    Some(Ok(_)) if !rows::spend(&live.rows, root, Kind::Emits, &holder, 1)? => {
                         ("resource_limit", "The run has said all it may.")
                     }
                     Some(Ok(event)) => {
-                        said += 1;
-                        rows::say(&live.rows, of.run, said, &event)?;
+                        rows::tell(&live.rows, of.run, &rows::Told::Said(event))?;
                         replies.push(json::write(&object([("ok", Value::Bool(true))])));
                         continue;
                     }
@@ -1157,10 +1181,6 @@ impl Opus {
                 End::Refused { .. } => RunEnd::Failed(GUEST_REFUSED),
             };
             let too_large = ended == RunEnd::Failed(TOO_LARGE);
-            if let RunEnd::Completed(output) = &ended {
-                rows::returned(&live.rows, of.run, output)?;
-            }
-            rows::end(&live.home, of.run, &ended, false)?;
             // What its runner could not vouch for stays beside what it
             // returned, with what the home could not vouch for itself.
             for post in uncertain {
@@ -1168,10 +1188,17 @@ impl Opus {
                     op: post.op,
                     key: post.key,
                 };
-                rows::unsure(&live.home, of.run, &post)?;
+                rows::posted(&live.rows, of.run, &post, Known::Unknown)?;
             }
+            let how = Ending {
+                closed: match &end {
+                    End::Completed { .. } => Closed::Complete,
+                    End::Failed { .. } | End::Refused { .. } => Closed::Fail,
+                },
+                kill: false,
+            };
+            settle(&live.rows, of.run, &ended, how)?;
             rows::close(&live.home, of.run, posted, too_large)?;
-            live.home.signal(RUN_ENDED);
             Ok(closed_answer(&end, too_large))
         })
         .await
@@ -1189,7 +1216,7 @@ impl Opus {
             return Ok(());
         }
         let exited = read_runner_exited(args).ok_or("malformed")?;
-        let store = self.sanctum.store().clone();
+        let (store, sanctum) = (self.sanctum.store().clone(), self.sanctum.clone());
         let ended = self.write(move |tx| {
             // The opening it reports to is the one that answers, as this
             // transaction finds it.
@@ -1198,12 +1225,17 @@ impl Opus {
             }
             let (home, rows) = (store.home(), tx.home::<OpusTables>());
             let attempts = exited.attempts.iter();
-            let mut any = false;
             for (run, fence) in attempts.filter_map(|attempt| read_attempt_id(home, attempt)) {
-                any |= rows::exited(&rows, run, fence, &exited.runner, &RUNNER_EXITED)?;
-            }
-            if any {
-                rows.signal(RUN_ENDED);
+                // The runner that held it, or any while none had claimed it.
+                let its = rows::live(&rows, run)?.is_some_and(|live| {
+                    let runner = live.runner.as_ref();
+                    live.generation.get() == fence
+                        && runner.is_none_or(|runner| *runner == exited.runner)
+                });
+                if its {
+                    let end = RunEnd::Failed(RUNNER_EXITED);
+                    settle_anywhere(&sanctum, tx, run, &end, Ending::GONE)?;
+                }
             }
             Ok(Ok(()))
         });

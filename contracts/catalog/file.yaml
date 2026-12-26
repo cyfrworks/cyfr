@@ -1,0 +1,468 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: file
+owner: opus
+
+operations:
+  # Your own files, under `data/`. What a reagent stores is among them.
+  file.list:
+    summary: What is in a folder of your files.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [folder]
+      properties:
+        # Ends in `/`: `data/` for all of them.
+        folder: { $ref: "#/$defs/Path" }
+        # Those after this name.
+        after: { $ref: "#/$defs/FileName" }
+    answers:
+      files:
+        type: object
+        additionalProperties: false
+        required: [files]
+        properties:
+          files:
+            type: array
+            maxItems: 200
+            items: { $ref: "#/$defs/Listed" }
+          next: { $ref: "#/$defs/FileName" }
+    words:
+      title: Files
+      labels: { folder: Folder, after: After }
+
+  file.read:
+    summary: A file of yours, a piece at a time.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    resource: { arg: path, kind: file }
+    args:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path: { $ref: "#/$defs/Path" }
+        # The byte to read from, as a piece before named.
+        from: { $ref: "#/$defs/Bytes" }
+    answers:
+      piece:
+        type: object
+        additionalProperties: false
+        required: [revision, size, content]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          size: { $ref: "#/$defs/Bytes" }
+          content: { $ref: "#/$defs/Piece" }
+          next: { $ref: "#/$defs/Bytes" }
+    words:
+      title: File
+      labels: { path: File, from: From }
+
+  file.write:
+    summary: Write a file of yours.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: path, kind: file }
+    args:
+      type: object
+      additionalProperties: false
+      required: [path, content]
+      properties:
+        path: { $ref: "#/$defs/Path" }
+        content: { $ref: "#/$defs/Content" }
+        # The revision it was changed from, or 0 for one that is new.
+        # Without it, whatever is there is replaced.
+        seen: { $ref: "#/$defs/Revision" }
+        # It goes behind what the file has, whose size is this.
+        behind: { $ref: "#/$defs/Bytes" }
+    answers:
+      written:
+        type: object
+        additionalProperties: false
+        required: [revision, size]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          size: { $ref: "#/$defs/Bytes" }
+      # It is another than was seen, and nothing was written.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision, size]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          size: { $ref: "#/$defs/Bytes" }
+    words:
+      title: Write this file
+      labels: { path: File, content: Content, seen: Changed from, behind: Behind }
+
+  file.move:
+    summary: Move or rename a file or a folder of yours.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: path, kind: file }
+    args:
+      type: object
+      additionalProperties: false
+      required: [path, to]
+      properties:
+        # Both end in `/` for a folder, or neither does.
+        path: { $ref: "#/$defs/Path" }
+        # Nothing is there yet.
+        to: { $ref: "#/$defs/Path" }
+    answers:
+      moved:
+        type: object
+        additionalProperties: false
+        required: [to, files]
+        properties:
+          to: { $ref: "#/$defs/Path" }
+          files: { $ref: "#/$defs/Count" }
+    words:
+      title: Move this
+      labels: { path: From, to: To }
+
+  file.delete:
+    summary: Delete a file or a folder of yours.
+    effect: destructive
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: path, kind: file }
+    args:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        # A folder's ends in `/`, and everything in it goes.
+        path: { $ref: "#/$defs/Path" }
+        # The revision of the file that was seen.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [files]
+        properties:
+          files: { $ref: "#/$defs/Count" }
+    words:
+      title: Delete this
+      labels: { path: File, seen: Changed from }
+
+  # A copy as each file is now, to one person who sits in the thread. What
+  # becomes of the files here after it changes nothing of it.
+  file.offer:
+    summary: Offer copies of files of yours to someone in a shared thread.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, to, files]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        to: { $ref: "#/$defs/PersonId" }
+        files:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items: { $ref: "#/$defs/Path" }
+    answers:
+      offered:
+        type: object
+        additionalProperties: false
+        required: [offer, expires_at]
+        properties:
+          offer: { $ref: "#/$defs/OfferId" }
+          expires_at: { $ref: "#/$defs/Time" }
+    words:
+      title: Offer these files
+      sentence: They get a copy once they accept. Until then you can take it back.
+      labels: { thread: In, to: To, files: Files }
+
+  file.offers:
+    summary: The files offered to you and by you in a shared thread.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        # Those before this one.
+        before: { $ref: "#/$defs/OfferId" }
+    answers:
+      offers:
+        type: object
+        additionalProperties: false
+        required: [offers]
+        properties:
+          offers:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Offer" }
+          next: { $ref: "#/$defs/OfferId" }
+    words:
+      title: Offered files
+      labels: { thread: In, before: Before }
+
+  file.accept:
+    summary: Take the files someone offered you into your own.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: offer, kind: offer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, offer, folder]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        offer: { $ref: "#/$defs/OfferId" }
+        # Ends in `/`. They go into a folder of their own under it, and
+        # nothing of yours is written over.
+        folder: { $ref: "#/$defs/Path" }
+    answers:
+      # They are yours. What is not in its place yet is put there by itself.
+      accepted:
+        type: object
+        additionalProperties: false
+        required: [offer, files]
+        properties:
+          offer: { $ref: "#/$defs/OfferId" }
+          files:
+            type: array
+            minItems: 1
+            maxItems: 32
+            items: { $ref: "#/$defs/Landed" }
+    words:
+      title: Take these files
+      labels: { thread: In, offer: Offer, folder: Into }
+
+  file.decline:
+    summary: Turn down files someone offered you.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: offer, kind: offer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, offer]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        offer: { $ref: "#/$defs/OfferId" }
+    answers:
+      declined: { $ref: "#/$defs/Ended" }
+    words:
+      title: Turn these down
+      labels: { thread: In, offer: Offer }
+
+  file.withdraw:
+    summary: Take back files you offered.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: offer, kind: offer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, offer]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        offer: { $ref: "#/$defs/OfferId" }
+    answers:
+      withdrawn: { $ref: "#/$defs/Ended" }
+    words:
+      title: Take these back
+      labels: { thread: In, offer: Offer }
+
+$defs:
+  Path: { type: string, minLength: 5, maxLength: 1024 }
+  FileName: { type: string, minLength: 1, maxLength: 255 }
+  Bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Count: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  OfferId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::OfferId
+    examples: [ofr_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  SharedThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::SharedThreadId
+    examples: [sth_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  Listed:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [folder]
+        properties: { folder: { $ref: "#/$defs/FileName" } }
+      - type: object
+        additionalProperties: false
+        required: [file]
+        properties: { file: { $ref: "#/$defs/File" } }
+  File:
+    type: object
+    additionalProperties: false
+    required: [name, size, revision, written_at]
+    properties:
+      name: { $ref: "#/$defs/FileName" }
+      size: { $ref: "#/$defs/Bytes" }
+      revision: { $ref: "#/$defs/Revision" }
+      written_at: { $ref: "#/$defs/Time" }
+  Piece:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [text]
+        properties: { text: { type: string, maxLength: 32768 } }
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, maxLength: 43692 } }
+  Content:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [text]
+        properties: { text: { type: string, maxLength: 917504 } }
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, maxLength: 917504 } }
+  Offered:
+    type: object
+    additionalProperties: false
+    required: [name, size]
+    properties:
+      name: { $ref: "#/$defs/FileName" }
+      size: { $ref: "#/$defs/Bytes" }
+  Offer:
+    type: object
+    additionalProperties: false
+    required: [offer, from, to, files, state, offered_at, expires_at]
+    properties:
+      offer: { $ref: "#/$defs/OfferId" }
+      from: { $ref: "#/$defs/PersonId" }
+      to: { $ref: "#/$defs/PersonId" }
+      files:
+        type: array
+        minItems: 1
+        maxItems: 32
+        items: { $ref: "#/$defs/Offered" }
+      state: { type: string, enum: [offered, accepted, declined, withdrawn, ended] }
+      offered_at: { $ref: "#/$defs/Time" }
+      expires_at: { $ref: "#/$defs/Time" }
+  Landed:
+    type: object
+    additionalProperties: false
+    required: [name]
+    properties:
+      name: { $ref: "#/$defs/FileName" }
+      # Where it is, once it is there.
+      path: { $ref: "#/$defs/Path" }
+  Ended:
+    type: object
+    additionalProperties: false
+    required: [offer]
+    properties:
+      offer: { $ref: "#/$defs/OfferId" }

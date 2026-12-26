@@ -32,6 +32,7 @@ fn said(digest: Digest) -> Said {
             id: TurnId::mint(1, [1; 10]),
             person: me(),
         },
+        manifest: Digest::of(b"its code"),
         read_scopes: [ScopeId::Athanor(athanor_of(me()))].into_iter().collect(),
         digest,
     }

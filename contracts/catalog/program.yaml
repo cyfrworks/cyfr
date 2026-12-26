@@ -1,0 +1,393 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: program
+owner: opus
+
+operations:
+  program.create:
+    summary: Add a program that runs for you, apart from this CYFR.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    fresh: program_definition
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program, way, command, folder]
+      properties:
+        # Its name, of lowercase letters, digits and `-`.
+        program: { $ref: "#/$defs/Name" }
+        way: { $ref: "#/$defs/Way" }
+        command: { $ref: "#/$defs/Command" }
+        environment: { $ref: "#/$defs/Environment" }
+        folder: { $ref: "#/$defs/Folder" }
+        hosts: { $ref: "#/$defs/Hosts" }
+    answers:
+      created: { $ref: "#/$defs/Made" }
+    words:
+      title: Add this program
+      sentence: It runs whatever it was written to do, with what you give it here.
+      labels:
+        program: Called
+        way: Used as
+        command: Command
+        environment: Environment
+        folder: Folder
+        hosts: May reach
+
+  # Whole, all but how it is used: what is left out is as it is for a new
+  # one. A session it has open ends.
+  program.update:
+    summary: Change what a program of yours runs and what it is given.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    fresh: program_definition
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program, seen, command, folder]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+        # The revision it was changed from.
+        seen: { $ref: "#/$defs/Revision" }
+        command: { $ref: "#/$defs/Command" }
+        environment: { $ref: "#/$defs/Environment" }
+        folder: { $ref: "#/$defs/Folder" }
+        hosts: { $ref: "#/$defs/Hosts" }
+    answers:
+      updated: { $ref: "#/$defs/Made" }
+    words:
+      title: Change this program
+      sentence: It runs whatever it was written to do, with what you give it here.
+      labels:
+        program: Called
+        seen: Changed from
+        command: Command
+        environment: Environment
+        folder: Folder
+        hosts: May reach
+
+  program.list:
+    summary: Your programs, and the sessions they have open.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      programs:
+        type: object
+        additionalProperties: false
+        required: [programs]
+        properties:
+          programs:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Program" }
+    words:
+      title: Your programs
+
+  program.delete:
+    summary: Remove a program, with the folder it kept.
+    effect: destructive
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [program]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+    words:
+      title: Remove this program
+      sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
+      labels: { program: Program }
+
+  # One act of a person at a program's terminal. program.output streams what
+  # the program writes there. An act whose answer was lost is not done
+  # again: program.list says which session was opened.
+  program.session:
+    summary: Open a program's terminal, type there, or close it.
+    effect: execute
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: never
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program, act]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+        act: { $ref: "#/$defs/Act" }
+    answers:
+      opened:
+        type: object
+        additionalProperties: false
+        required: [session]
+        properties:
+          session: { $ref: "#/$defs/SessionName" }
+      # It was typed, sized or closed.
+      done:
+        type: object
+        additionalProperties: false
+        required: [session]
+        properties:
+          session: { $ref: "#/$defs/SessionName" }
+    words:
+      title: Program
+      labels: { program: Program, act: Do }
+
+streams:
+  # What its terminal shows, from the oldest that is still held. Whoever is
+  # too slow for it misses some.
+  program.output:
+    summary: What a program writes to its terminal.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [program, session]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+        session: { $ref: "#/$defs/SessionName" }
+    item: { $ref: "#/$defs/Written" }
+    lane: interactive
+    kind: bytes
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+
+$defs:
+  Name: { type: string, minLength: 1, maxLength: 40 }
+  SessionName: { type: string, minLength: 1, maxLength: 64 }
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  EntryId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  # At its terminal alone, as a server of tools, as what your Aqua thinks
+  # with, or as the browser your Aqua uses.
+  Way: { type: string, enum: [terminal, mcp, brain, browser] }
+  # For a shell. No credential goes here: whatever else the program starts
+  # can read it.
+  Command: { type: string, minLength: 1, maxLength: 4096 }
+  # The folder it is started in: gone when its session ends, or kept with
+  # what it signed in to.
+  Folder:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [scratch]
+        properties: { scratch: { type: object, additionalProperties: false, properties: {} } }
+      - type: object
+        additionalProperties: false
+        required: [kept]
+        properties:
+          kept:
+            type: object
+            additionalProperties: false
+            required: [megabytes]
+            properties:
+              megabytes: { type: integer, minimum: 1, maximum: 1048576 }
+  # The hosts it may reach. Without it, every public one.
+  Hosts:
+    type: array
+    maxItems: 64
+    items: { type: string, minLength: 1, maxLength: 255 }
+  Environment:
+    type: array
+    maxItems: 64
+    items: { $ref: "#/$defs/Variable" }
+  Variable:
+    type: object
+    additionalProperties: false
+    required: [name, is]
+    properties:
+      name: { type: string, minLength: 1, maxLength: 64 }
+      is:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [text]
+            properties: { text: { type: string, maxLength: 4096 } }
+          # A credential of your vault that may be shown to code.
+          - type: object
+            additionalProperties: false
+            required: [credential]
+            properties: { credential: { $ref: "#/$defs/Shown" } }
+  Shown:
+    type: object
+    additionalProperties: false
+    required: [entry]
+    properties:
+      entry: { $ref: "#/$defs/EntryId" }
+      # Which of a bundle's.
+      field: { type: string, minLength: 1, maxLength: 64 }
+  Made:
+    type: object
+    additionalProperties: false
+    required: [program, revision]
+    properties:
+      program: { $ref: "#/$defs/Name" }
+      revision: { $ref: "#/$defs/Revision" }
+      # What whoever wrote its command is told of it.
+      warnings:
+        type: array
+        maxItems: 65
+        items: { type: string, minLength: 1, maxLength: 512 }
+  Program:
+    type: object
+    additionalProperties: false
+    required: [program, way, revision, command, folder, environment, hosts, sessions]
+    properties:
+      program: { $ref: "#/$defs/Name" }
+      way: { $ref: "#/$defs/Way" }
+      revision: { $ref: "#/$defs/Revision" }
+      command: { $ref: "#/$defs/Command" }
+      folder: { $ref: "#/$defs/Folder" }
+      # The names alone.
+      environment:
+        type: array
+        maxItems: 64
+        items: { type: string, minLength: 1, maxLength: 64 }
+      hosts: { $ref: "#/$defs/Hosts" }
+      sessions:
+        type: array
+        maxItems: 16
+        items: { $ref: "#/$defs/Session" }
+  Session:
+    type: object
+    additionalProperties: false
+    required: [session, state, opened_at]
+    properties:
+      session: { $ref: "#/$defs/SessionName" }
+      state: { type: string, enum: [opening, open, ended] }
+      opened_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      reason: { type: string, minLength: 1, maxLength: 1024 }
+  Act:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [open]
+        properties: { open: { $ref: "#/$defs/Open" } }
+      - type: object
+        additionalProperties: false
+        required: [write]
+        properties: { write: { $ref: "#/$defs/Write" } }
+      - type: object
+        additionalProperties: false
+        required: [resize]
+        properties: { resize: { $ref: "#/$defs/Resize" } }
+      - type: object
+        additionalProperties: false
+        required: [close]
+        properties: { close: { $ref: "#/$defs/Close" } }
+  Columns: { type: integer, minimum: 1, maximum: 1000 }
+  Rows: { type: integer, minimum: 1, maximum: 1000 }
+  Open:
+    type: object
+    additionalProperties: false
+    required: [columns, rows]
+    properties:
+      columns: { $ref: "#/$defs/Columns" }
+      rows: { $ref: "#/$defs/Rows" }
+      # The words after its command.
+      arguments:
+        type: array
+        maxItems: 64
+        items: { type: string, maxLength: 4096 }
+  Write:
+    type: object
+    additionalProperties: false
+    required: [session, base64]
+    properties:
+      session: { $ref: "#/$defs/SessionName" }
+      base64: { type: string, minLength: 4, maxLength: 87384 }
+  Resize:
+    type: object
+    additionalProperties: false
+    required: [session, columns, rows]
+    properties:
+      session: { $ref: "#/$defs/SessionName" }
+      columns: { $ref: "#/$defs/Columns" }
+      rows: { $ref: "#/$defs/Rows" }
+  Close:
+    type: object
+    additionalProperties: false
+    required: [session]
+    properties:
+      session: { $ref: "#/$defs/SessionName" }
+  Written:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, minLength: 4, maxLength: 87384 } }
+      # Some was written that nobody took in time.
+      - type: object
+        additionalProperties: false
+        required: [missed]
+        properties: { missed: { type: integer, minimum: 1, maximum: 9007199254740991 } }
+      - type: object
+        additionalProperties: false
+        required: [ended]
+        properties:
+          ended:
+            type: object
+            additionalProperties: false
+            properties:
+              reason: { type: string, minLength: 1, maxLength: 1024 }

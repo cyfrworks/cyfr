@@ -17,7 +17,7 @@ use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
 use crate::ports::Names;
-use crate::runs::{Engine, RunEnd, RunState, RunView};
+use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
 use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
 
 /// A run a test's Opus was asked to start.
@@ -120,7 +120,12 @@ impl Scripted {
             entry: args.entry.clone(),
             function: args.function.clone(),
             state,
+            origin: Origin::Interactive,
+            standing: op.standing(),
+            parent: None,
             read_scopes: ScopeSet::from_iter([scope]),
+            started_at: arca::testkit::EPOCH.0,
+            ended_at: None,
             uncertain_posts: Vec::new(),
         };
         script.runs.insert(run, (scope, view));
