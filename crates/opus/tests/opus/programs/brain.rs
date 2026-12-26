@@ -618,7 +618,8 @@ async fn a_brain_at_rest_is_ended_in_its_time() {
 
 /// A program has so many sessions at once. A brain that only rests makes room
 /// for one more, and none does that has something running: where all of them do
-/// whoever asks is refused.
+/// whoever asks is refused. That of another program is in nobody's way, and
+/// rests on however long it has.
 #[tokio::test]
 async fn a_brain_at_rest_makes_room_for_one_more_of_its_program() {
     const MOST: u8 = 16;
@@ -634,6 +635,17 @@ async fn a_brain_at_rest_makes_room_for_one_more_of_its_program() {
         let its = running.filter(|(_, it)| it.process.key == key);
         its.map(|(process, _)| process).next()
     };
+    let mut dreamer = thinker();
+    dreamer["program"] = json!("dreamer");
+    home.creates(&dreamer).await.unwrap();
+    let dreams = BrainStart {
+        program: "dreamer".to_owned(),
+        ..of(30)
+    };
+    let mut dreams = home.thinks(&home.turn(30, 1), dreams).await.unwrap();
+    dreams.post(saying("p", "Hi.")).await.unwrap();
+    while !hears(&mut dreams).await.starts_with("rests") {}
+    assert_eq!(dreams.rest().await, None);
     // The third alone has nothing running.
     for n in 1..=MOST {
         let mut brain = home.thinks(&home.turn(n, 1), of(n)).await.unwrap();
@@ -648,11 +660,14 @@ async fn a_brain_at_rest_makes_room_for_one_more_of_its_program() {
         assert_eq!(brain.rest().await, None);
     }
     let another = home.thinks(&home.turn(20, 1), of(20)).await.unwrap();
-    home.backends.until_running(usize::from(MOST)).await;
+    let one_ended = home.backends.until_running(usize::from(MOST) + 1);
+    let soon = tokio::time::timeout(Duration::from_secs(5), one_ended).await;
+    soon.expect("one ends for another");
     assert_eq!(process_of(3), None);
     let no = home.thinks(&home.turn(21, 1), of(21)).await.unwrap_err();
     assert_eq!(no.reason.as_str(), "program_sessions_limit");
-    assert_eq!(home.backends.running().len(), usize::from(MOST));
+    assert_eq!(home.backends.running().len(), usize::from(MOST) + 1);
+    assert!(process_of(30).is_some());
     drop(another);
 }
 

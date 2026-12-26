@@ -153,11 +153,14 @@ async fn a_thread_nobody_sits_in_leaves_no_offer_no_copy_and_no_charge() {
     sits(&home.sanctum, home.thread, &[]).await;
     closes(&home.sanctum, home.thread).await;
     home.clock.advance_ms(KEPT_MS);
-    // The home's own list is no way in where nobody sits.
-    home.sweeps().await;
     assert_eq!(sweep(&home.sanctum).await, 1);
+    // Nobody ended the one that is open there before it goes.
+    assert_eq!(home.used(me).await, 30);
+    let open = "SELECT 1 FROM opus_file_offers WHERE state = 'offered'";
+    assert_eq!(testkit::read_by_hand(&folder, open).len(), 2);
     home.erases().await;
-    assert_eq!(home.used(them).await, 10);
+    assert_eq!((home.used(me).await, home.used(them).await), (20, 10));
+    home.sweeps().await;
     let thread = home.thread.to_string();
     let swept = home.used(me).await;
     home.closes().await;
