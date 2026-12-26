@@ -299,6 +299,12 @@ impl FakeBackends {
         self.service.state().is_down = is_down;
     }
 
+    /// The most bytes it keeps of what each process that starts from here on
+    /// writes, for a test of what nobody was in time for.
+    pub fn keeps(&self, bytes: usize) {
+        self.service.state().keeps = bytes;
+    }
+
     /// Starts again: another boot, which knows no owner and has no process.
     /// What was asked of it and not answered yet never is.
     pub fn starts_again(&self) {

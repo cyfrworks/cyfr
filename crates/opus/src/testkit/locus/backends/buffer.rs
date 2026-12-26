@@ -33,6 +33,8 @@ pub(super) struct Output {
     mode: Mode,
     /// The values its owner's environment holds, but the plain ones.
     secrets: Vec<String>,
+    /// The most bytes it keeps for its reader.
+    keeps: usize,
     /// A line whose end has not come.
     partial: Vec<u8>,
     /// All a terminal wrote, and how much of it is out, masked. It is masked
@@ -49,10 +51,11 @@ pub(super) struct Output {
 }
 
 impl Output {
-    pub(super) fn new(mode: Mode, secrets: Vec<String>) -> Self {
+    pub(super) fn new(mode: Mode, secrets: Vec<String>, keeps: usize) -> Self {
         Self {
             mode,
             secrets,
+            keeps,
             partial: Vec::new(),
             raw: Vec::new(),
             masked: 0,
@@ -78,7 +81,7 @@ impl Output {
         self.bytes += entry.len() + LINE_CHARGE_BYTES;
         self.entries.push_back((self.next, entry));
         self.next += 1;
-        while self.bytes > MAX_BUFFER_BYTES || self.entries.len() > MAX_BUFFER_LINES {
+        while self.bytes > self.keeps || self.entries.len() > MAX_BUFFER_LINES {
             self.let_go();
             self.dropped += 1;
         }
