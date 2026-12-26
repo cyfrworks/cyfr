@@ -367,12 +367,10 @@ impl Home {
             host_api: host_api.to_owned(),
             root: root(),
             builds: None,
-            egress,
             backends: None,
         };
-        let opus = hosts
-            .clone()
-            .opus(sanctum.clone(), compendium.clone(), endpoint);
+        let opus = hosts.clone().under(egress);
+        let opus = opus.opus(sanctum.clone(), compendium.clone(), endpoint);
         let bare = opus;
         let opus = Tools::named(&["toolserver.call"]).of(&papers.of(&bare));
         let opus = Arc::new(opus);

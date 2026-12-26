@@ -52,12 +52,11 @@ use prima::task::BoxFuture;
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+pub use core::egress::EgressPolicy;
 pub use feeds::Feeds;
 pub use files::{Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
-pub use locus::{
-    BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint,
-};
+pub use locus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, LocusClient, LocusEndpoint};
 pub use ports::{OutwardHttp, PackMount, PackSource, Unattached};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
@@ -107,6 +106,8 @@ pub struct Opus {
     /// Where a person's files are kept, at the cost of whoever has them.
     blobs: Blobs,
     engine: runs::Engine,
+    /// Where a request may go, whoever sends it.
+    egress: Arc<EgressPolicy>,
     /// What sends a request that carries no credential.
     outward: Arc<dyn OutwardHttp>,
     /// Where a host's name is looked up.
@@ -133,6 +134,7 @@ impl Opus {
         compendium: Arc<Compendium>,
         locus: Arc<LocusClient>,
         packs: Arc<dyn PackSource>,
+        egress: EgressPolicy,
         outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
     ) -> Self {
@@ -148,6 +150,7 @@ impl Opus {
             packs,
             blobs,
             engine: runs::Engine::Locus,
+            egress: Arc::new(egress),
             outward,
             names: Arc::new(ports::SystemNames),
             nonces: Arc::default(),

@@ -24,7 +24,7 @@ use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 use crate::ops::RunStart;
 use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
-use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
+use crate::{EgressPolicy, LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
@@ -177,6 +177,7 @@ impl Scripted {
             compendium,
             locus,
             Arc::new(NoPacks),
+            EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
         );
@@ -210,6 +211,7 @@ pub struct Hosts {
     /// The hosts whose lookup waits to be let go, each with what lets it.
     held: BTreeMap<String, Arc<tokio::sync::Semaphore>>,
     outside: Outside,
+    egress: EgressPolicy,
 }
 
 impl Hosts {
@@ -221,6 +223,11 @@ impl Hosts {
     pub fn at(mut self, host: &str, address: IpAddr) -> Self {
         self.at.entry(host.to_owned()).or_default().push(address);
         self
+    }
+
+    /// `egress` is what the operator says of them.
+    pub fn under(self, egress: EgressPolicy) -> Self {
+        Self { egress, ..self }
     }
 
     /// A lookup of `host` waits until `release` lets it go, as a resolver
@@ -244,20 +251,21 @@ impl Hosts {
         looked_up.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// An Opus on the Locus at `endpoint`, which finds hosts here and
-    /// nowhere else.
+    /// An Opus on the Locus at `endpoint`, or on none, which finds hosts here
+    /// and nowhere else.
     pub fn opus(
         self,
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
-        endpoint: LocusEndpoint,
+        endpoint: impl Into<Option<LocusEndpoint>>,
     ) -> Opus {
-        let locus = Arc::new(LocusClient::new(Some(endpoint)));
+        let locus = Arc::new(LocusClient::new(endpoint.into()));
         let built = Opus::new(
             sanctum,
             compendium,
             locus,
             Arc::new(NoPacks),
+            self.egress.clone(),
             Arc::new(self.outside.clone()),
             Arc::new(NoQuota),
         );

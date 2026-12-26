@@ -41,16 +41,11 @@ use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::toolserver::{At, Attached};
 use crate::places::{Place, Use};
 use crate::programs::entering;
-use crate::{EgressPolicy, Opus, Unattached};
+use crate::{Opus, Unattached};
 
 /// How long the lookup of a host may take.
 const FOUND_WITHIN: Duration = Duration::from_secs(10);
 
-const NO_EGRESS: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_egress_unknown"),
-    "Nothing says yet where this home may send to.",
-);
 const NOT_FOUND: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_found"),
@@ -130,16 +125,9 @@ impl Whose {
 }
 
 impl Opus {
-    /// What the operator says of where a request may go.
-    pub(super) fn egress(&self) -> Result<&EgressPolicy, Refusal> {
-        let endpoint = self.locus.endpoint().map_err(|_| NO_EGRESS)?;
-        Ok(&endpoint.egress)
-    }
-
     /// The address a request to `to` is pinned to: one its host is at that
     /// may be reached.
     async fn pins(&self, to: &Url) -> Result<SocketAddr, Refusal> {
-        let egress = self.egress()?;
         let at = match to.literal() {
             Some(address) => vec![address],
             None => {
@@ -150,7 +138,7 @@ impl Opus {
         if at.is_empty() {
             return Err(NOT_FOUND);
         }
-        let address = egress.pick(to.name(), at).ok_or(NOT_REACHED)?;
+        let address = self.egress.pick(to.name(), at).ok_or(NOT_REACHED)?;
         Ok(SocketAddr::new(address, to.port))
     }
 

@@ -5,6 +5,7 @@
 //! teller, and is held to all that a request with one is held to.
 
 use opus::Unattached;
+use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Outside;
 use prima::Reason;
 
@@ -78,6 +79,38 @@ async fn it_is_asked_and_used_with_no_teller_and_no_credential() {
         assert!(named("content-type") && !named("authorization"));
     }
     assert!(home.custody.asked().is_empty());
+}
+
+/// Where a request may go is no word of the Locus's: a home that has none
+/// uses its people's servers, with a credential and with none. What would run
+/// on one is refused.
+#[tokio::test]
+async fn a_home_with_no_locus_uses_its_servers_and_runs_nothing() {
+    let home = over_tls().await;
+    home.has("other", URL, serde_json::from_str(TOOLS).unwrap())
+        .await;
+    let me = person(home.me);
+    let said = json!({ "content": [] });
+    answers(&home, &said);
+    let used = home.call(&me, uses(None, "get", json!({}))).await;
+    assert!(used.is_ok(), "{used:?}");
+    home.answers(said);
+    let with_one = json!({ "server": "other", "tool": "get", "arguments": {} });
+    let used = home.call(&me, raw(None, &with_one)).await;
+    assert!(used.is_ok(), "{used:?}");
+    assert!(!home.custody.asked().is_empty());
+
+    let start = json!({ "entry": "r:local.http", "function": "api#fetch", "input": {} });
+    let first = home.opus.clone();
+    let started = home.sanctum.gate().answer::<RunStart>(
+        &me,
+        raw(None, &start),
+        |call| Box::pin(async move { RunHandlers::start(&*first, call).await }),
+        unrepeatable,
+    );
+    let no = started.await.expect_err("nothing would run it");
+    assert_eq!(no.class(), Class::Unavailable);
+    assert_eq!(no.refusal().reason.as_str(), "locus_unavailable");
 }
 
 /// In the clear only to a host its operator listed, whose address is a

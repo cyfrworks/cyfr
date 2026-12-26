@@ -68,7 +68,7 @@ fn written(description: &Description, told: &Value) -> Value {
     }
     let mut lists = [
         ("directory_roots", description.directory_roots.clone()),
-        ("private_hosts", description.private_hosts.clone()),
+        ("private_hosts", description.egress.private_hosts.clone()),
         ("trusted_proxies", Vec::new()),
     ];
     let proxies = description.trusted_proxies.iter();
@@ -235,7 +235,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
 #[test]
 fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
     let mut whole = least();
-    assert_eq!(described(&whole).ok().unwrap().egress().own, []);
+    assert_eq!(described(&whole).ok().unwrap().egress.own, []);
     whole["private_hosts"] = json!(["models.lan", "10.0.0.7"]);
     whole["locus"] = json!({
         "worker": "http://127.0.0.1:4100", "service": "wrk_home",
@@ -243,7 +243,7 @@ fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
         "secret": "07".repeat(32),
     });
     let own = |whole: &Value| -> Vec<String> {
-        let egress = described(whole).ok().unwrap().egress();
+        let egress = described(whole).ok().unwrap().egress;
         assert_eq!(egress.private_hosts, ["models.lan", "10.0.0.7"]);
         egress.own.iter().map(ToString::to_string).collect()
     };

@@ -137,8 +137,8 @@ pub(crate) struct Description {
     pub(crate) seed: Option<PathBuf>,
     /// Where Telegram's Bot API is, when it is not where Telegram has it.
     pub(crate) telegram_api: Option<String>,
-    /// The hosts whose private addresses the operator lets requests reach.
-    pub(crate) private_hosts: Vec<String>,
+    /// Where the home's requests may go.
+    pub(crate) egress: EgressPolicy,
     /// The descriptor its supervisor hears it on.
     pub(crate) status_fd: Option<u32>,
     /// Where the home's Locus is. None for a home that runs nothing.
@@ -475,10 +475,17 @@ impl Description {
             hosts.iter().all(|host| is_host(host)).then_some(hosts)
         };
         let private_hosts = fields.may("private_hosts", HOSTS, private_hosts)?;
-        let private_hosts = private_hosts.unwrap_or_default();
-        let locus = fields.may("locus", "", Some)?;
-        let locus = locus.map(|locus| endpoint(locus, &private_hosts));
-        let (locus, host_bind) = locus.transpose()?.unzip();
+        let locus = fields.may("locus", "", Some)?.map(endpoint).transpose()?;
+        let (locus, host_bind) = locus.unzip();
+        let own = locus
+            .iter()
+            .flat_map(served)
+            .chain(host_bind.map(|it| it.ip()));
+        let own: BTreeSet<_> = own.collect();
+        let egress = EgressPolicy {
+            private_hosts: private_hosts.unwrap_or_default(),
+            own: own.into_iter().map(IpAddr::into).collect(),
+        };
         let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
@@ -504,24 +511,13 @@ impl Description {
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,
             telegram_api: fields.may("telegram_api", "is no address", text)?,
-            private_hosts,
+            egress,
             status_fd,
             locus,
             host_bind,
         };
         fields.end()?;
         Ok(description)
-    }
-
-    /// Where the home's requests may go.
-    pub(crate) fn egress(&self) -> EgressPolicy {
-        match &self.locus {
-            Some(locus) => locus.egress.clone(),
-            None => EgressPolicy {
-                private_hosts: self.private_hosts.clone(),
-                own: Vec::new(),
-            },
-        }
     }
 
     /// The home's own socket, for its user alone, beside the teller's.
@@ -734,8 +730,20 @@ fn role_of(of: &'static str, value: Value) -> Result<(String, Key), Stop> {
     Ok((url, key))
 }
 
+/// The addresses `locus` answers on, which are no run's to reach.
+fn served(locus: &LocusEndpoint) -> impl Iterator<Item = IpAddr> {
+    let builds = locus.builds.iter().map(|it| &it.url);
+    let urls = builds.chain(locus.backends.iter().map(|it| &it.url));
+    urls.chain([&locus.worker]).filter_map(|url| {
+        let authority = url.trim_start_matches("http://").trim_end_matches('/');
+        let at = authority.parse::<SocketAddr>().map(|at| at.ip());
+        // It may name no port.
+        at.or_else(|_| authority.parse()).ok()
+    })
+}
+
 /// The home's Locus, and the address its runners call the home back at.
-fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, SocketAddr), Stop> {
+fn endpoint(value: Value) -> Result<(LocusEndpoint, SocketAddr), Stop> {
     let mut fields = Fields::of("locus.", value)?;
     let worker = fields.need("worker", URL, in_the_clear)?;
     let service = fields.need("service", "is no name", text)?;
@@ -754,29 +762,11 @@ fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, So
         return Err(fields.wrong("host_bind", "is not an address of a network of its own"));
     }
     fields.end()?;
-    // What Locus and the home answer each other on is no run's to reach.
-    let urls = [&builds, &backends]
-        .into_iter()
-        .flatten()
-        .map(|(url, _)| url);
-    let served = std::iter::once(&worker).chain(urls).filter_map(|url| {
-        let authority = url.trim_start_matches("http://");
-        let authority = authority.split('/').next()?;
-        let at = authority.parse::<SocketAddr>().map(|at| at.ip());
-        // It may name no port.
-        at.or_else(|_| authority.parse()).ok()
-    });
-    let own: BTreeSet<_> = served.chain([host_bind.ip()]).collect();
-    let egress = EgressPolicy {
-        private_hosts: private_hosts.to_vec(),
-        own: own.into_iter().map(IpAddr::into).collect(),
-    };
     let endpoint = LocusEndpoint {
         worker,
         service,
         host_api,
         root,
-        egress,
         builds: builds.map(|(url, key)| BuildsEndpoint { url, key }),
         backends: backends.map(|(url, key)| BackendsEndpoint {
             url,

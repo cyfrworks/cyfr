@@ -27,7 +27,7 @@ use opus::ops::{
     FileRead, FileWithdraw, FileWrite,
 };
 use opus::testkit::{NoPacks, Outside};
-use opus::{LocusClient, Opus};
+use opus::{EgressPolicy, LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
 use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
@@ -134,6 +134,7 @@ impl Home {
             compendium.clone(),
             Arc::new(LocusClient::new(None)),
             Arc::new(NoPacks),
+            EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(rooms.clone()),
         );

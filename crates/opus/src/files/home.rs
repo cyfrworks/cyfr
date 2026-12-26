@@ -37,7 +37,7 @@ use crate::ops::{
 };
 use crate::testkit::NoPacks;
 use crate::triggers::tests::shipped;
-use crate::{LocusClient, Opus};
+use crate::{EgressPolicy, LocusClient, Opus};
 
 /// What Opus says of an execution, as a home asks it. A turn's step is open
 /// where a test says so.
@@ -194,6 +194,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
         compendium,
         locus,
         Arc::new(NoPacks),
+        EgressPolicy::default(),
         outward,
         quota,
     );

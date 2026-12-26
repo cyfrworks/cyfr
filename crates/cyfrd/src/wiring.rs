@@ -14,7 +14,7 @@ use bridge_telegram::Telegram;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
-use opus::{LocusClient, LocusEndpoint, Opus};
+use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::ChatBridge;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
@@ -38,6 +38,7 @@ pub(crate) struct Prepared {
     directory: PinnedDirectory,
     shipped: Vec<Shipped>,
     locus: Option<LocusEndpoint>,
+    egress: EgressPolicy,
     outward: Outward,
     /// One for each chat platform.
     bridges: Vec<Box<dyn ChatBridge>>,
@@ -76,9 +77,10 @@ impl Prepared {
                 hosts: hosts.collect(),
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
-                egress: d.egress(),
+                egress: d.egress.clone(),
             },
-            outward: Outward::new(d.egress(), trusts(&[])?),
+            outward: Outward::new(d.egress.clone(), trusts(&[])?),
+            egress: d.egress.clone(),
             locus: d.locus.take(),
         })
     }
@@ -150,6 +152,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         directory,
         shipped,
         locus,
+        egress,
         outward,
         bridges,
         site,
@@ -179,6 +182,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         compendium.clone(),
         locus,
         packs,
+        egress,
         Arc::new(outward),
         quota.clone(),
     ));
