@@ -9,9 +9,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Consumer, ConsumerSpec, Delivered, Lane, Reaction, StoreError, Tx, WallTime, WriteTx};
-use prima::confirm::{Record, Reference, Unconfirmable};
-use prima::identity::grammar::{Address, Home};
-use prima::identity::sign_in::{Purpose, Request, fragment};
+use prima::confirm::Unconfirmable;
+use prima::identity::grammar::Home;
 use prima::json;
 use prima::op::Reduces;
 use prima::task::Tasks;
@@ -23,8 +22,7 @@ use tokio::time::{Duration, timeout};
 use crate::authority::{self, Card};
 use crate::cards::{Also, Arguments, preview, unshowable};
 use crate::deck::{
-    self, CARD_SETTLED, CARDS, CardSettled, Drawn, MAX_SIGNING_CHARS, NO_SESSION, SIGN_MS, Shown,
-    ShownFact,
+    self, CARD_SETTLED, CARDS, CardSettled, Drawn, NO_SESSION, SIGN_MS, Shown, ShownFact, Signing,
 };
 use crate::frames::{NO_FRAME, entered};
 use crate::gate::{
@@ -32,7 +30,6 @@ use crate::gate::{
 };
 use crate::live::NOT_A_FRAMES;
 use crate::ops::system::{self, Verdict};
-use crate::people::RETURN_PATH;
 use crate::rows::{AthanorRow, CardKind, CardRow, CardState, FrameRow, SessionRow};
 use crate::tables::{RowsMut, SanctumTables};
 use crate::{Core, Frames, Sanctum};
@@ -62,13 +59,26 @@ pub enum Requested {
 /// What a card that a frame raised keeps: who asks, for what, with exactly
 /// the arguments it sent. They are kept as they came, byte for byte.
 #[derive(Serialize, Deserialize)]
-struct Kept {
-    app: EntryRef,
-    operation: String,
-    args: Box<RawValue>,
+pub(crate) struct Kept {
+    pub(crate) app: EntryRef,
+    pub(crate) operation: String,
+    pub(crate) args: Box<RawValue>,
 }
 
+const UNREAD: StoreError = StoreError::Corrupt {
+    statement: "STORED_CALL",
+};
+
 impl Kept {
+    /// What the frame that raised `row` asked for. None of a card no frame
+    /// raised.
+    pub(crate) fn of(row: &CardRow) -> Result<Option<Self>, Refusal> {
+        let Some(kept) = &row.stored_call else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_str(kept).map_err(|_| UNREAD)?))
+    }
+
     fn write(app: &EntryRef, name: &OpName, args: &RawValue) -> Result<String, Refusal> {
         let kept = Self {
             app: app.clone(),
@@ -79,9 +89,6 @@ impl Kept {
     }
 
     fn read(text: &str) -> Result<(OpName, Arc<RawValue>), Refusal> {
-        const UNREAD: StoreError = StoreError::Corrupt {
-            statement: "STORED_CALL",
-        };
         let kept: Self = serde_json::from_str(text).map_err(|_| UNREAD)?;
         let name = OpName::parse(&kept.operation).ok_or(UNREAD)?;
         Ok((name, kept.args.into()))
@@ -342,47 +349,24 @@ impl Asked<'_> {
         now: u64,
     ) -> Result<CardRow, Refusal> {
         let (decl, home) = (self.decl, self.home()?);
-        let fresh = decl.fresh.ok_or(StoreError::Internal)?;
         let mut also = vec![self.app()];
         also.extend(crate::handlers::shown_too(core, &self.whose, decl, asked)?);
         let name = self.athanor.name.clone();
-        let shown =
+        let preview =
             preview(home.clone(), name, decl, asked, also).map_err(|why| unshowable(&why))?;
-        if !deck::shows(&deck::confirmation_facts(&shown)) {
-            return Err(too_long());
-        }
         let mut row = self.row(CardKind::Fresh, decl.name.to_string(), String::new(), now);
-        let expires_at = row.deadline.unwrap_or(now);
-        let record = Record {
-            id: Reference::of(&row.id.to_string()),
-            rp_id: home.host().to_owned(),
-            home: home.clone(),
+        let signing = Signing {
+            card: row.id,
+            home,
             athanor: row.athanor,
             person: self.athanor.person,
-            operation: decl.name.clone(),
-            args_digest: row.digest,
-            action: fresh.word().to_owned(),
-            preview: shown,
+            decl,
+            digest: row.digest,
+            preview,
             challenge: self.drawn.challenge,
-            expires_at,
+            expires_at: row.deadline.unwrap_or(now),
         };
-        let return_to = Address::parse(&format!("{}{RETURN_PATH}", home.as_str()));
-        let request = Request {
-            audience: home,
-            challenge: self.drawn.challenge,
-            expires_at,
-            return_to: return_to.ok_or(NO_SESSION)?,
-            purpose: Purpose::Confirm {
-                subject: record.digest(),
-                record: Some(Box::new(record)),
-                title: Some(decl.title.to_owned()),
-            },
-        };
-        let request = request.to_json();
-        if fragment(&request).len() > MAX_SIGNING_CHARS {
-            return Err(too_long());
-        }
-        row.shown = json::write(&request);
+        row.shown = signing.kept()?;
         Ok(row)
     }
 }

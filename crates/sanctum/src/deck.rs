@@ -16,7 +16,7 @@ use prima::op::Reduces;
 use prima::teller::CredentialKind;
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, OpName, Operation,
-    Plane, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
+    PersonId, Plane, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ use crate::cards::{
 use crate::custody::Reader;
 use crate::entropy;
 use crate::flow;
+use crate::frame_requests;
 use crate::gate::{Admission, Basis, Execution, Found};
 use crate::live::whose;
 use crate::ops::SystemBroaden;
@@ -544,15 +545,25 @@ pub(crate) fn item(
         None
     };
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
+    // A frame's request names its app and what it asks for, and says what
+    // it would send for as long as it waits to be allowed.
+    let asked = frame_requests::Kept::of(row)?;
+    let (mut app, mut operation) = (None, None);
+    if let Some(asked) = asked {
+        if waiting && row.kind == CardKind::FrameRequest {
+            payload = Some(asked.args.get().to_owned());
+        }
+        (app, operation) = (Some(asked.app.to_string()), Some(asked.operation));
+    }
     Ok(system::Card {
-        app: None,
+        app,
         card: row.id,
         deadline: row.deadline,
         facts,
         kind,
         line: of_line.and_then(line_of),
         link,
-        operation: None,
+        operation,
         payload,
         revision: row.revision,
         sentence,
@@ -637,6 +648,64 @@ impl Drawn {
     }
 }
 
+/// What a confirmation asks its person to sign.
+pub(crate) struct Signing<'a> {
+    pub(crate) card: CardId,
+    /// The address it is signed at.
+    pub(crate) home: Home,
+    pub(crate) athanor: AthanorId,
+    pub(crate) person: PersonId,
+    pub(crate) decl: &'a OpDecl,
+    /// Of the arguments the change is made with.
+    pub(crate) digest: Digest,
+    pub(crate) preview: Preview,
+    pub(crate) challenge: [u8; 32],
+    pub(crate) expires_at: u64,
+}
+
+impl Signing<'_> {
+    /// What its card keeps: the request a passkey answers, with the record
+    /// of the change inside. Refused where it says more than a card shows
+    /// or a passkey is handed.
+    pub(crate) fn kept(self) -> Result<String, Refusal> {
+        let too_long = || unshowable(&prima::confirm::Unconfirmable::TooLong(None));
+        if !shows(&confirmation_facts(&self.preview)) {
+            return Err(too_long());
+        }
+        let fresh = self.decl.fresh.ok_or(StoreError::Internal)?;
+        let record = Record {
+            id: Reference::of(&self.card.to_string()),
+            rp_id: self.home.host().to_owned(),
+            home: self.home.clone(),
+            athanor: self.athanor,
+            person: self.person,
+            operation: self.decl.name.clone(),
+            args_digest: self.digest,
+            action: fresh.word().to_owned(),
+            preview: self.preview,
+            challenge: self.challenge,
+            expires_at: self.expires_at,
+        };
+        let return_to = Address::parse(&format!("{}{RETURN_PATH}", self.home.as_str()));
+        let request = Request {
+            audience: self.home,
+            challenge: self.challenge,
+            expires_at: self.expires_at,
+            return_to: return_to.ok_or(NO_SESSION)?,
+            purpose: Purpose::Confirm {
+                subject: record.digest(),
+                record: Some(Box::new(record)),
+                title: Some(self.decl.title.to_owned()),
+            },
+        };
+        let request = request.to_json();
+        if fragment(&request).len() > MAX_SIGNING_CHARS {
+            return Err(too_long());
+        }
+        Ok(json::write(&request))
+    }
+}
+
 /// Step 8. The card its person signed for this very call lets it on,
 /// whether or not the signature was used since. Any other call is answered
 /// with the card that waits for it, raised here when none does.
@@ -648,7 +717,7 @@ pub(crate) fn fresh(
 ) -> Result<(), GateRejection> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let Change { decl, found, .. } = change;
-    let fresh = decl.fresh.ok_or(NOT_SIGNED.at(Stage::Fresh))?;
+    decl.fresh.ok_or(NOT_SIGNED.at(Stage::Fresh))?;
     let of_this_call = |row: &CardRow| {
         row.athanor == found.athanor
             && row.kind == CardKind::Fresh
@@ -693,45 +762,21 @@ pub(crate) fn fresh(
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
-    let shown =
+    let preview =
         preview(home.clone(), athanor.name, decl, asked, also).map_err(|why| unshowable(&why))?;
-    if !shows(&confirmation_facts(&shown)) {
-        let too_long = prima::confirm::Unconfirmable::TooLong(None);
-        return Err(unshowable(&too_long).into());
-    }
     let card = CardId::mint(now, change.drawn.card);
-    let (action, title) = (fresh.word(), decl.title);
     let deadline = now + SIGN_MS;
-    let record = Record {
-        id: Reference::of(&card.to_string()),
-        rp_id: home.host().to_owned(),
-        home: home.clone(),
+    let signing = Signing {
+        card,
+        home,
         athanor: found.athanor,
         person: found.person,
-        operation: decl.name.clone(),
-        args_digest: change.digest,
-        action: action.to_owned(),
-        preview: shown,
+        decl,
+        digest: change.digest,
+        preview,
         challenge: change.drawn.challenge,
         expires_at: deadline,
     };
-    let return_to = Address::parse(&format!("{}{RETURN_PATH}", home.as_str()));
-    let request = Request {
-        audience: home,
-        challenge: change.drawn.challenge,
-        expires_at: deadline,
-        return_to: return_to.ok_or(NO_SESSION)?,
-        purpose: Purpose::Confirm {
-            subject: record.digest(),
-            record: Some(Box::new(record)),
-            title: Some(title.to_owned()),
-        },
-    };
-    let request = request.to_json();
-    if fragment(&request).len() > MAX_SIGNING_CHARS {
-        let too_long = prima::confirm::Unconfirmable::TooLong(None);
-        return Err(unshowable(&too_long).into());
-    }
     let mut row = CardRow {
         id: card,
         athanor: found.athanor,
@@ -742,7 +787,7 @@ pub(crate) fn fresh(
         manifest: None,
         line: None,
         entry: None,
-        shown: json::write(&request),
+        shown: signing.kept()?,
         stored_call: None,
         frame: None,
         thread: None,

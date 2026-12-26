@@ -548,10 +548,24 @@ async fn an_approved_request_is_done_once_exactly_as_it_was_sent() {
         shown(&asked),
         [("App", TINCTURE, false), ("Note", "café", true)]
     );
+    // It names its app and what that asks for, and says what would be sent
+    // for as long as it waits.
+    let asks = |card: &Card| (card.app.clone(), card.operation.clone());
+    let named = (Some(TINCTURE.to_owned()), Some(Pin::NAME.to_string()));
+    assert_eq!(asks(&asked), named);
+    assert_eq!(asked.payload.as_deref(), Some(ARGS));
     assert_eq!(apps.became(&me, frame, card).await, None);
     assert!(apps.settles().await.is_empty());
 
     answer(apps.home.says(&me, card, "approve").await);
+    let mut changes = apps.home.cards_after(&me, Some(0)).await;
+    let mut approved = None;
+    while let Some(Some(event)) = ready(changes.next()) {
+        approved = Some(event.data).filter(|shown| shown.verdict.is_some());
+    }
+    let approved = approved.expect("its last change settled it");
+    assert_eq!(asks(&approved), named);
+    assert_eq!(approved.payload, None);
     // It is approved, and not done yet.
     assert_eq!(apps.became(&me, frame, card).await, None);
     assert_eq!(apps.settles().await, ["sanctum.frame_call"]);
@@ -604,6 +618,10 @@ async fn an_operation_that_is_signed_for_is_asked_once_on_a_confirmation_that_na
         shown(&asked),
         [("Note", "café", false), ("App", TINCTURE, false)]
     );
+    // What is signed says what would be done: the card names who asks.
+    assert_eq!(asked.app.as_deref(), Some(TINCTURE));
+    assert_eq!(asked.operation.as_deref(), Some(HandOver::NAME.as_str()));
+    assert_eq!(asked.payload, None);
 
     answer(apps.home.signs(&me, &alice(), card).await);
     assert!(apps.home.waiting(&me).await.is_empty());
