@@ -1,0 +1,747 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `cyfr-device/v1`: the messages a device and its home exchange over the
+//! device's channel, one JSON object each.
+//!
+//! Each side sends types of its own, and reads no other's: a home reads
+//! `FromDevice` and writes `FromHome`. A message holds exactly its type's
+//! fields.
+//!
+//! A device the home does not know yet opens with `Hello`, is answered
+//! `SignInRequest`, answers that, and is `Admitted` with its first
+//! certificate, or `Refused`. One that has a certificate opens with
+//! `Connect` and proves its key.
+
+use prima::digest::Digest;
+use prima::identity::Identifier;
+use prima::identity::grammar::Invalid;
+use prima::identity::sign_in::{DeviceAnswer, Request};
+use prima::json::{self, Members, Value, object};
+use prima::secret::{Secret, from_wire};
+use prima::{Class, OpName, StreamName, b64};
+
+use super::cert::Certificate;
+use super::fields::{Fields, Id, digest, id, identifier, invalid, line, number, text, time};
+use super::proof::{Challenge, Proof};
+
+/// The protocol every message names.
+pub const PROTOCOL: &str = "cyfr-device/v1";
+
+/// Every type a device sends.
+pub const DEVICE_TYPES: [&str; 7] = [
+    "capabilities",
+    "connect",
+    "hello",
+    "intent",
+    "proof",
+    "renew",
+    "sign_in_answer",
+];
+
+/// Every type a home sends.
+pub const HOME_TYPES: [&str; 10] = [
+    "admitted",
+    "answer",
+    "certificate",
+    "challenge",
+    "event",
+    "grant",
+    "refused",
+    "revoke",
+    "sign_in_request",
+    "standing",
+];
+
+/// What marks an intent as more than one step. The channel carries none.
+pub const CONTINUOUS_FIELDS: [&str; 5] = ["stream", "frames", "chunks", "samples", "continuous"];
+
+/// The most bytes an intent's arguments are written in.
+pub const MAX_ARGS_BYTES: usize = 65_536;
+
+const MAX_NAMES: usize = 64;
+const MAX_CAPABILITY_BYTES: usize = 32;
+const MAX_DISPLAY_NAME_BYTES: usize = 64;
+const MAX_PROJECTED_BYTES: usize = 128;
+const MAX_SUBJECT_BYTES: usize = 128;
+const SETUP_TOKEN_DIGITS: usize = 64;
+const INVITATION_BYTES: usize = 32;
+
+/// Why the home closes the channel, which tells the device what to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Close {
+    /// A frame was no message.
+    Malformed,
+    /// The device has not proven its key.
+    Unproven,
+    /// The home lets the device in no more.
+    StandingEnded,
+    /// The certificate is to be renewed first.
+    Renew,
+    /// The home could not look just now.
+    TryAgain,
+    /// The home itself is closing.
+    Closing,
+}
+
+impl Close {
+    pub const ALL: [Self; 6] = [
+        Self::Malformed,
+        Self::Unproven,
+        Self::StandingEnded,
+        Self::Renew,
+        Self::TryAgain,
+        Self::Closing,
+    ];
+
+    /// The WebSocket close code.
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::Malformed => 4400,
+            Self::Unproven => 4401,
+            Self::StandingEnded => 4403,
+            Self::Renew => 4408,
+            Self::TryAgain => 1013,
+            Self::Closing => 1001,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::Unproven => "unproven",
+            Self::StandingEnded => "standing_ended",
+            Self::Renew => "renew",
+            Self::TryAgain => "try_again",
+            Self::Closing => "closing",
+        }
+    }
+}
+
+/// Why a document is no message of the side it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unread {
+    Invalid(Invalid),
+    /// It names a type there is none of.
+    UnknownType(String),
+    /// The other side sends this type.
+    WrongSender(&'static str),
+    /// It is an intent of more than one step.
+    ContinuousPayload,
+}
+
+impl Unread {
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Invalid(why) => why.name(),
+            Self::UnknownType(_) => "unknown_type",
+            Self::WrongSender(_) => "wrong_sender",
+            Self::ContinuousPayload => "continuous_payload",
+        }
+    }
+}
+
+impl From<Invalid> for Unread {
+    fn from(why: Invalid) -> Self {
+        Self::Invalid(why)
+    }
+}
+
+/// What holds a device's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// The machine's security chip.
+    Chip,
+    /// An encrypted file, or the system's own key store.
+    Software,
+}
+
+impl Holder {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Chip => "chip",
+            Self::Software => "software",
+        }
+    }
+
+    fn read(value: &Value) -> Option<Self> {
+        [Self::Chip, Self::Software]
+            .into_iter()
+            .find(|holder| value.as_text() == Some(holder.name()))
+    }
+}
+
+/// What lets in a person who is new to the home, as the device was given it.
+pub enum Admission {
+    /// The home's setup token.
+    Setup(Secret<String>),
+    /// An invitation's code.
+    Invitation(Secret<String>),
+}
+
+impl std::fmt::Debug for Admission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Setup(_) => "the setup token",
+            Self::Invitation(_) => "an invitation",
+        })
+    }
+}
+
+/// Reads an admission's code out of its `Secret`, for whoever writes a hello.
+/// A home writes none, so it is the caller that may do so.
+pub type Reveal<'a> = &'a dyn Fn(&Secret<String>) -> String;
+
+impl Admission {
+    /// Exactly one of the two, in its one spelling.
+    fn read(value: &Value) -> Option<Self> {
+        let members = value.as_object().filter(|members| members.len() == 1)?;
+        let code = |name: &str| members.get(name)?.as_text();
+        if let Some(token) = code("setup") {
+            let is_token = token.len() == SETUP_TOKEN_DIGITS
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            return is_token.then(|| Self::Setup(Secret::new(token.to_owned())));
+        }
+        let code = code("invitation")?;
+        let mut spelled = b64::decode_url(code)?;
+        let is_code = spelled.len() == INVITATION_BYTES;
+        drop(from_wire(&mut spelled));
+        is_code.then(|| Self::Invitation(Secret::new(code.to_owned())))
+    }
+
+    fn to_json(&self, reveal: Reveal<'_>) -> Value {
+        let (name, code) = match self {
+            Self::Setup(token) => ("setup", token),
+            Self::Invitation(code) => ("invitation", code),
+        };
+        object([(name, Value::Text(reveal(code)))])
+    }
+}
+
+/// A device's first word to a home it has no certificate of.
+#[derive(Debug)]
+pub struct Hello {
+    /// Its key, as its account's log names it.
+    pub kid: Digest,
+    pub identifier: Identifier,
+    pub holder: Holder,
+    pub display_name: String,
+    pub admission: Option<Admission>,
+}
+
+/// One operation a device calls.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Intent {
+    /// What its answer names it by.
+    pub id: Id,
+    pub operation: OpName,
+    pub args: Members,
+    /// The confirmation it is called again under.
+    pub confirmation: Option<Id>,
+}
+
+/// A message a device sends.
+#[derive(Debug)]
+pub enum FromDevice {
+    Hello(Box<Hello>),
+    SignInAnswer(Box<DeviceAnswer>),
+    Connect {
+        client_id: Id,
+        certificate: Box<Certificate>,
+    },
+    /// Asks for a new certificate. The old one only finds the device and is
+    /// proof of nothing.
+    Renew {
+        client_id: Id,
+        certificate: Option<Box<Certificate>>,
+    },
+    Proof(Box<Proof>),
+    /// What the device can do, by name.
+    Capabilities(Vec<String>),
+    Intent(Box<Intent>),
+}
+
+/// How a device stands with the home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    pub client_id: Id,
+    pub athanor: Id,
+    /// When the certificate it stands under expires.
+    pub expires_at: u64,
+}
+
+/// A stream the home lets a device follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub grant_id: Id,
+    pub stream: StreamName,
+    pub subject: Option<String>,
+    /// The fields of each fact the device is shown.
+    pub projection: Vec<String>,
+    pub expires_at: u64,
+}
+
+/// A message a home sends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FromHome {
+    SignInRequest(Box<Request>),
+    Admitted {
+        client_id: Id,
+        certificate: Box<Certificate>,
+        standing: Standing,
+    },
+    /// Why a hello or its answer let nobody in. The channel closes on it.
+    Refused {
+        class: Class,
+        message: String,
+    },
+    Challenge(Box<Challenge>),
+    Standing(Standing),
+    /// A renewed certificate.
+    Certificate(Box<Certificate>),
+    /// What an intent came to.
+    Answer {
+        id: Id,
+        outcome: Result<Value, Members>,
+    },
+    Grant(Box<Grant>),
+    /// One fact of a granted stream.
+    Event {
+        grant_id: Id,
+        payload: Members,
+    },
+    /// The device is let in no more, or one grant of its is over.
+    Revoke {
+        client_id: Id,
+        grant_id: Option<Id>,
+    },
+}
+
+/// The members of a message of one of `own` types, and which it is.
+fn opened<'a>(
+    value: &'a Value,
+    own: &[&'static str],
+    others: &[&'static str],
+) -> Result<(&'static str, Fields<'a>), Unread> {
+    let fields = Fields::of(value, "message")?;
+    fields.protocol(PROTOCOL)?;
+    let named = fields.get("type").ok_or(Invalid::MissingField("type"))?;
+    let named = named.as_text().unwrap_or_default();
+    let of = |types: &[&'static str]| types.iter().copied().find(|kind| *kind == named);
+    match (of(own), of(others)) {
+        (Some(kind), _) => Ok((kind, fields)),
+        (None, Some(kind)) => Err(Unread::WrongSender(kind)),
+        (None, None) => Err(Unread::UnknownType(named.to_owned())),
+    }
+}
+
+/// Holds a message to the fields of its type.
+fn holds(
+    fields: Fields<'_>,
+    required: &[&'static str],
+    optional: &[&'static str],
+) -> Result<(), Invalid> {
+    fields.only(&[&["protocol", "type"], required].concat(), optional)
+}
+
+fn message<const N: usize>(kind: &str, own: [(&str, Value); N]) -> Members {
+    let common = [("protocol", PROTOCOL.into()), ("type", kind.into())];
+    common
+        .into_iter()
+        .chain(own)
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+}
+
+fn certificate(value: &Value) -> Option<Box<Certificate>> {
+    Certificate::read(value).ok().map(Box::new)
+}
+
+fn members(value: &Value) -> Option<Members> {
+    value.as_object().cloned()
+}
+
+/// Up to `MAX_NAMES` texts, each once.
+fn names(value: &Value, read: impl Fn(&Value) -> Option<String>) -> Option<Vec<String>> {
+    let given = value.as_list().filter(|list| list.len() <= MAX_NAMES)?;
+    let names: Vec<String> = given.iter().map(read).collect::<Option<_>>()?;
+    let once = names
+        .iter()
+        .enumerate()
+        .all(|(at, name)| !names[..at].contains(name));
+    once.then_some(names)
+}
+
+fn listed(names: &[String]) -> Value {
+    Value::List(names.iter().map(|name| name.as_str().into()).collect())
+}
+
+fn capability(value: &Value) -> Option<String> {
+    let name = value.as_text()?;
+    let held = name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.len() <= MAX_CAPABILITY_BYTES
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    held.then(|| name.to_owned())
+}
+
+/// The one thing a stream is followed of, which is never a pattern.
+fn subject(value: &Value) -> Option<String> {
+    let subject = value.as_text()?;
+    let held = subject.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && subject.len() <= MAX_SUBJECT_BYTES
+        && subject
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:@-".contains(&b));
+    held.then(|| subject.to_owned())
+}
+
+fn class(value: &Value) -> Option<Class> {
+    serde_json::from_value(value.as_text()?.into()).ok()
+}
+
+impl FromDevice {
+    /// The message a device sent.
+    pub fn read(value: &Value) -> Result<Self, Unread> {
+        let (kind, fields) = opened(value, &DEVICE_TYPES, &HOME_TYPES)?;
+        Ok(match kind {
+            "capabilities" => {
+                holds(fields, &["capabilities"], &[])?;
+                Self::Capabilities(fields.need("capabilities", |value| names(value, capability))?)
+            }
+            "connect" => {
+                holds(fields, &["client_id", "certificate"], &[])?;
+                Self::Connect {
+                    client_id: fields.need("client_id", id)?,
+                    certificate: fields.need("certificate", certificate)?,
+                }
+            }
+            "hello" => {
+                let own = ["kid", "identifier", "holder_kind", "display_name"];
+                holds(fields, &own, &["admission"])?;
+                Self::Hello(Box::new(Hello {
+                    kid: fields.need("kid", digest)?,
+                    identifier: fields.need("identifier", identifier)?,
+                    holder: fields.need("holder_kind", Holder::read)?,
+                    display_name: fields
+                        .need("display_name", |value| line(value, MAX_DISPLAY_NAME_BYTES))?,
+                    admission: fields.may("admission", Admission::read)?,
+                }))
+            }
+            "intent" => {
+                let is_continuous = |name: &&str| fields.get(name).is_some();
+                if CONTINUOUS_FIELDS.iter().any(is_continuous) {
+                    return Err(Unread::ContinuousPayload);
+                }
+                holds(fields, &["id", "operation", "args"], &["confirmation_id"])?;
+                let id_of = fields.need("id", id)?;
+                let operation =
+                    fields.need("operation", |value| OpName::parse(value.as_text()?))?;
+                let args = fields.need("args", Value::as_object)?;
+                if fields.get("args").map_or(0, |args| json::write(args).len()) > MAX_ARGS_BYTES {
+                    return Err(Invalid::TooLarge.into());
+                }
+                Self::Intent(Box::new(Intent {
+                    id: id_of,
+                    operation,
+                    args: args.clone(),
+                    confirmation: fields.may("confirmation_id", id)?,
+                }))
+            }
+            "proof" => {
+                holds(fields, &["proof"], &[])?;
+                Self::Proof(fields.need("proof", |value| Proof::read(value).ok().map(Box::new))?)
+            }
+            "renew" => {
+                holds(fields, &["client_id"], &["certificate"])?;
+                Self::Renew {
+                    client_id: fields.need("client_id", id)?,
+                    certificate: fields.may("certificate", certificate)?,
+                }
+            }
+            _ => {
+                holds(fields, &["answer"], &[])?;
+                Self::SignInAnswer(fields.need("answer", |value| {
+                    DeviceAnswer::read(value).ok().map(Box::new)
+                })?)
+            }
+        })
+    }
+
+    /// The type, as the wire names it.
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Hello(_) => "hello",
+            Self::SignInAnswer(_) => "sign_in_answer",
+            Self::Connect { .. } => "connect",
+            Self::Renew { .. } => "renew",
+            Self::Proof(_) => "proof",
+            Self::Capabilities(_) => "capabilities",
+            Self::Intent(_) => "intent",
+        }
+    }
+
+    pub fn to_json(&self, reveal: Reveal<'_>) -> Value {
+        let kind = self.kind();
+        Value::Object(match self {
+            Self::Hello(hello) => {
+                let mut members = message(
+                    kind,
+                    [
+                        ("kid", text(hello.kid)),
+                        ("identifier", text(hello.identifier)),
+                        ("holder_kind", hello.holder.name().into()),
+                        ("display_name", hello.display_name.as_str().into()),
+                    ],
+                );
+                if let Some(admission) = &hello.admission {
+                    members.insert("admission".to_owned(), admission.to_json(reveal));
+                }
+                members
+            }
+            Self::SignInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
+            Self::Connect {
+                client_id,
+                certificate,
+            } => message(
+                kind,
+                [
+                    ("client_id", text(client_id)),
+                    ("certificate", certificate.to_json()),
+                ],
+            ),
+            Self::Renew {
+                client_id,
+                certificate,
+            } => {
+                let mut members = message(kind, [("client_id", text(client_id))]);
+                if let Some(certificate) = certificate {
+                    members.insert("certificate".to_owned(), certificate.to_json());
+                }
+                members
+            }
+            Self::Proof(proof) => message(kind, [("proof", proof.to_json())]),
+            Self::Capabilities(names) => message(kind, [("capabilities", listed(names))]),
+            Self::Intent(intent) => {
+                let mut members = message(
+                    kind,
+                    [
+                        ("id", text(&intent.id)),
+                        ("operation", text(&intent.operation)),
+                        ("args", Value::Object(intent.args.clone())),
+                    ],
+                );
+                if let Some(confirmation) = &intent.confirmation {
+                    members.insert("confirmation_id".to_owned(), text(confirmation));
+                }
+                members
+            }
+        })
+    }
+}
+
+impl Standing {
+    const FIELDS: [&str; 3] = ["client_id", "athanor", "expires_at"];
+
+    /// The standing among `fields`, which hold nothing they may not.
+    fn of(fields: Fields<'_>) -> Result<Self, Invalid> {
+        Ok(Self {
+            client_id: fields.need("client_id", id)?,
+            athanor: fields.need("athanor", id)?,
+            expires_at: fields.need("expires_at", time)?,
+        })
+    }
+
+    fn read(value: &Value) -> Option<Self> {
+        let fields = Fields::of(value, "standing").ok()?;
+        fields.only(&Self::FIELDS, &[]).ok()?;
+        Self::of(fields).ok()
+    }
+
+    fn members(&self) -> [(&'static str, Value); 3] {
+        [
+            ("client_id", text(&self.client_id)),
+            ("athanor", text(&self.athanor)),
+            ("expires_at", number(self.expires_at)),
+        ]
+    }
+}
+
+/// A refusal's class and its sentence, and nothing else of it.
+fn refusal(value: &Value) -> Option<(Class, String)> {
+    let fields = Fields::of(value, "error").ok()?;
+    fields.only(&["class", "message"], &[]).ok()?;
+    let message = fields.get("message")?.as_text()?;
+    (!message.is_empty()).then_some((class(fields.get("class")?)?, message.to_owned()))
+}
+
+impl FromHome {
+    /// The message a home sent.
+    pub fn read(value: &Value) -> Result<Self, Unread> {
+        let (kind, fields) = opened(value, &HOME_TYPES, &DEVICE_TYPES)?;
+        Ok(match kind {
+            "admitted" => {
+                holds(fields, &["client_id", "certificate", "standing"], &[])?;
+                Self::Admitted {
+                    client_id: fields.need("client_id", id)?,
+                    certificate: fields.need("certificate", certificate)?,
+                    standing: fields.need("standing", Standing::read)?,
+                }
+            }
+            "answer" => {
+                holds(fields, &["id"], &["result", "error"])?;
+                let id = fields.need("id", id)?;
+                let error = fields.may("error", members)?;
+                let outcome = match (fields.get("result"), error) {
+                    (Some(result), None) => Ok(result.clone()),
+                    (None, Some(error)) => Err(error),
+                    _ => return Err(invalid("result").into()),
+                };
+                Self::Answer { id, outcome }
+            }
+            "certificate" => {
+                holds(fields, &["certificate"], &[])?;
+                Self::Certificate(fields.need("certificate", certificate)?)
+            }
+            "challenge" => {
+                holds(fields, &["challenge"], &[])?;
+                Self::Challenge(fields.need("challenge", |value| {
+                    Challenge::read(value).ok().map(Box::new)
+                })?)
+            }
+            "event" => {
+                holds(fields, &["grant_id", "payload"], &[])?;
+                Self::Event {
+                    grant_id: fields.need("grant_id", id)?,
+                    payload: fields.need("payload", members)?,
+                }
+            }
+            "grant" => {
+                let own = ["grant_id", "stream", "projection", "expires_at"];
+                holds(fields, &own, &["subject"])?;
+                let stream = |value: &Value| StreamName::parse(value.as_text()?);
+                let projected = |value: &Value| line(value, MAX_PROJECTED_BYTES);
+                Self::Grant(Box::new(Grant {
+                    grant_id: fields.need("grant_id", id)?,
+                    stream: fields.need("stream", stream)?,
+                    projection: fields.need("projection", |value| names(value, projected))?,
+                    expires_at: fields.need("expires_at", time)?,
+                    subject: fields.may("subject", subject)?,
+                }))
+            }
+            "refused" => {
+                holds(fields, &["error"], &[])?;
+                let (class, message) = fields.need("error", refusal)?;
+                Self::Refused { class, message }
+            }
+            "revoke" => {
+                holds(fields, &["client_id"], &["grant_id"])?;
+                Self::Revoke {
+                    client_id: fields.need("client_id", id)?,
+                    grant_id: fields.may("grant_id", id)?,
+                }
+            }
+            "sign_in_request" => {
+                holds(fields, &["request"], &[])?;
+                Self::SignInRequest(
+                    fields.need("request", |value| Request::read(value).ok().map(Box::new))?,
+                )
+            }
+            _ => {
+                holds(fields, &Standing::FIELDS, &[])?;
+                Self::Standing(Standing::of(fields)?)
+            }
+        })
+    }
+
+    /// The type, as the wire names it.
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::SignInRequest(_) => "sign_in_request",
+            Self::Admitted { .. } => "admitted",
+            Self::Refused { .. } => "refused",
+            Self::Challenge(_) => "challenge",
+            Self::Standing(_) => "standing",
+            Self::Certificate(_) => "certificate",
+            Self::Answer { .. } => "answer",
+            Self::Grant(_) => "grant",
+            Self::Event { .. } => "event",
+            Self::Revoke { .. } => "revoke",
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let kind = self.kind();
+        Value::Object(match self {
+            Self::SignInRequest(request) => message(kind, [("request", request.to_json())]),
+            Self::Admitted {
+                client_id,
+                certificate,
+                standing,
+            } => message(
+                kind,
+                [
+                    ("client_id", text(client_id)),
+                    ("certificate", certificate.to_json()),
+                    ("standing", object(standing.members())),
+                ],
+            ),
+            Self::Refused {
+                class,
+                message: why,
+            } => {
+                let class = serde_json::to_value(class).unwrap_or_default();
+                let class = class.as_str().unwrap_or_default();
+                let error = object([("class", class.into()), ("message", why.as_str().into())]);
+                message(kind, [("error", error)])
+            }
+            Self::Challenge(challenge) => message(kind, [("challenge", challenge.to_json())]),
+            Self::Standing(standing) => message(kind, standing.members()),
+            Self::Certificate(certificate) => {
+                message(kind, [("certificate", certificate.to_json())])
+            }
+            Self::Answer { id, outcome } => {
+                let (name, value) = match outcome {
+                    Ok(result) => ("result", result.clone()),
+                    Err(error) => ("error", Value::Object(error.clone())),
+                };
+                message(kind, [("id", text(id)), (name, value)])
+            }
+            Self::Grant(grant) => {
+                let mut members = message(
+                    kind,
+                    [
+                        ("grant_id", text(&grant.grant_id)),
+                        ("stream", text(&grant.stream)),
+                        ("projection", listed(&grant.projection)),
+                        ("expires_at", number(grant.expires_at)),
+                    ],
+                );
+                if let Some(subject) = &grant.subject {
+                    members.insert("subject".to_owned(), subject.as_str().into());
+                }
+                members
+            }
+            Self::Event { grant_id, payload } => message(
+                kind,
+                [
+                    ("grant_id", text(grant_id)),
+                    ("payload", Value::Object(payload.clone())),
+                ],
+            ),
+            Self::Revoke {
+                client_id,
+                grant_id,
+            } => {
+                let mut members = message(kind, [("client_id", text(client_id))]);
+                if let Some(grant_id) = grant_id {
+                    members.insert("grant_id".to_owned(), text(grant_id));
+                }
+                members
+            }
+        })
+    }
+}
