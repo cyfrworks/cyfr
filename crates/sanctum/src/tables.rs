@@ -179,7 +179,7 @@ arca::statements! { SanctumTables;
     CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE card_id = :card_id";
     CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
     CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
-    CARDS_SAID = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND digest = :digest AND thread = :thread AND state = 'settled' ORDER BY seq";
+    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'approve', 'sign') ORDER BY seq";
     CARDS_TO_CALL = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE stored_call IS NOT NULL AND came_to IS NULL AND state IN ('settled', 'spent') ORDER BY seq";
     CARD_CAME_TO = query "SELECT came_to FROM sanctum_cards WHERE card_id = :card_id AND came_to IS NOT NULL";
     SET_CARD_CAME_TO = update sanctum_cards set "came_to = :came_to" where "card_id = :card_id";
@@ -1747,20 +1747,10 @@ impl Rows<'_, '_> {
         self.one(CARD_ASKED, binds)
     }
 
-    /// The cards `athanor`'s person answered and nothing used, of words that
-    /// hash to `digest` and were to be said in `thread`.
-    pub(crate) fn cards_said(
-        &self,
-        athanor: AthanorId,
-        digest: &Digest,
-        thread: SharedThreadId,
-    ) -> Kept<Vec<CardRow>> {
-        let binds = Binds(vec![
-            ("athanor_id", text(athanor)),
-            ("digest", text(digest)),
-            ("thread", text(thread)),
-        ]);
-        self.many(CARDS_SAID, binds)
+    /// The cards on which `athanor`'s person allowed one call that nothing
+    /// was done with, whether or not the time for it is up.
+    pub(crate) fn cards_allowed(&self, athanor: AthanorId) -> Kept<Vec<CardRow>> {
+        self.many(CARDS_ALLOWED, Binds(vec![("athanor_id", text(athanor))]))
     }
 
     /// The answered cards that keep a frame's call which has come to
@@ -2296,8 +2286,8 @@ impl RowsMut<'_, '_> {
     }
 
     /// Takes away everything a declared restore takes from the rows as they
-    /// stand, but for the cards that wait: each of those ends as a change of
-    /// its own. Who the home lets in, its rules, and who sits where stay.
+    /// stand, but for the cards that wait or allowed what is not done: each of
+    /// those changes on its own. Who the home lets in, its rules, and who sits where stay.
     pub(crate) fn take_away(&self) -> Kept<()> {
         for change in [
             RAISE_PEOPLE,

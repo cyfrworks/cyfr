@@ -172,8 +172,9 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
 const CARDS: [&str; 3] = ["sanctum_cards", "sanctum_card_events", "outbox"];
 
 /// Holds a home that had `before` to be wholly restored: every table but
-/// the cards' row by row, and of the cards those that waited withdrawn, the
-/// others as they were, and one checklist for each of `athanors`.
+/// the cards' row by row, and of the cards those that waited withdrawn, those
+/// that allowed what was not done with nothing left to do by them, the others
+/// as they were, and one checklist for each of `athanors`.
 fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
     for (table, rows) in before {
         if CARDS.contains(&table.as_str()) {
@@ -192,12 +193,27 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
             .collect()
     };
     let (were, mut cards) = (by_id(before), by_id(now));
-    let mut changed = BTreeMap::new();
+    let (mut changed, mut withdrawn) = (BTreeMap::new(), Vec::new());
     for (id, mut card) in were {
         let now = cards.remove(&id).unwrap();
         let state = moved(Machine::Card, &card["state"], "withdraw");
-        if state != card["state"] {
+        let waited = state != card["state"];
+        let allowed = card["state"] == "settled"
+            && matches!(&*card["verdict"], "allow_once" | "approve" | "sign");
+        if waited {
             set(&mut card, "state", &state);
+            withdrawn.push(id.clone());
+        } else if allowed && card["stored_call"] == "NULL" {
+            set(&mut card, "deadline", "0");
+        } else if allowed {
+            // What it asked for came to nothing, and is not asked for again.
+            let state = moved(Machine::Card, "settled", "use");
+            set(&mut card, "state", &state);
+            let came_to: Value = serde_json::from_str(&now["came_to"]).unwrap();
+            assert_eq!(came_to["reason"], "right_ended");
+            set(&mut card, "came_to", &now["came_to"]);
+        }
+        if waited || allowed {
             raised(&mut card, "revision");
             // Wherever it is among the changes, it is after all before it.
             set(&mut card, "seq", &now["seq"]);
@@ -205,7 +221,7 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
         }
         assert_eq!(now, card);
     }
-    assert_eq!(changed.len(), 3);
+    assert_eq!((withdrawn.len(), changed.len()), (3, 5));
     let given: Vec<_> = cards
         .values()
         .map(|card| (card["kind"].as_str(), card["state"].as_str()))
@@ -220,7 +236,6 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
 
     // Each of those changes is told once after all that were told before,
     // and whoever asked what was withdrawn is owed an ending.
-    let withdrawn: Vec<_> = changed.keys().cloned().collect();
     changed.extend(cards);
     let new = |table: &str| -> Vec<Row> {
         let rows = now[table].iter();
@@ -842,4 +857,32 @@ async fn whatever_was_admitted_before_a_restore_is_refused_after_it() {
     // refused it was how often their rights had changed.
     assert!(home.probe(&own, raw(json!({}))).await.is_ok());
     assert!(home.signs_in(&alice()).await.is_ok());
+}
+
+/// Whatever its person allowed before a restore, once or for good or under
+/// their signature, and that was not done, is not done after it: each is
+/// asked anew.
+#[tokio::test]
+async fn what_was_allowed_before_a_restore_allows_nothing_after_it() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let line = |number, by| http(run, person, number, by);
+    for (number, by, verdict) in [(1, "code", "allow_once"), (2, "other code", "allow_always")] {
+        let card = asked_card(home.checks(line(number, by)).await);
+        answer(home.says(&me, card, verdict).await);
+    }
+    let change = a_key("OpenAI", "api_key", KEY, 1);
+    let signed = asked(home.put(&me, raw(change.clone())).await);
+    answer(home.signs(&me, &alice(), signed).await);
+
+    arca::testkit::declare_restore(home.sanctum.store(), declared());
+    beneath(&home.sanctum).restore(declared()).await.unwrap();
+    for (number, by) in [(1, "code"), (2, "other code")] {
+        assert_eq!(refused(home.checks(line(number, by)).await), "line_denied");
+        asked_card(home.checks(line(number + 2, by)).await);
+    }
+    let me = home.alice().await;
+    let anew = asked(home.put(&me, with(signed, change)).await);
+    assert_ne!(anew, signed);
 }

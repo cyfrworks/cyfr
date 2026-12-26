@@ -473,9 +473,10 @@ fn things(
     })
 }
 
-/// A card in each state there is, and one of the other's that waits.
+/// A card in each state there is, one that a frame's call was approved on
+/// and one that was allowed for good, and one of the other's that waits.
 fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> {
-    for (at, athanor, state) in [
+    let mut cards = [
         (1, own, CardState::Open),
         (2, own, CardState::Left),
         (3, own, CardState::Settled),
@@ -483,8 +484,19 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
         (5, own, CardState::Expired),
         (6, own, CardState::Withdrawn),
         (7, others, CardState::Open),
-    ] {
-        let mut card = new_card(at, athanor, state);
+        (8, own, CardState::Settled),
+        (9, own, CardState::Settled),
+    ]
+    .map(|(at, athanor, state)| new_card(at, athanor, state));
+    let [.., approved, always] = &mut cards;
+    approved.kind = CardKind::FrameRequest;
+    approved.verdict = Some(Verdict::Approve);
+    (approved.line, approved.number) = (None, None);
+    approved.frame = Some(FrameId::mint(2, [1; 10]));
+    let call = r#"{"app":"t:local.weather-lookup:0.5.0","operation":"run.start","args":{}}"#;
+    approved.stored_call = Some(call.to_owned());
+    always.verdict = Some(Verdict::AllowAlways);
+    for mut card in cards {
         card.seq = rows.last_card_seq()? + 1;
         rows.add_card(&card)?;
         rows.add_card_event(&CardEvent::of(&card))?;

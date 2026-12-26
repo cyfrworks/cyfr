@@ -28,6 +28,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
             id: turn(1),
             person: me,
         },
+        fence: Generation::FIRST,
         manifest: Digest::of(b"her Aqua's soul"),
         read_scopes: ScopeSet::from_iter(read.iter().copied()),
         digest: Digest::of(words.as_bytes()),
@@ -36,11 +37,12 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
 
 /// The line that asks to say it.
 fn asks(said: &Said, number: u64, widening: Widening) -> Line {
+    let of_run = matches!(said.by, Actor::Run { .. });
     Line {
         by: said.by,
-        fence: Generation::FIRST,
+        fence: said.fence,
         number,
-        entry: None,
+        entry: of_run.then(|| EntryRef::parse(REAGENT).unwrap()),
         manifest: said.manifest,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
@@ -290,6 +292,121 @@ async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let anew = clears(sanctum, at, &said).await.unwrap().unwrap();
     assert!(anew.audience_rev > wider.audience_rev);
     asked_card(home.checks(asks(&said, 3, anew)).await);
+}
+
+/// What is allowed once is said once, by the attempt or the turn that asked
+/// and by the code it was asked for, and within the time a signature has.
+#[tokio::test]
+async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
+    let (home, caller, own, [bea, ..]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let here = thread(1);
+    sits(sanctum, here, &[me, bea]).await;
+    let at = (here, me);
+    let next = Generation::new(2).unwrap();
+    let by_turn = |n, fence| Said {
+        by: Actor::Turn {
+            id: turn(n),
+            person: me,
+        },
+        fence,
+        ..says(me, &[own], WORDS)
+    };
+    let by_run = |n, fence| Said {
+        by: Actor::Run {
+            id: RunId::mint(1, [n; 10]),
+            principal: me,
+        },
+        ..by_turn(1, fence)
+    };
+    let first = Generation::FIRST;
+    let wider = clears(sanctum, at, &by_turn(1, first)).await.unwrap();
+    let allows = async |said: &Said, number| {
+        let line = asks(said, number, wider.clone().unwrap());
+        let card = asked_card(home.checks(line).await);
+        answer(home.says(&caller, card, "allow_once").await);
+    };
+    // A turn is told the answer in a step of its own, and says it in another.
+    for (asked, says, others) in [
+        (
+            by_turn(1, first),
+            by_turn(1, next),
+            [by_turn(2, first), by_run(1, first)],
+        ),
+        (
+            by_run(1, first),
+            by_run(1, first),
+            [by_run(1, next), by_run(2, first)],
+        ),
+    ] {
+        allows(&asked, 1).await;
+        let other_code = Said {
+            manifest: Digest::of(b"another soul"),
+            ..says.clone()
+        };
+        for other in others.iter().chain([&other_code]) {
+            let decided = clears(sanctum, at, other).await;
+            assert_eq!(decided, Ok(wider.clone()), "{other:?}");
+        }
+        home.clock.advance_ms(2 * MINUTE_MS - 1);
+        assert_eq!(clears(sanctum, at, &says).await, Ok(None));
+        assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
+
+        allows(&asked, 2).await;
+        home.clock.advance_ms(2 * MINUTE_MS);
+        assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
+    }
+    // Nor is it said long after, when whoever allowed it has forgotten.
+    home.clock.advance_ms(400 * 24 * 60 * MINUTE_MS);
+    for says in [by_turn(1, next), by_run(1, first)] {
+        assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
+    }
+}
+
+/// The commit that takes an answer back is the last of it: neither the card
+/// that left it nor any other of that caller's there says the words again.
+#[tokio::test]
+async fn an_answer_that_is_taken_back_clears_nothing_more() {
+    let (home, caller, own, [bea, cy, _]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let [here, some, there] = [1, 2, 3].map(thread);
+    sits(sanctum, here, &[me, bea, cy]).await;
+    sits(sanctum, some, &[me, bea]).await;
+    sits(sanctum, there, &[me, bea]).await;
+    let said = says(me, &[own], WORDS);
+    let more = says(me, &[own, ScopeId::Shared(some)], WORDS);
+    let of_others = Said {
+        manifest: Digest::of(b"another soul"),
+        ..said.clone()
+    };
+    let wider = async |place, said: &Said| {
+        let decided = clears(sanctum, (place, me), said).await;
+        decided.unwrap()
+    };
+    let (narrow, wide) = (wider(here, &said).await, wider(here, &more).await);
+    for (number, place, said, verdict) in [
+        (1, here, &said, "allow_always"),
+        (2, here, &more, "allow_once"),
+        (3, here, &of_others, "allow_once"),
+        (4, there, &said, "allow_once"),
+    ] {
+        let line = asks(said, number, wider(place, said).await.unwrap());
+        let card = asked_card(home.checks(line).await);
+        answer(home.says(&caller, card, verdict).await);
+    }
+
+    let stands = home.stands(&caller).await;
+    let [answered] = stands.as_slice() else {
+        panic!("{stands:?}");
+    };
+    let id = answered["answer"].as_str().unwrap();
+    answer(home.forget(&caller, id).await);
+    assert_eq!(wider(here, &said).await, narrow);
+    assert_eq!(wider(here, &more).await, wide);
+    // What other code was allowed, and what was allowed elsewhere, is as it
+    // was.
+    assert_eq!(wider(here, &of_others).await, None);
+    assert_eq!(wider(there, &said).await, None);
 }
 
 #[tokio::test]
