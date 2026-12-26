@@ -850,6 +850,7 @@
         },
         {
           "args": {
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
             "public": true,
             "registry": {
@@ -878,6 +879,7 @@
         },
         {
           "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "t:local.weather-lookup:0.5.0",
             true,
             {
@@ -895,6 +897,53 @@
           ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "digest left out"
+        },
+        {
+          "args": {
+            "digest": null,
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest null"
+        },
+        {
+          "args": {
+            "digest": "",
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest empty"
+        },
+        {
+          "args": {
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest one character past its most"
+        },
+        {
+          "args": {
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "digest at its most"
+        },
+        {
+          "args": {
+            "digest": 1,
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "refused",
+          "why": "digest a number"
         },
         {
           "args": {},

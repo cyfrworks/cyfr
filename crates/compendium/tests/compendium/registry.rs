@@ -181,14 +181,100 @@ async fn publish(
     public: bool,
     signature: Option<String>,
 ) -> Result<EntryPublishAnswer, Refusal> {
-    let args = EntryPublishArgs {
+    let mut args = EntryPublishArgs {
+        digest: None,
         entry: entry(named),
-        public: public.then_some(true),
+        public: None,
         registry: None,
         signature,
     };
+    let asked = publishes(home, args.clone()).await?;
+    if !public {
+        return Ok(asked);
+    }
+    let EntryPublishAnswer::Unpublished { digest, .. } = asked else {
+        panic!("nobody said it is to be public")
+    };
+    (args.public, args.digest) = (Some(true), Some(digest));
+    publishes(home, args).await
+}
+
+async fn publishes(home: &Home, args: EntryPublishArgs) -> Result<EntryPublishAnswer, Refusal> {
     let call = home.admit::<EntryPublish>(args).await;
     EntryHandlers::publish(&*home.compendium, call).await
+}
+
+/// Their yes is to what they were shown, and to nothing that took its place
+/// meanwhile.
+#[tokio::test]
+async fn what_changed_since_it_was_shown_is_not_published() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    settle(&home, Vec::new()).await;
+    let named = "r:alice.weather:1.0.0";
+    let shown = publish(&home, named, false, None).await.unwrap();
+    let EntryPublishAnswer::Unpublished { digest, .. } = shown else {
+        panic!("nobody said it is to be public")
+    };
+    let says = |digest: Option<String>| EntryPublishArgs {
+        digest,
+        entry: entry(named),
+        public: Some(true),
+        registry: None,
+        signature: None,
+    };
+    let reason = |came: Result<EntryPublishAnswer, Refusal>| {
+        came.map(drop).unwrap_err().reason.as_str().to_owned()
+    };
+    assert_eq!(reason(publishes(&home, says(None)).await), "digest_missing");
+
+    // The fork goes, and another of its name takes its place.
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryRemove>(args).await;
+    home.compendium.entries().remove(call).await.unwrap();
+    let root = release("another", "other", "1.0.0", "");
+    let shipped = compendium::Shipped::read(&root, &entry("r:local.other:1.0.0")).unwrap();
+    home.fill(athanor_of(me()), &[shipped]).await.unwrap();
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("r:local.other"),
+        into: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryFork>(args).await;
+    home.compendium.entries().fork(call).await.unwrap();
+    let came = publishes(&home, says(Some(digest))).await;
+    assert_eq!(reason(came), "release_changed");
+    assert!(custody.asked().is_empty(), "nothing left the home");
+}
+
+/// What a version was built with says nothing of whether it is a release.
+#[tokio::test]
+async fn the_latest_release_is_asked_for_however_it_was_built() {
+    for (tags, expected) in [
+        (
+            r#"["1.0.0","2.0.0_build-one","3.0.0-rc.1"]"#,
+            "2.0.0_build-one",
+        ),
+        (
+            r#"["1.0.0-rc.1","1.0.0-rc.2_build-one"]"#,
+            "1.0.0-rc.2_build-one",
+        ),
+        (r#"["1.0.0_a-b","1.0.1"]"#, "1.0.1"),
+    ] {
+        let list = format!(r#"{{"name":"alice/r/weather","tags":{tags}}}"#);
+        let custody = FakeCustody::default()
+            .answers_with(Ok(head(200, &[])), vec![list.into_bytes()])
+            .answers(Ok(head(404, &[])));
+        let home = Home::with(FakeBuilds::default(), &custody);
+        settle(&home, Vec::new()).await;
+        pull(&home, "r:alice.weather").await.map(drop).unwrap_err();
+        let asked = custody.asked();
+        let (Job::Send { head, .. }, _) = asked.last().unwrap() else {
+            panic!("a request")
+        };
+        assert_eq!(head.url, format!("{AT}{OF}/manifests/{expected}"));
+    }
 }
 
 async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {

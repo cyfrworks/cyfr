@@ -50,6 +50,7 @@ func init() {
 	)
 	add(
 		EntryPublish, "Publish this", "Make a version you built public in a registry.", "safe", "",
+		argument("digest", "text", false, "Digest"),
 		argument("entry", "text", true, "Entry"),
 		argument("public", "boolean", false, "Public"),
 		argument("registry", "text", false, "Registry"),

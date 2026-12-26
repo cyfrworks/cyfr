@@ -15,7 +15,9 @@ use compendium::ops::{
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
-use compendium::{Compendium, Frames, Shipped, StateKey, StateWrite, Writer};
+use compendium::{
+    Compendium, Frames, PageSet, PageWriter, SetsPage, Shipped, StateKey, StateWrite, Writer,
+};
 use prima::json::{Document, Value};
 use prima::{Class, FrameId, Refusal, Revision, ScopeId, ScopeSet, ThreadId, ThreadRef};
 use sanctum::testing::{Directory, LiveGate, NoQuota, Parts, alice, athanor_of, people, person};
@@ -316,6 +318,181 @@ async fn an_own_threads_page_keeps_apart_what_it_is_of() {
             .unwrap()
             == written(1)
     );
+}
+
+/// Every canvas of a thread keeps what the others do, and nothing else may
+/// write there.
+#[tokio::test]
+async fn only_a_canvas_is_opened_on_a_thread() {
+    let home = Live::new().await;
+    let thread = ThreadRef::Own(ThreadId::mint(1, [1; 10]));
+    let (canvas, _) = home.open("t:local.canvas", Some(thread)).await.unwrap();
+    let put = home.put(canvas, Some(thread), ("a", Some("1"), 0));
+    assert!(put.await.unwrap() == written(1));
+    let refused = home.open("t:local.weather-lookup", Some(thread)).await;
+    assert_eq!(refused.unwrap_err().reason.as_str(), "canvas_needed");
+}
+
+#[tokio::test]
+async fn a_page_of_a_tincture_that_was_removed_writes_nothing_more() {
+    let home = Live::new().await;
+    let (frame, path) = home.open("t:local.weather-lookup", None).await.unwrap();
+    let (canvas, _) = home.open("t:local.canvas", None).await.unwrap();
+    let put = async |frame, at| home.put(frame, None, ("city", Some("1"), at)).await;
+    assert!(put(frame, 0).await.unwrap() == written(1));
+
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("t:local.weather-lookup"),
+    };
+    let call = home
+        .sanctum
+        .gate()
+        .admit::<compendium::ops::EntryRemove>(&home.alice, raw(&args))
+        .await
+        .unwrap();
+    home.compendium.entries().remove(call).await.unwrap();
+    let is_gone = async |at| {
+        let refused = put(frame, at).await.map(drop).unwrap_err();
+        assert_eq!(refused.class, Class::NotFound);
+        assert!(home.state(frame, None).await.is_err());
+        let file = path
+            .rsplit_once("/dist/")
+            .map_or("index.html", |_| "dist/index.html");
+        assert!(home.compendium.frames().file(frame, file).await.is_err());
+    };
+    is_gone(0).await;
+    is_gone(1).await;
+    // Another tincture's page goes on.
+    assert!(put(canvas, 0).await.unwrap() == written(1));
+
+    // It comes back with nothing of what it was, and the page that was open
+    // before is still of nothing.
+    let shipped = Shipped::read(&seed_folder(), &entry("t:local.weather-lookup:0.5.0"));
+    let athanor = home.athanor(&home.alice).await;
+    fill(&home.compendium, athanor, &[shipped.unwrap()])
+        .await
+        .unwrap();
+    is_gone(0).await;
+    let (again, _) = home.open("t:local.weather-lookup", None).await.unwrap();
+    assert!(put(again, 0).await.unwrap() == written(1));
+}
+
+/// The call by which a person gives a shared thread a page, as whoever owns
+/// shared threads declares one.
+struct SetPage;
+
+#[derive(Clone, Serialize, serde::Deserialize)]
+struct SetPageArgs {
+    thread: prima::SharedThreadId,
+    canvas: prima::EntryRef,
+    at: u64,
+}
+
+impl prima::op::Bounded for SetPageArgs {
+    fn check(&self) -> Result<(), prima::op::OutOfBounds> {
+        Ok(())
+    }
+}
+
+impl prima::Operation for SetPage {
+    const NAME: prima::OpName = prima::OpName::declared("test.page");
+    const DECL: &'static prima::op::OpDecl = &prima::op::OpDecl {
+        name: Self::NAME,
+        planes: &[prima::Plane::External, prima::Plane::Turn],
+        caller: prima::op::CallerClass::Any,
+        scope: prima::op::ScopeClass::Thread,
+        ..*FramePut::DECL
+    };
+    type Args = SetPageArgs;
+    type Answer = ();
+
+    fn thread(args: &SetPageArgs) -> Option<ThreadRef> {
+        Some(ThreadRef::Shared(args.thread))
+    }
+}
+
+impl SetsPage for SetPage {
+    fn sets(args: &SetPageArgs) -> PageSet<'_> {
+        PageSet {
+            thread: args.thread,
+            canvas: &args.canvas,
+            at: Revision(args.at),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_shared_threads_page_is_set_by_a_persons_own_call_for_that_page() {
+    // A turn of theirs goes on meanwhile.
+    let (turn, first) = (prima::TurnId::mint(1, [1; 10]), prima::Generation::FIRST);
+    let fences = sanctum::testing::Fences::default();
+    let turn = Caller::Turn(sanctum::TurnClaim::new(turn, first, me(), None));
+    fences.open(me(), turn.execution().unwrap());
+    let parts = Home::parts();
+    let parts = Parts {
+        catalog: parts.catalog.with::<SetPage>(),
+        fences: Arc::new(fences),
+        ..parts
+    };
+    let home = Home::of(Arc::new(FakeBuilds::default()), parts);
+    let canvas = Shipped::read(&seed_folder(), &entry("t:local.canvas:0.15.6")).unwrap();
+    home.fill(athanor_of(me()), &[canvas]).await.unwrap();
+
+    let (thread, pair) = (people().thread, people().pair);
+    let sets = |thread, canvas: &str, at| SetPageArgs {
+        thread,
+        canvas: entry(canvas),
+        at,
+    };
+    let set = async |caller: &Caller, args: SetPageArgs, at: u64| {
+        let call = home.admit_as::<SetPage>(caller, args).await;
+        let frames = home.compendium.frames();
+        let copy = home.read(athanor_of(me()), |compendium, rows| {
+            compendium.frames().canvas(rows, &entry("t:local.canvas"))
+        });
+        let copy = copy.await.unwrap();
+        let page = frames.stage_page(copy, thread, athanor_of(me())).await;
+        let page = page.unwrap();
+        let set = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let seat = call.seat(tx, thread)?;
+            let by = PageWriter::Person(&call);
+            frames.copy_page(&tx.shared(&seat), by, page, Revision(at))
+        });
+        set.await
+    };
+    let person = person(me());
+    let good = || sets(thread, "t:local.canvas", 0);
+    for (label, caller, args, at) in [
+        ("a turn", &turn, good(), 0),
+        (
+            "another thread's",
+            &person,
+            sets(pair, "t:local.canvas", 0),
+            0,
+        ),
+        ("another page", &person, sets(thread, "t:local.board", 0), 0),
+        (
+            "another version",
+            &person,
+            sets(thread, "t:local.canvas:0.15.5", 0),
+            0,
+        ),
+        (
+            "another revision",
+            &person,
+            sets(thread, "t:local.canvas", 3),
+            0,
+        ),
+    ] {
+        let refused = set(caller, args, at).await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "write_not_said", "{label}");
+    }
+    let done = |revision| StateWrite::Written {
+        revision: Revision(revision),
+    };
+    assert_eq!(set(&person, good(), 0).await, Ok(done(1)));
+    let next = sets(thread, "t:local.canvas:0.15.6", 1);
+    assert_eq!(set(&person, next, 1).await, Ok(done(2)));
 }
 
 #[tokio::test]

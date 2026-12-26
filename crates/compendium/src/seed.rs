@@ -27,7 +27,7 @@ use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, is_page_path};
 use crate::rows::{self, Activated};
 use crate::tables::CompendiumTables;
 use crate::tincture::rules::content_type;
-use crate::version::{Content, Provenance, TINCTURE_BOUNDS, Version, VersionId};
+use crate::version::{Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId};
 
 /// The seed entries this release loads into an athanor.
 pub const SHIPPED: [&str; 3] = [
@@ -208,12 +208,22 @@ impl Seed {
     /// Stores each version of `filling` as `fill` does, and has it run where
     /// what ran was left as an earlier release shipped it. Where its person
     /// chose a version, changed a default or made an entry of their own from
-    /// it, the newer one is held for them and nothing else changes.
+    /// it, the newer one is held for them and nothing else changes. A version
+    /// of that name they made or got themselves stays as it is, and the rest
+    /// of the release is stored all the same.
     pub fn follow(
         &self,
         tx: &AthanorTx<'_, '_>,
-        filling: Filling,
+        mut filling: Filling,
     ) -> Result<Vec<VersionId>, Refusal> {
+        let mut theirs = Vec::new();
+        for (Shipped(version), ..) in &filling.shipped {
+            let held = rows::find(tx, &version.manifest.entry)?;
+            let own = held.is_some_and(|it| it.provenance.origin() != Origin::Seed);
+            theirs.push(own);
+        }
+        let mut theirs = theirs.into_iter();
+        filling.shipped.retain(|_| theirs.next() != Some(true));
         self.each(tx, filling, |version| {
             Entries::follow(tx, version).map(drop)
         })

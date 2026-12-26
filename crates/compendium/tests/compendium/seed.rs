@@ -3,8 +3,9 @@
 
 //! The shipped seed entries, loaded as they are into an athanor.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use arca::ScopedRead;
@@ -226,9 +227,11 @@ pub const EMPTY_WIT: &str = "package local:empty;\nworld empty {}\n";
 
 /// The seed folder of the release `release`, holding one reagent at
 /// `version`, whose manifest says `more`. Another release's has other bytes.
-pub fn release(release: &str, name: &str, version: &str, more: &str) -> PathBuf {
-    let process = std::process::id();
-    let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{release}-{name}"));
+/// Each call makes a folder of its own, which goes with what it answers.
+pub fn release(release: &str, name: &str, version: &str, more: &str) -> Folder {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+    let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{made}"));
     let folder = root.join("entries/local/r").join(name).join(version);
     std::fs::create_dir_all(folder.join("wit")).unwrap();
     let manifest =
@@ -240,7 +243,40 @@ pub fn release(release: &str, name: &str, version: &str, more: &str) -> PathBuf 
     )
     .unwrap();
     std::fs::write(folder.join("wit/world.wit"), EMPTY_WIT).unwrap();
-    root
+    Folder(root)
+}
+
+/// A folder of a test's own.
+pub struct Folder(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+#[test]
+fn a_release_is_read_whole_while_others_are_made() {
+    let made = || {
+        for _ in 0..40 {
+            let root = release("first", "raced", "1.0.0", "");
+            let read = Shipped::read(&root, &entry("r:local.raced:1.0.0"));
+            assert!(read.is_ok(), "{:?}", read.map(drop));
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(made);
+        }
+    });
 }
 
 fn read(of: &str, name: &str, version: &str) -> Shipped {

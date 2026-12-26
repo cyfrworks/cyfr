@@ -40,7 +40,7 @@ use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null
 use crate::sources::{self, Sources, TREE_BOUNDS};
 use crate::tables::{
     ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HOLDS_BUILD, LAST_BUILD, OPEN_BUILDS, ORDERS, RUN_BUILD, SET_ORDER,
+    ENDED_BUILDS, HAS_ORDER, HOLDS_BUILD, LAST_BUILD, OPEN_BUILDS, ORDERS, RUN_BUILD, SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, served, wit_files};
 
@@ -54,7 +54,7 @@ const MAX_LIBRARIES: usize = 2;
 /// The most a kept log spans. The end of one says how the build ended.
 const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// The builds of one athanor that may be open at once.
-const MAX_OPEN: u64 = 4;
+const MAX_OPEN: usize = 4;
 /// The builds of one entry whose logs are kept once they ended.
 const KEPT: usize = 5;
 
@@ -71,6 +71,9 @@ const LOCKFILE: &str = "Cargo.lock";
 const WIT: &str = "wit/";
 
 const BUILT: &str = "built";
+/// Why there is no version where whoever ordered it lost the right to it
+/// before it ended.
+const ABANDONED: &str = "abandoned";
 
 const NO_MANIFEST: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -422,14 +425,94 @@ fn forget_ended(rows: &impl ScopedTx, entry: &EntryRef, keep: usize) -> Result<(
     Ok(())
 }
 
-/// Deletes every build of an entry that is removed, unless one still runs.
-pub(crate) fn forget(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
-    let open = last(rows, entry)?
-        .is_some_and(|row| matches!(row.view.state, BuildState::Queued | BuildState::Running));
-    if open {
+/// Deletes every build of an entry that is removed, unless any of them still
+/// runs: the version it makes would bring the entry back.
+pub(crate) fn forget(
+    tx: &WriteTx<'_>,
+    rows: &impl ScopedTx,
+    entry: &EntryRef,
+) -> Result<(), Refusal> {
+    let open = open(tx, rows)?;
+    if open
+        .iter()
+        .any(|row| row.view.entry.unversioned() == *entry)
+    {
         return Err(STILL_BUILDING);
     }
     forget_ended(rows, entry, 0)
+}
+
+/// The builds of `rows` that have not ended. One without an order is no
+/// longer run by anyone: its person was let in no more when it was let go
+/// of, and it ends here, now that they are again.
+fn open(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<Vec<BuildRow>, Refusal> {
+    let home = tx.home::<CompendiumTables>();
+    let found: Vec<Unplaced> = rows.many(OPEN_BUILDS, ())?;
+    let mut open = Vec::new();
+    for Unplaced(row, _) in found {
+        let build = row.view.build.to_string();
+        let order: Option<Count> = home.one(HAS_ORDER, [("build", Value::Text(&build))])?;
+        if order.is_some_and(|order| order.0 > 0) {
+            open.push(row);
+        } else {
+            abandon(rows, &row)?;
+        }
+    }
+    Ok(open)
+}
+
+/// Ends a build that nobody has the right to any more. Whoever waits for it
+/// is owed word of it, as of any other that ended.
+fn abandon(rows: &impl ScopedTx, row: &BuildRow) -> Result<(), Refusal> {
+    let ended = Ended {
+        outcome: ABANDONED,
+        artifact: None,
+        log: None,
+    };
+    ended.write(rows, row)
+}
+
+/// How a build ended, for its row and for whoever waits for it.
+struct Ended<'a> {
+    /// `BUILT`, or why there is no version, by its name.
+    outcome: &'a str,
+    artifact: Option<Digest>,
+    log: Option<(StagedBlob, Charge)>,
+}
+
+impl Ended<'_> {
+    fn write(self, rows: &impl ScopedTx, row: &BuildRow) -> Result<(), Refusal> {
+        let build = row.view.build.to_string();
+        let holder = log_holder(row.view.build);
+        let artifact = self.artifact.map(|artifact| artifact.to_string());
+        let blob = self.log.as_ref().map(|(staged, _)| staged.blob());
+        let digest = blob.map(|blob| blob.digest.to_string());
+        let size = blob.map(|blob| number(blob.size)).transpose()?;
+        let held_by = digest.as_ref().map(|_| &*holder.0);
+        rows.run(
+            END_BUILD,
+            [
+                ("build", Value::Text(&build)),
+                ("outcome", Value::Text(self.outcome)),
+                ("artifact_digest", text_or_null(artifact.as_deref())),
+                ("log_digest", text_or_null(digest.as_deref())),
+                ("log_holder", text_or_null(held_by)),
+                ("log_bytes", size.map_or(Value::Null, Value::Integer)),
+                ("ended_at", Value::Integer(number(rows.now().0)?)),
+            ],
+        )?;
+        if let Some((staged, charge)) = self.log {
+            rows.publish_blob(staged, holder, charge)?;
+        }
+        forget_ended(rows, &row.view.entry, KEPT)?;
+        let ended = BuildEnded {
+            build: row.view.build,
+            entry: row.view.entry.clone(),
+            by: row.ordered_by,
+            built: self.outcome == BUILT,
+        };
+        owe(rows, BUILD_ENDED, &build, Revision(1), &ended)
+    }
 }
 
 /// A build order that has not ended, as the home keeps it.
@@ -465,6 +548,28 @@ impl Order {
         };
         core.sanctum
             .enter_execution(tx, self.person, claim, self.standing)
+    }
+
+    /// Lets go of the order: its right to go on ended, and nothing it made
+    /// is kept. Its build ends with it, in the rows of its own person, who
+    /// may be here still though the key they ordered it by is not. One who
+    /// is not is told once they are (`open`).
+    fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+        let theirs = Self {
+            standing: None,
+            ..*self
+        };
+        match theirs.enter(core, tx) {
+            Ok(grant) => {
+                let rows = tx.athanor(&grant);
+                if let Some(row) = build(&rows, self.build)? {
+                    abandon(&rows, &row)?;
+                }
+            }
+            Err(why) if why.class == Class::Unavailable => return Err(why),
+            Err(_) => {}
+        }
+        Ok(self.drop(tx)?)
     }
 
     fn drop(&self, tx: &WriteTx<'_>) -> Result<(), StoreError> {
@@ -558,8 +663,7 @@ impl Builds {
             if rows::find(&rows, &ordered.entry)?.is_some() {
                 return Err(VERSION_STORED);
             }
-            let open: Option<Count> = rows.one(OPEN_BUILDS, ())?;
-            if open.is_some_and(|open| open.0 >= MAX_OPEN) {
+            if open(tx, &rows)?.len() >= MAX_OPEN {
                 return Err(TOO_MANY);
             }
             queue(
@@ -678,6 +782,7 @@ fn queue(
         order.person.to_string(),
         order.standing.map(|it| it.to_string()),
     );
+    let scope = rows.scope().to_string();
     tx.home::<CompendiumTables>().run(
         ADD_ORDER,
         [
@@ -685,6 +790,7 @@ fn queue(
             ("person", Value::Text(&person)),
             ("standing", text_or_null(standing.as_deref())),
             ("generation", Value::Integer(generation)),
+            ("scope", Value::Text(&scope)),
         ],
     )?;
     Ok(())
@@ -727,7 +833,7 @@ async fn begin(core: &Arc<Core>, order: Order) -> Result<Option<Begun>, Refusal>
             Ok(grant) => grant,
             Err(why) if why.class == Class::Unavailable => return Err(why),
             Err(_) => {
-                order.drop(tx)?;
+                order.lapse(&of, tx)?;
                 return Ok(None);
             }
         };
@@ -907,8 +1013,8 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
             Ok(grant) => grant,
             Err(why) if why.class == Class::Unavailable => return Err(why),
             // Whoever ordered it may not be here any more, and neither may
-            // what it made.
-            Err(_) => return Ok(order.drop(tx)?),
+            // what it made: an entry that went stays gone.
+            Err(_) => return order.lapse(&of, tx),
         };
         let rows = tx.athanor(&grant);
         let stored = match (version, staged) {
@@ -916,9 +1022,9 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
                 let provenance = Provenance::Built {
                     build: order.build,
                     source_revision: row.source_revision,
-                    toolchain: row.toolchain,
+                    toolchain: row.toolchain.clone(),
                     toolchain_digest: toolchain,
-                    libraries: row.libraries,
+                    libraries: row.libraries.clone(),
                 };
                 // Refused before anything of it is written.
                 rows::holds(&rows, &version)
@@ -929,43 +1035,18 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
             _ => Err(NOT_FOUND),
         };
         let (outcome, artifact) = match (stored, why) {
-            (Ok(artifact), _) => (BUILT.to_owned(), Some(artifact.to_string())),
+            (Ok(artifact), _) => (BUILT.to_owned(), Some(artifact)),
             (Err(_), Some(why)) => (why, None),
             (Err(why), None) if why.class == Class::Unavailable => return Err(why),
             (Err(why), None) => (why.reason.as_str().to_owned(), None),
         };
-        let build = order.build.to_string();
-        let holder = log_holder(order.build);
-        let blob = log.as_ref().map(|(staged, _)| staged.blob());
-        let digest = blob.map(|blob| blob.digest.to_string());
-        let size = blob.map(|blob| number(blob.size)).transpose()?;
-        rows.run(
-            END_BUILD,
-            [
-                ("build", Value::Text(&build)),
-                ("outcome", Value::Text(&outcome)),
-                ("artifact_digest", text_or_null(artifact.as_deref())),
-                ("log_digest", text_or_null(digest.as_deref())),
-                (
-                    "log_holder",
-                    text_or_null(digest.as_ref().map(|_| &*holder.0)),
-                ),
-                ("log_bytes", size.map_or(Value::Null, Value::Integer)),
-                ("ended_at", Value::Integer(number(tx.now().0)?)),
-            ],
-        )?;
-        if let Some((staged, charge)) = log {
-            rows.publish_blob(staged, holder, charge)?;
-        }
         order.drop(tx)?;
-        forget_ended(&rows, &row.view.entry, KEPT)?;
-        let ended = BuildEnded {
-            build: order.build,
-            entry: row.view.entry.clone(),
-            by: row.ordered_by,
-            built: outcome == BUILT,
+        let ended = Ended {
+            outcome: &outcome,
+            artifact,
+            log,
         };
-        owe(&rows, BUILD_ENDED, &build, Revision(1), &ended)
+        ended.write(&rows, &row)
     });
     ended.await
 }

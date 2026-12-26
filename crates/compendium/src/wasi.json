@@ -1,0 +1,114 @@
+{
+  "comment": "The interfaces of WASI 0.2 the runner links for a reagent (apps/locus/runner/src/engine.rs, wasmtime_wasi::p2::add_to_linker_async), without sockets: each function with the SHA-256 of its kind, what it takes and what it answers, as crates/compendium/src/component.rs spells them without docs. Its test writes this file from the WIT folder of the wasmtime-wasi that apps/locus/runner/Cargo.lock names: WASI_WIT=<src/p2/wit> cargo test -p compendium --lib linked_interface.",
+  "interfaces": {
+    "wasi:cli/environment": {
+      "get-arguments": "sha256:68117ca61260db1861d0a62bc83e333f5b9bff7b2d30b8171bac090bd1f0f77b",
+      "get-environment": "sha256:15c67ce4e5867bb6b115011a15b5fd4de672f92520c592f97c50931dc895cfeb",
+      "initial-cwd": "sha256:d44b4c55a1d53bf04d6eaafb0c438016914e924a84c1dabf2c7c4d9f624516e7"
+    },
+    "wasi:cli/exit": {
+      "exit": "sha256:cca6dbdd798b94d94f6a7a4e4e61f0d3c22e7519e2450ca92628a3f4927216aa",
+      "exit-with-code": "sha256:7cc050ca20e7fe2ba17a31a279a55e3e56700bbef4c6ed543e1226919be89c8d"
+    },
+    "wasi:cli/stderr": {
+      "get-stderr": "sha256:cab8f6489d333b7120ac932b95d4dc418dc36aa77834a29e7f28bd91fa47a194"
+    },
+    "wasi:cli/stdin": {
+      "get-stdin": "sha256:71dfc0689f1990e84d845e8cee6483669d3d62676efcd8a081fd55abc6dc4e20"
+    },
+    "wasi:cli/stdout": {
+      "get-stdout": "sha256:cab8f6489d333b7120ac932b95d4dc418dc36aa77834a29e7f28bd91fa47a194"
+    },
+    "wasi:cli/terminal-input": {},
+    "wasi:cli/terminal-output": {},
+    "wasi:cli/terminal-stderr": {
+      "get-terminal-stderr": "sha256:738add05b19bc5bd7bd4d2da43fc491bbe087f4dd0704f2270b13ba1305f4c24"
+    },
+    "wasi:cli/terminal-stdin": {
+      "get-terminal-stdin": "sha256:ea8987ad4b803e65968b58eebf42b943d478a04cd6d5bc672f259b284ab9276f"
+    },
+    "wasi:cli/terminal-stdout": {
+      "get-terminal-stdout": "sha256:738add05b19bc5bd7bd4d2da43fc491bbe087f4dd0704f2270b13ba1305f4c24"
+    },
+    "wasi:clocks/monotonic-clock": {
+      "now": "sha256:cad054bafcbb654ac4747365c4193070edc802d696e0046f2c413ca5be697af6",
+      "resolution": "sha256:cad054bafcbb654ac4747365c4193070edc802d696e0046f2c413ca5be697af6",
+      "subscribe-duration": "sha256:34383ad3c761da7d252522588042b4bfc955ab371fbb439436af3652810a6e88",
+      "subscribe-instant": "sha256:34383ad3c761da7d252522588042b4bfc955ab371fbb439436af3652810a6e88"
+    },
+    "wasi:clocks/wall-clock": {
+      "now": "sha256:f6a1da7d1dc00b21029d42e03949f92acf4346ca1232b41e944a3a32db30f4fa",
+      "resolution": "sha256:f6a1da7d1dc00b21029d42e03949f92acf4346ca1232b41e944a3a32db30f4fa"
+    },
+    "wasi:filesystem/preopens": {
+      "get-directories": "sha256:8c5385f8d16b01112d91ace7ccaa633ee1af3b2e05ef4036c3d877a9946844d2"
+    },
+    "wasi:filesystem/types": {
+      "[method]descriptor.advise": "sha256:a526cadc8c99193bcbc90ad679eea5cfea8b2acbd33d57d5a627aae2b1a9ed09",
+      "[method]descriptor.append-via-stream": "sha256:975119ec8096ae6c4a5a00a81ca6d8bf35d1f3bfddb9e7673e4ae1defd25ef85",
+      "[method]descriptor.create-directory-at": "sha256:cb81de6847a03cba48fb436660954b05ac1141677f16796930479638b1458fdd",
+      "[method]descriptor.get-flags": "sha256:c333e0bdbe2e3dec45d86212ced018d23aabe159d16ab1e77dce731244f95f90",
+      "[method]descriptor.get-type": "sha256:6d698ce8412e4351b44ed3acf6dce20cdc5e0b276570a84327d54836ec58eaef",
+      "[method]descriptor.is-same-object": "sha256:7b1935ec4b5aff627ee82985060e4bf6315aea5a6d10dd0b1e002fbea7a23451",
+      "[method]descriptor.link-at": "sha256:361a64d4b5a8e9556dd30b47824c2c82f0c02f29ff6601afe5dbb6cd1696c1cc",
+      "[method]descriptor.metadata-hash": "sha256:a30a945a058828abb592cef28f5b0b72c53491408dbaa6d8578847fdce238e39",
+      "[method]descriptor.metadata-hash-at": "sha256:7ca3aba7f7354616ad53da7c97a1964a28ac92789953f0d0e12e903a1140a63a",
+      "[method]descriptor.open-at": "sha256:e04b96c8cce102778858d5e179703a8dbcbe62bec7d8a50b229bacc807e6652a",
+      "[method]descriptor.read": "sha256:b3e4b0e433b221c8dce4997e8104bec8b0e42f2a1dfc105b9744d0af01e088d1",
+      "[method]descriptor.read-directory": "sha256:abeba1bb24968ac46e648e35925198bfca553dec5dc0304451a079363f743014",
+      "[method]descriptor.read-via-stream": "sha256:c9c141d995e0d152888bd1ef4ea1d33c77396c814941eb49ba4be331a57c83c6",
+      "[method]descriptor.readlink-at": "sha256:2254be08e20c7e6956dd17a11820dd1935cf4d47700655b680c023450495ccfc",
+      "[method]descriptor.remove-directory-at": "sha256:cb81de6847a03cba48fb436660954b05ac1141677f16796930479638b1458fdd",
+      "[method]descriptor.rename-at": "sha256:25a89e50d7cdd2078e22098d13d8c0d1c5c9c55be74091d7d8a6c1cf3c2cd12f",
+      "[method]descriptor.set-size": "sha256:5681193d8efc7da6a9243eaf0357b383834bc66f22e34a7910da63076a4aa7a8",
+      "[method]descriptor.set-times": "sha256:27d80a4af2b9120e495b732cbb4ddc0aa553945978b2435447065b5593918f54",
+      "[method]descriptor.set-times-at": "sha256:d820cb85da04b47fc02a6e22d9bd3f4d43a198347f46d333a3ffab147ae4f425",
+      "[method]descriptor.stat": "sha256:25fbfc4b8079b136d460429d96bc24468fdcf41cf2be6675a48633b1fb75b579",
+      "[method]descriptor.stat-at": "sha256:61a72b47854229df11fd8fd4b544a00697191be8754a5927abca2c95dbc6645d",
+      "[method]descriptor.symlink-at": "sha256:49a7c82eafc55d8e497b604d5794c912467772f5481241bf2430bf876e1d928f",
+      "[method]descriptor.sync": "sha256:f1e2539efca7b8475d23c30aad2802249dbb8b079ca099b4315c8b1db8feb2dd",
+      "[method]descriptor.sync-data": "sha256:f1e2539efca7b8475d23c30aad2802249dbb8b079ca099b4315c8b1db8feb2dd",
+      "[method]descriptor.unlink-file-at": "sha256:cb81de6847a03cba48fb436660954b05ac1141677f16796930479638b1458fdd",
+      "[method]descriptor.write": "sha256:0024509a723de582dfe97abb28d88292299855e452d90fb3534217411c35f62a",
+      "[method]descriptor.write-via-stream": "sha256:209809f29dfea6f6cc2a2385f4a5c18d1985ba3267fb18506903bd35602c5065",
+      "[method]directory-entry-stream.read-directory-entry": "sha256:c603e1d77237f38fb6f25df31ab6f4ffab7478b1c19e3b4317fc75b5bbfb55a4",
+      "filesystem-error-code": "sha256:b7a9f31432205cf66b7f6726a5e855f9a29561bcdbfae5a11f11077963e78054"
+    },
+    "wasi:io/error": {
+      "[method]error.to-debug-string": "sha256:b7574900fad80d602e7388a1753071fb9067e7e6b1413b6498f486f2496f50c7"
+    },
+    "wasi:io/poll": {
+      "[method]pollable.block": "sha256:bedf628c3d09d4747ddf6304de7f21fd011beeaaaa5872e2b4fbcfe905ad4ea3",
+      "[method]pollable.ready": "sha256:025e428c9e4b3276b8da65955e26be79a2124128f79edda7b56bf6c63e68c484",
+      "poll": "sha256:1cb0ba26997017c60dc4a418b0c497885297ce285f5ac9da1cee0171571a9b9c"
+    },
+    "wasi:io/streams": {
+      "[method]input-stream.blocking-read": "sha256:9782048aa960a8df0e67a8276651455138db57e0a5afdb3e8f78b7828f7f187c",
+      "[method]input-stream.blocking-skip": "sha256:f25290ed3e25b0645eca6edb5ce21938933978c8b7d8a3eafd075406583ef7f0",
+      "[method]input-stream.read": "sha256:9782048aa960a8df0e67a8276651455138db57e0a5afdb3e8f78b7828f7f187c",
+      "[method]input-stream.skip": "sha256:f25290ed3e25b0645eca6edb5ce21938933978c8b7d8a3eafd075406583ef7f0",
+      "[method]input-stream.subscribe": "sha256:abc4ed886dfca8d4fd36c57cf19c7f4c3377e38d1ced9e6333be2f6a751b475d",
+      "[method]output-stream.blocking-flush": "sha256:47906da1db2e5c2604dd37724c50bf1c1e0a15c1fbe8e9544fa5808d25808f54",
+      "[method]output-stream.blocking-splice": "sha256:5d1a5ff61f96ecf247e10236622702d414ba238f3d7fd782b307dda15ac8db63",
+      "[method]output-stream.blocking-write-and-flush": "sha256:5c7d64ad79b17f507157852a2c3379df035cbb459dcb30b8e0611fb03e75f416",
+      "[method]output-stream.blocking-write-zeroes-and-flush": "sha256:0f96b05c9165f8d12af4074a2054d30da7af371fbe13f2543456fbdf782b0900",
+      "[method]output-stream.check-write": "sha256:363913bec753cf8de0ab038f3d237fde27cf6913fe9d873297df7e7a8a54c814",
+      "[method]output-stream.flush": "sha256:47906da1db2e5c2604dd37724c50bf1c1e0a15c1fbe8e9544fa5808d25808f54",
+      "[method]output-stream.splice": "sha256:5d1a5ff61f96ecf247e10236622702d414ba238f3d7fd782b307dda15ac8db63",
+      "[method]output-stream.subscribe": "sha256:e526b2e939a9afcaae9d652004e19214bd02993507d9f19b043066c16fc47dd1",
+      "[method]output-stream.write": "sha256:5c7d64ad79b17f507157852a2c3379df035cbb459dcb30b8e0611fb03e75f416",
+      "[method]output-stream.write-zeroes": "sha256:0f96b05c9165f8d12af4074a2054d30da7af371fbe13f2543456fbdf782b0900"
+    },
+    "wasi:random/insecure": {
+      "get-insecure-random-bytes": "sha256:9186844c7f2b53c90ac23fbe9a10dcfa5b576cf13c1eedff5a78e1431e65daae",
+      "get-insecure-random-u64": "sha256:cad054bafcbb654ac4747365c4193070edc802d696e0046f2c413ca5be697af6"
+    },
+    "wasi:random/insecure-seed": {
+      "insecure-seed": "sha256:395623e12a7f306c87993a7fffbf3d3191925c08565ee72115c0b2935cb7d898"
+    },
+    "wasi:random/random": {
+      "get-random-bytes": "sha256:9186844c7f2b53c90ac23fbe9a10dcfa5b576cf13c1eedff5a78e1431e65daae",
+      "get-random-u64": "sha256:cad054bafcbb654ac4747365c4193070edc802d696e0046f2c413ca5be697af6"
+    }
+  }
+}

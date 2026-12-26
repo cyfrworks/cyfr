@@ -20,6 +20,10 @@ use prima::{Class, Reason, Refusal, b64};
 /// What a bundle's media type begins with, whichever version it is of.
 const BUNDLE: &str = "application/vnd.dev.sigstore.bundle";
 const STATEMENT: &str = "application/vnd.in-toto+json";
+/// What a statement that signs an image says it is. A key signs other
+/// statements of the same image too: how it was built, what a scan found.
+const TYPE: &str = "https://in-toto.io/Statement/v1";
+const SIGNS: &str = "https://sigstore.dev/cosign/sign/v1";
 pub(super) const MAX_BUNDLE_BYTES: usize = 64 * 1024;
 
 const SIGNER_INVALID: Refusal = Refusal::new(
@@ -84,6 +88,11 @@ impl Signer {
         // Only what was signed is read, and it has to be of this release.
         (signed && kind == STATEMENT).then_some(())?;
         let statement = json::read(&payload).ok()?;
+        let says = (
+            text(&statement, "_type")?,
+            text(&statement, "predicateType")?,
+        );
+        (says == (TYPE, SIGNS)).then_some(())?;
         let subjects = statement.get("subject")?.as_list()?;
         let [subject] = subjects else { return None };
         let named = text(subject.get("digest")?, "sha256")?;
@@ -155,12 +164,18 @@ pub(crate) mod tests {
     fn a_release_is_signed_by_the_key_its_namespace_is_held_to_or_not_at_all() {
         let signer = Signer::parse(&signer(7)).unwrap();
         let (digest, other) = (Digest::of(b"manifest"), Digest::of(b"another"));
-        let says = |digest: Digest| {
+        let states = |kind: &str, what: &str, digest: Digest| {
             format!(
-                r#"{{"subject":[{{"digest":{{"sha256":"{}"}}}}]}}"#,
+                r#"{{"_type":"{kind}","predicateType":"{what}","predicate":{{}},
+                    "subject":[{{"digest":{{"sha256":"{}"}}}}]}}"#,
                 digest.hex()
             )
         };
+        let says = |digest| states(TYPE, SIGNS, digest);
+        let twice = says(digest).replace(
+            "[{",
+            &format!(r#"[{{"digest":{{"sha256":"{}"}}}},{{"#, other.hex()),
+        );
         for good in [
             over_bytes(7, digest),
             over_statement(7, STATEMENT, &says(digest)),
@@ -170,24 +185,58 @@ pub(crate) mod tests {
         let certificate = format!(
             r#"{{"mediaType":"{BUNDLE}.v0.3+json","verificationMaterial":{{"certificate":{{"rawBytes":""}}}}}}"#
         );
-        for wrong in [
-            // Another key's, another release's, and of another kind.
-            over_bytes(8, digest),
-            over_bytes(7, other),
-            over_statement(8, STATEMENT, &says(digest)),
-            over_statement(7, STATEMENT, &says(other)),
-            over_statement(7, "text/plain", &says(digest)),
-            over_statement(7, STATEMENT, r#"{"subject":[]}"#),
-            certificate,
-            over_bytes(7, digest).replace(BUNDLE, "application/json"),
-            String::new(),
-            "{}".to_owned(),
+        let build = states(TYPE, "https://slsa.dev/provenance/v1", digest);
+        let scan = states(
+            TYPE,
+            "https://cosign.sigstore.dev/attestation/vuln/v1",
+            digest,
+        );
+        let untyped = states("https://example.org/Statement", SIGNS, digest);
+        let silent = says(digest).replace("predicateType", "predicate_type");
+        for (label, wrong) in [
+            ("another key's", over_bytes(8, digest)),
+            ("another release's", over_bytes(7, other)),
+            (
+                "another key's statement",
+                over_statement(8, STATEMENT, &says(digest)),
+            ),
+            (
+                "a statement of another release",
+                over_statement(7, STATEMENT, &says(other)),
+            ),
+            (
+                "a statement of two releases",
+                over_statement(7, STATEMENT, &twice),
+            ),
+            (
+                "a payload of another kind",
+                over_statement(7, "text/plain", &says(digest)),
+            ),
+            (
+                "a statement of nothing",
+                over_statement(7, STATEMENT, r#"{"subject":[]}"#),
+            ),
+            // The same key's, of this very release, that sign nothing.
+            ("how it was built", over_statement(7, STATEMENT, &build)),
+            ("what a scan found", over_statement(7, STATEMENT, &scan)),
+            (
+                "a statement of another type",
+                over_statement(7, STATEMENT, &untyped),
+            ),
+            (
+                "one that says not what it is",
+                over_statement(7, STATEMENT, &silent),
+            ),
+            ("a certificate alone", certificate),
+            (
+                "no bundle's media type",
+                over_bytes(7, digest).replace(BUNDLE, "application/json"),
+            ),
+            ("nothing", String::new()),
+            ("an empty object", "{}".to_owned()),
         ] {
-            assert_eq!(
-                signer.verify(wrong.as_bytes(), digest),
-                Err(NOT_SIGNED),
-                "{wrong}"
-            );
+            let refused = signer.verify(wrong.as_bytes(), digest) == Err(NOT_SIGNED);
+            assert!(refused, "{label}");
         }
     }
 

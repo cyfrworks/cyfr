@@ -13,10 +13,13 @@
 //! `wit/host.wit` declares them, and those of WASI that a language's standard
 //! library is built on. Its functions are those its WIT describes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::{Class, Reason, Refusal};
+use serde::Deserialize;
 use wasmparser::{Validator, WasmFeatures};
 use wit_parser::decoding::{self, DecodedWasm};
 use wit_parser::{
@@ -35,11 +38,9 @@ pub(crate) const WIT_BOUNDS: crate::bundle::Bounds = crate::bundle::Bounds {
     bytes: 1024 * 1024,
 };
 /// The most a reagent's functions span as their document, which one answer
-/// has whole.
+/// has whole. A type is written out wherever it is used, so a few lines of
+/// WIT can name more than any memory holds.
 pub(crate) const MAX_FUNCTIONS_BYTES: usize = 220 * 1024;
-/// A type is written out wherever it is used, so a few lines of WIT can
-/// name more than any memory holds.
-const MAX_NODES: usize = 50_000;
 /// The most types nested in one another, which is WebAssembly's own bound.
 const MAX_DEPTH: usize = 100;
 
@@ -98,11 +99,25 @@ const REFUSED: [(&str, WasmFeatures); 13] = [
 /// CYFR's own interfaces, the one world a reagent imports from.
 const HOST_WIT: &str = include_str!("../../../wit/host.wit");
 const HOST_WORLD: &str = "reagent";
-/// The packages of WASI 0.2 a reagent may import from. The runner links them
-/// and grants nothing through them: no folder, no variable, no input. It
-/// links `sockets` too and refuses each call of it, so a reagent that means
-/// to use one is told here: `cyfr:host/http` is its one way out.
-const WASI: [&str; 5] = ["cli", "clocks", "filesystem", "io", "random"];
+/// The interfaces of WASI 0.2 a reagent may import: every one the runner
+/// links, each of its functions with what it takes and answers. The runner
+/// grants nothing through them: no folder, no variable, no input. It links
+/// `sockets` too and refuses each call of it, so a reagent that means to use
+/// one is told here: `cyfr:host/http` is its one way out.
+static WASI: LazyLock<Linked> = LazyLock::new(|| {
+    let written: WrittenWasi = serde_json::from_str(include_str!("wasi.json")).unwrap_or_default();
+    written.interfaces
+});
+
+/// Each interface's functions, by `wasi:package/interface` and by name, with
+/// the digest of each one's signature.
+type Linked = BTreeMap<String, BTreeMap<String, Digest>>;
+
+/// `wasi.json`. One that does not read links nothing.
+#[derive(Default, Deserialize)]
+struct WrittenWasi {
+    interfaces: Linked,
+}
 
 /// Valid WebAssembly of the features that are admitted, or why not. What is
 /// invalid without the refused ones and valid with them uses one.
@@ -148,8 +163,8 @@ pub(crate) fn read(bytes: &[u8], wit: &Files) -> Result<Value, Refusal> {
     Ok(functions)
 }
 
-/// Fails unless every import is one the runner links: WASI's, or one of
-/// `wit/host.wit`'s, each function of which is there with the types it is
+/// Fails unless every import is one the runner links: of WASI's interfaces or
+/// of `wit/host.wit`'s, each function of which is there with the types it is
 /// declared with.
 fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
     let mut host = Resolve::default();
@@ -170,7 +185,12 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
         };
         let asked = matches!(key, WorldKey::Interface(_)).then_some(*id);
         let asked = asked.ok_or(IMPORT_REFUSED)?;
-        if is_wasi(resolve, asked) {
+        if let Some(linked) = wasi(resolve, asked) {
+            for (name, function) in &resolve.interfaces[asked].functions {
+                let there = linked.get(name).ok_or(IMPORT_REFUSED)?;
+                let same = spelt(resolve, function)? == *there;
+                same.then_some(()).ok_or(IMPORT_REFUSED)?;
+            }
             continue;
         }
         let at = declared(asked).ok_or(IMPORT_REFUSED)?;
@@ -185,22 +205,45 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
             // A component carries none of its WIT's docs.
             let plain = |(params, result)| (undocumented(&params), undocumented(&result));
             let same = there.kind == function.kind
-                && plain(signature(&host, there)?) == plain(signature(resolve, function)?);
+                && plain(signature(&host, there, &mut Room::new())?)
+                    == plain(signature(resolve, function, &mut Room::new())?);
             same.then_some(()).ok_or(IMPORT_REFUSED)?;
         }
     }
     Ok(())
 }
 
-fn is_wasi(resolve: &Resolve, id: InterfaceId) -> bool {
-    let package = resolve.interfaces[id].package;
-    let package = package.and_then(|id| resolve.packages.get(id));
-    package.is_some_and(|it| {
-        let version = it.name.version.as_ref();
-        it.name.namespace == "wasi"
-            && WASI.contains(&&*it.name.name)
-            && version.is_some_and(|at| (at.major, at.minor) == (0, 2) && at.pre.is_empty())
-    })
+/// What the runner links of the interface `id`, if it is one of WASI 0.2's
+/// that it links: whichever 0.2 a reagent was built for is met by its own.
+fn wasi(resolve: &Resolve, id: InterfaceId) -> Option<&'static BTreeMap<String, Digest>> {
+    let interface = &resolve.interfaces[id];
+    let package = &resolve.packages.get(interface.package?)?.name;
+    let at = package.version.as_ref()?;
+    let is_linked = package.namespace == "wasi" && (at.major, at.minor) == (0, 2);
+    let named = format!("wasi:{}/{}", package.name, interface.name.as_ref()?);
+    (is_linked && at.pre.is_empty())
+        .then(|| WASI.get(&named))
+        .flatten()
+}
+
+/// The digest of what kind of function it is, what it takes and what it
+/// answers, without its docs.
+fn spelt(resolve: &Resolve, function: &Function) -> Result<Digest, Refusal> {
+    let kind = match function.kind {
+        FunctionKind::Freestanding => "function",
+        FunctionKind::Method(_) => "method",
+        FunctionKind::Static(_) => "static",
+        FunctionKind::Constructor(_) => "constructor",
+        // None of WASI 0.2's is asynchronous.
+        _ => return Err(IMPORT_REFUSED),
+    };
+    let (params, result) = signature(resolve, function, &mut Room::new())?;
+    let written = object([
+        ("kind", kind.into()),
+        ("params", undocumented(&params)),
+        ("result", undocumented(&result)),
+    ]);
+    Digest::of_json(&written).map_err(|_| IMPORT_REFUSED)
 }
 
 /// Every package of a WIT folder: the files at its root are one, and each
@@ -244,7 +287,7 @@ type Described = BTreeMap<String, BTreeMap<String, Value>>;
 /// one world, with the docs `described` has of each. Fails at a function the
 /// two do not have alike. A world of `cyfr:host` is never the reagent's.
 fn functions(described: &Resolve, binary: &Resolve, world: WorldId) -> Result<Value, Refusal> {
-    let shipped = exported(binary, world)?;
+    let ships = exports(binary, world)?;
     let ours = |id: WorldId| {
         let package = described.worlds[id].package;
         let package = package.and_then(|id| described.packages.get(id));
@@ -255,16 +298,19 @@ fn functions(described: &Resolve, binary: &Resolve, world: WorldId) -> Result<Va
         .iter()
         .map(|(id, _)| id)
         .filter(|id| ours(*id));
+    // Found by what each exports is called, before a type of any is written
+    // out: a folder can have more worlds than there is room for.
     let mut same = None;
     for id in worlds {
-        let found = exported(described, id)?;
-        if found.keys().eq(shipped.keys()) {
-            same = Some(found);
+        if exports(described, id)? == ships {
+            same = Some(id);
             break;
         }
     }
     const NO_WORLD: &str = "no world of the WIT exports what the reagent does";
     let same = same.ok_or_else(|| mismatch(NO_WORLD))?;
+    let shipped = exported(binary, world, &mut Room::new())?;
+    let same = exported(described, same, &mut Room::new())?;
     let flat =
         |found: Described| -> BTreeMap<String, Value> { found.into_values().flatten().collect() };
     let (described, shipped) = (flat(same), flat(shipped));
@@ -294,20 +340,37 @@ fn mismatch(at: &str) -> Refusal {
     }
 }
 
-fn exported(resolve: &Resolve, world: WorldId) -> Result<Described, Refusal> {
+/// What an export is called in its document.
+fn called(resolve: &Resolve, key: &WorldKey) -> Result<String, Refusal> {
+    match key {
+        WorldKey::Name(name) => Ok(name.clone()),
+        WorldKey::Interface(id) => resolve.id_of(*id).ok_or(WIT_INVALID),
+    }
+}
+
+/// What each function and each interface a world exports is called.
+fn exports(resolve: &Resolve, world: WorldId) -> Result<BTreeSet<String>, Refusal> {
+    let exports = resolve.worlds[world].exports.iter();
+    let named = exports.filter_map(|(key, item)| match item {
+        WorldItem::Function(function) => Some(Ok(function.name.clone())),
+        WorldItem::Interface { .. } => Some(called(resolve, key)),
+        WorldItem::Type { .. } => None,
+    });
+    named.collect()
+}
+
+/// Every function a world exports, within what `room` has left.
+fn exported(resolve: &Resolve, world: WorldId, room: &mut Room) -> Result<Described, Refusal> {
     let mut exports = Described::new();
     for (key, item) in &resolve.worlds[world].exports {
         match item {
             WorldItem::Function(function) => {
                 let name = function.name.clone();
-                let entry = entry(resolve, &name, function)?;
+                let entry = entry(resolve, &name, function, room)?;
                 exports.insert(name.clone(), BTreeMap::from([(name, entry)]));
             }
             WorldItem::Interface { id, .. } => {
-                let export = match key {
-                    WorldKey::Name(name) => name.clone(),
-                    WorldKey::Interface(id) => resolve.id_of(*id).ok_or(WIT_INVALID)?,
-                };
+                let export = called(resolve, key)?;
                 let mut held = BTreeMap::new();
                 for (name, function) in &resolve.interfaces[*id].functions {
                     let free = matches!(
@@ -316,7 +379,7 @@ fn exported(resolve: &Resolve, world: WorldId) -> Result<Described, Refusal> {
                     );
                     if free {
                         let name = format!("{export}#{name}");
-                        let entry = entry(resolve, &name, function)?;
+                        let entry = entry(resolve, &name, function, room)?;
                         held.insert(name, entry);
                     }
                 }
@@ -332,10 +395,42 @@ fn docs(docs: &Docs) -> Value {
     docs.contents.as_deref().unwrap_or_default().into()
 }
 
+/// What a document has room for still. All that is written into it is
+/// counted before it is made, at no more than it takes there, so one that
+/// has too much is refused having made no more than fits.
+struct Room {
+    bytes: usize,
+}
+
+impl Room {
+    const fn new() -> Self {
+        Self {
+            bytes: MAX_FUNCTIONS_BYTES,
+        }
+    }
+
+    fn takes(&mut self, bytes: usize) -> Result<(), Refusal> {
+        self.bytes = self.bytes.checked_sub(bytes).ok_or(TOO_LARGE)?;
+        Ok(())
+    }
+
+    /// One thing that has a name and docs, with the words around them.
+    fn named(&mut self, name: &str, docs: &Docs) -> Result<(), Refusal> {
+        const AROUND: usize = r#"{"docs":"","name":""}"#.len();
+        let said = docs.contents.as_ref().map_or(0, String::len);
+        self.takes(AROUND + name.len() + said)
+    }
+}
+
 /// What a function takes and answers.
-fn signature(resolve: &Resolve, function: &Function) -> Result<(Value, Value), Refusal> {
-    let mut writes = Notation { resolve, nodes: 0 };
+fn signature(
+    resolve: &Resolve,
+    function: &Function,
+    room: &mut Room,
+) -> Result<(Value, Value), Refusal> {
+    let mut writes = Notation { resolve, room };
     let params = function.params.iter().map(|param| {
+        writes.room.takes(param.name.len())?;
         let ty = writes.ty(&param.ty, 0)?;
         Ok(object([("name", param.name.as_str().into()), ("type", ty)]))
     });
@@ -344,8 +439,14 @@ fn signature(resolve: &Resolve, function: &Function) -> Result<(Value, Value), R
     Ok((params, result))
 }
 
-fn entry(resolve: &Resolve, name: &str, function: &Function) -> Result<Value, Refusal> {
-    let (params, result) = signature(resolve, function)?;
+fn entry(
+    resolve: &Resolve,
+    name: &str,
+    function: &Function,
+    room: &mut Room,
+) -> Result<Value, Refusal> {
+    room.named(name, &function.docs)?;
+    let (params, result) = signature(resolve, function, room)?;
     let formed = |ty: &Value| prima::form::Type::read(ty).is_ok();
     let takes = params.as_list().unwrap_or_default().iter();
     let takes = takes.filter_map(|param| param.get("type")).all(formed);
@@ -362,7 +463,7 @@ fn entry(resolve: &Resolve, name: &str, function: &Function) -> Result<Value, Re
 /// Writes types out: each inline, an alias as what it names.
 struct Notation<'r> {
     resolve: &'r Resolve,
-    nodes: usize,
+    room: &'r mut Room,
 }
 
 impl Notation<'_> {
@@ -371,10 +472,14 @@ impl Notation<'_> {
     }
 
     fn ty(&mut self, ty: &Type, depth: usize) -> Result<Value, Refusal> {
-        self.nodes += 1;
-        if self.nodes > MAX_NODES || depth > MAX_DEPTH {
+        if depth > MAX_DEPTH {
             return Err(TOO_LARGE);
         }
+        if let Type::Id(id) = ty {
+            return self.defined(*id, depth + 1);
+        }
+        // The shortest word there is for one, between its quotes.
+        self.room.takes(r#""u8""#.len())?;
         Ok(match ty {
             Type::Bool => "bool".into(),
             Type::U8 => "u8".into(),
@@ -390,7 +495,7 @@ impl Notation<'_> {
             Type::Char => "char".into(),
             Type::String => "string".into(),
             Type::ErrorContext => "error-context".into(),
-            Type::Id(id) => return self.defined(*id, depth + 1),
+            Type::Id(_) => return Err(WIT_INVALID),
         })
     }
 
@@ -405,8 +510,12 @@ impl Notation<'_> {
             ])
         };
         let label = |name: &str, said: &Docs| object([("name", name.into()), ("docs", docs(said))]);
+        if let TypeDefKind::Type(target) = &of.kind {
+            return self.ty(target, depth);
+        }
+        // The shortest there is of any other.
+        self.room.takes(r#"{"own":""}"#.len() - r#""""#.len())?;
         let (kind, value) = match &of.kind {
-            TypeDefKind::Type(target) => return self.ty(target, depth),
             TypeDefKind::Resource => {
                 let name = of.name.as_deref().unwrap_or_default();
                 ("resource", name.into())
@@ -426,8 +535,11 @@ impl Notation<'_> {
                 let err = self.maybe(of.err.as_ref(), depth)?;
                 ("result", object([("ok", ok), ("err", err)]))
             }
-            TypeDefKind::Record(of) => {
-                let fields = of.fields.iter().map(|field| {
+            TypeDefKind::Record(record) => {
+                self.room
+                    .named(of.name.as_deref().unwrap_or_default(), &of.docs)?;
+                let fields = record.fields.iter().map(|field| {
+                    self.room.named(&field.name, &field.docs)?;
                     Ok(object([
                         ("name", field.name.as_str().into()),
                         ("type", self.ty(&field.ty, depth)?),
@@ -437,8 +549,11 @@ impl Notation<'_> {
                 let fields = fields.collect::<Result<_, Refusal>>()?;
                 ("record", named("fields", fields))
             }
-            TypeDefKind::Variant(of) => {
-                let cases = of.cases.iter().map(|case| {
+            TypeDefKind::Variant(variant) => {
+                self.room
+                    .named(of.name.as_deref().unwrap_or_default(), &of.docs)?;
+                let cases = variant.cases.iter().map(|case| {
+                    self.room.named(&case.name, &case.docs)?;
                     Ok(object([
                         ("name", case.name.as_str().into()),
                         ("type", self.maybe(case.ty.as_ref(), depth)?),
@@ -448,16 +563,36 @@ impl Notation<'_> {
                 let cases = cases.collect::<Result<_, Refusal>>()?;
                 ("variant", named("cases", cases))
             }
-            TypeDefKind::Enum(of) => {
-                let cases = of.cases.iter().map(|case| label(&case.name, &case.docs));
-                ("enum", named("cases", cases.collect()))
+            TypeDefKind::Enum(cases) => {
+                self.room
+                    .named(of.name.as_deref().unwrap_or_default(), &of.docs)?;
+                let cases = cases.cases.iter().map(|case| {
+                    self.room.named(&case.name, &case.docs)?;
+                    Ok(label(&case.name, &case.docs))
+                });
+                (
+                    "enum",
+                    named("cases", cases.collect::<Result<_, Refusal>>()?),
+                )
             }
-            TypeDefKind::Flags(of) => {
-                let flags = of.flags.iter().map(|flag| label(&flag.name, &flag.docs));
-                ("flags", named("flags", flags.collect()))
+            TypeDefKind::Flags(flags) => {
+                self.room
+                    .named(of.name.as_deref().unwrap_or_default(), &of.docs)?;
+                let flags = flags.flags.iter().map(|flag| {
+                    self.room.named(&flag.name, &flag.docs)?;
+                    Ok(label(&flag.name, &flag.docs))
+                });
+                (
+                    "flags",
+                    named("flags", flags.collect::<Result<_, Refusal>>()?),
+                )
             }
-            // Neither has a notation, and no engine here admits the first.
-            TypeDefKind::Map(..) | TypeDefKind::FixedLengthList(..) | TypeDefKind::Unknown => {
+            // None of the last three has a notation, and no engine here admits
+            // the first of them.
+            TypeDefKind::Type(_)
+            | TypeDefKind::Map(..)
+            | TypeDefKind::FixedLengthList(..)
+            | TypeDefKind::Unknown => {
                 return Err(WIT_INVALID);
             }
         };
@@ -556,6 +691,181 @@ pub(crate) mod tests {
                 files.insert(name, std::fs::read(entry.path()).unwrap());
             }
         }
+    }
+
+    /// Every interface of WASI 0.2 that the runner's
+    /// `wasmtime_wasi::p2::add_to_linker_async` links, but `sockets`.
+    const LINKED: [&str; 20] = [
+        "wasi:cli/environment",
+        "wasi:cli/exit",
+        "wasi:cli/stderr",
+        "wasi:cli/stdin",
+        "wasi:cli/stdout",
+        "wasi:cli/terminal-input",
+        "wasi:cli/terminal-output",
+        "wasi:cli/terminal-stderr",
+        "wasi:cli/terminal-stdin",
+        "wasi:cli/terminal-stdout",
+        "wasi:clocks/monotonic-clock",
+        "wasi:clocks/wall-clock",
+        "wasi:filesystem/preopens",
+        "wasi:filesystem/types",
+        "wasi:io/error",
+        "wasi:io/poll",
+        "wasi:io/streams",
+        "wasi:random/insecure",
+        "wasi:random/insecure-seed",
+        "wasi:random/random",
+    ];
+
+    /// `wasi.json` is written from the WIT the runner's bindings are made of:
+    /// `WASI_WIT=<wasmtime-wasi's src/p2/wit> cargo test -p compendium --lib
+    /// linked_interface`.
+    #[test]
+    fn every_linked_interface_of_wasi_is_written_down_and_no_other() {
+        const COMMENT: &str = "The interfaces of WASI 0.2 the runner links for a reagent (apps/locus/runner/src/engine.rs, wasmtime_wasi::p2::add_to_linker_async), without sockets: each function with the SHA-256 of its kind, what it takes and what it answers, as crates/compendium/src/component.rs spells them without docs. Its test writes this file from the WIT folder of the wasmtime-wasi that apps/locus/runner/Cargo.lock names: WASI_WIT=<src/p2/wit> cargo test -p compendium --lib linked_interface.";
+        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/wasi.json"));
+        if let Ok(from) = std::env::var("WASI_WIT") {
+            let mut files = Files::new();
+            read_folder(Path::new(&from), "", &mut files);
+            let resolve = folder(&files).unwrap();
+            let mut linked = Linked::new();
+            for (id, interface) in resolve.interfaces.iter() {
+                let package = &resolve.packages[interface.package.unwrap()].name;
+                let name = interface.name.as_deref().unwrap_or_default();
+                let named = format!("{}:{}/{name}", package.namespace, package.name);
+                if LINKED.contains(&&*named) {
+                    let functions = resolve.interfaces[id].functions.iter();
+                    let functions = functions
+                        .map(|(name, function)| (name.clone(), spelt(&resolve, function).unwrap()));
+                    linked.insert(named, functions.collect());
+                }
+            }
+            let written = serde_json::json!({ "comment": COMMENT, "interfaces": linked });
+            let text = serde_json::to_string_pretty(&written).unwrap() + "\n";
+            std::fs::write(path, text).unwrap();
+        }
+        let text = std::fs::read_to_string(path).unwrap();
+        let written: WrittenWasi = serde_json::from_str(&text).unwrap();
+        assert!(written.interfaces.keys().eq(LINKED));
+        assert_eq!(written.interfaces["wasi:io/error"].len(), 1);
+    }
+
+    /// An import of WASI's, in a reagent that exports nothing.
+    fn importing(package: &str, interface: &str) -> Result<(), Refusal> {
+        let (name, version) = package.split_once('@').unwrap();
+        let named = interface.split_whitespace().next().unwrap();
+        let files = Files::from([
+            (
+                "world.wit".to_owned(),
+                format!("package local:asks;\nworld asks {{ import {name}/{named}@{version}; }}\n")
+                    .into_bytes(),
+            ),
+            (
+                "deps/it/it.wit".to_owned(),
+                format!("package {package};\ninterface {interface}\n").into_bytes(),
+            ),
+        ]);
+        read(&component(&files, "asks"), &files).map(drop)
+    }
+
+    #[test]
+    fn an_import_of_wasi_is_one_the_runner_links_with_the_types_it_has() {
+        let environment = "environment { get-environment: func() -> list<tuple<string, string>>; }";
+        let poll = "poll { resource pollable { ready: func() -> bool; block: func(); } }";
+        // Whichever 0.2 it was built for, and as many of its functions as it
+        // uses.
+        for (package, interface) in [
+            ("wasi:cli@0.2.0", environment),
+            ("wasi:cli@0.2.77", environment),
+            ("wasi:io@0.2.6", poll),
+            (
+                "wasi:random@0.2.3",
+                "random { get-random-u64: func() -> u64; }",
+            ),
+        ] {
+            assert_eq!(
+                importing(package, interface),
+                Ok(()),
+                "{package} {interface}"
+            );
+        }
+        for (package, interface) in [
+            ("wasi:cli@0.2.6", "fictional { it: func(); }"),
+            ("wasi:io@0.2.77", "shell { run: func(it: string); }"),
+            (
+                "wasi:cli@0.2.6",
+                "environment { get-environment: func() -> u8; }",
+            ),
+            (
+                "wasi:cli@0.2.6",
+                "environment { get-environment: func(all: bool) -> list<tuple<string, string>>; }",
+            ),
+            ("wasi:cli@0.2.6", "environment { set-environment: func(); }"),
+            (
+                "wasi:io@0.2.6",
+                "poll { resource pollable { ready: static func() -> bool; } }",
+            ),
+            ("wasi:clocks@0.2.6", "timezone { display: func(); }"),
+            ("wasi:sockets@0.2.6", "instance-network { it: func(); }"),
+            ("wasi:http@0.2.6", "types { it: func(); }"),
+            ("wasi:cli@0.3.0", environment),
+            ("wasi:cli@0.2.0-rc", environment),
+            ("other:cli@0.2.0", environment),
+        ] {
+            let refused = importing(package, interface);
+            assert_eq!(refused, Err(IMPORT_REFUSED), "{package} {interface}");
+        }
+    }
+
+    /// A type written out doubles with each line, and so does every function
+    /// that takes it.
+    fn doubling(functions: usize) -> String {
+        let mut text = "record t0 { a: u8 }\n".to_owned();
+        for n in 1..=12 {
+            let before = n - 1;
+            text += &format!("record t{n} {{ a: t{before}, b: t{before} }}\n");
+        }
+        for n in 0..functions {
+            text += &format!("go{n}: func(it: t12);\n");
+        }
+        text
+    }
+
+    #[test]
+    fn a_few_lines_that_name_more_than_there_is_room_for_make_no_more_than_fits() {
+        // No function is past what one may be, and all of them are.
+        let of = |functions| {
+            let text = format!(
+                "package local:wide;\ninterface it {{\n{}}}\nworld wide {{ export it; }}\n",
+                doubling(functions)
+            );
+            assert!(text.len() < 8 * 1024);
+            wit(&text)
+        };
+        let small = of(1);
+        assert_eq!(read(&component(&small, "wide"), &small), Err(TOO_LARGE));
+        for functions in [1, 60] {
+            let resolve = folder(&of(functions)).unwrap();
+            let world = resolve.worlds.iter().find(|(_, it)| it.name == "wide");
+            let mut room = Room::new();
+            let refused = exported(&resolve, world.unwrap().0, &mut room);
+            assert_eq!(refused.map(drop), Err(TOO_LARGE));
+            // It was refused as soon as there was no room for the next.
+            assert!(room.bytes < 1024, "{}", room.bytes);
+        }
+    }
+
+    #[test]
+    fn a_world_that_is_not_the_reagents_is_never_written_out() {
+        // Nothing of the first is what the component exports.
+        let text = format!(
+            "package local:two;\ninterface wide {{\n{}}}\nworld aside {{ export wide; }}\nworld its {{ export plain: func(); }}\n",
+            doubling(60)
+        );
+        let files = wit(&text);
+        let read = read(&component(&files, "its"), &files).unwrap();
+        assert_eq!(read.as_list().unwrap().len(), 1);
     }
 
     #[test]
@@ -699,8 +1009,6 @@ pub(crate) mod tests {
             );
             wit(&text)
         };
-        let linked = wasi("wasi:cli@0.2.6");
-        assert!(read(&component(&linked, "bad"), &linked).is_ok());
         let (sockets, later) = (wasi("wasi:sockets@0.2.6"), wasi("wasi:cli@0.3.0"));
         for files in [own, bare, forged, unheard, newer, sockets, later] {
             let refused = read(&component(&files, "bad"), &files).unwrap_err();
@@ -717,7 +1025,10 @@ pub(crate) mod tests {
         text += "f: func(of: t39);\n}\nworld w { export api; }";
         let resolve = folder(&wit(&text)).unwrap();
         let world = resolve.worlds.iter().next().unwrap().0;
-        assert_eq!(exported(&resolve, world).unwrap_err(), TOO_LARGE);
+        assert_eq!(
+            exported(&resolve, world, &mut Room::new()).unwrap_err(),
+            TOO_LARGE
+        );
     }
 
     #[test]

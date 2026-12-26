@@ -679,7 +679,12 @@ impl Manifest {
         if page.is_some() != (stored_as.kind == EntryKind::Tincture) || !within {
             return Err(INVALID);
         }
+        // A number can be spelt in fewer bytes than its canonical text has,
+        // and it is that text which is stored and read again.
         let canonical = jcs::canonical(&value).map_err(|_| INVALID)?;
+        if canonical.len() > MAX_MANIFEST_BYTES {
+            return Err(TOO_LARGE);
+        }
         Ok(Self {
             entry: stored_as.clone(),
             digest: Digest::of(canonical.as_bytes()),
@@ -949,6 +954,23 @@ mod tests {
         assert!(asks("r", r#"["schedule.create"]"#).is_err());
         assert!(asks("r", r#"["a","a"]"#).is_err());
         assert!(asks("r", r#"["Delete it"]"#).is_err());
+    }
+
+    #[test]
+    fn a_manifest_that_grows_past_its_ceiling_as_it_is_stored_is_refused() {
+        let of = |numbers: usize| {
+            let numbers = vec!["1e15"; numbers].join(",");
+            let text = format!(
+                r#"{{"name":"a","publisher":"local","version":"1.0.0","defaults":{{"a":[{numbers}]}}}}"#
+            );
+            assert!(text.len() < MAX_MANIFEST_BYTES);
+            Manifest::read(&entry("r:local.a:1.0.0"), text.as_bytes())
+        };
+        assert_eq!(of(4_000).map(drop), Err(TOO_LARGE));
+        // What is let in reads back from the text it is stored as.
+        let held = of(3_000).unwrap();
+        let again = Manifest::read(held.entry(), held.canonical().as_bytes()).unwrap();
+        assert_eq!(again.canonical(), held.canonical());
     }
 
     #[test]

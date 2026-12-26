@@ -19,8 +19,8 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::{
-    AthanorId, Class, EntryRef, FrameId, Operation, Reason, Refusal, Revision, ScopeId, ScopeSet,
-    SharedThreadId, ThreadId, ThreadRef,
+    Actor, AthanorId, Class, EntryRef, FrameId, Operation, Reason, Refusal, Revision, ScopeId,
+    ScopeSet, SharedThreadId, ThreadId, ThreadRef,
 };
 use sanctum::{Admitted, Clearance, Flow, FrameBinding, Said, Widening};
 
@@ -29,11 +29,12 @@ use crate::entries::tincture_files;
 use crate::events::FRAME_STATE;
 use crate::manifest::Manifest;
 use crate::ops::FramePut;
-use crate::rows::{CORRUPT, Columns, NOT_FOUND as NO_ENTRY, number, text_or_null};
+use crate::rows::{CORRUPT, Columns, NOT_FOUND as NO_ENTRY, every_version, number, text_or_null};
 use crate::state::{self, Met, REMEMBERED, StateKey};
 use crate::tables::{
-    ADD_PAGE, ADD_STATE, CompendiumTables, DROP_PAGE, DROP_STATE, FIRST_SERVED, PAGE, SERVED,
-    SERVES, SERVES_NO_MORE, SET_STATE, STATE, STATE_AFTER, STATE_GONE, STATE_KEPT,
+    ADD_PAGE, ADD_STATE, CompendiumTables, DROP_PAGE, DROP_STATE, FIRST_SERVED, OPENED_NO_MORE,
+    PAGE, SERVED, SERVED_OF, SERVES, SERVES_NO_MORE, SET_STATE, STATE, STATE_AFTER, STATE_GONE,
+    STATE_KEPT,
 };
 use crate::tincture::rules::{FramePolicy, content_type};
 
@@ -49,7 +50,7 @@ const NOT_SAID: Refusal = Refusal::new(
     Reason::new("write_not_said"),
     "This is not the write that was asked about.",
 );
-const NOT_A_CANVAS: Refusal = Refusal::new(
+pub(crate) const NOT_A_CANVAS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("canvas_needed"),
     "Only a canvas draws a thread.",
@@ -174,10 +175,28 @@ pub enum Writer<'a> {
     Flow(&'a Said),
 }
 
+/// An operation by which a person gives a shared thread another page.
+/// Whoever declares one says what its call sets, and it sets nothing else.
+pub trait SetsPage: Operation {
+    fn sets(args: &Self::Args) -> PageSet<'_>;
+}
+
+/// The page a call sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageSet<'a> {
+    pub thread: SharedThreadId,
+    /// The canvas, at its version or as the one its person runs.
+    pub canvas: &'a EntryRef,
+    /// The revision the page was read at.
+    pub at: Revision,
+}
+
 /// Who gives a shared thread another page.
 #[derive(Clone, Copy)]
-pub enum PageWriter<'a, O: Operation> {
-    /// A person who sits there, by whichever call sets it.
+pub enum PageWriter<'a, O: SetsPage> {
+    /// A person who sits there, by the call that sets this very page. A run
+    /// or a turn that makes the same call is no person: what it says is
+    /// cleared.
     Person(&'a Admitted<O>),
     Flow(&'a Said),
 }
@@ -551,6 +570,30 @@ impl Frames {
         Ok(())
     }
 
+    /// Forgets what the open frames of a tincture that is removed were
+    /// served, and the calls that opened them: each is a frame of nothing
+    /// from then on, whatever comes to be under the same name.
+    pub(crate) fn serves_no_more(
+        tx: &WriteTx<'_>,
+        rows: &impl ScopedTx,
+        entry: &EntryRef,
+    ) -> Result<(), Refusal> {
+        let (home, scope) = (tx.home::<CompendiumTables>(), rows.scope().to_string());
+        let (from, until) = every_version(entry);
+        let of = [
+            ("files_scope", Column::Text(&scope)),
+            ("from", Column::Text(&from)),
+            ("until", Column::Text(&until)),
+        ];
+        let served: Vec<ServedFrame> = home.many(SERVED_OF, of)?;
+        for ServedFrame(frame) in served {
+            let frame = frame.to_string();
+            rows.run(OPENED_NO_MORE, [("frame_id", Column::Text(&frame))])?;
+            home.run(SERVES_NO_MORE, [("frame_id", Column::Text(&frame))])?;
+        }
+        Ok(())
+    }
+
     /// What a binding keeps that rose after `after`, in the order it rose.
     /// From the start, that is every key it has. `binding` is one of `rows`.
     pub fn state(
@@ -675,7 +718,7 @@ impl Frames {
     /// it has at `at`. From then on it needs no member's athanor: its frames
     /// are served this copy, and removing the entry it was copied from
     /// changes nothing there.
-    pub fn copy_page<O: Operation>(
+    pub fn copy_page<O: SetsPage>(
         &self,
         tx: &SharedTx<'_, '_>,
         by: PageWriter<'_, O>,
@@ -759,7 +802,7 @@ pub(crate) fn sent(text: Option<&str>) -> Result<Value, Refusal> {
 }
 
 /// `Frames::copy_page`, with whoever clears what a run or a turn says.
-fn copy_page<O: Operation>(
+fn copy_page<O: SetsPage>(
     tx: &SharedTx<'_, '_>,
     by: PageWriter<'_, O>,
     page: StagedPage,
@@ -776,8 +819,16 @@ fn copy_page<O: Operation>(
         });
     }
     match by {
-        PageWriter::Person(call) if call.person() != tx.person() => return Err(NOT_SAID),
-        PageWriter::Person(_) => {}
+        PageWriter::Person(call) => {
+            let (set, entry) = (O::sets(call.args()), &page.manifest.entry);
+            let theirs = call.actor() == Actor::Person(tx.person())
+                && set.thread == seated(tx.scope())?
+                && set.at == at
+                && (set.canvas == entry || *set.canvas == entry.unversioned());
+            if !theirs {
+                return Err(NOT_SAID);
+            }
+        }
         PageWriter::Flow(said) => {
             let digest = page.digest(seated(tx.scope())?, at)?;
             if let Err(widening) = said_of(said, digest, clears)? {

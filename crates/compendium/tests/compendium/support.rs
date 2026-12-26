@@ -17,7 +17,7 @@ use compendium::ops::{
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
-use compendium::{BUILD_ENDED, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped};
+use compendium::{BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped};
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
     AllowGate, FakeCustody, Inline, NoQuota, Parts, athanor_of, people, person,
@@ -46,19 +46,33 @@ impl Home {
     }
 
     pub fn with(builds: FakeBuilds, custody: &FakeCustody) -> Self {
-        let tasks = Arc::new(Inline::default());
         let parts = Parts {
+            custody: custody.custody(),
+            ..Self::parts()
+        };
+        Self::of(Arc::new(builds), parts)
+    }
+
+    /// What a home is made of, for a test that changes some of it.
+    pub fn parts() -> Parts {
+        Parts {
             catalog: compendium::ops::declare(prima::Catalog::default()),
             entries: Arc::new(Facts),
             fences: Arc::new(Fences),
-            tasks: tasks.clone(),
-            custody: custody.custody(),
             ..Parts::default()
+        }
+    }
+
+    pub fn of(builds: Arc<dyn BuildRunner>, parts: Parts) -> Self {
+        let tasks = Arc::new(Inline::default());
+        let parts = Parts {
+            tasks: tasks.clone(),
+            ..parts
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let quota = Arc::new(NoQuota);
-        let compendium = Compendium::new(sanctum.clone(), Arc::new(builds), quota, Vec::new());
+        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         Self {
             sanctum,
             compendium: Arc::new(compendium),

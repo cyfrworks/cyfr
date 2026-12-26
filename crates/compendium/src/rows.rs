@@ -102,6 +102,13 @@ impl Held {
     }
 }
 
+/// Where every reference to a version of `entry` is, among the references
+/// there are, and no other entry's: from the first up to the second.
+pub(crate) fn every_version(entry: &EntryRef) -> (String, String) {
+    let name = entry.unversioned();
+    (format!("{name}:"), format!("{name};"))
+}
+
 /// `entry` at `version`.
 fn versioned(entry: &str, version: &str) -> Result<EntryRef, StoreError> {
     EntryRef::parse(&format!("{entry}:{version}")).map_err(|_| CORRUPT)
@@ -253,10 +260,18 @@ pub(crate) fn store(
     if origin(rows, &entry)?.is_some() {
         rows.run(TOUCH_ENTRY, at)?;
     } else {
-        let origin = Value::Text(provenance.origin().word());
+        let from = match provenance {
+            Provenance::Forked { from, .. } => Some(from.to_string()),
+            _ => None,
+        };
         rows.run(
             ADD_ENTRY,
-            [at[0], ("origin", origin), ("revision", Value::Integer(1))],
+            [
+                at[0],
+                ("origin", Value::Text(provenance.origin().word())),
+                ("revision", Value::Integer(1)),
+                ("forked_from", text_or_null(from.as_deref())),
+            ],
         )?;
     }
     let from = serde_json::to_string(provenance).map_err(|_| CORRUPT)?;

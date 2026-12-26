@@ -113,8 +113,9 @@ fn member(archive: &mut Vec<u8>, path: &str, kind: u8, bytes: &[u8]) {
             *into = *byte;
         }
     };
-    let name: Vec<u8> = path.bytes().take(NAME).collect();
-    put(0, &name);
+    // As much of it as there is room for, cut between characters.
+    let name = &path[..path.floor_char_boundary(NAME)];
+    put(0, name.as_bytes());
     put(100, b"0000644\0");
     put(108, b"0000000\0");
     put(116, b"0000000\0");
@@ -222,13 +223,19 @@ pub(crate) fn read(archive: &[u8], bounds: Bounds) -> Result<Files, Refusal> {
             b'L' => long = Some(field(bytes, 0, bytes.len())?.to_owned()),
             b'5' => long = None,
             b'0' | 0 => {
-                let (name, prefix) = (field(header, 0, NAME)?, field(header, 345, 155)?);
-                let short = if prefix.is_empty() {
-                    name.to_owned()
-                } else {
-                    format!("{prefix}/{name}")
+                // What an extended header names is the whole of it, and the
+                // name beside it only as much as another writer had room for.
+                let path = match long.take() {
+                    Some(path) => path,
+                    None => {
+                        let (name, prefix) = (field(header, 0, NAME)?, field(header, 345, 155)?);
+                        if prefix.is_empty() {
+                            name.to_owned()
+                        } else {
+                            format!("{prefix}/{name}")
+                        }
+                    }
                 };
-                let path = long.take().unwrap_or(short);
                 let path = path.strip_prefix("./").unwrap_or(&path).to_owned();
                 all += size;
                 if files.len() == bounds.files || all > bounds.bytes {
@@ -272,6 +279,40 @@ mod tests {
     use prima::testkit::vectors;
 
     use super::*;
+
+    #[test]
+    fn a_long_path_of_any_characters_is_read_back_whoever_cut_it() {
+        const ROOM: Bounds = Bounds {
+            files: 4,
+            file_bytes: 16,
+            bytes: 64,
+        };
+        let (long, deep) = (format!("{}é.js", "a".repeat(99)), "é/".repeat(31) + "é.js");
+        let files = self::files([(&long, b"one"), (&deep, b"two")]);
+        let archive = write(&files);
+        assert_eq!(read(&archive, ROOM).unwrap(), files);
+        // The short name of a whole archive is text, for whoever reads it.
+        let named = archive
+            .chunks(BLOCK)
+            .filter(|it| it.get(257..262) == Some(b"ustar"));
+        assert!(named.clone().count() >= 3);
+        assert!(named.clone().all(|header| field(header, 0, NAME).is_ok()));
+
+        // Another writer cuts the name within a character.
+        let mut cut = Vec::new();
+        member(&mut cut, "path", b'x', &long_path(&long));
+        let at = cut.len();
+        member(&mut cut, &long, b'0', b"one");
+        cut[at + 99] = 0xc3;
+        cut[at + 148..at + 156].copy_from_slice(b"        ");
+        let sum: u32 = cut[at..at + BLOCK]
+            .iter()
+            .map(|byte| u32::from(*byte))
+            .sum();
+        cut[at + 148..at + 156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        cut.resize(cut.len() + 2 * BLOCK, 0);
+        assert_eq!(read(&cut, ROOM).unwrap(), self::files([(&long, b"one")]));
+    }
 
     const BOUNDS: Bounds = Bounds {
         files: 4,

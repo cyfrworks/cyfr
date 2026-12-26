@@ -227,11 +227,16 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
     EntryHandlers::activate(&*home.compendium, call)
         .await
         .unwrap();
+    // One of its person's own is made from it, and there is no source that
+    // says so.
+    let made = fork(&home, "r:local.forked", "r:local.mine").await.unwrap();
+    let EntryForkAnswer::Forked { source, .. } = made;
+    assert_eq!(source, None);
     home.heard().await;
 
     // The next release ships a newer version of each.
     let mut shipped = Vec::new();
-    for name in ["left", "chosen", "changed"] {
+    for name in ["left", "chosen", "changed", "forked"] {
         let root = release("entries", name, "1.1.0", defaults);
         shipped.push(Shipped::read(&root, &entry(&format!("r:local.{name}:1.1.0"))).unwrap());
     }
@@ -247,9 +252,9 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
         let grant = arca::testkit::athanor(tx, athanor);
         compendium.seed().follow(&tx.athanor(&grant), filling)
     });
-    assert_eq!(followed.await.unwrap().len(), 3);
+    assert_eq!(followed.await.unwrap().len(), 4);
     let mut stands = Vec::new();
-    for name in ["left", "chosen", "changed"] {
+    for name in ["left", "chosen", "changed", "forked"] {
         let answer = inspect(&home, &format!("r:local.{name}")).await.unwrap();
         let EntryInspectAnswer::Entry {
             active,
@@ -268,7 +273,8 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
         [
             ("1.1.0".to_owned(), None, false),
             ("1.0.0".to_owned(), offered.clone(), false),
-            ("1.0.0".to_owned(), offered, true),
+            ("1.0.0".to_owned(), offered.clone(), true),
+            ("1.0.0".to_owned(), offered, false),
         ]
     );
     let heard = home.heard().await;
@@ -284,6 +290,47 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
         changes.unwrap().value().get("days").unwrap().as_integer(),
         Some(5)
     );
+}
+
+#[tokio::test]
+async fn what_was_changed_is_carried_to_no_version_it_does_not_fit() {
+    let home = Home::new();
+    holds(&home, "kept", "1.0.0", r#","defaults":{"days":3}"#).await;
+    holds(&home, "kept", "2.0.0", r#","defaults":{"days":"three"}"#).await;
+    holds(&home, "kept", "3.0.0", r#","defaults":{"weeks":3}"#).await;
+    holds(&home, "kept", "4.0.0", r#","defaults":{"days":9}"#).await;
+    let choose = async |version: &str, changes: Option<&str>| {
+        let args = EntryActivateArgs {
+            entry: entry(&format!("r:local.kept:{version}")),
+            changes: changes.map(|text| Document::parse(text).unwrap()),
+        };
+        let call = home.admit::<EntryActivate>(args).await;
+        let chosen = EntryHandlers::activate(&*home.compendium, call).await;
+        chosen.map(drop)
+    };
+    choose("1.0.0", Some(r#"{"days":5}"#)).await.unwrap();
+    for version in ["2.0.0", "3.0.0"] {
+        let refused = choose(version, None).await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "changes_do_not_fit", "{version}");
+    }
+    // What ran goes on as it was, until its person says what they want.
+    let stands = async || {
+        let answer = inspect(&home, "r:local.kept").await.unwrap();
+        let EntryInspectAnswer::Entry {
+            active, changes, ..
+        } = answer
+        else {
+            panic!("an entry")
+        };
+        let changes = changes.map(|it| prima::json::write(it.value()));
+        (active.unwrap(), changes)
+    };
+    let changed = Some(r#"{"days":5}"#.to_owned());
+    assert_eq!(stands().await, ("1.0.0".to_owned(), changed.clone()));
+    choose("4.0.0", None).await.unwrap();
+    assert_eq!(stands().await, ("4.0.0".to_owned(), changed));
+    choose("2.0.0", Some("{}")).await.unwrap();
+    assert_eq!(stands().await, ("2.0.0".to_owned(), None));
 }
 
 #[tokio::test]

@@ -30,6 +30,7 @@ export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; cha
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
+  digest?: Digest;
   entry: Entry;
   public?: boolean;
   registry?: Address;
@@ -173,6 +174,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
+        "digest": "Digest",
         "entry": "Entry",
         "public": "Public",
         "registry": "Registry"

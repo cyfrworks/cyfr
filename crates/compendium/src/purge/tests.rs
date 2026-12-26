@@ -13,8 +13,8 @@ use super::*;
 use crate::rows;
 use crate::seed::Shipped;
 use crate::tables::{
-    ADD_ACTIVATION, ADD_LAYOUT, ADD_SOURCE, ADD_STATE, FIRST_SERVED, LAYOUT, SERVES, SOURCE,
-    STATE_AFTER,
+    ADD_ACTIVATION, ADD_LAYOUT, ADD_ORDER, ADD_SOURCE, ADD_STATE, FIRST_SERVED, LAYOUT, ORDERS,
+    SERVES, SOURCE, STATE_AFTER,
 };
 use crate::testkit::seed_folder;
 use crate::version::Provenance;
@@ -119,7 +119,8 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
 }
 
 /// Two athanors hold the same versions, each its own rows and its own
-/// bytes: one is erased whole, a row at a time, and the other keeps them.
+/// bytes, with a frame open and a build ordered for each: one is erased
+/// whole, a row at a time, and the other keeps them.
 #[tokio::test]
 async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
     let Opening { store, cap, .. } =
@@ -159,6 +160,14 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("files_bytes", Value::Integer(bytes as i64)),
                 ];
                 tx.home::<CompendiumTables>().run(SERVES, served)?;
+                let order = [
+                    ("build", Value::Text(&frame)),
+                    ("person", Value::Text("whoever ordered it")),
+                    ("standing", Value::Null),
+                    ("generation", Value::Integer(1)),
+                    ("scope", Value::Text(&scope)),
+                ];
+                tx.home::<CompendiumTables>().run(ADD_ORDER, order)?;
                 Ok::<_, Refusal>(())
             });
             stored.await.unwrap();
@@ -188,10 +197,12 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
             }
             left.push((versions, held));
         }
-        let served: Vec<There> = tx.home::<CompendiumTables>().many(FIRST_SERVED, ())?;
-        Ok::<_, Refusal>((left, served.len()))
+        let home = tx.home::<CompendiumTables>();
+        let served: Vec<There> = home.many(FIRST_SERVED, ())?;
+        let ordered: Vec<There> = home.many(ORDERS, ())?;
+        Ok::<_, Refusal>((left, served.len(), ordered.len()))
     });
-    let expected = (vec![(0, 0), (count, 2 * count)], count);
+    let expected = (vec![(0, 0), (count, 2 * count)], count, count);
     assert_eq!(left.await.unwrap(), expected);
     store.collect().await.unwrap();
     for (of, artifact) in artifacts {

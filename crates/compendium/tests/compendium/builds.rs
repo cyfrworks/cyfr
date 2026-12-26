@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use arca::AthanorRead;
 use compendium::ops::build::{Build, BuildState};
 use compendium::ops::source::Content;
 use compendium::ops::{
@@ -14,14 +15,16 @@ use compendium::ops::{
     BuildValidateArgs, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs,
     SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
+use compendium::ports::Fences;
 use compendium::testkit::FakeBuilds;
 use compendium::{
-    BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Provenance, Toolchain,
+    BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Provenance, Shipped, Toolchain,
 };
 use prima::task::BoxFuture;
 use prima::{Class, Refusal, RunId};
-use sanctum::testing::{FakeCustody, NoQuota, athanor_of, people, person};
-use sanctum::{RawCall, Sanctum};
+use sanctum::testing::{FakeCustody, NoQuota, Parts, athanor_of, people, person};
+use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
+use tokio::sync::Notify;
 
 use crate::seed::{EMPTY_WIT, component};
 use crate::support::{Home, entry, me};
@@ -495,4 +498,195 @@ async fn an_entry_is_not_removed_while_it_is_built() {
     home.tasks.settle().await;
     let call = home.admit::<compendium::ops::EntryRemove>(args).await;
     assert!(home.compendium.entries().remove(call).await.is_ok());
+}
+
+/// Whether a build may go on, as its owner's rows say, but for as many times
+/// as a test says it may not.
+struct Loses(Arc<AtomicUsize>);
+
+impl ExecutionFences for Loses {
+    fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        let less = |times: usize| times.checked_sub(1);
+        let lost = self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, less);
+        Ok(lost.is_err() && Fences.holds(rows, execution)?)
+    }
+}
+
+/// Has the right of whoever ordered it end while a build runs.
+struct Meanwhile(FakeBuilds, Arc<AtomicUsize>, usize);
+
+impl BuildRunner for Meanwhile {
+    fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
+        self.1.store(self.2, Ordering::SeqCst);
+        self.0.run(order)
+    }
+
+    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains()
+    }
+}
+
+async fn remove(home: &Home, named: &str) -> Result<(), Refusal> {
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry(named),
+    };
+    let call = home.admit::<compendium::ops::EntryRemove>(args).await;
+    home.compendium.entries().remove(call).await.map(drop)
+}
+
+/// A right ends before a build begins or while it runs, with a key (which
+/// refuses the build once, and its person's own rows are still theirs) or
+/// with its person (which refuses that too, until they are let in again).
+#[tokio::test]
+async fn a_build_whose_right_ended_ends_and_holds_nobody_up() {
+    for (before, meanwhile) in [(1, 0), (2, 0), (0, 1), (0, 2)] {
+        let lost = Arc::new(AtomicUsize::new(0));
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let made = FakeBuilds::default().builds(of, Ok(output("built")));
+        let parts = Parts {
+            fences: Arc::new(Loses(lost.clone())),
+            ..Home::parts()
+        };
+        let clock = parts.clock.clone();
+        let home = Home::of(Arc::new(Meanwhile(made, lost.clone(), meanwhile)), parts);
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        home.write("r:local.made", 0, &files).await.unwrap();
+
+        // More of them than may be open at once.
+        let mut ordered = Vec::new();
+        for _ in 0..6 {
+            clock.advance_ms(1);
+            ordered.push(compile(&home, "r:local.made", &[]).await.unwrap().build);
+            lost.store(before, Ordering::SeqCst);
+            home.tasks.settle().await;
+            lost.store(0, Ordering::SeqCst);
+        }
+        // Nothing it made is kept, and the entry can go.
+        assert_eq!(stands(&home, "r:local.made").await.1, 0);
+        if before.max(meanwhile) == 1 {
+            let abandoned = BuildState::Refused;
+            let (state, _) = stands(&home, "r:local.made").await;
+            assert!(state.unwrap() == (abandoned, Some("abandoned".to_owned())));
+        }
+        remove(&home, "r:local.made").await.unwrap();
+        // Whoever waits for any of them was told how it ended, once.
+        let heard = home.heard().await;
+        let told: Vec<_> = heard
+            .iter()
+            .map(|(_, said)| said["build"].clone())
+            .collect();
+        assert_eq!(
+            told,
+            ordered.iter().map(RunId::to_string).collect::<Vec<_>>()
+        );
+        for (kind, said) in &heard {
+            assert_eq!(kind, "compendium.build.ended");
+            assert_eq!(said["built"], false);
+        }
+    }
+}
+
+/// Holds back the first build it is given until a test lets it go.
+struct Held(FakeBuilds, AtomicUsize, [Notify; 2]);
+
+impl BuildRunner for Held {
+    fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
+        let is_first = self.1.fetch_add(1, Ordering::SeqCst) == 0;
+        let ran = self.0.run(order);
+        Box::pin(async move {
+            if is_first {
+                self.2[0].notify_one();
+                self.2[1].notified().await;
+            }
+            ran.await
+        })
+    }
+
+    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains()
+    }
+}
+
+/// Of two builds of an entry the one ordered last ends first. The other holds
+/// the entry all the same, and once the entry is gone nothing brings it back.
+#[tokio::test]
+async fn no_build_brings_back_an_entry_that_was_removed() {
+    let of = FakeBuilds::sources(&sources(MANIFEST));
+    let made = FakeBuilds::default().builds(of, Ok(output("built")));
+    let builds = Arc::new(Held(made, AtomicUsize::new(0), Default::default()));
+    let parts = Home::parts();
+    let clock = parts.clock.clone();
+    let home = Home::of(builds.clone(), parts);
+    let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+    home.write("r:local.made", 0, &files).await.unwrap();
+    compile(&home, "r:local.made", &[]).await.unwrap();
+    let [held, goes] = &builds.2;
+    let meanwhile = async {
+        held.notified().await;
+        // The one ordered last is told by when it was.
+        clock.advance_ms(1);
+        compile(&home, "r:local.made", &[]).await.unwrap();
+        assert_eq!(home.tasks.settle().await, ["compendium.build"]);
+        let (last, versions) = stands(&home, "r:local.made").await;
+        assert!(last.unwrap().0 == BuildState::Built && versions == 1);
+        let refused = remove(&home, "r:local.made").await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "entry_building");
+
+        // The first is run again and ends, as the next opening has it, and
+        // the entry goes. What the first came to all along is of nothing.
+        next(&home.sanctum, builds.clone()).start();
+        let ran = home.tasks.settle().await;
+        assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+        remove(&home, "r:local.made").await.unwrap();
+        goes.notify_one();
+    };
+    tokio::join!(home.tasks.settle(), meanwhile);
+    let read = home.read(athanor_of(me()), |compendium, rows| {
+        compendium
+            .entries()
+            .inspect(rows, &entry("r:local.made:1.0.0"))
+    });
+    assert_eq!(read.await.unwrap_err().class, Class::NotFound);
+}
+
+/// A person may have made the very version a release ships. Theirs stays, and
+/// the rest of the release is stored all the same.
+#[tokio::test]
+async fn a_version_of_ones_own_does_not_stop_a_release() {
+    let home = building(Ok(output("built"))).await;
+    compile(&home, "r:local.made", &[]).await.unwrap();
+    home.tasks.settle().await;
+    let athanor = athanor_of(me());
+    let follow = async |shipped: Vec<Shipped>| {
+        let filling = home.compendium.seed().stage(athanor, &shipped).await;
+        let (filling, compendium) = (filling.unwrap(), home.compendium.clone());
+        let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            compendium.seed().follow(&tx.athanor(&grant), filling)
+        });
+        followed.await
+    };
+    let read = |of: &str, named: &str| {
+        let root = crate::seed::release(of, named, "1.0.0", "");
+        Shipped::read(&root, &entry(&format!("r:local.{named}:1.0.0"))).unwrap()
+    };
+    let release = vec![read("next", "made"), read("next", "new")];
+    let stored = follow(release).await.unwrap();
+    let new = compendium::VersionId::of(&entry("r:local.new:1.0.0")).unwrap();
+    assert_eq!(stored, [new]);
+    let held = home.read(athanor, |compendium, rows| {
+        let entries = compendium.entries();
+        let made = entries.inspect(rows, &entry("r:local.made:1.0.0"))?;
+        let artifact = entries
+            .runnable(rows, &entry("r:local.made:1.0.0"))?
+            .artifact;
+        entries.inspect(rows, &entry("r:local.new:1.0.0"))?;
+        Ok((made.provenance, artifact.digest))
+    });
+    let (provenance, artifact) = held.await.unwrap();
+    assert!(matches!(provenance, Provenance::Built { .. }));
+    assert_eq!(artifact, prima::digest::Digest::of(&component("built")));
+    // What a release shipped before is never another thing in the next.
+    let refused = follow(vec![read("other", "new")]).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_immutable");
 }

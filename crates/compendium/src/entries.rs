@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value};
+use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Document};
@@ -18,7 +18,7 @@ use crate::Core;
 use crate::activation::{Active, Follows, Release};
 use crate::bundle::{self, Files};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
-use crate::frames::Binding;
+use crate::frames::{Binding, Frames};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
@@ -48,6 +48,13 @@ const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_exists"),
     "You already have an entry of that name.",
+);
+
+const NOT_ITS_DEFAULTS: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("changes_do_not_fit"),
+    "What you changed of the defaults does not fit this version. Say what they are to be, or nothing \
+     of them.",
 );
 
 /// An entry's one version, as it was stored.
@@ -168,7 +175,10 @@ impl Entries {
             let before = rows::activated(&rows, entry)?;
             let changes = match &op.args().changes {
                 Some(changes) => changed(&held.manifest, changes)?,
-                None => before.as_ref().and_then(|it| it.changes.clone()),
+                None => match before.as_ref().and_then(|it| it.changes.as_deref()) {
+                    Some(changes) => Some(kept(&held.manifest, changes)?),
+                    None => None,
+                },
             };
             let was = before.as_ref().map(|it| &it.active);
             let active = Active::chosen(was, version.version(), Some(changes.is_some()));
@@ -205,7 +215,7 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ALL);
             }
-            remove(&rows, &entry)?;
+            remove(tx, &rows, &entry)?;
             Ok(entry)
         });
         removed.await
@@ -334,24 +344,30 @@ fn changed(manifest: &Manifest, changes: &Document) -> Result<Option<String>, Re
     Ok((text != "{}").then_some(text))
 }
 
+/// What a person changed in another version, held to the defaults of this
+/// one: a version that has no such default, or one of another kind, is not
+/// what they changed.
+fn kept(manifest: &Manifest, changes: &str) -> Result<String, Refusal> {
+    let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
+    manifest.customized(&changes).map_err(|_| NOT_ITS_DEFAULTS)
+}
+
 /// Whether their person made an entry of their own from any version of
 /// `entry`.
 fn was_forked(rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal> {
-    let name = entry.unversioned();
-    // Every reference to a version of it, and no other entry's.
-    let (from, until) = (format!("{name}:"), format!("{name};"));
+    let (from, until) = rows::every_version(entry);
     let span = [("from", Value::Text(&from)), ("until", Value::Text(&until))];
     let forks: Option<rows::Count> = rows.one(FORKS, span)?;
     Ok(forks.is_some_and(|forks| forks.0 > 0))
 }
 
-fn remove(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
+fn remove(tx: &WriteTx<'_>, rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
     let versions = rows::versions(rows, entry)?;
     let has_source = sources::find(rows, entry)?.is_some();
     if versions.is_empty() && !has_source {
         return Err(NOT_FOUND);
     }
-    builds::forget(rows, entry)?;
+    builds::forget(tx, rows, entry)?;
     let name = entry.to_string();
     let at = [("entry", Value::Text(&name))];
     let active = rows::activated(rows, entry)?;
@@ -367,6 +383,7 @@ fn remove(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
     if entry.kind == EntryKind::Tincture {
         let binding = Binding::Tincture(entry.clone()).text();
         rows.run(DROP_BINDING, [("binding", Value::Text(&binding))])?;
+        Frames::serves_no_more(tx, rows, entry)?;
     }
     if !versions.is_empty() {
         let removed = EntryRemoved {

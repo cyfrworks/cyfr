@@ -62,8 +62,8 @@ pub use events::{
     EntryRemoved, FRAME_STATE, LAYOUT,
 };
 pub use frames::{
-    Binding, FrameFile, Frames, Kept, OwnRead, PageCopy, PageWriter, SeatedRead, StagedPage,
-    StateWrite, Writer,
+    Binding, FrameFile, Frames, Kept, OwnRead, PageCopy, PageSet, PageWriter, SeatedRead, SetsPage,
+    StagedPage, StateWrite, Writer,
 };
 pub use layout::Layout;
 pub use manifest::{Canvas, MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Page, Storage, Window};

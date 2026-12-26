@@ -59,7 +59,7 @@ arca::statements! { CompendiumTables;
             ORDER BY w.stored_at DESC, w.version DESC LIMIT 1))
         ORDER BY e.entry LIMIT :most";
     ENTRY = query "SELECT e.origin, e.revision FROM own_compendium_entries e WHERE e.entry = :entry";
-    ADD_ENTRY = insert compendium_entries (entry, origin, revision);
+    ADD_ENTRY = insert compendium_entries (entry, origin, revision, forked_from);
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
@@ -76,8 +76,8 @@ arca::statements! { CompendiumTables;
 
     SOURCE = query "SELECT s.revision, s.files_digest, s.files_bytes, s.forked_from
         FROM own_compendium_sources s WHERE s.entry = :entry";
-    FORKS = query "SELECT count(*) AS n FROM own_compendium_sources s
-        WHERE s.forked_from >= :from AND s.forked_from < :until";
+    FORKS = query "SELECT count(*) AS n FROM own_compendium_entries e
+        WHERE e.forked_from >= :from AND e.forked_from < :until";
     ADD_SOURCE = insert compendium_sources (entry, revision, files_digest, files_holder,
         files_bytes, forked_from);
     SET_SOURCE = update compendium_sources
@@ -96,7 +96,9 @@ arca::statements! { CompendiumTables;
         FROM own_compendium_builds b WHERE b.entry = :entry ORDER BY b.ordered_at DESC, b.build DESC LIMIT 1";
     ENDED_BUILDS = query "SELECT b.build FROM own_compendium_builds b
         WHERE b.entry = :entry AND b.state = 'ended' ORDER BY b.ordered_at DESC, b.build DESC";
-    OPEN_BUILDS = query "SELECT count(*) AS n FROM own_compendium_builds b WHERE b.state <> 'ended'";
+    OPEN_BUILDS = query "SELECT b.build, b.entry, b.version, b.source_revision, b.sources_digest, b.sources_bytes,
+            b.toolchain, b.libraries, b.state, b.generation, b.outcome, b.log_digest, b.log_bytes, b.ordered_by
+        FROM own_compendium_builds b WHERE b.state <> 'ended' ORDER BY b.build";
     HOLDS_BUILD = query "SELECT count(*) AS n FROM own_compendium_builds b
         WHERE b.build = :build AND b.generation = :generation AND b.state <> 'ended'";
     ADD_BUILD = insert compendium_builds (build, entry, version, source_revision, sources_digest,
@@ -105,13 +107,15 @@ arca::statements! { CompendiumTables;
         where "build = :build AND state <> 'ended'";
     END_BUILD = update compendium_builds
         set "state = 'ended', outcome = :outcome, artifact_digest = :artifact_digest, log_digest = :log_digest, log_holder = :log_holder, log_bytes = :log_bytes, ended_at = :ended_at"
-        where "build = :build AND state = 'running'";
+        where "build = :build AND state <> 'ended'";
     DROP_BUILD = delete compendium_builds where "build = :build";
 
     ORDERS = query "SELECT o.build, o.person, o.standing, o.generation FROM compendium_orders o ORDER BY o.build";
-    ADD_ORDER = insert compendium_orders (build, person, standing, generation);
+    HAS_ORDER = query "SELECT count(*) AS n FROM compendium_orders o WHERE o.build = :build";
+    ADD_ORDER = insert compendium_orders (build, person, standing, generation, scope);
     SET_ORDER = update compendium_orders set "generation = :generation" where "build = :build";
     DROP_ORDER = delete compendium_orders where "build = :build";
+    DROP_ORDERS_OF = delete compendium_orders where "scope = :scope";
 
     REGISTRIES = query "SELECT r.document, r.revision FROM own_compendium_registries r";
     ADD_REGISTRIES = insert compendium_registries (document, revision);
@@ -156,6 +160,9 @@ arca::statements! { CompendiumTables;
     FIRST_SERVED = query "SELECT s.frame_id FROM compendium_served s ORDER BY s.frame_id LIMIT 8";
     SERVES_NO_MORE = delete compendium_served where "frame_id = :frame_id";
     SERVES_NONE_OF = delete compendium_served where "files_scope = :files_scope";
+    SERVED_OF = query "SELECT s.frame_id FROM compendium_served s
+        WHERE s.files_scope = :files_scope AND s.entry >= :from AND s.entry < :until";
+    OPENED_NO_MORE = delete compendium_opened where "frame_id = :frame_id";
 }
 
 #[cfg(test)]

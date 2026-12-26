@@ -84,6 +84,17 @@ const TAKEN: Refusal = Refusal::new(
     "The registry has this version already, and it is not this one.",
 );
 
+const NOT_SHOWN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("digest_missing"),
+    "Name the digest of what is to be public, as the first asking answered it.",
+);
+const NOT_AS_SHOWN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("release_changed"),
+    "This is not what you were shown. Look at it again before you publish it.",
+);
+
 /// How long the registry may take over a request, and over one that carries
 /// a layer.
 const SOON_MS: u64 = 30_000;
@@ -308,9 +319,13 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let versions = oci::tags(&list)
             .into_iter()
             .map(|tag| tag.replace('_', "+"));
-        let (releases, others): (Vec<_>, Vec<_>) = versions
-            .filter(is_version)
-            .partition(|it| !it.contains('-'));
+        // What follows a `+` says how it was built, whatever is in it.
+        let is_release = |version: &String| {
+            let ordered = version.split_once('+').map_or(&**version, |(it, _)| it);
+            !ordered.contains('-')
+        };
+        let (releases, others): (Vec<_>, Vec<_>) =
+            versions.filter(is_version).partition(is_release);
         let last = |them: Vec<String>| them.into_iter().max_by(|a, b| compare_versions(a, b));
         last(releases).or(last(others)).ok_or(NOT_THERE)
     }
@@ -603,6 +618,11 @@ pub(crate) async fn publish(
             digest,
             to_sign: place.signer.is_some(),
         }));
+    }
+    // Their yes is to the very release they were shown.
+    let shown = op.args().digest.as_deref().ok_or(NOT_SHOWN)?;
+    if shown != digest.to_string() {
+        return Err(NOT_AS_SHOWN);
     }
     let signature = op.args().signature.clone().map(String::into_bytes);
     if let Some(signer) = &place.signer {

@@ -517,6 +517,11 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "digest": {
+            "maxLength": 71,
+            "minLength": 71,
+            "type": "string"
+          },
           "entry": {
             "maxLength": 200,
             "minLength": 5,

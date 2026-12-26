@@ -12,7 +12,6 @@ use sanctum::testing::{NoQuota, athanor_of, people};
 
 use super::*;
 use crate::bundle::{self, Files};
-use crate::ops::FramePut;
 
 fn home() -> Store {
     opening_with_domains(&clock(), &[sanctum::DOMAIN, crate::DOMAIN]).store
@@ -188,6 +187,26 @@ async fn staged(store: &Store, version: &str) -> StagedPage {
     }
 }
 
+/// What a run or a turn says needs no call, and this one is never made.
+struct NoCall;
+
+impl Operation for NoCall {
+    const NAME: prima::OpName = FramePut::NAME;
+    const DECL: &'static prima::op::OpDecl = FramePut::DECL;
+    type Args = <FramePut as Operation>::Args;
+    type Answer = ();
+
+    fn thread(args: &Self::Args) -> Option<ThreadRef> {
+        args.thread
+    }
+}
+
+impl SetsPage for NoCall {
+    fn sets(_args: &Self::Args) -> PageSet<'_> {
+        unreachable!("nobody makes it")
+    }
+}
+
 #[tokio::test]
 async fn a_shared_threads_page_is_its_own_and_is_replaced_at_the_revision_read() {
     let store = home();
@@ -195,7 +214,7 @@ async fn a_shared_threads_page_is_its_own_and_is_replaced_at_the_revision_read()
         let page = staged(&store, version).await;
         let set = in_thread(&store, move |tx| {
             let said = said(page.digest(thread(), Revision(at))?);
-            let by = PageWriter::<FramePut>::Flow(&said);
+            let by = PageWriter::<NoCall>::Flow(&said);
             copy_page(
                 tx,
                 by,

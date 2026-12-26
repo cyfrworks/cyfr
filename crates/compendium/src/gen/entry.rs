@@ -339,6 +339,12 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct EntryPublishArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub digest: Option<String>,
         pub entry: ::prima::EntryRef,
         #[serde(
             default,
@@ -367,6 +373,9 @@ pub mod entry {
     }
     impl ::prima::op::Bounded for EntryPublishArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.digest {
+                ::prima::op::check_text("digest", value, 71, 71)?;
+            }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             if let Some(value) = &self.registry {
                 ::prima::op::check_text("registry", value, 8, 280)?;
@@ -419,6 +428,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[
+                ("digest", "Digest"),
                 ("entry", "Entry"),
                 ("public", "Public"),
                 ("registry", "Registry"),

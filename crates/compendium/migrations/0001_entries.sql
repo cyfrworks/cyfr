@@ -5,12 +5,14 @@
 -- its person writes entries from and what is built of it; and what its
 -- frames keep.
 
--- An entry, by its reference without a version.
+-- An entry, by its reference without a version. `forked_from` is the version
+-- its person made it from, where they did.
 CREATE TABLE compendium_entries (
-    athanor_id TEXT    NOT NULL,
-    entry      TEXT    NOT NULL,
-    origin     TEXT    NOT NULL CHECK (origin IN ('seed', 'built', 'pulled', 'forked')),
-    revision   INTEGER NOT NULL,
+    athanor_id  TEXT    NOT NULL,
+    entry       TEXT    NOT NULL,
+    origin      TEXT    NOT NULL CHECK (origin IN ('seed', 'built', 'pulled', 'forked')),
+    revision    INTEGER NOT NULL,
+    forked_from TEXT,
     PRIMARY KEY (athanor_id, entry)
 ) STRICT;
 
@@ -87,12 +89,14 @@ CREATE TABLE compendium_builds (
 ) STRICT;
 
 -- The build orders that have not ended, whoever's they are: what the next
--- opening goes on with. Its athanor's own rows say the rest.
+-- opening goes on with. Its athanor's own rows say the rest: `scope` is that
+-- athanor, by which its orders go when it is erased.
 CREATE TABLE compendium_orders (
     build      TEXT    NOT NULL PRIMARY KEY,
     person     TEXT    NOT NULL,
     standing   TEXT,
-    generation INTEGER NOT NULL
+    generation INTEGER NOT NULL,
+    scope      TEXT    NOT NULL
 ) STRICT;
 
 -- The registries an athanor uses and which of its namespaces come from

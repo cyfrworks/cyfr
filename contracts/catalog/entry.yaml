@@ -198,6 +198,9 @@ operations:
         entry: { $ref: "#/$defs/Entry" }
         registry: { $ref: "#/$defs/Address" }
         public: { type: boolean }
+        # With `public`: what the first asking answered, and what is to be
+        # published. A release that is another by now is not.
+        digest: { $ref: "#/$defs/Digest" }
         # A Sigstore bundle over the digest the first asking named.
         signature: { type: string, minLength: 2, maxLength: 65536 }
     answers:
@@ -222,7 +225,7 @@ operations:
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
-      labels: { entry: Entry, registry: Registry, public: Public }
+      labels: { entry: Entry, registry: Registry, public: Public, digest: Digest }
 
   entry.activate:
     summary: Choose the version of a reagent or a tincture that runs.

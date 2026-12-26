@@ -10,7 +10,7 @@ use prima::Refusal;
 use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING, Sanctum};
 
 use crate::Core;
-use crate::tables::{CompendiumTables, SERVES_NONE_OF};
+use crate::tables::{CompendiumTables, DROP_ORDERS_OF, SERVES_NONE_OF};
 
 /// How many rows go in one commit: nobody else writes while they do.
 const BATCH: u32 = 500;
@@ -41,12 +41,15 @@ impl Consumer for Purge {
 }
 
 /// Deletes up to `most` rows of the scope `gone` names. The record comes
-/// again until none is left. What its open frames were served is written
-/// down under each frame's address, and goes with the first of them.
+/// again until none is left. What its open frames were served and the builds
+/// it had ordered are the home's to look up by themselves, and go with the
+/// first of them.
 fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reaction, Refusal> {
     let scope = gone.scope().to_string();
     let of = [("files_scope", Value::Text(&scope))];
-    tx.home::<CompendiumTables>().run(SERVES_NONE_OF, of)?;
+    let home = tx.home::<CompendiumTables>();
+    home.run(SERVES_NONE_OF, of)?;
+    home.run(DROP_ORDERS_OF, [("scope", Value::Text(&scope))])?;
     Ok(match tx.purge(gone).rows::<CompendiumTables>(most)? {
         Purged::More => Reaction::Again,
         Purged::Done => Reaction::Done,

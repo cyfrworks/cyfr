@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use arca::{Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Tx, Value};
+use arca::{Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
 use prima::entry::EntryKind;
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
@@ -16,7 +16,9 @@ use crate::activation::Follows;
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::entries;
 use crate::events::{FRAME_STATE, LAYOUT};
-use crate::frames::{Binding, Frames, Serving, StateWrite, Writer, page, sent, serving};
+use crate::frames::{
+    Binding, Frames, HomeRows, NOT_A_CANVAS, Serving, StateWrite, Writer, page, sent, serving,
+};
 use crate::layout::Layout;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
@@ -683,6 +685,10 @@ impl FrameHandlers for Compendium {
                 }
             };
             let policy = FramePolicy::of(&serving.manifest).ok_or(NOT_FOUND)?;
+            // What draws a thread writes where every canvas of it does.
+            if thread.is_some() && policy.canvas().is_none() {
+                return Err(NOT_A_CANVAS);
+            }
             let session = call.session().ok_or(NO_SESSION)?;
             let frame = NewFrame {
                 entry: policy.entry().clone(),
@@ -795,15 +801,20 @@ impl FrameHandlers for Compendium {
 
 /// The binding of a frame `person` has open, if `thread` is the thread it
 /// draws: the Gate found the caller's seat by what the call named, and the
-/// frame's own row says what it is of.
+/// frame's own row says what it is of. One whose tincture was removed is of
+/// nothing any more.
 fn bound<'x>(
     core: &Core,
-    tx: &impl Tx<'x>,
+    tx: &impl HomeRows<'x>,
     (frame, thread): (FrameId, Option<ThreadRef>),
     person: PersonId,
 ) -> Result<Binding, Refusal> {
     let open = core.sanctum.frames().enter(tx, frame)?;
     let binding = Binding::of(&open);
+    serving(tx, frame).map_err(|why| match why.class {
+        Class::NotFound => NO_FRAME,
+        _ => why,
+    })?;
     (open.person() == person && binding.thread() == thread)
         .then_some(binding)
         .ok_or(NO_FRAME)
