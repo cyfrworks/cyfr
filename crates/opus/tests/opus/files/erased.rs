@@ -6,17 +6,14 @@
 //! else lacks anything for it.
 
 use arca::Delivery;
+use prima::CardId;
 use prima::task::Canceller;
-use prima::{CardId, Seq};
-use sanctum::ops::{
-    AthanorErase, AthanorHandlers, DoorDeny, DoorHandlers, SystemCards, SystemHandlers,
-    SystemSettle,
-};
+use sanctum::ops::{AthanorErase, AthanorHandlers, DoorDeny, DoorHandlers};
 use sanctum::testing::{closes, erase, sweep};
-use sanctum::{Caller, RawSubject};
 
 use super::crash::{Came, Case, left_at};
 use super::*;
+use crate::support::signs;
 
 /// How long the home keeps what nobody reads any more.
 const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
@@ -62,7 +59,7 @@ impl Home {
     /// Lets whoever has the account in no more, which takes every seat of
     /// theirs away.
     async fn denies(&self) {
-        let (admin, first) = (administrator(&self.sanctum).await, self.sanctum.clone());
+        let (admin, first) = (signed_in(&self.sanctum).await.0, self.sanctum.clone());
         let args = json!({ "account": account() });
         let denied = self.sanctum.gate().answer::<DoorDeny>(
             &admin,
@@ -99,7 +96,7 @@ impl Home {
     /// Erases what whoever was let in no more left behind.
     async fn erased(&self) {
         self.clock.advance_ms(KEPT_MS);
-        let admin = administrator(&self.sanctum).await;
+        let admin = signed_in(&self.sanctum).await.0;
         let args = json!({ "account": account() });
         let asks = async |confirmation: Option<CardId>| {
             let (first, again) = (self.sanctum.clone(), self.sanctum.clone());
@@ -120,36 +117,9 @@ impl Home {
         };
         let card = asks(None).await.map(|it| it.answer).unwrap_err();
         let card = card.card().unwrap();
-        self.signs(&admin, card).await;
+        signs(&self.sanctum, &admin, card).await;
         answer(asks(Some(card)).await);
         self.erases().await;
-    }
-
-    /// The administrator signs `card`.
-    async fn signs(&self, admin: &Caller, card: CardId) {
-        let subject = RawSubject(to_raw_value(&json!({})).unwrap().into());
-        let gate = self.sanctum.gate();
-        let grant = gate.open::<SystemCards>(admin, subject).await.unwrap();
-        let cards = SystemHandlers::cards(&*self.sanctum, grant, None::<Seq>).await;
-        let mut cards = cards.unwrap();
-        let shown = loop {
-            let shown = cards.next().await.unwrap().data;
-            if shown.card == card {
-                break shown;
-            }
-        };
-        let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
-        let args = json!({
-            "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
-        });
-        let first = self.sanctum.clone();
-        let settled = gate.answer::<SystemSettle>(
-            admin,
-            RawCall::new(to_raw_value(&args).unwrap().into()),
-            move |call| Box::pin(async move { SystemHandlers::settle(&*first, call).await }),
-            sanctum::unrepeatable,
-        );
-        answer(settled.await);
     }
 }
 

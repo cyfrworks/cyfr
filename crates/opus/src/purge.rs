@@ -11,7 +11,7 @@ use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING, Sanctum};
 
 use crate::tables::{
     CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_LIVE_OF, DROP_SLUGS_OF,
-    DROP_SWEEPS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
+    DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
 };
 
 /// How many rows go in one commit: nobody else writes while they do.
@@ -53,6 +53,7 @@ pub(crate) fn batch<'x>(
         DROP_ATTACHED_OF,
         DROP_USE_OF,
         DROP_COUNTED_OF,
+        DROP_TOOL_ASKS_OF,
         DROP_SWEEPS_OF,
     ] {
         home.run(lists, [("scope", Value::Text(&scope))])?;

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! That nothing of a server is left once its athanor is erased, and nothing
+//! of another's goes.
+
+use std::sync::Arc;
+
+use arca::testkit::{athanor, clock, opening_with_domains};
+use arca::{Lane, Opening, PurgeCap, Reaction, StoreError};
+use prima::ScopeId;
+use sanctum::testing::{athanor_of, numbered, people};
+
+use super::rows::{self, Ask, Definition};
+use super::*;
+use crate::purge::batch;
+
+/// Two people have a server of the same name, each with its own tools and
+/// its own time to be asked. One athanor is erased, a few rows at a time.
+#[tokio::test]
+async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays() {
+    let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
+    let Opening { store, cap, .. } = opening_with_domains(&clock(), &domains);
+    let owners = [0, 1].map(|n| people().seated[n]);
+    let [gone, stays] = owners.map(athanor_of);
+    for (n, person) in owners.into_iter().enumerate() {
+        let id = RunId::mint(1, numbered(n as u64));
+        let filled = store.write(Lane::Normal, move |tx| {
+            let grant = athanor(tx, athanor_of(person));
+            let (rows, home) = (tx.athanor(&grant), tx.home::<OpusTables>());
+            let definition = Definition {
+                name: "github".to_owned(),
+                at: At::Program("tools".to_owned()),
+                patterns: None,
+                call_key: None,
+            };
+            rows::add(&rows, &definition, id)?;
+            let server = rows::server(&rows, "github")?.unwrap();
+            let listed: Vec<_> = (0..7)
+                .map(|n| json::object([("name", format!("t{n}").as_str().into())]))
+                .collect();
+            let listed = listed.iter().map(|tool| (tool, None));
+            let tools = tools::taken(listed, None, &server.reached).unwrap();
+            rows::connected(&rows, &server, &tools, tools::digest_of(&tools))?;
+            let ask = Ask {
+                id,
+                person,
+                revision: 1,
+                used_at: 1,
+                asked_at: None,
+                due_at: Some(1),
+                failed: 0,
+            };
+            rows::add_ask(&home, grant.athanor(), &ask)
+        });
+        filled.await.unwrap();
+    }
+    let cap = Arc::new(cap);
+    let mut batches = 0;
+    loop {
+        let cap = cap.clone();
+        let went = store.write(Lane::Normal, move |tx| {
+            batch(tx, &PurgeCap::mint(&cap, tx, ScopeId::Athanor(gone)), 3)
+        });
+        batches += 1;
+        if went.await.unwrap() == Reaction::Done {
+            break;
+        }
+    }
+    assert!(batches > 2, "{batches}");
+    let left = store.write(Lane::Normal, move |tx| {
+        let left = [gone, stays].map(|of| {
+            let rows = tx.athanor(&athanor(tx, of));
+            let server = rows::server(&rows, "github")?.is_some();
+            let tools = rows::tools_after(&rows, "github", "", 10)?.len();
+            Ok::<_, StoreError>((server, tools))
+        });
+        let due = rows::due(&tx.home::<OpusTables>(), 1, 10)?;
+        let due: Vec<_> = due.into_iter().map(|ask| ask.person).collect();
+        Ok::<_, StoreError>((left, due))
+    });
+    let (left, due) = left.await.unwrap();
+    assert_eq!(left, [Ok((false, 0)), Ok((true, 7))]);
+    assert_eq!(due, [owners[1]]);
+}

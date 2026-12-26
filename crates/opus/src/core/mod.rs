@@ -11,6 +11,7 @@ pub(crate) mod fire;
 mod line;
 pub(crate) mod run;
 pub(crate) mod shape;
+pub(crate) mod tools;
 mod url;
 pub(crate) mod usage;
 
