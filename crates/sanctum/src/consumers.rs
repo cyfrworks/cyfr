@@ -7,9 +7,7 @@
 //!
 //! Whoever owns a kind of record here writes it with the payload that is
 //! declared here for it, in the scope of the athanor the thing is of. A home
-//! is built with a consumer once every kind it hears has an owner that emits
-//! it: `sanctum.entry` is one of every home's, and `sanctum.run` joins them
-//! with the first domain that owes a record of work that ended.
+//! has both consumers, whoever of those owners is there yet.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -19,7 +17,7 @@ use prima::digest::Digest;
 use prima::{Actor, AthanorId, EntryRef, Refusal, RunId, ScopeId, TurnId};
 use serde::{Deserialize, Serialize};
 
-use crate::cards::Withdrawal;
+use crate::cards::{Withdrawal, sessions_of};
 use crate::rows::{CardRow, CardState};
 use crate::tables::{RowsMut, SanctumTables};
 use crate::{Core, Entered, Reactions, Sanctum, deck, frames, vault};
@@ -71,6 +69,17 @@ pub struct RunEnded {
 pub struct ProgramSessionEnded {
     /// Its owner's own id for it.
     pub session: String,
+    /// The version of its program that ended with it, where it was the last
+    /// session of that version and no other is ever opened of it. What a
+    /// program is shown is shown to a version, which its sessions share.
+    pub over: Option<ProgramVersion>,
+}
+
+/// A program at one version, as a `Reader::Session` names both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramVersion {
+    pub server: String,
+    pub epoch: u64,
 }
 
 /// What a `TURN_ENDED` record says.
@@ -165,22 +174,8 @@ impl Consumer for EntryChanges {
 /// ended, and leaves the ones that were left for their person. What was
 /// disclosed to it is read by nobody any more, so a replaced credential's
 /// envelope goes with the last disclosure that was of it.
-#[cfg_attr(
-    not(feature = "testkit"),
-    expect(
-        dead_code,
-        reason = "no home is built with a consumer of what nobody emits"
-    )
-)]
 pub(crate) struct EndedWork(Arc<Core>);
 
-#[cfg_attr(
-    not(feature = "testkit"),
-    expect(
-        dead_code,
-        reason = "no home is built with a consumer of what nobody emits"
-    )
-)]
 impl EndedWork {
     pub(crate) fn of(sanctum: &Sanctum) -> Self {
         Self(sanctum.core.clone())
@@ -210,20 +205,24 @@ impl Consumer for EndedWork {
                 id: run,
                 principal: person,
             };
-            (Some(asker), format!("run:{run}"))
+            (Some(asker), Some(format!("run:{run}")))
         } else if record.is(TURN_ENDED) {
             let TurnEnded { turn } = record.read()?;
             let asker = Actor::Turn { id: turn, person };
-            (Some(asker), format!("turn:{turn}"))
+            (Some(asker), Some(format!("turn:{turn}")))
         } else {
-            // It asks as the run or the turn it is of, and reads as itself.
-            let ProgramSessionEnded { session } = record.read()?;
-            (None, format!("session:{session}"))
+            // It asks as the run or the turn it is of, and reads as its
+            // program's version does.
+            let ProgramSessionEnded { over, .. } = record.read()?;
+            let over = over.map(|it| sessions_of(athanor.id, &it.server, it.epoch));
+            (None, over)
         };
         if let Some(asker) = asker {
             deck::withdraw(&self.0, tx, asker, Withdrawal::AskerEnded)?;
         }
-        forget(&rows, athanor.id, &reader)?;
+        if let Some(reader) = reader {
+            forget(&rows, athanor.id, &reader)?;
+        }
         Ok(Reaction::Done)
     }
 }

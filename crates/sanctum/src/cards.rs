@@ -207,15 +207,21 @@ pub(crate) struct Disclosure {
     to: Reader,
 }
 
+/// The sessions of a program at one version, whichever opening of the home had
+/// them and whichever start of their service. What each of those was shown is
+/// written down under a name that begins with this one.
+pub(crate) fn sessions_of(athanor: AthanorId, server: &str, epoch: u64) -> String {
+    format!("session:{athanor}:{server}:{epoch}")
+}
+
 /// Who a disclosure is to, as its row names them and as whoever masks what
 /// they write finds it by.
 pub(crate) fn recipient(to: &Reader) -> String {
     match to {
         Reader::Attempt { run, attempt } => format!("run:{run}:{}", attempt.get()),
         Reader::Session(owner) => {
-            let (athanor, server) = (owner.athanor, &owner.server);
-            let (generation, epoch, boot) = (owner.generation, owner.epoch, &owner.boot);
-            format!("session:{athanor}:{generation}:{epoch}:{boot}:{server}")
+            let version = sessions_of(owner.athanor, &owner.server, owner.epoch);
+            format!("{version}:{}:{}", owner.generation, owner.boot)
         }
     }
 }

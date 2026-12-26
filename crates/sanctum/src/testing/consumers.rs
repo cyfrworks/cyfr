@@ -4,20 +4,10 @@
 //! Sanctum's consumers of others' records, in a test's home whose other
 //! domain emits them.
 
-use arca::Consumer;
-
 use super::*;
+use crate::cards::recipient;
 use crate::consumers::{EndedWork, EntryChanges};
 use crate::rows::DisclosureRow;
-
-/// Sanctum's own domain with every consumer it has, for a home one of whose
-/// domains emits what they hear (`Parts::own`).
-pub const HEARING: DomainSpec = crate::DOMAIN.consuming(&[
-    FrameCalls::SPEC,
-    crate::purge::Purge::SPEC,
-    EntryChanges::SPEC,
-    EndedWork::SPEC,
-]);
 
 /// Hands `sanctum.entry` the next record it is owed.
 pub async fn entry_changed(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
@@ -35,10 +25,10 @@ pub async fn work_ended(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError>
 pub async fn shown_to(
     sanctum: &Sanctum,
     person: PersonId,
-    reader: &str,
+    reader: &Reader,
     (entry, revision): (EntryId, u64),
 ) {
-    let (core, recipient) = (sanctum.core.clone(), reader.to_owned());
+    let (core, recipient) = (sanctum.core.clone(), recipient(reader));
     let written = sanctum.core.store.write(Lane::Normal, move |tx| {
         let rows = core.rows_mut(tx);
         let athanor = rows.athanor_of(person)?.ok_or(ABSENT)?.id;
