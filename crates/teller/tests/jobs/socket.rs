@@ -248,6 +248,25 @@ fn a_message_is_asked_for_within_30_seconds() {
     });
 }
 
+/// The home was opened again since: what the old opening still holds open
+/// is given no token.
+#[test]
+fn a_message_of_an_opening_that_ended_is_not_sent() {
+    run(async {
+        let authority = Authority::new();
+        let server = platform(&authority, |mut stream| async move {
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let mut client = opened(&rig).await;
+        rig.open(2).await;
+        client.say(Flow::Inject).await;
+        assert_eq!(client.hear_refusal().await, TellerRefusal::StaleGeneration);
+        assert!(server.did.await.unwrap().1, "not a byte of it was sent");
+    });
+}
+
 /// Its status is all that is told of an answer that opens nothing.
 #[test]
 fn a_platform_that_does_not_open_says_why() {
