@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 use crate::Core;
+use crate::authority::StandingKind;
 use crate::device::unlock::Ticket;
 use crate::devices;
 use crate::entropy;
@@ -40,7 +41,9 @@ use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::live::whose;
 use crate::ports::DirectoryTransport;
 use crate::rates::{Client, Kind, Tried};
-use crate::rows::{AthanorRow, AthanorState, DeviceState, Door, PersonRow, SessionRow};
+use crate::rows::{
+    AthanorRow, AthanorState, DeviceState, Door, PersonRow, SessionRow, StandingRow, StandingState,
+};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut};
 
@@ -590,8 +593,23 @@ pub(crate) fn unpaused(rows: &Rows<'_, '_>, person: PersonId) -> Result<(), Refu
 }
 
 /// Whether a session of `person`'s that goes on at `now`, or a device of
-/// theirs, is at an address others reach.
+/// theirs, is at an address others reach, or something acts for them that
+/// is reached from outside: a key, a chat or a webhook. A schedule and a
+/// feed act from the home itself.
 fn is_reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<bool, Refusal> {
+    let reached = |row: &StandingRow| {
+        let kind = [
+            StandingKind::Key,
+            StandingKind::Channel,
+            StandingKind::Webhook,
+        ];
+        row.state == StandingState::Active && kind.contains(&row.kind)
+    };
+    if let Some(athanor) = rows.athanor_of(person)?
+        && rows.standings_of(athanor.id)?.iter().any(reached)
+    {
+        return Ok(true);
+    }
     for session in rows.sessions_of(person)? {
         let at = Home::parse(&session.address);
         if now < session.expires_at && at.is_none_or(|home| !local(&home)) {
@@ -634,8 +652,9 @@ async fn follow(core: &Arc<Core>, person: &PersonRow) -> Result<(), Refusal> {
     }
 }
 
-/// Reads once the log of every account a session or a device goes on for,
-/// one after another and each once, however many they have. Trouble with one
+/// Reads once the log of every account a session, a device or a standing
+/// that acts goes on for, one after another and each once, however many
+/// they have. Trouble with one
 /// keeps none of the others from being read.
 pub(crate) async fn follow_all(core: &Arc<Core>) -> Result<(), Refusal> {
     let held = core.clone();

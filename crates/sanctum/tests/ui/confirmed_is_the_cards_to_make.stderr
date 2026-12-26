@@ -6,4 +6,4 @@ error: cannot construct `Confirmed<'_>` with struct literal syntax due to privat
    |                 |
    |                 private field
    |
-   = note: ...and other private fields `call`, `said` and `used_in` that were not provided
+   = note: ...and other private fields `call`, `resource`, `details` and `used_in` that were not provided

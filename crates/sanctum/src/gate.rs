@@ -13,7 +13,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::json;
-use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
+use prima::op::{Bounded, IdempotencyKey, Misread, Reduces, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
@@ -725,6 +725,10 @@ pub(crate) struct Basis {
     pub(crate) session: Option<Session>,
     pub(crate) device: Option<Connection>,
     pub(crate) execution: Option<Execution>,
+    /// Whether it is a right to something that only takes authority away.
+    /// Whoever is paused while their account cannot be read still has that:
+    /// nothing keeps a person from ending what is theirs.
+    pub(crate) reduces: bool,
 }
 
 impl Basis {
@@ -875,14 +879,10 @@ pub(crate) trait Judge:
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
-    /// Whether `person`, who acts as `actor`, is let ask for what is the
-    /// home's own (`Admitted::administers`).
-    fn administers(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        actor: Actor,
-    ) -> Result<bool, Refusal>;
+    /// Whether whoever was `found` is let ask for what is the home's own
+    /// (`Admitted::administers`): their person, and the standing they act
+    /// by or were started by.
+    fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal>;
 
     /// Whether what `basis` stood on still stands, as `rows` have it: the
     /// rows it was found by, and its session's own. That its owner holds an
@@ -934,12 +934,19 @@ impl Core {
     /// What `caller`'s right stands on, which is so in `tx`: the rows that
     /// were found there, the session it calls in and the attempt or the
     /// step it is.
-    fn stands(&self, tx: &ReadTx<'_>, caller: &Caller, found: Found) -> Result<Basis, Refusal> {
+    fn stands(
+        &self,
+        tx: &ReadTx<'_>,
+        caller: &Caller,
+        found: Found,
+        reduces: Reduces,
+    ) -> Result<Basis, Refusal> {
         let basis = Basis {
             found,
             session: caller.session().cloned(),
             device: caller.device().cloned(),
             execution: caller.execution(),
+            reduces: reduces == Reduces::Yes,
         };
         self.enter(tx, &basis).map(drop)?;
         Ok(basis)
@@ -961,6 +968,7 @@ impl Core {
             session: None,
             device: None,
             execution: Some(claim),
+            reduces: false,
         })
     }
 
@@ -1147,7 +1155,8 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
-            let basis = core.stands(tx, &asked.caller, found)?;
+            let reduces = O::DECL.reduces_authority;
+            let basis = core.stands(tx, &asked.caller, found, reduces)?;
             room(&core, tx, O::DECL, &asked)?;
             Ok::<_, Refusal>(basis)
         });
@@ -1296,7 +1305,7 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.open(&core, tx, S::DECL, &asked)?;
-            core.stands(tx, &asked.caller, found)
+            core.stands(tx, &asked.caller, found, Reduces::No)
         });
         let basis = found.await?;
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
@@ -1436,12 +1445,13 @@ impl<O: Operation> Admitted<O> {
     /// Whether the caller administers the home, as `tx` has it, if the right
     /// still stands there: whether what is the home's own is theirs to ask
     /// for. A key and a chat of an administrator's do not, whatever their
-    /// person may. It says nothing of anyone else, and it is asked again in
+    /// person may, and neither does a run or a turn that one of them
+    /// started. It says nothing of anyone else, and it is asked again in
     /// each transaction that goes by it.
     pub fn administers<'x>(&self, tx: &impl Tx<'x>) -> Result<bool, Refusal> {
         drop(self.enter(tx)?);
         let judge = &self.core.judge;
-        judge.administers(&self.core.rows(tx), self.person(), self.actor())
+        judge.administers(&self.core.rows(tx), &self.admission.basis.found)
     }
 
     /// The caller's seat in an open shared thread, if they have one in `tx`

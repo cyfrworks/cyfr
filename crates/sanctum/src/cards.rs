@@ -8,7 +8,7 @@
 //! `system.settle`, and which surface may give which verdict is decided
 //! here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -279,8 +279,10 @@ pub struct Confirmed<'x> {
     /// The call it was signed for: its operation, and the digest of its
     /// arguments.
     pub(crate) call: (OpName, Digest),
-    /// Every text its person was shown before they signed.
-    pub(crate) said: BTreeSet<String>,
+    /// What its person was shown before they signed: what the change is of,
+    /// and each detail under the name of the argument it is of.
+    pub(crate) resource: Option<String>,
+    pub(crate) details: BTreeMap<String, Detail>,
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
@@ -300,33 +302,6 @@ impl Confirmed<'_> {
     pub fn digest(&self) -> Digest {
         self.digest
     }
-}
-
-/// Every text `preview` shows. An item of a list that is an object is shown
-/// as it is written, so its members' texts are among them.
-pub(crate) fn said_on(preview: &Preview) -> BTreeSet<String> {
-    let mut said = BTreeSet::new();
-    let mut waiting = Vec::new();
-    for detail in preview.details.values() {
-        match detail {
-            Detail::Text(text) => drop(said.insert(text.clone())),
-            Detail::List(items) => waiting.extend(items.iter().map(|item| {
-                let written = json::read(item.as_bytes());
-                written.unwrap_or_else(|_| Value::Text(item.clone()))
-            })),
-        }
-    }
-    while let Some(value) = waiting.pop() {
-        match value {
-            Value::Text(text) => drop(said.insert(text)),
-            Value::List(items) => waiting.extend(items),
-            Value::Object(members) => {
-                waiting.extend(members.iter().map(|(_, value)| value.clone()));
-            }
-            Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {}
-        }
-    }
-    said
 }
 
 /// A server of tools its person connected, as they signed for it: one a
@@ -709,10 +684,13 @@ impl Cards {
     /// were shown with it, in the commit that keeps it: a tool server the one
     /// that is attached to its requests, a program what its environment
     /// holds. `signed` is that call's own signature, under the table's row
-    /// `program_definition`, and nothing is given that it did not show: what
-    /// is given it by its name, each credential by its id, and a server's
-    /// address as it is spelt. Each credential is the person's own, and one
-    /// that may be used so.
+    /// `program_definition` and for a thing of the definition's kind: a
+    /// server's defines no program. Nothing is given that it did not show
+    /// as it showed it: the thing is the one its card is of, a server's
+    /// credential is the one shown with its address as that is spelt, and
+    /// each credential of a program goes with the field shown beside it. A
+    /// credential that has one value needs no field named. Each credential
+    /// is the person's own, and one that may be used so.
     ///
     /// It takes the place of whatever the same server or program was given
     /// before, also where nothing is given with it. Its person finds each
@@ -807,16 +785,12 @@ impl Cards {
 }
 
 /// The athanor of `owner`, whose own person acts there. Whoever visits it by
-/// a share is given nothing of its owner's vault.
+/// a share is given nothing of its owner's vault, and is told what anyone
+/// is of a definition that was given nothing.
 fn own(owner: &AthanorGrant<'_>) -> Result<AthanorId, Refusal> {
-    const NOT_ITS_PERSON: Refusal = Refusal::new(
-        Class::Forbidden,
-        Reason::new("definition_not_its_person"),
-        "Only its person can do this.",
-    );
     match owner.access() {
         Access::Own => Ok(owner.athanor()),
-        Access::Share => Err(NOT_ITS_PERSON),
+        Access::Share => Err(deck::NOT_CONFIRMED),
     }
 }
 
