@@ -475,6 +475,20 @@ func TestANodeThatStopsEndsWhatAnOperatorHasUnderWay(t *testing.T) {
 	}
 }
 
+// group is where the kernel puts the home's process.
+func (n node) group(home hosttest.Home) string {
+	n.T.Helper()
+	text, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", n.ask(home.Host, "/").PID))
+	if err != nil {
+		n.T.Fatal(err)
+	}
+	group := filepath.Join("/sys/fs/cgroup", strings.TrimPrefix(strings.TrimSpace(string(text)), "0::"))
+	if filepath.Base(group) != "cyfrd" || filepath.Base(filepath.Dir(group)) != home.ID {
+		n.T.Fatalf("the home's process is in %s", group)
+	}
+	return group
+}
+
 // What cannot be taken away of a home's groups is no clean end, and is not in
 // the next one's way once it is gone.
 func TestAGroupThatDoesNotGoIsSaid(t *testing.T) {
@@ -484,11 +498,7 @@ func TestAGroupThatDoesNotGoIsSaid(t *testing.T) {
 		t.Skip("no process has a group here")
 	}
 	home := n.Homes[0]
-	text, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", n.ask(home.Host, "/").PID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	group := filepath.Join("/sys/fs/cgroup", strings.TrimPrefix(strings.TrimSpace(string(text)), "0::"))
+	group := n.group(home)
 	// Hold the old cgroup's inode so it cannot be reused for the new group.
 	old, err := os.Open(group)
 	if err != nil {
@@ -525,6 +535,62 @@ func TestAGroupThatDoesNotGoIsSaid(t *testing.T) {
 	left := filepath.Join(filepath.Dir(filepath.Dir(group)), other.Homes[0].ID)
 	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("its group %s: got %v, want it gone", left, err)
+	}
+}
+
+func TestAHomeKeepsItsRowUntilItsGroupIsGone(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	if !n.Grouped {
+		t.Skip("no process has a group here")
+	}
+	home := n.Homes[0]
+	group := n.group(home)
+	parent := filepath.Dir(group)
+	inside := filepath.Join(group, "inside")
+	beside := filepath.Join(parent, "inside")
+	t.Cleanup(func() {
+		for _, path := range []string{inside, beside, group, parent} {
+			_ = os.Remove(path)
+		}
+	})
+	if err := os.Mkdir(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), group) {
+		t.Fatalf("it closed with %v", err)
+	}
+	blocked := func(path string) {
+		t.Helper()
+		if err := n.Remove(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("it was removed with %v", err)
+		}
+		if row := n.Rows()[home.ID]; row.State != store.Removed {
+			t.Errorf("its row is %+v", row)
+		}
+		if _, err := os.Stat(home.Folder); err != nil {
+			t.Errorf("its folder: %v", err)
+		}
+	}
+	blocked(group)
+	if err := os.Remove(inside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(beside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blocked(parent)
+	if err := os.Remove(beside); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Remove(t.Context(), home.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := n.Rows()[home.ID]; present {
+		t.Error("its row is there still")
+	}
+	if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its group: got %v, want it gone", err)
 	}
 }
 
