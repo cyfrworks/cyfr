@@ -549,10 +549,12 @@ impl Cards {
         self.core.judge.line(&self.core, tx, line)
     }
 
-    /// Whether its person allowed once what `by` asked about at `fence`
-    /// under `number`, and it can be used no more: it was, or its time is up.
+    /// Whether its person allowed what `by` asked about at `fence` under
+    /// `number`, and that number lets nothing on by itself any more. A yes to
+    /// one use was used, or its time is up. A yes for good is a standing
+    /// answer, which `check` finds under any number for as long as it stands.
     ///
-    /// `check` refuses that number from then on, as it does one that was
+    /// Once none stands `check` refuses that number, as it does one that was
     /// refused, and this alone tells the two apart. The same thing again is
     /// another question, for another number; what was refused stays so.
     pub fn is_used_up<'x>(

@@ -55,6 +55,9 @@ pub(crate) struct Sent<'a> {
     pub(crate) most: usize,
     /// When it is waited for no longer.
     pub(crate) until: Instant,
+    /// Whether it uses a tool, which whoever carries it may have to be let
+    /// to as it leaves.
+    pub(crate) is_use: bool,
 }
 
 /// What came back for a message.

@@ -131,7 +131,7 @@ impl Home {
 
     /// A home whose `github` is reached with an account whose token ends in
     /// an hour, and offers `get`.
-    async fn with_an_account() -> (Self, Caller) {
+    pub(super) async fn with_an_account() -> (Self, Caller) {
         let (home, who) = Self::live().await;
         let client = json!({
             "entry": CLIENT, "revision": 1, "name": "Example app", "kind": "oauth_client",
@@ -175,6 +175,11 @@ impl Home {
             _ => panic!("nothing else is asked of it"),
         });
         did.collect()
+    }
+
+    /// The account's token is renewed, for an hour from now.
+    pub(super) fn renewed_for_an_hour(&self) {
+        self.renews(granted("tokens 2", self.now() + 60 * MINUTE_MS));
     }
 
     /// The provider is found for one renewal, which comes to `answer`.

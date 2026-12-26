@@ -476,6 +476,19 @@ async fn a_yes_that_is_used_up_is_no_no() {
         home.asked_and(&me, line(3), "deny").await;
         assert_eq!(refused(home.checks(line(3)).await), "line_denied");
         assert!(!is_used_up(3).await, "{on}: it was refused");
+
+        // For good it is the standing answer that lets it on, under whichever
+        // number it is asked about, until that is taken back.
+        home.asked_and(&me, line(4), "allow_always").await;
+        assert!(is_used_up(4).await, "{on}: it is a standing answer");
+        assert!(is_allowed(&home.checks(line(5)).await), "{on}");
+        assert!(!is_used_up(5).await, "{on}: nobody was asked");
+        for stands in home.stands(&me).await {
+            answer(home.forget(&me, stands["answer"].as_str().unwrap()).await);
+        }
+        let again = asked_card(home.checks(line(5)).await);
+        answer(home.says(&me, again, "deny").await);
+        assert!(!is_used_up(5).await, "{on}: it was refused");
     }
 }
 

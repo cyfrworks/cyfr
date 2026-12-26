@@ -79,6 +79,8 @@ pub(crate) struct Post {
     pub(crate) most: usize,
     /// When it is waited for no longer.
     pub(crate) until: Instant,
+    /// Whether it uses a tool.
+    pub(crate) is_use: bool,
 }
 
 /// What lets the requests to one server out of the home.
@@ -197,6 +199,7 @@ impl<P: Posts> Http<P> {
             body: sent.text.into_bytes(),
             most: sent.most,
             until: sent.until,
+            is_use: sent.is_use,
         });
         let of = posted.await.map_err(|why| match why.class {
             Class::Uncertain => Unanswered::Lost(TROUBLED),

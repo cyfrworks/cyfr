@@ -6,6 +6,7 @@
 //! asked again.
 
 use super::*;
+use crate::support::settles;
 
 /// `server` as it is made anew, with `command`.
 fn with_command(command: &str) -> Value {
@@ -60,12 +61,16 @@ impl Home {
 
     /// Uses its tool as somebody allowed it, by that declaration.
     async fn uses_as(&self, declared: &str) -> Result<Value, GateRejection> {
+        self.uses_by(&self.who, declared).await
+    }
+
+    async fn uses_by(&self, who: &Caller, declared: &str) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let args = json!({
             "server": "mine", "tool": "echo", "arguments": {}, "declared": declared
         });
         let answered = self.sanctum.gate().answer::<ToolserverCall>(
-            &self.who,
+            who,
             raw(&args),
             |call| Box::pin(async move { ToolserverHandlers::call(&*first, call).await }),
             sanctum::unrepeatable,
@@ -231,4 +236,41 @@ async fn what_comes_of_an_asking_is_not_kept_of_a_program_changed_meanwhile() {
             assert_eq!(home.mine().await, ("connected".to_owned(), 1));
         }
     }
+}
+
+/// A yes to one use is used by the use that is handed to the program. None is
+/// while the program does not start, and one that stopped before it was handed
+/// anything is started again on the same yes.
+#[tokio::test]
+async fn a_yes_to_one_use_waits_for_the_program_to_take_it() {
+    // One whose Gate asks its person.
+    let (home, told) = (Home::live().await, Told::default());
+    told.plays(&home);
+    home.signs_for(&server(), false).await;
+    home.connects().await.unwrap();
+    home.asks_what_is_due().await;
+    let declared = home.declares().await.unwrap();
+    let turn = Caller::Turn(home.turn(1, 1));
+    let asked = |came: Result<Value, GateRejection>| {
+        let card = came.unwrap()["asked"]["card"].clone();
+        serde_json::from_value::<prima::CardId>(card).expect("its person is asked")
+    };
+    let uses = || {
+        told.methods()
+            .iter()
+            .filter(|it| *it == "tools/call")
+            .count()
+    };
+    let card = asked(home.uses_by(&turn, &declared).await);
+    settles(&home.sanctum, &home.who, card, "allow_once").await;
+    home.uses(json!({ "do": "leave" })).await.unwrap();
+    told.greets_with(Greets::Badly);
+    home.uses_by(&turn, &declared).await.unwrap_err();
+    assert_eq!(uses(), 1);
+    told.greets_with(Greets::Well);
+    let done = home.uses_by(&turn, &declared).await.unwrap();
+    assert!(done.get("returned").is_some(), "{done}");
+    assert_eq!(uses(), 2);
+    assert_ne!(asked(home.uses_by(&turn, &declared).await), card);
+    assert_eq!(uses(), 2);
 }

@@ -34,7 +34,7 @@ use super::output::Line;
 use super::sessions::{Enter, Wants, over_by};
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::answer::Written as Given;
+use crate::locus::backends::answer::{Refused, Written as Given};
 use crate::locus::backends::client::Undone;
 use crate::mcp::message::{self, Fault, METHOD_NOT_FOUND, Message};
 use crate::mcp::{Greeting, Heard, Sent, Transport, Unanswered};
@@ -229,15 +229,33 @@ pub(crate) struct AsServer {
     name: String,
     person: PersonId,
     enter: Enter,
+    /// How they do in the last transaction before a tool is used.
+    uses: Enter,
+}
+
+/// One line on its way to the process.
+struct Says {
+    /// The number of the request it is, for one that is waited for.
+    id: Option<u64>,
+    text: String,
+    /// Whether it uses a tool.
+    is_use: bool,
 }
 
 impl Programs<'_> {
-    pub(crate) fn as_server(&self, name: String, person: PersonId, enter: Enter) -> AsServer {
+    pub(crate) fn as_server(
+        &self,
+        name: String,
+        person: PersonId,
+        enter: Enter,
+        uses: Enter,
+    ) -> AsServer {
         AsServer {
             opus: self.opus.clone(),
             name,
             person,
             enter,
+            uses,
         }
     }
 
@@ -383,26 +401,37 @@ impl AsServer {
         }
     }
 
-    /// Says one line to the process, if whoever asks may still do so as it
-    /// leaves. `id` is that of the request it is, for one that is waited for,
-    /// and `is_out` whether any of it may have left.
-    async fn says(
-        &self,
-        talk: &Talk,
-        (id, line): (Option<u64>, String),
-        is_out: &AtomicBool,
-    ) -> Result<(), Unanswered> {
-        let live = &talk.live;
-        let first = Some(Generation::FIRST);
+    /// Lets whoever `enter`s their rows say something to the process of `live`
+    /// now.
+    async fn is_let(&self, live: &Live, enter: &Enter) -> Result<(), Unanswered> {
         let name = self.name.clone();
         let of = move |program: &super::rows::Program, _: &super::rows::Session| {
             program.name == name && program.way == Way::Mcp
         };
-        let admitted = self.opus.admits(live.id, first, self.enter.clone(), of);
-        admitted.await.map_err(|why| match live.over() {
+        let first = Some(Generation::FIRST);
+        let admitted = self.opus.admits(live.id, first, enter.clone(), of);
+        admitted.await.map(drop).map_err(|why| match live.over() {
             Some(_) => Unanswered::Forgotten,
             None => Unanswered::Refused(why),
-        })?;
+        })
+    }
+
+    /// Why the service did not hand the process of `live` a line.
+    async fn not_given(&self, live: &Live, refused: Refused) -> Unanswered {
+        let is_over = over_by(refused.code).is_some();
+        let why = self.opus.meets(live, Undone::Refused(refused)).await;
+        if is_over {
+            Unanswered::Forgotten
+        } else {
+            Unanswered::Refused(why)
+        }
+    }
+
+    /// Says one line to the process, if whoever asks may still do so as it
+    /// leaves. `is_out` is whether any of it may have left.
+    async fn says(&self, talk: &Talk, line: Says, is_out: &AtomicBool) -> Result<(), Unanswered> {
+        let (live, id) = (&talk.live, line.id);
+        self.is_let(live, &self.enter).await?;
         // Its person's vault has something newer for it: it is started again
         // with that as soon as nobody waits for it.
         if live.is_outdated.load(Ordering::Relaxed) && !talk.others_wait(id) {
@@ -411,28 +440,30 @@ impl AsServer {
         }
         let (named, of) = self.opus.runs_as(live).await.map_err(Unanswered::Refused)?;
         let backends = self.opus.locus.backends().map_err(Unanswered::Refused)?;
-        // One that ended while nobody asked it anything is given nothing. How
-        // it did is with what it wrote last.
-        if let Ok(Given::Ended(_)) = backends.send(&of, &named, Vec::new(), false).await {
-            while !self.reads(talk).await {}
-            return Err(Unanswered::Forgotten);
+        match backends.send(&of, &named, Vec::new(), false).await {
+            // One that ended while nobody asked it anything is given nothing.
+            // How it did is with what it wrote last.
+            Ok(Given::Ended(_)) => {
+                while !self.reads(talk).await {}
+                return Err(Unanswered::Forgotten);
+            }
+            Err(Undone::Refused(refused)) => return Err(self.not_given(live, refused).await),
+            Ok(Given::Running) | Err(Undone::Lost) => {}
+        }
+        // Whatever could keep it from going out is behind it by now.
+        if line.is_use {
+            self.is_let(live, &self.uses).await?;
         }
         is_out.store(true, Ordering::Relaxed);
         talk.hands_over(id);
-        match backends.send(&of, &named, vec![line], false).await {
+        match backends.send(&of, &named, vec![line.text], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.
             Ok(Given::Running | Given::Ended(_)) => Ok(()),
             Err(Undone::Lost) => Err(Unanswered::Lost(STOPPED)),
             Err(Undone::Refused(refused)) => {
                 is_out.store(false, Ordering::Relaxed);
-                let is_over = over_by(refused.code).is_some();
-                let why = self.opus.meets(live, Undone::Refused(refused)).await;
-                Err(if is_over {
-                    Unanswered::Forgotten
-                } else {
-                    Unanswered::Refused(why)
-                })
+                Err(self.not_given(live, refused).await)
             }
         }
     }
@@ -466,17 +497,17 @@ impl AsServer {
         }
     }
 
-    /// Asks `text`, whose number is `id`, once, and waits for its answer. It
+    /// Asks `line`, whose number is `id`, once, and waits for its answer. It
     /// is there as soon as anybody read it.
     async fn asks(
         &self,
         talk: &Talk,
-        (id, text): (u64, String),
+        (id, line): (u64, Says),
         most: usize,
         is_out: &AtomicBool,
     ) -> Result<Answer, Unanswered> {
         let mut waits = talk.waits(id, most);
-        self.says(talk, (Some(id), text), is_out).await?;
+        self.says(talk, line, is_out).await?;
         loop {
             let is_over = tokio::select! {
                 biased;
@@ -511,13 +542,18 @@ impl AsServer {
         let talk = self.opus.held.talk(&server).talk();
         let talk = talk.filter(|talk| talk.live.id.to_string() == name);
         let talk = talk.ok_or(Unanswered::Forgotten)?;
+        let line = Says {
+            id: sent.id,
+            text: sent.text,
+            is_use: sent.is_use,
+        };
         let answer = match sent.id {
             Some(id) => {
-                let asked = self.asks(&talk, (id, sent.text), sent.most, is_out);
+                let asked = self.asks(&talk, (id, line), sent.most, is_out);
                 Some(asked.await?)
             }
             None => {
-                let told = || self.says(&talk, (None, sent.text), is_out);
+                let told = || self.says(&talk, line, is_out);
                 talk.ready.get_or_try_init(told).await?;
                 None
             }

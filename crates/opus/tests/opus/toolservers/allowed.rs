@@ -4,10 +4,14 @@
 //! Who is asked before a tool is used, at the Gate a home has: the person a
 //! turn or a run is of, and never one who uses a tool themselves.
 
+use std::cell::Cell;
+use std::pin::Pin;
+
 use compendium::Shipped;
 use opus::testkit::starts;
 use opus::{Origin, RunEnd, RunState};
 use prima::CardId;
+use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
 use sanctum::testing::{athanor_kept, card_state};
 
 use super::*;
@@ -42,17 +46,22 @@ impl Home {
     /// declaration of it there is.
     async fn with_get(worker: &str) -> (Self, Caller, String) {
         let (home, who) = Self::live_at(worker).await;
-        let args = json!({ "server": "github", "at": home.at(URL) });
-        let waits = home.create(&who, raw(None, &args)).await.unwrap_err();
+        home.connects_as(&who, "github").await;
+        let declared = home.says_it_has(&who, tool("get")).await;
+        (home, who, declared)
+    }
+
+    /// The person of `who` signs for one more server, by this name.
+    async fn connects_as(&self, who: &Caller, server: &str) {
+        let args = json!({ "server": server, "at": self.at(URL) });
+        let waits = self.create(who, raw(None, &args)).await.unwrap_err();
         let card = waits.card().unwrap();
-        signs(&home.sanctum, &who, card).await;
+        signs(&self.sanctum, who, card).await;
         let signed = RawCall {
             confirmation: Some(card),
             ..raw(None, &args)
         };
-        home.create(&who, signed).await.unwrap();
-        let declared = home.says_it_has(&who, tool("get")).await;
-        (home, who, declared)
+        self.create(who, signed).await.unwrap();
     }
 
     /// Its server is asked what it offers, says `tool` and nothing else, and
@@ -60,9 +69,82 @@ impl Home {
     async fn says_it_has(&self, who: &Caller, tool: Value) -> String {
         self.offers(json!([tool]));
         self.round().await;
+        self.declares(who).await
+    }
+
+    async fn declares(&self, who: &Caller) -> String {
         let one = json!({ "server": "github", "tool": "get" });
         let listed = self.list_by(who, one).await.unwrap();
         listed["tool"]["declared"].as_str().unwrap().to_owned()
+    }
+
+    /// The person of `who` takes back every tool that they allowed for good.
+    async fn forgets(&self, who: &Caller) {
+        let (listing, first) = (self.sanctum.clone(), self.sanctum.clone());
+        let gate = self.sanctum.gate();
+        let listed = gate.answer::<SystemAnswers>(
+            who,
+            raw(None, &json!({})),
+            move |call| Box::pin(async move { SystemHandlers::answers(&*listing, call).await }),
+            unrepeatable,
+        );
+        let listed: Value = serde_json::from_str(listed.await.unwrap().get()).unwrap();
+        let answers = listed["answers"]["answers"].as_array().unwrap().iter();
+        for answer in answers.filter(|answer| answer["line"] == "tool") {
+            let first = first.clone();
+            let forgotten = gate.answer::<SystemForget>(
+                who,
+                raw(None, &json!({ "answer": answer["answer"] })),
+                move |call| Box::pin(async move { SystemHandlers::forget(&*first, call).await }),
+                unrepeatable,
+            );
+            forgotten.await.unwrap();
+        }
+    }
+
+    /// `call`, once it waits for something that `is_waited_for`, with `does`
+    /// done meanwhile.
+    async fn meanwhile(
+        &self,
+        (who, call): (&Caller, RawCall),
+        is_waited_for: impl Fn() -> bool,
+        does: impl AsyncFnOnce(),
+    ) -> Result<Value, GateRejection> {
+        let mut used = Box::pin(self.call(who, call));
+        tokio::select! {
+            biased;
+            came = &mut used => panic!("nothing was waited for: {came:?}"),
+            () = async {
+                while !is_waited_for() {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        does().await;
+        used.await
+    }
+
+    /// Uses `server` as its person, who is never answered while this is kept.
+    async fn holds<'h>(
+        &'h self,
+        who: &'h Caller,
+        server: &str,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'h>> {
+        let sent = self.sent().len();
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        drop(self.custody.clone().stalls(None));
+        let args = json!({ "server": server, "tool": "get", "arguments": {} });
+        let mut used: Pin<Box<dyn Future<Output = ()> + 'h>> =
+            Box::pin(async move { drop(self.call(who, raw(None, &args)).await) });
+        tokio::select! {
+            biased;
+            () = &mut used => panic!("nothing answers it"),
+            () = async {
+                while self.sent().len() == sent {
+                    tokio::task::yield_now().await;
+                }
+            } => used,
+        }
     }
 
     async fn athanor(&self) -> AthanorId {
@@ -97,9 +179,9 @@ impl Home {
 
     /// Nothing goes out, and this is the card its person is asked on.
     async fn is_asked(&self, who: &Caller, call: RawCall) -> CardId {
-        let before = self.sent().len();
+        let before = self.custody.asked().len();
         let asked = card_of(&self.call(who, call).await.unwrap());
-        assert_eq!(self.sent().len(), before);
+        assert_eq!(self.custody.asked().len(), before);
         asked
     }
 
@@ -260,24 +342,83 @@ async fn a_use_there_is_no_room_for_leaves_its_yes_as_it_is() {
     settles(&home.sanctum, &who, card, "allow_once").await;
     let mut held = Vec::new();
     for _ in 0..8 {
-        let sent = home.sent().len();
-        home.asked.fetch_add(1, Ordering::Relaxed);
-        drop(home.custody.clone().stalls(None));
-        let mut used = Box::pin(home.call(&who, get(json!({}), None)));
-        tokio::select! {
-            biased;
-            ended = &mut used => panic!("nothing answers it: {ended:?}"),
-            () = async {
-                while home.sent().len() == sent {
-                    tokio::task::yield_now().await;
-                }
-            } => held.push(used),
-        }
+        held.push(home.holds(&who, "github").await);
     }
     let busy = home.is_refused(&step, call()).await;
     assert_eq!(busy.0, Class::RateLimited);
     drop(held);
     home.is_done(&step, call()).await;
+}
+
+/// What lets a use go out is what stands as it goes. It waits for a place at
+/// the teller, and is over there with its yes unused where it finds none. One
+/// that was taken back by the time there is a place lets nothing go: its
+/// person is asked again.
+#[tokio::test]
+async fn a_use_that_waits_for_a_place_goes_out_by_what_stands_then() {
+    let (home, who, declared) = Home::with_get(NOWHERE).await;
+    home.connects_as(&who, "other").await;
+    let declared_anew = home.says_it_has(&who, tool("get")).await;
+    assert_eq!(declared_anew, declared);
+    let step = turn(&home, 1, Generation::FIRST);
+    let call = || get(json!({}), Some(&declared));
+    let card = home.is_asked(&step, call()).await;
+    settles(&home.sanctum, &who, card, "allow_once").await;
+    // One person has twelve places for what ends by itself.
+    let mut held = Vec::new();
+    for nth in 0..12 {
+        let server = if nth < 7 { "github" } else { "other" };
+        held.push(home.holds(&who, server).await);
+    }
+    tokio::time::pause();
+    let busy = home.is_refused(&step, call()).await;
+    assert_eq!(busy, (Class::Unavailable, "teller_busy".to_owned()));
+    tokio::time::resume();
+    // It had its number, though it never left.
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    drop(held.pop());
+    home.is_done(&step, call()).await;
+
+    let another = turn(&home, 2, Generation::FIRST);
+    let card = home.is_asked(&another, call()).await;
+    settles(&home.sanctum, &who, card, "allow_always").await;
+    home.is_done(&another, call()).await;
+    held.push(home.holds(&who, "other").await);
+    let (before, looks) = (home.sent().len(), Cell::new(0));
+    let waits = || looks.replace(looks.get() + 1) > 1_000;
+    let taken_back = async || {
+        home.forgets(&who).await;
+        drop(held.pop());
+    };
+    let came = home.meanwhile((&another, call()), waits, taken_back).await;
+    assert_ne!(card_of(&came.unwrap()), card);
+    assert_eq!(home.sent().len(), before);
+}
+
+/// The same of an account's token, which is renewed before the use goes out:
+/// what its person takes back meanwhile, or what the provider refuses, is
+/// before any yes is used.
+#[tokio::test]
+async fn a_use_that_waits_for_a_token_goes_out_by_what_stands_then() {
+    let (home, who) = Home::with_an_account().await;
+    let declared = home.declares(&who).await;
+    let step = turn(&home, 1, Generation::FIRST);
+    let call = || get(json!({}), Some(&declared));
+    let card = home.is_asked(&step, call()).await;
+    settles(&home.sanctum, &who, card, "allow_always").await;
+    home.clock.advance_ms(60 * 60 * 1_000);
+    let looked_up = home.hosts.looked_up().len();
+    let is_renewed = || home.hosts.looked_up().len() > looked_up;
+    let taken_back = async || {
+        home.forgets(&who).await;
+        home.renewed_for_an_hour();
+    };
+    let from = home.custody.asked().len();
+    let came = home
+        .meanwhile((&step, call()), is_renewed, taken_back)
+        .await;
+    assert_ne!(card_of(&came.unwrap()), card);
+    assert_eq!(home.custody.asked().len(), from + 1, "the renewal alone");
 }
 
 /// A run asks as what it runs, and is let on by an answer to that. It need

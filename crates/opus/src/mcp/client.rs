@@ -109,6 +109,9 @@ impl std::fmt::Debug for Used {
     }
 }
 
+/// The one method that has a server do something.
+const USE: &str = "tools/call";
+
 /// The client of the server at the other end of `transport`.
 pub(crate) struct Client<'c> {
     pub(crate) transport: &'c dyn Transport,
@@ -156,6 +159,7 @@ impl Client<'_> {
             session: session.as_deref(),
             most,
             until,
+            is_use: method == USE,
         });
         let heard = heard.await?;
         let answer = heard.answer.ok_or(Unanswered::Lost(NO_ANSWER))?;
@@ -221,6 +225,7 @@ impl Client<'_> {
             session: greeted.session.as_deref(),
             most: MAX_ANSWER_BYTES,
             until,
+            is_use: false,
         });
         ready.await?;
         Ok((greeted, has_tools(&result)))
@@ -287,7 +292,7 @@ impl Client<'_> {
             ("name".to_owned(), what.tool.into()),
             ("arguments".to_owned(), what.arguments.clone()),
         ];
-        let call = ("tools/call", params.into());
+        let call = (USE, params.into());
         let mirrored = mirrored.unwrap_or_default();
         let asked = self.ask(greeted, call, mirrored, MAX_ANSWER_BYTES, until);
         let (came, failed, unlike) = match asked.await?.0 {

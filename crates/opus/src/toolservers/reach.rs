@@ -18,23 +18,23 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, Tx};
+use arca::{AthanorGrant, Lane, Tx, WriteTx};
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits};
 use prima::{Class, PersonId, Reason, Refusal};
 use sanctum::cards::Allowed;
-use sanctum::{Admitted, Attach, Attached as Answered};
+use sanctum::{Attach, Attached as Answered};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use super::allowed::Using;
 use super::asks::entered;
 use super::rows::{self, Server};
 use super::{TOOL_CHANGED, placed};
 use crate::core::Url;
 use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
-use crate::ops::ToolserverCall;
 use crate::ops::toolserver::{At, Attached};
 use crate::places::{Place, Use};
 use crate::programs::entering;
@@ -79,9 +79,10 @@ const UNHEARD: Refusal = Refusal::new(
 );
 
 /// On whose behalf a server is asked something.
+#[derive(Clone)]
 pub(super) enum Whose {
-    /// A call of a tool that was declared so.
-    Call(Arc<Admitted<ToolserverCall>>, Digest),
+    /// A call, which uses a tool.
+    Call(Arc<Using>),
     /// Whoever connected it, who need not be there.
     Asking(PersonId),
 }
@@ -90,14 +91,14 @@ impl Whose {
     /// Whose server it is.
     fn person(&self) -> PersonId {
         match self {
-            Self::Call(op, _) => op.person(),
+            Self::Call(of) => of.op.person(),
             Self::Asking(person) => *person,
         }
     }
 
     /// Enters whose it is in a transaction before a request leaves, if
     /// everything it stands on is still so in it.
-    fn stands<'x>(
+    pub(super) fn stands<'x>(
         &self,
         opus: &Opus,
         tx: &impl Tx<'x>,
@@ -105,16 +106,31 @@ impl Whose {
     ) -> Result<AthanorGrant<'x>, Refusal> {
         match self {
             Self::Asking(person) => entered(opus, tx, *person, server.ask, server.revision),
-            Self::Call(op, digest) => {
-                let owner = op.enter(tx)?;
+            Self::Call(of) => {
+                let owner = of.op.enter(tx)?;
                 let rows = tx.read_athanor(&owner);
                 let server = rows::asked(&rows, server.ask, server.revision)?;
                 let server = server.ok_or(TOOL_CHANGED)?;
-                let tool = rows::tool(&rows, &server, &op.args().tool)?;
-                let as_it_was = tool.is_some_and(|tool| tool.digest == *digest);
+                let tool = rows::tool(&rows, &server, &of.op.args().tool)?;
+                let as_it_was = tool.is_some_and(|tool| tool.digest == of.tool.digest);
                 as_it_was.then_some(owner).ok_or(TOOL_CHANGED)
             }
         }
+    }
+
+    /// The same in the last transaction there is before the tool is used: the
+    /// use goes out as this commits.
+    fn goes<'x>(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'x>,
+        server: &Server,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        let owner = self.stands(opus, tx, server)?;
+        if let Self::Call(of) = self {
+            of.goes(opus, tx, &owner)?;
+        }
+        Ok(owner)
     }
 }
 
@@ -159,10 +175,13 @@ impl Opus {
             })))),
             At::Program(name) => {
                 let person = whose.person();
+                let (uses, of) = (whose.clone(), (self.clone(), server.clone()));
+                let uses = entering(move |tx| uses.goes(&of.0, tx, &of.1));
                 let (opus, server) = (self.clone(), server.clone());
                 let enter = entering(move |tx| whose.stands(&opus, tx, &server));
                 let programs = self.programs();
-                Ok(Box::new(programs.as_server(name.clone(), person, enter)))
+                let program = programs.as_server(name.clone(), person, enter, uses);
+                Ok(Box::new(program))
             }
         }
     }
@@ -210,7 +229,12 @@ impl Outward {
         // handed over, as it is by now, for what a transaction of the writer
         // finds so, and commits.
         let of = self.clone();
-        let allowed = store.write(Lane::Normal, move |tx| of.leave(tx, line));
+        let allowed = store.write(Lane::Normal, move |tx| {
+            if post.is_use {
+                drop(of.whose.goes(&of.opus, tx, &of.server)?);
+            }
+            of.leave(tx, line)
+        });
         let allowed = allowed.await?;
         let left = post.until.saturating_duration_since(Instant::now());
         let attach = Attach {

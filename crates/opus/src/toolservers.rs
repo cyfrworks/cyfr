@@ -30,12 +30,12 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, AthanorTx, Lane, ScopedRead, WriteTx};
+use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::net;
 use prima::teller::Template;
-use prima::{CardId, Class, Generation, Operation, Reason, Refusal, RunId};
+use prima::{Class, Generation, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Confirmed, Defined};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
@@ -52,7 +52,7 @@ use crate::ops::{
 };
 use crate::tables::OpusTables;
 use crate::{Opus, Programs};
-use allowed::Leave;
+use allowed::{LEAVE_OVER, Using};
 use asks::ASKS;
 use reach::Whose;
 use rows::{Ask, Definition, Server};
@@ -426,10 +426,20 @@ impl ToolServers<'_> {
         let server = found.server;
         let (tool, _at_work) = match found.goes {
             Goes::Out(tool, at_work) => (tool, at_work),
-            Goes::Asked(card) => return Ok(ToolserverCallAnswer::Asked { card }),
             Goes::Refused(why) => return Err(why),
         };
-        let used = self.uses(&op, &server, &tool).await;
+        // Its person is asked last, and so of nothing that would not go out.
+        let using = Arc::new(Using::new(op.clone(), tool));
+        if let Some(card) = using.asks(self.opus, &server).await? {
+            return Ok(ToolserverCallAnswer::Asked { card });
+        }
+        let used = self.uses(&using, &server).await;
+        // They may have taken back meanwhile what let it go out.
+        if used.as_ref().is_err_and(|why| *why == LEAVE_OVER)
+            && let Some(card) = using.asks(self.opus, &server).await?
+        {
+            return Ok(ToolserverCallAnswer::Asked { card });
+        }
         // A server that says it has no such tool, or does not answer, is
         // asked what it has.
         let unlike = match &used {
@@ -554,10 +564,10 @@ impl ToolServers<'_> {
         }
     }
 
-    /// The server `op` names, and what becomes of the call by it, its tool
-    /// and its person. The server is one in use from here on, and is asked
-    /// what it offers where a tool it had is gone, or where nobody has used
-    /// it for so long that nobody asked it.
+    /// The server `op` names, and what becomes of the call by it and its tool.
+    /// The server is one in use from here on, and is asked what it offers
+    /// where a tool it had is gone, or where nobody has used it for so long
+    /// that nobody asked it.
     async fn finds(&self, op: &Arc<Admitted<ToolserverCall>>) -> Result<Found, Refusal> {
         let (op, opus) = (op.clone(), self.opus.clone());
         let found = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
@@ -583,7 +593,7 @@ impl ToolServers<'_> {
                 home.signal(ASKS);
             }
             let goes = match server.state {
-                ServerState::Connected => goes(&opus, (tx, &rows), &op, (&server, tool))?,
+                ServerState::Connected => goes(&opus, &op, (&server, tool)),
                 ServerState::Unasked => Goes::Refused(NOT_ASKED),
                 ServerState::Failing => Goes::Refused(not_now(server.reason.clone())),
             };
@@ -620,17 +630,12 @@ impl ToolServers<'_> {
     /// answer not again, whatever that says. A server that ended the session
     /// it was asked in is greeted anew by whoever asks next. A program that
     /// was started again was sent nothing, and is greeted and asked here.
-    async fn uses(
-        &self,
-        op: &Arc<Admitted<ToolserverCall>>,
-        server: &Server,
-        tool: &Declared,
-    ) -> Result<Used, Refusal> {
+    async fn uses(&self, using: &Arc<Using>, server: &Server) -> Result<Used, Refusal> {
+        let (op, tool) = (&using.op, &using.tool);
         let until = Instant::now() + USE_WITHIN;
         let schema = json::read(tool.input_schema.as_bytes());
         let schema = schema.map_err(|_| rows::CORRUPT)?;
-        let whose = Whose::Call(op.clone(), tool.digest);
-        let transport = self.opus.reaches(server, whose)?;
+        let transport = self.opus.reaches(server, Whose::Call(using.clone()))?;
         let links = &self.opus.links;
         let client = Client {
             transport: &*transport,
@@ -688,35 +693,27 @@ fn unanswered(why: Unanswered) -> Refusal {
 enum Goes {
     /// This tool is used, as one of the uses that are under way there.
     Out(Declared, AtWork),
-    /// Its person is asked first, on this card.
-    Asked(CardId),
     Refused(Refusal),
 }
 
-/// What becomes of `op` by `tool` of `server`, which answers. Its person is
-/// asked last, and so of nothing that would not go out.
+/// What becomes of `op` by `tool` of `server`, which answers, before its
+/// person is asked.
 fn goes(
     opus: &Opus,
-    at: (&WriteTx<'_>, &AthanorTx<'_, '_>),
     op: &Admitted<ToolserverCall>,
     (server, tool): (&Server, Option<Declared>),
-) -> Result<Goes, Refusal> {
+) -> Goes {
     let Some(tool) = tool else {
-        return Ok(Goes::Refused(NO_TOOL));
+        return Goes::Refused(NO_TOOL);
     };
     let declared = op.args().declared.as_ref();
     if declared.is_some_and(|declared| *declared != tool.digest.to_string()) {
-        return Ok(Goes::Refused(TOOL_CHANGED));
+        return Goes::Refused(TOOL_CHANGED);
     }
-    let at_work = match opus.links.begins(server.ask) {
-        Ok(at_work) => at_work,
-        Err(busy) => return Ok(Goes::Refused(busy)),
-    };
-    Ok(match allowed::leave(opus, at, op, &tool)? {
-        Leave::Given => Goes::Out(tool, at_work),
-        Leave::Asked(card) => Goes::Asked(card),
-        Leave::Refused(why) => Goes::Refused(why),
-    })
+    match opus.links.begins(server.ask) {
+        Ok(at_work) => Goes::Out(tool, at_work),
+        Err(busy) => Goes::Refused(busy),
+    }
 }
 
 /// A server a call names, as a transaction found it, and what becomes of the

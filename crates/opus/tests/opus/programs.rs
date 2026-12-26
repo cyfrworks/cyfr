@@ -201,6 +201,7 @@ impl Home {
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             custody,
             fences: Arc::new(Open(turns.clone())),
+            tools: Arc::new(opus::ports::ToolTable),
             directory: Arc::new(Directory::holding(&[&alice()])),
             ..Parts::default()
         };
