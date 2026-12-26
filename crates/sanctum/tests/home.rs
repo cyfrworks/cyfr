@@ -1122,6 +1122,46 @@ async fn a_session_goes_on_when_what_would_end_it_does_not_commit() {
     assert_eq!(over.map(drop).unwrap_err().class, Class::Unauthenticated);
 }
 
+/// A key is kept of a call the home took, and of no other: whoever is
+/// refused leaves no text of their own choosing in the home, however often
+/// they try.
+#[tokio::test]
+async fn a_calls_key_is_bounded_and_none_is_kept_of_a_call_that_was_refused() {
+    let home = home();
+    let me = home.alice().await;
+    let written = || async {
+        let decided = testing::decided(&home.sanctum).await;
+        let probes = decided.into_iter().filter(|it| it.named == "test.probe");
+        probes.map(|it| (it.idem, it.ended)).collect::<Vec<_>>()
+    };
+    let nobody = Caller::Anonymous(Ingress::Loopback);
+    let refused = home.probe(&nobody, keyed("whatever nobody says", json!({})));
+    let unknown = at(Class::Unauthenticated, "not_signed_in", Stage::Who);
+    assert_eq!(why(refused.await), unknown);
+    assert_eq!(written().await, [(None, Some(Err(Class::Unauthenticated)))]);
+
+    // The longest key there is, and one byte more, which is no key.
+    let (longest, longer) = ("k".repeat(255), "k".repeat(256));
+    assert!(home.probe(&me, keyed(&longest, json!({}))).await.is_ok());
+    let too_long = at(
+        Class::InvalidArgument,
+        "idempotency_key_too_long",
+        Stage::Known,
+    );
+    assert_eq!(
+        why(home.probe(&me, keyed(&longer, json!({}))).await),
+        too_long
+    );
+    assert_eq!(
+        written().await,
+        [
+            (None, Some(Err(Class::Unauthenticated))),
+            (Some(longest), Some(Ok(()))),
+            (None, Some(Err(Class::InvalidArgument))),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
     let home = &home();

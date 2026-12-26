@@ -1022,6 +1022,13 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
     sanctum.core.store.deliver(&consumer).await
 }
 
+/// A reading of `person`'s whole account `log` reaches the home now, however
+/// long ago it was asked for. It answers how far the home has read after.
+pub async fn reading_arrives(sanctum: &Sanctum, person: PersonId, log: &[String]) -> u64 {
+    let arrived = crate::people::arrives(&sanctum.core, person, log).await;
+    arrived.expect("the log is one of the account's")
+}
+
 /// Looks once for the shared threads that were kept long enough, and says
 /// how many it began to erase.
 pub async fn sweep(sanctum: &Sanctum) -> usize {

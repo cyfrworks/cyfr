@@ -185,6 +185,31 @@ async fn an_invitation_lets_one_account_in_once_and_until_its_time() {
     assert!(people.sign_in(signed(&home, &bob()).await).await.is_ok());
 }
 
+/// A home whose storage is full is still signed in to by whom it knows, who
+/// alone can take away what fills it. It lets in nobody new.
+#[tokio::test]
+async fn a_depleted_home_lets_in_whom_it_knows_and_nobody_new() {
+    let home = home();
+    let admin = home.alice().await;
+    let (_, code) = invites(&home, &admin).await;
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    assert_eq!(home.sanctum.store().reserve(), arca::ReserveState::Depleted);
+
+    let people = home.sanctum.people();
+    let opened = people.sign_in(signed(&home, &alice()).await).await.unwrap();
+    let again = caller_of(&home, opened).await;
+    assert_eq!(person_of(&again), person_of(&admin));
+    // What she does there takes away: she removes someone, and invites
+    // nobody.
+    let named = raw(json!({ "account": bob().identifier }));
+    answer(call!(home, &again, DoorDeny, DoorHandlers::deny, named));
+    let code = Secret::new(code);
+    let joined = people.join(signed(&home, &bob()).await, &code).await;
+    let depleted = (Class::Unavailable, "storage_depleted".to_owned());
+    assert_eq!(refused(joined), depleted);
+}
+
 #[tokio::test]
 async fn the_door_lets_in_whom_a_rule_allows_and_nobody_a_rule_denies() {
     let home = home();
@@ -771,6 +796,33 @@ async fn erases(home: &Home, admin: &Caller, args: RawCall) -> Outcome {
         AthanorHandlers::erase / erase_repeat,
         args
     )
+}
+
+/// Two readings of an account may be on their way at once. Whichever comes
+/// last, the home keeps the one that read further: a key that was taken
+/// from the account does not sign again because an older reading was slow.
+#[tokio::test]
+async fn a_slower_reading_of_an_account_never_replaces_one_that_read_further() {
+    let home = home();
+    let me = home.alice().await;
+    let (person, session) = (person_of(&me), me.session().unwrap().clone());
+    let (older, newer) = (alice().log.clone(), alice().without_its_passkey());
+    let far = newer.len() as u64 - 1;
+    assert_eq!(
+        testing::reading_arrives(&home.sanctum, person, &newer).await,
+        far
+    );
+    assert!(session.revoked().is_cancelled());
+    // The one that was asked for before it arrives after, and changes
+    // nothing.
+    assert_eq!(
+        testing::reading_arrives(&home.sanctum, person, &older).await,
+        far
+    );
+    home.directory.serve(&alice().identifier, newer);
+    let people = home.sanctum.people();
+    let gone = people.sign_in(signed(&home, &alice()).await).await;
+    assert_eq!(refused(gone).1, "signature_refused");
 }
 
 #[tokio::test]

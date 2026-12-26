@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, btree_map};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, OutboxRecord, Quota, RecordKind, Store, WallTime, WriteTx};
+use arca::{Lane, OutboxRecord, Quota, RecordKind, ReserveState, Store, WallTime, WriteTx};
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
 use prima::digest::Digest;
@@ -317,6 +317,19 @@ async fn read(
     Ok(state)
 }
 
+/// Keeps what a whole `log` of `person`'s account comes to, as a reading
+/// that arrives when it does, and says how far the home has read after.
+#[cfg(feature = "testkit")]
+pub(crate) async fn arrives(
+    core: &Arc<Core>,
+    person: PersonId,
+    log: &[String],
+) -> Result<u64, Refusal> {
+    let entries: Result<Vec<_>, _> = log.iter().map(|it| json::read(it.as_bytes())).collect();
+    let state = State::walk(&entries.map_err(|_| REFUSED)?, &Curves);
+    Ok(kept(core, person, state.map_err(|_| REFUSED)?).await?.seq)
+}
+
 fn held_of(person: &PersonRow) -> Result<State, Refusal> {
     let unread = || {
         Refusal::from(arca::StoreError::Corrupt {
@@ -370,24 +383,33 @@ fn local(home: &Home) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
-/// Keeps `state` as the home's own reading of `person`'s account, in `tx`.
-/// A key the account lists no more signed nobody in: every session it
-/// opened ends here, with what was opened in it.
+/// Keeps `state` as the home's own reading of `person`'s account, in `tx`,
+/// and answers the reading the home has from then on. A key the account
+/// lists no more signed nobody in: every session it opened ends here, with
+/// what was opened in it.
 fn keep(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     person: PersonId,
-    state: &State,
-) -> Result<(), Refusal> {
+    state: State,
+) -> Result<State, Refusal> {
     let rows = core.rows_mut(tx);
     let Some(mut row) = rows.person(person)? else {
-        return Ok(());
+        return Ok(state);
     };
+    // A reading that came slower than another is of a log the home has
+    // read further by now: it is kept nowhere, and what the home has
+    // stands.
+    let held = held_of(&row)?;
+    if state.seq < held.seq {
+        return Ok(held);
+    }
     (row.log, row.read_at) = (json::write(&state.to_json()), tx.now().0);
     rows.set_person(&row)?;
     end_sessions_where(core, tx, person, |session| {
         state.key(&session.signer).is_none()
-    })
+    })?;
+    Ok(state)
 }
 
 /// Ends every session of `person` that `ends` says, in `tx`, with the
@@ -427,10 +449,9 @@ pub(crate) fn end_sessions(
 /// believed there.
 async fn kept(core: &Arc<Core>, person: PersonId, state: State) -> Result<State, Refusal> {
     let held = core.clone();
-    let written = core.store.write(Lane::Control, move |tx| {
-        keep(&held, tx, person, &state)?;
-        Ok::<_, Refusal>(state)
-    });
+    let written = core
+        .store
+        .write(Lane::Control, move |tx| keep(&held, tx, person, state));
     written.await
 }
 
@@ -549,7 +570,13 @@ impl Admission {
         let person = match rows.person_of(&self.account)? {
             Some(row) if !row.admitted => return Err(NOT_ADMITTED),
             Some(row) => {
-                keep(core, tx, row.id, &self.state)?;
+                // Whoever signed is believed by what the home has read of
+                // the account by now, which may be more than they signed
+                // against.
+                let stands = keep(core, tx, row.id, self.state)?;
+                if stands.key(&self.signer).is_none() {
+                    return Err(REFUSED);
+                }
                 // What they kept here before was erased: they begin again.
                 if rows.athanor_of(row.id)?.is_none() {
                     make_athanor(&rows, row.id, now, athanor)?;
@@ -559,6 +586,11 @@ impl Admission {
             None => {
                 let first = rows.people()? == 0;
                 if !first {
+                    // Someone new takes room that a depleted home has none
+                    // of: it lets in whom it knows, and nobody besides.
+                    if core.store.reserve() == ReserveState::Depleted {
+                        return Err(arca::StoreError::Depleted.into());
+                    }
                     self.comes_in(&rows, now)?;
                 }
                 let row = PersonRow {
@@ -709,10 +741,12 @@ impl People {
             invitation,
             ids: [entropy::bytes()?, entropy::bytes()?, entropy::bytes()?],
         };
+        // A home whose storage is depleted still lets in whoever it knows:
+        // its administrator signs in there to take away what fills it.
         let held = core.clone();
         let opened = core
             .store
-            .write(Lane::Normal, move |tx| admission.open(&held, tx));
+            .write(Lane::Control, move |tx| admission.open(&held, tx));
         let session = opened.await?;
         core.sessions
             .begin(session.id, WallTime(session.expires_at));

@@ -405,6 +405,10 @@ fn record(
     };
     match decided {
         Err(why) => {
+            // A call that was refused holds no key, and none is kept of it:
+            // whoever is nobody here writes nothing of their own choosing
+            // into the home.
+            row.idem = None;
             row.refusal = written(&why);
             row.ended_at = Some(now);
             rows.add_decision(&row)?;

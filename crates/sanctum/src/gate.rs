@@ -446,8 +446,9 @@ pub(crate) fn digest(args: &RawValue) -> Digest {
 
 impl Met {
     fn call(caller: &Caller, name: OpName, raw: &RawCall) -> Self {
+        let key = raw.idem.clone();
         Self {
-            idem: raw.idem.clone(),
+            idem: key.filter(|key| key.len() <= MAX_KEY_BYTES),
             confirmation: raw.confirmation,
             frame: raw.frame,
             ..Self::of(caller, Named::Operation(name), &raw.args)
@@ -564,6 +565,16 @@ pub(crate) const NOT_KNOWN: Refusal = Refusal::new(
     "What was asked may or may not have happened.",
 )
 .at(Stage::Once);
+/// The most bytes of a call's own key. A longer one is no key: nothing of
+/// it is kept.
+const MAX_KEY_BYTES: usize = 255;
+
+const KEY_TOO_LONG: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("idempotency_key_too_long"),
+    "This call's key is too long.",
+)
+.at(Stage::Known);
 /// The call's key is another call's.
 pub(crate) const KEY_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
@@ -1017,6 +1028,13 @@ impl Gate {
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
         let answered = self.catalog.holds::<O>() && self.core.judge.answers(&O::NAME);
         known(answered, O::DECL.planes, &met.caller)?;
+        if raw
+            .idem
+            .as_ref()
+            .is_some_and(|key| key.len() > MAX_KEY_BYTES)
+        {
+            return Err(KEY_TOO_LONG.into());
+        }
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);
