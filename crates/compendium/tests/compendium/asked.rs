@@ -755,6 +755,12 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
     .await;
     home.does("entry.activate", json!({ "entry": "r:local.kept:1.0.0" }))
         .await;
+    // One version is made, and another is still being built.
+    home.does("build.compile", json!({ "entry": "r:local.made" }))
+        .await;
+    home.home.tasks.settle().await;
+    home.does("build.compile", json!({ "entry": "r:local.more" }))
+        .await;
     let before = home.stands().await;
     for (named, args, reason) in [
         (
@@ -803,9 +809,19 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             "file_not_found",
         ),
         (
+            "entry.remove",
+            json!({ "entry": "r:local.more" }),
+            "entry_building",
+        ),
+        (
             "build.compile",
             json!({ "entry": "r:local.gone" }),
             "entry_not_found",
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.made" }),
+            "version_exists",
         ),
         (
             "build.compile",
@@ -873,6 +889,7 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
     }
     assert_eq!(home.stands().await, before);
     assert!(home.custody.asked().is_empty());
+    assert_eq!(home.home.tasks.settle().await, ["compendium.build"]);
     let removes = json!({ "entry": "r:local.other" });
     let card = home.asked("entry.remove", &removes).await;
     assert_eq!(home.first_card().await.card, card);

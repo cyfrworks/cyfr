@@ -257,7 +257,7 @@ impl Sources {
         if removes_nothing {
             return Err(NO_FILE);
         }
-        // Nor does one of what the file holds already.
+        // Nor does one of what the file holds already, and it is not written.
         if same {
             return Ok(Acted::Done(SourceWritten::Written(stands)));
         }
