@@ -8,6 +8,7 @@
 //! and its answer are sealed with the attempt's seal key as that half of
 //! that call, so neither opens as anything else.
 
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::b64;
@@ -147,7 +148,8 @@ impl Callback {
 pub const ROUTES: &str = "/host/v1/";
 
 /// Who makes a call, and which.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CallFields {
     pub attempt: Attempt,
     pub boot: String,

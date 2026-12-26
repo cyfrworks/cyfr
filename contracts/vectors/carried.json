@@ -21,7 +21,7 @@
     {"pins": "Builds, programs and their drivers", "awaited_by": ["crates/opus", "crates/prima"], "files": {
       "brain_wire": [],
       "browser_frames": [],
-      "locus_backends": [],
+      "locus_backends": ["crates/prima", "crates/teller"],
       "locus_builds": [],
       "program_logins": []
     }},

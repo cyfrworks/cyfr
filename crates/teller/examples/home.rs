@@ -5,7 +5,9 @@
 //! stand-in for `cyfrd` that keeps in memory all it was ever told.
 //!
 //! `home <socket>` reads one JSON line for each job, `{"job": …, "body":
-//! "…"}`, does it over a connection of its own and writes one line back:
+//! "…"}`, does it over a connection of its own and writes one line back
+//! (the body is a request's, what is to be masked or what was signed, and
+//! a socket is asked for its message as soon as it is open):
 //! the answer, the body behind it, how it ended and how many microseconds
 //! it took. It stays until its input ends.
 #![forbid(unsafe_code)]
@@ -15,7 +17,8 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use prima::teller::{
-    Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_FRAME_BYTES, Owed,
+    Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_FRAME_BYTES,
+    Owed,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -77,19 +80,24 @@ fn connect(socket: &str) -> io::Result<UnixStream> {
     }
 }
 
+fn say_body(wire: &mut Wire, body: &str) -> io::Result<()> {
+    for piece in body.as_bytes().chunks(MAX_FRAME_BYTES) {
+        wire.say(Frame::Data(piece.to_vec()))?;
+    }
+    wire.say(Flow::End)
+}
+
 /// One job, its body no longer than may be in flight at once.
 fn ask(socket: &str, asked: Asked, heard: &mut Value) -> io::Result<()> {
     let mut wire = Wire {
         stream: connect(socket)?,
         exchange: Exchange::new(),
     };
-    let has_body = matches!(asked.job, Job::Send { .. });
+    let has_body = matches!(asked.job, Job::Send { .. } | Job::Verify { .. });
+    let is_socket = matches!(asked.job, Job::Socket { .. });
     wire.say(asked.job)?;
     if has_body {
-        for piece in asked.body.as_bytes().chunks(MAX_FRAME_BYTES) {
-            wire.say(Frame::Data(piece.to_vec()))?;
-        }
-        wire.say(Flow::End)?;
+        say_body(&mut wire, &asked.body)?;
     }
     let mut owed = Owed::default();
     let mut body = Vec::new();
@@ -103,6 +111,12 @@ fn ask(socket: &str, asked: Asked, heard: &mut Value) -> io::Result<()> {
             }
             Frame::Control(control) => {
                 if let Control::Answer(answer) = *control {
+                    if answer == Answer::Masking {
+                        say_body(&mut wire, &asked.body)?;
+                    }
+                    if is_socket && matches!(answer, Answer::Head { status: 101, .. }) {
+                        wire.say(Flow::Inject)?;
+                    }
                     heard["answer"] = serde_json::to_value(answer)?;
                 }
             }

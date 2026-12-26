@@ -27,10 +27,14 @@ fn end_on_panic() {
 
 fn main() -> ExitCode {
     end_on_panic();
-    let served = Config::read(std::env::args().skip(1))
-        .map_err(Stop::from)
-        .and_then(|config| teller::serve(&config));
-    match served {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done = match args.as_slice() {
+        [only] if only == "--self-test" => teller::self_test(),
+        _ => Config::read(args)
+            .map_err(Stop::from)
+            .and_then(|config| teller::serve(&config)),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("cyfr-teller: {why}");

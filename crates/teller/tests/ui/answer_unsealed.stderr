@@ -1,0 +1,13 @@
+error[E0599]: no variant named `Plain` found for enum `prima::teller::Answer`
+ --> tests/ui/answer_unsealed.rs:8:21
+  |
+8 |     let _ = Answer::Plain {
+  |                     ^^^^^ variant not found in `prima::teller::Answer`
+
+error[E0559]: variant `prima::teller::Answer::Disclosed` has no field named `value`
+  --> tests/ui/answer_unsealed.rs:12:9
+   |
+12 |         value: "sk-1".to_owned(),
+   |         ^^^^^ `prima::teller::Answer::Disclosed` does not have this field
+   |
+   = note: available fields are: `sealed`

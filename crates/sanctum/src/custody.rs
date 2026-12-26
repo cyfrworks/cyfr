@@ -71,8 +71,16 @@ const QUIET_FOR: Duration = Duration::from_secs(10);
 /// How long `job` may go on with nothing crossing the socket either way.
 fn quiet_for(job: &Job) -> Duration {
     match job {
-        Job::Hello { .. } | Job::Seal { .. } => QUIET_FOR,
+        Job::Hello { .. }
+        | Job::Seal { .. }
+        | Job::Rewrap { .. }
+        | Job::Disclose { .. }
+        | Job::Mask { .. }
+        | Job::Verify { .. } => QUIET_FOR,
         Job::Send { limits, .. } => QUIET_FOR + Duration::from_millis(limits.timeout_ms),
+        Job::Exchange { timeout_ms, .. } | Job::Socket { timeout_ms, .. } => {
+            QUIET_FOR + Duration::from_millis(*timeout_ms)
+        }
     }
 }
 
@@ -197,9 +205,14 @@ impl Connection {
                 connection: Some(self),
                 owed: Owed::default(),
             },
-            Answer::Hello { .. } | Answer::Sealed { .. } | Answer::Refused { .. } => {
-                Response::default()
-            }
+            Answer::Hello { .. }
+            | Answer::Sealed { .. }
+            | Answer::Begun { .. }
+            | Answer::Granted { .. }
+            | Answer::Disclosed { .. }
+            | Answer::Masking
+            | Answer::Verified { .. }
+            | Answer::Refused { .. } => Response::default(),
         };
         Ok(Reply {
             answer,
@@ -609,6 +622,7 @@ impl Custody {
             head,
             address,
             placement,
+            field: None,
             limits,
         };
         let Reply { answer, body } = self.ask(job, body).await?;
@@ -790,7 +804,20 @@ fn refusal(why: TellerRefusal) -> Refusal {
             "stale_generation",
             "This home was opened again. Try once more.",
         ),
-        Why::Malformed | Why::UnknownVersion | Why::OtherHome | Why::Internal => (
+        // The rest are of jobs nothing asks here.
+        Why::Malformed
+        | Why::UnknownVersion
+        | Why::OtherHome
+        | Why::Internal
+        | Why::BindingWidened
+        | Why::NotDisclosable
+        | Why::FieldAbsent
+        | Why::RecipientRefused
+        | Why::TemplateRefused
+        | Why::CredentialEchoed
+        | Why::GrantRefused
+        | Why::GrantFailed
+        | Why::Busy => (
             Class::Internal,
             "teller_refused",
             "Credentials cannot be used just now.",

@@ -1,0 +1,5 @@
+# What a fuzz run builds, finds and keeps.
+/target/
+/corpus/
+/artifacts/
+/coverage/

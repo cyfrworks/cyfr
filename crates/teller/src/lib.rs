@@ -11,32 +11,47 @@
 //! reads them, and once no job was under way for a while the process ends
 //! and its supervisor starts it cold again: what the libraries it speaks
 //! TLS and HTTP with left in memory ends with it.
+//!
+//! `cyfr-teller --self-test` seals, reseals and opens a throwaway secret
+//! under a throwaway key, for whoever built it to see that it can.
 #![forbid(unsafe_code)]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("teller's `testkit` feature is for tests: a release build must not enable it");
 
+mod disclose;
+mod document;
 mod envelope;
+mod exchange;
 mod floor;
 mod folder;
 mod http;
 mod intake;
 mod keyring;
 mod log;
+mod masking;
 mod policy;
 mod process;
+#[cfg(test)]
+mod properties;
 mod request;
+mod self_test;
+mod send;
+mod socket;
 mod teller;
 #[cfg(test)]
 mod testing;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+mod verify;
+mod websocket;
 mod wire;
 
 use std::fmt::Display;
 use std::path::PathBuf;
 
 pub use process::serve;
+pub use self_test::self_test;
 
 /// How it is started: `cyfr-teller --dir <folder> --socket <path>
 /// --home-uid <uid>`.

@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::time::Instant;
 
 use prima::EntryId;
-use prima::teller::{CredentialKind, Job, TellerRefusal, WireRefusal};
+use prima::teller::{Binding, CredentialKind, Grant, Job, TellerRefusal, WireRefusal};
 use serde::Serialize;
 use serde_json::json;
 
@@ -43,6 +43,8 @@ fn line(what: &impl Serialize) {
     let Ok(mut text) = serde_json::to_vec(what) else {
         return;
     };
+    #[cfg(feature = "testkit")]
+    crate::testkit::keep(&text);
     text.push(b'\n');
     if cfg!(test) {
         // Through the harness, which shows it for a test that failed.
@@ -55,15 +57,43 @@ fn line(what: &impl Serialize) {
 
 impl Entry {
     pub(crate) fn of(job: &Job) -> Self {
+        let of = |binding: &Binding| Some((binding.kind, binding.entry));
+        let host = |url: &str| request::host(url).map(str::to_owned);
         let (job, credential, host) = match job {
             Job::Hello { .. } => ("hello", None, None),
-            Job::Seal { binding, .. } => ("seal", Some((binding.kind, binding.entry)), None),
-            Job::Send { binding, head, .. } => (
-                "send",
-                Some((binding.kind, binding.entry)),
-                request::host(head).map(str::to_owned),
-            ),
+            Job::Seal { binding, .. } => ("seal", of(binding), None),
+            Job::Rewrap { binding, .. } => ("rewrap", of(binding), None),
+            Job::Send { binding, head, .. } => ("send", of(binding), host(&head.url)),
+            Job::Exchange { client, grant, .. } => {
+                let endpoint = client.binding.oauth.as_ref();
+                let host = endpoint.and_then(|oauth| host(&oauth.token_endpoint));
+                let account = match grant {
+                    Grant::Begin => return Self::began("exchange", of(&client.binding), None),
+                    Grant::Code { account, .. } => account,
+                    Grant::Refresh { account, .. } => &account.binding,
+                };
+                ("exchange", of(account), host)
+            }
+            // One credential is named, and of several none.
+            Job::Disclose { values, .. } => match values.as_slice() {
+                [value] => ("disclose", of(&value.binding), None),
+                _ => ("disclose", None, None),
+            },
+            Job::Mask { disclosed, .. } => match disclosed.as_slice() {
+                [held] => ("mask", of(&held.binding), None),
+                _ => ("mask", None, None),
+            },
+            Job::Verify { binding, .. } => ("verify", of(binding), None),
+            Job::Socket { binding, head, .. } => ("socket", of(binding), host(&head.url)),
         };
+        Self::began(job, credential, host)
+    }
+
+    fn began(
+        job: &'static str,
+        credential: Option<(CredentialKind, EntryId)>,
+        host: Option<String>,
+    ) -> Self {
         Self {
             job,
             credential,

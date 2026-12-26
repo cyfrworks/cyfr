@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `mask`: what an attempt or a session writes, without what it was
+//! disclosed. What is looked for is made of the envelopes each time, so
+//! that a teller started since masks as the one before it did.
+
+use std::collections::VecDeque;
+
+use prima::Generation;
+use prima::teller::{Answer, Control, Flow, Frame, Held, Owed};
+
+use crate::document;
+use crate::log::Entry;
+use crate::teller::{Ended, Teller};
+use crate::wire::{Home, Turn};
+
+impl Teller {
+    /// Masks one stream until it is over. A piece is taken, and given back
+    /// its credit, once what the one before it came to was passed on.
+    pub(crate) async fn mask(
+        &self,
+        home: &mut Home,
+        generation: Generation,
+        disclosed: &[Held],
+        entry: &mut Entry,
+    ) -> Result<(), Ended> {
+        let forms = document::disclosed_forms(&self.disclosable(generation, disclosed)?);
+        let _open = self.session()?;
+        home.say(Answer::Masking)?;
+
+        let mut stream = forms.stream();
+        let mut waiting: VecDeque<Vec<u8>> = VecDeque::new();
+        let mut owed = Owed::default();
+        let mut left = Vec::new();
+        let mut over = None;
+        loop {
+            home.say_from(&mut left)?;
+            if left.is_empty() {
+                if let Some(piece) = waiting.pop_front() {
+                    left = stream.push(&piece);
+                    entry.response_bytes += left.len() as u64;
+                    if let Some(ack) = owed.take(piece.len()) {
+                        home.say(ack)?;
+                    }
+                    continue;
+                }
+                if let Some(how) = over {
+                    left = if how == Flow::Cut {
+                        stream.cut()
+                    } else {
+                        stream.finish()
+                    };
+                    entry.response_bytes += left.len() as u64;
+                    break;
+                }
+            }
+            match home.turn().await? {
+                Turn::Took(Frame::Data(bytes)) => {
+                    entry.request_bytes += bytes.len() as u64;
+                    waiting.push_back(bytes);
+                }
+                Turn::Took(Frame::Control(control)) => {
+                    if let Control::Flow(flow @ (Flow::End | Flow::Cut)) = *control {
+                        over = Some(flow);
+                    }
+                }
+                Turn::Written => {}
+            }
+        }
+        home.say_from(&mut left)?;
+        while !left.is_empty() {
+            home.turn().await?;
+            home.say_from(&mut left)?;
+        }
+        home.say(Flow::End)?;
+        Ok(())
+    }
+}

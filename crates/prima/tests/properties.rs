@@ -16,16 +16,19 @@ use prima::entry::compare_versions;
 use prima::flow::{Reader, wider};
 use prima::form::{Function, Type};
 use prima::json::{self, Document, Float, MAX_SAFE_INTEGER, Value};
+use prima::locus::host_api::CallFields;
+use prima::locus::worker::Attempt;
 use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::teller::{
-    Answer, Binding, Control, CredentialKind, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
-    IntakeKey, Job, MAX_FRAME_BYTES, OauthBinding, Opening, Placement, RequestHead, Sealed,
-    SendLimits, TellerRefusal, Template, VERSION, WireRefusal,
+    Answer, Binding, Control, CredentialKind, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame,
+    FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_FRAME_BYTES, MacScheme, OauthBinding,
+    Opening, Placement, Recipient, RecipientKey, RequestHead, Sealed, SendLimits, SessionOwner,
+    TellerRefusal, Template, VERSION, Variable, WireRefusal,
 };
 use prima::{
     Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, PersonId, RunId, ScopeId,
-    ScopeSet, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs, secret,
+    ScopeSet, Secret, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs, secret,
 };
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
@@ -379,7 +382,7 @@ fn headers() -> impl Strategy<Value = Vec<(String, String)>> {
     vec((said(), said()), 0..3)
 }
 
-fn binding() -> impl Strategy<Value = Binding> {
+fn binding() -> BoxedStrategy<Binding> {
     let kind = select(vec![
         CredentialKind::ApiKey,
         CredentialKind::Bundle,
@@ -413,6 +416,7 @@ fn binding() -> impl Strategy<Value = Binding> {
                 oauth,
             },
         )
+        .boxed()
 }
 
 fn placement() -> impl Strategy<Value = Placement> {
@@ -477,20 +481,157 @@ fn job() -> impl Strategy<Value = Job> {
         head,
         address,
         placement(),
-        limits,
+        (proptest::option::of(said()), limits),
     )
         .prop_map(
-            |(generation, binding, envelope, head, address, placement, limits)| Job::Send {
-                generation,
-                binding: Box::new(binding),
-                envelope: Envelope(envelope),
-                head,
-                address,
-                placement,
-                limits,
+            |(generation, binding, envelope, head, address, placement, (field, limits))| {
+                Job::Send {
+                    generation,
+                    binding: Box::new(binding),
+                    envelope: Envelope(envelope),
+                    head,
+                    address,
+                    placement,
+                    field,
+                    limits,
+                }
             },
         );
-    prop_oneof![hello, seal, send]
+    // On the heap: nested by value, all of them outgrow a test's stack.
+    prop_oneof![hello.boxed(), seal.boxed(), send.boxed(), held_job()]
+}
+
+fn held() -> BoxedStrategy<Held> {
+    let held = (binding(), said()).prop_map(|(binding, envelope)| Held {
+        binding: Box::new(binding),
+        envelope: Envelope(envelope),
+    });
+    held.boxed()
+}
+
+fn recipient() -> BoxedStrategy<Recipient> {
+    let key = || any::<[u8; 32]>().prop_map(|key| RecipientKey::new(&Secret::new(key)));
+    let runner = (key(), vec(said(), 8), vec(count(), 3)).prop_map(|(key, text, number)| {
+        Recipient::Runner {
+            key,
+            call: Box::new(CallFields {
+                attempt: Attempt {
+                    athanor_id: text[0].clone(),
+                    execution_id: text[1].clone(),
+                    attempt: text[2].clone(),
+                    fence: number[0],
+                    generation: number[1],
+                    service: text[3].clone(),
+                },
+                boot: text[4].clone(),
+                runner: text[5].clone(),
+                member: text[6].clone(),
+                ts: number[2],
+                nonce: text[7].clone(),
+            }),
+        }
+    });
+    let variable = prop_oneof![
+        said().prop_map(Variable::Text),
+        (0..9usize).prop_map(Variable::Value),
+    ];
+    let programs = btree_map(said(), btree_map(said(), variable, 0..3), 0..3);
+    let session = (
+        key(),
+        any::<[u8; 10]>(),
+        said(),
+        said(),
+        count(),
+        count(),
+        programs,
+    )
+        .prop_map(
+            |(key, athanor, server, boot, generation, epoch, programs)| Recipient::Session {
+                key,
+                owner: SessionOwner {
+                    athanor: AthanorId::mint(1, athanor),
+                    server,
+                    generation,
+                    epoch,
+                    boot,
+                },
+                programs,
+            },
+        );
+    prop_oneof![runner, session].boxed()
+}
+
+/// The jobs that name a credential and send no request of the caller's.
+fn held_job() -> BoxedStrategy<Job> {
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 443);
+    let grant = prop_oneof![
+        Just(Grant::Begin),
+        (said(), said(), said(), binding()).prop_map(
+            move |(code, attempt, redirect_uri, account)| Grant::Code {
+                code: GrantCode(code),
+                attempt: Envelope(attempt),
+                redirect_uri,
+                account: Box::new(account),
+                address,
+            }
+        ),
+        held().prop_map(move |account| Grant::Refresh { account, address }),
+    ];
+    let value = (held(), said()).prop_map(|(held, field)| Disclosing {
+        binding: held.binding,
+        envelope: held.envelope,
+        field,
+    });
+    prop_oneof![
+        (generation(), held(), binding()).prop_map(|(generation, held, narrower)| Job::Rewrap {
+            generation,
+            binding: held.binding,
+            envelope: held.envelope,
+            narrower: Box::new(narrower),
+        }),
+        (generation(), held(), grant, count()).prop_map(
+            |(generation, client, grant, timeout_ms)| Job::Exchange {
+                generation,
+                client,
+                grant,
+                timeout_ms,
+            }
+        ),
+        (generation(), vec(value, 0..3), recipient()).prop_map(|(generation, values, to)| {
+            Job::Disclose {
+                generation,
+                values,
+                to,
+            }
+        }),
+        (generation(), vec(held(), 0..3)).prop_map(|(generation, disclosed)| Job::Mask {
+            generation,
+            disclosed,
+        }),
+        (generation(), held(), said()).prop_map(|(generation, held, signature)| Job::Verify {
+            generation,
+            binding: held.binding,
+            envelope: held.envelope,
+            scheme: MacScheme::HmacSha256,
+            signature,
+        }),
+        (generation(), held(), headers(), said(), count()).prop_map(
+            move |(generation, held, headers, url, timeout_ms)| Job::Socket {
+                generation,
+                binding: held.binding,
+                envelope: held.envelope,
+                head: RequestHead {
+                    method: Method::Get,
+                    url,
+                    headers,
+                },
+                address,
+                message: Template::parse(r#"{"token":"{}"}"#).unwrap(),
+                timeout_ms,
+            }
+        ),
+    ]
+    .boxed()
 }
 
 fn answer() -> impl Strategy<Value = Answer> {
@@ -500,7 +641,12 @@ fn answer() -> impl Strategy<Value = Answer> {
         TellerRefusal::StaleGeneration,
         TellerRefusal::OtherHome,
         TellerRefusal::BindingMismatch,
+        TellerRefusal::BindingWidened,
         TellerRefusal::KindRefused,
+        TellerRefusal::NotDisclosable,
+        TellerRefusal::FieldAbsent,
+        TellerRefusal::RecipientRefused,
+        TellerRefusal::TemplateRefused,
         TellerRefusal::DestinationMismatch,
         TellerRefusal::AddressRefused,
         TellerRefusal::HeaderRefused,
@@ -509,6 +655,10 @@ fn answer() -> impl Strategy<Value = Answer> {
         TellerRefusal::TlsFailed,
         TellerRefusal::ConnectFailed,
         TellerRefusal::Unmaskable,
+        TellerRefusal::CredentialEchoed,
+        TellerRefusal::GrantRefused,
+        TellerRefusal::GrantFailed,
+        TellerRefusal::Busy,
         TellerRefusal::Internal,
     ]);
     prop_oneof![
@@ -523,6 +673,23 @@ fn answer() -> impl Strategy<Value = Answer> {
             envelope: Envelope(envelope)
         }),
         (any::<u16>(), headers()).prop_map(|(status, headers)| Answer::Head { status, headers }),
+        (said(), said()).prop_map(|(attempt, challenge)| Answer::Begun {
+            attempt: Envelope(attempt),
+            challenge,
+        }),
+        (
+            said(),
+            proptest::option::of(count()),
+            proptest::option::of(vec(said(), 0..3))
+        )
+            .prop_map(|(envelope, expires_at, scopes)| Answer::Granted {
+                envelope: Envelope(envelope),
+                expires_at,
+                scopes,
+            }),
+        said().prop_map(|sealed| Answer::Disclosed { sealed }),
+        Just(Answer::Masking),
+        any::<bool>().prop_map(|valid| Answer::Verified { valid }),
         why.prop_map(|why| Answer::Refused { why }),
     ]
 }
@@ -532,7 +699,7 @@ fn control() -> impl Strategy<Value = Control> {
     prop_oneof![
         3 => job().prop_map(Control::Job),
         3 => answer().prop_map(Control::Answer),
-        1 => Just(Control::Flow(Flow::End)),
+        1 => select(vec![Flow::End, Flow::Cut, Flow::Inject]).prop_map(Control::Flow),
         1 => count().prop_map(|bytes| Control::Flow(Flow::Ack { bytes })),
     ]
 }

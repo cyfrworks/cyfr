@@ -3,35 +3,48 @@
 
 //! The jobs: what is asked over one connection, and what is answered.
 
+#[cfg(feature = "testkit")]
 use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use prima::mask::Forms;
 use prima::teller::{
-    Answer, Binding, Control, Envelope, Flow, Frame, IntakeKey, Job, MAX_FRAME_BYTES, Owed,
-    Placement, RequestHead, Sealed, SendLimits, TellerRefusal, VERSION, WireRefusal,
+    Answer, Binding, Control, CredentialKind, Envelope, Frame, Held, IntakeKey, Job, Sealed,
+    TellerRefusal, VERSION, WireRefusal,
 };
-use prima::{Generation, HomeId, Secret};
+use prima::{Generation, HomeId};
 use tokio::net::UnixStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::timeout;
 
+use crate::document::Document;
+use crate::envelope::NotResealed;
+use crate::exchange::Refreshes;
 use crate::floor::Floor;
 use crate::folder::Folder;
-use crate::http::{Failed, Said, Sending, Upload};
-use crate::keyring::Keyring;
+use crate::http::Failed;
+use crate::keyring::{self, Keyring};
 use crate::log::{Entry, Outcome};
 use crate::policy::Policy;
 use crate::request::Ready;
+use crate::send::Send;
+use crate::socket::Socket;
+use crate::verify::Verify;
 use crate::wire::{Gone, Home, Turn};
-use crate::{envelope, intake, log, request};
+use crate::{envelope, intake, log};
 
 /// How long a connection may take to say its job.
 const JOB_WITHIN: Duration = Duration::from_secs(10);
 
 /// How long the home may take to read the end of an answer and hang up.
 const HANG_UP_WITHIN: Duration = Duration::from_secs(5);
+
+/// The most masks and sockets at once. Each is held open for as long as
+/// what it is for, so the rest of the connections there may be
+/// (`process.rs`) are left to the jobs that end. Each may hold what is in
+/// flight one way (`MAX_IN_FLIGHT_BYTES`), and all of them have to fit
+/// beside the rest in the 64 MiB the process is given.
+const MAX_SESSIONS: usize = 32;
 
 /// What the first job reads from the folder. Until then no key is in
 /// memory.
@@ -42,26 +55,17 @@ struct Warm {
 
 pub(crate) struct Teller {
     folder: Folder,
-    policy: Policy,
+    pub(crate) policy: Policy,
     warm: Mutex<Option<Warm>>,
+    sessions: Semaphore,
+    pub(crate) refreshes: Refreshes,
     /// Where a test's upstream is (`testkit::Handed::open`).
     #[cfg(feature = "testkit")]
     pub(crate) upstream: Option<SocketAddr>,
 }
 
-/// A request to send, as its job says it.
-struct Send {
-    generation: Generation,
-    binding: Box<Binding>,
-    envelope: Envelope,
-    head: RequestHead,
-    address: SocketAddr,
-    placement: Placement,
-    limits: SendLimits,
-}
-
 /// Why a job ended before it was answered whole.
-enum Ended {
+pub(crate) enum Ended {
     Refused(TellerRefusal),
     /// The connection to the home is over, or ends here without an answer:
     /// the home cannot be told whether its request was done.
@@ -72,6 +76,15 @@ enum Ended {
 impl From<TellerRefusal> for Ended {
     fn from(why: TellerRefusal) -> Self {
         Self::Refused(why)
+    }
+}
+
+impl From<Failed> for Ended {
+    fn from(why: Failed) -> Self {
+        match why {
+            Failed::Refused(why) => Self::Refused(why),
+            Failed::Cut => Self::Cut,
+        }
     }
 }
 
@@ -92,15 +105,39 @@ impl From<WireRefusal> for Ended {
     }
 }
 
+/// Whether a credential of this kind is of an account at a provider, and
+/// says which.
+const fn is_of_an_account(kind: CredentialKind) -> bool {
+    matches!(kind, CredentialKind::Oauth | CredentialKind::OauthClient)
+}
+
 impl Teller {
     pub(crate) fn new(folder: Folder, policy: Policy) -> Self {
         Self {
             folder,
             policy,
             warm: Mutex::new(None),
+            sessions: Semaphore::new(MAX_SESSIONS),
+            refreshes: Refreshes::default(),
             #[cfg(feature = "testkit")]
             upstream: None,
         }
+    }
+
+    /// Where a request goes, which in a test is the test's own.
+    pub(crate) fn dialed(&self, ready: Ready) -> Ready {
+        #[cfg(feature = "testkit")]
+        let ready = Ready {
+            address: self.upstream.unwrap_or(ready.address),
+            ..ready
+        };
+        ready
+    }
+
+    /// A place among the masks and sockets that are open, until it is
+    /// dropped.
+    pub(crate) fn session(&self) -> Result<SemaphorePermit<'_>, TellerRefusal> {
+        self.sessions.try_acquire().map_err(|_| TellerRefusal::Busy)
     }
 
     fn state(&self) -> MutexGuard<'_, Option<Warm>> {
@@ -137,8 +174,36 @@ impl Teller {
         job(&self.folder, warm)
     }
 
+    /// The keyring, whichever opening asks: for what was done under one
+    /// that was served, and is lost unless it is sealed.
+    pub(crate) fn sealing<T>(
+        &self,
+        job: impl FnOnce(&Keyring) -> Result<T, TellerRefusal>,
+    ) -> Result<T, TellerRefusal> {
+        self.with_keys(|_, warm| job(&warm.keyring))
+    }
+
+    /// Whether an opening is still served.
+    pub(crate) fn admits(&self, home: HomeId, generation: Generation) -> Result<(), TellerRefusal> {
+        self.admitted(home, generation, |_| Ok(()))
+    }
+
+    /// The credential an envelope holds, for a job of an opening that is
+    /// still served.
+    pub(crate) fn opened(
+        &self,
+        generation: Generation,
+        held: &Held,
+    ) -> Result<Document, TellerRefusal> {
+        let secret = self.admitted(held.binding.home, generation, |keyring| {
+            envelope::open(keyring, &held.binding, &held.envelope)
+                .map_err(|_| TellerRefusal::BindingMismatch)
+        })?;
+        Document::read(held.binding.kind, &secret).ok_or(TellerRefusal::KindRefused)
+    }
+
     /// The keyring, for a job of an opening that is still served.
-    fn admitted<T>(
+    pub(crate) fn admitted<T>(
         &self,
         home: HomeId,
         generation: Generation,
@@ -160,6 +225,10 @@ impl Teller {
                 Some(generation) => warm.floor.raise(folder, home, generation)?,
                 None => warm.floor.probe(home)?,
             };
+            // A key that could not be replaced is given out a while longer.
+            if let Err(why) = warm.keyring.tend(folder, keyring::now()) {
+                log::trouble("keyring.json", &why);
+            }
             Ok((floor, warm.keyring.intake().public()))
         })
     }
@@ -173,37 +242,31 @@ impl Teller {
         sealed: &Sealed,
     ) -> Result<Envelope, TellerRefusal> {
         self.admitted(binding.home, generation, |keyring| {
-            let secret = intake::open(keyring.intake(), binding, sealed)
+            let secret = intake::open(keyring, keyring::now(), binding, sealed)
                 .map_err(|_| TellerRefusal::BindingMismatch)?;
-            intake::credential(binding.kind, &secret).ok_or(TellerRefusal::KindRefused)?;
+            Document::read(binding.kind, &secret)
+                .filter(Document::is_a_persons)
+                .filter(|_| binding.oauth.is_some() == is_of_an_account(binding.kind))
+                .ok_or(TellerRefusal::KindRefused)?;
             envelope::seal(keyring, binding, &secret).map_err(|_| TellerRefusal::BindingMismatch)
         })
     }
 
-    /// Every rule a request is held to, in order: the opening, the
-    /// envelope, and then the request itself.
-    fn ready(&self, job: &Send) -> Result<(Ready, Forms), TellerRefusal> {
-        let secret: Secret<Vec<u8>> =
-            self.admitted(job.binding.home, job.generation, |keyring| {
-                envelope::open(keyring, &job.binding, &job.envelope)
-                    .map_err(|_| TellerRefusal::BindingMismatch)
-            })?;
-        let credential =
-            intake::credential(job.binding.kind, &secret).ok_or(TellerRefusal::KindRefused)?;
-        let ready = request::ready(
-            &job.binding,
-            &self.policy,
-            credential,
-            &job.head,
-            job.address,
-            &job.placement,
-        )?;
-        #[cfg(feature = "testkit")]
-        let ready = Ready {
-            address: self.upstream.unwrap_or(ready.address),
-            ..ready
-        };
-        Ok((ready, Forms::of_credentials(&[credential])))
+    /// Seals an envelope again for no more than it was sealed for.
+    fn rewrap(
+        &self,
+        generation: Generation,
+        held: &Held,
+        narrower: &Binding,
+    ) -> Result<Envelope, TellerRefusal> {
+        self.admitted(held.binding.home, generation, |keyring| {
+            envelope::reseal(keyring, &held.binding, &held.envelope, narrower).map_err(|why| {
+                match why {
+                    NotResealed::Unopened => TellerRefusal::BindingMismatch,
+                    NotResealed::Widened => TellerRefusal::BindingWidened,
+                }
+            })
+        })
     }
 
     /// Does the one job `stream` brings.
@@ -267,6 +330,17 @@ impl Teller {
                 home.say(Answer::Sealed { envelope })?;
                 Ok(())
             }
+            Job::Rewrap {
+                generation,
+                binding,
+                envelope,
+                narrower,
+            } => {
+                let held = Held { binding, envelope };
+                let envelope = self.rewrap(generation, &held, &narrower)?;
+                home.say(Answer::Sealed { envelope })?;
+                Ok(())
+            }
             Job::Send {
                 generation,
                 binding,
@@ -274,98 +348,89 @@ impl Teller {
                 head,
                 address,
                 placement,
+                field,
                 limits,
             } => {
                 let job = Send {
                     generation,
-                    binding,
-                    envelope,
+                    held: Held { binding, envelope },
                     head,
                     address,
                     placement,
+                    field,
                     limits,
                 };
-                let within = Duration::from_millis(limits.timeout_ms);
-                timeout(within, self.send(home, job, entry))
-                    .await
-                    .unwrap_or(Err(TellerRefusal::Timeout.into()))
+                within(limits.timeout_ms, self.send(home, job, entry)).await
+            }
+            Job::Exchange {
+                generation,
+                client,
+                grant,
+                timeout_ms,
+            } => {
+                let step = async { Ok(self.exchange(generation, &client, &grant).await?) };
+                home.say(within(timeout_ms, step).await?)?;
+                Ok(())
+            }
+            Job::Disclose {
+                generation,
+                values,
+                to,
+            } => {
+                let sealed = self.disclose(generation, &values, &to)?;
+                home.say(Answer::Disclosed { sealed })?;
+                Ok(())
+            }
+            Job::Mask {
+                generation,
+                disclosed,
+            } => self.mask(home, generation, &disclosed, entry).await,
+            Job::Verify {
+                generation,
+                binding,
+                envelope,
+                scheme,
+                signature,
+            } => {
+                let job = Verify {
+                    generation,
+                    held: Held { binding, envelope },
+                    scheme,
+                    signature,
+                };
+                let valid = self.verify(home, &job, entry).await?;
+                home.say(Answer::Verified { valid })?;
+                Ok(())
+            }
+            Job::Socket {
+                generation,
+                binding,
+                envelope,
+                head,
+                address,
+                message,
+                timeout_ms,
+            } => {
+                let job = Socket {
+                    generation,
+                    held: Held { binding, envelope },
+                    head,
+                    address,
+                    message,
+                    timeout_ms,
+                };
+                self.socket(home, &job, entry).await
             }
         }
     }
+}
 
-    /// Sends one request and answers what comes back. Both bodies move at
-    /// once, each held to its credit, and whichever way this ends the
-    /// connection to the upstream ends with it.
-    async fn send(&self, home: &mut Home, job: Send, entry: &mut Entry) -> Result<(), Ended> {
-        let (ready, mask) = self.ready(&job)?;
-        let upload = Upload::default();
-        let (tell, mut heard) = mpsc::channel(1);
-        let upstream = Sending {
-            ready,
-            upload: upload.clone(),
-            mask: &mask,
-            tls: self.policy.tls(),
-            response_bytes: job.limits.response_bytes,
-            admitted: || self.admitted(job.binding.home, job.generation, |_| Ok(())),
-        }
-        .run(tell);
-        tokio::pin!(upstream);
-
-        let mut running = true;
-        let mut owed = Owed::default();
-        // What the upstream said and the home has not been told.
-        let mut left: Vec<u8> = Vec::new();
-        loop {
-            while !left.is_empty() && !home.is_behind() {
-                let next = left.len().min(MAX_FRAME_BYTES);
-                if home.room() < next {
-                    break;
-                }
-                let rest = left.split_off(next);
-                home.say(Frame::Data(std::mem::replace(&mut left, rest)))?;
-            }
-            tokio::select! {
-                turn = home.turn() => match turn? {
-                    Turn::Written => {}
-                    Turn::Took(Frame::Data(bytes)) => {
-                        entry.request_bytes += bytes.len() as u64;
-                        if entry.request_bytes > job.limits.request_bytes {
-                            return Err(TellerRefusal::TooLarge.into());
-                        }
-                        upload.push(&bytes);
-                        if home.home_is_full() {
-                            upload.settle();
-                        }
-                    }
-                    Turn::Took(Frame::Control(control)) => {
-                        if *control == Control::Flow(Flow::End) {
-                            upload.end();
-                        }
-                    }
-                },
-                passed = upload.passed() => {
-                    if let Some(ack) = owed.take(passed) {
-                        home.say(ack)?;
-                    }
-                }
-                said = heard.recv(), if left.is_empty() => match said {
-                    Some(Said::Head { status, headers }) => {
-                        entry.status = Some(status);
-                        home.say(Answer::Head { status, headers })?;
-                    }
-                    Some(Said::Data(bytes)) => {
-                        entry.response_bytes += bytes.len() as u64;
-                        left = bytes;
-                    }
-                    Some(Said::End) => {
-                        home.say(Flow::End)?;
-                        return Ok(());
-                    }
-                    Some(Said::Failed(Failed::Refused(why))) => return Err(why.into()),
-                    Some(Said::Failed(Failed::Cut)) | None => return Err(Ended::Cut),
-                },
-                () = &mut upstream, if running => running = false,
-            }
-        }
-    }
+/// What `job` comes to in `ms` milliseconds, or that it took longer.
+pub(crate) async fn within<T>(
+    ms: u64,
+    job: impl Future<Output = Result<T, Ended>>,
+) -> Result<T, Ended> {
+    timeout(Duration::from_millis(ms), job)
+        .await
+        .unwrap_or(Err(TellerRefusal::Timeout.into()))
 }

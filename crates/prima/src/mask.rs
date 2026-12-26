@@ -351,6 +351,7 @@ impl Forms {
         Stream {
             forms: self,
             held: Zeroizing::new(Vec::new()),
+            found: false,
         }
     }
 
@@ -372,6 +373,7 @@ impl Forms {
 pub struct Stream<'a> {
     forms: &'a Forms,
     held: Zeroizing<Vec<u8>>,
+    found: bool,
 }
 
 impl Stream<'_> {
@@ -397,6 +399,12 @@ impl Stream<'_> {
         }
     }
 
+    /// Whether anything was masked. While nothing was, what was let out is
+    /// the text itself, as far as it goes.
+    pub fn has_found(&self) -> bool {
+        self.found
+    }
+
     fn scan(&mut self, piece: &[u8], is_over: bool) -> Vec<u8> {
         let bytes = Zeroizing::new([self.held.as_slice(), piece].concat());
         let forms = self.forms.forms();
@@ -416,6 +424,7 @@ impl Stream<'_> {
             {
                 Some(form) => {
                     out.extend(MASK.as_bytes());
+                    self.found = true;
                     at += form.len();
                 }
                 None => {

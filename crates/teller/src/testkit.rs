@@ -1,19 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A teller inside a test, which is both its users and its upstream.
+//! A teller inside a test, which is both its users and its upstream, and
+//! the parts of one that a fuzz target gives any bytes to.
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use prima::mask::Forms;
+use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 
 use crate::folder::Folder;
+use crate::http::{Said, Sending, Upload};
 use crate::policy::Policy;
+use crate::request::Ready;
 use crate::teller::Teller;
+use crate::websocket::Guard;
+use crate::wire::Home;
 use crate::{Config, Stop, process};
+
+/// All that was logged in this process, a line after another.
+static LOGGED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+pub(crate) fn keep(line: &[u8]) {
+    let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+    logged.extend(line);
+    logged.push(b'\n');
+}
+
+/// What every teller of this process has logged so far.
+pub fn logged() -> Vec<u8> {
+    LOGGED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
 
 /// A teller that is handed its connections.
 #[derive(Clone)]
@@ -47,7 +71,107 @@ fn teller(dir: &Path) -> Result<Teller, Stop> {
 }
 
 /// `serve` for a home that is this very user, which `serve` refuses, and
-/// with another idle time than its own.
-pub async fn serve_oneself(config: &Config, idle: Duration) -> Result<(), Stop> {
-    process::accept(config, teller(&config.dir)?, idle).await
+/// with other waits than its own: for a job, and for the jobs under way.
+pub async fn serve_oneself(config: &Config, idle: Duration, stop: Duration) -> Result<(), Stop> {
+    let waits = process::Waits { idle, stop };
+    process::accept(config, teller(&config.dir)?, waits).await
+}
+
+/// Runs what a fuzz target asks, which waits for nothing but itself.
+fn now<T>(asked: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    runtime.expect("a runtime starts").block_on(asked)
+}
+
+/// Writes `bytes` a `piece` at a time, and is gone.
+async fn written(mut to: impl AsyncWrite + Unpin, bytes: &[u8], piece: usize) {
+    for piece in bytes.chunks(piece) {
+        if to.write_all(piece).await.is_err() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Reads `bytes` as a home's, until they or the connection are over.
+pub fn read_frames(bytes: &[u8], piece: usize) {
+    now(async {
+        let Ok((theirs, ours)) = UnixStream::pair() else {
+            return;
+        };
+        let mut home = Home::new(ours);
+        // Hung up on as soon as they are none, which ends the writing too.
+        let read = async move { while home.turn().await.is_ok() {} };
+        tokio::join!(written(theirs, bytes, piece), read);
+    });
+}
+
+/// All that a home is told of an upstream that answers `answer` to a
+/// request with `credential` in it: each header's name and value, and the
+/// body behind them.
+pub fn answer(credential: &str, answer: &[u8], piece: usize) -> Vec<u8> {
+    now(async {
+        let mask = Forms::of_credentials(&[credential]);
+        let (mut theirs, ours) = tokio::io::duplex(1024 * 1024);
+        let upload = Upload::default();
+        upload.end();
+        let sending = Sending {
+            ready: Ready {
+                name: None,
+                address: SocketAddr::from(([127, 0, 0, 1], 0)),
+                method: hyper::Method::GET,
+                target: hyper::Uri::from_static("/"),
+                headers: hyper::HeaderMap::new(),
+            },
+            upload,
+            mask: &mask,
+            tls: Policy::nothing_more().tls(),
+            response_bytes: 1024 * 1024,
+            admitted: || Ok(()),
+        };
+        let (tell, mut heard) = tokio::sync::mpsc::channel(1);
+        let talk = async {
+            let _ = sending.talk(Box::new(ours), &tell).await;
+            drop(tell);
+        };
+        let mut told = Vec::new();
+        let hear = async {
+            while let Some(said) = heard.recv().await {
+                match said {
+                    Said::Head(head) => {
+                        for (name, value) in head.headers {
+                            told.extend(format!("{name}: {value}\n").into_bytes());
+                        }
+                    }
+                    Said::Data(bytes) => told.extend(bytes),
+                    Said::End | Said::Failed(_) => {}
+                }
+            }
+        };
+        let upstream = async {
+            // Nobody answers what was not asked yet.
+            if theirs.read(&mut [0; 1024]).await.is_ok() {
+                written(theirs, answer, piece).await;
+            }
+        };
+        tokio::join!(upstream, talk, hear);
+        told
+    })
+}
+
+/// What a home is passed of what a platform sends over a socket to a bot
+/// with `token`.
+pub fn passed(token: &str, wire: &[u8], piece: usize) -> Vec<u8> {
+    let mask = Forms::of_credentials(&[token]);
+    let mut guard = Guard::new(&mask);
+    let mut passed = Vec::new();
+    for piece in wire.chunks(piece) {
+        match guard.push(piece) {
+            Ok(bytes) => passed.extend(bytes),
+            Err(_) => break,
+        }
+    }
+    passed
 }

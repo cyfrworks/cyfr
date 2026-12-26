@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
@@ -13,18 +14,10 @@ const subtle = globalThis.crypto.subtle;
 const unhex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-// RFC 9180's own test vector for this suite in base mode: mode 0, KEM 0x0010,
-// KDF 0x0001, AEAD 0x0002 (test-vectors.json of the RFC), its first seal.
-const rfc = {
-  info: "4f6465206f6e2061204772656369616e2055726e",
-  skRm: "317f915db7bc629c48fe765587897e01e282d3e8445f79f27f65d031a88082b2",
-  skEm: "90345e3a1d116c1dd39ae76d95ab858c142223a63e44f8f85318cfa91a84858e",
-  pkRm: "04abc7e49a4c6b3566d77d0304addc6ed0e98512ffccf505e6a8e3eb25c685136f853148544876de76c0f2ef99cdc3a05ccf5ded7860c7c021238f9e2073d2356c",
-  pkEm: "04c06b4f6bebc7bb495cb797ab753f911aff80aefb86fd8b6fcc35525f3ab5f03e0b21bd31a86c6048af3cb2d98e0d3bf01da5cc4c39ff5370d331a4f1f7d5a4e0",
-  aad: "436f756e742d30",
-  pt: "4265617574792069732074727574682c20747275746820626561757479",
-  ct: "58c61a45059d0c5704560e9d88b564a8b63f1364b8d1fcb3c4c6ddc1d291742465e902cd216f8908da49f8f96f",
-};
+// The wire a teller's intake is, which crates/teller opens: RFC 9180's own
+// vector for the suite, and one secret of each kind sealed to a fixed key.
+const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8"));
+const rfc = vectors.rfc_9180;
 
 /** The key pair of a scalar and its point, as a vector names them. */
 async function pair(secret: string, point: string): Promise<CryptoKeyPair> {
@@ -43,9 +36,22 @@ async function pair(secret: string, point: string): Promise<CryptoKeyPair> {
 }
 
 test("a seal is RFC 9180's, byte for byte", async () => {
-  const sealed = await seal(unhex(rfc.pkRm), unhex(rfc.info), unhex(rfc.aad), unhex(rfc.pt), await pair(rfc.skEm, rfc.pkEm));
-  assert.equal(hex(sealed.enc), rfc.pkEm);
-  assert.equal(hex(sealed.ciphertext), rfc.ct);
+  const ephemeral = await pair(rfc.private_key_e, rfc.enc);
+  const sealed = await seal(unhex(rfc.public_key_r), unhex(rfc.info), unhex(rfc.aad), unhex(rfc.plaintext), ephemeral);
+  assert.equal(hex(sealed.enc), rfc.enc);
+  assert.equal(hex(sealed.ciphertext), rfc.ciphertext);
+});
+
+test("a secret of each kind is sealed as the teller's vectors have it", async () => {
+  const { intake, suite, cases } = vectors;
+  assert.equal(cases.length, 7);
+  for (const { why, binding, aad, document, ephemeral, sealed } of cases) {
+    assert.equal(canonical(binding), aad, why);
+    assert.equal(canonical(JSON.parse(document)), document, why);
+    const drawn = await pair(hex(fromBase64Url(ephemeral.private_key)!), hex(fromBase64Url(sealed.enc)!));
+    const made = await seal(fromBase64Url(intake.public_key)!, utf8(suite.info + intake.kid), utf8(aad), utf8(document), drawn);
+    assert.deepEqual({ kid: intake.kid, enc: toBase64Url(made.enc), ciphertext: toBase64Url(made.ciphertext) }, sealed, why);
+  }
 });
 
 const binding = {
