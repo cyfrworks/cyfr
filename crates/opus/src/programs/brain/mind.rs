@@ -12,13 +12,16 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use prima::task::BoxFuture;
 use prima::{Class, Generation, Reason, Refusal, StandingId, ThreadId};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until};
 
 use super::words::{BrainBegan, BrainOver, BrainPosted, BrainSaid, BrainStart, id};
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::client::Undone;
+use crate::locus::backends::Code;
+use crate::locus::backends::answer::Written as Given;
+use crate::locus::backends::client::{Asked, Undone};
 use crate::locus::brain::command::{Command, Post};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::session::{NotWritten, Session, Waits};
@@ -116,6 +119,8 @@ impl Out {
     }
 }
 
+type Sending = BoxFuture<'static, Asked<Given>>;
+
 /// One process of a driver, with a program at a thread's work.
 pub(super) struct Mind {
     /// The session. It ends with this.
@@ -133,13 +138,14 @@ pub(super) struct Mind {
     session: Session,
     /// The command that is not answered.
     out: Option<Out>,
-    /// A line is on its way. One that is still when anything else is done
-    /// was given up by whoever sent it, and may have arrived.
-    sending: bool,
-    /// The post the program takes once its turn is over.
+    /// The line that is on its way. It is kept until it arrived, however
+    /// often whoever sent it stops waiting.
+    sending: Option<Sending>,
+    /// The post the program has not taken yet.
     later: Option<Command>,
-    /// How often it surely was not given.
+    /// How often it surely was not given, and when it is written again.
     unsent: u32,
+    again_at: Instant,
     numbered: u64,
     /// What it said that nobody asked for yet, and the bytes of it.
     said: VecDeque<BrainSaid>,
@@ -159,9 +165,10 @@ impl Mind {
             since: Instant::now(),
             session: Session::opened(0),
             out: None,
-            sending: false,
+            sending: None,
             later: None,
             unsent: 0,
+            again_at: Instant::now(),
             numbered: 0,
             said: VecDeque::new(),
             said_bytes: 0,
@@ -186,7 +193,7 @@ impl Mind {
     /// Whether its program is done with its work, so that it can be left to
     /// wait for the next.
     pub(super) fn is_at_rest(&self) -> bool {
-        self.over.is_none() && !self.sending && self.session.over().is_some()
+        self.over.is_none() && self.sending.is_none() && self.session.over().is_some()
     }
 
     /// An id of the home's own for the next command.
@@ -230,8 +237,9 @@ impl Mind {
         if self.over.is_some() {
             return Came::Over;
         }
-        if self.sending {
-            self.breaks(opus, Over::UNREACHED).await;
+        // Why that was not written is for whoever sent it, if they still ask.
+        drop(self.sent(opus).await);
+        if self.over.is_some() {
             return Came::Over;
         }
         let due = self.session.overdue_at(&WAITS);
@@ -354,31 +362,46 @@ impl Mind {
         let (id, by) = (self.live.id, Some(self.generation));
         opus.admits(id, by, enter.clone(), is_brain).await?;
         let (named, of) = opus.runs_as(&self.live).await?;
-        let backends = opus.locus.backends()?;
         let now = self.now();
         let line = self.session.write(command, now).map_err(unwritten)?;
         self.out = Out::of(command);
-        self.sending = true;
-        let given = backends.send(&of, &named, vec![line], false).await;
-        self.sending = false;
-        match given {
+        if let Command::Post(_) = command {
+            self.later = Some(command.clone());
+        }
+        let sends = opus.clone();
+        self.sending = Some(Box::pin(async move {
+            match sends.locus.backends() {
+                Ok(backends) => backends.send(&of, &named, vec![line], false).await,
+                Err(_) => Err(Undone::Refused(Code::Unavailable.into())),
+            }
+        }));
+        self.sent(opus).await
+    }
+
+    /// Waits until the line that is on its way arrived, or surely did not.
+    async fn sent(&mut self, opus: &Opus) -> Result<(), Refusal> {
+        let Some(sending) = &mut self.sending else {
+            return Ok(());
+        };
+        let given = sending.as_mut().await;
+        self.sending = None;
+        let undone = match given {
             // One that has ended may have read it first: whoever hears on
             // finds how.
-            Ok(_) => Ok(()),
+            Ok(_) => return Ok(()),
             Err(Undone::Lost) => {
                 self.breaks(opus, Over::UNREACHED).await;
-                Err(NOT_KNOWN)
+                return Err(NOT_KNOWN);
             }
-            Err(undone) => {
-                self.session.unsent();
-                self.out = None;
-                let why = opus.meets(&self.live, undone).await;
-                if let Some(ended) = self.live.over().cloned() {
-                    self.breaks(opus, ended).await;
-                }
-                Err(why)
-            }
+            Err(undone) => undone,
+        };
+        self.session.unsent();
+        self.out = None;
+        let why = opus.meets(&self.live, undone).await;
+        if let Some(ended) = self.live.over().cloned() {
+            self.breaks(opus, ended).await;
         }
+        Err(why)
     }
 
     /// Writes a post, and answers what became of it. One the program would
@@ -400,12 +423,8 @@ impl Mind {
         let id = post.id.clone();
         let command = Command::Post(post);
         let written = self.writes(opus, &command, enter).await;
-        let is_unsent = written.is_err() && self.waits_again() == Some(&id);
-        if is_unsent || written.is_ok() {
-            self.later = Some(command);
-        }
-        if is_unsent {
-            self.unsent = 1;
+        if written.is_err() && self.waits_again() == Some(&id) {
+            self.is_unsent();
             return Ok(BrainPosted::Later);
         }
         written?;
@@ -413,8 +432,13 @@ impl Mind {
         answered.map(|(_, posted)| posted).ok_or(BROKEN)
     }
 
+    fn is_unsent(&mut self) {
+        self.unsent += 1;
+        self.again_at = Instant::now() + RETRY_EVERY;
+    }
+
     /// The post that is to be written again now, if one is.
-    fn waits_again(&self) -> Option<&Id> {
+    pub(super) fn waits_again(&self) -> Option<&Id> {
         self.session.again().filter(|_| self.over.is_none())
     }
 
@@ -427,9 +451,7 @@ impl Mind {
         let Some(command) = self.later.clone() else {
             return;
         };
-        if self.unsent > 0 {
-            sleep(RETRY_EVERY).await;
-        }
+        sleep_until(self.again_at).await;
         let Err(why) = self.writes(opus, &command, enter).await else {
             return;
         };
@@ -442,7 +464,7 @@ impl Mind {
         } else if self.unsent >= RETRIES {
             self.breaks(opus, Over::UNREACHED).await;
         } else {
-            self.unsent += 1;
+            self.is_unsent();
         }
     }
 

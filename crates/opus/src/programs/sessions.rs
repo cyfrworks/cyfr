@@ -42,9 +42,18 @@ pub const SESSION_ENDED: Head = Head::of(SESSION_ENDS);
 pub const SESSION_ENDS: RecordKind = RecordKind::new("opus.session.ended");
 
 /// What an `opus.session.ended` record says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionEnded {
-    pub session: RunId,
+    pub session: String,
+    /// The version of its program that is over with it.
+    pub over: Option<ProgramVersion>,
+}
+
+/// A program at one version, which all its sessions of a time share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramVersion {
+    pub server: String,
+    pub epoch: u64,
 }
 
 const OTHER_WAY: Refusal = Refusal::new(
@@ -162,13 +171,22 @@ pub(super) fn settle(
     Ok(true)
 }
 
-/// Owes the end of `id` to whoever waits for it.
+/// Owes the end of `id` to whoever waits for it. The last session of its
+/// program's version ends that, too: what the version was shown is forgotten
+/// with it.
 fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
+    let of = rows::session(rows, id)?.ok_or(rows::CORRUPT)?;
+    let is_over = rows::version_over(rows, &of.server, of.epoch)?;
+    let over = is_over.then_some(ProgramVersion {
+        server: of.server,
+        epoch: of.epoch,
+    });
+    let session = id.to_string();
     rows.emit(OutboxRecord {
         kind: SESSION_ENDS,
-        source_id: id.to_string(),
+        source_id: session.clone(),
         source_revision: Revision(1),
-        payload: json!(SessionEnded { session: id }),
+        payload: json!(SessionEnded { session, over }),
     })?;
     rows.signal(PROGRAMS_CHANGED);
     Ok(())

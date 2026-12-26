@@ -23,9 +23,10 @@ use crate::rows::HomeRows;
 use crate::tables::{
     ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE,
     ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
-    DROP_SESSION, END_ATTACHED, END_SESSION, FOLDERS, HAS_ATHANOR, HOLDS_SESSION, OpusTables,
-    PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY,
-    SESSIONS_OF, SET_PROGRAM, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
+    DROP_SESSION, END_ATTACHED, END_SESSION, FOLDERS, HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION,
+    OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS, RUNS_SESSION,
+    SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS,
+    WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -396,6 +397,25 @@ pub(crate) fn end(rows: &impl ScopedTx, session: RunId, over: &Over) -> Result<b
         ("session_id", Value::Text(&session)),
     ];
     Ok(rows.run(END_SESSION, ended)?.0 > 0)
+}
+
+/// Whether no session of the program `server` goes on that is of its version
+/// `epoch`. That version is over then, and the next session of the program
+/// is of another: nothing that is still to be done about the last ones can
+/// be about that one.
+pub(crate) fn version_over(
+    rows: &impl ScopedTx,
+    server: &str,
+    epoch: u64,
+) -> Result<bool, StoreError> {
+    let version = || [("server_id", Value::Text(server)), ("epoch", stored(epoch))];
+    let open: Option<Count> = rows.one(OPEN_OF_VERSION, version())?;
+    let is_over = open.is_none_or(|open| open.0 == 0);
+    if is_over {
+        // One that was changed since, or is gone, has no more of it.
+        rows.run(NEXT_VERSION, version())?;
+    }
+    Ok(is_over)
 }
 
 /// Ends a session in the home's own list, unless it has ended. `written` is

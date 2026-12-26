@@ -378,7 +378,10 @@ impl Brain {
                 let is_first = !std::mem::replace(&mut self.is_told, true);
                 return is_first.then(|| BrainSaid::Over(over.clone()));
             }
-            self.mind.gives_again(&self.opus, &self.enter).await;
+            if self.mind.waits_again().is_some() {
+                self.mind.gives_again(&self.opus, &self.enter).await;
+                continue;
+            }
             match self.mind.hears(&self.opus).await {
                 Came::Event(event) => self.mind.keeps(&self.opus, event).await,
                 Came::Answered(out, posted) => {

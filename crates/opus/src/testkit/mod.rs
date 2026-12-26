@@ -5,6 +5,7 @@
 //! Locus behind them, and a Locus that answers as one says.
 
 pub mod locus;
+pub mod programs;
 
 mod host;
 

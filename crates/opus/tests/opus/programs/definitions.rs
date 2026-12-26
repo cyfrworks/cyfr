@@ -5,7 +5,7 @@
 
 use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
-use prima::teller::CredentialKind;
+use prima::teller::{CredentialKind, Recipient};
 use sanctum::VaultEntry;
 use sanctum::testing::{answers_kept, revokes, store};
 
@@ -244,7 +244,8 @@ impl Home {
     }
 
     /// The teller seals `value` for whoever is next shown one credential. It
-    /// is asked for it once in vain, to be told who that is.
+    /// is asked for it once in vain, to be told who that is: the session that
+    /// was for is over, and the next one is of the program's next version.
     async fn shows_next(&self, name: &str, value: &str) {
         let no = self.opens(name).await.unwrap_err();
         assert_eq!(no.class(), Class::Unavailable, "{no}");
@@ -253,7 +254,11 @@ impl Home {
             Job::Disclose { to, .. } => Some(to),
             _ => None,
         });
-        let to = to.take(1).next().expect("the teller was asked");
+        let mut to = to.take(1).next().expect("the teller was asked");
+        let Recipient::Session { owner, .. } = &mut to else {
+            panic!("it is shown to a session");
+        };
+        owner.epoch += 1;
         let environment = json!({ "program": { "TOKEN": value } }).to_string();
         let sealed = to.seal(environment.as_bytes(), &[5; 12]).unwrap();
         drop(

@@ -455,6 +455,11 @@ arca::statements! { OpusTables;
     SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, call_key = :call_key"
         where "name = :name AND revision = :revision";
     DROP_PROGRAM = delete opus_programs where "name = :name";
+    // Its next session is of another version than the last ones were.
+    NEXT_VERSION = update opus_programs set "epoch = epoch + 1"
+        where "server_id = :server_id AND epoch = :epoch";
+    OPEN_OF_VERSION = query "SELECT count(*) AS n FROM own_opus_sessions s
+        WHERE s.server_id = :server_id AND s.epoch = :epoch AND s.state <> 'ended'";
 
     // A session as its athanor's rows have it, or as the home's own list
     // does where they do not say yet how it ended.
