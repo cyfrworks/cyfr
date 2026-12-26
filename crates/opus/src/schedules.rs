@@ -240,8 +240,9 @@ impl Schedules<'_> {
         triggers::note(rows, schedule)
     }
 
-    /// Sets a schedule, a new one or one there is. The person of a turn is
-    /// asked first, wherever something would change.
+    /// Sets a schedule, a new one or one there is. What is so already stays as
+    /// it is, with the time it next starts at, though that has come. The
+    /// person of a turn is asked before anything changes.
     pub(crate) async fn set(
         &self,
         op: Admitted<ScheduleSet>,
@@ -266,13 +267,17 @@ impl Schedules<'_> {
                 ("starts", Value::Text(&starts)),
                 ("entry", text(&entry)),
             ];
+            let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
+            let before = before.transpose()?;
+            if let Some(before) = before.as_ref().filter(|it| it.is_so(args)) {
+                let (schedule, next) = (before.id, before.next);
+                return Ok(ScheduleSetAnswer::Set { schedule, next });
+            }
             let now = rows.now().0;
             let next = match args.schedule {
                 Some(id) => triggers::later(&rows, id, &due, now)?,
                 None => fire::next(&due, now),
             };
-            let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
-            let before = before.transpose()?;
             // One that is over may be called something else, and one is not
             // set for a time that has passed.
             if next.is_none() && before.as_ref().is_none_or(|it| it.when != args.when) {
@@ -281,11 +286,9 @@ impl Schedules<'_> {
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            if !before.as_ref().is_some_and(|it| it.is_so(args)) {
-                let about = setting(args, before.as_ref())?;
-                if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
-                    return Ok(ScheduleSetAnswer::Asked { card });
-                }
+            let about = setting(args, before.as_ref())?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(ScheduleSetAnswer::Asked { card });
             }
             let id = match before {
                 Some(before) => {

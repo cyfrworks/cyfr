@@ -225,10 +225,10 @@ async fn set(home: &Home) -> serde_json::Value {
         let feeds: Vec<feeds::Feed> = crate::triggers::after(rows, FEEDS, "")?;
         let schedules = schedules
             .iter()
-            .map(|it| json!([it.id, it.title, it.when, it.starts, it.next.is_some()]));
+            .map(|it| json!([it.id, it.title, it.when, it.starts, it.next]));
         let feeds = feeds.iter().map(|it| {
             let binding = prima::json::write(&it.binding.write());
-            json!([it.id, binding, it.version, it.next.is_some()])
+            json!([it.id, binding, it.version, it.next])
         });
         Ok(json!([
             schedules.collect::<Vec<_>>(),
@@ -376,6 +376,35 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
             .await
             .unwrap();
     }
+}
+
+/// Whoever says again what is so already changes nothing, also of when it next
+/// starts: one whose time has come, and that nobody has started yet, still
+/// starts for it.
+#[tokio::test]
+async fn a_schedule_that_is_so_already_keeps_the_time_it_was_to_start_at() {
+    let home = live_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let once = json!({ "at": home.clock.now().0 + 30_000 });
+    let mut all = Vec::new();
+    for when in [every_minute(), once] {
+        let mut args = json!({ "title": "Mornings", "when": when, "starts": noting() });
+        let made = home.does(&me, "schedule.set", args.clone()).await.unwrap();
+        args["schedule"] = made["set"]["schedule"].clone();
+        all.push((args, made));
+    }
+    let before = set(&home).await;
+    for late in [0, 90_000] {
+        home.clock.advance_ms(late);
+        for (args, made) in &all {
+            for who in [&turn, &me] {
+                let same = home.does(who, "schedule.set", args.clone()).await;
+                assert_eq!(same.as_ref(), Ok(made), "{late} ms late");
+                assert_eq!(set(&home).await, before, "{late} ms late");
+            }
+        }
+    }
+    assert!(home.cards().await.is_empty());
 }
 
 /// What is allowed for good is to have one thing started by itself, and no
