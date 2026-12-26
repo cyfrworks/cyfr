@@ -237,8 +237,6 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let body = body.unwrap_or_default();
         let bearer = Template::parse("Bearer {}").map_err(|_| CORRUPT)?;
         let attach = Attach {
-            // A registry's leave is for its credential, and names no one
-            // request.
             line: allowed.line(),
             head: RequestHead {
                 method: request.method,

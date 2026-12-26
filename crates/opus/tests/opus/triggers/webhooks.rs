@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A webhook as whoever sends to it meets one.
+
+use opus::WEBHOOK_RECEIVED;
+use prima::EntryId;
+use prima::teller::Job;
+
+use super::*;
+
+const SIGNED: &str = "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+fn sent() -> Value {
+    json!({ "header": "X-Hub-Signature-256", "prefix": "sha256=", "delivery": "X-GitHub-Delivery" })
+}
+
+fn webhook(starts: Value) -> Value {
+    let entry = EntryId::mint(1, [6; 10]);
+    json!({ "title": "Pushes", "signed_with": entry, "sent": sent(), "starts": starts })
+}
+
+/// One that writes a note.
+pub fn noting() -> Value {
+    webhook(json!({ "thread": { "thread": thread(), "note": "Look at the push" } }))
+}
+
+/// One that starts a function which takes a delivery.
+fn pushing(function: &str, input: Value) -> Value {
+    webhook(json!({ "reagent": { "entry": "r:local.hook", "function": function, "input": input } }))
+}
+
+/// What GitHub sends beside a body, and what it never should.
+fn headers(delivery: &str) -> Vec<(String, String)> {
+    let headers = [
+        ("Host", "home.example"),
+        ("User-Agent", "GitHub-Hookshot/1"),
+        ("Content-Type", "application/json"),
+        ("X-GitHub-Event", "push"),
+        ("X-GitHub-Delivery", delivery),
+        ("X-Hub-Signature-256", SIGNED),
+        ("Authorization", "Bearer of-theirs"),
+    ];
+    let owned = headers.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    owned.to_vec()
+}
+
+fn slug(path: &str) -> String {
+    path.strip_prefix("/hooks/").unwrap().to_owned()
+}
+
+/// Whoever sent it is told no more than this, whatever is wrong.
+fn is_nobodys(received: Result<Received, Refusal>) {
+    let why = received.unwrap_err();
+    assert_eq!(
+        (why.class, why.reason.as_str()),
+        (Class::Unauthenticated, "delivery_refused")
+    );
+}
+
+#[tokio::test]
+async fn a_delivery_starts_a_run_that_is_given_all_that_may_be_known_of_it() {
+    let mut worker = Worker::serve().await;
+    let custody = FakeCustody::default();
+    let home = home(&worker.url, custody.clone()).await;
+    hook::held(&home).await;
+    let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
+    let (id, path) = creates(&home, Some("k1"), made.clone()).await.unwrap();
+    assert_eq!(
+        creates(&home, Some("k1"), made).await.unwrap(),
+        (id, path.clone())
+    );
+    let (slug, body) = (slug(&path), "{\"ref\": \"main\",\r\n \"é\": 1}");
+    assert_eq!(slug.len(), 24);
+    let webhooks = home.opus.webhooks();
+    let received = webhooks.receive(&slug, body.into(), headers("d-1")).await;
+    assert_eq!(received, Ok(Received::New));
+
+    // The teller was asked about the very bytes that came, with the MAC the
+    // header held and nothing of what stood before it.
+    let asked = custody.asked();
+    let [(Job::Verify { signature, .. }, bytes)] = &asked[..] else {
+        panic!("it was asked once");
+    };
+    assert_eq!(bytes, body.as_bytes());
+    let mac = prima::testkit::unhex(&json!(SIGNED.strip_prefix("sha256=").unwrap()));
+    assert_eq!(*signature, prima::b64::encode_url(&mac));
+
+    assert_eq!(home.tasks.settle().await, ["opus.hand_out"]);
+    let started = worker.started.recv().await.unwrap();
+    let call = value(&started.input);
+    let given = call
+        .get("args")
+        .and_then(|args| args.get("webhook"))
+        .unwrap();
+    let text = |name: &str| given.get(name).and_then(|it| it.as_text()).unwrap();
+    assert_eq!((text("body"), text("body-json")), (body, body));
+    assert_eq!(
+        (text("webhook-slug"), text("webhook-name")),
+        (slug.as_str(), "Pushes")
+    );
+    assert_eq!(text("received-at"), "2026-09-13T13:14:09.602Z");
+    assert!(text("request-id").starts_with("req_") && text("request-id").len() > 20);
+    let passed = value(
+        r#"[["user-agent","GitHub-Hookshot/1"],["content-type","application/json"],
+        ["x-github-event","push"],["x-github-delivery","d-1"]]"#,
+    );
+    assert_eq!(given.get("headers"), Some(&passed));
+    assert_eq!(given.as_object().unwrap().len(), 7);
+    let branch = call.get("args").and_then(|args| args.get("branch"));
+    assert_eq!(branch.and_then(|it| it.as_text()), Some("main"));
+
+    let (listed, _) = lists(&home, json!({ "kind": "webhook" })).await;
+    let last = listed[0].last.as_ref().unwrap();
+    assert_eq!(
+        (listed[0].path.as_ref(), last.at),
+        (Some(&path), home.clock.now().0)
+    );
+    let run = home.run(last.run.unwrap()).await.unwrap();
+    assert_eq!((run.origin, run.standing), (Origin::Webhook, Some(id)));
+
+    // A body that is no JSON is told so, and given all the same.
+    let received = webhooks
+        .receive(&slug, b"ref=main".to_vec(), headers("d-2"))
+        .await;
+    assert_eq!(received, Ok(Received::New));
+    home.tasks.settle().await;
+    let started = value(&worker.started.recv().await.unwrap().input);
+    let given = started
+        .get("args")
+        .and_then(|args| args.get("webhook"))
+        .unwrap();
+    assert_eq!(given.get("body-json"), Some(&value("null")));
+}
+
+#[tokio::test]
+async fn a_delivery_sent_twice_at_once_starts_one_run() {
+    let mut worker = Worker::serve().await;
+    let home = home(&worker.url, FakeCustody::default()).await;
+    hook::held(&home).await;
+    let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
+    let (_, path) = creates(&home, None, made).await.unwrap();
+    let slug = slug(&path);
+    let webhooks = home.opus.webhooks();
+    let send = |delivery: &str| webhooks.receive(&slug, b"{}".to_vec(), headers(delivery));
+    let (one, other) = tokio::join!(send("d-1"), send("d-1"));
+    let mut both = [one.unwrap(), other.unwrap()];
+    both.sort_by_key(|it| *it == Received::Already);
+    assert_eq!(both, [Received::New, Received::Already]);
+    // Long after it is the same delivery still, and another is another.
+    home.clock.advance_ms(29 * 24 * 60 * MINUTE);
+    assert_eq!(send("d-1").await, Ok(Received::Already));
+    assert_eq!(send("d-2").await, Ok(Received::New));
+    home.tasks.settle().await;
+    for _ in 0..2 {
+        worker.started.recv().await.unwrap();
+    }
+    assert!(worker.started.try_recv().is_err());
+}
+
+/// Nobody can tell a webhook that is not there from one that was signed
+/// otherwise, paused or ended, and none of them starts anything.
+#[tokio::test]
+async fn whoever_is_not_taken_is_told_nothing_of_why() {
+    let custody = FakeCustody::default().verifies(Ok(false));
+    let home = home(NOWHERE, custody.clone()).await;
+    let mut received = home.sanctum.store().signal(Head::of(WEBHOOK_RECEIVED));
+    received.mark_unchanged();
+    let (id, path) = creates(&home, None, noting()).await.unwrap();
+    let slug = slug(&path);
+    let webhooks = home.opus.webhooks();
+    let sends = async |slug: &str, headers| webhooks.receive(slug, b"{}".to_vec(), headers).await;
+    is_nobodys(sends("no-such-slug", headers("d-1")).await);
+    // Signed by somebody else.
+    is_nobodys(sends(&slug, headers("d-1")).await);
+    assert_eq!(custody.asked().len(), 1);
+    // Not signed at all, or not as this one is.
+    let unsigned = |with: Option<&str>| {
+        let mut headers = headers("d-1");
+        headers.retain(|(name, _)| name != "X-Hub-Signature-256");
+        headers.extend(with.map(|it| ("x-hub-signature-256".to_owned(), it.to_owned())));
+        headers
+    };
+    let mut twice = headers("d-1");
+    twice.push(("x-hub-signature-256".to_owned(), SIGNED.to_owned()));
+    for headers in [
+        unsigned(None),
+        unsigned(Some("sha256=abc")),
+        unsigned(Some(&SIGNED[7..])),
+        unsigned(Some("sha1=ba7816bf8f01cfea414140de5dae2223b0036100")),
+        twice,
+    ] {
+        is_nobodys(sends(&slug, headers).await);
+    }
+    assert_eq!(custody.asked().len(), 1);
+
+    suspends(&home, id, false).await;
+    is_nobodys(sends(&slug, headers("d-1")).await);
+    let (listed, _) = lists(&home, json!({})).await;
+    assert_eq!(listed[0].state, TriggerState::Paused);
+    deletes(&home, id).await.unwrap();
+    is_nobodys(sends(&slug, headers("d-1")).await);
+    assert_eq!(custody.asked().len(), 1);
+    assert!(!received.has_changed().unwrap());
+
+    // A teller that cannot be asked says nothing of the sender, who tries
+    // again.
+    let away = Refusal::new(
+        Class::Unavailable,
+        prima::Reason::new("credentials_unavailable"),
+        "Credentials cannot be used just now.",
+    );
+    let _teller = custody.clone().verifies(Err(away));
+    let (_, path) = creates(&home, None, noting()).await.unwrap();
+    let again = path.strip_prefix("/hooks/").unwrap();
+    let why = sends(again, headers("d-1")).await.unwrap_err();
+    assert_eq!(why.class, Class::Unavailable);
+    assert_eq!(sends(again, headers("d-1")).await, Ok(Received::New));
+    assert!(received.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn what_is_no_delivery_is_refused_before_anything_runs() {
+    let custody = FakeCustody::default();
+    let home = home(NOWHERE, custody.clone()).await;
+    let (_, path) = creates(&home, None, noting()).await.unwrap();
+    let slug = slug(&path);
+    let webhooks = home.opus.webhooks();
+    // Bytes that are no text are refused alike wherever they are sent.
+    for to in [slug.as_str(), "no-such-slug"] {
+        let refused = webhooks.receive(to, vec![b'{', 0xff], headers("d-1")).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), "delivery_not_text");
+    }
+    assert!(custody.asked().is_empty());
+    let mut nameless = headers("d-1");
+    nameless.retain(|(name, _)| name != "X-GitHub-Delivery");
+    for headers in [nameless, headers(""), headers(&"d".repeat(257))] {
+        let refused = webhooks.receive(&slug, b"{}".to_vec(), headers).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), "delivery_unnamed");
+    }
+    assert_eq!(lists(&home, json!({})).await.0[0].last, None);
+}
+
+#[tokio::test]
+async fn a_webhook_that_could_take_no_delivery_is_not_made() {
+    let home = home(NOWHERE, FakeCustody::default()).await;
+    hook::held(&home).await;
+    let sent = |sent: Value| {
+        let mut args = noting();
+        args["sent"] = sent;
+        args
+    };
+    let push = "local:hook/api#push";
+    for (args, reason) in [
+        (
+            sent(json!({ "header": "x signature", "delivery": "x-id" })),
+            "delivery_headers_invalid",
+        ),
+        (
+            sent(json!({ "header": "X-Id", "delivery": "x-id" })),
+            "delivery_headers_invalid",
+        ),
+        (
+            sent(json!({ "header": "x-sig", "prefix": "v1=\n", "delivery": "x-id" })),
+            "delivery_headers_invalid",
+        ),
+        (
+            pushing(push, json!({ "webhook": "mine" })),
+            "input_names_webhook",
+        ),
+        (
+            pushing("local:hook/api#pull", json!({})),
+            "function_unknown",
+        ),
+        (
+            pushing("local:hook/api#pushes", json!({})),
+            "function_takes_no_delivery",
+        ),
+    ] {
+        let refused = creates(&home, None, args).await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), reason);
+    }
+    assert_eq!(lists(&home, json!({})).await.0, []);
+}

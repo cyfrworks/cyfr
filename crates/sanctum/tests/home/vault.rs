@@ -5,6 +5,7 @@
 
 use prima::teller::{CredentialKind, TellerRefusal};
 use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate};
+use sanctum::testing::{sealed, shown_to};
 use sanctum::{MacScheme, PresentedMac, Raw, Reader, VaultEntry};
 
 use super::shares::lendable;
@@ -13,7 +14,7 @@ use super::*;
 mod grants;
 
 impl Home {
-    async fn update(&self, caller: &Caller, args: Value) -> Outcome {
+    pub(super) async fn update(&self, caller: &Caller, args: Value) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<VaultUpdate>(
@@ -31,7 +32,7 @@ impl Home {
         answer(listed)["entry"]["entry"].take()
     }
 
-    async fn revoke(&self, caller: &Caller, entry: &str) -> Outcome {
+    pub(super) async fn revoke(&self, caller: &Caller, entry: &str) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<VaultRevoke>(
@@ -571,9 +572,10 @@ async fn a_standing_whose_secret_ended_is_signed_for_by_nothing() {
     assert!(home.teller.asked().is_empty());
 }
 
-/// What a reader was shown is masked as it was sealed then, whatever became
-/// of the credential since: the teller opens each envelope under the very
-/// binding it was sealed for.
+/// What a reader was shown is masked as it was sealed then, however the
+/// credential was replaced since: the teller opens each envelope under the
+/// very binding it was sealed for. Once it ended there is nothing to mask
+/// it by, and what its reader still says is refused.
 #[tokio::test]
 async fn a_mask_is_of_every_revision_that_was_shown() {
     let home = home();
@@ -615,7 +617,6 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
     let change = json!({ "entry": KEY, "destination": to_paths(&["/v1"]) });
     answer(home.update(&me, change).await);
     shows(3, "value").await;
-    answer(home.revoke(&me, KEY).await);
 
     assert!(masks(1).await.is_ok());
     let asked = home.teller.asked();
@@ -639,4 +640,79 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
     // Another attempt was shown nothing, and has nothing to mask.
     let nothing = masks(2).await.map(drop).unwrap_err();
     assert_eq!(nothing.reason.as_str(), "nothing_disclosed");
+
+    answer(home.revoke(&me, KEY).await);
+    let asked = home.teller.asked().len();
+    let ended = masks(1).await.map(drop).unwrap_err();
+    assert_eq!(
+        (ended.class, ended.reason.as_str()),
+        (Class::Conflict, "shown_credential_ended")
+    );
+    assert_eq!(home.teller.asked().len(), asked);
+}
+
+/// What is sealed of a credential goes in the commit that ends it, whoever
+/// was shown it and at whichever revision: a file that is copied after has
+/// nothing of it to open. Another's stays.
+#[tokio::test]
+async fn a_credential_that_ended_leaves_nothing_sealed() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let (person, entry) = (person_of(&me), EntryId::parse(KEY).unwrap());
+    home.keeps_key(&me, lendable("Another", BOT, 1)).await;
+    let beside = vec![(EntryId::parse(BOT).unwrap(), 1)];
+    for revision in [1, 2, 3] {
+        home.stores(&me, a_key("OpenAI", "api_key", KEY, revision))
+            .await;
+        if revision < 3 {
+            let reader = format!("run:{}:{revision}", RunId::mint(1, [1; 10]));
+            shown_to(&home.sanctum, person, &reader, (entry, revision)).await;
+        }
+    }
+    let (kept, readers) = sealed(&home.sanctum, person).await;
+    let all = [(entry, 1), (entry, 2), (entry, 3)];
+    assert_eq!(kept, [&all[..], &beside[..]].concat());
+
+    answer(home.revoke(&me, KEY).await);
+    // Who was shown it stays written.
+    assert_eq!(
+        sealed(&home.sanctum, person).await,
+        (beside, readers.clone())
+    );
+    assert_eq!(readers.len(), 2);
+    let listed = home.whole(&me, KEY).await;
+    assert_eq!(listed["state"], "revoked");
+}
+
+/// A revision that was replaced is kept for whoever was shown it, and for
+/// nobody else: a key that was changed is not in the home under its old
+/// secret, nor one that was narrowed under what it was good for before.
+#[tokio::test]
+async fn a_replaced_revision_is_kept_only_for_who_was_shown_it() {
+    let home = home();
+    let me = home.alice().await;
+    let (person, entry) = (person_of(&me), EntryId::parse(KEY).unwrap());
+    let kept = async || sealed(&home.sanctum, person).await.0;
+    let first = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    answer(home.signs(&me, &alice(), first).await);
+    home.seals();
+    let put = || RawCall {
+        idem: Some("the-first".to_owned()),
+        ..with(first, a_key("OpenAI", "api_key", KEY, 1))
+    };
+    let stored = answer(home.put(&me, put()).await);
+    assert_eq!(kept().await, [(entry, 1)]);
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 2)).await;
+    assert_eq!(kept().await, [(entry, 2)]);
+    shown_to(&home.sanctum, person, "run:1:1", (entry, 2)).await;
+    home.seals();
+    let change = json!({ "entry": KEY, "destination": to_paths(&["/v1"]) });
+    answer(home.update(&me, change).await);
+    assert_eq!(kept().await, [(entry, 2), (entry, 3)]);
+    // The call that stored the first is answered as it was, though what it
+    // stored was replaced and then ended.
+    assert_eq!(answer(home.put(&me, put()).await), stored);
+    answer(home.revoke(&me, KEY).await);
+    assert_eq!(kept().await, []);
+    assert_eq!(answer(home.put(&me, put()).await), stored);
 }

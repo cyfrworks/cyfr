@@ -1101,3 +1101,37 @@ async fn what_a_visited_app_asks_is_its_owners_to_approve_and_is_done_as_them() 
     frames_end(&apps.home.sanctum, FrameEnd::Share(share)).await;
     assert!(apps.home.waiting(owner_calls).await.is_empty());
 }
+
+/// A visit is of two people's: the frame is in the athanor of whoever shares
+/// the app, and in the session of whoever visits. Either is erased with it.
+#[tokio::test]
+async fn whoever_visited_an_app_and_whoever_shared_it_are_each_erased() {
+    let apps = apps();
+    let (home, sanctum) = (&apps.home, &apps.home.sanctum);
+    let admin = home.alice().await;
+    let (visitor, visits) = testing::lodger(sanctum, 1, false).await;
+    let (owner, owns) = testing::lodger(sanctum, 2, false).await;
+    let by_visitor = home.session_of(visitor).await;
+    let share = home.lends(owner, TINCTURE, json!({ "everyone": {} })).await;
+    for caller in [&by_visitor, &admin] {
+        let visited = apps.visits(caller, share, new(FrameBinding::Tincture));
+        assert!(apps.enters(visited.await.unwrap()).await.is_ok());
+    }
+    for account in [visits, owns] {
+        let named = || json!({ "account": account });
+        let admin = home.alice().await;
+        answer(home.asks(&admin, "door.deny", raw(named())).await);
+        home.clock.advance_ms(30 * 24 * 60 * MINUTE_MS);
+        let admin = home.alice().await;
+        let card = asked(home.asks(&admin, "athanor.erase", raw(named())).await);
+        answer(home.signs(&admin, &alice(), card).await);
+        answer(
+            home.asks(&admin, "athanor.erase", with(card, named()))
+                .await,
+        );
+        while testing::erase(sanctum).await.unwrap() != Delivery::Idle {}
+        // Nobody is let in again while what they left is being erased.
+        let allowed = home.asks(&admin, "door.allow", raw(named())).await;
+        assert_eq!(answer(allowed)["allowed"]["account"], account);
+    }
+}

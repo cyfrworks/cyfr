@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The rows of a person's file tree. `file.*` and what a reagent stores are
+//! these same functions, each in the transaction of whoever asks. A file's
+//! bytes are read and staged outside one (`Files::bytes`, `Files::stage`).
+//!
+//! No folder has a row: one is there while a file is in it, and nothing is a
+//! file and a folder at once.
+
+use arca::{
+    AthanorTx, BlobRef, Charge, HolderId, Record, Row, ScopedRead, ScopedTx, StagedBlob,
+    StoreError, Value,
+};
+use prima::digest::Digest;
+use prima::{AthanorId, Class, Reason, Refusal, ScopeId};
+
+use super::{CORRUPT, Count, Files, natural, own, stored};
+use crate::core::files::{FilePath, FolderPath, MAX_FILE_BYTES, MAX_FILES, Met, met, past};
+use crate::tables::{
+    ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, MOVE_FILE, MOVE_FOLDER,
+    NEXT_FOLDER, REVISED, SET_FILE,
+};
+
+/// How many files one transaction moves, and how many one deletes.
+pub(crate) const MOVED_AT_ONCE: u64 = 5_000;
+const DELETED_AT_ONCE: u64 = 500;
+
+pub(crate) const NO_FILE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("file_not_found"),
+    "There is no such file.",
+);
+pub(super) const TAKEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("file_path_taken"),
+    "Something else is there already.",
+);
+const INTO_ITSELF: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("folder_into_itself"),
+    "A folder cannot be moved into itself.",
+);
+const TOO_DEEP: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("file_path_too_long"),
+    "Something in this folder would have too long a path there.",
+);
+const TOO_MANY_AT_ONCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("folder_too_full"),
+    "This folder has too many files to be moved at once. Move what is in it.",
+);
+const TOO_MANY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("files_at_cap"),
+    "You have as many files as this CYFR keeps for one person.",
+);
+const CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("file_changed"),
+    "This file changed since. Look at it again.",
+);
+const TOO_LARGE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("file_too_large"),
+    "A file has at most 20 MB.",
+);
+
+/// A file that is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub(crate) revision: u64,
+    pub(crate) size: u64,
+    /// In Unix milliseconds.
+    pub(crate) written_at: u64,
+    pub(crate) blob: BlobRef,
+    holder: String,
+}
+
+struct FileRow {
+    digest: Digest,
+    holder: String,
+    size: u64,
+    revision: u64,
+    written_at: u64,
+}
+
+impl Record for FileRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            digest: Digest::parse(row.text("digest")?).map_err(|_| CORRUPT)?,
+            holder: row.text("holder")?.to_owned(),
+            size: natural(row, "size")?,
+            revision: natural(row, "revision")?,
+            written_at: natural(row, "written_at")?,
+        })
+    }
+}
+
+/// The file at `path`, or none.
+pub(crate) fn find(rows: &impl ScopedRead, path: &FilePath) -> Result<Option<Held>, Refusal> {
+    let row: Option<FileRow> = rows.one(FILE, [("path", Value::Text(path.as_str()))])?;
+    Ok(row.map(|row| Held {
+        revision: row.revision,
+        size: row.size,
+        written_at: row.written_at,
+        blob: BlobRef {
+            scope: rows.scope(),
+            digest: row.digest,
+            size: row.size,
+        },
+        holder: row.holder,
+    }))
+}
+
+struct Under {
+    path: String,
+    holder: HolderId,
+}
+
+impl Record for Under {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            path: row.text("path")?.to_owned(),
+            holder: HolderId(row.text("holder")?.to_owned()),
+        })
+    }
+}
+
+/// Up to `most` of the files in `folder`, however deep.
+fn under(rows: &impl ScopedRead, folder: &FolderPath, most: u64) -> Result<Vec<Under>, StoreError> {
+    let end = folder.end();
+    let within = [
+        ("after", Value::Text(folder.as_str())),
+        ("end", Value::Text(&end)),
+        ("most", stored(most)),
+    ];
+    rows.many(FILES_UNDER, within)
+}
+
+/// Whether any file is in `folder`, which is whether it is there.
+pub(crate) fn has(rows: &impl ScopedRead, folder: &FolderPath) -> Result<bool, Refusal> {
+    Ok(!under(rows, folder, 1)?.is_empty())
+}
+
+/// Whether every folder that a file at `path` is in may be one: none of them
+/// is a file.
+pub(crate) fn may_hold(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, Refusal> {
+    for above in path.above() {
+        let file: Option<FileRow> = rows.one(FILE, [("path", Value::Text(above))])?;
+        if file.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a file may come to be at `path`: nothing is there, and every
+/// folder it would be in may be one.
+pub(crate) fn is_free(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, Refusal> {
+    let taken = find(rows, path)?.is_some() || has(rows, &path.as_folder())?;
+    Ok(!taken && may_hold(rows, path)?)
+}
+
+/// Something directly in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// By its name, which ends in `/`.
+    Folder(String),
+    File {
+        name: String,
+        size: u64,
+        revision: u64,
+        written_at: u64,
+    },
+}
+
+impl Entry {
+    /// Its name, with the `/` of a folder's.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Folder(name) | Self::File { name, .. } => name,
+        }
+    }
+}
+
+struct InFolder {
+    path: String,
+    size: u64,
+    revision: u64,
+    written_at: u64,
+}
+
+impl Record for InFolder {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            path: row.text("path")?.to_owned(),
+            size: natural(row, "size")?,
+            revision: natural(row, "revision")?,
+            written_at: natural(row, "written_at")?,
+        })
+    }
+}
+
+struct Folder(String);
+
+impl Record for Folder {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("folder")?.to_owned()))
+    }
+}
+
+/// Up to `most` of what is directly in `folder`, in the order of the names,
+/// from the one after `after`. An `after` that ends in `/` is a folder's.
+pub(crate) fn list(
+    rows: &impl ScopedRead,
+    folder: &FolderPath,
+    after: &str,
+    most: usize,
+) -> Result<Vec<Entry>, Refusal> {
+    let (within, end) = (folder.as_str(), folder.end());
+    let mut after = format!("{within}{after}");
+    let files = [
+        ("folder", Value::Text(within)),
+        ("after", Value::Text(&after)),
+        ("most", stored(most as u64)),
+    ];
+    let files: Vec<InFolder> = rows.many(FILES_IN, files)?;
+    let mut found = Vec::new();
+    for file in files {
+        let name = file.path.strip_prefix(within).ok_or(CORRUPT)?;
+        found.push(Entry::File {
+            name: name.to_owned(),
+            size: file.size,
+            revision: file.revision,
+            written_at: file.written_at,
+        });
+    }
+    for _ in 0..most {
+        // Whatever is in a folder that was named is passed over with it.
+        if after != within && after.ends_with('/') {
+            after = past(&after);
+        }
+        let next = [("after", Value::Text(&after)), ("end", Value::Text(&end))];
+        let Some(Folder(next)) = rows.one(NEXT_FOLDER, next)? else {
+            break;
+        };
+        let below = next.strip_prefix(within).ok_or(CORRUPT)?;
+        let name = below.split_inclusive('/').next().ok_or(CORRUPT)?;
+        after = format!("{within}{name}");
+        found.push(Entry::Folder(name.to_owned()));
+    }
+    found.sort_by(|one, other| one.name().cmp(other.name()));
+    found.truncate(most);
+    Ok(found)
+}
+
+/// Bytes on the disk, with what its person was charged for them, for a
+/// transaction to put in their tree.
+#[must_use]
+pub(crate) struct Staged {
+    pub(crate) blob: StagedBlob,
+    pub(crate) charge: Charge,
+}
+
+/// How a file stands: at 0 of either where there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stands {
+    pub(crate) revision: u64,
+    pub(crate) size: u64,
+}
+
+impl Stands {
+    pub(crate) fn of(file: Option<&Held>) -> Self {
+        Self {
+            revision: file.map_or(0, |file| file.revision),
+            size: file.map_or(0, |file| file.size),
+        }
+    }
+}
+
+/// What a write came to, and how the file stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrote {
+    /// It has what was to be written.
+    Written(Stands),
+    /// It is another than was seen, and nothing was written.
+    Changed(Stands),
+}
+
+/// The next revision of the athanor's files. No two of them ever had one, so
+/// that whoever saw a file at one saw these bytes, whatever was moved or
+/// deleted since.
+fn revised(rows: &AthanorTx<'_, '_>) -> Result<u64, Refusal> {
+    let next = own(rows)?.revision + 1;
+    rows.run(REVISED, [("revision", stored(next))])?;
+    Ok(next)
+}
+
+/// Puts `staged` at `path`, in the place of whatever is there, or of what
+/// whoever writes has `seen` there: a revision, or 0 for nothing.
+pub(crate) fn write(
+    rows: &AthanorTx<'_, '_>,
+    path: &FilePath,
+    seen: Option<u64>,
+    staged: Staged,
+) -> Result<Wrote, Refusal> {
+    let (there, blob) = (find(rows, path)?, staged.blob.blob());
+    let stands = Stands::of(there.as_ref());
+    let same = there
+        .as_ref()
+        .is_some_and(|file| file.blob.digest == blob.digest);
+    match met(stands.revision, same, seen) {
+        Met::Repeats => return Ok(Wrote::Written(stands)),
+        Met::Changed => return Ok(Wrote::Changed(stands)),
+        Met::Writes => {}
+    }
+    let Some(file) = there else {
+        return add(rows, path, staged);
+    };
+    let revision = revised(rows)?;
+    let digest = blob.digest.to_string();
+    let holder = HolderId(file.holder);
+    rows.release_blob(holder.clone())?;
+    let now = [
+        ("digest", Value::Text(&digest)),
+        ("size", stored(blob.size)),
+        ("revision", stored(revision)),
+        ("written_at", stored(rows.now().0)),
+        ("path", Value::Text(path.as_str())),
+    ];
+    rows.run(SET_FILE, now)?;
+    rows.publish_blob(staged.blob, holder, staged.charge)?;
+    let size = blob.size;
+    Ok(Wrote::Written(Stands { revision, size }))
+}
+
+/// Puts `staged` at `path`, where nothing is yet: what is there is never
+/// written over.
+pub(crate) fn add(
+    rows: &AthanorTx<'_, '_>,
+    path: &FilePath,
+    staged: Staged,
+) -> Result<Wrote, Refusal> {
+    if !is_free(rows, path)? {
+        return Err(TAKEN);
+    }
+    let held: Option<Count> = rows.one(FILES_HELD, ())?;
+    if held.map_or(0, |held| held.0) >= MAX_FILES {
+        return Err(TOO_MANY);
+    }
+    let (revision, blob) = (revised(rows)?, staged.blob.blob());
+    // It keeps this name wherever it is moved, and no other file has it.
+    let holder = HolderId(format!("file:{revision}"));
+    let digest = blob.digest.to_string();
+    let row = [
+        ("path", Value::Text(path.as_str())),
+        ("folder", Value::Text(path.folder())),
+        ("digest", Value::Text(&digest)),
+        ("holder", Value::Text(&holder.0)),
+        ("size", stored(blob.size)),
+        ("revision", stored(revision)),
+        ("written_at", stored(rows.now().0)),
+    ];
+    rows.run(ADD_FILE, row)?;
+    rows.publish_blob(staged.blob, holder, staged.charge)?;
+    let size = blob.size;
+    Ok(Wrote::Written(Stands { revision, size }))
+}
+
+fn drop_file(rows: &AthanorTx<'_, '_>, path: &str, holder: HolderId) -> Result<(), StoreError> {
+    rows.run(DROP_FILE, [("path", Value::Text(path))])?;
+    rows.release_blob(holder)
+}
+
+/// Deletes the file at `path`, if it is the one whoever deletes it has
+/// `seen`, and says whether there was one.
+pub(crate) fn delete(
+    rows: &AthanorTx<'_, '_>,
+    path: &FilePath,
+    seen: Option<u64>,
+) -> Result<bool, Refusal> {
+    let Some(file) = find(rows, path)? else {
+        return Ok(false);
+    };
+    if seen.is_some_and(|seen| seen != file.revision) {
+        return Err(CHANGED);
+    }
+    drop_file(rows, path.as_str(), HolderId(file.holder))?;
+    Ok(true)
+}
+
+/// Deletes some of what is in `folder`, and says how much, and whether more
+/// is left: the rest is for a transaction of its own.
+pub(crate) fn delete_in(
+    rows: &AthanorTx<'_, '_>,
+    folder: &FolderPath,
+) -> Result<(u64, bool), Refusal> {
+    let files = under(rows, folder, DELETED_AT_ONCE)?;
+    let gone = files.len() as u64;
+    for file in files {
+        drop_file(rows, &file.path, file.holder)?;
+    }
+    Ok((gone, gone == DELETED_AT_ONCE))
+}
+
+/// Moves a file to where nothing is yet. It stays the same file, at its
+/// revision.
+pub(crate) fn move_file(
+    rows: &AthanorTx<'_, '_>,
+    path: &FilePath,
+    to: &FilePath,
+) -> Result<(), Refusal> {
+    find(rows, path)?.ok_or(NO_FILE)?;
+    if !is_free(rows, to)? {
+        return Err(TAKEN);
+    }
+    let moved = [
+        ("to", Value::Text(to.as_str())),
+        ("folder", Value::Text(to.folder())),
+        ("path", Value::Text(path.as_str())),
+    ];
+    rows.run(MOVE_FILE, moved)?;
+    Ok(())
+}
+
+/// Moves a folder with everything in it to where nothing is yet, whole, and
+/// says how many files that is.
+pub(crate) fn move_folder(
+    rows: &AthanorTx<'_, '_>,
+    folder: &FolderPath,
+    to: &FolderPath,
+) -> Result<u64, Refusal> {
+    let files = under(rows, folder, MOVED_AT_ONCE + 1)?;
+    if files.is_empty() {
+        return Err(NO_FILE);
+    }
+    if files.len() as u64 > MOVED_AT_ONCE {
+        return Err(TOO_MANY_AT_ONCE);
+    }
+    if to.as_str().starts_with(folder.as_str()) {
+        return Err(INTO_ITSELF);
+    }
+    let place = to.as_file().ok_or(TAKEN)?;
+    if !is_free(rows, &place)? {
+        return Err(TAKEN);
+    }
+    if files
+        .iter()
+        .any(|file| folder.moved(&file.path, to).is_none())
+    {
+        return Err(TOO_DEEP);
+    }
+    let end = folder.end();
+    let moved = [
+        ("to", Value::Text(to.as_str())),
+        ("from", Value::Text(folder.as_str())),
+        ("end", Value::Text(&end)),
+    ];
+    Ok(rows.run(MOVE_FOLDER, moved)?.0)
+}
+
+/// Fails for a file of more bytes than one has.
+pub(crate) fn fits(bytes: u64) -> Result<(), Refusal> {
+    (bytes <= MAX_FILE_BYTES).then_some(()).ok_or(TOO_LARGE)
+}
+
+impl Files<'_> {
+    /// The bytes of a file that was found. They are gone once it is written
+    /// again or deleted: whoever asks looks for it anew.
+    pub(crate) async fn bytes(&self, file: &Held) -> Result<Vec<u8>, Refusal> {
+        self.opus.blobs.read(&file.blob).await
+    }
+
+    /// Charges the person of `athanor` for `bytes`, and then stores them for
+    /// a transaction to put in their tree.
+    pub(crate) async fn stage(
+        &self,
+        athanor: AthanorId,
+        bytes: Vec<u8>,
+    ) -> Result<Staged, Refusal> {
+        let size = bytes.len() as u64;
+        fits(size)?;
+        let charge = self.opus.blobs.charge(athanor, size).await?;
+        let scope = ScopeId::Athanor(athanor);
+        let blob = self.opus.blobs.stage(scope, &charge, bytes).await?;
+        Ok(Staged { blob, charge })
+    }
+
+    /// What a file has once `more` is behind what it has now, or behind
+    /// nothing where there is no file. Whoever adds to a file's end stages
+    /// this, and writes it as what was seen of the file (`write`): where that
+    /// comes to `Changed`, somebody wrote it meanwhile, and it is found anew.
+    pub(crate) async fn with(&self, file: Option<&Held>, more: &[u8]) -> Result<Vec<u8>, Refusal> {
+        fits(file.map_or(0, |file| file.size) + more.len() as u64)?;
+        let mut whole = match file {
+            Some(file) => self.bytes(file).await?,
+            None => Vec::new(),
+        };
+        whole.extend_from_slice(more);
+        Ok(whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sanctum::testing::athanor_of;
+
+    use super::*;
+    use crate::files::home::home;
+
+    /// A file is refused for its size before anybody is charged for it.
+    #[tokio::test]
+    async fn a_file_has_so_many_bytes_and_no_more() {
+        let home = home();
+        let (files, own) = (home.files(), athanor_of(home.sender));
+        let most = usize::try_from(MAX_FILE_BYTES).unwrap();
+        home.rooms.at(home.sender, 0);
+        let refused = files.stage(own, vec![0; most + 1]).await.err();
+        assert_eq!(refused, Some(TOO_LARGE));
+        let charged = files.stage(own, vec![0; most]).await.err().unwrap();
+        assert_eq!(charged.reason.as_str(), "storage_quota_reached");
+
+        // What is added to one counts with what it has.
+        home.rooms.at(home.sender, 100);
+        home.puts(home.sender, "data/a", b"1234").await;
+        let path = FilePath::parse("data/a").unwrap();
+        let there = home.rows(home.sender, move |rows| find(rows, &path)).await;
+        let there = there.unwrap();
+        let whole = files.with(there.as_ref(), b"56").await;
+        assert_eq!(whole, Ok(b"123456".to_vec()));
+        let more = vec![0; most - 3];
+        assert_eq!(files.with(there.as_ref(), &more).await, Err(TOO_LARGE));
+    }
+}

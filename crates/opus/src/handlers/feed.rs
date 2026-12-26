@@ -10,8 +10,7 @@ use crate::ops::{FeedHandlers, FeedSet, FeedSetAnswer, FeedValues, feed};
 
 impl FeedHandlers for Opus {
     fn set(&self, call: Admitted<FeedSet>) -> BoxFuture<'_, Result<FeedSetAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.feeds().set(call).await })
     }
 
     fn values(
@@ -19,7 +18,6 @@ impl FeedHandlers for Opus {
         grant: Grant<FeedValues>,
         after: Option<Seq>,
     ) -> BoxFuture<'_, Result<Source<Event<feed::Value>>, Refusal>> {
-        let _ = (grant, after);
-        todo!()
+        Box::pin(async move { self.feeds().values(grant, after).await })
     }
 }

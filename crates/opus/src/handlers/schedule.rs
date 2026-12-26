@@ -16,31 +16,27 @@ impl ScheduleHandlers for Opus {
         &self,
         call: Admitted<ScheduleDelete>,
     ) -> BoxFuture<'_, Result<ScheduleDeleteAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.schedules().delete(call).await })
     }
 
     fn list(
         &self,
         call: Admitted<ScheduleList>,
     ) -> BoxFuture<'_, Result<ScheduleListAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.schedules().list(call).await })
     }
 
     fn set(
         &self,
         call: Admitted<ScheduleSet>,
     ) -> BoxFuture<'_, Result<ScheduleSetAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.schedules().set(call).await })
     }
 
     fn set_repeat(
         &self,
         call: Repeat<ScheduleSet>,
     ) -> BoxFuture<'_, Result<ScheduleSetAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.schedules().was_set(call).await })
     }
 }

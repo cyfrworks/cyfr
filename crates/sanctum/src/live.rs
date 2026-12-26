@@ -11,7 +11,7 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
+    Actor, Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
     SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
@@ -26,10 +26,11 @@ use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
     Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
+use crate::people;
 use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
-use crate::standings::{self, Ceiling};
+use crate::standings::{self, Acting, Ceiling};
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -178,6 +179,12 @@ pub(crate) fn whose(
     })
 }
 
+/// Whether `person` administers the home, as the rows have them now.
+fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal> {
+    let row = rows.person(person)?;
+    Ok(row.is_some_and(|row| row.admitted && row.administrator))
+}
+
 /// Whether what `person` calls by goes on, as the rows have it: the session
 /// was not ended, and the device is let in. Whoever holds either is told
 /// only after its row has committed, and others read meanwhile.
@@ -278,7 +285,12 @@ impl Asked {
         let found = whose(&rows, person, via)?;
         // Whoever calls by what is over is told that, and nothing of who
         // sits where.
-        goes_on(&rows, person, self.caller.session(), self.caller.device())?;
+        let (session, device) = (self.caller.session(), self.caller.device());
+        let going = session.map(|it| &it.going).or(device.map(|it| &it.going));
+        if going.is_some_and(|it| it.is_over(tx.now())) {
+            return Err(ENDED);
+        }
+        goes_on(&rows, person, session, device)?;
         match self.reach {
             // Whoever has no seat there, an administrator like anyone, is
             // told what they are of a thread that is not there.
@@ -286,10 +298,9 @@ impl Asked {
                 Live.seated(&rows, person, thread)?;
             }
             Some(Reach::Unscoped) if self.scope == ScopeClass::Home => {
-                let administrator = rows.person(person)?.is_some_and(|row| row.administrator);
                 // Whoever does not administer the home is told what anyone
                 // is of what is not there.
-                if !administrator {
+                if !administrator(&rows, person)? {
                     return Err(NOWHERE);
                 }
             }
@@ -355,8 +366,8 @@ impl Asked {
     }
 }
 
-/// A decision's row, before it has a place.
-fn row(met: &Met) -> DecisionRow {
+/// A decision's row, before it has a place. Nobody's call has none.
+fn row(met: &Met) -> Result<DecisionRow, Refusal> {
     let (named, stream) = match &met.named {
         Named::Operation(name) => (name.to_string(), false),
         Named::Stream(name) => (name.to_string(), true),
@@ -365,24 +376,25 @@ fn row(met: &Met) -> DecisionRow {
         Some(Reach::Shared(thread)) => Some(thread.to_string()),
         Some(Reach::Own | Reach::Unscoped) | None => None,
     };
-    let actor = met.caller.actor();
-    DecisionRow {
+    let actor = met.caller.actor().ok_or(NOBODY)?;
+    Ok(DecisionRow {
         id: 0,
-        person: met.caller.person(),
-        actor: actor.and_then(|actor| serde_json::to_string(&actor).ok()),
+        person: met.caller.person().ok_or(NOBODY)?,
+        actor: serde_json::to_string(&actor).ok(),
         named,
         stream,
         scope,
         digest: met.digest,
         bytes: met.bytes as u64,
-        idem: met.idem.clone(),
+        idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
         keyed: false,
         admitted: false,
         refusal: None,
         at: 0,
         ended_at: None,
         answer_bytes: 0,
-    }
+        read_scopes: None,
+    })
 }
 
 fn written(why: &Refusal) -> Option<String> {
@@ -399,7 +411,11 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
         return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN });
     }
     match &earlier.refusal {
-        None => Ok(Recorded::Again),
+        None => {
+            let read = earlier.read_scopes.as_deref();
+            let read = read.and_then(|text| serde_json::from_str(text).ok());
+            Ok(Recorded::Again(read.ok_or(NOT_KNOWN)?))
+        }
         // Its owner refused it, and refuses it so again.
         Some(why) => Err(serde_json::from_str(why).unwrap_or(NOT_KNOWN)),
     }
@@ -428,8 +444,8 @@ fn record(
         None => Ok(()),
     };
     let refused = refused.or(counted.err());
-    let held = match (&refused, row.person, &row.idem) {
-        (None, Some(person), Some(idem)) if once => rows.decision_of(person, idem)?,
+    let held = match (&refused, &row.idem) {
+        (None, Some(idem)) if once => rows.decision_of(row.person, idem)?,
         _ => None,
     };
     let decided = match (refused, held) {
@@ -443,8 +459,8 @@ fn record(
     match decided {
         Err(why) => {
             // A call that was refused holds no key, and none is kept of it:
-            // whoever is nobody here writes nothing of their own choosing
-            // into the home.
+            // whoever is refused writes no text of their own choosing into
+            // the home.
             row.idem = None;
             row.refusal = written(&why);
             row.ended_at = Some(now);
@@ -559,6 +575,7 @@ impl Judge for Live {
             if unwritten {
                 return Ok(Recorded::First(None));
             }
+            let row = row?;
             let asked_again = refused.clone();
             let written = core
                 .store
@@ -591,6 +608,11 @@ impl Judge for Live {
                 row.refusal = ended.refused.as_ref().and_then(written);
                 row.ended_at = Some(tx.now().0);
                 row.answer_bytes = ended.bytes as u64;
+                // Told to whoever makes the call again.
+                let repeats = row.keyed && ended.refused.is_none();
+                row.read_scopes = repeats
+                    .then(|| serde_json::to_string(&ended.read).ok())
+                    .flatten();
                 rows.set_decision(&row).map_err(Refusal::from)
             });
             // An ending that is not written is what `uncertain` is said of.
@@ -607,6 +629,23 @@ impl Judge for Live {
         whose(rows, person, via).map_err(|_| ENDED)
     }
 
+    fn administers(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        actor: Actor,
+    ) -> Result<bool, Refusal> {
+        // What a standing asks for itself is under its kind's ceiling. An
+        // attempt and a step are under none, as in `Asked::found`.
+        if let Actor::Standing { id, .. } = actor {
+            let (_, ceiling) = self.hold(rows, id)?;
+            if !authority::tables().reaches_home(ceiling.kind) {
+                return Ok(false);
+            }
+        }
+        administrator(rows, person)
+    }
+
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
         let found = &basis.found;
         goes_on(
@@ -616,6 +655,7 @@ impl Judge for Live {
             basis.device.as_ref(),
         )?;
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
+        people::unpaused(rows, found.person)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
         } else {

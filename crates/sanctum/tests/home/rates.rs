@@ -578,6 +578,7 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     let person = person_of(&me);
     let key = testing::key_of(&home.sanctum, person).await;
     let other = testing::by_device(testing::neighbour(&home.sanctum, 1).await);
+    let again = home.alice().await;
     let left = home.at_a_minute();
     for _ in 0..CALLS {
         answer(home.probe(&me, raw(json!({}))).await);
@@ -590,8 +591,7 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
         assert_eq!(refusal(refused), too_often(left));
     }
     // It is the person who called so often, and not one session of theirs.
-    let device = testing::by_device(person);
-    let refused = home.probe(&device, raw(json!({}))).await;
+    let refused = home.probe(&again, raw(json!({}))).await;
     assert_eq!(refusal(refused), too_often(left));
     // The refusal is written down as any other is.
     let last = testing::decided(&home.sanctum).await.pop().unwrap();
@@ -671,4 +671,32 @@ async fn calls_that_come_at_once_are_counted_one_by_one() {
     }
     let late = GateRejection::from(too_often(left));
     assert_eq!(refused, vec![late; 20]);
+}
+
+/// A device's own calls are counted under its key. One that calls as often
+/// as it may is refused, and its person still calls, and signs it away.
+#[tokio::test]
+async fn a_device_that_calls_too_often_keeps_nobody_from_removing_it() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let alice = alice();
+    let let_in = home.lets_device_in(&me, &alice).await;
+    let device = sessions::device_of(&let_in);
+    let left = home.at_a_minute();
+    for _ in 0..CALLS {
+        answer(home.probe(&device, raw(json!({}))).await);
+    }
+    let refused = home.probe(&device, raw(json!({}))).await;
+    assert_eq!(refusal(refused), too_often(left));
+    let counted = (
+        format!("device {}", alice.device_kid()),
+        "call_write".to_owned(),
+        CALLS as u64,
+    );
+    assert!(home.rates().contains(&counted), "{:?}", home.rates());
+
+    answer(home.probe(&me, raw(json!({}))).await);
+    home.removes_device(&me, &alice).await;
+    let gone = home.probe(&device, raw(json!({}))).await;
+    assert_eq!(refusal(gone).class, Class::Unauthenticated);
 }

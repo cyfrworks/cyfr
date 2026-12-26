@@ -459,7 +459,11 @@
             }
           }
         },
-        "administered": { "type": "array", "uniqueItems": true, "items": { "anyOf": [{ "$ref": "#/$defs/Word" }, { "$ref": "#/$defs/Name" }] } },
+        "administered": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "anyOf": [{ "$ref": "#/$defs/Word" }, { "$ref": "#/$defs/Name" }] }
+        },
         "ceilings": {
           "type": "array",
           "minItems": 1,

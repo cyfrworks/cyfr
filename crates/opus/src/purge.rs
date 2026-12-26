@@ -10,8 +10,8 @@ use prima::Refusal;
 use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING, Sanctum};
 
 use crate::tables::{
-    CURSORS, DROP_ATTACHED_OF, DROP_DUE_OF, DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF,
-    DROP_USAGE_DAYS_OF, GIVEN_UP, OpusTables,
+    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_LIVE_OF, DROP_SLUGS_OF,
+    DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
 };
 
 /// How many rows go in one commit: nobody else writes while they do.
@@ -39,7 +39,11 @@ impl Consumer for Purge {
 /// Deletes up to `most` rows of the scope `gone` names. The record comes
 /// again until none is left. What the home's own lists have of it goes with
 /// the first of them.
-fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reaction, Refusal> {
+pub(crate) fn batch<'x>(
+    tx: &WriteTx<'x>,
+    gone: &PurgeCap<'x>,
+    most: u32,
+) -> Result<Reaction, Refusal> {
     let scope = gone.scope().to_string();
     let home = tx.home::<OpusTables>();
     for lists in [
@@ -47,7 +51,9 @@ fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reactio
         DROP_DUE_OF,
         DROP_SLUGS_OF,
         DROP_ATTACHED_OF,
-        DROP_USAGE_DAYS_OF,
+        DROP_USE_OF,
+        DROP_COUNTED_OF,
+        DROP_TOOL_ASKS_OF,
         DROP_SWEEPS_OF,
     ] {
         home.run(lists, [("scope", Value::Text(&scope))])?;
@@ -72,8 +78,8 @@ mod tests {
     use super::*;
 
     /// The home's own lists that are of nobody: where each consumer stands,
-    /// what it gave up on, and how far each machine's record was read.
-    const NOBODYS: [&str; 3] = ["opus_cursors", "opus_parked", "opus_usage_machines"];
+    /// what it gave up on, and how far each role's report was read.
+    const NOBODYS: [&str; 3] = ["opus_cursors", "opus_parked", "opus_usage_reports"];
 
     /// A home's folder, which goes with the test however it ends.
     struct Folder(PathBuf);

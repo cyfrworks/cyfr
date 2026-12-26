@@ -15,6 +15,9 @@ use tokio::net::TcpStream;
 /// The most bytes a request's or an answer's head spans.
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
+/// How long a connection takes at most to be made, where what is asked on
+/// it may take far longer to be answered.
+const CONNECT: Duration = Duration::from_secs(5);
 
 /// A connection that broke, or bytes that are no HTTP as these wires speak
 /// it. Nothing more is read from the connection it came on.
@@ -242,6 +245,22 @@ fn framing(headers: &[(String, String)]) -> Result<Framing, Broken> {
     }
 }
 
+/// The bytes of the next chunk, as the line before it says.
+async fn chunk_size<R: AsyncBufRead + Unpin>(from: &mut R) -> Result<usize, Broken> {
+    let mut left = MAX_HEAD_BYTES;
+    let size = line(from, &mut left).await?;
+    let hex = (1..=8).contains(&size.len()) && size.bytes().all(|b| b.is_ascii_hexdigit());
+    let size = hex.then(|| usize::from_str_radix(&size, 16).ok()).flatten();
+    size.ok_or(Broken)
+}
+
+/// Takes the empty line that ends a chunk.
+async fn chunk_end<R: AsyncBufRead + Unpin>(from: &mut R) -> Result<(), Broken> {
+    let mut left = MAX_HEAD_BYTES;
+    let ended = line(from, &mut left).await?.is_empty();
+    ended.then_some(()).ok_or(Broken)
+}
+
 /// The body of an answer whose head is read, of at most `most` bytes.
 async fn answer_body<R: AsyncBufRead + Unpin>(
     from: &mut R,
@@ -260,27 +279,17 @@ async fn answer_body<R: AsyncBufRead + Unpin>(
         Framing::Chunked => {
             let mut body = Vec::new();
             loop {
-                let mut left = MAX_HEAD_BYTES;
-                let size = line(from, &mut left).await?;
-                let hex =
-                    (1..=8).contains(&size.len()) && size.bytes().all(|b| b.is_ascii_hexdigit());
-                let size = hex.then(|| usize::from_str_radix(&size, 16).ok()).flatten();
-                let size = size.ok_or(Broken)?;
+                let size = chunk_size(from).await?;
                 // The bound is held before a byte of the chunk is made room
                 // for.
                 let whole = body.len().checked_add(size).filter(|whole| *whole <= most);
                 whole.ok_or(Broken)?;
-                if size == 0 {
-                    // No trailer is read: the empty line ends the answer.
-                    return line(from, &mut left)
-                        .await?
-                        .is_empty()
-                        .then_some(body)
-                        .ok_or(Broken);
-                }
                 body.extend(read_exactly(from, size).await?);
-                if !line(from, &mut left).await?.is_empty() {
-                    return Err(Broken);
+                // The empty line after a chunk. After the last, which has
+                // nothing in it, it ends the answer: no trailer is read.
+                chunk_end(from).await?;
+                if size == 0 {
+                    return Ok(body);
                 }
             }
         }
@@ -297,6 +306,147 @@ fn status(first: &str) -> Option<u16> {
     (written && ended).then(|| code.parse().ok()).flatten()
 }
 
+/// Why there is no next line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoLine {
+    /// The connection broke, or the body ended within a line.
+    Broken,
+    /// The line goes on past the most one may span.
+    TooLong,
+}
+
+impl From<Broken> for NoLine {
+    fn from(Broken: Broken) -> Self {
+        Self::Broken
+    }
+}
+
+/// What is left of a body that is read as it comes.
+#[derive(Debug, Clone, Copy)]
+enum Left {
+    /// So many bytes, and then the end.
+    Bytes(usize),
+    /// So many of a chunk, its empty line, and then another chunk.
+    OfChunk(usize),
+    /// A chunk that is not begun.
+    Chunk,
+    /// Everything until the other side is done.
+    ToEnd,
+}
+
+/// The body of an answer, read a line at a time as each comes. What is held
+/// of it is one line.
+pub(crate) struct Lines<R> {
+    from: R,
+    left: Left,
+}
+
+impl<R: AsyncBufRead + Unpin> Lines<R> {
+    fn new(from: R, headers: &[(String, String)]) -> Result<Self, Broken> {
+        let left = match framing(headers)? {
+            Framing::Length(length) => Left::Bytes(length),
+            Framing::Chunked => Left::Chunk,
+            Framing::ToEnd => Left::ToEnd,
+        };
+        Ok(Self { from, left })
+    }
+
+    /// How many bytes may be read next, which is none at the body's end. A
+    /// chunk's end is read with the next one's beginning, so a line is there
+    /// as soon as its last byte is.
+    async fn room(&mut self) -> Result<usize, Broken> {
+        if let Left::OfChunk(0) = self.left {
+            chunk_end(&mut self.from).await?;
+            self.left = Left::Chunk;
+        }
+        if let Left::Chunk = self.left {
+            self.left = match chunk_size(&mut self.from).await? {
+                0 => {
+                    chunk_end(&mut self.from).await?;
+                    Left::Bytes(0)
+                }
+                size => Left::OfChunk(size),
+            };
+        }
+        Ok(match self.left {
+            Left::Bytes(left) | Left::OfChunk(left) => left,
+            Left::ToEnd => usize::MAX,
+            Left::Chunk => 0,
+        })
+    }
+
+    /// The next line without the newline that ends it, of at most `most`
+    /// bytes with it, or none once the body has ended after one.
+    pub(crate) async fn next(&mut self, most: usize) -> Result<Option<Vec<u8>>, NoLine> {
+        let mut read = Vec::new();
+        loop {
+            let room = self.room().await?.min(most - read.len());
+            let mut part = (&mut self.from).take(room as u64);
+            let got = part.read_until(b'\n', &mut read).await;
+            let got = got.map_err(|_| NoLine::Broken)?;
+            match &mut self.left {
+                Left::Bytes(left) | Left::OfChunk(left) => *left -= got,
+                Left::Chunk | Left::ToEnd => {}
+            }
+            if read.ends_with(b"\n") {
+                read.pop();
+                return Ok(Some(read));
+            }
+            if read.len() == most {
+                return Err(NoLine::TooLong);
+            }
+            if got == 0 {
+                let ended = matches!(self.left, Left::Bytes(0) | Left::ToEnd) && read.is_empty();
+                return if ended { Ok(None) } else { Err(NoLine::Broken) };
+            }
+        }
+    }
+}
+
+/// Posts `body` to `path` over `stream` and reads the head of its answer:
+/// the status, and the headers.
+async fn ask(
+    stream: &mut BufReader<TcpStream>,
+    (authority, path): (&str, &str),
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<(u16, Vec<(String, String)>), Broken> {
+    let mut head = format!(
+        "POST {path} HTTP/1.1\r\nhost: {authority}\r\ncontent-length: {}\r\nconnection: close\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    let written = async {
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(body).await?;
+        stream.flush().await
+    };
+    written.await.map_err(|_| Broken)?;
+    let mut left = MAX_HEAD_BYTES;
+    let first = line(stream, &mut left).await?;
+    let status = status(&first).ok_or(Broken)?;
+    Ok((status, self::headers(stream, &mut left).await?))
+}
+
+/// Posts `body` to `path` of the server at `authority` (`host:port`) and
+/// answers the lines of its answer, unread, whatever its status: its last
+/// line says more. How long all of it may take is its caller's to say.
+pub(crate) async fn open(
+    authority: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<Lines<BufReader<TcpStream>>, Broken> {
+    let connected = tokio::time::timeout(CONNECT, TcpStream::connect(authority));
+    let stream = connected.await.map_err(|_| Broken)?.map_err(|_| Broken)?;
+    let mut stream = BufReader::new(stream);
+    let (_, headers) = ask(&mut stream, (authority, path), headers, body).await?;
+    Lines::new(stream, &headers)
+}
+
 /// Posts `body` to `path` of the server at `authority` (`host:port`) and
 /// reads its answer whole: its status and at most `most` bytes. Anything
 /// else within `within`, and nothing at all, is `Broken`.
@@ -311,6 +461,28 @@ pub(crate) async fn post(
     let asked = async {
         let stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
         let mut stream = BufReader::new(stream);
+        let (status, headers) = ask(&mut stream, (authority, path), headers, body).await?;
+        let body = answer_body(&mut stream, &headers, most).await?;
+        Ok((status, body))
+    };
+    tokio::time::timeout(within, asked)
+        .await
+        .map_err(|_| Broken)?
+}
+
+/// As `post`, to a server that may refuse a request by its head: an answer
+/// is heard as it comes, and what is left of the body is then not sent.
+pub(crate) async fn post_heard_early(
+    authority: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    most: usize,
+    within: Duration,
+) -> Result<(u16, Vec<u8>), Broken> {
+    let asked = async {
+        let mut stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
+        let (from, mut to) = stream.split();
         let mut head = format!(
             "POST {path} HTTP/1.1\r\nhost: {authority}\r\ncontent-length: {}\r\nconnection: close\r\n",
             body.len()
@@ -319,18 +491,26 @@ pub(crate) async fn post(
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str("\r\n");
-        let written = async {
-            stream.write_all(head.as_bytes()).await?;
-            stream.write_all(body).await?;
-            stream.flush().await
+        let sends = async {
+            to.write_all(head.as_bytes()).await?;
+            to.write_all(body).await?;
+            to.flush().await
         };
-        written.await.map_err(|_| Broken)?;
-        let mut left = MAX_HEAD_BYTES;
-        let first = line(&mut stream, &mut left).await?;
-        let status = status(&first).ok_or(Broken)?;
-        let headers = self::headers(&mut stream, &mut left).await?;
-        let body = answer_body(&mut stream, &headers, most).await?;
-        Ok((status, body))
+        let hears = async {
+            let mut from = BufReader::new(from);
+            let mut left = MAX_HEAD_BYTES;
+            let first = line(&mut from, &mut left).await?;
+            let status = status(&first).ok_or(Broken)?;
+            let headers = self::headers(&mut from, &mut left).await?;
+            Ok((status, answer_body(&mut from, &headers, most).await?))
+        };
+        tokio::pin!(sends, hears);
+        tokio::select! {
+            heard = &mut hears => heard,
+            // Whoever hangs up on the rest of a body may have answered first,
+            // so that it was not all sent is no word of theirs.
+            _ = &mut sends => hears.await,
+        }
     };
     tokio::time::timeout(within, asked)
         .await
@@ -358,7 +538,6 @@ mod tests {
         assert_eq!(head.header("x-cyfr-auth"), Some("v1 a=b"));
         assert_eq!(head.body_bytes(), Some(2));
         assert_eq!(read_exactly(&mut from, 2).await.unwrap(), b"hi");
-        // Nothing sent is no request.
         // Nothing sent is no request.
         let mut nothing = BufReader::new(&b""[..]);
         assert!(read_head(&mut nothing).await.unwrap().is_none());
@@ -497,5 +676,74 @@ mod tests {
             assert_eq!(read, Err(Broken), "{}", String::from_utf8_lossy(body));
         }
         assert_eq!(chunks(b"0\r\n\r\n", 0).await.unwrap(), b"");
+    }
+
+    /// Every line of a body framed so, each within `most` bytes, and how it
+    /// ended.
+    async fn lines(
+        framed: &[(&str, &str)],
+        body: &[u8],
+        most: usize,
+    ) -> (Vec<String>, Result<(), NoLine>) {
+        // Read a few bytes at a time, as they may come.
+        let from = BufReader::with_capacity(3, body);
+        let mut lines = Lines::new(from, &pairs(framed)).unwrap();
+        let mut read = Vec::new();
+        loop {
+            match lines.next(most).await {
+                Ok(Some(line)) => read.push(String::from_utf8(line).unwrap()),
+                Ok(None) => return (read, Ok(())),
+                Err(why) => return (read, Err(why)),
+            }
+        }
+    }
+
+    const CHUNKED: (&str, &str) = ("transfer-encoding", "chunked");
+
+    #[tokio::test]
+    async fn a_body_is_read_a_line_at_a_time_however_it_is_framed() {
+        let both = vec!["one".to_owned(), String::new(), "three".to_owned()];
+        let length = ("content-length", "11");
+        for (framed, body) in [
+            (&[][..], &b"one\n\nthree\n"[..]),
+            (&[length], b"one\n\nthree\nand more"),
+            // A line's end is no chunk's end.
+            (&[CHUNKED], b"5\r\none\n\n\r\n6\r\nthree\n\r\n0\r\n\r\n"),
+            (
+                &[CHUNKED],
+                b"2\r\non\r\n3\r\ne\n\n\r\n1\r\nt\r\n5\r\nhree\n\r\n0\r\n\r\n",
+            ),
+        ] {
+            let read = lines(framed, body, 6).await;
+            assert_eq!(read, (both.clone(), Ok(())), "{framed:?}");
+        }
+        assert_eq!(lines(&[], b"", 6).await, (Vec::new(), Ok(())));
+    }
+
+    #[tokio::test]
+    async fn a_line_past_its_bound_is_let_go_and_one_cut_short_is_no_line() {
+        let one = vec!["one".to_owned()];
+        for (framed, body, why) in [
+            // The bound counts the newline.
+            (&[][..], &b"one\nthree\n"[..], NoLine::TooLong),
+            (
+                &[CHUNKED],
+                b"4\r\none\n\r\nffffffff\r\nthree and on",
+                NoLine::TooLong,
+            ),
+            (&[], b"one\ntw", NoLine::Broken),
+            (&[("content-length", "6")], b"one\ntw", NoLine::Broken),
+            (&[("content-length", "9")], b"one\n", NoLine::Broken),
+            (&[CHUNKED], b"4\r\none\n", NoLine::Broken),
+            (&[CHUNKED], b"4\r\none\n\r\n", NoLine::Broken),
+            (&[CHUNKED], b"4\r\none\n\r\n0\r\n", NoLine::Broken),
+            (&[CHUNKED], b"4\r\none\nX\r\n", NoLine::Broken),
+            (&[CHUNKED], b"4\r\none\n\r\n+1\r\n", NoLine::Broken),
+            (&[CHUNKED], b"6\r\none\ntw\r\n0\r\n\r\n", NoLine::Broken),
+        ] {
+            let read = lines(framed, body, 5).await;
+            let text = String::from_utf8_lossy(body);
+            assert_eq!(read, (one.clone(), Err(why)), "{framed:?} {text:?}");
+        }
     }
 }

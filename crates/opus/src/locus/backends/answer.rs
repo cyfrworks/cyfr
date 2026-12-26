@@ -1,0 +1,687 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What the backends service answers, read as strictly as it reads what it
+//! is asked: an answer that is not whole, or has a member nobody told of, is
+//! none.
+
+use std::fmt;
+
+use prima::b64;
+use prima::digest::Digest;
+use prima::json::Value;
+use prima::locus::pool::Held;
+
+use super::message::{
+    CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
+    each, home_id, named, positive, program_name, session_name, signed, text,
+};
+use super::{
+    Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_SESSION_BYTES,
+    MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion,
+};
+
+type Read<T> = Result<T, Unread>;
+
+/// The most bytes an answer is read in, and what passing it is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Control,
+    Status,
+    Session,
+}
+
+/// One kind of answer.
+pub trait Answer: Sized {
+    const KIND: Kind = Kind::Control;
+    /// The members it always has, beside its version.
+    const NAMES: &'static [&'static str];
+    /// Those it may have.
+    const OPTIONAL: &'static [&'static str] = &[];
+
+    /// It as `fields` say it, whose names are known to be its own.
+    fn of(fields: Fields<'_>) -> Read<Self>;
+}
+
+/// The answer of its kind that `body` is.
+pub fn read_answer<A: Answer>(body: &[u8]) -> Read<A> {
+    let (most, what) = match A::KIND {
+        Kind::Control => (MAX_CONTROL_BYTES, "answer"),
+        Kind::Status => (MAX_STATUS_ANSWER_BYTES, STATUS_ANSWER),
+        Kind::Session => (MAX_SESSION_BYTES, SESSION),
+    };
+    let value = document(body, most, what)?;
+    let names = [&["version"], A::NAMES].concat();
+    let fields = Fields::of_body(&value)?.exactly(&names, A::OPTIONAL)?;
+    A::of(fields)
+}
+
+/// The service is there, and speaks this version of the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Healthy;
+
+impl Answer for Healthy {
+    const NAMES: &'static [&'static str] = &[];
+
+    fn of(_: Fields<'_>) -> Read<Self> {
+        Ok(Self)
+    }
+}
+
+/// The identities the service has for processes that keep no home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uids {
+    pub size: u64,
+    pub free: u64,
+}
+
+/// Which start of the service this is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Greeting {
+    pub boot: String,
+    pub pool: Uids,
+}
+
+impl Answer for Greeting {
+    const NAMES: &'static [&'static str] = &["boot", "pool"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let boot = fields.field("boot", signed)?;
+        let pool = Fields::of(fields.field("pool", Some)?, "pool")?;
+        let pool = pool.exactly(&["size", "free"], &[])?;
+        Ok(Self {
+            boot,
+            pool: Uids {
+                size: pool.field("size", Value::as_integer)?,
+                free: pool.field("free", Value::as_integer)?,
+            },
+        })
+    }
+}
+
+/// The owners that were let go, for a release and for a reconcile alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Released(pub Vec<OwnerVersion>);
+
+impl Answer for Released {
+    const NAMES: &'static [&'static str] = &["released"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let released = each(fields.list("released")?, |entry| {
+            let entry = Fields::of(entry, "released")?;
+            version(entry.exactly(&["athanor", "server", "g", "e"], &[])?)
+        })?;
+        Ok(Self(released))
+    }
+}
+
+fn version(fields: Fields<'_>) -> Read<OwnerVersion> {
+    Ok(OwnerVersion {
+        owner: Owner::read(fields)?,
+        generation: fields.field("g", positive)?,
+        epoch: fields.field("e", positive)?,
+    })
+}
+
+named! {
+    /// Whether an owner's lease still runs.
+    OwnerState {
+        Running = "running",
+        /// It ran out: its processes are ended, and nothing more is asked of
+        /// them.
+        Draining = "draining",
+    }
+}
+
+named! {
+    /// How a program of an owner stands.
+    ProgramState {
+        Idle = "idle",
+        Running = "running",
+        /// It ended by itself too often to be started again at this version.
+        Failed = "failed",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramSummary {
+    pub name: String,
+    pub state: ProgramState,
+}
+
+/// An owner at the version it was synced at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Synced {
+    pub state: OwnerState,
+    pub programs: Vec<ProgramSummary>,
+}
+
+impl Answer for Synced {
+    const NAMES: &'static [&'static str] = &["status", "programs"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let state = fields.field("status", OwnerState::read)?;
+        let programs = programs(fields, |entry| {
+            let entry = Fields::of(entry, "programs")?.exactly(&["name", "status"], &[])?;
+            Ok(ProgramSummary {
+                name: entry.field("name", program_name)?,
+                state: entry.field("status", ProgramState::read)?,
+            })
+        })?;
+        Ok(Self { state, programs })
+    }
+}
+
+fn programs<T>(fields: Fields<'_>, read: impl FnMut(&Value) -> Read<T>) -> Read<Vec<T>> {
+    let items = fields.list("programs")?;
+    if items.len() > MAX_PROGRAMS {
+        return Err(Unread::new(Why::TooMany, "programs"));
+    }
+    each(items, read)
+}
+
+/// Whose lease was renewed, and who the service runs nothing of at that
+/// version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renewal {
+    pub renewed: Vec<(OwnerEpoch, OwnerState)>,
+    pub unknown: Vec<OwnerEpoch>,
+}
+
+impl Answer for Renewal {
+    const NAMES: &'static [&'static str] = &["renewed", "unknown"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let renewed = each(fields.list("renewed")?, |entry| {
+            let names = ["athanor", "server", "e", "state"];
+            let entry = Fields::of(entry, "renewed")?.exactly(&names, &[])?;
+            let of = OwnerEpoch {
+                owner: Owner::read(entry)?,
+                epoch: entry.field("e", positive)?,
+            };
+            Ok((of, entry.field("state", OwnerState::read)?))
+        })?;
+        Ok(Self {
+            renewed,
+            unknown: each(fields.list("unknown")?, OwnerEpoch::of)?,
+        })
+    }
+}
+
+/// What is told of the errors a program's processes wrote.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Reported {
+    /// The end of them, masked, of a program that keeps no home.
+    Scratch { stderr_tail: String },
+    /// How many bytes there were, of one that keeps one: they may be its
+    /// person's own words.
+    Kept { stderr_bytes: u64 },
+}
+
+/// How much was written, and never what.
+impl fmt::Debug for Reported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scratch { stderr_tail } => write!(f, "a tail of {} bytes", stderr_tail.len()),
+            Self::Kept { stderr_bytes } => write!(f, "{stderr_bytes} bytes"),
+        }
+    }
+}
+
+/// How one program of an owner fares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramReport {
+    pub name: String,
+    pub state: ProgramState,
+    /// How many of its processes ended by themselves, and not well.
+    pub restarts: u64,
+    /// How the last of those ended.
+    pub error: Option<String>,
+    pub errors: Reported,
+    /// What its kept homes hold, where one was measured.
+    pub home_bytes: Option<u64>,
+    /// Whether one of them holds more than it may.
+    pub over_cap: bool,
+    /// Its running processes.
+    pub sessions: u64,
+}
+
+impl ProgramReport {
+    fn of(value: &Value) -> Read<Self> {
+        let names = ["name", "status", "restarts", "home", "over_cap", "sessions"];
+        let optional = ["error", "stderr_tail", "stderr_bytes", "home_bytes"];
+        let fields = Fields::of(value, "programs")?.exactly(&names, &optional)?;
+        let name = fields.field("name", program_name)?;
+        let state = fields.field("status", ProgramState::read)?;
+        let restarts = fields.field("restarts", Value::as_integer)?;
+        let error = fields.may("error", text)?;
+        let is_kept = fields.field("home", |home| match home.as_text()? {
+            "scratch" => Some(false),
+            "kept" => Some(true),
+            _ => None,
+        })?;
+        let other = if is_kept {
+            "stderr_tail"
+        } else {
+            "stderr_bytes"
+        };
+        if fields.has(other) {
+            return Err(Unread::new(Why::UnknownField, other));
+        }
+        let errors = if is_kept {
+            Reported::Kept {
+                stderr_bytes: fields.field("stderr_bytes", Value::as_integer)?,
+            }
+        } else {
+            Reported::Scratch {
+                stderr_tail: fields.field("stderr_tail", text)?,
+            }
+        };
+        Ok(Self {
+            name,
+            state,
+            restarts,
+            error,
+            errors,
+            home_bytes: fields.may("home_bytes", Value::as_integer)?,
+            over_cap: fields.field("over_cap", Value::as_bool)?,
+            sessions: fields.field("sessions", Value::as_integer)?,
+        })
+    }
+}
+
+/// An owner as the service runs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerReport {
+    pub of: OwnerVersion,
+    pub state: OwnerState,
+    pub lease_ms_left: u64,
+    pub programs: Vec<ProgramReport>,
+}
+
+/// Each owner asked for that the service runs. One it does not know is not
+/// among them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statuses(pub Vec<OwnerReport>);
+
+impl Answer for Statuses {
+    const KIND: Kind = Kind::Status;
+    const NAMES: &'static [&'static str] = &["owners"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let owners = fields.list("owners")?;
+        if owners.len() > MAX_STATUS_OWNERS {
+            return Err(Unread::new(Why::TooMany, "owners"));
+        }
+        let owners = each(owners, |entry| {
+            let names = [
+                "athanor",
+                "server",
+                "g",
+                "e",
+                "state",
+                "lease_ms_left",
+                "programs",
+            ];
+            let entry = Fields::of(entry, "owners")?.exactly(&names, &[])?;
+            Ok(OwnerReport {
+                of: version(entry)?,
+                state: entry.field("state", OwnerState::read)?,
+                lease_ms_left: entry.field("lease_ms_left", Value::as_integer)?,
+                programs: programs(entry, ProgramReport::of)?,
+            })
+        })?;
+        Ok(Self(owners))
+    }
+}
+
+named! {
+    /// How a kept home stands once it was changed.
+    HomeState {
+        Empty = "empty",
+        Absent = "absent",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeAnswer {
+    pub home_id: String,
+    pub state: HomeState,
+}
+
+impl Answer for HomeAnswer {
+    const NAMES: &'static [&'static str] = &["home_id", "state"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        Ok(Self {
+            home_id: fields.field("home_id", home_id)?,
+            state: fields.field("state", HomeState::read)?,
+        })
+    }
+}
+
+/// One kept home, and the athanor whose disk has it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KeptHome {
+    pub athanor: String,
+    pub home_id: String,
+}
+
+/// Every kept home the service has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHomes(pub Vec<KeptHome>);
+
+impl Answer for KeptHomes {
+    const NAMES: &'static [&'static str] = &["homes"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let homes = each(fields.list("homes")?, |entry| {
+            let entry = Fields::of(entry, "homes")?.exactly(&["athanor", "home_id"], &[])?;
+            Ok(KeptHome {
+                athanor: entry.field("athanor", signed)?,
+                home_id: entry.field("home_id", home_id)?,
+            })
+        })?;
+        Ok(Self(homes))
+    }
+}
+
+named! {
+    /// How the removal of a disk stands.
+    DiskState {
+        /// There is none.
+        Removed = "removed",
+        /// What ran on it had not ended yet, and the keeper goes on.
+        Removing = "removing",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskAnswer {
+    pub athanor: String,
+    pub state: DiskState,
+}
+
+impl Answer for DiskAnswer {
+    const NAMES: &'static [&'static str] = &["athanor", "state"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        Ok(Self {
+            athanor: fields.field("athanor", signed)?,
+            state: fields.field("state", DiskState::read)?,
+        })
+    }
+}
+
+/// A process that runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    /// What the service calls it, for as long as this start of it lasts.
+    pub session: String,
+    /// Whether it ran already.
+    pub resumed: bool,
+}
+
+impl Answer for Opened {
+    const KIND: Kind = Kind::Session;
+    const NAMES: &'static [&'static str] = &["status", "session", "resumed"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        fields.field("status", |status| {
+            (status.as_text() == Some("running")).then_some(())
+        })?;
+        Ok(Self {
+            session: fields.field("session", session_name)?,
+            resumed: fields.field("resumed", Value::as_bool)?,
+        })
+    }
+}
+
+named! {
+    /// What a process was ended for, when it was ended for memory.
+    EndedBy {
+        /// Its own bound.
+        Cap = "cap",
+        /// A bound above its own.
+        Machine = "machine",
+        /// One of the two, and nothing says which.
+        Either = "either",
+    }
+}
+
+/// Whether what was written to a process reached one that runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    Running,
+    Ended(Option<EndedBy>),
+}
+
+/// What memory ended a process for, where the answer says that it ended.
+fn ended_by(fields: Fields<'_>, is_running: bool) -> Read<Option<EndedBy>> {
+    fields.may("ended_by", |cause| {
+        EndedBy::read(cause).filter(|_| !is_running)
+    })
+}
+
+impl Answer for Written {
+    const KIND: Kind = Kind::Session;
+    const NAMES: &'static [&'static str] = &["status"];
+    const OPTIONAL: &'static [&'static str] = &["ended_by"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let is_running = fields.field("status", |status| match status.as_text()? {
+            "running" => Some(true),
+            "ended" => Some(false),
+            _ => None,
+        })?;
+        let ended_by = ended_by(fields, is_running)?;
+        Ok(if is_running {
+            Self::Running
+        } else {
+            Self::Ended(ended_by)
+        })
+    }
+}
+
+/// How a process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    /// The status it ended itself with, where it did.
+    pub exit_code: Option<u8>,
+    pub ended_by: Option<EndedBy>,
+}
+
+/// One line or chunk, by its number among all of its process's.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Entry<T> {
+    pub seq: u64,
+    pub of: T,
+}
+
+/// Its number, and never what it says.
+impl<T> fmt::Debug for Entry<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the entry {}", self.seq)
+    }
+}
+
+/// What a process wrote past where its reader was: lines, or a terminal's
+/// chunks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading<T> {
+    pub entries: Vec<Entry<T>>,
+    /// How many between where its reader was and the first of these are
+    /// gone.
+    pub dropped: u64,
+    /// How its process ended, where it did.
+    pub ended: Option<Ended>,
+}
+
+impl<T> Reading<T> {
+    /// Where its reader is now, who was at `after`. Naming it next, the
+    /// service lets go of all that came before.
+    pub fn past(&self, after: u64) -> u64 {
+        let last = self.entries.last().map(|entry| entry.seq);
+        last.unwrap_or(after)
+    }
+
+    fn read(
+        fields: Fields<'_>,
+        name: &'static str,
+        of: &'static str,
+        read: impl Fn(&Value) -> Option<T>,
+    ) -> Read<Self> {
+        let mut last = 0;
+        let entries = each(fields.list(name)?, |entry| {
+            let entry = Fields::of(entry, name)?.exactly(&["seq", of], &[])?;
+            // They come in the order they were written in.
+            let seq = entry.field("seq", |seq| positive(seq).filter(|seq| *seq > last))?;
+            last = seq;
+            Ok(Entry {
+                seq,
+                of: entry.field(of, &read)?,
+            })
+        })?;
+        let dropped = fields.field("dropped", Value::as_integer)?;
+        let is_running = fields.field("running", Value::as_bool)?;
+        let exit_code = fields.may("exit_code", |code| {
+            let code = u8::try_from(code.as_integer()?).ok();
+            code.filter(|_| !is_running)
+        })?;
+        let ended_by = ended_by(fields, is_running)?;
+        Ok(Self {
+            entries,
+            dropped,
+            ended: (!is_running).then_some(Ended {
+                exit_code,
+                ended_by,
+            }),
+        })
+    }
+}
+
+impl Answer for Reading<String> {
+    const KIND: Kind = Kind::Session;
+    const NAMES: &'static [&'static str] = &["lines", "dropped", "running"];
+    const OPTIONAL: &'static [&'static str] = &["exit_code", "ended_by"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let line = |line: &Value| text(line).filter(|line| line.len() <= MAX_LINE_BYTES);
+        Self::read(fields, "lines", "text", line)
+    }
+}
+
+impl Answer for Reading<Vec<u8>> {
+    const KIND: Kind = Kind::Session;
+    const NAMES: &'static [&'static str] = &["chunks", "dropped", "running"];
+    const OPTIONAL: &'static [&'static str] = &["exit_code", "ended_by"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        let chunk = |chunk: &Value| {
+            let chunk = b64::decode_carried(chunk.as_text()?)?;
+            (1..=MAX_CHUNK_BYTES)
+                .contains(&chunk.len())
+                .then_some(chunk)
+        };
+        Self::read(fields, "chunks", "bytes", chunk)
+    }
+}
+
+/// The packs that are held, where the answer says that they are.
+fn held(fields: Fields<'_>, other: &'static str) -> Read<Option<Digest>> {
+    let is_held = fields.field("state", |state| match state.as_text()? {
+        "held" => Some(true),
+        state => (state == other).then_some(false),
+    })?;
+    match (is_held, fields.has("digest")) {
+        (true, true) => fields.field("digest", digest).map(Some),
+        (true, false) => Err(Unread::new(Why::MissingField, "digest")),
+        (false, true) => Err(Unread::new(Why::UnknownField, "digest")),
+        (false, false) => Ok(None),
+    }
+}
+
+/// Whether the service has a person's packs for a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacksHeld {
+    /// It holds these, which its open names. They are the ones asked for,
+    /// but of a process that runs: that keeps those it was started with.
+    Held(Digest),
+    Missing,
+}
+
+impl Answer for PacksHeld {
+    const KIND: Kind = Kind::Session;
+    const NAMES: &'static [&'static str] = &["state"];
+    const OPTIONAL: &'static [&'static str] = &["digest"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        Ok(held(fields, "missing")?.map_or(Self::Missing, Self::Held))
+    }
+}
+
+/// What became of a part of a person's packs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacksTaken {
+    /// The next is awaited.
+    Taken,
+    /// It was the last, and they are held.
+    Held(Digest),
+}
+
+impl Answer for PacksTaken {
+    const KIND: Kind = Kind::Session;
+    const NAMES: &'static [&'static str] = &["state"];
+    const OPTIONAL: &'static [&'static str] = &["digest"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        Ok(held(fields, "taken")?.map_or(Self::Taken, Self::Held))
+    }
+}
+
+/// Nothing of the lifetime is held any more, and nothing of it will be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closed;
+
+impl Answer for Closed {
+    const NAMES: &'static [&'static str] = &["status"];
+
+    fn of(fields: Fields<'_>) -> Read<Self> {
+        fields.field("status", |status| {
+            (status.as_text() == Some("closed")).then_some(Self)
+        })
+    }
+}
+
+/// The service's refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub code: Code,
+    /// What held the memory a process found no room in. Only a refusal for
+    /// room tells, and not one for want of an identity.
+    pub held: Option<Held>,
+}
+
+impl From<Code> for Refused {
+    fn from(code: Code) -> Self {
+        Self { code, held: None }
+    }
+}
+
+impl Refused {
+    pub fn read(body: &[u8]) -> Read<Self> {
+        let value = document(body, MAX_CONTROL_BYTES, CONTROL)?;
+        let fields = Fields::of_body(&value)?.exactly(&["version", "error"], &["held"])?;
+        let code = fields.field("error", |error| {
+            let name = error.as_text()?;
+            Code::ALL.iter().copied().find(|it| it.name() == name)
+        })?;
+        if fields.has("held") && code != Code::Capacity {
+            return Err(Unread::new(Why::UnknownField, "held"));
+        }
+        Ok(Self {
+            code,
+            held: fields.may("held", Held::read)?,
+        })
+    }
+}

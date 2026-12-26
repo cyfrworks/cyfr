@@ -40,6 +40,7 @@ pub async fn known(sanctum: &Sanctum, callers: &[&Caller]) {
                     rev: 1,
                     log: "{}".to_owned(),
                     read_at: tx.now().0,
+                    paused: false,
                 })?;
                 rows.add_athanor(&AthanorRow {
                     id: athanor_of(id),

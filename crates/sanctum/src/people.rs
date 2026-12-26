@@ -4,10 +4,15 @@
 //! Signing in, and what is known of whoever did.
 
 use std::collections::{BTreeMap, btree_map};
+use std::future::poll_fn;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
+use std::time::Duration;
 
 use arca::{
-    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, Store, Tx, WallTime, WriteTx,
+    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, Store, StoreError, Tx,
+    WallTime, WriteTx,
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
@@ -21,8 +26,9 @@ use prima::identity::{Entry, State, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::secret::{Secret, eq_ct};
-use prima::task::BoxFuture;
-use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId};
+use prima::task::{BoxFuture, Exit, Token};
+use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage};
+use tokio::time::timeout;
 
 use crate::Core;
 use crate::device::unlock::Ticket;
@@ -42,6 +48,9 @@ const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
 /// How long an account's keys are believed while its directory cannot be
 /// read.
 const FRESHNESS_MS: u64 = 24 * 60 * 60 * 1_000;
+/// How often the log of an account is read while a session or a device of its
+/// person goes on.
+const READ_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The most sign-ins that wait for their answer at once.
 const MAX_WAITING: usize = 1_024;
 /// The most pages of one log a reading follows, and the most entries.
@@ -351,18 +360,20 @@ async fn read(
 }
 
 /// Keeps what a whole `log` of `person`'s account comes to, as a reading
-/// that arrives when it does, and says how far the home has read after.
+/// that was asked for at `at` and arrives now, and says how far the home has
+/// read after.
 #[cfg(feature = "testkit")]
 pub(crate) async fn arrives(
     core: &Arc<Core>,
     person: PersonId,
     log: &[String],
+    at: WallTime,
 ) -> Result<u64, Refusal> {
     let entries: Result<Vec<_>, _> = log.iter().map(|it| json::read(it.as_bytes())).collect();
     let state = State::walk(&entries.map_err(|_| REFUSED)?, &Curves);
     let reading = Reading {
         state: state.map_err(|_| REFUSED)?,
-        at: core.store.now().0,
+        at: at.0,
         more: true,
     };
     Ok(kept(core, person, reading).await?.state.seq)
@@ -370,7 +381,7 @@ pub(crate) async fn arrives(
 
 pub(crate) fn held_of(person: &PersonRow) -> Result<State, Refusal> {
     let unread = || {
-        Refusal::from(arca::StoreError::Corrupt {
+        Refusal::from(StoreError::Corrupt {
             statement: "PERSON",
         })
     };
@@ -389,36 +400,39 @@ pub(crate) struct Reading {
 
 /// `person`'s account as its directory's log leaves it now, read and
 /// written nowhere.
+async fn read_now(core: &Core, person: &PersonRow) -> Result<Reading, Refusal> {
+    let (held, at) = (held_of(person)?, core.store.now().0);
+    let state = read(&*core.directory, &person.account, Some(&held)).await?;
+    let more = state.head != held.head;
+    Ok(Reading { state, at, more })
+}
+
+/// Whether what the home read of `person`'s account is older at `now` than
+/// it is believed for.
+fn is_stale(person: &PersonRow, now: u64) -> bool {
+    now.saturating_sub(person.read_at) >= FRESHNESS_MS
+}
+
+/// `person`'s account by its log, as a home reached at `home` goes by it.
 ///
 /// While the directory cannot be read, what the home read within the
 /// freshness window stands. Past it, a home at an address others reach
 /// believes no key of the account, and one that is reached on its own
 /// machine alone goes on with what it has.
 async fn read_again(core: &Core, person: &PersonRow, home: &Home) -> Result<Reading, Refusal> {
-    let held = held_of(person)?;
     let now = core.store.now().0;
-    match read(&*core.directory, &person.account, Some(&held)).await {
-        Ok(state) => {
-            let more = state.head != held.head;
+    match read_now(core, person).await {
+        Err(why) if why.class == Class::Unavailable => {
+            if is_stale(person, now) && !local(home) {
+                return Err(DIRECTORY_UNREAD);
+            }
             Ok(Reading {
-                state,
-                at: now,
-                more,
+                state: held_of(person)?,
+                at: person.read_at,
+                more: false,
             })
         }
-        Err(why) if why.class == Class::Unavailable => {
-            let fresh = now.saturating_sub(person.read_at) < FRESHNESS_MS;
-            if fresh || local(home) {
-                Ok(Reading {
-                    state: held,
-                    at: person.read_at,
-                    more: false,
-                })
-            } else {
-                Err(DIRECTORY_UNREAD)
-            }
-        }
-        Err(why) => Err(why),
+        answered => answered,
     }
 }
 
@@ -468,7 +482,8 @@ pub(crate) async fn reading(
 /// answers the account as the home has read it from then on. A key the
 /// account lists no more signed nobody in and let no device in: every
 /// session it opened and every device it let in ends here, with what was
-/// opened in it, and so does a device whose own key is gone.
+/// opened in it, and so does a device whose own key is gone. Whoever was
+/// paused goes on once the reading is one that is believed.
 pub(crate) fn keep(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -481,13 +496,17 @@ pub(crate) fn keep(
         return Ok(state.clone());
     };
     // A reading that came slower than another is of a log the home has
-    // read further by now: it is kept nowhere, and what the home has
+    // read further by now, and one that is as long and ends elsewhere is of
+    // a log that went another way: neither is kept, and what the home has
     // stands.
     let held = held_of(&row)?;
-    if state.seq < held.seq {
+    if state.head != held.head && state.seq <= held.seq {
         return Ok(held);
     }
-    (row.log, row.read_at) = (json::write(&state.to_json()), reading.at);
+    // One that came slower and says the same was not the last to be read.
+    row.read_at = row.read_at.max(reading.at);
+    row.log = json::write(&state.to_json());
+    row.paused = row.paused && is_stale(&row, tx.now().0);
     rows.set_person(&row)?;
     end_sessions_where(core, tx, person, |session| {
         state.key(&session.signer).is_none()
@@ -552,6 +571,104 @@ async fn kept(core: &Arc<Core>, person: PersonId, reading: Reading) -> Result<Re
         Ok::<_, Refusal>(Reading { state, ..reading })
     });
     written.await
+}
+
+/// Refuses whoever is paused, until their account is read again.
+pub(crate) fn unpaused(rows: &Rows<'_, '_>, person: PersonId) -> Result<(), Refusal> {
+    if rows.person(person)?.is_some_and(|row| row.paused) {
+        return Err(DIRECTORY_UNREAD.at(Stage::Whose));
+    }
+    Ok(())
+}
+
+/// Whether a session of `person`'s that goes on at `now`, or a device of
+/// theirs, is at an address others reach.
+fn is_reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<bool, Refusal> {
+    for session in rows.sessions_of(person)? {
+        let at = Home::parse(&session.address);
+        if now < session.expires_at && at.is_none_or(|home| !local(&home)) {
+            return Ok(true);
+        }
+    }
+    for device in rows.devices_of(person)? {
+        if devices::last_at(&device)?.is_some_and(|home| !local(&home)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Pauses `person`, whose account was last read too long ago to be believed,
+/// where others reach what stands on its keys. Nothing of theirs ends: it is
+/// refused until the account is read again. Whoever is on the home's own
+/// machine alone goes on.
+async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
+    let held = core.clone();
+    let paused = core.store.write(Lane::Control, move |tx| {
+        let (rows, now) = (held.rows_mut(tx), tx.now().0);
+        let stale = |row: &PersonRow| row.admitted && is_stale(row, now);
+        let Some(mut row) = rows.person(person)?.filter(stale) else {
+            return Ok(());
+        };
+        row.paused = row.paused || is_reached(&rows, person, now)?;
+        Ok::<_, Refusal>(rows.set_person(&row)?)
+    });
+    paused.await
+}
+
+/// Reads the log of `person`'s account and keeps what it comes to. One that
+/// cannot be read, and one that is not believed, leaves what the home has.
+async fn follow(core: &Arc<Core>, person: &PersonRow) -> Result<(), Refusal> {
+    match read_now(core, person).await {
+        Ok(reading) => kept(core, person.id, reading).await.map(drop),
+        Err(_) if is_stale(person, core.store.now().0) => pause(core, person.id).await,
+        Err(_) => Ok(()),
+    }
+}
+
+/// Reads once the log of every account a session or a device goes on for,
+/// one after another and each once, however many they have. Trouble with one
+/// keeps none of the others from being read.
+pub(crate) async fn follow_all(core: &Arc<Core>) -> Result<(), Refusal> {
+    let held = core.clone();
+    let here = core.store.read(move |tx| {
+        let here = held.rows(tx).people_here(tx.now().0);
+        here.map_err(Refusal::from)
+    });
+    for person in here.await? {
+        let followed = follow(core, &person).await;
+        if followed == Err(StoreError::NotOwner.into()) {
+            return followed;
+        }
+    }
+    Ok(())
+}
+
+/// What `work` answers, or none if `token` is cancelled before it has.
+async fn unless<T>(token: &Token, work: impl Future<Output = T>) -> Option<T> {
+    let (mut work, mut over) = (pin!(work), pin!(token.cancelled()));
+    poll_fn(|cx| match over.as_mut().poll(cx) {
+        Poll::Ready(()) => Poll::Ready(None),
+        Poll::Pending => work.as_mut().poll(cx).map(Some),
+    })
+    .await
+}
+
+/// Follows the accounts' logs when the home starts and every now and then
+/// after, for as long as it is open: a key that was taken from an account
+/// ends what it had opened here though nobody signs in.
+pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
+    loop {
+        // A home that closes waits for no directory, and one that is no
+        // longer this process's has another that reads.
+        let followed = unless(&token, follow_all(&core)).await;
+        if followed.is_none_or(|it| it == Err(StoreError::NotOwner.into())) {
+            return Exit::Done;
+        }
+        if timeout(READ_EVERY, token.cancelled()).await.is_ok() {
+            return Exit::Done;
+        }
+    }
 }
 
 /// The key of `person`'s account that signed `request` at `home`: a
@@ -705,7 +822,7 @@ impl Arrival {
                     // Someone new takes room that a depleted home has none
                     // of: it lets in whom it knows, and nobody besides.
                     if core.store.reserve() == ReserveState::Depleted {
-                        return Err(arca::StoreError::Depleted.into());
+                        return Err(StoreError::Depleted.into());
                     }
                     self.comes_in(&rows, now)?;
                 }
@@ -717,6 +834,7 @@ impl Arrival {
                     rev: 1,
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
+                    paused: false,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
@@ -727,8 +845,9 @@ impl Arrival {
 
     /// Whether the door lets in an account the home has not met. An
     /// invitation is good once: whoever comes in by it uses it up. One that
-    /// is unknown, used or past its time is refused as an account nobody
-    /// let in is, and nothing says which.
+    /// is unknown, used, past its time or of someone who administers the
+    /// home no more is refused as an account nobody let in is, and nothing
+    /// says which.
     fn comes_in(&self, rows: &RowsMut<'_, '_>, now: u64) -> Result<(), Refusal> {
         match rows.door(&self.account)?.map(|row| row.door) {
             Some(Door::Deny) => return Err(NOT_ADMITTED),
@@ -737,6 +856,10 @@ impl Arrival {
         }
         let brought = self.invitation.ok_or(NOT_ADMITTED)?;
         let invited = rows.door_by(&brought)?.ok_or(NOT_ADMITTED)?;
+        let by = rows.person(invited.by)?;
+        if !by.is_some_and(|row| row.admitted && row.administrator) {
+            return Err(NOT_ADMITTED);
+        }
         match &invited.door {
             Door::Invitation {
                 token, expires_at, ..

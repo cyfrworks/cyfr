@@ -543,7 +543,7 @@ impl Opus {
             | Callback::Complete
             | Callback::Fail => self.lives(of, call).await,
             Callback::TakeRate | Callback::EgressPin | Callback::AttachedFetch => {
-                self.reaches(of, call).await
+                self.sends(of, call).await
             }
             Callback::PushDeltas | Callback::RecordDenial => self.says(of, call).await,
             Callback::SecretGet => self.secret_get(of, &call.args).await,

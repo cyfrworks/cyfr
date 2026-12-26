@@ -1009,7 +1009,9 @@ mod tests {
             service: "wrk_test".to_owned(),
             host_api: "http://127.0.0.1:1".to_owned(),
             root: Root::new(Secret::new([7; 32])),
+            builds: None,
             egress: EgressPolicy::default(),
+            backends: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
 
@@ -1198,7 +1200,9 @@ mod tests {
             service: "wrk_test".to_owned(),
             host_api: "http://127.0.0.1:1".to_owned(),
             root: Root::new(Secret::new([7; 32])),
+            builds: None,
             egress: EgressPolicy::default(),
+            backends: None,
         };
         let opus = Hosts::default().opus(sanctum, Arc::new(compendium), endpoint);
         (opus, clock)

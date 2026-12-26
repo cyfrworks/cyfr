@@ -10,6 +10,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "compendium/activation.rs"]
+mod activation;
 #[path = "compendium/builds.rs"]
 mod builds;
 #[path = "compendium/doubles.rs"]

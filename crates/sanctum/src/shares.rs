@@ -556,6 +556,7 @@ mod tests {
             named: "a run".to_owned(),
             about: "a request".to_owned(),
             until: None,
+            definition: None,
         })?;
         Ok(())
     }

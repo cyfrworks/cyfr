@@ -7,8 +7,8 @@
       "guest_error": ["crates/prima"],
       "host_api": ["crates/opus", "crates/prima"],
       "instance_wire": ["crates/prima"],
-      "keeper_protocol": ["crates/prima"],
-      "locus_pool": ["crates/prima"],
+      "keeper_protocol": ["crates/opus", "crates/prima"],
+      "locus_pool": ["crates/opus", "crates/prima"],
       "locus_roles": [],
       "locus_settings": [],
       "locus_test_control": [],
@@ -19,17 +19,17 @@
       "worker_auth": ["crates/prima"]
     }},
     {"pins": "Builds, programs and their drivers", "awaited_by": ["crates/opus", "crates/prima"], "files": {
-      "brain_wire": [],
-      "browser_frames": [],
-      "locus_backends": ["crates/prima", "crates/teller"],
-      "locus_builds": ["crates/compendium"],
-      "program_logins": []
+      "brain_wire": ["crates/opus"],
+      "browser_frames": ["crates/opus"],
+      "locus_backends": ["crates/opus", "crates/prima", "crates/teller"],
+      "locus_builds": ["crates/compendium", "crates/opus"],
+      "program_logins": ["crates/opus"]
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima", "web/prism/sdk"], "files": {
-      "canvas_shape": ["crates/compendium"],
+      "canvas_shape": ["crates/compendium", "crates/opus"],
       "cards_stream": [],
       "entry_refs": ["contracts/gen", "crates/prima"],
-      "feed": [],
+      "feed": ["crates/opus"],
       "json_form": ["crates/compendium", "crates/prima"],
       "layout": ["crates/compendium"],
       "model_chat": ["crates/aqua-core", "crates/prima"],

@@ -14,7 +14,9 @@ CREATE TABLE sanctum_people (
     state TEXT NOT NULL CHECK (state IN ('admitted', 'denied')),
     security_rev INTEGER NOT NULL,
     account_log TEXT NOT NULL,
-    read_at INTEGER NOT NULL
+    read_at INTEGER NOT NULL,
+    -- Whether what they do waits until their account's log is read again.
+    paused INTEGER NOT NULL CHECK (paused IN (0, 1))
 ) STRICT;
 
 CREATE TABLE sanctum_athanors (
@@ -261,7 +263,8 @@ CREATE INDEX sanctum_card_events_by_athanor ON sanctum_card_events (athanor_id, 
 -- A standing answer to one kind of call by one caller. One for any caller
 -- names none. `about` is what it answers, in one line of its person's own,
 -- and `bound` how the credential it names stood when it was given: an allow
--- is good for no other.
+-- is good for no other. One that was left by a signature for a tool server or
+-- a program, and not by a card, names which in `definition`.
 CREATE TABLE sanctum_answers (
     answer_id TEXT NOT NULL UNIQUE,
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
@@ -277,6 +280,7 @@ CREATE TABLE sanctum_answers (
     named TEXT NOT NULL,
     about TEXT NOT NULL,
     until INTEGER,
+    definition TEXT,
     PRIMARY KEY (athanor_id, caller, line)
 ) STRICT;
 
@@ -313,7 +317,7 @@ CREATE INDEX sanctum_frames_by_athanor ON sanctum_frames (athanor_id) WHERE stat
 
 CREATE TABLE sanctum_decisions (
     decision_id INTEGER PRIMARY KEY,
-    person_id TEXT,
+    person_id TEXT NOT NULL,
     actor TEXT,
     named TEXT NOT NULL,
     stream INTEGER NOT NULL CHECK (stream IN (0, 1)),
@@ -326,7 +330,8 @@ CREATE TABLE sanctum_decisions (
     refusal TEXT,
     at INTEGER NOT NULL,
     ended_at INTEGER,
-    answer_bytes INTEGER NOT NULL
+    answer_bytes INTEGER NOT NULL,
+    read_scopes TEXT
 ) STRICT;
 
 CREATE UNIQUE INDEX sanctum_decisions_by_key ON sanctum_decisions (person_id, idem)

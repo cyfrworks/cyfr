@@ -9,8 +9,9 @@ use prima::teller::CredentialKind;
 use sanctum::authority::{EFFECTS, StandingKind, tables};
 use sanctum::ops::{ChannelRevoke, ChannelUpdate, KeyCreate, KeyHandlers, KeyList, KeyRevoke};
 use sanctum::testing::StandingFacts;
-use sanctum::{Ceiling, Standings};
+use sanctum::{Ceiling, STANDING_CHANGED, Standings};
 
+use super::heard::Owed;
 use super::*;
 
 /// Something of the home's own, which only its administrator is asked for
@@ -1159,4 +1160,201 @@ async fn a_standing_is_signed_for_by_a_signing_credential_of_its_persons() {
     let not_so = Err((Class::Conflict, "standing_not_moved".to_owned()));
     assert_eq!(bind(webhook, good).await, not_so);
     assert_eq!(home.facts(webhook).await.signing, Some(next));
+}
+
+/// Every change to what acts for a person, and to their own place in the
+/// home, is owed once to whoever reacts to it, in the scope of their athanor
+/// and with whose it is. What changes nothing owes nothing, and neither does
+/// a commit that fails.
+#[tokio::test]
+async fn each_change_of_a_right_to_act_owes_one_record() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let (person, sanctum) = (person_of(&me), &home.sanctum);
+    let athanor = testing::athanor_kept(sanctum, person).await.to_string();
+    let mut earlier = 0;
+    let mut owed = || {
+        let owed = home.records(STANDING_CHANGED, earlier);
+        earlier += owed.len();
+        owed
+    };
+    let changed = |standing: StandingId, revision: u64, change: &str| Owed {
+        scope: athanor.clone(),
+        source: standing.to_string(),
+        revision,
+        said: json!({ "person": person, "standing": standing, "change": change }),
+    };
+
+    let id = home.mints(person, StandingKind::Schedule).await;
+    let (key, _) = home.makes_key(&me, "ci", &["read"]).await;
+    assert_eq!(owed(), []);
+    home.suspends(person, id).await.unwrap();
+    assert_eq!(owed(), [changed(id, 2, "suspended")]);
+    home.suspends(person, id).await.unwrap();
+    assert_eq!(owed(), []);
+    home.gives_back(person, id).await.unwrap();
+    assert_eq!(owed(), [changed(id, 3, "reenabled")]);
+    testing::suspend_all(sanctum, person, "restore").await;
+    let mut both = [changed(id, 4, "suspended"), changed(key, 2, "suspended")];
+    both.sort_by(|one, other| one.source.cmp(&other.source));
+    assert_eq!(owed(), both);
+    home.gives_back(person, id).await.unwrap_err();
+    assert_eq!(owed(), []);
+    home.gives_back_signed(&me, id).await.unwrap();
+    assert_eq!(owed(), [changed(id, 5, "reenabled")]);
+    answer(home.revokes_key(&me, key).await);
+    assert_eq!(owed(), [changed(key, 3, "revoked")]);
+
+    // It is owed by the commit that makes the change, and by no other.
+    let undone = home.own(person, move |tx, standings, me| {
+        standings.revoke(tx, me, id)?;
+        Err::<(), _>(Refusal::new(
+            Class::Conflict,
+            prima::Reason::new("undone"),
+            "",
+        ))
+    });
+    assert_eq!(undone.await, Err((Class::Conflict, "undone".to_owned())));
+    assert_eq!(owed(), []);
+    home.ends(person, id).await.unwrap();
+    home.ends(person, id).await.unwrap();
+    assert_eq!(owed(), [changed(id, 6, "revoked")]);
+}
+
+/// Someone who is removed is told of once by their own place and once by each
+/// standing the same commit suspends, and once more when they are let in
+/// again: none of those comes back by that.
+#[tokio::test]
+async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let him = testing::lets_in(&home.sanctum, &bob()).await;
+    let athanor = testing::athanor_kept(&home.sanctum, him).await.to_string();
+    let schedule = home.mints(him, StandingKind::Schedule).await;
+    let feed = home.mints(him, StandingKind::Feed).await;
+    let paused = home.mints(him, StandingKind::Webhook).await;
+    home.suspends(him, paused).await.unwrap();
+    // What is Alice's is none of his.
+    home.mints(person_of(&me), StandingKind::Schedule).await;
+    let before = home.records(STANDING_CHANGED, 0).len();
+    let changed = |standing: Option<StandingId>, revision: u64, change: &str| {
+        let source = standing.map_or_else(|| him.to_string(), |it| it.to_string());
+        Owed {
+            scope: athanor.clone(),
+            source,
+            revision,
+            said: json!({ "person": him, "standing": standing, "change": change }),
+        }
+    };
+    let by_source = |mut owed: Vec<Owed>| {
+        owed.sort_by(|one, other| one.source.cmp(&other.source));
+        owed
+    };
+
+    // One that does not commit owes none.
+    let sanctum = home.sanctum.clone();
+    let undone = home.sanctum.store().write(Lane::Control, move |tx| {
+        testing::departs(&sanctum, tx, him)?;
+        Err::<(), _>(Refusal::new(
+            Class::Conflict,
+            prima::Reason::new("undone"),
+            "",
+        ))
+    });
+    undone.await.unwrap_err();
+    assert_eq!(home.records(STANDING_CHANGED, before), []);
+
+    let account = || raw(json!({ "account": bob().identifier }));
+    use sanctum::ops::{DoorAllow, DoorDeny, DoorHandlers};
+    answer(call!(home, &me, DoorDeny, DoorHandlers::deny, account()));
+    let expected = vec![
+        changed(None, 2, "suspended"),
+        changed(Some(schedule), 2, "suspended"),
+        changed(Some(feed), 2, "suspended"),
+    ];
+    let owed = home.records(STANDING_CHANGED, before);
+    assert_eq!(by_source(owed), by_source(expected));
+    // Denied again, nothing of his changes.
+    answer(call!(home, &me, DoorDeny, DoorHandlers::deny, account()));
+    assert_eq!(home.records(STANDING_CHANGED, before + 3), []);
+    for _ in 0..2 {
+        answer(call!(home, &me, DoorAllow, DoorHandlers::allow, account()));
+        let owed = home.records(STANDING_CHANGED, before + 3);
+        assert_eq!(owed, [changed(None, 3, "reenabled")]);
+    }
+}
+
+/// Whether whoever calls administers the home is what the rows say in the
+/// transaction that asks: true of an administrator, whatever of theirs acts
+/// by itself, and of no key of theirs, which no table lets reach the home's
+/// own.
+#[tokio::test]
+async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
+    let home = home();
+    let me = home.alice().await;
+    let him = testing::lets_in(&home.sanctum, &bob()).await;
+    let bob = home.signs_in(&bob()).await.unwrap().0;
+    let gate = home.sanctum.gate();
+    let admits = async |caller: &Caller| {
+        let call = gate.admit::<Probe>(caller, raw(json!({}))).await;
+        call.unwrap_or_else(|why| panic!("{why}"))
+    };
+    let administers = async |call: Admitted<Probe>| {
+        let store = home.sanctum.store();
+        store.read(move |tx| call.administers(tx)).await
+    };
+    let ended = Refusal::new(
+        Class::Unauthenticated,
+        prima::Reason::new("right_ended"),
+        "You can no longer do this here.",
+    )
+    .at(Stage::Whose);
+    assert_eq!(administers(admits(&me).await).await, Ok(true));
+    assert_eq!(administers(admits(&bob).await).await, Ok(false));
+
+    // A key of hers acts for her and does not administer, as the Gate has it.
+    let (_, token) = home.makes_key(&me, "all", &["read", "write"]).await;
+    let by_key = home.by_key(&token).await.unwrap();
+    assert_eq!(administers(admits(&by_key).await).await, Ok(false));
+    let asked = async |caller: &Caller| {
+        let asked = done::<Administer>(gate, caller, raw(json!({}))).await;
+        asked.is_ok()
+    };
+    assert!(asked(&me).await && !asked(&by_key).await && !asked(&bob).await);
+    // A run and a turn of hers are held to no ceiling, as at the Gate.
+    let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
+    home.open.runs.lock().unwrap().insert((run, 1));
+    home.open.turns.lock().unwrap().insert((turn, 1));
+    for (person, expected) in [(person_of(&me), true), (him, false)] {
+        for acting in [
+            Caller::Run(RunClaim::new(run, Generation::FIRST, person, None)),
+            Caller::Turn(TurnClaim::new(turn, Generation::FIRST, person, None)),
+        ] {
+            assert_eq!(administers(admits(&acting).await).await, Ok(expected));
+        }
+    }
+
+    // He is made one, and is one no more in the transaction that says so.
+    let turns = |person: PersonId, administers: bool| {
+        let sanctum = home.sanctum.clone();
+        home.sanctum.store().write(Lane::Normal, move |tx| {
+            testing::administers(&sanctum, tx, person, administers)
+        })
+    };
+    turns(him, true).await.unwrap();
+    assert_eq!(administers(admits(&bob).await).await, Ok(true));
+    let (call, sanctum) = (admits(&bob).await, home.sanctum.clone());
+    let demoted = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let before = call.administers(tx);
+        testing::administers(&sanctum, tx, him, false)?;
+        Ok::<_, Refusal>((before, call.administers(tx)))
+    });
+    assert_eq!(demoted.await, Ok((Ok(true), Err(ended.clone()))));
+    assert_eq!(administers(admits(&bob).await).await, Ok(false));
+
+    // Someone the home lets in no more is told that and nothing else.
+    turns(him, true).await.unwrap();
+    let call = admits(&bob).await;
+    testing::deny(&home.sanctum, him).await;
+    assert_eq!(administers(call).await, Err(ended));
 }

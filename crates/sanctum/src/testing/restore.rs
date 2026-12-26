@@ -63,6 +63,7 @@ fn new_person(at: u8, account: &str, log: String) -> PersonRow {
         rev: 3,
         log,
         read_at: 0,
+        paused: false,
     }
 }
 
@@ -426,6 +427,7 @@ fn things(
             named: "run".to_owned(),
             about: "Send a request".to_owned(),
             until: None,
+            definition: (at == 3).then(|| "program:local".to_owned()),
         })?;
     }
 
@@ -461,6 +463,21 @@ fn things(
             open: !ended,
         })?;
     }
+    // Each of the two visits an app the other shares.
+    for (at, person, athanor, session) in [(4, me, others, 1), (5, filled.other, mine, 3)] {
+        rows.add_frame(&FrameRow {
+            id: FrameId::mint(2, [at; 10]),
+            person,
+            athanor,
+            session: SessionId::mint(2, [session; 10]),
+            entry: entry("t:local.weather-lookup:0.5.0"),
+            manifest: digest("a manifest"),
+            binding: FrameBinding::Tincture,
+            share: Some(ShareId::mint(2, [2; 10])),
+            expires_at: 1 << 50,
+            open: true,
+        })?;
+    }
     rows.put_rate(&RateRow {
         caller: "somebody".to_owned(),
         bucket: "sign_in".to_owned(),
@@ -473,9 +490,10 @@ fn things(
     })
 }
 
-/// A card in each state there is, and one of the other's that waits.
+/// A card in each state there is, one that a frame's call was approved on
+/// and one that was allowed for good, and one of the other's that waits.
 fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> {
-    for (at, athanor, state) in [
+    let mut cards = [
         (1, own, CardState::Open),
         (2, own, CardState::Left),
         (3, own, CardState::Settled),
@@ -483,8 +501,19 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
         (5, own, CardState::Expired),
         (6, own, CardState::Withdrawn),
         (7, others, CardState::Open),
-    ] {
-        let mut card = new_card(at, athanor, state);
+        (8, own, CardState::Settled),
+        (9, own, CardState::Settled),
+    ]
+    .map(|(at, athanor, state)| new_card(at, athanor, state));
+    let [.., approved, always] = &mut cards;
+    approved.kind = CardKind::FrameRequest;
+    approved.verdict = Some(Verdict::Approve);
+    (approved.line, approved.number) = (None, None);
+    approved.frame = Some(FrameId::mint(2, [1; 10]));
+    let call = r#"{"app":"t:local.weather-lookup:0.5.0","operation":"run.start","args":{}}"#;
+    approved.stored_call = Some(call.to_owned());
+    always.verdict = Some(Verdict::AllowAlways);
+    for mut card in cards {
         card.seq = rows.last_card_seq()? + 1;
         rows.add_card(&card)?;
         rows.add_card_event(&CardEvent::of(&card))?;

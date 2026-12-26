@@ -6,17 +6,21 @@
 //!
 //! `locus` is the one place a Locus wire is spoken.
 #![forbid(unsafe_code)]
+// The table of statements is read one statement to a level.
+#![recursion_limit = "1024"]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("opus's `testkit` feature is for tests: a release build must not enable it");
 
 mod builds;
 mod core;
+mod entry;
 mod feeds;
 mod files;
 mod handlers;
 mod host;
 mod locus;
+mod mcp;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
@@ -25,10 +29,12 @@ mod purge;
 mod rows;
 mod runs;
 mod schedules;
+mod standing;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 mod toolservers;
+mod triggers;
 mod usage;
 mod watch;
 mod webhooks;
@@ -43,27 +49,34 @@ use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use feeds::Feeds;
-pub use files::Files;
+pub use files::{Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
-pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
+pub use locus::{
+    BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint,
+};
 pub use ports::{PackMount, PackSource};
 pub use programs::Programs;
 pub use runs::{
     Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,
     RunView, Runs, Stopped, UncertainPost,
 };
-pub use schedules::Schedules;
+pub use schedules::{SCHEDULE_FIRED, ScheduleFired, Schedules};
 pub use toolservers::ToolServers;
 pub use usage::Usage;
-pub use webhooks::Webhooks;
+pub use webhooks::{Received, WEBHOOK_RECEIVED, WebhookReceived, Webhooks};
 
 /// Opus's tables, the records its commits owe and its own consumers, for
 /// `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>()
-    .emitting(&[RUN_ENDS])
+    .emitting(&[RUN_ENDS, SCHEDULE_FIRED, WEBHOOK_RECEIVED])
     .consuming(&[
         <runs::Settled as arca::Consumer>::SPEC,
+        <standing::Changes as arca::Consumer>::SPEC,
+        <entry::Removals as arca::Consumer>::SPEC,
+        <feeds::Results as arca::Consumer>::SPEC,
+        <files::LostSeats as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
+        <usage::Counted as arca::Consumer>::SPEC,
     ]);
 
 /// The entry a host call is answered under, which `serve_host` alone
@@ -91,6 +104,8 @@ pub struct Opus {
     declares: Arc<dyn host::tools::Declares>,
     /// What those said that hold a credential, and nobody may read yet.
     unsaid: Arc<host::Unsaid>,
+    /// How the tool servers outside are spoken to.
+    links: Arc<toolservers::Links>,
 }
 
 impl Opus {
@@ -114,6 +129,7 @@ impl Opus {
             tree: Arc::new(host::storage::NoTree),
             declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
+            links: Arc::default(),
         }
     }
 
@@ -169,11 +185,27 @@ impl Opus {
 
     /// Starts what Opus does by itself: ending each attempt nobody holds
     /// any more, telling the worker service to end each run that was ended
-    /// here, once that end has committed, and telling the runs that wait at a
-    /// card what its person answered.
+    /// here, once that end has committed, telling the runs that wait at a card
+    /// what its person answered, starting each schedule and each feed at its
+    /// time for as long as its standing acts, ending the offers whose time
+    /// came or whose people parted, asking the tool servers in use what they
+    /// offer, and reading what the home's Locus counted.
     pub fn start(self: &Arc<Self>) {
-        self.sanctum.tasks().run("opus.upkeep", self.upkeep());
+        let tasks = self.sanctum.tasks();
+        tasks.run("opus.upkeep", self.upkeep());
+        tasks.run("opus.triggers", self.triggers());
+        tasks.run("opus.files", self.sweeps());
+        tasks.run("opus.tool_servers", self.tool_servers().rounds());
+        tasks.run("opus.usage_reports", self.reads_usage());
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
+        self.sanctum
+            .consumes(standing::Changes(self.as_ref().clone()));
+        self.sanctum
+            .consumes(entry::Removals(self.as_ref().clone()));
+        self.sanctum.consumes(feeds::Results(self.as_ref().clone()));
+        self.sanctum
+            .consumes(files::LostSeats(self.sanctum.clone()));
         self.sanctum.consumes(purge::Purge(self.sanctum.clone()));
+        self.sanctum.consumes(usage::Counted);
     }
 }

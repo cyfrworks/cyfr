@@ -20,7 +20,8 @@ pub struct Authority {
     pub comment: String,
     pub callers: Vec<Caller>,
     pub scopes: Vec<Scope>,
-    /// The families that are the home's own to administer.
+    /// The families, and the single operations by their whole names, that are
+    /// the home's own to administer.
     pub administered: Vec<String>,
     pub ceilings: Vec<Ceiling>,
     /// The class a call is refused with, by the step that refuses it.
@@ -245,12 +246,12 @@ impl Authority {
             || held(&admitting.families, family) && held(&admitting.verbs, verb)
     }
 
-    /// Whether the operation or the stream of this name is the home's own
-    /// to administer: its family is listed, or it is by its own name.
+    /// Whether the operation or the stream of this name is the home's own to
+    /// administer, by itself or as one of its family.
     pub fn administers(&self, name: &str) -> bool {
         let family = halves(name).0;
-        let listed = |held: &String| held == family || held == name;
-        self.administered.iter().any(listed)
+        let mut administered = self.administered.iter();
+        administered.any(|held| held == family || held == name)
     }
 
     /// Whether the kernel alone reads the stream of this name.

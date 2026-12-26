@@ -32,17 +32,21 @@ arca::domain! {
         opus_slugs: Home,
         opus_deliveries: Athanor,
         opus_feeds: Athanor,
+        opus_feed_results: Athanor,
         opus_programs: Athanor,
         opus_sessions: Athanor,
         opus_attached: Home,
         opus_tool_servers: Athanor,
+        opus_file_trees: Athanor,
+        opus_tools: Athanor,
+        opus_tool_asks: Home,
         opus_files: Athanor,
         opus_file_offers: Shared,
         opus_file_receipts: Athanor,
         opus_file_sweeps: Home,
-        opus_usage: Athanor,
-        opus_usage_days: Home,
-        opus_usage_machines: Home,
+        opus_usage: Home,
+        opus_usage_athanors: Home,
+        opus_usage_reports: Home,
         opus_cursors: Home,
         opus_parked: Home,
     }
@@ -194,13 +198,253 @@ arca::statements! { OpusTables;
         where "root_id = :root_id AND kind = :kind AND held_by = :held_by";
     LET_GO = update opus_holds set "held = 0" where "root_id = :root_id AND held_by = :held_by";
 
+    // --- Triggers ---
+
+    // What is due by a time, after the last one looked at, and when the
+    // first after that time is.
+    DUE = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
+        WHERE d.due_at <= :now AND (d.due_at > :due_at OR (d.due_at = :due_at AND d.standing_id > :standing_id))
+        ORDER BY d.due_at, d.standing_id LIMIT 64";
+    DUE_AFTER = query "SELECT min(d.due_at) AS due_at FROM opus_due d WHERE d.due_at > :now";
+    FIRST_DUE = query "SELECT min(d.due_at) AS due_at FROM opus_due d";
+    // What is due later than a time.
+    AHEAD = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
+        WHERE d.due_at > :now AND d.standing_id > :standing_id ORDER BY d.standing_id LIMIT 64";
+    DUE_OF = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d WHERE d.standing_id = :standing_id";
+    ADD_DUE = insert opus_due (standing_id, athanor_id, kind, due_at);
+    DROP_DUE = delete opus_due where "standing_id = :standing_id";
+    SLUG = query "SELECT s.standing_id FROM opus_slugs s WHERE s.slug = :slug";
+    ADD_SLUG = insert opus_slugs (slug, athanor_id, standing_id);
+    DROP_SLUG = delete opus_slugs where "standing_id = :standing_id";
+    // The runs an athanor has open, by the home's own list alone.
+    OPEN_OF = query "SELECT l.run_id FROM opus_live l
+        WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
+
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, d.due_at
+        FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
+        WHERE s.standing_id = :standing_id";
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, d.due_at
+        FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
+        WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
+    SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
+    ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key);
+    SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry"
+        where "standing_id = :standing_id";
+    DROP_SCHEDULE = delete opus_schedules where "standing_id = :standing_id";
+
+    WEBHOOK = query "SELECT w.standing_id, w.slug, w.title, w.sent, w.starts, s.standing_id AS taken
+        FROM own_opus_webhooks w LEFT JOIN opus_slugs s ON s.standing_id = w.standing_id
+        WHERE w.standing_id = :standing_id";
+    WEBHOOKS = query "SELECT w.standing_id, w.slug, w.title, w.sent, w.starts, s.standing_id AS taken
+        FROM own_opus_webhooks w LEFT JOIN opus_slugs s ON s.standing_id = w.standing_id
+        WHERE w.standing_id > :after ORDER BY w.standing_id LIMIT :most";
+    WEBHOOK_CALLED = query "SELECT w.standing_id FROM own_opus_webhooks w WHERE w.call_key = :call_key";
+    ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
+    DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
+
+    FEED = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
+        WHERE f.standing_id = :standing_id";
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
+        WHERE f.standing_id > :after ORDER BY f.standing_id LIMIT :most";
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
+        WHERE f.name = :name";
+    // The last result of each, or of the one named, in the order they came.
+    RESULTS = query "SELECT f.standing_id, f.binding, f.result, f.revision, f.result_at
+        FROM own_opus_feeds f WHERE f.revision > :after AND (:name IS NULL OR f.name = :name)
+        ORDER BY f.revision LIMIT :most";
+    ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at);
+    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, result = NULL, revision = NULL, result_at = NULL"
+        where "standing_id = :standing_id";
+    KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
+        where "standing_id = :standing_id";
+    DROP_FEED = delete opus_feeds where "standing_id = :standing_id";
+    LAST_RESULT = query "SELECT coalesce(max(r.revision), 0) AS n FROM own_opus_feed_results r";
+    ADD_RESULT = insert opus_feed_results (revision);
+    FORGET_RESULTS = delete opus_feed_results where "revision < :revision";
+
+    // What starts an entry, whichever version of it.
+    STARTS_ENTRY = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.entry = :entry
+        UNION ALL SELECT w.standing_id FROM own_opus_webhooks w WHERE w.entry = :entry
+        UNION ALL SELECT f.standing_id FROM own_opus_feeds f WHERE f.entry = :entry
+        ORDER BY 1";
+
+    // Whether a time was fired, or passed over by one that was.
+    FIRED = query "SELECT count(*) AS n FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id AND f.due_at <= :due_at AND f.fired_at >= :due_at";
+    FIRED_AS = query "SELECT count(*) AS n FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id AND f.run_id = :run_id";
+    LAST_FIRE = query "SELECT f.fired_at AS at, f.run_id FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id ORDER BY f.fired_at DESC, f.due_at DESC LIMIT 1";
+    ADD_FIRE = insert opus_fires (standing_id, due_at, fired_at, run_id);
+    FORGET_FIRES = delete opus_fires where "standing_id = :standing_id AND fired_at < :before";
+
+    DELIVERED = query "SELECT count(*) AS n FROM own_opus_deliveries d
+        WHERE d.standing_id = :standing_id AND d.delivery_id = :delivery_id";
+    LAST_DELIVERY = query "SELECT d.received_at AS at, d.run_id FROM own_opus_deliveries d
+        WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
+    ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
+    FORGET_DELIVERIES = delete opus_deliveries where "standing_id = :standing_id AND received_at < :before";
+
+    // --- Usage ---
+
+    // A counter says all there was since its boot, and only ever more.
+    RAISE_USE = update opus_usage set "amount = max(amount, :amount)"
+        where "athanor_id = :athanor_id AND day = :day AND role = :role AND boot = :boot AND kind = :kind AND subject = :subject";
+    ADD_USE = insert opus_usage (athanor_id, day, role, boot, kind, subject, amount);
+    USES_OF_A_DAY = query "SELECT count(*) AS n FROM opus_usage u WHERE u.day = :day AND u.role = :role";
+    SWEEP_USE = delete opus_usage where "day < :day";
+
+    // Of one athanor, which the caller entered: a program's name is read from
+    // that athanor's own row of it, by what the backends service knows it by.
+    USE_OF_ONE = query "SELECT u.day, u.kind, p.name AS program, sum(u.amount) AS amount
+        FROM opus_usage u LEFT JOIN own_opus_programs p ON p.server_id = u.subject
+        WHERE u.athanor_id = :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day, u.kind, p.name
+        ORDER BY u.day DESC, sum(u.amount) DESC, u.kind, p.name LIMIT :most";
+    // Of everyone but one, each day in all, and how many of them there are in
+    // it: a total of one is that one's own use.
+    USE_OF_OTHERS = query "SELECT u.day, sum(u.amount) AS amount, count(DISTINCT u.athanor_id) AS people
+        FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day ORDER BY u.day DESC";
+    // The same by athanor and kind, for an administrator alone.
+    USE_OF_EACH = query "SELECT u.athanor_id, u.day, u.kind, sum(u.amount) AS amount
+        FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day, u.athanor_id, u.kind
+        ORDER BY u.day DESC, sum(u.amount) DESC, u.athanor_id, u.kind LIMIT :most";
+
+    HAS_ATHANOR = query "SELECT count(*) AS n FROM opus_usage_athanors a WHERE a.athanor_id = :athanor_id";
+    ADD_ATHANOR = insert opus_usage_athanors (athanor_id);
+
+    READ_TO = query "SELECT r.boot, r.seen FROM opus_usage_reports r WHERE r.role = :role";
+    ADD_REPORT = insert opus_usage_reports (role, boot, seen);
+    SET_REPORT = update opus_usage_reports set "boot = :boot, seen = :seen" where "role = :role";
+
+    // --- Files ---
+
+    FILE_TREE = query "SELECT t.revision, t.run_id, t.generation FROM own_opus_file_trees t";
+    ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
+    REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
+
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at
+        FROM own_opus_files f WHERE f.path = :path";
+    FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
+        WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
+    // The next folder that has a file of its own, up to where a folder ends.
+    NEXT_FOLDER = query "SELECT f.folder FROM own_opus_files f
+        WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder LIMIT 1";
+    FILES_UNDER = query "SELECT f.path, f.holder FROM own_opus_files f
+        WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
+    FILES_HELD = query "SELECT count(*) AS n FROM own_opus_files f";
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at);
+    SET_FILE = update opus_files set "digest = :digest, size = :size, revision = :revision, written_at = :written_at"
+        where "path = :path";
+    MOVE_FILE = update opus_files set "path = :to, folder = :folder" where "path = :path";
+    // Everything in the folder `:from`, which ends at `:end`.
+    MOVE_FOLDER = update opus_files
+        set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1)"
+        where "path > :from AND path < :end";
+    DROP_FILE = delete opus_files where "path = :path";
+
+    // An offer is its two people's: whoever else sits in the thread finds
+    // none of it here, and changes none.
+    OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at
+        FROM own_opus_file_offers o
+        WHERE o.offer_id = :offer_id AND :seat IN (o.sender, o.recipient) ORDER BY o.n";
+    OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at
+        FROM own_opus_file_offers o
+        WHERE o.offer_id IN (SELECT i.offer_id FROM own_opus_file_offers i
+            WHERE i.n = 1 AND i.offer_id < :offer_id AND :seat IN (i.sender, i.recipient)
+            ORDER BY i.offer_id DESC LIMIT :most)
+        ORDER BY o.offer_id DESC, o.n";
+    OPEN_OFFERS = query "SELECT o.offer_id, o.sender, o.recipient FROM own_opus_file_offers o
+        WHERE o.n = 1 AND o.state = 'offered' AND :seat IN (o.sender, o.recipient) ORDER BY o.offer_id";
+    OFFERED_UNDER = query "SELECT o.offer_id, o.expires_at FROM own_opus_file_offers o
+        WHERE o.n = 1 AND o.sender = :seat AND o.call_key = :call_key";
+    ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, snapshot,
+        holder, state, offered_at, expires_at, call_key);
+    // The first end stands, and lets the copies go.
+    END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
+        where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
+
+    RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place, r.completer, r.completer_until
+        FROM own_opus_file_receipts r WHERE r.offer_id = :offer_id ORDER BY r.n";
+    ADD_RECEIPT = insert opus_file_receipts (offer_id, n, name, folder, size, digest, custody, holder,
+        state, place, completer, completer_until);
+    CLAIM_RECEIPT = update opus_file_receipts set "place = :place, completer = :completer, completer_until = :completer_until"
+        where "offer_id = :offer_id AND n = :n";
+    PUBLISHED = update opus_file_receipts set "state = 'published', place = :place"
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'received'";
+    COMPLETED = update opus_file_receipts set "state = 'completed', custody = NULL, holder = NULL, completer = NULL, completer_until = NULL"
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'published'";
+    UNCLAIM = update opus_file_receipts set "completer = NULL, completer_until = NULL"
+        where "offer_id = :offer_id AND n = :n AND completer = :completer";
+
+    // Whether an athanor's transfers are what this execution goes on for, and
+    // there is anything left of them to do.
+    TRANSFERS = query "SELECT count(*) AS n FROM own_opus_file_trees t
+        JOIN opus_file_sweeps s ON s.run_id = t.run_id AND s.generation = t.generation
+        WHERE t.run_id = :run_id AND t.generation = :generation";
+    DUE_SWEEPS = query "SELECT s.kind, s.offer_id, s.scope_id, s.person_id, s.run_id, s.generation
+        FROM opus_file_sweeps s WHERE s.due_at <= :due_at ORDER BY s.due_at LIMIT :most";
+    ADD_SWEEP = insert opus_file_sweeps (kind, offer_id, scope_id, person_id, run_id, generation, due_at);
+    PUT_OFF = update opus_file_sweeps set "due_at = :due_at" where "kind = :kind AND offer_id = :offer_id";
+    DROP_SWEEP = delete opus_file_sweeps where "kind = :kind AND offer_id = :offer_id";
+
+    // --- Tool servers ---
+
+    TOOL_SERVER = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
+        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        FROM own_opus_tool_servers s WHERE s.name = :name";
+    TOOL_SERVERS = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
+        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        FROM own_opus_tool_servers s ORDER BY s.name";
+    // The one an ask is of, while it is as it was when it was to be asked.
+    TOOL_SERVER_ASKED = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
+        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        FROM own_opus_tool_servers s WHERE s.ask_id = :ask_id AND s.revision = :revision";
+    // The change a call made, while no other was made after it.
+    TOOL_SERVER_CALLED = query "SELECT s.name, s.revision FROM own_opus_tool_servers s
+        WHERE s.call_key = :call_key";
+    ADD_TOOL_SERVER = insert opus_tool_servers (name, ask_id, reached, patterns, revision, state,
+        reason, tools_digest, call_key);
+    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = revision + 1, state = 'unasked', reason = NULL, tools_digest = NULL, call_key = :call_key"
+        where "name = :name AND revision = :seen";
+    SET_TOOL_SERVER_STATE = update opus_tool_servers set "state = :state, reason = :reason, tools_digest = :tools_digest"
+        where "name = :name";
+    DROP_TOOL_SERVER = delete opus_tool_servers where "name = :name";
+
+    TOOL = query "SELECT t.tool, t.description, t.input_schema, t.digest FROM own_opus_tools t
+        WHERE t.server = :server AND t.tool = :tool";
+    TOOLS_AFTER = query "SELECT t.tool, t.description, t.input_schema, t.digest FROM own_opus_tools t
+        WHERE t.server = :server AND t.tool > :after ORDER BY t.tool LIMIT :most";
+    TOOL_DIGESTS = query "SELECT t.tool, t.digest FROM own_opus_tools t WHERE t.server = :server";
+    ADD_TOOL = insert opus_tools (server, tool, description, input_schema, digest);
+    DROP_TOOL = delete opus_tools where "server = :server AND tool = :tool";
+    DROP_TOOLS = delete opus_tools where "server = :server";
+
+    TOOL_ASK = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed
+        FROM opus_tool_asks a WHERE a.ask_id = :ask_id";
+    DUE_TOOL_ASKS = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed
+        FROM opus_tool_asks a WHERE a.due_at <= :now ORDER BY a.due_at LIMIT :most";
+    NEXT_TOOL_ASK = query "SELECT min(a.due_at) AS due_at FROM opus_tool_asks a";
+    ADD_TOOL_ASK = insert opus_tool_asks (ask_id, athanor_id, person_id, revision, used_at, asked_at,
+        due_at, failed);
+    SET_TOOL_ASK = update opus_tool_asks set "revision = :revision, used_at = :used_at, asked_at = :asked_at, due_at = :due_at, failed = :failed"
+        where "ask_id = :ask_id";
+    DROP_TOOL_ASK = delete opus_tool_asks where "ask_id = :ask_id";
+
     // --- What the home's own lists have of a scope that is erased ---
 
     DROP_LIVE_OF = delete opus_live where "athanor_id = :scope";
     DROP_DUE_OF = delete opus_due where "athanor_id = :scope";
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";
-    DROP_USAGE_DAYS_OF = delete opus_usage_days where "athanor_id = :scope";
+    DROP_USE_OF = delete opus_usage where "athanor_id = :scope";
+    DROP_COUNTED_OF = delete opus_usage_athanors where "athanor_id = :scope";
+    DROP_TOOL_ASKS_OF = delete opus_tool_asks where "athanor_id = :scope";
     DROP_SWEEPS_OF = delete opus_file_sweeps where "scope_id = :scope";
 }
 
@@ -209,6 +453,7 @@ mod tests {
     use super::OpusTables;
     use crate::purge::Purge;
     use crate::runs::Settled;
+    use crate::usage::Counted;
 
     #[test]
     fn no_statement_can_tell_whether_anyone_else_is_in_the_home() {
@@ -219,5 +464,6 @@ mod tests {
     fn each_consumer_keeps_its_place_in_the_homes_own_tables() {
         arca::testkit::check_consumer::<Settled>();
         arca::testkit::check_consumer::<Purge>();
+        arca::testkit::check_consumer::<Counted>();
     }
 }

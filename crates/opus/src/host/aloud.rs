@@ -141,6 +141,7 @@ impl Opus {
                 id,
                 principal: person,
             },
+            fence,
             manifest: runnable.manifest,
             read_scopes: run.read_scopes.clone(),
             digest: aloud.digest,

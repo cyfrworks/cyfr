@@ -22,7 +22,9 @@ use prima::secret::{Secret, from_wire};
 use prima::{Class, OpName, StreamName, b64};
 
 use super::cert::Certificate;
-use super::fields::{Fields, Id, digest, id, identifier, invalid, line, number, text, time};
+use super::fields::{
+    Fields, Id, digest, id, identifier, invalid, is_line, line, number, text, time,
+};
 use super::proof::{Challenge, Proof};
 
 /// The protocol every message names.
@@ -218,6 +220,12 @@ impl Admission {
         };
         object([(name, Value::Text(reveal(code)))])
     }
+}
+
+/// Whether a device may call itself `text`. Its person is shown the name when
+/// they sign to let the device back in or to remove it.
+pub(crate) fn is_name(text: &str) -> bool {
+    is_line(text, MAX_DISPLAY_NAME_BYTES)
 }
 
 /// A device's first word to a home it has no certificate of.
@@ -426,8 +434,10 @@ impl FromDevice {
                     kid: fields.need("kid", digest)?,
                     identifier: fields.need("identifier", identifier)?,
                     holder: fields.need("holder_kind", Holder::read)?,
-                    display_name: fields
-                        .need("display_name", |value| line(value, MAX_DISPLAY_NAME_BYTES))?,
+                    display_name: fields.need("display_name", |value| {
+                        let name = value.as_text().filter(|name| is_name(name))?;
+                        Some(name.to_owned())
+                    })?,
                     admission: fields.may("admission", Admission::read)?,
                 }))
             }

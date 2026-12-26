@@ -1236,11 +1236,14 @@ dependencies = [
  "ipnet",
  "opus",
  "prima",
+ "proptest",
  "sanctum",
  "serde",
  "serde_json",
  "static_assertions",
  "tokio",
+ "wit-component",
+ "wit-parser",
 ]
 
 [[package]]

@@ -290,7 +290,8 @@ pub struct Tables {
     // follows the catalog.
     #[serde(rename = "scopes")]
     _scopes: IgnoredAny,
-    administered: Vec<String>,
+    #[serde(rename = "administered")]
+    _administered: IgnoredAny,
     #[serde(rename = "refusals")]
     _refusals: IgnoredAny,
     #[serde(rename = "cards")]
@@ -397,15 +398,6 @@ impl Tables {
         self.caller(kind)?.surface
     }
 
-    /// Whether the operation or the stream of this name is the home's own to
-    /// administer, by itself or as one of its family: each is of the home's
-    /// scope.
-    pub fn administers(&self, name: &str) -> bool {
-        let family = name.split_once('.').map_or(name, |(family, _)| family);
-        let mut administered = self.administered.iter();
-        administered.any(|held| held == family || held == name)
-    }
-
     /// May: whether a standing of `kind` that holds `effects` may call the
     /// operation `decl`. A key holds the effects it was made with, and any
     /// other standing those of its ceiling.
@@ -430,6 +422,12 @@ impl Tables {
             && ceiling.effects.iter().any(|held| held == word)
             && effects.contains(&Effect::Read)
             && (ceiling.home || decl.scope != ScopeClass::Home)
+    }
+
+    /// Whether a standing of `kind` reaches the home's own scope, where its
+    /// person administers the home.
+    pub fn reaches_home(&self, kind: StandingKind) -> bool {
+        self.ceiling(kind).is_some_and(|ceiling| ceiling.home)
     }
 
     /// The most effects a standing of `kind` may hold.

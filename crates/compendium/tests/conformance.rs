@@ -291,12 +291,16 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_leaves_the_home() {
     let operations: Vec<_> = catalog.operations().collect();
     assert_eq!(operations.len(), 16);
     let mut out = BTreeSet::new();
+    let written: Value = serde_json::from_str(sanctum::authority::WRITTEN).unwrap();
+    let administered = written["administered"].as_array().unwrap();
     for decl in operations {
         let name = decl.name.to_string();
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
         // What administers a home is offered where its administrator is.
-        let at_home = tables().administers(&name);
+        let at_home = administered
+            .iter()
+            .any(|held| held == &name || held == family);
         assert_eq!(at_home, name == "registry.defaults", "{name}");
         assert_eq!(decl.scope == ScopeClass::Home, at_home, "{name}");
         let in_a_shell = !["layout", "frame"].contains(&family) && !at_home;

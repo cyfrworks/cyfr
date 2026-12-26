@@ -13,7 +13,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::json;
-use prima::op::{Bounded, Misread, Replay, ScopeClass};
+use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
@@ -346,7 +346,8 @@ impl Caller {
 pub struct RawCall {
     /// The arguments, as JSON text.
     pub args: Arc<RawValue>,
-    /// The caller's own key for this call: the same call twice is one.
+    /// The caller's own key for this call: the same call twice is one. It
+    /// is an `IdempotencyKey`, or the call is refused.
     pub idem: Option<String>,
     /// The card whose signature the call was repeated with.
     pub confirmation: Option<CardId>,
@@ -479,12 +480,13 @@ pub(crate) struct Met {
     /// Of the arguments' canonical form: the same call is one of the same
     /// name and digest.
     pub(crate) digest: Digest,
-    pub(crate) idem: Option<String>,
+    /// None also of a call whose key is none (`KEY_UNREADABLE`).
+    pub(crate) idem: Option<IdempotencyKey>,
     /// Whether its key is one call's: not for a call that may be made again
     /// as often as anyone likes.
     pub(crate) once: bool,
     /// Whether an admitted call of it has a row: not a read its catalog
-    /// entry says is not recorded. A refusal always has one.
+    /// entry says is not recorded.
     pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
     pub(crate) frame: Option<FrameId>,
@@ -508,9 +510,8 @@ pub(crate) fn digest(args: &RawValue) -> Digest {
 
 impl Met {
     fn call(caller: &Caller, name: OpName, raw: &RawCall) -> Self {
-        let key = raw.idem.clone();
         Self {
-            idem: key.filter(|key| key.len() <= MAX_KEY_BYTES),
+            idem: raw.idem.as_deref().and_then(IdempotencyKey::parse),
             confirmation: raw.confirmation,
             frame: raw.frame,
             ..Self::of(caller, Named::Operation(name), &raw.args)
@@ -610,8 +611,9 @@ pub(crate) enum Recorded {
     /// It is the first of its key, or has none. A read that is not recorded
     /// has no row.
     First(Option<Working>),
-    /// The same call under the same key was answered before, and well.
-    Again,
+    /// The same call under the same key was answered before, and well, from
+    /// what was read in these scopes.
+    Again(ScopeSet),
 }
 
 /// The same call is still being answered.
@@ -628,14 +630,12 @@ pub(crate) const NOT_KNOWN: Refusal = Refusal::new(
     "What was asked may or may not have happened.",
 )
 .at(Stage::Once);
-/// The most bytes of a call's own key. A longer one is no key: nothing of
-/// it is kept.
-const MAX_KEY_BYTES: usize = 255;
-
-const KEY_TOO_LONG: Refusal = Refusal::new(
+/// What a call came with for its key is no `IdempotencyKey`. Nothing of it
+/// is kept.
+const KEY_UNREADABLE: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("idempotency_key_too_long"),
-    "This call's key is too long.",
+    Reason::new("idempotency_key_unreadable"),
+    "The idempotency key is not one.",
 )
 .at(Stage::Known);
 /// The call's key is another call's.
@@ -660,6 +660,8 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
+    /// What the answer was read from.
+    pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
     pub(crate) shut_out: bool,
@@ -750,7 +752,7 @@ pub(crate) struct Admission {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallKey {
     person: PersonId,
-    key: String,
+    key: IdempotencyKey,
 }
 
 impl CallKey {
@@ -759,16 +761,17 @@ impl CallKey {
     }
 
     pub fn key(&self) -> &str {
-        &self.key
+        self.key.as_str()
     }
 }
 
 /// Decides. The one that ships reads the home's rows; `testing` has one that
 /// answers what a test tells it.
 ///
-/// Whatever is decided, and by whom, is written by the one `record`: a call
-/// that names nothing, one that does not read, one refused by a row, one
-/// admitted and one repeated alike.
+/// Whatever is decided of somebody's call is written by the one `record`: a
+/// call that names nothing, one that does not read, one refused by a row, one
+/// admitted and one repeated alike. Nobody's call is refused and counted, and
+/// comes to no `record` (`Gate::refuse_recorded`).
 use crate::cards::Asking;
 use crate::flow::Speaking;
 use crate::reactions::Reacting;
@@ -839,8 +842,8 @@ pub(crate) trait Judge:
     /// is `KEY_TAKEN`. One whose first has no ending is `STILL_AT_WORK` while
     /// that is being answered and `NOT_KNOWN` after. One whose first was
     /// refused by its owner is refused so again, and one whose first was
-    /// answered is `Recorded::Again`. A decision that cannot be written is
-    /// not made.
+    /// answered is `Recorded::Again`, with what that was read from. A
+    /// decision that cannot be written is not made.
     ///
     /// A call the home had room for is counted in the same write
     /// (`Counting`), also where it waits for a card. One whose caller made
@@ -871,6 +874,15 @@ pub(crate) trait Judge:
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
+
+    /// Whether `person`, who acts as `actor`, is let ask for what is the
+    /// home's own (`Admitted::administers`).
+    fn administers(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        actor: Actor,
+    ) -> Result<bool, Refusal>;
 
     /// Whether what `basis` stood on still stands, as `rows` have it: the
     /// rows it was found by, and its session's own. That its owner holds an
@@ -1060,7 +1072,7 @@ impl Gate {
         match self.pass(caller, raw).await? {
             Passed::First(call) => Ok(call),
             // Nobody is here to say what the first was answered.
-            Passed::Repeat(_) => self.refuse_recorded(&met, Err(ANSWERED.into())).await,
+            Passed::Repeat(..) => self.refuse_recorded(&met, Err(ANSWERED.into())).await,
         }
     }
 
@@ -1085,15 +1097,18 @@ impl Gate {
         });
         let core = self.core.clone();
         Ok(match (recorded, key) {
-            (Recorded::Again, Some(key)) => Passed::Repeat(Repeat {
-                args,
-                basis,
-                reach,
-                key,
-                core,
-            }),
+            (Recorded::Again(read), Some(key)) => {
+                let call = Repeat {
+                    args,
+                    basis,
+                    reach,
+                    key,
+                    core,
+                };
+                Passed::Repeat(call, read)
+            }
             // Without a key there is nothing it repeats.
-            (Recorded::Again, None) => {
+            (Recorded::Again(_), None) => {
                 return self.refuse_recorded(&met, Err(ANSWERED.into())).await;
             }
             (Recorded::First(working), key) => Passed::First(Admitted {
@@ -1121,12 +1136,8 @@ impl Gate {
         raw: &RawCall,
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
         known(self.catalog.holds::<O>(), O::DECL.planes, &met.caller)?;
-        if raw
-            .idem
-            .as_ref()
-            .is_some_and(|key| key.len() > MAX_KEY_BYTES)
-        {
-            return Err(KEY_TOO_LONG.into());
+        if raw.idem.is_some() && met.idem.is_none() {
+            return Err(KEY_UNREADABLE.into());
         }
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
@@ -1155,14 +1166,22 @@ impl Gate {
 
     /// Writes a refusal down and answers it, whichever step made it. One
     /// that cannot be written stands all the same.
+    ///
+    /// One of nobody's call is counted and never written: whoever reaches
+    /// the home at all can be refused as often as they like, and takes none
+    /// of its storage by it.
     async fn refuse_recorded<T>(
         &self,
         met: &Met,
         decided: Result<T, GateRejection>,
     ) -> Result<T, GateRejection> {
         if let Err(why) = &decided {
-            let judge = &self.core.judge;
-            let _ = judge.record(&self.core, met, Decided::Refused(why)).await;
+            if met.caller.person().is_none() {
+                self.core.nobodys.fetch_add(1, Ordering::Relaxed);
+            } else {
+                let judge = &self.core.judge;
+                let _ = judge.record(&self.core, met, Decided::Refused(why)).await;
+            }
         }
         decided
     }
@@ -1182,9 +1201,9 @@ impl Gate {
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
             // What it is answered is the first call's record, which has
-            // ended. One that is refused is written down as any refusal is.
-            Passed::Repeat(call) => {
-                let read = Footing::default().read(call.reach, call.basis.found.athanor);
+            // ended, and so is what that was read from. One that is refused
+            // is written down as any refusal is.
+            Passed::Repeat(call, read) => {
                 let again = repeat(call).await.map_err(GateRejection::from);
                 let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
                 return Ok(Answered { answer, read });
@@ -1196,18 +1215,19 @@ impl Gate {
         let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
+        let read = footing.read(reach, athanor);
         if let Some(working) = &working {
             let ended = Ended {
                 refused: outcome.as_ref().err().cloned(),
                 shut_out: footing.shut_out(),
                 bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
+                read: read.clone(),
             };
             self.core
                 .judge
                 .finish(&self.core, working.record, ended)
                 .await;
         }
-        let read = footing.read(reach, athanor);
         Ok(Answered {
             answer: outcome?,
             read,
@@ -1345,7 +1365,8 @@ pub struct Admitted<O: Operation> {
 /// What a call that passed every step is.
 enum Passed<O: Operation> {
     First(Admitted<O>),
-    Repeat(Repeat<O>),
+    /// With what its first answer was read from.
+    Repeat(Repeat<O>, ScopeSet),
 }
 
 impl<O: Operation> Admitted<O> {
@@ -1361,6 +1382,11 @@ impl<O: Operation> Admitted<O> {
     /// The rows the call was admitted by.
     pub(crate) fn found(&self) -> Found {
         self.admission.basis.found
+    }
+
+    /// What the call was admitted as.
+    pub(crate) fn admission(&self) -> &Admission {
+        &self.admission
     }
 
     /// Who to write down as having acted.
@@ -1407,6 +1433,17 @@ impl<O: Operation> Admitted<O> {
         entered
     }
 
+    /// Whether the caller administers the home, as `tx` has it, if the right
+    /// still stands there: whether what is the home's own is theirs to ask
+    /// for. A key and a chat of an administrator's do not, whatever their
+    /// person may. It says nothing of anyone else, and it is asked again in
+    /// each transaction that goes by it.
+    pub fn administers<'x>(&self, tx: &impl Tx<'x>) -> Result<bool, Refusal> {
+        drop(self.enter(tx)?);
+        let judge = &self.core.judge;
+        judge.administers(&self.core.rows(tx), self.person(), self.actor())
+    }
+
     /// The caller's seat in an open shared thread, if they have one in `tx`
     /// and the right still stands in it.
     pub fn seat<'x>(
@@ -1432,7 +1469,7 @@ impl<O: Operation> Admitted<O> {
     /// Uses up the signature the call was repeated with, in the transaction
     /// that makes the change it was given for, if the right still stands in
     /// it.
-    pub fn consume_confirmation(&self, tx: &WriteTx<'_>) -> Result<Confirmed, Refusal> {
+    pub fn consume_confirmation<'x>(&self, tx: &WriteTx<'x>) -> Result<Confirmed<'x>, Refusal> {
         drop(self.enter(tx)?);
         let judge = &self.core.judge;
         judge.confirmed(&self.core, tx, &self.admission)
@@ -1462,7 +1499,8 @@ const NO_ROWS: Refusal = Refusal::new(
 /// ```
 ///
 /// An owner whose rows do not say any more answers `unanswerable`. The
-/// decision's own record says only that the first call was answered.
+/// decision's own record says only that the first call was answered, and
+/// from whose rows.
 #[must_use]
 pub struct Repeat<O: Operation> {
     args: O::Args,

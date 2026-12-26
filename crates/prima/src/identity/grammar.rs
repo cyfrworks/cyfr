@@ -164,7 +164,7 @@ pub(crate) fn encoded(bytes: &[u8]) -> Value {
 /// and holds no control character and none of Unicode's bidirectional
 /// controls (UAX #9 §2), which have what is around them read in another
 /// order than it is written.
-pub(crate) fn is_shown(text: &str) -> bool {
+pub fn is_shown(text: &str) -> bool {
     let hides = |c: char| {
         c.is_control()
             || matches!(

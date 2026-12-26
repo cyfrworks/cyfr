@@ -6,9 +6,29 @@
 //! answered.
 
 pub(crate) mod authority;
+#[cfg_attr(
+    not(feature = "testkit"),
+    expect(dead_code, reason = "no program's process is run in this release")
+)]
+pub(crate) mod backends;
+#[cfg_attr(not(test), expect(dead_code, reason = "no program session is run yet"))]
+pub(crate) mod brain;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no person's browser is driven yet")
+)]
+pub(crate) mod browser;
+pub(crate) mod builds;
 pub(crate) mod calls;
 pub(crate) mod host;
 pub(crate) mod http;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no program's process is run in this release")
+)]
+pub(crate) mod logins;
+mod members;
+pub(crate) mod pool;
 
 use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
@@ -22,6 +42,11 @@ use prima::locus::worker::{
 };
 use prima::net::{self, Reach, Verdict};
 use prima::{Class, HomeId, Reason, Refusal, RunId, b64};
+
+pub use self::backends::BackendsKey;
+use self::backends::client::Backends;
+pub use self::backends::client::BackendsEndpoint;
+pub use builds::BuildsEndpoint;
 
 /// What the operator says of where a run's requests may go.
 #[derive(Debug, Clone, Default)]
@@ -81,7 +106,12 @@ pub struct LocusEndpoint {
     /// The base URL its runners call this home back at.
     pub host_api: String,
     pub root: Root,
+    /// Where its builds role is. A home without it builds nothing.
+    pub builds: Option<BuildsEndpoint>,
     pub egress: EgressPolicy,
+    /// The service that runs its people's programs. None for a home whose
+    /// programs run nowhere.
+    pub backends: Option<BackendsEndpoint>,
 }
 
 /// The one client of a home's Locus. A home may have none: it opens, and
@@ -90,6 +120,7 @@ pub struct LocusClient {
     endpoint: Option<LocusEndpoint>,
     /// The worker service's own start, as it last said.
     boot: Mutex<Option<String>>,
+    backends: Option<Backends>,
 }
 
 pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
@@ -169,11 +200,23 @@ pub(crate) fn read_attempt_id(home: HomeId, wire: &str) -> Option<(RunId, u64)> 
 }
 
 impl LocusClient {
-    pub fn new(endpoint: Option<LocusEndpoint>) -> Self {
+    pub fn new(mut endpoint: Option<LocusEndpoint>) -> Self {
+        let backends = endpoint.as_mut().and_then(|it| it.backends.take());
         Self {
             endpoint,
             boot: Mutex::new(None),
+            backends: backends.map(Backends::new),
         }
+    }
+
+    /// The service that runs the home's programs, or the refusal of a home
+    /// that has none.
+    #[cfg_attr(
+        not(feature = "testkit"),
+        expect(dead_code, reason = "no program's process is run in this release")
+    )]
+    pub(crate) fn backends(&self) -> Result<&Backends, Refusal> {
+        self.backends.as_ref().ok_or(UNAVAILABLE)
     }
 
     /// The home's Locus, or the refusal of a home that has none.

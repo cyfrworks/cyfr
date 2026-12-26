@@ -7,7 +7,7 @@
 
 use arca::testkit::{clock, opening_with_domains, seated};
 use arca::{Lane, Store};
-use prima::{Actor, PersonId, TurnId};
+use prima::{Actor, Generation, PersonId, TurnId};
 use sanctum::testing::{NoQuota, athanor_of, people};
 
 use super::*;
@@ -32,7 +32,8 @@ fn said(digest: Digest) -> Said {
             id: TurnId::mint(1, [1; 10]),
             person: me(),
         },
-        manifest: Digest::of(b"its code"),
+        fence: Generation::FIRST,
+        manifest: Digest::of(b"the reagent that says it"),
         read_scopes: [ScopeId::Athanor(athanor_of(me()))].into_iter().collect(),
         digest,
     }

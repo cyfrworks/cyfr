@@ -13,15 +13,13 @@ impl WebhookHandlers for Opus {
         &self,
         call: Admitted<WebhookCreate>,
     ) -> BoxFuture<'_, Result<WebhookCreateAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.webhooks().create(call).await })
     }
 
     fn create_repeat(
         &self,
         call: Repeat<WebhookCreate>,
     ) -> BoxFuture<'_, Result<WebhookCreateAnswer, Refusal>> {
-        let _ = call;
-        todo!()
+        Box::pin(async move { self.webhooks().was_created(call).await })
     }
 }

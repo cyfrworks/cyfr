@@ -5,12 +5,13 @@
 //! the carried vectors' own, and every answer is signed with their keys.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use ed25519_dalek::Signer as _;
 use prima::b64;
 use prima::digest::Digest;
+use prima::identity::grammar::Address;
 use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, fragment, parse_fragment};
 use prima::identity::web_authn::Assertion;
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
@@ -24,13 +25,29 @@ use crate::DirectoryTransport;
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
 
+/// The keys and the entries of the vectors the accounts are of, read once:
+/// reading them is most of what making an account costs.
+struct Wire {
+    keys: &'static serde_json::Value,
+    entries: &'static serde_json::Value,
+}
+
+fn wire() -> &'static Wire {
+    static READ: OnceLock<Wire> = OnceLock::new();
+    READ.get_or_init(|| {
+        let wire = vectors("directory_wire");
+        let (keys, entries) = (wire.section("keys"), wire.section("entries"));
+        Wire { keys, entries }
+    })
+}
+
 pub(super) fn seed(key: &str) -> [u8; 32] {
-    let keys = vectors("directory_wire").section("keys");
-    let seed = b64::decode_url(text(&keys[key]["seed"])).unwrap();
+    let seed = b64::decode_url(text(&wire().keys[key]["seed"])).unwrap();
     seed.try_into().unwrap()
 }
 
 /// One account, with a passkey and a device of its own.
+#[derive(Clone)]
 pub struct Account {
     pub identifier: String,
     /// Its log, entry by entry, as the directory serves it.
@@ -41,7 +58,7 @@ pub struct Account {
 }
 
 fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
-    let key = &vectors("directory_wire").section("keys")["alice-passkey"];
+    let key = &wire().keys["alice-passkey"];
     let bytes = |member: &str| b64::decode_url(text(&key[member])).unwrap();
     let signing = p256::ecdsa::SigningKey::from_slice(&bytes("private")).unwrap();
     let point = bytes("public").try_into().unwrap();
@@ -49,7 +66,7 @@ fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
 }
 
 fn entry(name: &str) -> String {
-    text(&vectors("directory_wire").section("entries")[name]).to_owned()
+    text(&wire().entries[name]).to_owned()
 }
 
 pub(super) fn hash_of(entry: &str) -> Digest {
@@ -60,6 +77,11 @@ pub(super) fn hash_of(entry: &str) -> Digest {
 
 /// The vectors' Alice: her passkey, and the device it added.
 pub fn alice() -> Account {
+    static MADE: OnceLock<Account> = OnceLock::new();
+    MADE.get_or_init(make_alice).clone()
+}
+
+fn make_alice() -> Account {
     let log = vec![
         entry("genesis-alice"),
         entry("add-passkey"),
@@ -77,8 +99,40 @@ pub fn alice() -> Account {
 
 /// The vectors' Bob, with a passkey his recovery key added.
 pub fn bob() -> Account {
-    let genesis = entry("genesis-bob");
-    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("bob-recovery"));
+    static MADE: OnceLock<Account> = OnceLock::new();
+    let make = || with_a_passkey(entry("genesis-bob"), "bob-recovery");
+    MADE.get_or_init(make).clone()
+}
+
+/// Somebody else, whose account began with a key of the vectors' that no
+/// account there has.
+pub fn carol() -> Account {
+    static MADE: OnceLock<Account> = OnceLock::new();
+    MADE.get_or_init(make_carol).clone()
+}
+
+fn make_carol() -> Account {
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("page-key-00"));
+    let mut genesis = Entry {
+        prev: None,
+        seq: 0,
+        at: 1_790_000_000_000,
+        signer: Signer::Recovery(Digest::of(recovery.verifying_key().as_bytes())),
+        change: Change::Genesis {
+            directory: Address::parse(DIRECTORY).unwrap(),
+            recovery: vec![recovery.verifying_key().to_bytes()],
+        },
+        signature: None,
+    };
+    let signed = recovery.sign(genesis.signing_bytes().as_bytes());
+    genesis.signature = Some(Signature::Ed25519(signed.to_bytes()));
+    with_a_passkey(json::write(&genesis.to_json()), "page-key-00")
+}
+
+/// The account `genesis` begins, with a passkey that its recovery key, as
+/// the vectors name it, added.
+fn with_a_passkey(genesis: String, recovery: &str) -> Account {
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed(recovery));
     let (passkey, credential_id, point) = passkey();
     let mut added = Entry {
         prev: Some(hash_of(&genesis)),
@@ -189,6 +243,8 @@ pub struct Directory {
     down: AtomicBool,
     /// The most entries of one page, or none for a page of them all.
     page: Option<usize>,
+    /// Whose log was asked for, page by page.
+    asked: Mutex<Vec<String>>,
 }
 
 impl Directory {
@@ -213,6 +269,16 @@ impl Directory {
         self.logs.lock().unwrap().insert(account.to_owned(), log);
     }
 
+    /// Whose log was asked for since this was last called, page by page.
+    pub fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+
+    /// The whole log of `account` as it is served.
+    pub fn log_of(&self, account: &str) -> Vec<String> {
+        self.logs.lock().unwrap()[account].clone()
+    }
+
     /// Whether it answers at all.
     pub fn reachable(&self, up: bool) {
         self.down.store(!up, Ordering::Relaxed);
@@ -231,6 +297,7 @@ impl DirectoryTransport for Directory {
             Reason::new("account_unknown"),
             "There is no such account.",
         );
+        self.asked.lock().unwrap().push(account.to_owned());
         let answer = if self.down.load(Ordering::Relaxed) {
             Err(DOWN)
         } else {

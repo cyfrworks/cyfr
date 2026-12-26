@@ -161,7 +161,7 @@ impl Opus {
             }
         };
         let custody = self.sanctum.custody();
-        let shown = custody.disclose(vec![allowed], of.reader(), to).await;
+        let shown = custody.disclose(vec![allowed], to).await;
         // Sealed for one call and answered to nobody, it was shown to nobody.
         self.came(&of, post, Known::Answered).await;
         match shown {

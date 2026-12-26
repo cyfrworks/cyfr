@@ -72,6 +72,12 @@ const ANOTHER_ACCOUNT: Refusal = Refusal::new(
     Reason::new("another_credential"),
     "This credential is not an account at that provider. Add another.",
 );
+/// What was shown is kept for its reader until its person ends it for good.
+const SHOWN_AND_ENDED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("shown_credential_ended"),
+    "A credential this was shown has ended, so what it says is not kept.",
+);
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_needs_session"),
@@ -140,21 +146,43 @@ impl Renewals {
     }
 }
 
-/// Where a token endpoint is: its scheme, its host, its port and its path.
-fn endpoint(url: &str) -> Option<(Scheme, &str, u16, &str)> {
+/// Where `url` goes: its scheme, its host, its port and its path, which is
+/// `/` where it names none.
+fn place(url: &str) -> Option<(Scheme, &str, u16, &str)> {
     let (scheme, rest) = url.split_once("://")?;
     let (scheme, default) = match scheme {
         "https" => (Scheme::Https, 443),
         "http" => (Scheme::Http, 80),
         _ => return None,
     };
-    let (authority, path) = rest.split_at(rest.find('/')?);
+    let (authority, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, "/"),
+    };
     let (host, port) = match authority.split_once(':') {
         Some((host, port)) => (host, port.parse().ok()?),
         None => (authority, default),
     };
     matches!(HostPattern::parse(host), Ok(HostPattern::Exact(_)))
         .then_some((scheme, host, port, path))
+}
+
+/// Where a request with `method` to `url` goes, whatever its query.
+pub(crate) fn target(url: &str, method: Method) -> Option<Target<'_>> {
+    let page = url.split_once('?').map_or(url, |(page, _)| page);
+    let (scheme, host, port, path) = place(page)?;
+    Some(Target {
+        scheme,
+        host,
+        port,
+        method,
+        path,
+    })
+}
+
+/// Where a token endpoint is. One names its path.
+fn endpoint(url: &str) -> Option<(Scheme, &str, u16, &str)> {
+    place(url).filter(|_| url.matches('/').count() >= 3)
 }
 
 /// Whether a secret bound to `destination` may be sent to the token
@@ -190,12 +218,7 @@ const OWN_PARAMETERS: [&str; 10] = [
 /// query, if it has one, says nothing the home does.
 pub(crate) fn is_a_page(url: &str) -> Result<(), Refusal> {
     let (page, query) = url.split_once('?').unwrap_or((url, ""));
-    let whole = if page.matches('/').count() < 3 {
-        format!("{page}/")
-    } else {
-        page.to_owned()
-    };
-    let secure = endpoint(&whole).is_some_and(|(scheme, ..)| scheme == Scheme::Https);
+    let secure = place(page).is_some_and(|(scheme, ..)| scheme == Scheme::Https);
     let plain = |b: u8| b.is_ascii_graphic() && !b"\"<>\\^`{|}#".contains(&b);
     // A name that is spelled another way is read as itself by a provider.
     let own = |pair: &str| {
@@ -327,12 +350,10 @@ impl Kept for KeptRows {
         self.read(move |rows| {
             let shown = rows.disclosures_to(&recipient(&to))?.into_iter();
             let shown: BTreeSet<_> = shown.map(|it| (it.entry, it.revision)).collect();
+            // What was shown and cannot be masked is told to nobody.
             let sealed = shown.into_iter().map(|(entry, revision)| {
-                // What was shown and cannot be masked is told to nobody.
                 let sealed = rows.envelope(entry, revision)?;
-                Ok(sealed.ok_or(StoreError::Corrupt {
-                    statement: "ENVELOPE",
-                })?)
+                sealed.ok_or(SHOWN_AND_ENDED)
             });
             sealed.collect()
         })
@@ -648,7 +669,7 @@ impl Vault {
                     Some(_) => rows.set_entry(&row)?,
                     None => rows.add_entry(&row)?,
                 }
-                rows.add_envelope(&account)?;
+                vault::keep(&rows, &account)?;
                 rows.signal(VAULT);
                 vault::known(row).ok_or(NO_ENTRY)
             }
@@ -735,7 +756,7 @@ impl Vault {
                 grant.asked.revision = row.revision + 1;
             }
             rows.set_entry(&row)?;
-            rows.add_envelope(&account)?;
+            vault::keep(&rows, &account)?;
             rows.signal(VAULT);
             Ok::<_, Refusal>(account)
         });

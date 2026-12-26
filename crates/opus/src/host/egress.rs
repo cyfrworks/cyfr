@@ -152,7 +152,7 @@ impl sanctum::Addresses for Dialed<'_> {
 
 impl Opus {
     /// Answers a call that reaches out, or is counted as one that does.
-    pub(super) async fn reaches(&self, of: Of, call: Call) -> Answer {
+    pub(super) async fn sends(&self, of: Of, call: Call) -> Answer {
         let args = &call.args;
         match call.callback {
             Callback::TakeRate => match read_take_rate(args) {

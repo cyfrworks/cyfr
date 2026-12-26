@@ -250,7 +250,7 @@ async fn aqua_neither_acts_nor_answers_once_its_caller_signed_out() {
             let read = events(&sanctum, &threads, me, (thread, 0)).await;
             read.len()
         };
-        let (unsaid, asked) = (format!("{thread} 1"), format!("{thread} 2"));
+        let (unsaid, asked) = (format!("{thread}/1"), format!("{thread}/2"));
 
         // Before it is said.
         let (caller, sign_out) = testing::signed_in(me);

@@ -12,7 +12,8 @@ use arca::{ScopedRead, SharedTx, StoreError};
 use prima::digest::Digest;
 use prima::flow::{Reader, Widening, wider};
 use prima::{
-    Actor, AthanorId, Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId,
+    Actor, AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet,
+    SharedThreadId,
 };
 
 use crate::Core;
@@ -20,7 +21,6 @@ use crate::cards::{Fact, Line, LineKind};
 use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
-use crate::ops::system::Verdict;
 use crate::rows::{AnswerRow, CardRow, CardState, SharedThreadRow, ThreadState};
 use crate::tables::{Rows, RowsMut};
 
@@ -28,6 +28,9 @@ use crate::tables::{Rows, RowsMut};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     pub by: Actor,
+    /// The fence of the attempt or the step that says it: what a run was
+    /// allowed once is one attempt's.
+    pub fence: Generation,
     /// The code that says it, as the line that asks for it names it: a
     /// standing answer is to one caller.
     pub manifest: Digest,
@@ -78,8 +81,10 @@ impl Flow {
     /// that writes. What everyone seated could have read themselves is
     /// cleared. So is what its person allowed: these very words in this
     /// thread, drawing on no more than they were shown, to nobody seated
-    /// since. An answer given for once is used up by the clearance, and one
-    /// given for good stands for that caller and that audience.
+    /// since. An answer given for once is to the code and the attempt or the
+    /// turn that asked, lapses as a signature does, and is used up by the
+    /// clearance. One given for good stands for that caller and that
+    /// audience until it is taken back.
     ///
     /// What is wider is asked about with a line of `LineKind::Aloud` that
     /// has the same digest (`Cards::check`), under a number of its own: words
@@ -173,15 +178,16 @@ impl Speaking for Live {
             return Ok(None);
         }
 
+        let asker = deck::asker(said.by, said.fence).ok_or(NOT_A_LINE)?;
         let given = |card: &CardRow| {
-            card.audience_rev == Some(audience_rev)
-                && matches!(
-                    card.verdict,
-                    Some(Verdict::AllowOnce | Verdict::AllowAlways)
-                )
+            deck::allows_once(card, now)
+                && card.asker == asker
+                && card.manifest == Some(said.manifest)
+                && card.digest == said.digest
+                && card.thread == Some(thread)
+                && card.audience_rev == Some(audience_rev)
         };
-        let answered = rows.cards_said(athanor, &said.digest, thread)?;
-        for mut card in answered.into_iter().filter(given) {
+        for mut card in rows.cards_allowed(athanor)?.into_iter().filter(given) {
             let shown = drawn_on(card.line.as_deref().unwrap_or_default())?;
             if holds(&shown, &sources) {
                 card.state = CardState::Spent;

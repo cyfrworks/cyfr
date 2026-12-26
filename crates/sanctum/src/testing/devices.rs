@@ -4,20 +4,68 @@
 //! The device of a test's account: what it says and signs, and how the
 //! account's log comes to list it or to list it no more.
 
+use arca::Lane;
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
 use prima::json;
-use prima::{Ingress, PersonId};
+use prima::{Ingress, PersonId, Refusal};
 
 use super::account::{Account, hash_of, seed};
 use super::{HOME, SESSION_MS};
+use crate::Sanctum;
 use crate::device::proof::{Binding, Challenge, Proof};
 use crate::device::wire::{Admission, Hello, Holder};
 use crate::device::{Id, Signer as _};
 use crate::devices::Connection;
-use crate::gate::PersonCaller;
+use crate::gate::{Caller, PersonCaller};
+use crate::people::held_of;
+use crate::rows::{DeviceRow, DeviceState};
+
+/// Puts the device of `account` in the rows as one of `person`'s that
+/// `stands` as the word of its state says, among the keys the home has read
+/// of their account, and answers them by it: for someone nobody signs in as.
+pub async fn has_device(
+    sanctum: &Sanctum,
+    person: PersonId,
+    account: &Account,
+    stands: &str,
+) -> Caller {
+    let core = sanctum.core.clone();
+    let caller = connected(person, account);
+    let (connection, kid) = (caller.device.clone(), account.device_kid());
+    let public = account.device.verifying_key().to_bytes();
+    let state = match stands {
+        "waiting" => DeviceState::Waiting,
+        "admitted" => DeviceState::Admitted,
+        "removed" => DeviceState::Removed,
+        _ => panic!("{stands} is no state of a device"),
+    };
+    let written = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let (rows, now) = (core.rows_mut(tx), tx.now().0);
+        let mut row = rows.person(person)?.expect("the home knows them");
+        let mut read = held_of(&row)?;
+        read.keys.push(Key::Device { public });
+        row.log = json::write(&read.to_json());
+        rows.set_person(&row)?;
+        rows.add_device(&DeviceRow {
+            kid,
+            person,
+            name: "device".to_owned(),
+            certificate: None,
+            signer: None,
+            state,
+            at: now,
+        })?;
+        if let Some(connection) = connection.filter(|_| state == DeviceState::Admitted) {
+            core.connections.begin(tx, connection);
+        }
+        Ok::<_, Refusal>(())
+    });
+    written.await.expect("the device's row is written");
+    caller.into()
+}
 
 /// `person`, by the device of `account`, connected on this machine to a
 /// test's home for as long as a test's session lasts.
@@ -35,6 +83,15 @@ pub fn connected(person: PersonId, account: &Account) -> PersonCaller {
 }
 
 impl Account {
+    /// The same account at another device of its person's, one of a key of
+    /// its own for each `number`, which no log lists yet.
+    pub fn at_device(mut self, number: u64) -> Self {
+        let of = &self.identifier;
+        let seed = Digest::of(format!("the key of device {number} of {of}").as_bytes());
+        self.device = ed25519_dalek::SigningKey::from_bytes(seed.as_bytes());
+        self
+    }
+
     /// The id of its device's key, as a log names it.
     pub fn device_kid(&self) -> Digest {
         Digest::of(self.device.verifying_key().as_bytes())
