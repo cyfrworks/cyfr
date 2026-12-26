@@ -324,6 +324,28 @@ pub(crate) fn allows_once(row: &CardRow, now: u64) -> bool {
     row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce) && !lapsed(row, now)
 }
 
+/// Whether what `by` asked about under `number` was allowed once and lets
+/// nothing on any more at `now`. A card nobody answered was not, nor one that
+/// was refused, nor one there is none of.
+pub(crate) fn is_used_up(
+    rows: &Rows<'_, '_>,
+    by: Actor,
+    fence: Generation,
+    (number, now): (u64, u64),
+) -> Result<bool, Refusal> {
+    let asker = asker(by, fence).ok_or(NOT_A_LINE)?;
+    let person = by.person().ok_or(NOT_A_LINE)?;
+    let Some(athanor) = rows.athanor_of(person)? else {
+        return Ok(false);
+    };
+    let row = rows.card_asked(athanor.id, &asker, number)?;
+    Ok(row.is_some_and(|row| match row.state {
+        CardState::Spent => true,
+        CardState::Settled => row.verdict == Some(Verdict::AllowOnce) && lapsed(&row, now),
+        CardState::Open | CardState::Left | CardState::Expired | CardState::Withdrawn => false,
+    }))
+}
+
 /// Ends the time in which what was allowed on `row` may be used, however the
 /// clock is set from here on.
 pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {

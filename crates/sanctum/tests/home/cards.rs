@@ -442,6 +442,43 @@ async fn what_is_allowed_once_of_any_kind_is_its_askers_and_lapses() {
     }
 }
 
+/// A yes that was used, or that nobody used in its time, is told from a no
+/// by whoever asked, so that the same thing again is asked about again and a
+/// no is not.
+#[tokio::test]
+async fn a_yes_that_is_used_up_is_no_no() {
+    let (home, me) = home_that_asks().await;
+    for (nth, kind) in (0_u64..).zip(kinds()) {
+        let on = kind.line;
+        let line = |number: u64| {
+            let line = asks(&me, 100 * nth + number, "code", kind.made.clone());
+            if kind.of_turn { step(line) } else { line }
+        };
+        let is_used_up = async |number: u64| {
+            let (cards, line) = (home.sanctum.cards(), line(number));
+            let asked = home
+                .sanctum
+                .store()
+                .read(move |tx| cards.is_used_up(tx, line.by, line.fence, line.number));
+            asked.await.unwrap()
+        };
+        assert!(!is_used_up(1).await, "{on}: nobody asked");
+        let card = asked_card(home.checks(line(1)).await);
+        assert!(!is_used_up(1).await, "{on}: nobody answered");
+        answer(home.says(&me, card, "allow_once").await);
+        assert!(!is_used_up(1).await, "{on}: it may be done");
+        assert!(is_allowed(&home.checks(line(1)).await), "{on}");
+        assert!(is_used_up(1).await, "{on}: it was done");
+
+        home.asked_and(&me, line(2), "allow_once").await;
+        home.clock.advance_ms(2 * MINUTE_MS);
+        assert!(is_used_up(2).await, "{on}: its time is up");
+        home.asked_and(&me, line(3), "deny").await;
+        assert_eq!(refused(home.checks(line(3)).await), "line_denied");
+        assert!(!is_used_up(3).await, "{on}: it was refused");
+    }
+}
+
 /// An answer that is taken back allows nothing from that commit on: neither
 /// the call it was given for, if that was not made yet, nor what was allowed
 /// once of the same.
