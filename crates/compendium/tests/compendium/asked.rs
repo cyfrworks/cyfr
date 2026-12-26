@@ -163,6 +163,8 @@ impl Turned {
                 },
                 disclosable: false,
                 live: true,
+                entered: 1,
+                expires_at: None,
             };
             store(&turned.home.sanctum, me(), CredentialKind::Registry, kept).await;
         }
