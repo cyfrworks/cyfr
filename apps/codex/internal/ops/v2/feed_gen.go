@@ -7,10 +7,24 @@
 
 package ops
 
+// FeedDelete: End a feed for good.
+const FeedDelete = "feed.delete"
+
+// FeedList: What is kept fresh for your pages.
+const FeedList = "feed.list"
+
 // FeedSet: Keep what a reagent's function returns fresh, for a page to read by name.
 const FeedSet = "feed.set"
 
 func init() {
+	add(
+		FeedDelete, "End this feed", "End a feed for good.", "safe", "name",
+		argument("name", "text", true, "Feed"),
+	)
+	add(
+		FeedList, "Feeds", "What is kept fresh for your pages.", "safe", "",
+		argument("after", "text", false, "After"),
+	)
 	add(
 		FeedSet, "Keep this fresh", "Keep what a reagent's function returns fresh, for a page to read by name.", "safe", "",
 		argument("entry", "text", true, "Reagent"),

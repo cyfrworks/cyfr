@@ -12,9 +12,26 @@ export interface WebhookCreateArgs {
 }
 export type WebhookCreateAnswer = { created: { path: string; webhook: StandingId } };
 
+/** End a webhook for good. */
+export interface WebhookDeleteArgs {
+  webhook: StandingId;
+}
+export type WebhookDeleteAnswer = { deleted: { webhook: StandingId } };
+
+/** What other services start for you by sending to an address. */
+export interface WebhookListArgs {
+  after?: StandingId;
+}
+export type WebhookListAnswer = { webhooks: { next?: StandingId; webhooks: Array<Webhook> } };
+
 export type Entry = string;
 
 export type EntryId = string;
+
+export interface Last {
+  at: number;
+  run?: RunId;
+}
 
 export interface Note {
   note: string;
@@ -27,6 +44,8 @@ export interface Reagent {
   input: Record<string, unknown>;
 }
 
+export type RunId = string;
+
 export interface Sent {
   delivery: string;
   header: string;
@@ -35,12 +54,25 @@ export interface Sent {
 
 export type StandingId = string;
 
+export type Started = { reagent: Entry } | { thread: ThreadId };
+
 export type Starts = { reagent: Reagent } | { thread: Note };
 
 export type ThreadId = string;
 
+export interface Webhook {
+  last?: Last;
+  path: string;
+  starts: Started;
+  state: "active" | "paused";
+  title: string;
+  webhook: StandingId;
+}
+
 export interface Operations {
   "webhook.create": { args: WebhookCreateArgs; answer: WebhookCreateAnswer };
+  "webhook.delete": { args: WebhookDeleteArgs; answer: WebhookDeleteAnswer };
+  "webhook.list": { args: WebhookListArgs; answer: WebhookListAnswer };
 }
 
 export interface Streams {
@@ -58,6 +90,25 @@ export const operations = {
       },
       "sentence": "Whoever can sign with this credential can start this under your name, until you end it.",
       "title": "Make a webhook"
+    }
+  },
+  "webhook.delete": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "webhook": "Webhook"
+      },
+      "sentence": "Its address takes nothing more, and what it started that still runs is stopped.",
+      "title": "End this webhook"
+    }
+  },
+  "webhook.list": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "after": "After"
+      },
+      "title": "Webhooks"
     }
   }
 } as const;

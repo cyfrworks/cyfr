@@ -5,11 +5,11 @@ family: feed
 owner: opus
 
 operations:
-  # It is listed and ended with everything else that starts by itself:
-  # schedule.list and schedule.delete.
+  # It is a standing of its person's, and acts for them while they are away.
   feed.set:
     summary: Keep what a reagent's function returns fresh, for a page to read by name.
-    effect: write
+    # It runs that function, as run.start does.
+    effect: execute
     planes: [external, turn]
     caller: any
     scope: athanor
@@ -64,6 +64,73 @@ operations:
         shape: Holds to
         every_minutes: Every so many minutes
 
+  feed.list:
+    summary: What is kept fresh for your pages.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those after the one of this name.
+        after: { $ref: "#/$defs/Name" }
+    answers:
+      feeds:
+        type: object
+        additionalProperties: false
+        required: [feeds]
+        properties:
+          feeds:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Feed" }
+          # There are more, after the one of this name.
+          next: { $ref: "#/$defs/Name" }
+    words:
+      title: Feeds
+      labels: { after: After }
+
+  feed.delete:
+    summary: End a feed for good.
+    effect: destructive
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/$defs/Name" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name: { $ref: "#/$defs/Name" }
+    words:
+      title: End this feed
+      sentence: It runs no more, and its pages have nothing of it to read.
+      labels: { name: Feed }
+
 streams:
   # The last result each feed kept, and each one after it.
   feed.values:
@@ -104,3 +171,39 @@ $defs:
       # Its one member is `value`: what the function returned, of the shape
       # the feed was set with.
       result: { x-document: { maxBytes: 65552 } }
+  Feed:
+    type: object
+    additionalProperties: false
+    required: [feed, name, label, state, entry, function, every_minutes]
+    properties:
+      feed: { $ref: "#/$defs/StandingId" }
+      name: { $ref: "#/$defs/Name" }
+      label: { type: string, minLength: 1, maxLength: 120 }
+      # One that is paused was paused by you, by a restore, or because its
+      # reagent was removed.
+      state: { type: string, enum: [active, paused] }
+      # At the version it runs.
+      entry:
+        type: string
+        minLength: 5
+        maxLength: 200
+        x-rust: prima::EntryRef
+        examples: ["r:local.http:2.0.4"]
+      function: { type: string, minLength: 1, maxLength: 200 }
+      every_minutes: { type: integer, minimum: 1, maximum: 60 }
+      next: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      last: { $ref: "#/$defs/Last" }
+  # The last time it ran, and its run.
+  Last:
+    type: object
+    additionalProperties: false
+    required: [at]
+    properties:
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      run: { $ref: "#/$defs/RunId" }
+  RunId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]

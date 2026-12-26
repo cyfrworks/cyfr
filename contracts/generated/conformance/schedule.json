@@ -7,12 +7,12 @@
         "deleted": {
           "least": {
             "deleted": {
-              "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+              "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
             }
           },
           "most": {
             "deleted": {
-              "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+              "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
             }
           }
         }
@@ -20,21 +20,21 @@
       "calls": [
         {
           "args": {
-            "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
           },
           "expect": "accepted",
           "why": "well formed"
         },
         {
           "args": {
-            "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
           },
           "expect": "accepted",
           "why": "every argument at its most"
         },
         {
           "args": {
-            "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "x_unknown": 1
           },
           "expect": "refused",
@@ -50,81 +50,78 @@
         {
           "args": {},
           "expect": "refused",
-          "why": "trigger left out"
+          "why": "schedule left out"
         },
         {
           "args": {
-            "trigger": null
+            "schedule": null
           },
           "expect": "refused",
-          "why": "trigger null"
+          "why": "schedule null"
         },
         {
           "args": {
-            "trigger": ""
+            "schedule": ""
           },
           "expect": "refused",
-          "why": "trigger empty"
+          "why": "schedule empty"
         },
         {
           "args": {
-            "trigger": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "schedule": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
-          "why": "trigger one character past its most"
+          "why": "schedule one character past its most"
         },
         {
           "args": {
-            "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2a"
+            "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2a"
           },
           "expect": "refused",
-          "why": "trigger its example drawn out past its most"
+          "why": "schedule its example drawn out past its most"
         },
         {
           "args": {
-            "trigger": "x"
+            "schedule": "x"
           },
           "expect": "refused",
-          "why": "trigger of another kind"
+          "why": "schedule of another kind"
         },
         {
           "args": {
-            "trigger": 1
+            "schedule": 1
           },
           "expect": "refused",
-          "why": "trigger a number"
+          "why": "schedule a number"
         }
       ]
     },
     "schedule.list": {
       "answers": {
-        "triggers": {
+        "schedules": {
           "least": {
-            "triggers": {
-              "triggers": []
+            "schedules": {
+              "schedules": []
             }
           },
           "most": {
-            "triggers": {
+            "schedules": {
               "next": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
-              "triggers": {
+              "schedules": {
                 "$repeat": [
                   [
                     {
-                      "every_minutes": 60,
-                      "kind": "feed",
                       "last": {
                         "at": 9007199254740991,
                         "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
                       },
                       "next": 9007199254740991,
-                      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "starts": {
                         "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
                       },
                       "state": "over",
                       "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "trigger": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "when": {
                         "at": 9007199254740991
                       }
@@ -145,8 +142,7 @@
         },
         {
           "args": {
-            "after": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
-            "kind": "feed"
+            "after": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -160,8 +156,7 @@
         },
         {
           "args": [
-            "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
-            "feed"
+            "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -212,41 +207,6 @@
           },
           "expect": "refused",
           "why": "after a number"
-        },
-        {
-          "args": {},
-          "expect": "accepted",
-          "why": "kind left out"
-        },
-        {
-          "args": {
-            "kind": null
-          },
-          "expect": "refused",
-          "why": "kind null"
-        },
-        {
-          "args": {
-            "kind": ""
-          },
-          "expect": "refused",
-          "why": "kind empty"
-        },
-        {
-          "args": {
-            "kind": "x_other"
-          },
-          "expect": "refused",
-          "why": "kind none of its words"
-        },
-        {
-          "args": {
-            "kind": {
-              "schedule": null
-            }
-          },
-          "expect": "refused",
-          "why": "kind an object of its word"
         }
       ]
     },

@@ -1586,6 +1586,211 @@
           "why": "title a number"
         }
       ]
+    },
+    "webhook.delete": {
+      "answers": {
+        "deleted": {
+          "least": {
+            "deleted": {
+              "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "deleted": {
+              "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "webhook left out"
+        },
+        {
+          "args": {
+            "webhook": null
+          },
+          "expect": "refused",
+          "why": "webhook null"
+        },
+        {
+          "args": {
+            "webhook": ""
+          },
+          "expect": "refused",
+          "why": "webhook empty"
+        },
+        {
+          "args": {
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "webhook one character past its most"
+        },
+        {
+          "args": {
+            "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2a"
+          },
+          "expect": "refused",
+          "why": "webhook its example drawn out past its most"
+        },
+        {
+          "args": {
+            "webhook": "x"
+          },
+          "expect": "refused",
+          "why": "webhook of another kind"
+        },
+        {
+          "args": {
+            "webhook": 1
+          },
+          "expect": "refused",
+          "why": "webhook a number"
+        }
+      ]
+    },
+    "webhook.list": {
+      "answers": {
+        "webhooks": {
+          "least": {
+            "webhooks": {
+              "webhooks": []
+            }
+          },
+          "most": {
+            "webhooks": {
+              "next": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+              "webhooks": {
+                "$repeat": [
+                  [
+                    {
+                      "last": {
+                        "at": 9007199254740991,
+                        "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
+                      },
+                      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "starts": {
+                        "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                      },
+                      "state": "paused",
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "webhook": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+                    }
+                  ],
+                  50
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "after": "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "std_01a09fee-07cc-791f-a598-e7f90608c9e2"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "std_01a09fee-07cc-791f-a598-e7f90608c9e2a"
+          },
+          "expect": "refused",
+          "why": "after its example drawn out past its most"
+        },
+        {
+          "args": {
+            "after": "x"
+          },
+          "expect": "refused",
+          "why": "after of another kind"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
+        }
+      ]
     }
   },
   "streams": {}
