@@ -20,8 +20,8 @@ use arca::testkit::{self, Point};
 
 /// What the process is told by its environment: the home's folder, and the
 /// place among `Point::ALL` with how often it goes past.
-const FOLDER: &str = "OPUS_TEST_FOLDER";
-const ENDS: &str = "OPUS_TEST_ENDS_AT";
+const FOLDER: &str = "CYFR_TEST_FOLDER";
+const ENDS: &str = "CYFR_TEST_ENDS_AT";
 /// How long the process has, which is many times what it needs.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// How many are ended at once. Each waits for the disk more than it works.
