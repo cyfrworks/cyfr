@@ -190,7 +190,10 @@ fn a_platform_that_sends_the_token_back_is_hung_up_on() {
             .await;
             let rig = Rig::new(Some(server.address), &authority);
             let mut client = opened(&rig).await;
-            assert_eq!(client.hear_refusal().await, TellerRefusal::CredentialEchoed);
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::CredentialEchoed, true)
+            );
             // Not so much as its beginning came through.
             let heard = client.heard.windows(4);
             let beginning = &said.as_bytes()[..4];
@@ -237,7 +240,7 @@ fn a_message_is_asked_for_within_30_seconds() {
             tokio::time::resume();
             client.say(Flow::Inject).await;
             if !is_sent {
-                assert_eq!(client.hear_refusal().await, TellerRefusal::Timeout);
+                assert_eq!(client.hear_refusal().await, (TellerRefusal::Timeout, true));
             }
             assert_eq!(
                 server.did.await.unwrap().1,
@@ -262,7 +265,10 @@ fn a_message_of_an_opening_that_ended_is_not_sent() {
         let mut client = opened(&rig).await;
         rig.open(2).await;
         client.say(Flow::Inject).await;
-        assert_eq!(client.hear_refusal().await, TellerRefusal::StaleGeneration);
+        assert_eq!(
+            client.hear_refusal().await,
+            (TellerRefusal::StaleGeneration, true)
+        );
         assert!(server.did.await.unwrap().1, "not a byte of it was sent");
     });
 }
@@ -310,7 +316,7 @@ fn a_socket_with_an_extension_is_none() {
             client.say(job(&rig).await).await;
             assert_eq!(
                 client.hear_refusal().await,
-                TellerRefusal::Unmaskable,
+                (TellerRefusal::Unmaskable, true),
                 "{more}"
             );
         }

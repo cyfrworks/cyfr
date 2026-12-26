@@ -402,7 +402,10 @@ async fn a_refusal_stops_a_request_in_the_middle_of_its_body() {
         let first = connection.read_frame().await;
         assert!(matches!(first, Some(Frame::Data(_))), "{first:?}");
         let why = TellerRefusal::DestinationMismatch;
-        connection.write_frame(Answer::Refused { why }.into()).await;
+        let sent = false;
+        connection
+            .write_frame(Answer::Refused { why, sent }.into())
+            .await;
         assert!(connection.exchange.done());
     });
 
@@ -621,6 +624,42 @@ async fn a_teller_that_goes_away_unanswering_leaves_a_send_uncertain_and_is_not_
     served.await.unwrap();
 }
 
+/// Whatever the rule was, a request that may have gone out is one nobody
+/// can say the end of. One that did not is refused by its rule.
+#[tokio::test]
+async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
+    let (teller, path) = Teller::bind();
+    let cases = [
+        (TellerRefusal::Unmaskable, (Class::Internal, "unmaskable")),
+        (
+            TellerRefusal::TooLarge,
+            (Class::InvalidArgument, "too_large"),
+        ),
+        (TellerRefusal::Timeout, (Class::Timeout, "send_timeout")),
+    ];
+    let served = tokio::spawn(async move {
+        for (why, _) in cases {
+            for sent in [true, false] {
+                let mut connection = teller.accept().await;
+                connection.job().await;
+                assert!(connection.request().await.is_empty());
+                connection
+                    .write_frame(Answer::Refused { why, sent }.into())
+                    .await;
+            }
+        }
+    });
+
+    for (_, by_its_rule) in cases {
+        for expected in [UNCERTAIN, by_its_rule] {
+            let (sanctum, allowed) = allowed(&path).await;
+            let refused = sanctum.custody().send(allowed, request(Vec::new())).await;
+            assert_eq!(named(&refused.map(drop).unwrap_err()), expected);
+        }
+    }
+    served.await.unwrap();
+}
+
 /// What a response's body yields when the teller writes its head, one chunk
 /// and `last`, and hangs up: three askings of it.
 async fn cut_short(last: Vec<u8>) -> [Option<Result<Vec<u8>, Refusal>>; 3] {
@@ -645,12 +684,9 @@ async fn cut_short(last: Vec<u8>) -> [Option<Result<Vec<u8>, Refusal>>; 3] {
 async fn a_body_that_does_not_reach_its_end_fails_once_and_is_over() {
     let why = TellerRefusal::Timeout;
     let cases = [
-        // The teller hangs up, refuses, and breaks the wire.
+        // The teller hangs up, gives it up, and breaks the wire.
         (Vec::new(), UNCERTAIN),
-        (
-            written(Answer::Refused { why }),
-            (Class::Timeout, "send_timeout"),
-        ),
+        (written(Answer::Refused { why, sent: true }), UNCERTAIN),
         (written(head()), BROKEN),
     ];
     for (last, failure) in cases {

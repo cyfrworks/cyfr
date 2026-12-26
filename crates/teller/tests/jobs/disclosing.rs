@@ -287,7 +287,8 @@ fn as_many_masks_as_may_be_open_leave_room_for_every_other_job() {
             disclosed: vec![held.clone()],
         };
         let why = TellerRefusal::Busy;
-        assert_eq!(rig.ask(one_more()).await, Answer::Refused { why });
+        let busy = Answer::Refused { why, sent: false };
+        assert_eq!(rig.ask(one_more()).await, busy);
         rig.hold(&bundle(), BUNDLE).await;
         let mut ended = open.pop().unwrap();
         ended.say(Flow::End).await;

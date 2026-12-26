@@ -421,10 +421,11 @@ pub enum Grant {
     },
     /// Trades the account's refresh token for new ones, sealed under the
     /// account's binding at its next revision. An entry is renewed once at a
-    /// time. Asked again with either of the last two envelopes an entry was
-    /// renewed with, the teller answers as it did and sends nothing, for as
-    /// long as it remembers: it does the 256 entries asked for last, until
-    /// its process ends. Past that the provider is asked again.
+    /// time. Asked again with either of the last two envelopes whose refresh
+    /// token the provider took, or may have, the teller answers as it did
+    /// and sends nothing, for as long as it remembers: it does the 256
+    /// entries asked for last, until its process ends. Past that, and where
+    /// the token is surely unspent, the provider is asked again.
     Refresh { account: Held, address: SocketAddr },
 }
 
@@ -630,8 +631,16 @@ pub enum Answer {
     Verified {
         valid: bool,
     },
+    /// The job is not done, by the rule `why` names.
     Refused {
         why: TellerRefusal,
+        /// Whether any of a request may have gone out by then, for this job
+        /// or for the one a refresh is answered as. What the other side did
+        /// with it is not known, except of a `grant_refused`, which is its
+        /// own answer. A connection that ends with no answer at all says
+        /// the same of a job that sends.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sent: bool,
     },
 }
 
@@ -654,7 +663,8 @@ impl std::fmt::Debug for Answer {
             }
             Self::Masking => f.write_str("a mask is ready"),
             Self::Verified { valid } => write!(f, "a signature that is valid: {valid}"),
-            Self::Refused { why } => write!(f, "refused: {why:?}"),
+            Self::Refused { why, sent: false } => write!(f, "refused: {why:?}"),
+            Self::Refused { why, sent: true } => write!(f, "refused once it was sent: {why:?}"),
         }
     }
 }
@@ -703,13 +713,14 @@ pub enum TellerRefusal {
     RecipientRefused,
     /// The message does not hold `{}` inside one string value.
     TemplateRefused,
-    /// The request goes outside the credential's destination.
+    /// The request goes outside the credential's destination, or a token
+    /// endpoint is not asked over TLS.
     DestinationMismatch,
     /// The address is one that is never dialed.
     AddressRefused,
     /// A header only the client making the request sets.
     HeaderRefused,
-    /// Past one of the job's limits.
+    /// Past one of the job's limits, or more than one frame answers.
     TooLarge,
     Timeout,
     /// The other end's certificate is not its host's.

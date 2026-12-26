@@ -5,6 +5,7 @@
 
 #[cfg(feature = "testkit")]
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use prima::teller::{
 use prima::{Generation, HomeId};
 use tokio::net::UnixStream;
 use tokio::sync::{Semaphore, SemaphorePermit};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use crate::document::Document;
 use crate::envelope::NotResealed;
@@ -62,6 +63,21 @@ pub(crate) struct Teller {
     /// Where a test's upstream is (`testkit::Handed::open`).
     #[cfg(feature = "testkit")]
     pub(crate) upstream: Option<SocketAddr>,
+}
+
+/// Whether any of a job's request may have gone out, however the job ends:
+/// what the other side did with it is then not known.
+#[derive(Default)]
+pub(crate) struct Sent(AtomicBool);
+
+impl Sent {
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// Why a job ended before it was answered whole.
@@ -188,6 +204,18 @@ impl Teller {
         self.admitted(home, generation, |_| Ok(()))
     }
 
+    /// Lets a job's request out, if its opening is still served.
+    pub(crate) fn goes_out(
+        &self,
+        home: HomeId,
+        generation: Generation,
+        sent: &Sent,
+    ) -> Result<(), TellerRefusal> {
+        self.admits(home, generation)?;
+        sent.set();
+        Ok(())
+    }
+
     /// The credential an envelope holds, for a job of an opening that is
     /// still served.
     pub(crate) fn opened(
@@ -289,7 +317,8 @@ impl Teller {
             Ok(Ok(Frame::Data(_)) | Err(Gone::Closed)) | Err(_) => return,
         };
         let mut entry = Entry::of(&job);
-        let ended = self.answer(&mut home, job, &mut entry).await;
+        let sent = Sent::default();
+        let ended = self.answer(&mut home, job, &mut entry, &sent).await;
         entry.write(match &ended {
             Ok(()) => Outcome::Done,
             Err(Ended::Refused(why)) => Outcome::Refused(*why),
@@ -299,7 +328,10 @@ impl Teller {
         });
         let answered = match ended {
             Ok(()) => true,
-            Err(Ended::Refused(why)) => home.say(Answer::Refused { why }).is_ok(),
+            Err(Ended::Refused(why)) => {
+                let sent = sent.is_set();
+                home.say(Answer::Refused { why, sent }).is_ok()
+            }
             Err(Ended::Cut | Ended::Gone(_)) => false,
         };
         if answered {
@@ -307,7 +339,13 @@ impl Teller {
         }
     }
 
-    async fn answer(&self, home: &mut Home, job: Job, entry: &mut Entry) -> Result<(), Ended> {
+    async fn answer(
+        &self,
+        home: &mut Home,
+        job: Job,
+        entry: &mut Entry,
+        sent: &Sent,
+    ) -> Result<(), Ended> {
         match job {
             Job::Hello {
                 home: id, opening, ..
@@ -360,7 +398,7 @@ impl Teller {
                     field,
                     limits,
                 };
-                within(limits.timeout_ms, self.send(home, job, entry)).await
+                within(limits.timeout_ms, self.send(home, job, entry, sent)).await
             }
             Job::Exchange {
                 generation,
@@ -368,8 +406,9 @@ impl Teller {
                 grant,
                 timeout_ms,
             } => {
-                let step = async { Ok(self.exchange(generation, &client, &grant).await?) };
-                home.say(within(timeout_ms, step).await?)?;
+                let until = Instant::now() + Duration::from_millis(timeout_ms);
+                let step = self.exchange(generation, &client, &grant, until, sent);
+                home.say(step.await?)?;
                 Ok(())
             }
             Job::Disclose {
@@ -419,7 +458,7 @@ impl Teller {
                     message,
                     timeout_ms,
                 };
-                self.socket(home, &job, entry).await
+                self.socket(home, &job, entry, sent).await
             }
         }
     }

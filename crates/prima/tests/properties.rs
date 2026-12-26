@@ -690,7 +690,7 @@ fn answer() -> impl Strategy<Value = Answer> {
         said().prop_map(|sealed| Answer::Disclosed { sealed }),
         Just(Answer::Masking),
         any::<bool>().prop_map(|valid| Answer::Verified { valid }),
-        why.prop_map(|why| Answer::Refused { why }),
+        (why, any::<bool>()).prop_map(|(why, sent)| Answer::Refused { why, sent }),
     ]
 }
 

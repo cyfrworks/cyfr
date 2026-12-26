@@ -18,7 +18,7 @@ use prima::chat::{
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
-use prima::teller::{Answer, Envelope, Job, Placement, Template};
+use prima::teller::{Answer, Envelope, Job, Placement, TellerRefusal, Template};
 use prima::{Actor, Refusal, RunId, StandingId};
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::testing::{FakeCustody, alice, stop};
@@ -635,6 +635,46 @@ async fn a_bridges_request_goes_out_with_its_bots_token_and_only_while_it_is_pai
     chats.house.thread.aqua_says("Too late.");
     chats.hears_nothing().await;
     assert_eq!(chats.house.custody.asked().len(), before);
+}
+
+/// The teller gives a message up, and then answers whatever is asked next:
+/// how often the message was sent, and what the platform's side says of it.
+async fn given_up(why: TellerRefusal, sent: bool) -> (usize, Option<(String, String)>) {
+    let mut chats = Chats::with(Some("https://149.154.167.220/"), false, |custody| {
+        let head = Answer::Head {
+            status: 200,
+            headers: Vec::new(),
+        };
+        custody
+            .answers(Ok(Answer::Refused { why, sent }))
+            .answers_with(Ok(head), vec![b"whole".to_vec()])
+    })
+    .await;
+    let (_, code) = chats.pairs().await;
+    assert_eq!(chats.writes("77", &code).await, Ok(()));
+    // Past the wait before a message is sent again.
+    let said = tokio::time::timeout(Duration::from_secs(3), chats.said.recv()).await;
+    let asked = chats.house.custody.asked();
+    let sends = asked
+        .iter()
+        .filter(|(job, _)| matches!(job, Job::Send { .. }));
+    (sends.count(), said.ok().flatten())
+}
+
+/// The platform may have it already, whatever came of its answer.
+#[tokio::test]
+async fn a_message_that_may_have_gone_out_is_not_sent_again() {
+    let (unmaskable, too_large, timeout, unsent) = tokio::join!(
+        given_up(TellerRefusal::Unmaskable, true),
+        given_up(TellerRefusal::TooLarge, true),
+        given_up(TellerRefusal::Timeout, true),
+        given_up(TellerRefusal::Unmaskable, false),
+    );
+    for once in [unmaskable, too_large, timeout] {
+        assert_eq!(once, (1, None));
+    }
+    // One that surely did not is.
+    assert_eq!(unsent, (2, Some(("77".to_owned(), PAIRED.to_owned()))));
 }
 
 #[tokio::test]

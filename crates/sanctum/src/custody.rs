@@ -147,8 +147,9 @@ struct Connection {
     may_have_sent: bool,
     /// What the teller answered, a refusal apart.
     answer: Option<Answer>,
-    /// Its refusal, which is the last thing it says.
-    refused: Option<TellerRefusal>,
+    /// Its refusal, which is the last thing it says, and whether some of the
+    /// request may have gone out by then.
+    refused: Option<(TellerRefusal, bool)>,
     /// The response's body that has come and nobody has taken. It is not
     /// acknowledged, so it is never more than one end may have in flight.
     body: VecDeque<Vec<u8>>,
@@ -191,8 +192,8 @@ impl Connection {
         self.may_have_sent = has_body && !self.deaf;
         self.ended = !has_body;
         let answer = loop {
-            if let Some(why) = self.refused {
-                break Answer::Refused { why };
+            if let Some((why, sent)) = self.refused {
+                break Answer::Refused { why, sent };
             }
             if let Some(answer) = self.answer.take() {
                 break answer;
@@ -253,8 +254,8 @@ impl Connection {
                 }
                 return Ok(Some(chunk));
             }
-            if let Some(why) = self.refused {
-                return Err(refusal(why));
+            if let Some((why, sent)) = self.refused {
+                return Err(refusal(why, sent));
             }
             if self.exchange.done() {
                 return Ok(None);
@@ -387,7 +388,7 @@ impl Connection {
         match frame {
             Frame::Data(bytes) => self.body.push_back(bytes),
             Frame::Control(control) => match *control {
-                Control::Answer(Answer::Refused { why }) => self.refused = Some(why),
+                Control::Answer(Answer::Refused { why, sent }) => self.refused = Some((why, sent)),
                 Control::Answer(answer) => self.answer = Some(answer),
                 Control::Job(_) | Control::Flow(_) => {}
             },
@@ -713,7 +714,7 @@ impl Custody {
     async fn ask(&self, job: Job, body: Vec<u8>) -> Result<Reply, Refusal> {
         let reply = self.courier.job(job, body).await?;
         match reply.answer {
-            Answer::Refused { why } => Err(refusal(why)),
+            Answer::Refused { why, sent } => Err(refusal(why, sent)),
             _ => Ok(reply),
         }
     }
@@ -737,8 +738,9 @@ const UNAVAILABLE: Refusal = Refusal::new(
     Reason::new("credentials_unavailable"),
     "Credentials cannot be used just now.",
 );
-/// The teller went away or fell silent with a `send` it had been asked:
-/// before its head, or with the response's body unfinished.
+/// The teller went away or fell silent with a `send` it had been asked,
+/// before its head or with the response's body unfinished, or it gave a
+/// request up that may have gone out.
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
@@ -750,9 +752,14 @@ const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     "This request was not allowed a credential.",
 );
 
-/// What the teller's refusal is to the call that met it.
-fn refusal(why: TellerRefusal) -> Refusal {
+/// What the teller's refusal is to the call that met it. Once some of the
+/// request may have been `sent`, the rule it was given up by says nothing of
+/// what the other side did with it.
+fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
+    if sent {
+        return UNCERTAIN;
+    }
     let (class, reason, message) = match why {
         Why::BindingMismatch => (
             Class::InvalidArgument,

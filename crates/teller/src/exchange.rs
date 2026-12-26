@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::ops::Range;
 use std::sync::{Arc, PoisonError};
 
 use prima::dest::Method;
@@ -20,6 +21,7 @@ use prima::teller::{
 use prima::{EntryId, Generation, Secret, b64};
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest as _, Sha256};
+use tokio::time::{Instant, timeout_at};
 use zeroize::Zeroizing;
 
 use crate::document::{self, ACCESS_TOKEN, CLIENT_SECRET, CODE_VERIFIER, Document, REFRESH_TOKEN};
@@ -27,7 +29,7 @@ use crate::envelope;
 use crate::http::{self, Failed};
 use crate::keyring::{self, random};
 use crate::request::{self, Carries, escaped};
-use crate::teller::Teller;
+use crate::teller::{Sent, Teller};
 
 /// The most an answer with tokens in it spans.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
@@ -43,12 +45,38 @@ struct Granted {
     scopes: Option<Vec<String>>,
 }
 
+/// Why a step of a grant gave nothing.
+#[derive(Debug)]
+struct NotGranted {
+    why: Failed,
+    /// Whether the provider may have taken what it was asked with all the
+    /// same: it had some of the request, and did not say that it did not.
+    is_spent: bool,
+}
+
+impl From<TellerRefusal> for NotGranted {
+    /// By a rule of the request's own, before any of it went out.
+    fn from(why: TellerRefusal) -> Self {
+        Self {
+            why: why.into(),
+            is_spent: false,
+        }
+    }
+}
+
 /// What the last refreshes of each entry came to, by the envelope each was
 /// asked with. A provider may take a refresh token once and end the grant
 /// when it sees it again, so one refresh of an entry is under way at a
 /// time, whichever envelopes are asked with, and whoever asks with one of
 /// the last again, at once or after a home that lost the answer, is
 /// answered from here.
+///
+/// What is remembered is what may have spent the token: its new tokens, and
+/// a failure behind which the provider may have taken it. One that never
+/// reached the provider, or that the provider itself said no to or put off,
+/// is forgotten, and the same is asked again. Tokens that are kept since,
+/// by a new sign-in or by another entry, are in another envelope, and none
+/// of this is theirs.
 #[derive(Default)]
 pub(crate) struct Refreshes(std::sync::Mutex<Entries>);
 
@@ -61,7 +89,7 @@ struct Entries {
 
 /// One entry's: the digest of the envelope that was asked with, and what
 /// came of it, the last one last. Held while a refresh is under way.
-type Refreshed = tokio::sync::Mutex<VecDeque<([u8; 32], Granted)>>;
+type Refreshed = tokio::sync::Mutex<VecDeque<([u8; 32], Result<Granted, Failed>)>>;
 
 /// How many of an entry's are remembered: the last one, and the one before
 /// it, which who asked behind the last may still ask with.
@@ -89,24 +117,39 @@ impl Refreshes {
         refreshed.clone()
     }
 
-    /// What `account`'s envelope came to, or comes to now by `ask`.
+    /// What `account`'s envelope came to, or comes to now by `ask`, which
+    /// ends by `until`. It is not dropped before it ends: a request that is
+    /// under way would be forgotten with it.
     async fn once(
         &self,
         account: &Held,
-        ask: impl Future<Output = Result<Granted, Failed>>,
+        until: Instant,
+        sent: &Sent,
+        ask: impl Future<Output = Result<Granted, NotGranted>>,
     ) -> Result<Granted, Failed> {
         let asked_with: [u8; 32] = Sha256::digest(&account.envelope.0).into();
         let refreshed = self.of(account.binding.entry);
-        let mut last = refreshed.lock().await;
-        if let Some((_, granted)) = last.iter().find(|(with, _)| *with == asked_with) {
-            return Ok(granted.clone());
+        let last = timeout_at(until, refreshed.lock()).await;
+        let mut last = last.map_err(|_| TellerRefusal::Timeout)?;
+        if let Some((_, came)) = last.iter().find(|(with, _)| *with == asked_with) {
+            if came.is_err() {
+                sent.set();
+            }
+            return came.clone();
         }
-        let granted = ask.await?;
+        let came = match ask.await {
+            Err(NotGranted {
+                why,
+                is_spent: false,
+            }) => return Err(why),
+            Err(NotGranted { why, .. }) => Err(why),
+            Ok(granted) => Ok(granted),
+        };
         if last.len() >= REMEMBERED {
             last.pop_front();
         }
-        last.push_back((asked_with, granted.clone()));
-        Ok(granted)
+        last.push_back((asked_with, came.clone()));
+        came
     }
 }
 
@@ -157,11 +200,18 @@ fn form(fields: &[(&str, &str)]) -> Zeroizing<Vec<u8>> {
     out
 }
 
-/// The provider's account a client's credential is of.
+/// The provider's account a client's credential is of. A token endpoint is
+/// asked over TLS and no other way (RFC 6749 §3.2), whatever the binding
+/// allows: all that a grant is made of goes there.
 fn account_of(client: &Held) -> Result<&OauthBinding, TellerRefusal> {
     let is_client = client.binding.kind == CredentialKind::OauthClient;
     let oauth = client.binding.oauth.as_ref().filter(|_| is_client);
-    oauth.ok_or(TellerRefusal::KindRefused)
+    let oauth = oauth.ok_or(TellerRefusal::KindRefused)?;
+    if oauth.token_endpoint.starts_with("https://") {
+        Ok(oauth)
+    } else {
+        Err(TellerRefusal::DestinationMismatch)
+    }
 }
 
 /// Holds `account` to being one of `client`'s. The two may be of two
@@ -201,23 +251,38 @@ fn tokens(status: u16, body: &Secret<Vec<u8>>) -> Result<(Token, Said), TellerRe
     ))
 }
 
-/// What was granted, but for anything that spells one of the credentials:
-/// a scope is told to the home as it is.
+/// Whether a provider that granted nothing by `why`, with this status, may
+/// have taken what it was asked with. It took nothing where it said no,
+/// where it sent the request elsewhere, and where it put it off (RFC 9110
+/// §15.6.4 for a 503). Of any other answer nobody can say.
+fn may_have_taken(status: u16, why: TellerRefusal) -> bool {
+    why != TellerRefusal::GrantRefused && !matches!(status, 300..500 | 503)
+}
+
+/// What was granted, but for any part of what spells one of the
+/// credentials: a scope is told to the home as it is. The credentials are
+/// looked for before it is split, since one may hold what it is split at.
 fn scopes(scope: &str, mask: &Forms) -> Vec<String> {
-    scope
-        .split([' ', ','])
-        .filter(|scope| !scope.is_empty() && !mask.is_in_name(scope))
-        .map(str::to_owned)
-        .collect()
+    let spelled: Vec<_> = mask.spelled_in(scope).collect();
+    let mut ends = 0;
+    let parts = scope.split([' ', ',']).filter(|part| {
+        let begins = ends;
+        ends = begins + part.len() + 1;
+        let is_part = |it: &Range<usize>| it.start < begins + part.len() && begins < it.end;
+        !part.is_empty() && !spelled.iter().any(is_part)
+    });
+    parts.map(str::to_owned).collect()
 }
 
 impl Teller {
-    /// Takes one step of a grant.
+    /// Takes one step of a grant, by `until`.
     pub(crate) async fn exchange(
         &self,
         generation: Generation,
         client: &Held,
         grant: &Grant,
+        until: Instant,
+        sent: &Sent,
     ) -> Result<Answer, Failed> {
         let secrets = self.opened(generation, client)?;
         let of = account_of(client)?;
@@ -255,8 +320,11 @@ impl Teller {
                     client,
                     secrets: [&secrets, &attempt],
                     address: *address,
+                    until,
+                    sent,
                 };
-                self.ask(asked, &fields, account, None).await?
+                let granted = self.ask(asked, &fields, account, None).await;
+                granted.map_err(|not| not.why)?
             }
             Grant::Refresh { account, address } => {
                 pair(client, &account.binding)?;
@@ -276,9 +344,11 @@ impl Teller {
                     client,
                     secrets: [&secrets, &held],
                     address: *address,
+                    until,
+                    sent,
                 };
                 let ask = self.ask(asked, &fields, &next, Some(refresh));
-                self.refreshes.once(account, ask).await?
+                self.refreshes.once(account, until, sent, ask).await?
             }
         };
         Ok(Answer::Granted {
@@ -308,12 +378,14 @@ impl Teller {
         fields: &[(&str, &str)],
         account: &Binding,
         kept: Option<&str>,
-    ) -> Result<Granted, Failed> {
+    ) -> Result<Granted, NotGranted> {
         let Asked {
             generation,
             client,
             secrets,
             address,
+            until,
+            sent,
         } = asked;
         let mut fields = fields.to_vec();
         fields.extend(
@@ -333,27 +405,43 @@ impl Teller {
         let carries = Carries::Nothing;
         let ready = request::ready(&client.binding, &self.policy, carries, &head, address)?;
         let began = keyring::now();
-        let (status, body) = http::fetch(
+        let tls = self.policy.tls();
+        let fetched = http::fetch(
             self.dialed(ready),
             form(&fields),
-            &self.policy.tls(),
+            &tls,
             MAX_ANSWER_BYTES,
-            || self.admits(client.binding.home, generation),
-        )
-        .await?;
+            || self.goes_out(client.binding.home, generation, sent),
+        );
+        let fetched = timeout_at(until, fetched).await;
+        let fetched = fetched.unwrap_or(Err(TellerRefusal::Timeout.into()));
+        let (status, body) = fetched.map_err(|why| NotGranted {
+            why,
+            is_spent: sent.is_set(),
+        })?;
 
-        let (access, said) = tokens(status.as_u16(), &body)?;
+        let status = status.as_u16();
+        let (access, said) = tokens(status, &body).map_err(|why| NotGranted {
+            why: why.into(),
+            is_spent: may_have_taken(status, why),
+        })?;
+        // From here on the provider has taken what it was asked with.
+        let lost = |why: TellerRefusal| NotGranted {
+            why: why.into(),
+            is_spent: true,
+        };
         let refresh = said.refresh_token.as_ref().map(|token| token.0.as_str());
         let mut texts = vec![(ACCESS_TOKEN, access.0.as_str())];
         texts.extend(refresh.or(kept).map(|token| (REFRESH_TOKEN, token)));
         let document = document::written(&texts);
         let read = Document::read(CredentialKind::Oauth, &document);
-        let read = read.ok_or(TellerRefusal::GrantFailed)?;
+        let read = read.ok_or(lost(TellerRefusal::GrantFailed))?;
         // Sealed whichever opening is served by now: the provider may have
         // taken the last refresh token for these.
         let envelope = self.sealing(|keyring| {
             envelope::seal(keyring, account, &document).map_err(|_| TellerRefusal::Internal)
-        })?;
+        });
+        let envelope = envelope.map_err(lost)?;
         let seconds = match said.expires_in {
             Some(Seconds::Number(seconds)) => Some(seconds),
             Some(Seconds::Text(text)) => text.parse().ok(),
@@ -370,7 +458,7 @@ impl Teller {
     }
 }
 
-/// Who asks a token endpoint, and at which address.
+/// Who asks a token endpoint, at which address, and for how long.
 #[derive(Clone, Copy)]
 struct Asked<'a> {
     generation: Generation,
@@ -379,6 +467,8 @@ struct Asked<'a> {
     /// endpoint is given.
     secrets: [&'a Document; 2],
     address: SocketAddr,
+    until: Instant,
+    sent: &'a Sent,
 }
 
 #[cfg(test)]
@@ -425,6 +515,25 @@ mod tests {
             ["mail.read", "profile"]
         );
     }
+
+    /// A client's secret may hold what a scope is split at, and be said back
+    /// in another case or beside a scope.
+    #[test]
+    fn no_part_of_a_credential_with_a_delimiter_in_it_is_told_as_a_scope() {
+        let mask = Forms::of_credentials(&["one two,three", "4,5"]);
+        for (scope, told) in [
+            ("mail one two,three profile", vec!["mail", "profile"]),
+            ("mail ONE TWO,Three profile", vec!["mail", "profile"]),
+            ("x-one two,three-x,profile", vec!["profile"]),
+            ("one%20two%2Cthree a", vec!["a"]),
+            ("4,5", vec![]),
+            ("one two three", vec!["one", "two", "three"]),
+            (" ,, ", vec![]),
+        ] {
+            assert_eq!(scopes(scope, &mask), told, "{scope}");
+        }
+    }
+
     /// One entry more than are remembered costs the one that was asked for
     /// longest ago its place, and no other.
     #[tokio::test]
@@ -446,7 +555,9 @@ mod tests {
                     scopes: None,
                 })
             };
-            let granted = refreshes.once(&account, ask).await;
+            let until = Instant::now() + std::time::Duration::from_secs(60);
+            let reached = Sent::default();
+            let granted = refreshes.once(&account, until, &reached, ask).await;
             assert!(granted.is_ok_and(|it| it.envelope.0 == format!("granted {at}")));
             sent.get()
         };
