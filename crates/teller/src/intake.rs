@@ -120,7 +120,10 @@ mod tests {
     fn teller_intake() {
         use prima::testkit::text;
         let vectors = prima::testkit::own_vectors("teller_intake");
-        vectors.assert_sections(&["suite", "rfc_9180", "keyring", "intake", "cases"], &[]);
+        vectors.assert_sections(
+            &["suite", "rfc_9180", "keyring", "intake", "cases", "refused"],
+            &[],
+        );
         assert_eq!(
             *vectors.section("suite"),
             serde_json::json!({
@@ -162,6 +165,16 @@ mod tests {
                 .unwrap();
             assert_eq!(b64::encode_url(&enc.to_bytes()), sealed.enc);
             assert_eq!(b64::encode_url(&ciphertext), sealed.ciphertext);
+        }
+        for case in vectors.cases("refused") {
+            let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
+            let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
+            let refused = match open(&keyring, 0, &binding, &sealed) {
+                Err(Unopened) => "binding_mismatch",
+                Ok(opened) if Document::read(binding.kind, &opened).is_none() => "kind_refused",
+                Ok(_) => "nothing",
+            };
+            assert_eq!(refused, case["refused"], "{}", case["why"]);
         }
     }
 

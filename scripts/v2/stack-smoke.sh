@@ -165,6 +165,9 @@ docker run --rm --network none --user 10001:10001 --cap-drop ALL --entrypoint /u
   "$image" --dir /srv/cyfr/teller --socket /run/cyfr/teller.sock --home-uid 10001 >"$tree/same" 2>&1 || got=$?
 [ "$got" = 78 ] || fail "a teller that is the home's user ended with $got: $(cat "$tree/same")"
 ok "a teller that is the home's own user is refused, exit 78"
+docker run --rm --network none --user 10002:10001 --cap-drop ALL --read-only --entrypoint /usr/local/bin/cyfr-teller "$image" --self-test >"$tree/self" 2>&1 ||
+  fail "the image's teller does not hold: $(cat "$tree/self")"
+ok "the image's teller seals, narrows and opens"
 
 # --- in three browsers -----------------------------------------------------
 
