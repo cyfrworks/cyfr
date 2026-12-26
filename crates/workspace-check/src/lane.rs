@@ -13,10 +13,12 @@ use std::fmt;
 use std::path::Path;
 use std::process::Command;
 
+use proc_macro2::{TokenStream, TokenTree};
 use serde_yaml_ng::Value;
+use syn::ext::IdentExt;
 
-use crate::changes::{Changes, names};
-use crate::manifest;
+use crate::changes::Changes;
+use crate::{manifest, posture};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Lane {
@@ -81,8 +83,15 @@ const CONTRACTS: &str = "contracts/";
 /// `contracts-gen check` reads for it, beside V1's own table.
 const TABLE: &str = "apps/codex/internal/ops/v2/";
 
-/// The types that authority is made of (VERIFICATION §6.3).
-const GUARDED: [&str; 3] = ["expose_secret", "SeatCheck", "CardKind"];
+/// The names that authority is made of (VERIFICATION §6.3).
+const GUARDED: [&str; 6] = [
+    "expose_secret",
+    "SeatCheck",
+    "CardKind",
+    "LineKind",
+    "seat",
+    "seat_execution",
+];
 
 /// The families of the catalog, before the change and after it, and every
 /// crate each has belonged to.
@@ -158,6 +167,9 @@ impl Tree {
             return self.family(family);
         }
         if FAST.iter().any(|folder| path.starts_with(folder)) {
+            if path.ends_with("/build.rs") {
+                return (Lane::Fortress, "a build script".to_owned());
+            }
             return (Lane::Fast, "a fast path".to_owned());
         }
         if is_prose(path) {
@@ -213,11 +225,19 @@ pub fn judge(
     // First, so that a file made to look generated is judged as nothing.
     generator.run(&["check"])?;
     let tree = Tree::read(root, changes)?;
+    let mut build_scripts = BTreeSet::new();
+    for member in &manifest::Workspace::read(root)?.members {
+        build_scripts.extend(posture::build_script_path(member)?);
+    }
     let mut verdict = Verdict::default();
     if changes.paths.is_empty() {
         verdict.add("the change", Lane::Fast, "it leaves every file as it was");
     }
     for path in &changes.paths {
+        if build_scripts.contains(path) {
+            verdict.add(path, Lane::Fortress, "a build script");
+            continue;
+        }
         let (lane, why) = tree.place(path);
         verdict.add(path, lane, why);
         if lane == Lane::Fast && Tree::fragment(path).is_none() {
@@ -301,6 +321,12 @@ fn by_content(changes: &Changes, path: &str, verdict: &mut Verdict) -> Result<()
     if is_manifest {
         let then = manifest::parsed(path, &changes.then(path)?.unwrap_or_default())?;
         let now = manifest::parsed(path, &now)?;
+        if then.get("features") != now.get("features") {
+            verdict.add(path, Lane::Fortress, "the Cargo features changed");
+        }
+        if posture::build_option(&then) != posture::build_option(&now) {
+            verdict.add(path, Lane::Fortress, "the Cargo build script changed");
+        }
         let before = manifest::declared(&then);
         for declared in manifest::declared(&now) {
             if !before.contains(&declared) {
@@ -310,13 +336,40 @@ fn by_content(changes: &Changes, path: &str, verdict: &mut Verdict) -> Result<()
         }
         return Ok(());
     }
-    let added = changes.added(path)?;
-    for name in GUARDED {
-        if added.iter().any(|line| names(line, name)) {
-            verdict.add(path, Lane::Fortress, format!("a new use of {name}"));
-        }
+    let added = changes.added(path, &now)?;
+    let Ok(tokens) = now.parse::<TokenStream>() else {
+        verdict.add(path, Lane::Fortress, "the Rust tokens could not be read");
+        return Ok(());
+    };
+    let mut found = BTreeSet::new();
+    guarded(tokens, &added, &mut found);
+    for name in found {
+        verdict.add(path, Lane::Fortress, format!("a new use of {name}"));
     }
     Ok(())
+}
+
+fn guarded(tokens: TokenStream, added: &BTreeSet<usize>, found: &mut BTreeSet<&'static str>) {
+    let mut qualifier_changed = false;
+    let mut previous_ident_changed = false;
+    for token in tokens {
+        let changed = added.contains(&token.span().start().line);
+        match token {
+            TokenTree::Group(ref group) => guarded(group.stream(), added, found),
+            TokenTree::Ident(ref ident) => {
+                let name = ident.unraw();
+                if changed {
+                    found.extend(GUARDED.into_iter().filter(|guarded| name == *guarded));
+                } else if qualifier_changed && name == "seat" {
+                    found.insert("seat");
+                }
+            }
+            _ => {}
+        }
+        qualifier_changed = matches!(&token, TokenTree::Punct(p) if matches!(p.as_char(), '.' | ':'))
+            && (qualifier_changed || previous_ident_changed || changed);
+        previous_ident_changed = changed && matches!(token, TokenTree::Ident(_));
+    }
 }
 
 fn families(root: &Path, changes: &Changes) -> Result<Families, String> {
@@ -463,6 +516,8 @@ mod tests {
         for (path, lane) in [
             ("crates/aqua-core/src/turn.rs", Lane::Fast),
             ("crates/aqua/src/lib.rs", Lane::Fast),
+            ("crates/aqua/build.rs", Lane::Fortress),
+            ("crates/bridges/telegram/build.rs", Lane::Fortress),
             ("crates/aqua-memory/src/lib.rs", Lane::Fast),
             ("crates/bridges/telegram/src/lib.rs", Lane::Fast),
             ("web/prism/app/src/thread.ts", Lane::Fast),

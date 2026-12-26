@@ -10,7 +10,7 @@ operations:
     effect: write
     planes: [external]
     caller: person
-    scope: athanor
+    scope: thread
     kernel_only: false
     requestable: false
     replay: keyed
@@ -31,6 +31,9 @@ operations:
           maxLength: 200
           x-rust: prima::EntryRef
           examples: ["t:local.weather-lookup"]
+        # The thread a canvas draws. A shared one is drawn by its own copy of
+        # `entry`. Without one, the frame's data is the tincture's own.
+        thread: { $ref: "#/$defs/Thread" }
     answers:
       opened:
         type: object
@@ -52,6 +55,74 @@ operations:
       title: Open
       labels: { entry: Tincture }
 
+  # One key of what the frame's binding keeps, at the revision the page read.
+  # A value is any JSON, as its text; left out, the key is removed.
+  frame.put:
+    summary: Keep something an open page works with.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: frame, kind: frame }
+    args:
+      type: object
+      additionalProperties: false
+      required: [frame, key, at]
+      properties:
+        frame: { $ref: "#/$defs/FrameId" }
+        # The thread the frame draws, if it draws one.
+        thread: { $ref: "#/$defs/Thread" }
+        key: { $ref: "#/$defs/Key" }
+        value: { $ref: "#/$defs/Json" }
+        # The key's revision, or 0 for one that was never there.
+        at: { $ref: "#/$defs/Revision" }
+    answers:
+      written:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+      # Somebody wrote the key since it was read. Without a value, it is not
+      # there any more.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          value: { $ref: "#/$defs/Json" }
+    words:
+      title: Keep this
+
+streams:
+  # Every key as it stands, and each change after. One that was removed comes
+  # without a value.
+  frame.state:
+    summary: What an open page and the others like it keep.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [frame]
+      properties:
+        frame: { $ref: "#/$defs/FrameId" }
+        thread: { $ref: "#/$defs/Thread" }
+    item: { $ref: "#/$defs/Kept" }
+    lane: interactive
+    kind: journal
+    replay_window: { items: 256 }
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+
 $defs:
   FrameId:
     type: string
@@ -59,3 +130,20 @@ $defs:
     maxLength: 40
     x-rust: prima::FrameId
     examples: [frm_01a09fee-045b-770b-b745-a62792bb8798]
+  Thread:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadRef
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  Key: { type: string, minLength: 1, maxLength: 128 }
+  Json: { type: string, minLength: 1, maxLength: 3072 }
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Kept:
+    type: object
+    additionalProperties: false
+    required: [key, revision]
+    properties:
+      key: { $ref: "#/$defs/Key" }
+      value: { $ref: "#/$defs/Json" }
+      revision: { $ref: "#/$defs/Revision" }

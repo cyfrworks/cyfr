@@ -165,6 +165,7 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
         // A record of what is active all the same takes nothing away.
         let replaced = EntryActivated {
             entry: entry.clone(),
+            manifest: next,
             replaced: Some(now),
         };
         nth += 1;

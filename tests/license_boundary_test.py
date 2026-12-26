@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "ci", "license-boundary.py")
@@ -44,11 +45,12 @@ LABEL_FAIR = "the Fair Source image's stage"
 LABEL_SELECTOR = "the release selector"
 DEPENDS = "an Apache-2.0 file that depends on an FSL zone"
 SHOWS_STALE = "a SHOWS entry is no longer needed"
+SYMLINK_ZONE = "symlink leaves its licence zone"
 REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM,
-           LABEL_FAIR, LABEL_SELECTOR, DEPENDS, SHOWS_STALE]
+           LABEL_FAIR, LABEL_SELECTOR, DEPENDS, SHOWS_STALE, SYMLINK_ZONE]
 
-# A checkout that passes: checked files outside the zones, one in each, both
-# images, and a prose mention.
+# A checkout with checked files in both zones and outside them, shipping
+# Dockerfiles with their labels, and a prose mention.
 BASE = {
     "apps/sanctum/lib/sanctum.ex": f"# {APACHE}\n# {COPY}\n\ndefmodule Sanctum do\nend\n",
     "apps/codex/a.go": f"// {APACHE}\n// {COPY}\n\npackage a\n",
@@ -58,12 +60,15 @@ BASE = {
     "wit/a.wit": f"// {APACHE}\npackage cyfr:a;\n",
     "apps/cyfr/assets/js/hooks/a.js": f"/* {APACHE} */\nexport default {{}};\n",
     "apps/locus/a.css": f"/*\n * {APACHE}\n */\n",
+    "crates/x/src/model.rs": f"// {APACHE}\nfn model() {{}}\n",
+    "web/prism/app.ts": f"// {APACHE}\nexport {{}};\n",
     "README.md": f"# CYFR\n\nA header reads `{FSL}` in the zone.\n",
     "apps/enterprise/lib/enterprise.ex": f"# {FSL}\n# {COPY}\n\ndefmodule Enterprise do\nend\n",
     "enterprise/cmd/cyfr-hostd/main.go": f"// {FSL}\n// {COPY}\n\npackage main\n",
     "enterprise/go.mod": f"// {FSL}\n// {COPY}\n\nmodule example.com/enterprise\n",
     "Dockerfile": f"FROM hexpm/elixir AS builder\nRUN true\n\nFROM debian AS runner\nLABEL org.opencontainers.image.source=\"s\"\n{LABEL}\n",
     "Dockerfile.locus": f"FROM debian\n{LABEL}\n",
+    "Dockerfile.cyfrd": f"FROM debian\n{LABEL}\n",
 }
 DOCKERFILE = BASE["Dockerfile"]
 # The app image's Dockerfile as it ships: its release's build stage and its
@@ -85,7 +90,11 @@ MODULE = "github.com/cyfrworks/cyfr/enterprise"
 
 def depends(case, path, text, more=()):
     """A file outside the zones that reaches into one: refused for that alone."""
-    header = {".go": f"// {APACHE}\n", ".mjs": f"// {APACHE}\n", ".js": f"// {APACHE}\n", ".ex": f"# {APACHE}\n", ".exs": f"# {APACHE}\n"}
+    header = {
+        ".go": f"// {APACHE}\n", ".mjs": f"// {APACHE}\n", ".js": f"// {APACHE}\n",
+        ".rs": f"// {APACHE}\n", ".ts": f"// {APACHE}\n",
+        ".ex": f"# {APACHE}\n", ".exs": f"# {APACHE}\n",
+    }
     text = header.get(os.path.splitext(path)[1], "") + text
     return (case, {path: text, **dict(more)}, {}, {}, [(path, DEPENDS)])
 
@@ -98,8 +107,9 @@ def apart(case, path, text, more=()):
 CRATE = [("crates/x/Cargo.toml", '[package]\nname = "x"\n')]
 VENDOR = {"apps/cyfr/assets/vendor/lib.js": "// SPDX-License-Identifier: MIT\n"}
 
-# (case, changes: path -> text, or None to remove; NOT_CHECKED; EXAMPLES;
-#  the refusals expected, as (path, reason); none means it passes)
+# Each case gives its file changes, NOT_CHECKED and EXAMPLES, and expected
+# (path, reason) refusals. A change may be text, a symlink target as a Path,
+# or None to remove a file.
 CASES = [
     # The confirmation's probes (#715).
     ("a HEEx header outside the zone",
@@ -110,6 +120,12 @@ CASES = [
     ("link-proof's main.go without its header",
      {"tests/link-proof/main.go": "package main\nfunc main() {}\n"}, {}, {},
      [("tests/link-proof/main.go", REQUIRED)]),
+    ("an Apache Rust file without its SPDX header",
+     {"crates/x/src/model.rs": "fn model() {}\n"}, {}, {},
+     [("crates/x/src/model.rs", REQUIRED)]),
+    ("an Apache TypeScript file without its SPDX header",
+     {"web/prism/app.ts": "export {};\n"}, {}, {},
+     [("web/prism/app.ts", REQUIRED)]),
     ("a Go file in the zone whose only SPDX text is in a sentence",
      {"apps/enterprise/example.go": f"// Example of a license line: {FSL}\npackage enterprise\n"}, {}, {},
      [("apps/enterprise/example.go", REQUIRED)]),
@@ -175,7 +191,8 @@ CASES = [
     ("a file of each checked type of the daemon's with the FSL header",
      {"enterprise/a.go": f"// {FSL}\npackage a\n", "enterprise/a.js": f"/* {FSL} */\n",
       "enterprise/a.py": f"#!/usr/bin/env python3\n# {FSL}\n", "enterprise/a.mjs": f"// {FSL}\n",
-      "enterprise/a.wit": f"// {FSL}\n", "enterprise/a.exs": f"# {FSL}\n", "enterprise/a.ex": f"# {FSL}\n"},
+      "enterprise/a.wit": f"// {FSL}\n", "enterprise/a.exs": f"# {FSL}\n", "enterprise/a.ex": f"# {FSL}\n",
+      "enterprise/a.rs": f"// {FSL}\n", "enterprise/a.ts": f"// {FSL}\n"},
      {}, {}, []),
     ("a NOT_CHECKED path in the daemon's zone excuses nothing",
      {"enterprise/a.go": "package a\n"}, {"enterprise/": "no reason"}, {},
@@ -184,10 +201,23 @@ CASES = [
      {"scripts/enterprise/a.sh": f"# {FSL}\n", "enterprises/a.sh": f"# {FSL}\n", "apps/enterprise.sh": f"# {FSL}\n",
       "crates/enterprise/a.rs": f"// {FSL}\n"}, {}, {},
      [("scripts/enterprise/a.sh", OUTSIDE), ("enterprises/a.sh", OUTSIDE), ("apps/enterprise.sh", OUTSIDE),
-      ("crates/enterprise/a.rs", OUTSIDE)]),
+      ("crates/enterprise/a.rs", REQUIRED), ("crates/enterprise/a.rs", OUTSIDE)]),
     ("the daemon's own file moved to an Apache folder, header and all",
      {"apps/codex/moved.go": f"// {FSL}\n// {COPY}\n\npackage moved\n"}, {}, {},
      [("apps/codex/moved.go", REQUIRED), ("apps/codex/moved.go", OUTSIDE)]),
+    ("an Apache symlink to a file of the hosting daemon",
+     {"crates/x/hostd.rs": Path("../../enterprise/hostd.rs"),
+      "enterprise/hostd.rs": f"// {FSL}\nfn main() {{}}\n"}, {}, {},
+     [("crates/x/hostd.rs", SYMLINK_ZONE)]),
+    ("Apache symlinks to directories holding FSL zones",
+     {"crates/x/apps": Path("../../apps"), "crates/x/checkout": Path("../..")}, {}, {},
+     [("crates/x/apps", SYMLINK_ZONE), ("crates/x/checkout", SYMLINK_ZONE)]),
+    ("a tracked symlink named data that leads to the hosting daemon",
+     {"crates/x/data": Path("../../enterprise")}, {}, {},
+     [("crates/x/data", SYMLINK_ZONE)]),
+    ("an Apache symlink to the checkout's parent",
+     {"crates/x/parent": Path("../../..")}, {}, {},
+     [("crates/x/parent", SYMLINK_ZONE)]),
     # Nothing Apache-2.0 depends on a zone, by whatever its language has for
     # that; each is planted once.
     depends("a Go file that imports the daemon", "apps/codex/b.go", f'package a\n\nimport "{MODULE}/internal/homes"\n'),
@@ -339,6 +369,21 @@ CASES = [
     ("the locus image's label replaced by the old one",
      {"Dockerfile.locus": f"FROM debian\n{OLD_LABEL}\n"}, {}, {},
      [("Dockerfile.locus", LABEL_VALUE)]),
+    ("the CYFR daemon's image without a licence label",
+     {"Dockerfile.cyfrd": "FROM debian\nRUN true\n"}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
+    ("the CYFR daemon's image with the wrong licence label",
+     {"Dockerfile.cyfrd": f"FROM debian\n{OLD_LABEL}\n"}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_VALUE)]),
+    ("the CYFR daemon's licence set only in ENV",
+     {"Dockerfile.cyfrd": f'FROM debian\nENV {KEY}="Apache-2.0"\n'}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
+    ("the CYFR daemon's licence in the text of another label",
+     {"Dockerfile.cyfrd": f"FROM debian\nLABEL example='example {KEY}=Apache-2.0'\n"}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
+    ("the CYFR daemon's licence label in a Docker heredoc",
+     {"Dockerfile.cyfrd": f"FROM debian\nCOPY <<'EOF' /example\n{LABEL}\nEOF\n"}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
     # The image that carries the hosting application: its own stage, chosen
     # by the release selector, says both licences, and nothing else may.
     ("the app image's last stage chosen by CYFR_RELEASE, each choice labelled",
@@ -412,14 +457,14 @@ CASES = [
 # A file that has a path into a zone to show, and what else it may have. As
 # above, but for SHOWS: (case, changes, SHOWS, the refusals expected).
 SHOWING = "crates/x/src/lib.rs"
-SHOWN = 'const CASE: &str = "../../../enterprise/a.rs";\n'
+SHOWN = f'// {APACHE}\nconst CASE: &str = "../../../enterprise/a.rs";\n'
 SHOW_CASES = [
     ("a path into the zone that is named in SHOWS", {SHOWING: SHOWN}, {(SHOWING, "../../../enterprise/a.rs"): "a case"}, []),
     ("the same path in another file", {SHOWING: SHOWN, "crates/y/src/lib.rs": SHOWN}, {(SHOWING, "../../../enterprise/a.rs"): "a case"},
      [("crates/y/src/lib.rs", DEPENDS)]),
     ("another path in the file that is named", {SHOWING: SHOWN + 'include!("../../../enterprise/b.rs");\n'},
      {(SHOWING, "../../../enterprise/a.rs"): "a case"}, [(SHOWING, DEPENDS)]),
-    ("a SHOWS entry whose file no longer shows it", {SHOWING: "const CASE: &str = \"\";\n"},
+    ("a SHOWS entry whose file no longer shows it", {SHOWING: f'// {APACHE}\nconst CASE: &str = "";\n'},
      {(SHOWING, "../../../enterprise/a.rs"): "a case"}, [(SHOWING, SHOWS_STALE)]),
     ("a SHOWS entry whose file is gone", {}, {("crates/gone.rs", "../../enterprise/a.rs"): "a case"}, [("crates/gone.rs", SHOWS_STALE)]),
 ]
@@ -435,13 +480,16 @@ def report(what, ok, said=""):
 
 def checkout(scratch, changes):
     root = tempfile.mkdtemp(dir=scratch)
-    for path, text in {**BASE, **changes}.items():
-        if text is None:
+    for path, fixture in {**BASE, **changes}.items():
+        if fixture is None:
             continue
         full = os.path.join(root, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w", newline="") as f:
-            f.write(text)
+        if isinstance(fixture, Path):
+            os.symlink(fixture, full)
+        else:
+            with open(full, "w", newline="") as f:
+                f.write(fixture)
     subprocess.run(["git", "init", "-q", root], check=True, env=GIT_ENV)
     subprocess.run(["git", "-C", root, "add", "-A"], check=True, env=GIT_ENV)
     return root

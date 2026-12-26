@@ -8,16 +8,8 @@
 //! Whoever owns a kind of record here writes it with the payload that is
 //! declared here for it, in the scope of the athanor the thing is of. A home
 //! is built with a consumer once every kind it hears has an owner that emits
-//! it.
-
-#![cfg_attr(
-    not(feature = "testkit"),
-    expect(
-        dead_code,
-        reason = "these two join the home's consumers with the first domain that owes one of the \
-                  records they wait for: no home is built with a consumer of what nobody emits"
-    )
-)]
+//! it: `sanctum.entry` is one of every home's, and `sanctum.run` joins them
+//! with the first domain that owes a record of work that ended.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -44,11 +36,15 @@ pub const PROGRAM_SESSION_ENDED: RecordKind = RecordKind::new("opus.session.ende
 /// Owed when a turn has ended.
 pub const TURN_ENDED: RecordKind = RecordKind::new("aqua.turn.ended");
 
-/// What an `ENTRY_ACTIVATED` record says.
+/// What an `ENTRY_ACTIVATED` record says. A record that says anything else
+/// is not read as one that says less.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EntryActivated {
     /// At the version that is active from here on.
     pub entry: EntryRef,
+    /// Its manifest.
+    pub manifest: Digest,
     /// The manifest of the version that was active until here. None for an
     /// entry's first.
     pub replaced: Option<Digest>,
@@ -56,6 +52,7 @@ pub struct EntryActivated {
 
 /// What an `ENTRY_REMOVED` record says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EntryRemoved {
     pub entry: EntryRef,
     /// The manifest of every version of it that was ever active there.
@@ -139,7 +136,9 @@ impl Consumer for EntryChanges {
             return Ok(Reaction::Done);
         };
         let (entry, over) = if record.is(ENTRY_ACTIVATED) {
-            let EntryActivated { entry, replaced } = record.read()?;
+            let EntryActivated {
+                entry, replaced, ..
+            } = record.read()?;
             let over = self.over(tx, record, &entry, replaced)?;
             (entry, over)
         } else {
@@ -165,8 +164,22 @@ impl Consumer for EntryChanges {
 /// ended, and leaves the ones that were left for their person. What was
 /// disclosed to it is read by nobody any more, so a replaced credential's
 /// envelope goes with the last disclosure that was of it.
+#[cfg_attr(
+    not(feature = "testkit"),
+    expect(
+        dead_code,
+        reason = "no home is built with a consumer of what nobody emits"
+    )
+)]
 pub(crate) struct EndedWork(Arc<Core>);
 
+#[cfg_attr(
+    not(feature = "testkit"),
+    expect(
+        dead_code,
+        reason = "no home is built with a consumer of what nobody emits"
+    )
+)]
 impl EndedWork {
     pub(crate) fn of(sanctum: &Sanctum) -> Self {
         Self(sanctum.core.clone())

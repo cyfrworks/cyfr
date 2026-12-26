@@ -8,6 +8,7 @@
 !Cargo.lock
 !contracts/
 !crates/
+!wit/
 !web/prism/
 !seed/
 !LICENSE

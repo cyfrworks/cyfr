@@ -1,0 +1,716 @@
+{
+  "at": {
+    "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+    "origin": "https://home.example",
+    "sdk": "/_k/3f9a0c.js"
+  },
+  "comment": "What a tincture's frame is held to and what it may ask, for each tincture CYFR ships, as Compendium's rules derive it from the tincture's own manifest (crates/compendium/src/tincture/rules.rs, whose test writes this file: FRAME_POLICY=write cargo test -p compendium --lib frame_policy). Read by Compendium's rules, by Emissary's frame router and by Prism's kernel. served is every kind of file a frame is served, by its extension, with its content type: any other file is none. at is where the frame of each policy is: the home's origin, the frame's id and the path of the SDK's script. tinctures are each one's policy at that place: entry and manifest name the version, page is the file its frame opens with, canvas whether it draws a thread, sandbox the iframe's attribute, content_security_policy and connection_allowlist the two headers its files are served under, and asks are things its page may ask and refused some it may not, each by the member of the SDK it asks with and, where it names something, what it names. Every one is of a frame that is shown. What is within it is not permitted by it: the Gate and the cards decide that.",
+  "served": {
+    "css": "text/css; charset=utf-8",
+    "gif": "image/gif",
+    "html": "text/html; charset=utf-8",
+    "ico": "image/x-icon",
+    "jpeg": "image/jpeg",
+    "jpg": "image/jpeg",
+    "js": "text/javascript; charset=utf-8",
+    "json": "application/json",
+    "mjs": "text/javascript; charset=utf-8",
+    "png": "image/png",
+    "svg": "image/svg+xml",
+    "webp": "image/webp",
+    "woff": "font/woff",
+    "woff2": "font/woff2"
+  },
+  "tinctures": [
+    {
+      "asks": [
+        {
+          "member": "stream",
+          "names": "frame.state"
+        },
+        {
+          "member": "stream",
+          "names": "frame.told"
+        },
+        {
+          "member": "stream",
+          "names": "cards.changes"
+        },
+        {
+          "member": "stream",
+          "names": "runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedules.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedule_runs.changes"
+        },
+        {
+          "member": "put"
+        },
+        {
+          "member": "tell"
+        },
+        {
+          "member": "card",
+          "names": "answer.words"
+        },
+        {
+          "member": "card",
+          "names": "dismiss"
+        },
+        {
+          "member": "card",
+          "names": "change.words"
+        },
+        {
+          "member": "prefs"
+        },
+        {
+          "member": "open",
+          "names": "thread"
+        },
+        {
+          "member": "openLink"
+        },
+        {
+          "member": "settings"
+        },
+        {
+          "member": "show"
+        },
+        {
+          "member": "credential"
+        },
+        {
+          "member": "ready"
+        },
+        {
+          "member": "title"
+        },
+        {
+          "member": "close"
+        },
+        {
+          "member": "on"
+        }
+      ],
+      "canvas": true,
+      "connection_allowlist": "(response-origin)",
+      "content_security_policy": "default-src 'none'; script-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ https://home.example/_k/3f9a0c.js; style-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; img-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ data: blob:; font-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts",
+      "entry": "t:local.canvas:0.15.6",
+      "manifest": "sha256:00ef0fa11bcb8f9eba39e7153fc0892d440b38a489b65456d53401c5ee7f23be",
+      "page": "dist/index.html",
+      "refused": [
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.4"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.5"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.openai:2.0.3"
+        },
+        {
+          "member": "action",
+          "names": "refresh"
+        },
+        {
+          "member": "stream",
+          "names": "attention.changes"
+        },
+        {
+          "member": "stream",
+          "names": "system.cards"
+        },
+        {
+          "member": "card",
+          "names": "change.params"
+        },
+        {
+          "member": "card",
+          "names": "erase"
+        },
+        {
+          "member": "request",
+          "names": "schedule.create"
+        },
+        {
+          "member": "request",
+          "names": "system.settle"
+        },
+        {
+          "member": "request",
+          "names": "vault.put"
+        },
+        {
+          "member": "open",
+          "names": "url"
+        }
+      ],
+      "sandbox": "allow-scripts"
+    },
+    {
+      "asks": [
+        {
+          "member": "stream",
+          "names": "frame.state"
+        },
+        {
+          "member": "stream",
+          "names": "frame.told"
+        },
+        {
+          "member": "stream",
+          "names": "cards.changes"
+        },
+        {
+          "member": "put"
+        },
+        {
+          "member": "tell"
+        },
+        {
+          "member": "card",
+          "names": "answer.words"
+        },
+        {
+          "member": "card",
+          "names": "dismiss"
+        },
+        {
+          "member": "card",
+          "names": "change.words"
+        },
+        {
+          "member": "card",
+          "names": "change.params"
+        },
+        {
+          "member": "open",
+          "names": "thread"
+        },
+        {
+          "member": "openLink"
+        },
+        {
+          "member": "settings"
+        },
+        {
+          "member": "show"
+        },
+        {
+          "member": "credential"
+        },
+        {
+          "member": "ready"
+        },
+        {
+          "member": "title"
+        },
+        {
+          "member": "close"
+        },
+        {
+          "member": "on"
+        }
+      ],
+      "canvas": true,
+      "connection_allowlist": "(response-origin)",
+      "content_security_policy": "default-src 'none'; script-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ https://home.example/_k/3f9a0c.js; style-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; img-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ data: blob:; font-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts",
+      "entry": "t:local.kanban:1.4.1",
+      "manifest": "sha256:b966a618fe86dff548bcc9de92a5fa3c5ccb8d59f084e22fb58216aae2278d60",
+      "page": "dist/index.html",
+      "refused": [
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.4"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.5"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.openai:2.0.3"
+        },
+        {
+          "member": "action",
+          "names": "refresh"
+        },
+        {
+          "member": "stream",
+          "names": "attention.changes"
+        },
+        {
+          "member": "stream",
+          "names": "runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedules.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedule_runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "system.cards"
+        },
+        {
+          "member": "card",
+          "names": "erase"
+        },
+        {
+          "member": "prefs"
+        },
+        {
+          "member": "request",
+          "names": "schedule.create"
+        },
+        {
+          "member": "request",
+          "names": "system.settle"
+        },
+        {
+          "member": "request",
+          "names": "vault.put"
+        },
+        {
+          "member": "open",
+          "names": "url"
+        }
+      ],
+      "sandbox": "allow-scripts"
+    },
+    {
+      "asks": [
+        {
+          "member": "stream",
+          "names": "frame.state"
+        },
+        {
+          "member": "stream",
+          "names": "frame.told"
+        },
+        {
+          "member": "stream",
+          "names": "cards.changes"
+        },
+        {
+          "member": "stream",
+          "names": "attention.changes"
+        },
+        {
+          "member": "put"
+        },
+        {
+          "member": "tell"
+        },
+        {
+          "member": "card",
+          "names": "answer.words"
+        },
+        {
+          "member": "card",
+          "names": "dismiss"
+        },
+        {
+          "member": "card",
+          "names": "change.words"
+        },
+        {
+          "member": "open",
+          "names": "thread"
+        },
+        {
+          "member": "openLink"
+        },
+        {
+          "member": "settings"
+        },
+        {
+          "member": "show"
+        },
+        {
+          "member": "credential"
+        },
+        {
+          "member": "ready"
+        },
+        {
+          "member": "title"
+        },
+        {
+          "member": "close"
+        },
+        {
+          "member": "on"
+        }
+      ],
+      "canvas": true,
+      "connection_allowlist": "(response-origin)",
+      "content_security_policy": "default-src 'none'; script-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ https://home.example/_k/3f9a0c.js; style-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; img-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ data: blob:; font-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts",
+      "entry": "t:local.overview:2.0.2",
+      "manifest": "sha256:d6306f259bf8b2f1e0e81f1d79145e33cfd5a31fb0fde2aa6ddb308c8636370c",
+      "page": "dist/index.html",
+      "refused": [
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.4"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.5"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.openai:2.0.3"
+        },
+        {
+          "member": "action",
+          "names": "refresh"
+        },
+        {
+          "member": "stream",
+          "names": "runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedules.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedule_runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "system.cards"
+        },
+        {
+          "member": "card",
+          "names": "change.params"
+        },
+        {
+          "member": "card",
+          "names": "erase"
+        },
+        {
+          "member": "prefs"
+        },
+        {
+          "member": "request",
+          "names": "schedule.create"
+        },
+        {
+          "member": "request",
+          "names": "system.settle"
+        },
+        {
+          "member": "request",
+          "names": "vault.put"
+        },
+        {
+          "member": "open",
+          "names": "url"
+        }
+      ],
+      "sandbox": "allow-scripts"
+    },
+    {
+      "asks": [
+        {
+          "member": "stream",
+          "names": "frame.state"
+        },
+        {
+          "member": "stream",
+          "names": "frame.told"
+        },
+        {
+          "member": "stream",
+          "names": "cards.changes"
+        },
+        {
+          "member": "put"
+        },
+        {
+          "member": "tell"
+        },
+        {
+          "member": "card",
+          "names": "answer.words"
+        },
+        {
+          "member": "card",
+          "names": "dismiss"
+        },
+        {
+          "member": "card",
+          "names": "change.words"
+        },
+        {
+          "member": "open",
+          "names": "thread"
+        },
+        {
+          "member": "openLink"
+        },
+        {
+          "member": "settings"
+        },
+        {
+          "member": "show"
+        },
+        {
+          "member": "credential"
+        },
+        {
+          "member": "ready"
+        },
+        {
+          "member": "title"
+        },
+        {
+          "member": "close"
+        },
+        {
+          "member": "on"
+        }
+      ],
+      "canvas": true,
+      "connection_allowlist": "(response-origin)",
+      "content_security_policy": "default-src 'none'; script-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ https://home.example/_k/3f9a0c.js; style-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; img-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ data: blob:; font-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts",
+      "entry": "t:local.village:1.4.1",
+      "manifest": "sha256:a667957a146f0d0869ba38a82c0ca0422374cb4f322770b0d424533060e72fab",
+      "page": "dist/index.html",
+      "refused": [
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.4"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.5"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.openai:2.0.3"
+        },
+        {
+          "member": "action",
+          "names": "refresh"
+        },
+        {
+          "member": "stream",
+          "names": "attention.changes"
+        },
+        {
+          "member": "stream",
+          "names": "runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedules.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedule_runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "system.cards"
+        },
+        {
+          "member": "card",
+          "names": "change.params"
+        },
+        {
+          "member": "card",
+          "names": "erase"
+        },
+        {
+          "member": "prefs"
+        },
+        {
+          "member": "request",
+          "names": "schedule.create"
+        },
+        {
+          "member": "request",
+          "names": "system.settle"
+        },
+        {
+          "member": "request",
+          "names": "vault.put"
+        },
+        {
+          "member": "open",
+          "names": "url"
+        }
+      ],
+      "sandbox": "allow-scripts"
+    },
+    {
+      "asks": [
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.4"
+        },
+        {
+          "member": "stream",
+          "names": "frame.state"
+        },
+        {
+          "member": "stream",
+          "names": "frame.told"
+        },
+        {
+          "member": "put"
+        },
+        {
+          "member": "tell"
+        },
+        {
+          "member": "open",
+          "names": "thread"
+        },
+        {
+          "member": "openLink"
+        },
+        {
+          "member": "settings"
+        },
+        {
+          "member": "show"
+        },
+        {
+          "member": "credential"
+        },
+        {
+          "member": "ready"
+        },
+        {
+          "member": "title"
+        },
+        {
+          "member": "close"
+        },
+        {
+          "member": "on"
+        }
+      ],
+      "canvas": false,
+      "connection_allowlist": "(response-origin)",
+      "content_security_policy": "default-src 'none'; script-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ https://home.example/_k/3f9a0c.js; style-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; img-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/ data: blob:; font-src https://home.example/_t/frm_01a09fee-045b-770b-b745-a62792bb8798/; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts",
+      "entry": "t:local.weather-lookup:0.5.0",
+      "manifest": "sha256:74a5a885f4be38b213ecca2554311940960fbdf94a7f2da9ca5b69cbda2f4ae9",
+      "page": "index.html",
+      "refused": [
+        {
+          "member": "invoke",
+          "names": "r:local.http:2.0.5"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.http"
+        },
+        {
+          "member": "invoke",
+          "names": "r:local.openai:2.0.3"
+        },
+        {
+          "member": "action",
+          "names": "refresh"
+        },
+        {
+          "member": "stream",
+          "names": "cards.changes"
+        },
+        {
+          "member": "stream",
+          "names": "attention.changes"
+        },
+        {
+          "member": "stream",
+          "names": "runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedules.changes"
+        },
+        {
+          "member": "stream",
+          "names": "schedule_runs.changes"
+        },
+        {
+          "member": "stream",
+          "names": "system.cards"
+        },
+        {
+          "member": "card",
+          "names": "answer.words"
+        },
+        {
+          "member": "card",
+          "names": "dismiss"
+        },
+        {
+          "member": "card",
+          "names": "change.words"
+        },
+        {
+          "member": "card",
+          "names": "change.params"
+        },
+        {
+          "member": "card",
+          "names": "erase"
+        },
+        {
+          "member": "prefs"
+        },
+        {
+          "member": "request",
+          "names": "schedule.create"
+        },
+        {
+          "member": "request",
+          "names": "system.settle"
+        },
+        {
+          "member": "request",
+          "names": "vault.put"
+        },
+        {
+          "member": "open",
+          "names": "url"
+        }
+      ],
+      "sandbox": "allow-scripts"
+    }
+  ]
+}

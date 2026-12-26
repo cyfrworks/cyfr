@@ -356,12 +356,18 @@ fn a_scope_is_reached_by_what_its_row_needs() {
     assert_eq!(refusals, 8);
 
     // SECURITY.md §2.2: the door, invitations and the home's settings are
-    // its administrators', and so is erasing what someone who was removed
-    // left behind. Every operation of them is of the home's scope, and no
-    // other is.
+    // its administrators', and so are erasing what someone who was removed
+    // left behind and the registries of whoever chose none. Every operation
+    // of them is of the home's scope, and no other of Sanctum's is.
     assert_eq!(
         words(&written()["administered"]),
-        ["athanor.erase", "door", "invitation", "settings"]
+        [
+            "athanor.erase",
+            "door",
+            "invitation",
+            "registry.defaults",
+            "settings"
+        ]
     );
     for decl in own_operations() {
         let name = decl.name.as_str();

@@ -349,10 +349,9 @@ impl Opus {
             if args.input.value().as_object().is_none() {
                 return Err(NOT_ARGUMENTS);
             }
-            let entries = compendium.entries();
-            let runnable = entries.runnable(&athanor, &args.entry)?;
-            let reagent = entries.artifact(&athanor, runnable.artifact.digest)?;
-            if !crate::host::deliverable(reagent.len()) {
+            let runnable = compendium.entries().runnable(&athanor, &args.entry)?;
+            let bytes = usize::try_from(runnable.artifact.size);
+            if !bytes.is_ok_and(crate::host::deliverable) {
                 return Err(UNDELIVERABLE);
             }
             // The standing it was started by answers for it for as long as
@@ -585,8 +584,6 @@ async fn tend(store: &Store, locus: &LocusClient, unreached: &mut Option<RunId>)
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use compendium::testkit::FakeBuilds;
     use compendium::{Compendium, Shipped};
     use prima::locus::worker::Root;
@@ -618,13 +615,8 @@ mod tests {
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         let (compendium, store) = (Arc::new(compendium), sanctum.store().clone());
-        let filling = compendium.clone();
-        let filled = store.write(Lane::Normal, move |tx| {
-            let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed");
-            let grant = arca::testkit::athanor(tx, athanor_of(me));
-            let athanor = tx.athanor(&grant);
-            filling.seed().fill(&athanor, &Shipped::all(&seed)?)
-        });
+        let shipped = Shipped::all(&compendium::testkit::seed_folder()).unwrap();
+        let filled = compendium::testkit::fill(&compendium, athanor_of(me), &shipped);
         filled.await.unwrap();
         // Nothing listens there, so that each run ends as it is started. Its
         // row stays.

@@ -114,6 +114,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
     .consuming(&[
         <frame_requests::FrameCalls as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
+        <consumers::EntryChanges as arca::Consumer>::SPEC,
     ]);
 
 /// What every part of Sanctum reads and mints with.
@@ -377,6 +378,7 @@ impl Sanctum {
         self.consumes(purge::Purge {
             core: self.core.clone(),
         });
+        self.consumes(consumers::EntryChanges::of(self));
         let core = self.core.clone();
         let sweeps = move |token| -> BoxFuture<'static, Exit> {
             Box::pin(purge::sweeps(core.clone(), token))

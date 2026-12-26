@@ -19,6 +19,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY contracts/ contracts/
 COPY crates/ crates/
+COPY wit/ wit/
 # The target is named, so that what runs in the build itself, a macro or a
 # build script, is not linked as the programs are. One that is not static
 # names the loader it needs, and is refused here.

@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
+#[path = "lane/verdicts.rs"]
+mod verdicts;
+
 const MESSAGE: &str = r##"# SPDX-License-Identifier: Apache-2.0
 family: message
 owner: aqua
@@ -302,6 +305,41 @@ fn an_edit_of_aqua_is_fast_until_it_reaches_for_more() {
             "fortress\n",
         ),
         (
+            "call-seat",
+            lib,
+            "//! Aqua.",
+            "fn f() { call.seat(tx, thread) }",
+            "fortress\n",
+        ),
+        (
+            "raw-seat",
+            lib,
+            "//! Aqua.",
+            "fn f() { caller .\n    r#seat (tx, thread) }",
+            "fortress\n",
+        ),
+        (
+            "seat-count",
+            lib,
+            "//! Aqua.",
+            "fn f() { thread.seat_count() }",
+            "fast\n",
+        ),
+        (
+            "line-kind",
+            lib,
+            "//! Aqua.",
+            "use prima::r#LineKind;",
+            "fortress\n",
+        ),
+        (
+            "feature-table",
+            manifest,
+            "name = \"aqua\"",
+            "name = \"aqua\"\n[features]\ndefault = [\"extra\"]\nextra = []",
+            "fortress\n",
+        ),
+        (
             "about",
             manifest,
             "name = \"aqua\"",
@@ -344,6 +382,91 @@ fn an_edit_of_aqua_is_fast_until_it_reaches_for_more() {
         let (lane, why) = repository.lane();
         assert_eq!(lane, expected, "{name}: {why}");
     }
+}
+
+#[test]
+fn seat_tokens_promote_a_change_to_fortress() {
+    let file = "crates/aqua/src/lib.rs";
+    for (name, source, lane) in [
+        (
+            "qualified-seat",
+            "fn f() { Admitted::seat(tx) }",
+            "fortress\n",
+        ),
+        ("seat-function", "fn f() { other::seat(tx); }", "fortress\n"),
+        (
+            "seat-execution",
+            "fn f() { call.seat_execution(tx); }",
+            "fortress\n",
+        ),
+        (
+            "commented-seat",
+            "fn f() { call . /* checked here */ seat(tx); }",
+            "fortress\n",
+        ),
+        (
+            "macro-seat",
+            "macro_rules! check { () => { seat(tx) } }",
+            "fortress\n",
+        ),
+        ("seat-in-comment", "// Admitted::seat(tx);", "fast\n"),
+        (
+            "seat-in-string",
+            "const EXAMPLE: &str = \"call.seat(tx)\";",
+            "fast\n",
+        ),
+    ] {
+        let repository = Repository::new(name);
+        repository.write(file, source);
+        let (actual, why) = repository.lane();
+        assert_eq!(actual, lane, "{name}: {why}");
+    }
+}
+
+#[test]
+fn changing_only_the_qualifier_of_a_seat_call_is_fortress() {
+    let repository = Repository::new("seat-qualifier");
+    let file = "crates/aqua/src/lib.rs";
+    repository.write(file, "fn f() {\n    let check =\n        seat(tx);\n}\n");
+    repository.commit();
+    repository.git(&["branch", "-f", "main", "HEAD"]);
+    repository.edit(
+        file,
+        "let check =\n",
+        "let check = call. // check the caller\n",
+    );
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n", "{why}");
+}
+
+#[test]
+fn custom_build_script_selection_and_content_are_fortress() {
+    let repository = Repository::new("custom-build");
+    let manifest = "crates/aqua/Cargo.toml";
+    let file = "crates/aqua/tools/prepare.rs";
+    repository.write(file, "fn main() {}\n");
+    repository.commit();
+    repository.git(&["branch", "-f", "main", "HEAD"]);
+    repository.edit(
+        manifest,
+        "name = \"aqua\"",
+        "name = \"aqua\"\nbuild = \"tools/prepare.rs\"",
+    );
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n", "{why}");
+    assert!(why.contains("the Cargo build script changed"), "{why}");
+
+    repository.commit();
+    repository.git(&["branch", "-f", "main", "HEAD"]);
+    repository.write(
+        file,
+        "fn main() { println!(\"cargo::rerun-if-changed=prepare.rs\"); }\n",
+    );
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n", "{why}");
+    assert!(why.contains(&format!("{file}: a build script")), "{why}");
+    std::fs::remove_file(repository.0.join(file)).unwrap();
+    assert_eq!(repository.lane().0, "fortress\n");
 }
 
 #[test]

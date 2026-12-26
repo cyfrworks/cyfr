@@ -1446,14 +1446,14 @@ fn every_rule_has_a_violation_planted() {
             "the kernel alone sends this: it needs kernel_only: true",
             "this is signed for: fresh needs its row of the confirmation table",
             "fresh names a row, and contracts/authority.json signs this for under none",
-            "its family is the home's own to administer: it needs scope: home",
+            "it is the home's own to administer: it needs scope: home",
         ]
     );
     assert_eq!(
         OF_NAMED_STREAMS.map(|(why, _)| why),
         [
             "the kernel alone reads this: it needs kernel_only: true",
-            "its family is the home's own to administer: it needs scope: home",
+            "it is the home's own to administer: it needs scope: home",
         ]
     );
 }
@@ -1462,19 +1462,27 @@ fn every_rule_has_a_violation_planted() {
 /// judged by the card: neither is its owner's to declare otherwise.
 #[test]
 fn what_is_the_homes_own_and_what_settles_a_card_are_declared_so() {
-    let homes = "its family is the home's own to administer: it needs scope: home";
-    for (family, name) in [
-        ("door", "door.deny"),
-        ("door", "door.list"),
-        ("invitation", "invitation.revoke"),
-        ("settings", "settings.update"),
+    let homes = "it is the home's own to administer: it needs scope: home";
+    for (family, owner, name) in [
+        ("door", "sanctum", "door.deny"),
+        ("door", "sanctum", "door.list"),
+        ("invitation", "sanctum", "invitation.revoke"),
+        ("registry", "compendium", "registry.defaults"),
+        ("settings", "sanctum", "settings.update"),
     ] {
         for scope in ["athanor", "none"] {
-            let refused = scoped(scope, (family, "sanctum", name), vec![]);
+            let refused = scoped(scope, (family, owner, name), vec![]);
             assert_eq!(said_of(&refused, name), [homes], "{name} {scope}");
         }
-        assert_eq!(named(family, "sanctum", name, vec![]), "", "{name}");
+        assert_eq!(named(family, owner, name, vec![]), "", "{name}");
     }
+    // The rest of that one's family is each person's own.
+    let own = scoped(
+        "athanor",
+        ("registry", "compendium", "registry.set"),
+        vec![],
+    );
+    assert_eq!(own, "");
     assert_eq!(named("decision", "sanctum", "decision.list", vec![]), "");
     let by_card = "system.settle is judged by its card: it needs reduces_authority: by_card";
     for reduces in [json!(true), json!(false)] {

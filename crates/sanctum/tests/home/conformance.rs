@@ -534,7 +534,7 @@ elsewhere! {
     Send = "message.send", Write, Thread, Any, [External], None;
     Stop = "thread.stop", Write, Athanor, Any, [External], None;
     Run = "run.start", Execute, Athanor, Any, [External, Turn], ENTRY;
-    Show = "frame.open", Write, Athanor, Person, [External], ENTRY;
+    Show = "frame.open", Write, Thread, Person, [External], ENTRY;
 }
 
 const ENTRY: Option<Resource> = Some(Resource {

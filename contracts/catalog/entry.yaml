@@ -1,0 +1,427 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: entry
+owner: compendium
+
+# An entry is a reagent, which runs, or a tincture, which is shown. A stored
+# version of one never changes, and one of its versions at most is active.
+operations:
+  entry.search:
+    summary: The reagents and tinctures you have.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Words of its name or of what it says of itself.
+        text: { type: string, minLength: 1, maxLength: 200 }
+        kind: { $ref: "#/$defs/Kind" }
+        # The last entry of the page before.
+        after: { $ref: "#/$defs/Entry" }
+    answers:
+      entries:
+        type: object
+        additionalProperties: false
+        required: [entries, more]
+        properties:
+          entries:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Found" }
+          more: { type: boolean }
+    words:
+      title: Entries
+
+  # Without a version, the active one is described. With `file`, one file of
+  # the source its person writes; with `log`, what a build said; and with
+  # `functions`, what a reagent does. An answer is within one frame of the
+  # kernel's socket, so what may be longer comes in pieces.
+  entry.inspect:
+    summary: One reagent or tincture, its versions, its source and its last build.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        entry: { $ref: "#/$defs/Entry" }
+        file: { $ref: "#/$defs/Path" }
+        log: { $ref: "#/$defs/BuildId" }
+        # Where a piece of the file or the log begins: the `next` of the one
+        # before.
+        from: { type: integer, minimum: 0, maximum: 1048576 }
+        # The last file of the source's page before.
+        after: { $ref: "#/$defs/Path" }
+        functions: { type: boolean }
+    answers:
+      entry:
+        type: object
+        additionalProperties: false
+        required: [entry, versions]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          origin: { $ref: "#/$defs/Origin" }
+          active: { $ref: "#/$defs/Version" }
+          follows: { $ref: "#/$defs/Follows" }
+          # A later version than the active one, held and not chosen.
+          offered: { $ref: "#/$defs/Version" }
+          # What its person changed of its defaults.
+          changes: { x-document: { maxBytes: 65536 } }
+          described: { $ref: "#/$defs/Described" }
+          # The latest of them, the latest first.
+          versions:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Stored" }
+          source: { $ref: "#/$defs/Source" }
+          build: { $ref: "#/$defs/Build" }
+      file:
+        type: object
+        additionalProperties: false
+        required: [path, revision, content]
+        properties:
+          path: { $ref: "#/$defs/Path" }
+          revision: { $ref: "#/$defs/Revision" }
+          content: { $ref: "#/$defs/Content" }
+          next: { $ref: "#/$defs/Next" }
+      functions:
+        type: object
+        additionalProperties: false
+        required: [version, document]
+        properties:
+          version: { $ref: "#/$defs/Version" }
+          # `functions` of the document.
+          document: { x-document: { maxBytes: 229376 } }
+      log:
+        type: object
+        additionalProperties: false
+        required: [build, text]
+        properties:
+          build: { $ref: "#/$defs/BuildId" }
+          text: { type: string, maxLength: 32768 }
+          next: { $ref: "#/$defs/Next" }
+    words:
+      title: Entry
+      labels:
+        entry: Entry
+        file: File
+        log: Build
+        from: From
+        after: After
+        functions: Functions
+
+  # Asks a registry, with the credential its person keeps for it. Nothing is
+  # stored unless everything that came is what it says it is.
+  entry.pull:
+    summary: Get a version of a reagent or a tincture from a registry.
+    effect: external
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # Without a version, the latest release the registry has.
+        entry: { $ref: "#/$defs/Entry" }
+        # Another registry than the one its namespace comes from.
+        registry: { $ref: "#/$defs/Address" }
+    answers:
+      pulled:
+        type: object
+        additionalProperties: false
+        required: [entry, registry, digest, signed]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          registry: { $ref: "#/$defs/Address" }
+          digest: { $ref: "#/$defs/Digest" }
+          # Whether its namespace's signer signed it.
+          signed: { type: boolean }
+    words:
+      title: Get this
+      sentence: It is stored and does not run until you choose it.
+      labels: { entry: Entry, registry: Registry }
+
+  # The first asking pushes nothing: it says what would be public, where, and
+  # whether the namespace has to sign it. The same with `public` publishes it.
+  entry.publish:
+    summary: Make a version you built public in a registry.
+    effect: external
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # At its version.
+        entry: { $ref: "#/$defs/Entry" }
+        registry: { $ref: "#/$defs/Address" }
+        public: { type: boolean }
+        # With `public`: what the first asking answered, and what is to be
+        # published. A release that is another by now is not.
+        digest: { $ref: "#/$defs/Digest" }
+        # A Sigstore bundle over the digest the first asking named.
+        signature: { type: string, minLength: 2, maxLength: 65536 }
+    answers:
+      unpublished:
+        type: object
+        additionalProperties: false
+        required: [entry, registry, digest, notice, to_sign]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          registry: { $ref: "#/$defs/Address" }
+          digest: { $ref: "#/$defs/Digest" }
+          notice: { type: string, minLength: 1, maxLength: 300 }
+          to_sign: { type: boolean }
+      published:
+        type: object
+        additionalProperties: false
+        required: [entry, registry, digest]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          registry: { $ref: "#/$defs/Address" }
+          digest: { $ref: "#/$defs/Digest" }
+    words:
+      title: Publish this
+      sentence: Anyone can get it from the registry, and what they got cannot be taken back.
+      labels: { entry: Entry, registry: Registry, public: Public, digest: Digest }
+
+  entry.activate:
+    summary: Choose the version of a reagent or a tincture that runs.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # At its version.
+        entry: { $ref: "#/$defs/Entry" }
+        # Its defaults as they are to be from here on, in this version and
+        # every later one. Left out, what was changed before stays; an empty
+        # object goes back to what ships.
+        changes: { x-document: { maxBytes: 65536 } }
+    answers:
+      activated:
+        type: object
+        additionalProperties: false
+        required: [entry, revision]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          revision: { $ref: "#/$defs/Revision" }
+    words:
+      title: Use this version
+      labels: { entry: Entry, changes: Changed defaults }
+
+  entry.remove:
+    summary: Remove a reagent or a tincture and every version of it.
+    effect: destructive
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # Without a version: all of it goes.
+        entry: { $ref: "#/$defs/Entry" }
+    answers:
+      removed:
+        type: object
+        additionalProperties: false
+        required: [entry]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+    words:
+      title: Remove this
+      sentence: Its versions, its source and what it kept are gone for good.
+      labels: { entry: Entry }
+
+  # A version of one's own under another name, and for a tincture the source
+  # to change it by.
+  entry.fork:
+    summary: Make a reagent or a tincture of your own from one you have.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry, into]
+      properties:
+        entry: { $ref: "#/$defs/Entry" }
+        # What yours is called, without a version.
+        into: { $ref: "#/$defs/Entry" }
+    answers:
+      forked:
+        type: object
+        additionalProperties: false
+        required: [entry]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          source: { $ref: "#/$defs/Revision" }
+    words:
+      title: Make your own
+      labels: { entry: From, into: Yours }
+
+$defs:
+  Entry:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["t:local.weather-lookup:0.5.0"]
+  BuildId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  Kind: { type: string, enum: [reagent, tincture] }
+  Origin: { type: string, enum: [seed, built, pulled, forked] }
+  Follows: { type: string, enum: [release, pinned] }
+  Version: { type: string, minLength: 5, maxLength: 64 }
+  Digest: { type: string, minLength: 71, maxLength: 71 }
+  # `https://registry.example`, with a port where it has one of its own.
+  Address: { type: string, minLength: 8, maxLength: 280 }
+  Path: { type: string, minLength: 1, maxLength: 1024 }
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Found:
+    type: object
+    additionalProperties: false
+    required: [entry, origin, description]
+    properties:
+      entry: { $ref: "#/$defs/Entry" }
+      origin: { $ref: "#/$defs/Origin" }
+      description: { type: string, maxLength: 2048 }
+      active: { $ref: "#/$defs/Version" }
+      follows: { $ref: "#/$defs/Follows" }
+  Described:
+    type: object
+    additionalProperties: false
+    required: [version, manifest, digest]
+    properties:
+      version: { $ref: "#/$defs/Version" }
+      manifest: { x-document: { maxBytes: 65536 } }
+      # Of the manifest: what a consent is given to.
+      digest: { $ref: "#/$defs/Digest" }
+  Stored:
+    type: object
+    additionalProperties: false
+    required: [version, digest, origin, stored_at]
+    properties:
+      version: { $ref: "#/$defs/Version" }
+      digest: { $ref: "#/$defs/Digest" }
+      origin: { $ref: "#/$defs/Origin" }
+      stored_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Source:
+    type: object
+    additionalProperties: false
+    required: [revision, files, more]
+    properties:
+      revision: { $ref: "#/$defs/Revision" }
+      files:
+        type: array
+        maxItems: 64
+        items: { $ref: "#/$defs/File" }
+      more: { type: boolean }
+  File:
+    type: object
+    additionalProperties: false
+    required: [path, bytes]
+    properties:
+      path: { $ref: "#/$defs/Path" }
+      bytes: { type: integer, minimum: 0, maximum: 1048576 }
+  Build:
+    type: object
+    additionalProperties: false
+    required: [build, entry, state]
+    properties:
+      build: { $ref: "#/$defs/BuildId" }
+      # The version it makes.
+      entry: { $ref: "#/$defs/Entry" }
+      state: { type: string, enum: [queued, running, built, refused] }
+      # Why there is no version, by its name.
+      reason: { type: string, minLength: 1, maxLength: 64 }
+  # Where the piece after this one begins, when there is one.
+  Next: { type: integer, minimum: 1, maximum: 1048576 }
+  # A piece of a file's, as text where the file is text.
+  Content:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [text]
+        properties: { text: { type: string, maxLength: 32768 } }
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, maxLength: 43692 } }

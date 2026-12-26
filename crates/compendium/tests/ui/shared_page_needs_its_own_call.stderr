@@ -1,0 +1,28 @@
+error[E0277]: the trait bound `EntrySearch: SetsPage` is not satisfied
+  --> tests/ui/shared_page_needs_its_own_call.rs:14:53
+   |
+14 |     let _ = frames.copy_page(tx, PageWriter::Person(call), page, Revision(0));
+   |                                  ------------------ ^^^^ the trait `SetsPage` is not implemented for `EntrySearch`
+   |                                  |
+   |                                  required by a bound introduced by this call
+   |
+note: required by a bound in `compendium::PageWriter::Person`
+  --> src/frames.rs
+   |
+   | pub enum PageWriter<'a, O: SetsPage> {
+   |                            ^^^^^^^^ required by this bound in `compendium::PageWriter::Person`
+...
+   |     Person(&'a Admitted<O>),
+   |
+
+error[E0277]: the trait bound `EntrySearch: SetsPage` is not satisfied
+  --> tests/ui/shared_page_needs_its_own_call.rs:14:34
+   |
+14 |     let _ = frames.copy_page(tx, PageWriter::Person(call), page, Revision(0));
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SetsPage` is not implemented for `EntrySearch`
+   |
+note: required by a bound in `PageWriter`
+  --> src/frames.rs
+   |
+   | pub enum PageWriter<'a, O: SetsPage> {
+   |                            ^^^^^^^^ required by this bound in `PageWriter`

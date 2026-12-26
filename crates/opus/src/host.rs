@@ -500,10 +500,7 @@ impl Opus {
                 None => unread(),
             },
             Callback::FetchArtifact => match read_fetch_artifact(args) {
-                Some(digest) => {
-                    self.answered(move |tx| Self::fetch_artifact(tx, &of, digest))
-                        .await
-                }
+                Some(digest) => self.fetch_artifact(of, digest).await,
                 None => unread(),
             },
             Callback::TakeRate => match read_take_rate(args) {
@@ -628,14 +625,19 @@ impl Opus {
         Ok(Answer::Ok(Value::Object(held.collect())))
     }
 
-    /// The bytes of the reagent the run was admitted with.
-    fn fetch_artifact(tx: &WriteTx<'_>, of: &Of, digest: Digest) -> Step<Answer> {
-        let live = of.live(tx, false)?;
-        if live.runnable(of)?.artifact.digest != digest {
-            return Ok(Answer::refused("not_found"));
+    /// The bytes of the reagent the run was admitted with. They are read once
+    /// the attempt was found to be its runner's, outside its transaction.
+    async fn fetch_artifact(&self, of: Of, digest: Digest) -> Answer {
+        let entries = of.compendium.entries();
+        let named = self.step(move |tx| Ok(of.live(tx, false)?.runnable(&of)?.artifact));
+        match named.await {
+            Ok(artifact) if artifact.digest != digest => Answer::refused("not_found"),
+            Ok(artifact) => match entries.artifact(&artifact).await {
+                Ok(bytes) => Answer::Ok(b64::encode(&bytes).as_str().into()),
+                Err(_) => Answer::refused("unavailable"),
+            },
+            Err(answer) => answer,
         }
-        let bytes = of.compendium.entries().artifact(&live.rows, digest)?;
-        Ok(Answer::Ok(b64::encode(&bytes).as_str().into()))
     }
 
     /// One use of a bucket of the run's rate.

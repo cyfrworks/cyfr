@@ -22,19 +22,19 @@
       "brain_wire": [],
       "browser_frames": [],
       "locus_backends": ["crates/prima", "crates/teller"],
-      "locus_builds": [],
+      "locus_builds": ["crates/compendium"],
       "program_logins": []
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima", "web/prism/sdk"], "files": {
-      "canvas_shape": [],
+      "canvas_shape": ["crates/compendium"],
       "cards_stream": [],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": [],
-      "json_form": ["crates/prima"],
-      "layout": [],
+      "json_form": ["crates/compendium", "crates/prima"],
+      "layout": ["crates/compendium"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
       "prose_links": [],
-      "reagent_features": [],
+      "reagent_features": ["crates/compendium"],
       "tincture_wire": []
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
@@ -45,13 +45,13 @@
       "confirmation_pending": [],
       "device": [],
       "device_cert": [],
-      "device_unlock": [],
+      "device_unlock": ["web/prism/kernel"],
       "directory_wire": ["crates/sanctum", "scripts/v2"],
       "identity": ["crates/prima"],
       "invitation_qr": [],
-      "login_directory": [],
+      "login_directory": ["web/prism/kernel"],
       "recovery_code": [],
-      "registry_wire": [],
+      "registry_wire": ["crates/compendium"],
       "sign_in": ["crates/prima"]
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
@@ -60,7 +60,7 @@
       "link": [],
       "link_code": [],
       "release_manifest": [],
-      "restore_barrier": []
+      "restore_barrier": ["crates/cyfrd"]
     }},
     {"pins": "What an agent speaks", "awaited_by": ["crates/emissary", "crates/prima"], "files": {
       "mcp_wire": ["contracts/gen", "crates/prima"]
@@ -69,6 +69,6 @@
       "operation_contract": []
     }}
   ],
-  "redrawn": ["cards_stream", "login_directory", "operation_contract", "tincture_wire"],
+  "redrawn": ["cards_stream", "operation_contract", "tincture_wire"],
   "beside": ["residue-canary.go"]
 }

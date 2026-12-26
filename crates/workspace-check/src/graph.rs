@@ -4,7 +4,11 @@
 //! Who may depend on whom: ARCHITECTURE §2.2's table, and the crates of
 //! others that one of ours has alone.
 
-use crate::manifest::{Dependency, Kind, Member, Workspace};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+
+use crate::manifest::{self, Dependency, Kind, Member, Workspace};
 
 /// The bridges, one crate a chat platform, share a row.
 const BRIDGES: &str = "crates/bridges/";
@@ -58,21 +62,18 @@ const TABLE: &[Row] = &[
     row(FIXTURE, "crates/cyfr-fixture", ALL_OF_CYFRD),
 ];
 
-/// A package of others, the feature of it that is meant when not all of it
-/// is, and the only crates that may depend on it.
-type Alone = (&'static str, Option<&'static str>, &'static [&'static str]);
-
 /// VERIFICATION §2.1 and arca.md §2: a crate that is slow to build, or that
 /// opens files or sockets, is behind one owner. `cyfrd` holds the pinned
 /// HTTP client, which speaks TLS as the teller does.
-const ALONE: &[Alone] = &[
-    ("rusqlite", None, &["arca"]),
-    ("libsqlite3-sys", None, &["arca"]),
-    ("object_store", None, &["arca"]),
-    ("hyper", Some("server"), &["emissary"]),
-    ("rustls", None, &["teller", "cyfrd"]),
-    ("tokio-rustls", None, &["teller", "cyfrd"]),
+const ALONE: &[(&str, &[&str])] = &[
+    ("rusqlite", &["arca"]),
+    ("libsqlite3-sys", &["arca"]),
+    ("object_store", &["arca"]),
+    ("rustls", &["teller", "cyfrd"]),
+    ("tokio-rustls", &["teller", "cyfrd"]),
 ];
+
+const HYPER_SERVER_OWNER: &str = "emissary";
 
 /// Rules are tested with no runtime under them (VERIFICATION §4.1).
 const WITHOUT_RUNTIME: [&str; 2] = ["prima", "aqua-core"];
@@ -239,20 +240,136 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     if let Some(why) = ungiven(member, dependency) {
         return Some(why);
     }
-    let (package, feature, owners) = ALONE.iter().find(|(package, feature, _)| {
-        dependency.package == *package
-            && feature.is_none_or(|feature| dependency.features.contains(feature))
-    })?;
+    let (package, owners) = ALONE
+        .iter()
+        .find(|(package, _)| dependency.package == *package)?;
     if owners.contains(&&*member.name) {
         return None;
     }
-    let feature = feature
-        .map(|feature| format!("'s {feature}"))
-        .unwrap_or_default();
     let owners = owners.join(" and ");
-    Some(format!(
-        "may not depend on {package}{feature}: {owners} alone may"
-    ))
+    Some(format!("may not depend on {package}: {owners} alone may"))
+}
+
+/// The first workspace crate on each path that activates Hyper's server
+/// owns that request. Cargo's inverse feature tree shows what enables it,
+/// including requests made through other packages or forwarded features.
+pub fn server_ownership(workspace: &Workspace) -> Result<Vec<String>, String> {
+    let lock = manifest::table(&workspace.root, "Cargo.lock")?;
+    let versions: BTreeSet<_> = lock
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|package| package.get("name").and_then(toml::Value::as_str) == Some("hyper"))
+        .filter_map(|package| package.get("version").and_then(toml::Value::as_str))
+        .collect();
+    let root = workspace
+        .root
+        .canonicalize()
+        .map_err(|why| why.to_string())?;
+    let members: BTreeMap<_, _> = workspace
+        .members
+        .iter()
+        .map(|member| {
+            let path = root.join(&member.folder);
+            (member.name.as_str(), format!(" ({})", path.display()))
+        })
+        .collect();
+    let mut owners = BTreeSet::new();
+    for version in versions {
+        let package = format!("hyper@{version}");
+        let tree = cargo(
+            &root,
+            &[
+                "tree",
+                "--locked",
+                "--workspace",
+                "--all-features",
+                "--edges",
+                "features",
+                "--target",
+                "all",
+                "--invert",
+                &package,
+                "--prefix",
+                "depth",
+                "--no-dedupe",
+                "--color",
+                "never",
+            ],
+        )?;
+        collect_server_owners(&tree, &members, &mut owners)?;
+    }
+    owners.remove(HYPER_SERVER_OWNER);
+    Ok(owners
+        .into_iter()
+        .map(|name| {
+            format!("{name} may not depend on hyper's server: {HYPER_SERVER_OWNER} alone may")
+        })
+        .collect())
+}
+
+fn cargo(root: &Path, args: &[&str]) -> Result<String, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|why| format!("could not run cargo {}: {why}", args[0]))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo {} failed: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|why| format!("cargo {}: {why}", args[0]))
+}
+
+fn collect_server_owners<'a>(
+    tree: &str,
+    members: &BTreeMap<&'a str, String>,
+    owners: &mut BTreeSet<&'a str>,
+) -> Result<(), String> {
+    let mut server = false;
+    let mut owner_depth = None;
+    for line in tree.lines().filter(|line| !line.is_empty()) {
+        let label = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let depth = line[..line.len() - label.len()]
+            .parse::<usize>()
+            .map_err(|_| format!("cargo tree did not give a depth for {line}"))?;
+        let label = label.strip_suffix(" (*)").unwrap_or(label);
+        if depth <= 1 {
+            server = depth == 1 && label == r#"hyper feature "server""#;
+            owner_depth = None;
+            continue;
+        }
+        if !server || owner_depth.is_some_and(|owner| depth > owner) {
+            continue;
+        }
+        owner_depth = None;
+        let Some((name, detail)) = label.split_once(' ') else {
+            continue;
+        };
+        let Some((&member, package_path)) = members.get_key_value(name) else {
+            continue;
+        };
+        // --all-features selects every workspace feature on the command line.
+        // Cargo's feature nodes have no package path, unlike its package nodes.
+        let workspace_feature =
+            detail.starts_with("feature ") && detail.ends_with(" (command-line)");
+        if label.ends_with(package_path) || workspace_feature {
+            owners.insert(member);
+            owner_depth = Some(depth);
+        }
+    }
+    Ok(())
+}
+
+/// The dependency feature a member forwards, by its name in that manifest.
+fn forwarded<'a>(dependency: &Dependency, enabled: &'a str) -> Option<&'a str> {
+    let (alias, feature) = enabled.split_once('/')?;
+    (alias.trim_end_matches('?') == dependency.name).then_some(feature)
 }
 
 /// What is wrong with a dependency of a crate of rules, or with the features
@@ -288,9 +405,7 @@ fn ungiven(member: &Member, dependency: &Dependency) -> Option<String> {
     }
     member.features().find_map(|(own, enables)| {
         let turned_on = enables.iter().find_map(|it| {
-            let (name, feature) = it.split_once('/')?;
-            let is_it = name.trim_end_matches('?') == dependency.name;
-            (is_it && !may(feature)).then_some(feature)
+            forwarded(dependency, it).filter(|feature| !may(feature))
         })?;
         Some(format!(
             "may not have {package}'s `{turned_on}`, which its `{own}` turns on: it draws nothing itself"
@@ -459,14 +574,61 @@ mod tests {
             has("emissary", "rustls.workspace = true"),
             ["emissary may not depend on rustls: teller and cyfrd alone may"]
         );
-        let client = "hyper = { workspace = true, features = ['client'] }";
-        let server = "hyper = { workspace = true, features = ['server'] }";
-        assert!(has("teller", client).is_empty());
-        assert!(has("emissary", server).is_empty());
-        assert_eq!(
-            has("teller", server),
-            ["teller may not depend on hyper's server: emissary alone may"]
+    }
+
+    #[test]
+    fn only_the_workspace_crate_that_enables_hyper_server_owns_the_edge() {
+        let scratch = Scratch::new("hyper-server");
+        scratch.write(
+            "Cargo.toml",
+            "[workspace]\nresolver = '3'\nmembers = ['teller', 'emissary', 'cyfrd']\n\
+             exclude = ['hyper', 'hyper-util']\n\
+             [workspace.dependencies]\nhyper = { path = 'hyper', features = ['client'] }\n",
         );
+        let package = |name: &str, rest: &str| {
+            scratch.write(
+                &format!("{name}/Cargo.toml"),
+                &format!("[package]\nname = '{name}'\nversion = '1.0.0'\nedition = '2024'\n{rest}"),
+            );
+            scratch.write(&format!("{name}/src/lib.rs"), "");
+        };
+        package(
+            "hyper",
+            "[features]\nclient = []\nserver = []\nfull = ['client', 'server']\n",
+        );
+        package(
+            "hyper-util",
+            "[dependencies]\nhyper = { path = '../hyper' }\n\
+             [features]\nhttp1 = []\nserver = ['hyper/server']\n",
+        );
+        package(
+            "emissary",
+            "[dependencies]\nhyper = { workspace = true, features = ['server'] }\n",
+        );
+        package(
+            "cyfrd",
+            "[dependencies]\nemissary = { path = '../emissary' }\nhyper.workspace = true\n",
+        );
+        let check = |declaration| {
+            package("teller", declaration);
+            cargo(&scratch.0, &["generate-lockfile", "--offline"]).unwrap();
+            server_ownership(&Workspace::read(&scratch.0).unwrap()).unwrap()
+        };
+        assert!(check("[dependencies]\nhyper.workspace = true\n").is_empty());
+        let why = ["teller may not depend on hyper's server: emissary alone may"];
+        for declaration in [
+            "[build-dependencies]\nhyper = { workspace = true, features = ['full'] }\n",
+            "[dependencies]\nhyper-util = { path = '../hyper-util', features = ['server', 'http1'] }\n",
+            "[target.'cfg(unix)'.dependencies]\n\
+             http = { package = 'hyper-util', path = '../hyper-util', optional = true }\n\
+             [features]\ndefault = ['extra']\nextra = ['dep:http', 'http?/server']\n",
+            "[build-dependencies]\nhyper.workspace = true\n[features]\nextra = ['hyper/server']\n",
+        ] {
+            assert_eq!(check(declaration), why, "{declaration}");
+        }
+        let client =
+            "[dependencies]\nhyper-util = { path = '../hyper-util', features = ['http1'] }\n";
+        assert!(check(client).is_empty());
     }
 
     #[test]

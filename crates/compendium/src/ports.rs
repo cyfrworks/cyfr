@@ -7,12 +7,25 @@
 use arca::AthanorRead;
 use prima::digest::Digest;
 use prima::{EntryRef, Refusal};
-use sanctum::{EntryFacts, FrameFacts};
+use sanctum::{EntryFacts, Execution, ExecutionFences, FrameFacts};
 
-use crate::rows;
+use crate::builds;
+use crate::rows::{self, Held};
+use crate::tincture::rules::FramePolicy;
 
 /// What the Gate asks of an entry.
 pub struct Facts;
+
+/// What the Gate is told a frame of the version may ask for, or none for a
+/// reagent.
+pub(crate) fn frame_facts(held: &Held) -> Option<FrameFacts> {
+    let policy = FramePolicy::of(&held.manifest)?;
+    Some(FrameFacts {
+        manifest: policy.manifest(),
+        invokes: policy.invokes().to_vec(),
+        requests: policy.requests().to_vec(),
+    })
+}
 
 impl EntryFacts for Facts {
     fn manifest(
@@ -20,8 +33,8 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        let version = rows::find(rows, entry)?;
-        Ok(version.map(|version| version.manifest.digest))
+        let held = rows::find(rows, entry)?;
+        Ok(held.map(|held| held.manifest.digest))
     }
 
     fn frame(
@@ -29,14 +42,20 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        let version = rows::find(rows, entry)?;
-        let policy = version.and_then(|version| version.frame_policy());
-        Ok(policy.map(|policy| FrameFacts {
-            manifest: policy.manifest(),
-            invokes: policy.invokes().to_vec(),
-            // No tincture this release ships asks its person for an
-            // operation.
-            requests: Vec::new(),
-        }))
+        Ok(rows::find(rows, entry)?.as_ref().and_then(frame_facts))
+    }
+}
+
+/// Which build orders are open. A build goes on after whoever ordered it has
+/// gone, as an attempt of theirs: its order's id is the attempt's run, and
+/// the opening that runs it its fence.
+pub struct Fences;
+
+impl ExecutionFences for Fences {
+    fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } => builds::is_open(rows, run, attempt),
+            Execution::Turn { .. } => Ok(false),
+        }
     }
 }
