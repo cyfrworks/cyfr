@@ -46,7 +46,7 @@ const SET_BACK_MS: u64 = 1_000;
 const AGAIN_MS: u64 = 30_000;
 /// How many of the times one that was fired is followed by are looked at in
 /// one transaction for the first that was not.
-const LOOKS: usize = 256;
+const LOOKS: usize = 64;
 /// How many runs one transaction stops, and how much of what one that was
 /// ended left it deletes.
 const STOPS: usize = 32;
