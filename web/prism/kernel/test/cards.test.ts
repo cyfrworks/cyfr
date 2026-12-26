@@ -383,6 +383,27 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
   for (const { why, card } of shared.refused) assert.equal(readCard(card), undefined, why);
 });
 
+test("a line that is asked each time offers no answer that would stand, and is answered as any line is", async () => {
+  const shared = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_cards.json", import.meta.url), "utf8"));
+  const [each, ...others] = (shared.shown as { card: Card }[]).map(({ card }) => card).filter((card) => card.line === "operation");
+  assert.ok(each);
+  assert.deepEqual([each.kind, each.state, each.verdicts, others], ["line", "open", ["deny", "allow_once"], []]);
+  const { layer, dialog, button, home, wait } = layered();
+  layer.take(each);
+  // It is a line like any other: what it leaves out is the one answer.
+  assert.equal(dialog.getAttribute("class"), "system line");
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Allow once"]);
+  wait(GUARD_MS);
+  button("Allow once").click();
+  const call = home.sent.at(-1) as Json;
+  assert.deepEqual([call.op, call.args], ["system.settle", { card: each.card, revision: each.revision, verdict: "allow_once" }]);
+  home.say({ t: "ret", id: call.id, ok: { settled: {} } });
+  await settle();
+  // What the same is asked again for is another card, with the same two answers: nothing of the first is kept.
+  layer.take({ ...each, card: line.card });
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Allow once"]);
+});
+
 test("what is no card is not shown", () => {
   const { layer, dialog } = layered();
   for (const item of [
@@ -443,7 +464,7 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   await refused();
 
   // Nor is one a call the tab's storage was made to hold under such a name.
-  const kept = '{"op":"key.create","args":{},"idem":"k2"}';
+  const kept = '{"op":"channel.create","args":{},"idem":"k2"}';
   store.setItem("cyfr.waiting", `{${none.map((name) => `${JSON.stringify(name)}:${kept}`).join(",")}}`);
   await refused();
   // And storage that holds no calls at all holds none.
