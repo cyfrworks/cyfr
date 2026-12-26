@@ -62,8 +62,8 @@
       "release_manifest": [],
       "restore_barrier": ["crates/cyfrd"]
     }},
-    {"pins": "What an agent speaks", "awaited_by": ["crates/emissary", "crates/prima"], "files": {
-      "mcp_wire": ["crates/opus", "crates/prima"]
+    {"pins": "What a tool server speaks", "awaited_by": ["crates/opus"], "files": {
+      "mcp_wire": ["crates/opus"]
     }},
     {"pins": "What the command line is generated from", "awaited_by": [], "files": {
       "operation_contract": []
