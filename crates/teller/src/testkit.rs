@@ -53,6 +53,12 @@ impl Handed {
         Ok(Self(Arc::new(teller)))
     }
 
+    /// Has room for no more than so many bytes to wait to be masked, from the
+    /// first job on.
+    pub fn lets_wait(&self, bytes: usize) {
+        self.0.let_wait(bytes);
+    }
+
     /// Does the one job `stream` brings.
     pub async fn serve(&self, stream: UnixStream) {
         self.0.serve(stream).await;

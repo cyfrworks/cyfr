@@ -30,14 +30,15 @@ impl Teller {
         home.say(Answer::Masking)?;
 
         let mut stream = forms.stream();
-        let mut waiting: VecDeque<Vec<u8>> = VecDeque::new();
+        let mut waiting = VecDeque::new();
         let mut owed = Owed::default();
         let mut left = Vec::new();
         let mut over = None;
         loop {
             home.say_from(&mut left)?;
             if left.is_empty() {
-                if let Some(piece) = waiting.pop_front() {
+                if let Some((piece, _room)) = waiting.pop_front() {
+                    let piece: Vec<u8> = piece;
                     left = stream.push(&piece);
                     entry.response_bytes += left.len() as u64;
                     if let Some(ack) = owed.take(piece.len()) {
@@ -58,7 +59,8 @@ impl Teller {
             match home.turn().await? {
                 Turn::Took(Frame::Data(bytes)) => {
                     entry.request_bytes += bytes.len() as u64;
-                    waiting.push_back(bytes);
+                    let room = self.waits(bytes.len())?;
+                    waiting.push_back((bytes, room));
                 }
                 Turn::Took(Frame::Control(control)) => {
                     if let Control::Flow(flow @ (Flow::End | Flow::Cut)) = *control {

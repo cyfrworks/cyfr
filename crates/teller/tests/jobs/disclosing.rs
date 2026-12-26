@@ -14,6 +14,7 @@ use prima::teller::{
     Recipient, RecipientKey, SessionOwner, TellerRefusal, Variable,
 };
 use prima::{Secret, seal};
+use tokio::io::AsyncWriteExt as _;
 
 use crate::support::{Authority, binding_of, opening};
 use crate::{Client, Rig, run};
@@ -338,6 +339,47 @@ fn a_long_text_is_masked_within_its_credit() {
     });
 }
 
+/// The most masks and sockets there may be at once.
+const SESSIONS: usize = 256;
+
+/// What waits to be masked is bounded for all masks together. One that nobody
+/// reads from goes past it and is over, and the others go on. The room it had
+/// is given back.
+#[test]
+fn a_mask_nobody_reads_from_is_over_before_there_is_no_room_for_the_others() {
+    const FRAMES: usize = 15;
+    run(async {
+        // The teller hangs up in its time on whoever does not read why.
+        tokio::time::pause();
+        let rig = Rig::new(None, &Authority::new());
+        rig.teller.lets_wait(2 * MAX_FRAME_BYTES);
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        for _ in 0..3 {
+            let mut read = mask(&rig, &held).await;
+            let mut unread = mask(&rig, &held).await;
+            for _ in 0..FRAMES {
+                let frame = Frame::Data(vec![b'x'; MAX_FRAME_BYTES]);
+                unread.exchange.pass(End::Home, &frame).unwrap();
+                let frame = frame.write().unwrap();
+                if unread.stream.write_all(&frame).await.is_err() {
+                    break;
+                }
+            }
+            read.say(Frame::Data(b"goes on".to_vec())).await;
+            assert_eq!(piece(&mut read).await, b"goes on");
+            // What it is given back is what had left it by then, and it is cut.
+            let mut heard = 0;
+            while let Some(frame) = unread.hear().await {
+                if let Frame::Data(bytes) = frame {
+                    heard += bytes.len();
+                }
+                let most = (FRAMES - 3) * MAX_FRAME_BYTES;
+                assert!(heard < most, "{heard} bytes were taken");
+            }
+        }
+    });
+}
+
 /// A session stays for as long as its program does, and there is room for
 /// the jobs that end beside as many as there may be.
 #[test]
@@ -346,7 +388,7 @@ fn as_many_masks_as_may_be_open_leave_room_for_every_other_job() {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
         let mut open = Vec::new();
-        for _ in 0..32 {
+        for _ in 0..SESSIONS {
             open.push(mask(&rig, &held).await);
         }
         let one_more = || Job::Mask {
@@ -372,7 +414,7 @@ fn a_mask_ends_with_the_opening_that_asked_for_it() {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
         let mut open = Vec::new();
-        for _ in 0..32 {
+        for _ in 0..SESSIONS {
             open.push(mask(&rig, &held).await);
         }
         rig.open(1).await;

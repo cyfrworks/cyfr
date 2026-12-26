@@ -343,7 +343,7 @@ fn reader() -> Reader {
 }
 
 /// The most masks and sockets a teller has open at once (`teller.md` §3.1).
-const MAX_SESSIONS: usize = 32;
+const MAX_SESSIONS: usize = 256;
 
 #[tokio::test]
 async fn what_was_disclosed_is_masked_wherever_it_is_written() {
