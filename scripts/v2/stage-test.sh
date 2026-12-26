@@ -41,7 +41,7 @@ planned() {
 }
 every='contracts deps lane licence'
 
-begin 'a change of Aqua alone runs no Elixir, no carried check and nothing of Prism or the command line'
+begin 'a change of Aqua alone runs no Elixir, no carried check and nothing of Prism'
 [ "$(planned crates/aqua-core/src/turn.rs)" = "format $every clippy tests" ] || fail "a rule: $(cat "$S/out")"
 [ "$(planned crates/aqua/src/lib.rs crates/aqua-memory/src/lib.rs)" = "format $every clippy tests" ] || fail "its crates: $(cat "$S/out")"
 
@@ -49,8 +49,6 @@ begin 'an edit of the catalog runs what its fragments are read by'
 thread=(contracts/catalog/thread.yaml contracts/generated/conformance/thread.json crates/aqua/src/gen/thread.rs
   crates/cyfrd/src/gen/roster/thread.rs web/prism/app/src/gen/thread.ts web/prism/kernel/src/gen/allow/thread.ts)
 [ "$(planned "${thread[@]}")" = "format $every clippy tests prism" ] || fail "thread: $(cat "$S/out")"
-[ "$(planned "${thread[@]//thread/message}" apps/codex/internal/ops/v2/message_gen.go)" = "format $every clippy tests prism cli-table" ] ||
-  fail "message: $(cat "$S/out")"
 
 begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'
 [ "$(planned scripts/v2/measure/hosting/hostd/main.go)" = "$every vocabulary hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"

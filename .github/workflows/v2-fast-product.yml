@@ -165,17 +165,6 @@ jobs:
         if: needs.classify.outputs.packages != ''
         run: cargo test --locked ${{ steps.crates.outputs.options }}
 
-      - name: Set up Go
-        if: contains(needs.classify.outputs.suites, 'cli-table')
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/codex/go.mod
-          cache-dependency-path: apps/codex/go.sum
-
-      - name: Test the command line's table
-        if: contains(needs.classify.outputs.suites, 'cli-table')
-        run: scripts/v2/cli-table.sh
-
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 

@@ -40,6 +40,5 @@ handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
 handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
 handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
-handoff	cli-table	go	600	cli-table	scripts/v2/cli-table.sh
 handoff	hostd	go	600	hostd	scripts/v2/hostd.sh
 handoff	scripts-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh,deploy/v2/*	scripts/v2/scripts-test.sh

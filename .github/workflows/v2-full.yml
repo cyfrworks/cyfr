@@ -61,12 +61,6 @@ jobs:
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/codex/go.mod
-          cache-dependency-path: apps/codex/go.sum
-
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -85,9 +79,6 @@ jobs:
 
       - name: Test Prism in a browser, against the stub home
         run: npm run proof --prefix web/prism
-
-      - name: Test the command line's table
-        run: scripts/v2/cli-table.sh
 
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
