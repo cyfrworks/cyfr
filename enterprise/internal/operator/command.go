@@ -46,7 +46,7 @@ const Usage = `usage: cyfr-hostd <command> [--root FOLDER]
   node stop                            close every home and end the cyfr-hostd that serves them
   node bar [ID ...]                    hold every home, or these, for a restore
   node unbar [ID ...]                  declare the restore of every home that is held, or of these
-  node parts [--json]                  print the folders a snapshot is made of, while no home can change
+  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes
 
   serve ...                            serve the homes: see cyfr-hostd serve --help
 `
@@ -123,23 +123,39 @@ func Read(args []string) (c Command, root string, err error) {
 			break
 		}
 	}
-	if len(c.Homes) < follows.least || len(c.Homes) > follows.most {
-		return c, "", fmt.Errorf("`%s` is of %s", c.Do, map[bool]string{true: "one home, by its id", false: "no home"}[follows.least == 1])
-	}
-	for _, id := range c.Homes {
-		if !isID.MatchString(id) {
-			return c, "", fmt.Errorf("%q is no home's id", id)
-		}
-	}
 	if follows.address {
 		if c.Host, err = hostOf(address); err != nil {
 			return c, "", err
 		}
 	}
+	if err := c.check(); err != nil {
+		return c, "", err
+	}
 	if !filepath.IsAbs(root) {
 		return c, "", errors.New("--root is a path from the root")
 	}
 	return c, filepath.Clean(root), nil
+}
+
+// check fails unless it is a command there is, of as many homes as that is
+// of, whoever has sent it.
+func (c Command) check() error {
+	follows, known := commands[c.Do]
+	if !known {
+		return fmt.Errorf("there is no command %q", c.Do)
+	}
+	if len(c.Homes) < follows.least || len(c.Homes) > follows.most {
+		return fmt.Errorf("`%s` is of %s", c.Do, map[bool]string{true: "one home, by its id", false: "no home"}[follows.least == 1])
+	}
+	for _, id := range c.Homes {
+		if !isID.MatchString(id) {
+			return fmt.Errorf("%q is no home's id", id)
+		}
+	}
+	if follows.address != (c.Host != "") {
+		return fmt.Errorf("`%s` is of a new home's name, or of none", c.Do)
+	}
+	return nil
 }
 
 // hostOf is the name in a home's address, which is that and https.

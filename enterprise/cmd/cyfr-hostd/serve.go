@@ -12,6 +12,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -48,15 +50,16 @@ type hosting struct {
 	rows *store.Store
 	// made are the certificates that a CA made, or nil.
 	made *route.ACME
-	// loci are the homes' Loci, or nil.
-	loci *locus.Loci
-	says *slog.Logger
+	// loci are the homes' Loci, which end once, with the node.
+	loci  *locus.Loci
+	ends  sync.Once
+	ended error
 }
 
 // opens is the homes under the root, once nothing is left running of them.
 // alone is an operator's command, and not a node that serves.
-func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (h *hosting, err error) {
-	h = &hosting{says: says}
+func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *hosting, err error) {
+	h := new(hosting)
 	if h.rows, err = store.New(databaseOf(o.root)); err != nil {
 		return nil, err
 	}
@@ -65,40 +68,82 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (h *h
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
-	switch {
-	case o.host.OneUser:
-	case alone:
-		// The group this process is in is its operator's, and nothing of a
-		// home's is there, nor is to be.
-		o.host.Groups = cgroup.Find(o.base)
-	default:
-		if o.host.Groups, err = cgroup.Open(""); err != nil {
-			return nil, fmt.Errorf("the homes' processes are to have groups of their own: %w", err)
-		}
-		o.base = o.host.Groups.Base
-	}
 	if o.locus.Image != "" {
-		o.locus.Log = says
 		if err := o.locus.Read(o.profiles); err != nil {
 			return nil, err
 		}
-		if h.loci, err = locus.New(o.locus); err != nil {
-			return nil, err
-		}
-		o.host.Islands = h.loci
 	}
+	// Without an image too: a home may have had a Locus before.
+	o.locus.Log = says
+	if h.loci, err = locus.New(o.locus); err != nil {
+		return nil, err
+	}
+	o.host.Islands = h.loci
 	if o.mode == terminate && o.certificate == "" {
-		h.made = &route.ACME{
-			Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email,
-			Known: func(host string) bool { return h.Node.Has(host) },
-		}
+		h.made = &route.ACME{Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email, Names: h, Log: says}
+	}
+	if err := o.finds(alone); err != nil {
+		return nil, err
 	}
 	h.Node, err = homes.New(ctx, homes.Config{
 		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, MostOpen: o.open,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: o.quiet,
 		Barred: os.Getenv(homes.RestoreBar) != "", Alone: alone, Log: says,
 	})
-	return h, err
+	if err != nil {
+		return nil, err
+	}
+	// Nothing is left where nodes before this one had it, and nobody is to
+	// look there again.
+	for _, tree := range o.host.Earlier {
+		if err := tree.Discard(); err != nil {
+			says.Error("a group that homes were in is there still", "group", tree.Base, "why", err)
+		}
+	}
+	return h, nil
+}
+
+// finds has the homes' processes be in groups: of a node that serves in its
+// own, and those that nodes before it had theirs in be looked at. All are
+// written down before any home is there, and one that is gone is not again.
+func (o *options) finds(alone bool) error {
+	had := o.groups
+	if !alone {
+		before, err := last(o.root)
+		if err != nil {
+			return err
+		}
+		had, o.groups = before.Groups, nil
+	}
+	if !alone && !o.host.OneUser {
+		own, err := cgroup.Open("")
+		if err != nil {
+			return fmt.Errorf("the homes' processes are to have groups of their own: %w", err)
+		}
+		o.host.Groups, o.groups = own, []string{own.Base}
+	}
+	for _, base := range had {
+		if slices.Contains(o.groups, base) && !alone {
+			continue
+		}
+		tree := cgroup.Find(base)
+		if tree == nil {
+			continue
+		}
+		if !alone {
+			o.groups = append(o.groups, base)
+		}
+		// An operator's own group has nothing of a home's, nor is to have.
+		if o.host.Groups == nil {
+			o.host.Groups = tree
+		} else {
+			o.host.Earlier = append(o.host.Earlier, tree)
+		}
+	}
+	if alone {
+		return nil
+	}
+	return o.keep()
 }
 
 // Remove takes the certificate of a home that is gone away with it.
@@ -116,18 +161,20 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 // as long as one of them may take, and a while.
 const settleWithin = time.Minute
 
-// close is the end of it, once the node has stopped. A Locus that is there
-// still is the next node's to end, which finds it.
-func (h *hosting) close() error {
-	if h.loci != nil {
-		within, done := context.WithTimeout(context.Background(), settleWithin)
+// Stop stops the node, and ends every home's Locus once the homes have. One
+// that is there still is an error each time: the next node finds it.
+func (h *hosting) Stop(ctx context.Context) error {
+	err := h.Node.Stop(ctx)
+	h.ends.Do(func() {
+		within, done := context.WithTimeout(ctx, settleWithin)
 		defer done()
-		if err := h.loci.Settle(within); err != nil {
-			h.says.Error("the homes have closed", "why", err)
-		}
-	}
-	return h.rows.Close()
+		h.ended = h.loci.Settle(within)
+	})
+	return errors.Join(err, h.ended)
 }
+
+// close is the end of it, once the node has stopped.
+func (h *hosting) close() error { return h.rows.Close() }
 
 // serve serves the homes under the root until it is told to stop, and then
 // closes them all. listening is told where it does.
@@ -154,9 +201,6 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 			return errors.Join(err, h.Stop(context.Background()))
 		}
 		certificates = h.made
-	}
-	if err := o.keep(); err != nil {
-		return errors.Join(err, h.Stop(context.Background()))
 	}
 	commands, err := operator.Listen(socketOf(o.root))
 	if err != nil {
@@ -239,8 +283,14 @@ func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (
 		return operator.Answer{}, err
 	}
 	answer := operator.Run(ctx, h, databaseOf(root), c)
-	if err := errors.Join(h.Stop(ctx), h.close()); err != nil && answer.Exit == operator.Done {
-		return operator.Answer{}, err
+	// What was done is, and is answered, whatever else goes wrong: a link is
+	// made once. That a Locus of a home's is there still is what is wrong of
+	// ending the node, and of nothing else that is asked for.
+	if err := h.Stop(ctx); err != nil && answer.Exit == operator.Done {
+		answer.Err += operator.Refusal(err).Err
+	}
+	if err := h.close(); err != nil {
+		answer.Err, answer.Exit = answer.Err+operator.Refusal(err).Err, operator.NotDone
 	}
 	return answer, nil
 }

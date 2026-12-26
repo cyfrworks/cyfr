@@ -63,7 +63,12 @@ func (h *Home) listed() Listed {
 // put has nobody open the home, and does something with it then. from are
 // the states it may be in, and in another it is left as it is. Where that may
 // be closed, one that is awake is drained for it, as close does.
-func (h *Home) put(ctx context.Context, from []store.State, do func() error) error {
+func (h *Home) put(ctx context.Context, from []store.State, do func(context.Context) error) error {
+	ctx, done, err := h.node.works(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	h.mu.Lock()
 	for h.aside != nil {
 		aside := h.aside
@@ -71,7 +76,7 @@ func (h *Home) put(ctx context.Context, from []store.State, do func() error) err
 		select {
 		case <-aside:
 		case <-ctx.Done():
-			return ctx.Err()
+			return context.Cause(ctx)
 		}
 		h.mu.Lock()
 	}
@@ -85,13 +90,7 @@ func (h *Home) put(ctx context.Context, from []store.State, do func() error) err
 	}
 	h.aside = make(chan struct{})
 	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		close(h.aside)
-		h.aside = nil
-		h.arrange()
-	}()
+	defer h.back()
 	// How it ended is no matter here, but that it did, and is written down.
 	if err := h.close(ctx, false); err != nil {
 		h.mu.Lock()
@@ -101,7 +100,16 @@ func (h *Home) put(ctx context.Context, from []store.State, do func() error) err
 			return err
 		}
 	}
-	return do()
+	return do(ctx)
+}
+
+// back has the home be anybody's again that somebody had aside.
+func (h *Home) back() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	close(h.aside)
+	h.aside = nil
+	h.arrange()
 }
 
 // move moves the home, which an operator has, for the event.
@@ -120,7 +128,7 @@ func (n *Node) SetupLink(ctx context.Context, id string) (link string, err error
 	if err != nil {
 		return "", err
 	}
-	err = home.put(ctx, []store.State{store.Closed}, func() error {
+	err = home.put(ctx, []store.State{store.Closed}, func(ctx context.Context) error {
 		link, err = n.Machine.SetupLink(ctx, home.row)
 		return err
 	})
@@ -141,10 +149,13 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	if awake {
 		return errors.New("the home is not closed")
 	}
-	err = home.put(ctx, []store.State{store.Closed, store.Removed}, func() error {
+	return home.put(ctx, []store.State{store.Closed, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
-		removed := home.state == store.Removed
+		removed, leased := home.state == store.Removed, time.Until(home.leased)
 		home.mu.Unlock()
+		if leased > 0 {
+			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
+		}
 		if !removed {
 			if err := home.move(Deleted); err != nil {
 				return err
@@ -155,21 +166,11 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 			delete(n.byHost, home.row.Host)
 		}
 		n.mu.Unlock()
-		if err := n.Machine.Unmake(ctx, home.row); err != nil {
+		if err := n.discard(ctx, home); err != nil {
 			return fmt.Errorf("the home is removed, and not all of it is gone yet: %w", err)
 		}
-		return n.Rows.Remove(id)
+		return nil
 	})
-	if err != nil {
-		return err
-	}
-	// What it had may be another's from now on.
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	delete(n.all, id)
-	delete(n.given, home.row.UIDCyfrd)
-	delete(n.given, home.row.UIDTeller)
-	return nil
 }
 
 // Bar has the homes be closed and nobody open them before a restore of each
@@ -181,7 +182,7 @@ func (n *Node) Bar(ctx context.Context, ids ...string) error {
 		return err
 	}
 	return each(all, func(home *Home) error {
-		return home.put(ctx, []store.State{store.Closed, store.Barred}, func() error {
+		return home.put(ctx, []store.State{store.Closed, store.Barred}, func(context.Context) error {
 			home.mu.Lock()
 			barred := home.state == store.Barred
 			home.mu.Unlock()
@@ -197,16 +198,23 @@ func (n *Node) Bar(ctx context.Context, ids ...string) error {
 type Declared struct{ Home, Restore string }
 
 // Unbar declares the restore of each home that is barred, by its own word,
-// and has it be opened again. Without an id it is every one there is. Those
-// that were declared before one failed are answered too.
+// and has it be opened again. Without an id it is every one there is, and
+// where there are homes and none is barred that is an error: whoever restored
+// them would take it that all is declared. Those that were declared before one
+// failed are answered too.
 func (n *Node) Unbar(ctx context.Context, ids ...string) ([]Declared, error) {
 	all, err := n.chosen(ids, store.Closed, store.Waking, store.Open, store.Draining, store.Moving, store.Removed)
 	if err != nil {
 		return nil, err
 	}
+	if len(all) == 0 {
+		if there, err := n.chosen(nil, store.Removed); err != nil || len(there) > 0 {
+			return nil, errors.Join(errors.New("no home is held for a restore, and none was declared: `cyfr-hostd node bar` holds them"), err)
+		}
+	}
 	var declared []Declared
 	for _, home := range all {
-		err := home.put(ctx, []store.State{store.Barred}, func() error {
+		err := home.put(ctx, []store.State{store.Barred}, func(ctx context.Context) error {
 			restore, err := n.Machine.Declare(ctx, home.row)
 			if err != nil {
 				return err
@@ -257,27 +265,28 @@ type Part struct {
 }
 
 // Parts is what a snapshot of the node is made of. There is an answer only
-// while nothing of it can change: once every home is barred, or for a node
-// that serves nobody, once it has stopped.
+// while nothing of it can change, the rows among it: of a node that serves
+// nobody.
 func (n *Node) Parts(ctx context.Context) ([]Part, error) {
+	if !n.Alone {
+		return nil, errors.New("a cyfr-hostd serves the homes, and what a snapshot is made of may change: `cyfr-hostd node stop` ends it")
+	}
+	ctx, done, err := n.works(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	all, err := n.chosen(nil, store.Removed)
 	if err != nil {
 		return nil, err
 	}
 	var parts []Part
 	for _, home := range all {
-		state := home.listed().State
-		if state != store.Barred && state != store.Moving && !(n.Alone && state == store.Closed) {
-			return nil, fmt.Errorf("the home %s is %s, and may change while it is copied", home.row.ID, state)
-		}
 		part, err := n.Machine.Part(ctx, home.row)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", home.row.ID, err)
 		}
 		parts = append(parts, part)
 	}
 	return parts, nil
 }
-
-// now is when a node began that found a home running, as a row has it.
-func now() int64 { return time.Now().UnixMilli() }

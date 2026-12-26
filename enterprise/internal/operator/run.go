@@ -54,6 +54,9 @@ const (
 
 // Run does the command. database is hostd.db, which a snapshot has too.
 func Run(ctx context.Context, node Node, database string, c Command) Answer {
+	if err := c.check(); err != nil {
+		return Refusal(err)
+	}
 	switch c.Do {
 	case "home create":
 		return create(ctx, node, c.Host)
@@ -94,7 +97,7 @@ func Run(ctx context.Context, node Node, database string, c Command) Answer {
 		}
 		return parts(all, database, c.JSON)
 	}
-	return Refusal(fmt.Errorf("this cyfr-hostd has no command %q", c.Do))
+	panic("there is a command that nothing does: " + c.Do)
 }
 
 func said(out string, err error) Answer {

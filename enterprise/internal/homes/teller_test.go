@@ -4,6 +4,7 @@
 package homes
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -134,6 +135,71 @@ func TestATellerThatRefusesClosesItsHomeUntilItsOperatorOpensIt(t *testing.T) {
 		time.Sleep(time.Hour)
 		b.did("teller", "row draining", "terminate", "row closed 7, not due, reported")
 		visit.Leave()
+	}, lives)
+}
+
+// It may have refused before its home could hear of it, or as that ended, and
+// is its operator's to see to all the same.
+func TestATellerThatRefusesIsHeardHoweverItsHomeEnds(t *testing.T) {
+	// Its cyfrd does not start, and takes a while to.
+	on(t, func(b bench) {
+		b.machine.tells = []func(*fake){refuses, serves}
+		b.machine.slow, b.machine.fails = 100*time.Millisecond, errors.New("no such program")
+		if after := b.refused(); after != time.Minute {
+			b.Errorf("told to come back after %s", after)
+		}
+		b.did("row waking", "teller", "start", "row closed 0, reported")
+		if log := b.log.String(); !strings.Contains(log, "the floor is newer than the keyring") || !strings.Contains(log, "no such program") {
+			b.Errorf("its operator is told\n%s", log)
+		}
+		b.machine.slow, b.machine.fails = 0, nil
+	}, lives)
+	// It refuses as it is told to end, by its home's end or by its operator.
+	for what, does := range map[string]func(bench){
+		"by itself":       func(b bench) { time.Sleep(Quiet) },
+		"by its operator": func(b bench) { _ = b.node.Close(b.Context(), "one") },
+	} {
+		on(t, func(b bench) {
+			b.machine.tells = []func(*fake){func(p *fake) {
+				<-p.told
+				refuses(p)
+			}}
+			b.enter().Leave()
+			b.take()
+			does(b)
+			b.did("row draining", "terminate", "teller terminate", "row closed 7, not due, reported")
+			if !strings.Contains(b.log.String(), "the floor is newer") {
+				b.Errorf("%s: its operator is told\n%s", what, b.log)
+			}
+		}, lives)
+	}
+}
+
+// What a program started may be there after it: then the home has not ended
+// well, and that is said.
+func TestWhatIsLeftOfAHomeIsAFault(t *testing.T) {
+	left := errors.New("its group is not empty")
+	on(t, func(b bench) {
+		b.enter().Leave()
+		if err := b.node.Close(b.Context(), "one"); !errors.Is(err, left) {
+			b.Errorf("it closed with %v", err)
+		}
+		if after := b.refused(); after != time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
+	}, func(p *fake) {
+		p.left = left
+		lives(p)
+	})
+	on(t, func(b bench) {
+		b.machine.tells = []func(*fake){func(p *fake) {
+			p.left = left
+			serves(p)
+		}}
+		b.enter().Leave()
+		if err := b.node.Close(b.Context(), "one"); !errors.Is(err, left) {
+			b.Errorf("its teller closed with %v", err)
+		}
 	}, lives)
 }
 

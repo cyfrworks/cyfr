@@ -18,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,9 @@ const (
 	// is in the pipe by then, whose end comes with the home's own, unless
 	// something that left the home's group holds the pipe too.
 	lastSaidWithin = time.Second
+	// emptyWithin is how long what was killed has to be gone: longer only
+	// where the kernel cannot end it.
+	emptyWithin = 5 * time.Second
 	// mostSaid is how much is kept of what a program wrote last.
 	mostSaid = 512
 	// adminWithin is how long a home has for one thing its operator asks of
@@ -56,14 +60,15 @@ type Islands interface {
 	Make(context.Context, store.Home) error
 	Unmake(context.Context, store.Home) error
 	// Endpoint is what the home is told of it, and made ready to be there.
-	Endpoint(store.Home) (*control.Locus, error)
+	Endpoint(store.Home) *control.Locus
+	// It may be none, and that is no reason for the home not to open.
 	// Begin starts it and End ends it, one that an earlier node left too.
-	// Neither waits for that nor fails: a home opens without one, and is
-	// closed before it is gone.
+	// None of the three waits for the engine, which has as long as it takes: a
+	// home opens without one, and is closed before it is gone.
 	Begin(store.Home)
 	End(store.Home)
 	// Kept is the folder of what the programs of a home that is closed keep,
-	// once nothing can change it.
+	// once nothing can change it, or nothing where it has none.
 	Kept(context.Context, store.Home) (string, error)
 }
 
@@ -81,8 +86,10 @@ type Host struct {
 	// Groups are where the homes' processes are, each program's in a group of
 	// its own, which has the limits of HomeLimits or TellerLimits. Without
 	// them nothing is bounded, and nothing is found that an earlier node left:
-	// that is for a test.
+	// that is for a test. Earlier are those that nodes before this one had
+	// theirs in, where something may be left of a home.
 	Groups                   *cgroup.Tree
+	Earlier                  []*cgroup.Tree
 	HomeLimits, TellerLimits cgroup.Limits
 	// Islands are the homes' Loci, or nil for homes that run nothing.
 	Islands Islands
@@ -120,7 +127,8 @@ func (h *Host) owners(row store.Home) owners {
 	return owners{uid, gid, row.UIDCyfrd, row.UIDTeller, row.UIDCyfrd}
 }
 
-// Make makes the home's folders, and its island.
+// Make makes the home's folders, and its island. What it has made where it
+// fails is for Unmake to take away.
 func (h *Host) Make(ctx context.Context, row store.Home) error {
 	homes := filepath.Dir(row.Folder)
 	if err := os.Mkdir(homes, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -136,10 +144,7 @@ func (h *Host) Make(ctx context.Context, row store.Home) error {
 	if h.Islands == nil {
 		return nil
 	}
-	if err := h.Islands.Make(ctx, row); err != nil {
-		return errors.Join(err, h.Unmake(context.WithoutCancel(ctx), row))
-	}
-	return nil
+	return h.Islands.Make(ctx, row)
 }
 
 // Unmake takes the home's folders away, and its island, with what is in them.
@@ -156,15 +161,24 @@ func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 // hear it any more, and ends by itself within the time any home has to drain;
 // its teller would once it is idle, and has nobody to serve by then.
 func (h *Host) Clear(ctx context.Context, row store.Home) error {
+	trees := slices.Clone(h.Earlier)
 	if h.Groups != nil {
-		for _, one := range []struct {
-			program string
-			within  time.Duration
-			tell    bool
-		}{{cyfrdGroup, h.DrainWithin, false}, {tellerGroup, tellerStopsWithin, true}} {
-			if err := clearGroup(ctx, h.Groups.Group(row.ID, one.program), one.within, one.tell); err != nil {
-				return fmt.Errorf("what an earlier node left as its %s: %w", one.program, err)
-			}
+		trees = append(trees, h.Groups)
+	}
+	for _, one := range []struct {
+		program string
+		within  time.Duration
+		tell    bool
+	}{{cyfrdGroup, h.DrainWithin, false}, {tellerGroup, tellerStopsWithin, true}} {
+		// In whichever it is, it has as long.
+		failed := make([]error, len(trees))
+		var all sync.WaitGroup
+		for i, tree := range trees {
+			all.Go(func() { failed[i] = clearGroup(ctx, tree.Group(row.ID, one.program), one.within, one.tell) })
+		}
+		all.Wait()
+		if err := errors.Join(failed...); err != nil {
+			return fmt.Errorf("what an earlier node left as its %s: %w", one.program, err)
 		}
 	}
 	if h.Islands != nil {
@@ -228,18 +242,17 @@ func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	return part, nil
 }
 
-// describe is the document that tells the home of itself.
-func (h *Host) describe(row store.Home) ([]byte, error) {
+// describe is the document that tells the home of itself, and whether it has
+// a Locus by that.
+func (h *Host) describe(row store.Home) (text []byte, locus bool, err error) {
 	at := place(row.Folder)
 	told := control.Hosted(row.ID, row.Host, at.home(), at.tellerSocket(), h.Directory)
 	told.Prism, told.Seed = h.Prism, h.Seed
 	if h.Islands != nil {
-		var err error
-		if told.Locus, err = h.Islands.Endpoint(row); err != nil {
-			return nil, err
-		}
+		told.Locus = h.Islands.Endpoint(row)
 	}
-	return told.Encode()
+	text, err = told.Encode()
+	return text, told.Locus != nil, err
 }
 
 // Teller starts the home's teller, as its own user.
@@ -248,7 +261,8 @@ func (h *Host) Teller(row store.Home) (Program, error) {
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	return h.start(row, by.teller, tellerGroup, h.TellerLimits, at.tellerSocket(), exec.Command(h.CyfrTeller,
+	last := func() { _ = os.Remove(at.tellerSocket()) }
+	return h.start(row, by.teller, tellerGroup, h.TellerLimits, last, exec.Command(h.CyfrTeller,
 		"--dir", at.teller(), "--socket", at.tellerSocket(), "--home-uid", strconv.Itoa(by.cyfrd)))
 }
 
@@ -260,7 +274,7 @@ func (h *Host) Start(row store.Home) (Process, error) {
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	text, err := h.describe(row)
+	text, locus, err := h.describe(row)
 	if err != nil {
 		return nil, err
 	}
@@ -289,15 +303,23 @@ func (h *Host) Start(row store.Home) (Process, error) {
 	for fd, file := range map[int]*os.File{control.DescriptionFD: description, control.ListenerFD: listener, control.StatusFD: said} {
 		cmd.ExtraFiles[fd-3] = file
 	}
-	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, at.httpSocket(), cmd)
-	if err != nil {
-		return nil, errors.Join(err, tell.Close(), status.Close(), os.Remove(at.httpSocket()))
-	}
-	p := &process{program: program, host: row.Host, tell: tell, status: status, lines: make(chan control.Line)}
-	if h.Islands != nil {
+	// Its Locus begins before it does, which may be over at once, and ends
+	// before anybody hears that it has: the next one's begins after that.
+	if locus {
 		h.Islands.Begin(row)
-		p.after = func() { h.Islands.End(row) }
 	}
+	last := func() {
+		_ = os.Remove(at.httpSocket())
+		if locus {
+			h.Islands.End(row)
+		}
+	}
+	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, last, cmd)
+	if err != nil {
+		last()
+		return nil, errors.Join(err, tell.Close(), status.Close())
+	}
+	p := &process{program: program, host: row.Host, socket: at.httpSocket(), tell: tell, status: status, lines: make(chan control.Line)}
 	go p.tells(text)
 	go p.hear()
 	go p.reaped()
@@ -311,7 +333,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	text, err := h.describe(row)
+	text, _, err := h.describe(row)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +351,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	cmd := exec.Command(h.Cyfrd, "admin", what, "--description", fmt.Sprintf("fd:%d", control.DescriptionFD))
 	cmd.ExtraFiles = []*os.File{description}
 	cmd.Stdout = theirs
-	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, "", cmd)
+	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, func() {}, cmd)
 	if err != nil {
 		return nil, errors.Join(err, tell.Close())
 	}
@@ -350,6 +372,13 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	case <-ctx.Done():
 		program.Kill()
 		<-program.Ended()
+		// It may have been done by then all the same.
+		if program.Exit() != (control.Exit{}) {
+			return nil, errors.Join(fmt.Errorf("`cyfrd admin %s` was ended: %w", what, context.Cause(ctx)), program.Left())
+		}
+	}
+	if left := program.Left(); left != nil {
+		return nil, left
 	}
 	_ = tell.SetWriteDeadline(time.Now())
 	_ = answer.SetReadDeadline(time.Now().Add(lastSaidWithin))
@@ -471,9 +500,10 @@ func start(cmd *exec.Cmd) error {
 
 // start starts one of the home's programs: as user and in the home's group,
 // with an empty environment, nothing to read and nowhere to write but what is
-// kept of it here, and in its own group of the kernel's. socket is where it
-// is found, which goes with it, or nothing.
-func (h *Host) start(row store.Home, user int, name string, limits cgroup.Limits, socket string, cmd *exec.Cmd) (*program, error) {
+// kept of it here, and in its own group of the kernel's, where nothing is
+// that was there before. last is done once it has ended, before anybody hears
+// of that, who may have the next one be there.
+func (h *Host) start(row store.Home, user int, name string, limits cgroup.Limits, last func(), cmd *exec.Cmd) (_ *program, err error) {
 	cmd.Dir = "/"
 	cmd.Env = []string{}
 	// A session of its own, and with it a group: it has no terminal, whose
@@ -483,9 +513,17 @@ func (h *Host) start(row store.Home, user int, name string, limits cgroup.Limits
 	if !h.OneUser {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(user), Gid: uint32(h.owners(row).group)}
 	}
-	p := &program{cmd: cmd, socket: socket, ended: make(chan struct{}), read: make(chan struct{})}
+	p := &program{cmd: cmd, last: last, ended: make(chan struct{}), read: make(chan struct{})}
 	if h.Groups != nil {
 		p.group = h.Groups.Group(row.ID, name)
+		if err := empties(p.group); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, p.group.Remove())
+			}
+		}()
 		folder, err := p.group.Make(limits)
 		if err != nil {
 			return nil, err
@@ -512,10 +550,11 @@ func (h *Host) start(row store.Home, user int, name string, limits cgroup.Limits
 type program struct {
 	cmd *exec.Cmd
 	// group is where it is with all it started, or nil where nothing is.
-	group  *cgroup.Group
-	socket string
-	ended  chan struct{}
-	exit   control.Exit
+	group *cgroup.Group
+	last  func()
+	ended chan struct{}
+	exit  control.Exit
+	left  error
 
 	// words is what it writes of itself, of which said is the last, once read
 	// is closed.
@@ -526,6 +565,7 @@ type program struct {
 
 func (p *program) Ended() <-chan struct{} { return p.ended }
 func (p *program) Exit() control.Exit     { return p.exit }
+func (p *program) Left() error            { return p.left }
 
 // Neither does anything to one that has ended: it is reaped by then, and
 // os.Process knows.
@@ -573,42 +613,43 @@ func (p *program) reap() {
 	for errors.Is(unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil), unix.EINTR) {
 	}
 	_ = unix.Kill(-pid, unix.SIGKILL)
-	if p.group != nil {
-		// With what has left its session, which nothing is waited for: it is
-		// killed, and the group is made use of again.
-		_ = p.group.Kill()
-	}
 	_ = p.cmd.Wait()
 	ended := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if p.exit.Code = ended.ExitStatus(); ended.Signaled() {
 		p.exit.Signal = ended.Signal()
 	}
-	_ = p.words.SetReadDeadline(time.Now().Add(lastSaidWithin))
 	if p.group != nil {
-		gone, done := context.WithTimeout(context.Background(), lastSaidWithin)
-		_ = p.group.Wait(gone)
-		done()
-		_ = p.group.Remove()
+		// With what has left its session.
+		if p.left = empties(p.group); p.left == nil {
+			p.left = p.group.Remove()
+		}
 	}
-	// Before anybody hears of the end, who may have the next one be there.
-	if p.socket != "" {
-		_ = os.Remove(p.socket)
-	}
+	_ = p.words.SetReadDeadline(time.Now().Add(lastSaidWithin))
+	p.last()
 	close(p.ended)
+}
+
+// empties ends whatever is in the group, and fails where something is there
+// still.
+func empties(group *cgroup.Group) error {
+	within, done := context.WithTimeout(context.Background(), emptyWithin)
+	defer done()
+	if err := errors.Join(group.Kill(), group.Wait(within)); err != nil {
+		return fmt.Errorf("what is left in its group does not end: %w", err)
+	}
+	return nil
 }
 
 // process is the cyfrd of one home.
 type process struct {
 	*program
-	host string
+	host, socket string
 	// tell is the description's pipe and status the home's, each this
 	// process's end.
 	tell, status *os.File
 
 	lines   chan control.Line
 	unheard error
-	// after is done once it has ended, or nil.
-	after func()
 }
 
 func (p *process) Lines() <-chan control.Line { return p.lines }
@@ -639,9 +680,6 @@ func (p *process) reaped() {
 	<-p.ended
 	_ = p.tell.SetWriteDeadline(time.Now())
 	_ = p.status.SetReadDeadline(time.Now().Add(lastSaidWithin))
-	if p.after != nil {
-		p.after()
-	}
 }
 
 func (p *process) Dial(ctx context.Context) (net.Conn, error) {

@@ -5,6 +5,7 @@ package homes
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +57,8 @@ type rows struct {
 	// done, once, while it is.
 	fails  []string
 	during map[string]func()
+	// last is the first of the two users that were given last.
+	last int
 }
 
 // breaks has nothing be written that begins as one of these does.
@@ -66,6 +69,14 @@ func (r *rows) breaks(what ...string) {
 }
 
 func (r *rows) Homes() ([]store.Home, error) { return r.homes, nil }
+func (r *rows) LastUser() (int, error)       { return r.last, nil }
+
+func (r *rows) Due(_ string, at sql.Null[int64]) error {
+	if !at.Valid {
+		return r.write("row not due")
+	}
+	return r.write(fmt.Sprintf("row due %d", at.V))
+}
 
 func (r *rows) write(what string) error {
 	r.did("%s", what)
@@ -117,8 +128,8 @@ type machine struct {
 	tells []func(*fake)
 	// clears, asks and unmakes are what an operator's work comes to, or nil.
 	clears  func(context.Context, store.Home) error
-	asks    func(store.Home) (string, error)
-	unmakes error
+	asks    func(context.Context, store.Home) (string, error)
+	unmakes func(context.Context) error
 }
 
 func (m *machine) Make(_ context.Context, home store.Home) error {
@@ -127,9 +138,12 @@ func (m *machine) Make(_ context.Context, home store.Home) error {
 	return m.fails
 }
 
-func (m *machine) Unmake(context.Context, store.Home) error {
+func (m *machine) Unmake(ctx context.Context, _ store.Home) error {
 	m.did("unmake")
-	return m.unmakes
+	if m.unmakes == nil {
+		return nil
+	}
+	return m.unmakes(ctx)
 }
 
 func (m *machine) Clear(ctx context.Context, home store.Home) error {
@@ -139,20 +153,20 @@ func (m *machine) Clear(ctx context.Context, home store.Home) error {
 	return m.clears(ctx, home)
 }
 
-func (m *machine) ask(what string, home store.Home) (string, error) {
+func (m *machine) ask(ctx context.Context, what string, home store.Home) (string, error) {
 	m.did("%s", what)
 	if m.asks == nil {
 		return "", nil
 	}
-	return m.asks(home)
+	return m.asks(ctx, home)
 }
 
-func (m *machine) SetupLink(_ context.Context, home store.Home) (string, error) {
-	return m.ask("setup-link", home)
+func (m *machine) SetupLink(ctx context.Context, home store.Home) (string, error) {
+	return m.ask(ctx, "setup-link", home)
 }
 
-func (m *machine) Declare(_ context.Context, home store.Home) (string, error) {
-	return m.ask("declare", home)
+func (m *machine) Declare(ctx context.Context, home store.Home) (string, error) {
+	return m.ask(ctx, "declare", home)
 }
 
 func (m *machine) Usage(home store.Home) (int64, error) { return int64(len(home.ID)), nil }
@@ -215,6 +229,7 @@ type fake struct {
 	ended   chan struct{}
 	exit    control.Exit
 	said    string
+	left    error
 	// away is a home that takes no connection.
 	away atomic.Bool
 	// dawdles has the node be long in looking, once.
@@ -237,6 +252,7 @@ func (p *fake) Ended() <-chan struct{} {
 }
 func (p *fake) Exit() control.Exit { return p.exit }
 func (p *fake) Said() string       { return p.said }
+func (p *fake) Left() error        { return p.left }
 
 func (p *fake) Answers(ctx context.Context) error {
 	select {
@@ -907,8 +923,9 @@ func TestWhatAHomeSaidLastIsHeardAfterItsEnd(t *testing.T) {
 	}, (*fake).opens, lives)
 }
 
-// It may say so as often as it likes, and is written down once.
-func TestWhenAHomeIsDueIsWrittenDownAsItCloses(t *testing.T) {
+// It may say so as often as it likes, and is written down once in a while,
+// and as it closes.
+func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 	const never = -1
 	due := func(hours int) *int64 {
 		if hours == never {
@@ -920,10 +937,12 @@ func TestWhenAHomeIsDueIsWrittenDownAsItCloses(t *testing.T) {
 		why  string
 		says []int
 		exit int
+		// open is what is written down while it is open, once.
+		open int
 	}{
-		{"nothing is", []int{never}, never},
-		{"it is", []int{5, never, 6}, 6},
-		{"what it says last is what is so", []int{5}, never},
+		{"nothing is", []int{never}, never, 0},
+		{"it is", []int{5, never, 6}, 6, 6},
+		{"what it says last is what is so", []int{5}, never, 5},
 	} {
 		t.Run(one.why, func(t *testing.T) {
 			on(t, func(b bench) {
@@ -948,8 +967,18 @@ func TestWhenAHomeIsDueIsWrittenDownAsItCloses(t *testing.T) {
 					}
 				}
 				b.did()
+				said := []string{"row draining", "terminate", want}
+				if one.open != 0 {
+					at := *inHours(one.open)
+					time.Sleep(saveWithin)
+					b.did(fmt.Sprintf("row due %d", at))
+					// Its operator is told while it is open.
+					if listed, err := b.node.List(); err != nil || listed[0].State != store.Open || listed[0].NextWake == nil || *listed[0].NextWake != at {
+						b.Errorf("it is listed as %+v, %v", listed, err)
+					}
+				}
 				time.Sleep(Quiet)
-				b.did("row draining", "terminate", want)
+				b.did(said...)
 			}, nil)
 		})
 	}
@@ -967,7 +996,7 @@ func TestWhenAHomeIsDueIsWrittenDownAsItCloses(t *testing.T) {
 	}, func(p *fake) {
 		p.opens()
 		p.lines <- control.Line{Kind: control.Idle, NextWake: inHours(5)}
-		time.Sleep(time.Second)
+		time.Sleep(saveWithin / 2)
 		p.ends(70)
 	}, ends(70))
 }
@@ -1659,14 +1688,14 @@ func TestAHomeThatDoesNotStartBacksOff(t *testing.T) {
 	}, lives)
 }
 
-func TestANewHomeHasItsFoldersBeforeItsRow(t *testing.T) {
+func TestANewHomeHasItsRowBeforeItsFolders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, nil, lives)
 		id, err := b.node.Create(b.Context(), host)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host)
+		b.did("add "+host, "make /srv/homes/ 20000 20001", "row closed")
 		if home := b.node.all[id]; home.row.Folder != "/srv/homes/"+id || home.now() != store.Closed {
 			t.Errorf("it is %+v", home.row)
 		}
@@ -1691,7 +1720,7 @@ func TestANewHomeHasItsFoldersBeforeItsRow(t *testing.T) {
 		if _, err := b.node.Create(b.Context(), host); err == nil {
 			t.Error("a home was made that was not written down")
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host, "unmake")
+		b.did("add " + host)
 		b.rows.breaks()
 		if _, err := b.node.Create(b.Context(), host); err != nil {
 			t.Error(err)
@@ -1702,7 +1731,7 @@ func TestANewHomeHasItsFoldersBeforeItsRow(t *testing.T) {
 		if _, err := b.node.Create(b.Context(), "other.example"); err != nil {
 			t.Error(err)
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host, "make /srv/homes/ 20002 20003", "add other.example")
+		b.did("add "+host, "make /srv/homes/ 20000 20001", "row closed", "add other.example", "make /srv/homes/ 20002 20003", "row closed")
 		if _, err := b.node.Create(b.Context(), "third.example"); !errors.Is(err, errNoUsers) {
 			t.Errorf("a home was made with no users left: %v", err)
 		}

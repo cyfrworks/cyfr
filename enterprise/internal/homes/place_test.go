@@ -23,10 +23,20 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
-// here is a host whose homes are this user's, and one new home of it.
+// here is a host whose homes are this user's, and one new home of it. Its
+// path is short, whatever the test is called: a socket's may not be long.
 func here(t *testing.T) (*Host, store.Home) {
 	t.Helper()
-	return &Host{OneUser: true}, store.Home{ID: "one", Folder: filepath.Join(t.TempDir(), "homes", "one"), UIDCyfrd: 20000, UIDTeller: 20001}
+	root, err := os.MkdirTemp("", "homes.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	return &Host{OneUser: true}, store.Home{ID: "one", Folder: filepath.Join(root, "homes", "one"), UIDCyfrd: 20000, UIDTeller: 20001}
 }
 
 func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
@@ -110,8 +120,25 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 			t.Errorf("%s: it made %s", what, link)
 		}
 	}
-	// And one that is another user's.
+	// But the one for their sockets is made where there is none, as it was.
 	h, home := here(t)
+	h.CyfrTeller = "/bin/true"
+	if err := h.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(place(home.Folder).run()); err != nil {
+		t.Fatal(err)
+	}
+	teller, err := h.Teller(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-teller.Ended()
+	if about, err := os.Lstat(place(home.Folder).run()); err != nil || about.Mode() != fs.ModeDir|fs.ModeSticky|0o770 {
+		t.Errorf("it is made as %v, %v", about.Mode(), err)
+	}
+	// And one that is another user's.
+	h, home = here(t)
 	if err := h.Make(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +161,7 @@ func TestTheLastAProgramSaidIsALine(t *testing.T) {
 		"very much":            {`head -c 3000000 /dev/zero | tr '\0' 'a' >&2; echo b >&2`, strings.Repeat("a", mostSaid-1) + "b"},
 		"in another's letters": {`head -c 3001 /dev/zero | sed 's/\x00/é/g' >&2`, strings.Repeat("é", mostSaid/2)},
 	} {
-		p, err := h.start(home, os.Geteuid(), "", HomeLimits, "", exec.Command("/bin/sh", "-c", one.script))
+		p, err := h.start(home, os.Geteuid(), "", HomeLimits, func() {}, exec.Command("/bin/sh", "-c", one.script))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +227,7 @@ func TestAHomeIsOpenWhereItAnswersAsOne(t *testing.T) {
 		all.Go(func() {
 			within, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer done()
-			if err := (&process{program: &program{socket: path}, host: code}).Answers(within); (err == nil) != open {
+			if err := (&process{socket: path, host: code}).Answers(within); (err == nil) != open {
 				t.Errorf("%s: %v", code, err)
 			}
 		})

@@ -69,15 +69,22 @@ func (u Users) Check() error {
 // errNoUsers is of a node that has given every number it has.
 var errNoUsers = errors.New("every user this node has for its homes is given")
 
-// next is the lowest two numbers, one after the other, that neither a home
-// has nor the machine. It is the same two for as long as those are the same.
-func (u Users) next(given map[int]bool, known func(int) bool) (cyfrd, teller int, err error) {
+// next is the two numbers, one after the other, that come after those whose
+// first is last, and that neither a home has nor the machine: the lowest there
+// are where none were given yet, and again once there are none after those. So
+// it is as long as it can be before what a home that is gone has left anywhere
+// is another's. It is the same two for as long as all of that is the same.
+func (u Users) next(last int, given map[int]bool, known func(int) bool) (cyfrd, teller int, err error) {
 	if err := u.Check(); err != nil {
 		return 0, 0, err
 	}
 	free := func(id int) bool { return !given[id] && !isNobodys(id) && !known(id) }
-	for first := u.First; first < u.Last; first += 2 {
-		if free(first) && free(first+1) {
+	pairs, begins := (u.Last-u.First+1)/2, 0
+	if last >= u.First && last < u.Last {
+		begins = (last-u.First)/2 + 1
+	}
+	for i := range pairs {
+		if first := u.First + 2*((begins+i)%pairs); free(first) && free(first+1) {
 			return first, first + 1, nil
 		}
 	}

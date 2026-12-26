@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -249,6 +252,81 @@ func TestALinkIsToldToWhoAskedAlone(t *testing.T) {
 	if _, err := Ask(t.Context(), path, Command{Do: "home list"}); !errors.Is(err, ErrNobody) {
 		t.Errorf("with nobody there any more: %v", err)
 	}
+}
+
+// What is sent is held to what may be typed, whoever has sent it: a command
+// that is none is an answer, and not the end of every home.
+func TestWhatIsNoCommandIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.sock")
+	listener, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	did := make(chan string, 100)
+	go (&Service{Node: &node{did: did}, Log: slog.New(slog.DiscardHandler)}).Serve(listener)
+	for _, c := range []Command{
+		{}, {Do: "home"}, {Do: "home open"}, {Do: "home close", Homes: []string{one, two}}, {Do: "home remove", Homes: []string{"../.."}},
+		{Do: "home setup-link", Homes: []string{""}}, {Do: "home create"}, {Do: "node stop", Homes: []string{one}},
+		{Do: "node bar", Homes: []string{one, "x"}}, {Do: "home list", Host: "home.example"},
+	} {
+		if answer, err := Ask(t.Context(), path, c); err != nil || answer.Exit != NotDone || !strings.HasPrefix(answer.Err, "cyfr-hostd: ") || answer.Out != "" {
+			t.Errorf("%+v is answered %+v, %v", c, answer, err)
+		}
+	}
+	if len(did) != 0 {
+		t.Errorf("it did %s", <-did)
+	}
+}
+
+// The socket's mode has nobody else connect. Where it is let slip, whoever
+// connects is told nothing.
+func TestAnotherUserIsToldNothing(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("it takes root to be another user")
+	}
+	folder, err := os.MkdirTemp("", "hostd.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(folder)
+	path := filepath.Join(folder, "hostd.sock")
+	listener, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	did := make(chan string, 1)
+	go (&Service{Node: &node{did: did}, Log: slog.New(slog.DiscardHandler)}).Serve(listener)
+	asks := func() string {
+		cmd := exec.Command("/proc/self/exe", "-test.run", "^$")
+		cmd.Env = []string{"ASKS=" + path}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 50_001, Gid: 50_001}}
+		said, _ := cmd.CombinedOutput()
+		return string(said)
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if said := asks(); !strings.Contains(said, "permission denied") {
+		t.Errorf("it is told %s", said)
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if said := asks(); !strings.Contains(said, "ended before it answered") || len(did) != 0 {
+		t.Errorf("it is told %s", said)
+	}
+}
+
+// TestMain is another user's who asks, where that is what it is started for.
+func TestMain(m *testing.M) {
+	if path := os.Getenv("ASKS"); path != "" {
+		answer, err := Ask(context.Background(), path, Command{Do: "home setup-link", Homes: []string{one}})
+		fmt.Println(answer, err)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
 }
 
 // Whoever asks and is gone waits for nothing, and nor does the node.

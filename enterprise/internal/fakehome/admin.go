@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -54,6 +55,9 @@ func (h *home) admin() (why string, err error) {
 	case "denies":
 		return "denied", errors.New(words)
 	case "stuck":
+		if err := os.WriteFile(filepath.Join(h.told.Folder, "stuck"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			return "corrupt", err
+		}
 		select {}
 	}
 	made, err := counts(filepath.Join(h.told.Folder, os.Args[2]))

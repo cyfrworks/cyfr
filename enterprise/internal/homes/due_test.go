@@ -46,7 +46,7 @@ func TestAHomeThatIsClosedWakesWhenItIsDue(t *testing.T) {
 		b.did("row waking", "start", "row open act")
 		// Its work is done, and nothing is due any more.
 		time.Sleep(Quiet)
-		b.did("row draining", "terminate", "row closed 7, not due")
+		b.did("row not due", "row draining", "terminate", "row closed 7, not due")
 		time.Sleep(1000 * time.Hour)
 		b.did()
 	}, next(1000*time.Hour), lives)
@@ -116,6 +116,25 @@ func TestAHomeThatIsHeldIsNotWokenWhenItIsDue(t *testing.T) {
 	})
 }
 
+// Where it cannot be written down it is once it can, though the home says
+// nothing more.
+func TestWhenAHomeIsDueIsWrittenDownOnceItCanBe(t *testing.T) {
+	on(t, func(b bench) {
+		b.rows.breaks("row due")
+		visit := b.enter()
+		b.take()
+		at := fmt.Sprintf("row due %d", time.Now().Add(time.Hour).UnixMilli())
+		time.Sleep(saveWithin)
+		b.did(at)
+		b.rows.breaks()
+		time.Sleep(longestBackOff)
+		b.did(at)
+		time.Sleep(time.Hour)
+		b.did()
+		visit.Leave()
+	}, next(time.Hour))
+}
+
 // What is due may come while a home backs off, and does not open it before
 // that is over. One that is to be tried again is, though more is due later.
 func TestAHomeThatIsDueKeepsItsBackOff(t *testing.T) {
@@ -155,7 +174,7 @@ func TestAHomeThatIsDueKeepsItsBackOff(t *testing.T) {
 func TestAHomeThatIsDueWaitsForItsOperator(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(time.Minute))}}, lives)
-		b.machine.asks = func(store.Home) (string, error) {
+		b.machine.asks = func(context.Context, store.Home) (string, error) {
 			time.Sleep(time.Hour)
 			return "", nil
 		}
@@ -207,8 +226,8 @@ func TestAHomeThatIsDueWaitsForAPlace(t *testing.T) {
 }
 
 // Whatever a home was when its node was killed, the next node ends what is
-// left of it, and only then opens any; one that ran is closed, and due at
-// once, since nobody has heard when it is; one that is held is as it was.
+// left of it, and only then opens any; one that ran is closed, and due when it
+// said last that it is; one that is held is as it was.
 func TestANodeThatStartsClosesWhatWasRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		later := due(time.Now().Add(time.Hour))
@@ -230,14 +249,12 @@ func TestANodeThatStartsClosesWhatWasRunning(t *testing.T) {
 				return nil
 			}
 		}, lives)
-		began := time.Now()
 		first := b.take()
-		now := time.Now().UnixMilli()
 		var want []string
 		for _, home := range all {
 			want = append(want, "clear "+home.ID)
 			if Restarted(home.State) != home.State {
-				is := fmt.Sprintf("row closed 0, due %d", now)
+				is := "row closed 0"
 				if home.Reported {
 					is += ", reported"
 				}
@@ -249,23 +266,25 @@ func TestANodeThatStartsClosesWhatWasRunning(t *testing.T) {
 		if len(first) < len(want) || !slices.Equal(first[:len(want)], want) {
 			t.Errorf("it did %q", first)
 		}
-		time.Sleep(time.Second)
+		// Nobody has asked for any, and none is due.
+		time.Sleep(time.Hour - DrainWithin - time.Second)
+		b.did()
 		for _, was := range all {
-			home := b.node.all[was.ID]
-			want := was.State
-			if Restarted(want) != want {
-				want = store.Open // It is due at once.
-				if was.Reported {
-					want = store.Closed
-				}
-			}
-			if is := home.now(); is != want || home.listed().Reported != was.Reported {
-				t.Errorf("what was %s is %s, %s after the start", was.ID, is, time.Since(began))
+			is := b.node.all[was.ID].listed()
+			if is.State != Restarted(was.State) || is.Reported != was.Reported || is.NextWake == nil || *is.NextWake != later.V {
+				t.Errorf("what was %s is %+v", was.ID, is)
 			}
 		}
-		time.Sleep(time.Hour)
-		if is := b.node.all["closedfalse"].now(); is != store.Open {
-			t.Errorf("one that was closed is %s when it is due", is)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		for _, was := range all {
+			want := Restarted(was.State)
+			if want == store.Closed && !was.Reported {
+				want = store.Open // It is due.
+			}
+			if is := b.node.all[was.ID].now(); is != want {
+				t.Errorf("what was %s is %s when it is due", was.ID, is)
+			}
 		}
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)

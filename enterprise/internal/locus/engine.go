@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Engine is a container engine at its socket. It speaks Docker's API, of the
@@ -38,12 +39,24 @@ func isStatus(err error, status int) bool {
 	return errors.As(err, &is) && is.status == status
 }
 
-// mostAnswered is how much of an answer is read.
-const mostAnswered = 8 << 20
+const (
+	// mostAnswered is how much of an answer is read.
+	mostAnswered = 8 << 20
+	// answersWithin is how long the engine has to do one thing that takes no
+	// time of its own.
+	answersWithin = 20 * time.Second
+)
 
 // call asks the engine for one thing, and reads what it answers into answer,
 // if that is anything.
 func (e Engine) call(ctx context.Context, method, path string, query url.Values, body, answer any) error {
+	return e.callFor(ctx, answersWithin, method, path, query, body, answer)
+}
+
+// callFor is call, of what takes a while.
+func (e Engine) callFor(ctx context.Context, within time.Duration, method, path string, query url.Values, body, answer any) error {
+	ctx, done := context.WithTimeout(ctx, within)
+	defer done()
 	var text io.Reader
 	if body != nil {
 		written, err := json.Marshal(body)

@@ -103,6 +103,17 @@ func Find(base string) *Tree {
 	return t
 }
 
+// Discard takes the tree away that an earlier cyfr-hostd had, of which no
+// group is left, and what that was in itself where it is empty too.
+func (t *Tree) Discard() error {
+	if err := os.Remove(t.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// A service manager may have a use for it, or take it away.
+	_ = os.Remove(filepath.Join(filepath.Dir(t.path), daemon))
+	return nil
+}
+
 // Unbounded is a tree in the folder of a group that this process may change
 // and that bounds nothing, for a test that does not run as root.
 func Unbounded(folder string) (*Tree, error) {

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"modernc.org/sqlite" // With the driver "sqlite".
 )
@@ -54,7 +55,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 1
+const layout = 2
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
 // a node that is one of several, and of the rollback witness.
@@ -73,7 +74,12 @@ CREATE TABLE homes (
 	witness_generation INTEGER NOT NULL DEFAULT 0,
 	witness_authority_rev INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-PRAGMA user_version = 1;`
+CREATE TABLE users (
+	one INTEGER PRIMARY KEY CHECK (one = 1),
+	last INTEGER NOT NULL
+) STRICT;
+INSERT INTO users VALUES (1, 0);
+PRAGMA user_version = 2;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
@@ -85,7 +91,12 @@ var ErrLocked = errors.New("another cyfr-hostd has it open, or a command of one:
 const busy = 5
 
 // Store is the open file, which no other process can open meanwhile.
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	// closes has it be given back once, and closed is how that went.
+	closes sync.Once
+	closed error
+}
 
 // New opens the file at path, made when there is none.
 func New(path string) (*Store, error) {
@@ -107,7 +118,7 @@ func New(path string) (*Store, error) {
 	}
 	// The lock is the connection's, so there is one.
 	db.SetMaxOpenConns(1)
-	s := &Store{db}
+	s := &Store{db: db}
 	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
 		var is *sqlite.Error
 		if errors.As(err, &is) && is.Code()&0xff == busy {
@@ -147,8 +158,19 @@ func syncFolder(path string) error {
 	return errors.Join(folder.Sync(), folder.Close())
 }
 
-// Close gives the file back.
-func (s *Store) Close() error { return s.db.Close() }
+// Close gives the file back, with all that was written in it: whoever copies
+// it then needs no other file beside it.
+func (s *Store) Close() error {
+	s.closes.Do(func() {
+		var busy, inLog, moved int
+		err := s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &inLog, &moved)
+		if err == nil && busy != 0 {
+			err = errors.New("what was written last is not in the file")
+		}
+		s.closed = errors.Join(err, s.db.Close())
+	})
+	return s.closed
+}
 
 func (s *Store) write(change func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
@@ -180,7 +202,13 @@ func (s *Store) Homes() ([]Home, error) {
 	return homes, rows.Err()
 }
 
-// Add writes a new home down.
+// LastUser is the first of the two users that were given last, whatever has
+// become of their home, or 0 before any were.
+func (s *Store) LastUser() (last int, err error) {
+	return last, s.db.QueryRow("SELECT last FROM users").Scan(&last)
+}
+
+// Add writes a new home down, and that its users were given.
 func (s *Store) Add(h Home) error {
 	return s.write(func(tx *sql.Tx) error {
 		var taken bool
@@ -192,6 +220,9 @@ func (s *Store) Add(h Home) error {
 		}
 		if taken {
 			return ErrTaken
+		}
+		if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
+			return err
 		}
 		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported)
@@ -216,6 +247,11 @@ func (s *Store) change(id, set string, values ...any) error {
 // Move writes down the state a home is in.
 func (s *Store) Move(id string, to State) error {
 	return s.change(id, "state = ?", to)
+}
+
+// Due writes down when something of a home's own is due, if anything is.
+func (s *Store) Due(id string, at sql.Null[int64]) error {
+	return s.change(id, "next_wake = ?", at)
 }
 
 // Opened writes down that a home is open, and the id of the opening.

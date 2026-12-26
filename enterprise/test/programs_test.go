@@ -7,10 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,6 +25,8 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -185,16 +191,11 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	if err := n.Bar(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	parts, err := n.Parts(t.Context())
-	if err != nil || len(parts) != 3 {
-		t.Fatalf("%v, %v", parts, err)
-	}
 	for _, home := range n.Homes {
 		n.refused(home)
-		part := homes.Part{ID: home.ID, Host: home.Host, Home: home.Folder + "/home", Teller: home.Folder + "/teller"}
-		if !slices.Contains(parts, part) {
-			t.Errorf("a snapshot is of %+v, and not of %+v", parts, part)
-		}
+	}
+	if parts, err := n.Parts(t.Context()); err == nil {
+		t.Errorf("a snapshot of a node that serves is of %v", parts)
 	}
 	n.plant(n.Homes[2], "denies it is damaged")
 	declared, err := n.Unbar(t.Context(), n.Homes[0].ID, n.Homes[1].ID)
@@ -217,6 +218,17 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	}
 	n.refused(third)
 	n.ask(n.Homes[0].Host, "/")
+	n.Halt()
+	parts, err := n.Again(func(c *homes.Config) { c.Alone = true }).Parts(t.Context())
+	if err != nil || len(parts) != 3 {
+		t.Fatalf("%v, %v", parts, err)
+	}
+	for _, home := range n.Homes {
+		part := homes.Part{ID: home.ID, Host: home.Host, Home: home.Folder + "/home", Teller: home.Folder + "/teller"}
+		if !slices.Contains(parts, part) {
+			t.Errorf("a snapshot is of %+v, and not of %+v", parts, part)
+		}
+	}
 }
 
 func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
@@ -253,8 +265,10 @@ type islands struct {
 	mu   sync.Mutex
 	did  []string
 	none bool
-	// fails is a Locus that cannot be made.
+	// fails is a Locus that cannot be made, and late how long it takes to say
+	// that one is to end.
 	fails error
+	late  time.Duration
 }
 
 const islandSecret = "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f"
@@ -266,22 +280,48 @@ func (i *islands) does(what string) error {
 	return nil
 }
 
+// take is what they did since it was asked last.
+func (i *islands) take() []string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	did := i.did
+	i.did = nil
+	return did
+}
+
+func (i *islands) are(change func()) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	change()
+}
+
 func (i *islands) Make(context.Context, store.Home) error {
-	return errors.Join(i.does("make"), i.fails)
+	i.mu.Lock()
+	fails := i.fails
+	i.mu.Unlock()
+	return errors.Join(i.does("make"), fails)
 }
 func (i *islands) Unmake(context.Context, store.Home) error { return i.does("unmake") }
 func (i *islands) Begin(store.Home)                         { _ = i.does("begin") }
-func (i *islands) End(store.Home)                           { _ = i.does("end") }
+func (i *islands) End(store.Home) {
+	i.mu.Lock()
+	late := i.late
+	i.mu.Unlock()
+	time.Sleep(late)
+	_ = i.does("end")
+}
 func (i *islands) Kept(_ context.Context, home store.Home) (string, error) {
 	return "/volumes/" + home.ID, nil
 }
-func (i *islands) Endpoint(store.Home) (*control.Locus, error) {
+func (i *islands) Endpoint(store.Home) *control.Locus {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	if i.none {
-		return nil, nil
+		return nil
 	}
 	return &control.Locus{
 		Worker: "http://10.212.0.2:4200", Service: "wrk_locus", HostAPI: "http://10.212.0.1:4300", HostBind: "10.212.0.1:4300", Secret: islandSecret,
-	}, nil
+	}
 }
 
 func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
@@ -289,14 +329,21 @@ func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
 	is := new(islands)
 	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands = is })
 	home := n.Homes[0]
+	did := func(want ...string) {
+		t.Helper()
+		if did := is.take(); !slices.Equal(did, want) {
+			t.Errorf("it did %v, and not %v", did, want)
+		}
+	}
 	if got := n.ask(home.Host, "/"); got.Locus != "http://10.212.0.2:4200" {
 		t.Errorf("it is told that its Locus is at %q", got.Locus)
 	}
 	if err := n.close(home); err != nil {
 		t.Error(err)
 	}
+	did("make", "begin", "end")
 	// Without one it opens too.
-	is.none = true
+	is.are(func() { is.none = true })
 	if got := n.ask(home.Host, "/"); got.Locus != "" {
 		t.Errorf("it is told that its Locus is at %q", got.Locus)
 	}
@@ -304,28 +351,18 @@ func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
 	if _, err := n.SetupLink(t.Context(), home.ID); err != nil {
 		t.Error(err)
 	}
-	if parts, err := n.Parts(t.Context()); err == nil {
-		t.Errorf("a snapshot is of %+v", parts)
-	}
-	if err := n.Bar(t.Context()); err != nil {
-		t.Error(err)
-	}
-	if parts, err := n.Parts(t.Context()); err != nil || parts[0].Kept != "/volumes/"+home.ID {
-		t.Errorf("a snapshot is of %+v, %v", parts, err)
-	}
-	if want := []string{"make", "begin", "end", "begin", "end"}; !slices.Equal(is.did, want) {
-		t.Errorf("it did %v, and not %v", is.did, want)
-	}
+	did()
 	if strings.Contains(n.Log.String(), islandSecret) {
 		t.Error("its secret is written down")
 	}
 	// One whose Locus cannot be made is not, and leaves nothing.
-	is.did, is.fails = nil, errors.New("there is no room")
+	is.are(func() { is.fails = errors.New("there is no room") })
 	if _, err := n.Create(t.Context(), "other.example"); err == nil {
 		t.Error("it was made without its Locus")
 	}
-	if left, err := os.ReadDir(filepath.Join(n.Root, "homes")); err != nil || len(left) != 1 || !slices.Equal(is.did, []string{"make", "unmake"}) {
-		t.Errorf("there is %v, %v, after %v", left, err, is.did)
+	did("make", "unmake")
+	if left, err := os.ReadDir(filepath.Join(n.Root, "homes")); err != nil || len(left) != 1 {
+		t.Errorf("there is %v, %v", left, err)
 	}
 	for _, name := range []string{"hostd.db", "hostd.db-wal"} {
 		if text, err := os.ReadFile(filepath.Join(n.Root, name)); err != nil || strings.Contains(string(text), islandSecret) {
@@ -335,16 +372,134 @@ func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
 	// The next node ends what this one may have left, and one that is removed
 	// has none.
 	n.Halt()
-	is.did = nil
 	next := n.Again(func(c *homes.Config) { c.Alone = true })
-	if _, err := next.Unbar(t.Context()); err != nil {
-		t.Error(err)
+	if parts, err := next.Parts(t.Context()); err != nil || parts[0].Kept != "/volumes/"+home.ID {
+		t.Errorf("a snapshot is of %+v, %v", parts, err)
 	}
 	if err := next.Remove(t.Context(), home.ID); err != nil {
 		t.Error(err)
 	}
-	if !slices.Equal(is.did, []string{"end", "unmake"}) {
-		t.Errorf("the next one did %v", is.did)
+	did("end", "unmake")
+}
+
+// However long it takes to say that a Locus is to end, that is said before
+// the home has ended: before the next one of it begins, and before the node
+// has stopped.
+func TestALocusEndsBeforeItsHomeHas(t *testing.T) {
+	t.Parallel()
+	is := &islands{late: 150 * time.Millisecond}
+	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands = is })
+	home := n.Homes[0]
+	for range 2 {
+		n.ask(home.Host, "/")
+		if err := n.close(home); err != nil {
+			t.Error(err)
+		}
+		if got := n.ask(home.Host, "/"); got.Locus == "" {
+			t.Error("it has none")
+		}
+	}
+	if err := n.Stop(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if did, want := is.take(), []string{"make", "begin", "end", "begin", "end", "begin", "end"}; !slices.Equal(did, want) {
+		t.Errorf("it did %v, and not %v", did, want)
+	}
+	// One whose process does not start is as over.
+	is = new(islands)
+	n = start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands, h.Cyfrd = is, "/none" })
+	n.refused(n.Homes[0])
+	if did, want := is.take(), []string{"make", "begin", "end"}; !slices.Equal(did, want) {
+		t.Errorf("it did %v, and not %v", did, want)
+	}
+}
+
+// A home is woken by the clock whatever the container engine does.
+func TestAHomeWakesWhileTheEngineAnswersNobody(t *testing.T) {
+	engine := locustest.New(t)
+	loci, err := locus.New(locus.Config{
+		Engine: locus.Engine{Socket: engine.Socket}, Image: "locus", Net: netip.MustParsePrefix("10.212.0.0/16"), Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands = loci })
+	home := n.Homes[0]
+	n.ask(home.Host, "/")
+	if err := n.close(home); err != nil {
+		t.Error(err)
+	}
+	engine.Hang(true)
+	took, got, _, err := n.Times(home.Host, "/")
+	if err != nil || got.StatusCode != http.StatusOK || took > 400*time.Millisecond {
+		t.Errorf("%v, %v, after %s", got, err, took)
+	}
+	began := time.Now()
+	if err := n.close(home); err != nil || time.Since(began) > 400*time.Millisecond {
+		t.Errorf("it closed with %v, after %s", err, time.Since(began))
+	}
+}
+
+// Whatever an operator has a home's own program do is ended with the node,
+// and is gone before that has stopped.
+func TestANodeThatStopsEndsWhatAnOperatorHasUnderWay(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	n.plant(home, "stuck")
+	asked := make(chan error, 1)
+	go func() {
+		_, err := n.SetupLink(t.Context(), home.ID)
+		asked <- err
+	}()
+	pid := 0
+	n.Eventually("its program is at it", func() bool {
+		text, _ := os.ReadFile(filepath.Join(home.Folder, "home", "stuck"))
+		pid, _ = strconv.Atoi(string(text))
+		return pid > 0
+	})
+	if err := n.Stop(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if !hosttest.Gone(pid) {
+		t.Error("it has stopped, and the program is there still")
+	}
+	if err := <-asked; err == nil || !strings.Contains(err.Error(), "stopping") {
+		t.Errorf("whoever asked is told %v", err)
+	}
+}
+
+// What cannot be taken away of a home's groups is no clean end, and is not in
+// the next one's way once it is gone.
+func TestAGroupThatDoesNotGoIsSaid(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	if !n.Grouped {
+		t.Skip("no process has a group here")
+	}
+	home := n.Homes[0]
+	group, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", n.ask(home.Host, "/").PID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := "/sys/fs/cgroup" + strings.TrimPrefix(strings.TrimSpace(string(group)), "0::") + "/inside"
+	if err := os.Mkdir(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), "/cyfrd") {
+		t.Errorf("it closed with %v", err)
+	}
+	if err := os.Remove(inside); err != nil {
+		t.Error(err)
+	}
+	if err := n.Open(t.Context(), home.ID); err != nil {
+		t.Error(err)
+	}
+	// One that does not start leaves no group.
+	other := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Cyfrd = "/none" })
+	other.refused(other.Homes[0])
+	if all, _ := filepath.Glob("/sys/fs/cgroup/*/" + other.Homes[0].ID); len(all) != 0 {
+		t.Errorf("there is %v", all)
 	}
 }
 

@@ -45,9 +45,9 @@ func TestALocusOfTheRealImageAnswersItsHome(t *testing.T) {
 	if err := l.Make(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
-	at, err := l.Endpoint(home)
-	if err != nil || at == nil {
-		t.Fatalf("%v, %v", at, err)
+	at := l.Endpoint(home)
+	if at == nil {
+		t.Fatal("it is told of none")
 	}
 	// Its home can listen where it is called back at.
 	listener, err := net.Listen("tcp", at.HostBind)

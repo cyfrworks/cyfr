@@ -47,6 +47,7 @@ const aloneFor = 500 * time.Millisecond
 //	end CODE WORDS  it says so, and ends before it listens
 //	stays MS CODE   it ends after so long by itself
 //	deaf            it does not end when it is told to
+//	cold            nor by itself, as one that has read no key
 func teller() (code int, err error) {
 	args := os.Args[1:]
 	if len(args) != 6 || !slices.Equal([]string{args[0], args[2], args[4]}, []string{"--dir", "--socket", "--home-uid"}) {
@@ -82,12 +83,12 @@ func teller() (code int, err error) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, unix.SIGTERM)
 	alone := make(chan struct{})
-	go func() {
+	go func(alone chan struct{}) {
 		for by := os.Getppid(); os.Getppid() == by; {
 			time.Sleep(aloneFor)
 		}
 		close(alone)
-	}()
+	}(alone)
 	ends := make(<-chan time.Time)
 	switch words := strings.SplitN(planted(filepath.Join(folder, "fault")), " ", 3); words[0] {
 	case "end":
@@ -99,6 +100,8 @@ func teller() (code int, err error) {
 		ends = time.After(time.Duration(wait) * time.Millisecond)
 	case "deaf":
 		signal.Ignore(unix.SIGTERM)
+	case "cold":
+		alone = nil
 	}
 	if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {
 		return tellerFailed, err

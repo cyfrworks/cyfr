@@ -106,35 +106,43 @@ func TestEveryHomeIsGivenTwoUsersThatNothingElseHas(t *testing.T) {
 	unknown := func(int) bool { return false }
 	given := map[int]bool{}
 	for want := 20000; want < 20010; want += 2 {
-		cyfrd, teller, err := users.next(given, unknown)
+		cyfrd, teller, err := users.next(0, given, unknown)
 		// The same as long as nothing changed.
-		again, _, _ := users.next(given, unknown)
+		again, _, _ := users.next(0, given, unknown)
 		if err != nil || cyfrd != want || teller != want+1 || again != cyfrd {
 			t.Errorf("%d and %d, %v, and then %d", cyfrd, teller, err, again)
 		}
 		given[cyfrd], given[teller] = true, true
 	}
-	if cyfrd, _, err := users.next(given, unknown); !errors.Is(err, errNoUsers) {
+	if cyfrd, _, err := users.next(0, given, unknown); !errors.Is(err, errNoUsers) {
 		t.Errorf("one more was given %d, %v", cyfrd, err)
 	}
 	// What a home that is gone had is there again.
 	delete(given, 20004)
-	if _, _, err := users.next(given, unknown); err == nil {
+	if _, _, err := users.next(0, given, unknown); err == nil {
 		t.Error("one of two was enough")
 	}
 	delete(given, 20005)
-	if cyfrd, _, err := users.next(given, unknown); err != nil || cyfrd != 20004 {
+	if cyfrd, _, err := users.next(0, given, unknown); err != nil || cyfrd != 20004 {
 		t.Errorf("%d, %v", cyfrd, err)
 	}
 	// One of either's is the machine's: neither is given.
 	for _, taken := range []int{20000, 20001} {
-		cyfrd, _, err := users.next(nil, func(id int) bool { return id == taken })
+		cyfrd, _, err := users.next(0, nil, func(id int) bool { return id == taken })
 		if err != nil || cyfrd != 20002 {
 			t.Errorf("with %d taken: %d, %v", taken, cyfrd, err)
 		}
 	}
+	// Those that come after the last are given first, whatever is free before
+	// them, and after all of them the first again.
+	given = map[int]bool{20004: true, 20005: true}
+	for _, one := range [][2]int{{0, 20000}, {20000, 20002}, {20002, 20006}, {20006, 20008}, {20008, 20000}, {19000, 20000}, {30000, 20000}} {
+		if cyfrd, teller, err := users.next(one[0], given, unknown); err != nil || cyfrd != one[1] || teller != one[1]+1 {
+			t.Errorf("after %d: %d and %d, %v", one[0], cyfrd, teller, err)
+		}
+	}
 	// The last number is given only with the one before it.
-	if _, _, err := (Users{First: 20000, Last: 20000}).next(nil, unknown); err == nil {
+	if _, _, err := (Users{First: 20000, Last: 20000}).next(0, nil, unknown); err == nil {
 		t.Error("one number was enough")
 	}
 }
@@ -151,19 +159,19 @@ func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 		if err := users.Check(); err == nil {
 			t.Errorf("%+v may be given", users)
 		}
-		if cyfrd, teller, err := users.next(nil, known); err == nil {
+		if cyfrd, teller, err := users.next(0, nil, known); err == nil {
 			t.Errorf("%+v: %d and %d were given", users, cyfrd, teller)
 		}
 	}
 	for _, users := range []Users{{1_000, 1_001}, {20_000, 59_999}, {math.MaxUint32 - 3, math.MaxUint32 - 2}} {
-		cyfrd, teller, err := users.next(nil, known)
+		cyfrd, teller, err := users.next(0, nil, known)
 		if err != nil || cyfrd != users.First || teller != users.Last && users.Last-users.First == 1 {
 			t.Errorf("%+v: %d and %d, %v", users, cyfrd, teller, err)
 		}
 	}
 	// Nobody's are passed over, and what is beside one with it.
 	for _, first := range []int{65_533, 65_534, 65_535} {
-		cyfrd, teller, err := Users{first, 65_540}.next(nil, known)
+		cyfrd, teller, err := Users{first, 65_540}.next(0, nil, known)
 		if err != nil || cyfrd < 65_536 || teller != cyfrd+1 {
 			t.Errorf("from %d: %d and %d, %v", first, cyfrd, teller, err)
 		}

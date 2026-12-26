@@ -8,6 +8,7 @@
 package hosttest
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -325,4 +326,30 @@ func (n *Node) AskBy(client *http.Client, method, host, uri string, body io.Read
 	defer answer.Body.Close()
 	text, err := io.ReadAll(answer.Body)
 	return answer, text, err
+}
+
+// Times asks the home at host by a connection of its own, and is how long
+// that took from the first byte of the request to the first of the answer.
+func (n *Node) Times(host, uri string) (took time.Duration, answer *http.Response, body []byte, err error) {
+	conn, err := net.Dial("tcp", n.Address)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(time.Minute))
+	began := time.Now()
+	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", uri, host); err != nil {
+		return 0, nil, nil, err
+	}
+	from := bufio.NewReader(conn)
+	if _, err := from.Peek(1); err != nil {
+		return 0, nil, nil, err
+	}
+	took = time.Since(began)
+	if answer, err = http.ReadResponse(from, nil); err != nil {
+		return took, nil, nil, err
+	}
+	defer answer.Body.Close()
+	body, err = io.ReadAll(answer.Body)
+	return took, answer, body, err
 }

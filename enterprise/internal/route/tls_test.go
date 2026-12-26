@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/acme"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 // authority is a CA of this test's own, and speaks ACME (RFC 8555) as far as
@@ -44,6 +46,15 @@ type authority struct {
 	root *x509.Certificate
 	// asksAt is where it finds every name.
 	asksAt string
+
+	// left is how long a certificate has yet, if not all of its time.
+	left time.Duration
+	// making is called as a certificate is asked for that is as good as made,
+	// or nil.
+	making func()
+	// asking is called before a name is asked at whether it is its owner's, or
+	// nil.
+	asking func()
 
 	mu     sync.Mutex
 	orders []string // by name
@@ -87,8 +98,13 @@ func (a *authority) signs(of, by *x509.Certificate, key any) *x509.Certificate {
 // leaf is a certificate for the names.
 func (a *authority) leaf(key any, names ...string) *x509.Certificate {
 	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	const whole = 90 * 24 * time.Hour
+	ends := time.Now().Add(whole - time.Hour)
+	if a.left != 0 {
+		ends = time.Now().Add(a.left)
+	}
 	return a.signs(&x509.Certificate{
-		SerialNumber: serial, DNSNames: names, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(90 * 24 * time.Hour),
+		SerialNumber: serial, DNSNames: names, NotBefore: ends.Add(-whole), NotAfter: ends,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}, a.root, key)
 }
@@ -146,6 +162,7 @@ func (a *authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		name = asked.Identifiers[0].Value
 		a.orders = append(a.orders, name)
 		delete(a.made, name)
+		delete(a.proved, name) // Each time anew.
 		order(http.StatusCreated)
 	case "order":
 		order(http.StatusOK)
@@ -154,9 +171,15 @@ func (a *authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"status": challenge()["status"], "identifier": map[string]string{"type": "dns", "value": name}, "challenges": []any{challenge()},
 		})
 	case "ask":
+		if a.asking != nil {
+			a.asking()
+		}
 		a.proved[name] = a.finds(name) == nil
 		says(http.StatusOK, challenge())
 	case "finish":
+		if a.making != nil {
+			a.making()
+		}
 		der, _ := base64.RawURLEncoding.DecodeString(asked.CSR)
 		csr, err := x509.ParseCertificateRequest(der)
 		if err != nil {
@@ -264,16 +287,39 @@ func (a *authority) asks(address, name, host string) (*http.Response, string, er
 	return got, string(text), err
 }
 
+// names are homes by their names, each the one its name says, and the state
+// it is in.
+type names struct {
+	mu  sync.Mutex
+	all map[string]store.State
+}
+
+func (n *names) Named(host string) (string, store.State, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	state, is := n.all[host]
+	return "id of " + host, state, is
+}
+
+// is has the home at host be in the state, or be none where it is empty.
+func (n *names) is(host string, state store.State) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.all[host] = state; state == "" {
+		delete(n.all, host)
+	}
+}
+
+// certifies is an ACME for these homes, by the CA of the test.
+func (a *authority) certifies(homes *names) *ACME {
+	return &ACME{Folder: filepath.Join(a.TempDir(), "certs"), Directory: a.URL + "/directory", Names: homes, Log: slog.New(slog.DiscardHandler)}
+}
+
 func TestACertificateIsMadeForAHomeAndForNoOtherName(t *testing.T) {
 	ca := newAuthority(t)
-	folder := filepath.Join(t.TempDir(), "certs")
-	var mu sync.Mutex
-	known := map[string]bool{host: true, "home-02.example": true}
-	certificates := &ACME{Folder: folder, Directory: ca.URL + "/directory", Known: func(name string) bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return known[name]
-	}}
+	known := &names{all: map[string]store.State{host: store.Open, "home-02.example": store.Closed}}
+	certificates := ca.certifies(known)
+	folder := certificates.Folder
 	address, log := ends(t, certificates, tells)
 	ca.asksAt = address
 	got, text, err := ca.asks(address, host, host)
@@ -314,9 +360,7 @@ func TestACertificateIsMadeForAHomeAndForNoOtherName(t *testing.T) {
 
 	// One that is removed is shown no more, and nothing is kept for it. The
 	// others are as they were, and are not asked for again.
-	mu.Lock()
-	delete(known, host)
-	mu.Unlock()
+	known.is(host, "")
 	old := certificates.current()
 	if _, _, err := ca.asks(address, host, host); err == nil {
 		t.Error("a home that is removed has a certificate")
@@ -343,14 +387,150 @@ func TestACertificateIsMadeForAHomeAndForNoOtherName(t *testing.T) {
 		t.Errorf("it was asked for %v", orders)
 	}
 	// One that is made after that has its own.
-	mu.Lock()
-	known["home-04.example"] = true
-	mu.Unlock()
+	known.is("home-04.example", store.Closed)
 	if _, _, err := ca.asks(address, "home-04.example", "home-04.example"); err != nil {
 		t.Error(err)
 	}
 	if text := log.String(); strings.Contains(text, "path") || strings.Contains(text, "9.9.9.9") {
 		t.Errorf("it wrote down\n%s", text)
+	}
+}
+
+// Nothing is made for a home that is held. Where it had a certificate that is
+// shown, by which whoever asks for it is told to come back.
+func TestNoCertificateIsMadeForAHomeThatIsHeld(t *testing.T) {
+	ca := newAuthority(t)
+	const other = "home-02.example"
+	known := &names{all: map[string]store.State{host: store.Closed, other: store.Barred}}
+	certificates := ca.certifies(known)
+	address, _ := ends(t, certificates, tells)
+	ca.asksAt = address
+	if _, _, err := ca.asks(address, host, host); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []store.State{store.Barred, store.Moving} {
+		known.is(host, state)
+		known.is(other, state)
+		if conn, err := ca.connects(address, host); err != nil {
+			t.Errorf("one that is %s and has a certificate: %v", state, err)
+		} else {
+			conn.Close()
+		}
+		// Whoever takes no such key is not another reason to make one.
+		trusts := x509.NewCertPool()
+		trusts.AddCert(ca.root)
+		conn, err := tls.Dial("tcp", address, &tls.Config{ServerName: host, RootCAs: trusts, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}})
+		if err == nil {
+			conn.Close()
+			t.Errorf("one that is %s has a certificate it had not", state)
+		}
+		if _, err := ca.connects(address, other); err == nil {
+			t.Errorf("one that is %s and has none is shown one", state)
+		}
+		if ca.finds(host) == nil || ca.finds(other) == nil {
+			t.Errorf("one that is %s proves to a CA that its name is its own", state)
+		}
+	}
+	if orders := ca.ordered(); !slices.Equal(orders, []string{host}) {
+		t.Errorf("it was asked for %v", orders)
+	}
+}
+
+// One that a home has is made anew by itself, and not while it is held.
+func TestNoCertificateIsMadeAnewForAHomeThatIsHeld(t *testing.T) {
+	ca := newAuthority(t)
+	known := &names{all: map[string]store.State{host: store.Closed}}
+	certificates := ca.certifies(known)
+	address, _ := ends(t, certificates, tells)
+	asked, again := 0, make(chan struct{})
+	ca.asksAt, ca.left = address, 5*24*time.Hour
+	ca.asking = func() {
+		if asked++; asked == 2 {
+			known.is(host, store.Barred)
+			defer close(again)
+		}
+	}
+	if _, _, err := ca.asks(address, host, host); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-again:
+	case <-time.After(10 * time.Second):
+		t.Fatal("it is not made anew, and nothing is tested")
+	}
+	ca.mu.Lock() // Which the CA has until it has asked there.
+	defer ca.mu.Unlock()
+	if ca.proved[host] {
+		t.Error("it has proved that its name is its own")
+	}
+}
+
+// A home may be removed while its first certificate is made: that is not kept
+// then, whoever is told of the removal first.
+func TestACertificateIsNotKeptForAHomeThatIsGoneByThen(t *testing.T) {
+	for what, forgets := range map[string]bool{"and is forgotten": true, "and is not yet": false} {
+		t.Run(what, func(t *testing.T) {
+			ca := newAuthority(t)
+			known := &names{all: map[string]store.State{host: store.Closed}}
+			certificates := ca.certifies(known)
+			address, _ := ends(t, certificates, tells)
+			ca.asksAt = address
+			ca.making = func() {
+				known.is(host, "")
+				if forgets {
+					if err := certificates.Forget(); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if conn, err := ca.connects(address, host); err == nil {
+				conn.Close()
+			}
+			if len(ca.ordered()) != 1 {
+				t.Fatal("none was made, and nothing was tested")
+			}
+			all, err := os.ReadDir(certificates.Folder)
+			if err != nil || slices.ContainsFunc(all, func(one os.DirEntry) bool { return strings.HasPrefix(one.Name(), host) }) {
+				t.Errorf("there is kept %v, %v", all, err)
+			}
+		})
+	}
+}
+
+// Its operator is told why a home has no certificate, once in a while however
+// often somebody connects, and by the home's id.
+func TestAHomeThatHasNoCertificateIsReported(t *testing.T) {
+	ca := newAuthority(t)
+	certificates := ca.certifies(&names{all: map[string]store.State{host: store.Closed}})
+	wrote := new(syncBuffer)
+	certificates.Directory, certificates.Log = "http://127.0.0.1:1/directory", slog.New(slog.NewJSONHandler(wrote, nil))
+	address, _ := ends(t, certificates, tells)
+	for range 5 {
+		for _, name := range []string{host, "none.example"} {
+			if _, _, err := ca.asks(address, name, name); err == nil {
+				t.Errorf("%s has a certificate", name)
+			}
+		}
+	}
+	text := wrote.String()
+	if strings.Count(text, "a home has no certificate") != 1 || !strings.Contains(text, `"home":"id of `+host+`"`) || !strings.Contains(text, "refused") || strings.Contains(text, "none.example") {
+		t.Errorf("it wrote down\n%s", text)
+	}
+	// One that is not made anew in time is said, before it ends.
+	certificates = ca.certifies(&names{all: map[string]store.State{host: store.Closed}})
+	ca.left, certificates.Log = 5*24*time.Hour, slog.New(slog.NewJSONHandler(wrote, nil))
+	address, _ = ends(t, certificates, tells)
+	ca.asksAt = address
+	if _, _, err := ca.asks(address, host, host); err != nil {
+		t.Error(err)
+	}
+	if text := wrote.String(); !strings.Contains(text, "is not made anew") {
+		t.Errorf("it wrote down\n%s", text)
+	}
+	for left, soon := range map[time.Duration]bool{8 * 24 * time.Hour: true, 30 * 24 * time.Hour: false} {
+		if is := endsSoon(&x509.Certificate{NotBefore: time.Now().Add(left - 90*24*time.Hour), NotAfter: time.Now().Add(left)}); is != soon {
+			t.Errorf("one that has %s left ends soon: %v", left, is)
+		}
 	}
 }
 

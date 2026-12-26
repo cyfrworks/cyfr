@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package bench measures a node of twenty homes that all wake at once, and
-// close again. It says how long a request for a closed home takes to its
-// first byte and what an open home has of memory to itself, and holds the
-// node to leaving nothing behind:
+// close again. It says how long it is from the first byte of a request for a
+// closed home to the first byte of its answer, and what an open home has of
+// memory to itself, and holds the node to leaving nothing behind:
 //
 //	CYFR_BENCH_DIR=/srv/bench go test -v ./bench/
 //
@@ -81,13 +81,11 @@ func starts(t *testing.T, homesOf int, quiet time.Duration) bench {
 	return b
 }
 
-// visit asks the home once, by a connection of its own, and is how long it
-// took and, of a fake one, what it is.
+// visit asks the home once, by a connection of its own, and is how long that
+// took to its first byte and, of a fake one, what it is.
 func (b bench) visit(home hosttest.Home) (time.Duration, fakehome.Answer) {
 	b.T.Helper()
-	began := time.Now()
-	got, text, err := b.Ask(http.MethodGet, home.Host, "/", nil)
-	took := time.Since(began)
+	took, got, text, err := b.Times(home.Host, "/")
 	var answer fakehome.Answer
 	switch {
 	case err != nil || got.StatusCode >= 500 || got.StatusCode == http.StatusMisdirectedRequest:

@@ -143,6 +143,53 @@ func TestTheRowOfAHomeThatWasRemovedGoes(t *testing.T) {
 	must(t, s.Add(home(1)))
 }
 
+// Whoever copies the file once it is closed has all that was written, and
+// needs nothing of what was beside it.
+func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
+	folder := t.TempDir()
+	path := filepath.Join(folder, "hostd.db")
+	s := open(t, path)
+	one := home(1)
+	must(t, s.Add(one))
+	due := sql.Null[int64]{V: 5, Valid: true}
+	must(t, s.Due(one.ID, due))
+	must(t, s.Move(one.ID, Barred))
+	must(t, s.Close())
+	text, err := os.ReadFile(path)
+	must(t, err)
+	copied := filepath.Join(t.TempDir(), "hostd.db")
+	must(t, os.WriteFile(copied, text, 0o600))
+	one.State, one.NextWake = Barred, due
+	if got := rows(t, open(t, copied)); !reflect.DeepEqual(got, []Home{one}) {
+		t.Errorf("a copy holds %+v", got)
+	}
+}
+
+// The users that were given last are, whatever has become of their home.
+func TestWhoseUsersWereGivenLastIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	is := func(want int) {
+		t.Helper()
+		if last, err := s.LastUser(); err != nil || last != want {
+			t.Errorf("the last were %d, %v, and are to be %d", last, err, want)
+		}
+	}
+	is(0)
+	one, other := home(1), home(2)
+	must(t, s.Add(one))
+	must(t, s.Add(other))
+	if err := s.Add(home(1)); !errors.Is(err, ErrTaken) {
+		t.Errorf("it was added twice: %v", err)
+	}
+	must(t, s.Move(other.ID, Removed))
+	must(t, s.Remove(other.ID))
+	is(other.UIDCyfrd)
+	must(t, s.Close())
+	s = open(t, path)
+	is(other.UIDCyfrd)
+}
+
 func TestEveryCommitIsOnTheDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
@@ -229,7 +276,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Said{Generation: 1}), "Release": s.Release("nobody"),
+		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Release": s.Release("nobody"),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)
@@ -244,9 +291,9 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	_, err := s.db.Exec("PRAGMA user_version = 2")
+	_, err := s.db.Exec("PRAGMA user_version = 1")
 	must(t, errors.Join(err, s.Close()))
-	if _, err := New(path); err == nil || !strings.Contains(err.Error(), "layout is 2") {
+	if _, err := New(path); err == nil || !strings.Contains(err.Error(), "layout is 1") {
 		t.Errorf("it opened: %v", err)
 	}
 	must(t, os.WriteFile(path, []byte(strings.Repeat("no database", 100)), 0o600))

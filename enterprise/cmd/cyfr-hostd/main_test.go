@@ -13,9 +13,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -155,16 +158,30 @@ type daemon struct {
 	*testing.T
 	cmd     *exec.Cmd
 	address string
-	// said is what it wrote down after it served, once it has ended.
+	// said is what it wrote down, once it has ended.
 	said chan string
 }
 
 // starts starts one, and answers once it serves, or with how it ended.
 func starts(t *testing.T, root string, more ...string) (*daemon, error) {
 	t.Helper()
+	return startsIn(t, "", root, more...)
+}
+
+// startsIn is starts, in a cgroup of its own where one is named.
+func startsIn(t *testing.T, group, root string, more ...string) (*daemon, error) {
+	t.Helper()
 	program := filepath.Join(root, "fakehome")
 	cmd := hostd(t, append([]string{"serve", "--root", root, "--cyfrd", program, "--cyfr-teller", program,
 		"--directory", "https://accounts.example", "--listen", "127.0.0.1:0"}, more...)...)
+	if group != "" {
+		folder, err := os.Open("/sys/fs/cgroup" + group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer folder.Close()
+		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(folder.Fd())}
+	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -174,16 +191,23 @@ func starts(t *testing.T, root string, more ...string) (*daemon, error) {
 	}
 	d := &daemon{T: t, cmd: cmd, said: make(chan string, 1)}
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	// It may have something else to say first.
+	var before strings.Builder
 	lines := bufio.NewReader(stderr)
-	first, err := lines.ReadBytes('\n')
-	var line struct{ Msg, At string }
-	if err := errors.Join(err, json.Unmarshal(first, &line)); err != nil || line.Msg != "serving" {
-		return nil, fmt.Errorf("it said %s, %w", first, errors.Join(err, cmd.Wait()))
+	for d.address == "" {
+		text, err := lines.ReadString('\n')
+		before.WriteString(text)
+		if err != nil {
+			return nil, fmt.Errorf("it said %s, %w", before.String(), cmd.Wait())
+		}
+		var line struct{ Msg, At string }
+		if json.Unmarshal([]byte(text), &line) == nil && line.Msg == "serving" {
+			d.address = line.At
+		}
 	}
-	d.address = line.At
 	go func() {
 		rest, _ := io.ReadAll(lines)
-		d.said <- string(rest)
+		d.said <- before.String() + string(rest)
 	}()
 	return d, nil
 }
@@ -438,13 +462,26 @@ func TestAnOperatorManagesHomesThatNobodyServes(t *testing.T) {
 	d.ends(d.terminate)
 }
 
+// refuses is types, of a command that is not done, which says so.
+func refuses(t *testing.T, root, says string, args ...string) {
+	t.Helper()
+	if out, said, exit := types(t, root, args...); exit != operator.NotDone || !strings.Contains(said, says) || out != "" {
+		t.Errorf("%q ended with %d, and printed %q: %s", args, exit, out, said)
+	}
+}
+
 // A restore holds every home until its own is declared, whichever way the
 // node is told of it.
 func TestARestoreHoldsEveryHome(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
+	if out := does(t, root, "node", "unbar"); out != "CYFR_RESTORE_DECLARED=0\n" {
+		t.Errorf("of a machine that has no home it printed %q", out)
+	}
 	first, _ := creates(t, root, "first.example")
 	second, _ := creates(t, root, "second.example")
+	// Homes that nobody holds were not restored, by this command's word.
+	refuses(t, root, "no home is held", "node", "unbar")
 	if _, status := d.ask("first.example"); status != http.StatusOK {
 		t.Errorf("it answered %d", status)
 	}
@@ -454,16 +491,21 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 			t.Errorf("%s answered %d", host, status)
 		}
 	}
-	does(t, root, "node", "parts")
 	d.ends(d.terminate)
 	if out := does(t, root, "node", "unbar"); strings.Count(out, "CYFR_RESTORE_ID=") != 2 || !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=2\n") {
 		t.Errorf("it printed %q", out)
 	}
+	refuses(t, root, "no home is held", "node", "unbar")
 	// The next node is told of another one by its environment.
 	t.Setenv("CYFR_RESTORE_INCOMPLETE", "2026-12-26T02-10-44Z")
 	d = must(t, root)
 	if _, status := d.ask("first.example"); status != http.StatusServiceUnavailable {
 		t.Errorf("it answered %d", status)
+	}
+	// No home is made that would open with nothing declared of it.
+	refuses(t, root, "a restore is under way", "home", "create", "--address", "https://new.example")
+	if _, status := d.ask("new.example"); status != http.StatusMisdirectedRequest {
+		t.Errorf("a home that was not made answered %d", status)
 	}
 	if out := does(t, root, "node", "unbar", first); !strings.HasPrefix(out, "CYFR_RESTORE_ID="+first+":rst_2\n") {
 		t.Errorf("it printed %q", out)
@@ -474,6 +516,101 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 	if _, status := d.ask("second.example"); status != http.StatusServiceUnavailable {
 		t.Errorf("%s answered %d", second, status)
 	}
+	d.ends(d.terminate)
+}
+
+// A snapshot is of what `node parts` lists, and nothing else is needed: on a
+// machine that has that alone every home is there, and opens as it was once
+// its restore is declared.
+func TestASnapshotIsWhole(t *testing.T) {
+	root := daemons(t)
+	d := must(t, root)
+	ids := map[string]string{}
+	for _, host := range []string{"open.example", "barred.example", "new.example"} {
+		ids[host], _ = creates(t, root, host)
+	}
+	if is, _ := d.ask("open.example"); is.Generation != 1 {
+		t.Errorf("it opened as %+v", is)
+	}
+	does(t, root, "node", "bar", ids["barred.example"])
+	// What is written meanwhile would not be in it.
+	refuses(t, root, "a cyfr-hostd serves the homes", "node", "parts")
+	d.ends(d.terminate)
+	var parts struct {
+		Database string
+		Homes    []struct{ ID, Home, Teller string }
+	}
+	if err := json.Unmarshal([]byte(does(t, root, "node", "parts", "--json")), &parts); err != nil || len(parts.Homes) != 3 {
+		t.Fatalf("a snapshot is of %+v, %v", parts, err)
+	}
+	was := rows(t, root)
+	copies := func(from, to string) {
+		t.Helper()
+		if said, err := exec.Command("cp", "-a", from, to).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, said)
+		}
+	}
+	snapshot := t.TempDir()
+	copies(parts.Database, filepath.Join(snapshot, "database"))
+	for _, one := range parts.Homes {
+		copies(one.Home, filepath.Join(snapshot, one.ID+"-home"))
+		copies(one.Teller, filepath.Join(snapshot, one.ID+"-teller"))
+	}
+	for _, name := range []string{"homes", "hostd.db", "settings.json"} {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, folder := range append([]string{filepath.Join(root, "homes")}, func() (all []string) {
+		for _, one := range parts.Homes {
+			all = append(all, filepath.Dir(one.Home))
+		}
+		return all
+	}()...) {
+		if err := errors.Join(os.Mkdir(folder, 0o711), os.Chmod(folder, 0o711)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copies(filepath.Join(snapshot, "database"), parts.Database)
+	for _, one := range parts.Homes {
+		copies(filepath.Join(snapshot, one.ID+"-home"), one.Home)
+		copies(filepath.Join(snapshot, one.ID+"-teller"), one.Teller)
+	}
+	if is := rows(t, root); !reflect.DeepEqual(is, was) || is["barred.example"].State != store.Barred {
+		t.Errorf("there is %+v, and was %+v", is, was)
+	}
+	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
+	d = must(t, root)
+	if out := does(t, root, "node", "unbar"); !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=3\n") {
+		t.Errorf("it printed %q", out)
+	}
+	for host, generation := range map[string]int64{"open.example": 2, "barred.example": 1, "new.example": 1} {
+		if is, status := d.ask(host); status != http.StatusOK || is.Generation != generation || is.Home != ids[host] {
+			t.Errorf("%s answered %d, %+v", host, status, is)
+		}
+	}
+	d.ends(d.terminate)
+}
+
+// What a daemon cannot begin with is said, and is the end of it.
+func TestADaemonThatCannotBeginSaysWhy(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	for what, one := range map[string]struct {
+		args []string
+		says string
+	}{
+		"no profile":     {[]string{"--locus", "cyfr-locus", "--locus-profiles", "/none"}, "/none/"},
+		"no certificate": {[]string{"--mode", "terminate", "--tls-certificate", "/none/c", "--tls-key", "/none/k"}, "/none/c"},
+		"no such net":    {[]string{"--locus-net", "8.8.0.0/16"}, "8.8.0.0/16"},
+	} {
+		_, err := starts(t, root, one.args...)
+		var ended *exec.ExitError
+		if !errors.As(err, &ended) || ended.ExitCode() != operator.NotDone || !strings.Contains(err.Error(), one.says) || strings.Contains(err.Error(), "panic") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	d := must(t, root)
 	d.ends(d.terminate)
 }
 
@@ -603,6 +740,8 @@ func TestWhatIsWrittenDownIsTheDaemonsOwn(t *testing.T) {
 		}
 		got.Body.Close()
 	}
+	// Its end is its own, and over before the daemon's begins.
+	eventually(t, "it has ended", func() bool { return strings.Contains(does(t, root, "home", "list"), "home.example  closed") })
 	// A second one beside it could start each home twice.
 	if _, err := starts(t, root); err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Errorf("another serves the same root: %v", err)
@@ -617,17 +756,14 @@ func TestWhatIsWrittenDownIsTheDaemonsOwn(t *testing.T) {
 	}
 }
 
-// Each home's Locus is made with it, runs beside it, and goes with it.
+// What a home has of a Locus is made with it and goes with it, and what an
+// earlier node left running is ended by the next. This machine has no address
+// on an engine's network that is none: test/boot.sh --locus has the rest.
 func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 	t.Parallel()
 	root, engine := daemons(t), locustest.New(t)
-	profiles := t.TempDir()
-	for _, name := range []string{"guard.json", "keeper.json"} {
-		if err := os.WriteFile(filepath.Join(profiles, name), []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	d := must(t, root, "--locus", "cyfr-locus", "--locus-profiles", profiles, "--engine", engine.Socket)
+	with := []string{"--locus", "cyfr-locus", "--locus-profiles", locustest.Profiles(t), "--engine", engine.Socket}
+	d := must(t, root, with...)
 	id, _ := creates(t, root, "home.example")
 	if networks, volumes := engine.Kept(); networks != 1 || volumes != 3 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
@@ -639,27 +775,143 @@ func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 	if _, status := d.ask("home.example"); status != http.StatusOK {
 		t.Errorf("it answered %d", status)
 	}
-	eventually(t, "its Locus runs", func() bool { return len(engine.Containers()) == 2 })
-	// It ends with the node, and before it.
-	said := d.ends(d.terminate)
-	if left := engine.Containers(); len(left) != 0 {
-		t.Errorf("there is %v", left)
+	if said := d.ends(d.terminate); strings.Contains(said, strings.TrimSpace(string(key))) || !strings.Contains(said, "a home opens without a Locus") {
+		t.Errorf("it wrote down\n%s", said)
 	}
-	if secret := strings.TrimSpace(string(key)); strings.Contains(said, secret) {
-		t.Errorf("its key is in\n%s", said)
+	leaves := func() {
+		t.Helper()
+		earlier, err := locus.New(locus.Config{
+			Engine: locus.Engine{Socket: engine.Socket}, Image: "cyfr-locus", Net: netip.MustParsePrefix("10.212.0.0/16"), Log: slog.New(slog.DiscardHandler),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlier.Begin(rows(t, root)["home.example"])
+		eventually(t, "its Locus runs", func() bool { return len(engine.Containers()) == 2 })
+		_ = earlier.Settle(t.Context())
 	}
-	if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "programs  /var/lib/volumes/cyfr-"+id+"-homes") {
-		t.Errorf("a snapshot is of\n%s", parts)
+	leaves()
+	d = must(t, root, with...)
+	eventually(t, "it is ended", func() bool { return len(engine.Containers()) == 0 })
+	d.ends(d.terminate)
+	// One that is there still as the node ends is said, by whoever ends it.
+	leaves()
+	engine.Fail("POST /containers/", 1_000)
+	d = must(t, root, with...)
+	refuses(t, root, "were not ended", "node", "stop")
+	<-d.said
+	if err := d.cmd.Wait(); err == nil {
+		t.Error("it ended as if nothing was left")
 	}
+	engine.Fail("POST /containers/", 0)
+	// What is asked for is done all the same where nobody serves, and said.
+	engine.Fail("GET /containers/json", 1_000)
+	out, said, exit := types(t, root, "home", "setup-link", id)
+	if exit != operator.Done || !strings.HasPrefix(out, "CYFR_SETUP_LINK=") || !strings.Contains(said, "were not ended") {
+		t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
+	}
+	refuses(t, root, "Locus", "node", "parts")
+	refuses(t, root, "were not ended", "node", "stop")
+	engine.Fail("GET /containers/json", 0)
 	does(t, root, "home", "remove", id)
+	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 || len(engine.Containers()) != 0 {
+		t.Errorf("there are %d networks and %d volumes, and %v", networks, volumes, engine.Containers())
+	}
+	// An engine that is not there is in no home's way, but for a new one.
+	d = must(t, root, append(slices.Clone(with), "--engine", "/none")...)
+	refuses(t, root, "/none", "home", "create", "--address", "https://home.example")
+	d.ends(d.terminate)
+}
+
+// Whether homes have a Locus may change with each start of the node: what one
+// has kept or left of it is found all the same, and what one never had is not
+// missed.
+func TestWhatAHomeHasOfALocusIsFoundHoweverTheNodeIsStarted(t *testing.T) {
+	t.Parallel()
+	root, engine, profiles := daemons(t), locustest.New(t), locustest.Profiles(t)
+	without := []string{"--engine", engine.Socket}
+	with := append([]string{"--locus", "cyfr-locus", "--locus-profiles", profiles}, without...)
+	d := must(t, root, without...)
+	never, _ := creates(t, root, "never.example")
+	before, _ := creates(t, root, "before.example")
+	d.ends(d.terminate)
+	d = must(t, root, with...)
+	id, _ := creates(t, root, "with.example")
+	for _, host := range []string{"before.example", "with.example"} {
+		if _, status := d.ask(host); status != http.StatusOK {
+			t.Errorf("%s answered %d", host, status)
+		}
+	}
+	d.ends(d.terminate)
+	for _, args := range [][]string{with, without} {
+		d = must(t, root, args...)
+		d.ends(d.terminate)
+		if parts := does(t, root, "node", "parts"); strings.Count(parts, "programs") != 1 || !strings.Contains(parts, "cyfr-"+id+"-homes") {
+			t.Errorf("with %q a snapshot is of\n%s", args, parts)
+		}
+	}
+	for _, id := range []string{never, before, id} {
+		does(t, root, "home", "remove", id)
+	}
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
 	}
-	// An engine that is not there is in no home's way.
-	engine.Hang(true)
-	d = must(t, root, "--engine", "/none", "--locus", "cyfr-locus", "--locus-profiles", profiles)
-	if _, said, exit := types(t, root, "home", "create", "--address", "https://home.example"); exit != operator.NotDone || !strings.Contains(said, "Locus") {
-		t.Errorf("a home is made without its Locus with %d: %s", exit, said)
+}
+
+// The next daemon may be in another group than the last, by whoever starts it,
+// and what that left is where that was. A teller that has read no key does not
+// end by itself, and has the folder that the next one needs.
+func TestADaemonFindsWhatOneInAnotherGroupLeft(t *testing.T) {
+	t.Parallel()
+	groups := hosttest.Groups(t)
+	if groups == nil || groups.Base != "/" {
+		t.Skip("it takes root, and a container whose groups are all this test's")
+	}
+	root := daemons(t)
+	// Each is started in the group beside its homes', as systemd does by
+	// DelegateSubgroup: the kernel has no process in one that is shared out.
+	first, second := "/first-"+filepath.Base(root), "/second-"+filepath.Base(root)
+	for _, name := range []string{first, first + "/daemon", second, second + "/daemon"} {
+		if err := os.Mkdir("/sys/fs/cgroup"+name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := startsIn(t, first+"/daemon", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := creates(t, root, "home.example")
+	fault := filepath.Join(root, "homes", id, "teller", "fault")
+	if err := os.WriteFile(fault, []byte("cold"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if is, status := d.ask("home.example"); status != http.StatusOK {
+		t.Errorf("it answered %d, %+v", status, is)
+	}
+	teller := hosttest.Running(id, "teller")
+	d.kill()
+	if teller <= 0 || hosttest.Gone(teller) {
+		t.Fatalf("its teller is %d, and is not there: nothing is tested", teller)
+	}
+	if d, err = startsIn(t, second+"/daemon", root); err != nil {
+		t.Fatal(err)
+	}
+	if !hosttest.Gone(teller) {
+		t.Error("it serves, and the teller of the last one is there still")
+	}
+	if is, status := d.ask("home.example"); status != http.StatusOK || is.Generation != 2 {
+		t.Errorf("it answered %d, %+v", status, is)
+	}
+	if _, err := os.Stat("/sys/fs/cgroup" + first + "/homes"); !os.IsNotExist(err) {
+		t.Errorf("the last one's groups are there still: %v", err)
+	}
+	d.ends(d.terminate)
+	// One that is gone is not looked for for ever.
+	if d, err = startsIn(t, second+"/daemon", root); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := kept(root); err != nil || !slices.Equal(o.groups, []string{second}) {
+		t.Errorf("it looks in %q, %v", o.groups, err)
 	}
 	d.ends(d.terminate)
 }
@@ -677,7 +929,7 @@ func TestACommandFindsWhatAKilledDaemonLeft(t *testing.T) {
 	id, _ := creates(t, root, "home.example")
 	d.ends(d.terminate)
 	// That daemon was in a group of its own, and left one that does not end.
-	base := filepath.Join(groups.Base, "another-daemon")
+	base := filepath.Join(groups.Base, "another-"+filepath.Base(root))
 	if err := os.Mkdir(filepath.Join("/sys/fs/cgroup", base), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -701,10 +953,10 @@ func TestACommandFindsWhatAKilledDaemonLeft(t *testing.T) {
 		close(ended)
 	}()
 	o, err := kept(root)
-	if err != nil || o.base != groups.Base {
-		t.Fatalf("the daemon's group is written down as %q, %v", o.base, err)
+	if err != nil || !slices.Equal(o.groups, []string{groups.Base}) {
+		t.Fatalf("the daemon's group is written down as %q, %v", o.groups, err)
 	}
-	o.base = base
+	o.groups = append(o.groups, base)
 	if err := o.keep(); err != nil {
 		t.Fatal(err)
 	}

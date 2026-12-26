@@ -7,13 +7,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -52,7 +57,7 @@ func loci(t *testing.T) (*Loci, *locustest.Engine, store.Home, *log) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.has = func(netip.Addr) bool { return true }
+	l.listens = func(netip.AddrPort) error { return nil }
 	home := store.Home{ID: id, Folder: t.TempDir(), UIDCyfrd: 50_002}
 	return l, engine, home, wrote
 }
@@ -175,9 +180,9 @@ func TestAHomeIsToldOfItsLocusWhereItHasOne(t *testing.T) {
 	l, engine, home, wrote := loci(t)
 	// The engine is not asked for what is there.
 	engine.Hang(true)
-	at, err := l.Endpoint(home)
-	if err != nil || at == nil {
-		t.Fatalf("%v, %v", at, err)
+	at := l.Endpoint(home)
+	if at == nil {
+		t.Fatal("it is told of none")
 	}
 	engine.Hang(false)
 	secret, _ := l.secret(home)
@@ -185,45 +190,161 @@ func TestAHomeIsToldOfItsLocusWhereItHasOne(t *testing.T) {
 		t.Errorf("it is told %+v", at)
 	}
 	did(t, engine)
-	// Its network went, and is made again.
-	l.has = func(netip.Addr) bool { return len(engine.Did()) > 0 }
-	if at, err := l.Endpoint(home); err != nil || at == nil {
-		t.Errorf("%v, %v", at, err)
+	// Its network went. The home opens without, does not wait for the engine
+	// that has it be there again, and is told of it the next time.
+	did(t, engine)
+	var there atomic.Bool
+	l.listens = func(netip.AddrPort) error {
+		if there.Load() {
+			return nil
+		}
+		return fmt.Errorf("listening: %w", syscall.EADDRNOTAVAIL)
 	}
-	// It is not to be had, or the engine does not answer: the home opens
-	// without, and does not wait for it.
-	l.has = func(netip.Addr) bool { return false }
-	for _, hangs := range []bool{false, true} {
-		engine.Hang(hangs)
-		began := time.Now()
-		if at, err := l.Endpoint(home); at != nil || err != nil {
-			t.Errorf("it is told of %v, %v", at, err)
-		}
-		if took := time.Since(began); took > 2*findWithin {
-			t.Errorf("it waited %s", took)
-		}
+	engine.Hang(true)
+	began := time.Now()
+	if at := l.Endpoint(home); at != nil {
+		t.Errorf("it is told of %v", at)
+	}
+	if took := time.Since(began); took > 100*time.Millisecond {
+		t.Errorf("it waited %s for the engine", took)
 	}
 	engine.Hang(false)
-	// A network that is made and leads nowhere is none, and nor is a key that
-	// is none.
-	other := home
-	other.ID, other.Folder = "qrstuvwxyz234567", t.TempDir()
-	if at, err := l.Endpoint(other); at != nil || err != nil {
-		t.Errorf("it is told of %v, %v", at, err)
+	l.settles(t)
+	did(t, engine, "make cyfr-"+id+"-locus")
+	there.Store(true)
+	if at := l.Endpoint(home); at == nil {
+		t.Error("it is told of none")
 	}
-	did(t, engine, "make cyfr-"+other.ID+"-locus")
-	l.has = func(netip.Addr) bool { return true }
-	third := home
-	third.ID, third.Folder = "234567abcdefghij", t.TempDir()
-	if err := os.WriteFile(filepath.Join(third.Folder, "locus.keys"), []byte("half"), 0o400); err != nil {
+	// One that is there and has another address is not asked for for ever.
+	there.Store(false)
+	if at := l.Endpoint(home); at != nil {
+		t.Errorf("it is told of %v", at)
+	}
+	l.settles(t)
+	there.Store(true)
+	// Where another has its port it opens without too, and no network is missing.
+	engine.Did()
+	l.listens = func(netip.AddrPort) error { return syscall.EADDRINUSE }
+	fresh := home
+	fresh.ID, fresh.Folder = "mnopqrstuvwxyz23", t.TempDir()
+	if at := l.Endpoint(fresh); at != nil {
+		t.Errorf("it is told of %v", at)
+	}
+	l.settles(t)
+	did(t, engine)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if at, err := l.Endpoint(third); at != nil || err != nil {
-		t.Errorf("it is told of %v, %v", at, err)
+	for at, why := range map[string]error{taken.Addr().String(): syscall.EADDRINUSE, "192.0.2.1:4300": syscall.EADDRNOTAVAIL} {
+		if err := listens(netip.MustParseAddrPort(at)); !errors.Is(err, why) {
+			t.Errorf("%s: %v", at, err)
+		}
+	}
+	free := taken.Addr().String()
+	taken.Close()
+	if err := listens(netip.MustParseAddrPort(free)); err != nil {
+		t.Error(err)
+	}
+	l.listens = func(netip.AddrPort) error { return nil }
+	// A key that is none is no Locus.
+	other := home
+	other.ID, other.Folder = "234567abcdefghij", t.TempDir()
+	if err := os.WriteFile(filepath.Join(other.Folder, "locus.keys"), []byte("half"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if at := l.Endpoint(other); at != nil {
+		t.Errorf("it is told of %v", at)
 	}
 	if text := wrote.String(); strings.Count(text, "a home opens without a Locus") != 4 || strings.Contains(text, secret) || strings.Contains(text, "half") {
 		t.Errorf("it wrote down\n%s", text)
 	}
+}
+
+// A node that gives its homes no Locus has nothing to do with an engine, but
+// for what is there of those that had one.
+func TestWhatAHomeHadOfALocusIsFoundWithoutAnImage(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	l.Begin(home)
+	l.settles(t)
+	engine.Did()
+	config := l.Config
+	config.Image = ""
+	without, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without.listens = func(netip.AddrPort) error { return nil }
+	if at := without.Endpoint(home); at != nil {
+		t.Errorf("it is told of %v", at)
+	}
+	without.End(home)
+	without.settles(t)
+	if all := engine.Containers(); len(all) != 0 {
+		t.Errorf("there is %v", all)
+	}
+	if at, err := without.Kept(t.Context(), home); err != nil || at != "/var/lib/volumes/cyfr-"+id+"-homes" {
+		t.Errorf("what its programs keep is at %q, %v", at, err)
+	}
+	if err := without.Unmake(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
+		t.Errorf("%d networks and %d volumes are left", networks, volumes)
+	}
+	// One that never had any is in nobody's way, whether the engine answers.
+	engine.Hang(true)
+	never := home
+	never.ID, never.Folder = "qrstuvwxyz234567", t.TempDir()
+	at, err := without.Kept(t.Context(), never)
+	if err := errorsOf(err, without.Make(t.Context(), never), without.Unmake(t.Context(), never)); err != nil || at != "" {
+		t.Errorf("%q, %v", at, err)
+	}
+	without.End(never)
+	if err := without.Settle(within(t, time.Second)); err != nil {
+		t.Error(err)
+	}
+	// One that has a key and no volume keeps nothing, and that is no error.
+	engine.Hang(false)
+	if _, err := l.secret(never); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := l.Kept(t.Context(), never); err != nil || at != "" {
+		t.Errorf("what its programs keep is at %q, %v", at, err)
+	}
+}
+
+// Whoever takes a home away waits no longer than they have for what is under
+// way with its Locus, which leaves nothing behind it.
+func TestALocusThatIsTakenAwayIsNotThereAgain(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	engine.Hang(true)
+	l.Begin(home)
+	time.Sleep(20 * time.Millisecond)
+	began := time.Now()
+	if err := l.Unmake(within(t, 50*time.Millisecond), home); err == nil || time.Since(began) > time.Second {
+		t.Errorf("it was taken away, after %s: %v", time.Since(began), err)
+	}
+	engine.Hang(false)
+	l.settles(t)
+	l.listens = func(netip.AddrPort) error { return syscall.EADDRNOTAVAIL }
+	one := l.of(home)
+	if err := l.Unmake(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	engine.Did()
+	for _, there := range []bool{false, true} { // As whoever was late does.
+		if err := l.be(one, there); err != nil {
+			t.Error(err)
+		}
+	}
+	did(t, engine)
 }
 
 func TestALocusIsStartedInOrderAndEndedInTheOther(t *testing.T) {

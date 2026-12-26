@@ -12,10 +12,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -23,7 +25,7 @@ func TestAHomeIsClosedForItsSetupLinkAndOpensForWhoAsksMeanwhile(t *testing.T) {
 	const made = "https://home.example/setup"
 	answers := func(b bench) chan struct{} {
 		held := make(chan struct{})
-		b.machine.asks = func(store.Home) (string, error) {
+		b.machine.asks = func(context.Context, store.Home) (string, error) {
 			<-held
 			return made, nil
 		}
@@ -105,7 +107,7 @@ func TestAHomeThatIsNotToBeOpenedHasNoSetupLink(t *testing.T) {
 	})
 	// One that is not made leaves the home as it was.
 	on(t, func(b bench) {
-		b.machine.asks = func(store.Home) (string, error) { return "", errors.New("no such command") }
+		b.machine.asks = func(context.Context, store.Home) (string, error) { return "", errors.New("no such command") }
 		if _, err := b.node.SetupLink(b.Context(), "one"); err == nil {
 			b.Error("there is a link")
 		}
@@ -127,7 +129,8 @@ func TestAHomeThatIsNotToBeOpenedHasNoSetupLink(t *testing.T) {
 
 func TestAHomeIsRemovedOnceItIsClosedAndItsRowGoesLast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 20000, UIDTeller: 20001, NextWake: due(time.Now().Add(time.Hour))}}, lives)
+		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 20000, UIDTeller: 20001, NextWake: due(time.Now().Add(time.Hour))}},
+			func(_ *Config, b bench) { b.rows.last = 20000 }, lives)
 		b.enter().Leave()
 		b.take()
 		if err := b.node.Remove(t.Context(), "one"); err == nil {
@@ -139,7 +142,7 @@ func TestAHomeIsRemovedOnceItIsClosedAndItsRowGoesLast(t *testing.T) {
 		}
 		b.take()
 		// Not all of it goes at first, and then its name leads nowhere already.
-		b.machine.unmakes = errors.New("something holds it")
+		b.machine.unmakes = func(context.Context) error { return errors.New("something holds it") }
 		if err := b.node.Remove(t.Context(), "one"); err == nil || !strings.Contains(err.Error(), "something holds it") {
 			t.Errorf("it was removed with %v", err)
 		}
@@ -148,13 +151,14 @@ func TestAHomeIsRemovedOnceItIsClosedAndItsRowGoesLast(t *testing.T) {
 		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
 			t.Errorf("its name leads to it: %v", err)
 		}
-		if b.node.Has(host) {
-			t.Error("its name is a home's still")
+		if id, _, is := b.node.Named(host); is {
+			t.Errorf("its name is still that of %s", id)
 		}
-		// Its users and its name are nobody's yet.
-		if _, err := b.node.Create(t.Context(), host); !errors.Is(err, store.ErrTaken) {
+		// Its name is nobody's before it is all gone.
+		if _, err := b.node.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), "something holds it") {
 			t.Errorf("another is at its name: %v", err)
 		}
+		b.did("unmake")
 		// Asked again, it is taken away whole.
 		b.machine.unmakes = nil
 		if err := b.node.Remove(t.Context(), "one"); err != nil {
@@ -167,7 +171,8 @@ func TestAHomeIsRemovedOnceItIsClosedAndItsRowGoesLast(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err != nil {
 			t.Error(err)
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host)
+		// What it has left anywhere is not the next one's.
+		b.did("add "+host, "make /srv/homes/ 20002 20003", "row closed")
 		time.Sleep(24 * time.Hour)
 		b.did() // What was due is not any more.
 		if err := b.node.Stop(t.Context()); err != nil {
@@ -214,12 +219,20 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if _, err := b.node.Create(within, "late.example"); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("whoever gives up waiting is told %v", err)
 		}
+		// Nobody takes one away that is being made.
+		listed, err := b.node.List()
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("%+v, %v", listed, err)
+		}
+		if err := b.node.Remove(within, listed[0].ID); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("one that is being made was removed: %v", err)
+		}
 		for i, taken := range []bool{false, false, true} {
 			if err := <-made; errors.Is(err, store.ErrTaken) != taken || err != nil != taken {
 				t.Errorf("%d: %v", i, err)
 			}
 		}
-		b.did("make /srv/homes/ 20000 20001", "add one.example", "make /srv/homes/ 20002 20003", "add two.example")
+		b.did("add one.example", "make /srv/homes/ 20000 20001", "row closed", "add two.example", "make /srv/homes/ 20002 20003", "row closed")
 
 		b = with(t, nil, lives)
 		b.machine.slow = time.Second
@@ -231,7 +244,7 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
-		if did := b.take(); !slices.Equal(did, []string{"make /srv/homes/ 20000 20001", "add one.example"}) {
+		if did := b.take(); !slices.Equal(did, []string{"add one.example", "make /srv/homes/ 20000 20001", "row closed"}) {
 			t.Errorf("it had done %v as the node stopped", did)
 		}
 		if err := <-made; err != nil {
@@ -243,6 +256,191 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 	})
 }
 
+// What is not made whole is taken away again. Where that fails too it is found
+// by its row, and its users are nobody else's meanwhile.
+func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, nil, lives)
+		b.machine.fails = errors.New("there is no room")
+		if _, err := b.node.Create(t.Context(), host); err == nil || strings.Contains(err.Error(), "home remove") {
+			t.Errorf("it is told %v", err)
+		}
+		b.did("add "+host, "make /srv/homes/ 20000 20001", "unmake", "row gone")
+		b.machine.unmakes = func(context.Context) error { return errors.New("the engine is not there") }
+		_, err := b.node.Create(t.Context(), host)
+		listed, _ := b.node.List()
+		if len(listed) != 1 || listed[0].State != store.Removed || err == nil || !strings.Contains(err.Error(), "home remove "+listed[0].ID) {
+			t.Fatalf("it is told %v, and %+v is listed", err, listed)
+		}
+		b.did("add "+host, "make /srv/homes/ 20002 20003", "unmake")
+		b.machine.fails = nil
+		if _, err := b.node.Create(t.Context(), "other.example"); err != nil {
+			t.Error(err)
+		}
+		b.did("add other.example", "make /srv/homes/ 20000 20001", "row closed")
+		// Asked again, what is left goes first.
+		if _, err := b.node.Create(t.Context(), host); err == nil {
+			t.Error("another was made over what is left")
+		}
+		b.did("unmake")
+		b.machine.unmakes = nil
+		if _, err := b.node.Create(t.Context(), host); err != nil {
+			t.Error(err)
+		}
+		b.did("unmake", "row gone", "add "+host, "make /srv/homes/ 20002 20003", "row closed")
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	// The next node has it by its row, and an operator takes it away.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Removed}}, lives)
+		if err := b.node.Remove(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		b.did("unmake", "row gone")
+	})
+}
+
+// An engine that answers nobody has nobody wait for ever, a node that stops
+// least of all.
+func TestANodeStopsWhateverAnOperatorHasItDo(t *testing.T) {
+	never := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
+		b.enter().Leave()
+		b.machine.fails, b.machine.unmakes = errors.New("there is no room"), never
+		made := make(chan error)
+		go func() {
+			_, err := b.node.Create(t.Context(), "other.example")
+			made <- err
+		}()
+		synctest.Wait()
+		began := time.Now()
+		stopped := make(chan error)
+		go func() { stopped <- b.node.Stop(t.Context()) }()
+		// The home that is open does not wait for that.
+		b.is(store.Closed)
+		if err := <-made; err == nil {
+			t.Error("it was made")
+		}
+		if err := <-stopped; err != nil || time.Since(began) != cleanWithin {
+			t.Errorf("it stopped with %v, after %s", err, time.Since(began))
+		}
+	})
+	// What is under way with a home is ended, and has ended before the node.
+	on(t, func(b bench) {
+		b.machine.asks = func(ctx context.Context, _ store.Home) (string, error) {
+			<-ctx.Done()
+			time.Sleep(3 * time.Second) // As long as that takes.
+			b.deeds.did("its program is gone")
+			return "", context.Cause(ctx)
+		}
+		asked := make(chan error)
+		go func() {
+			_, err := b.node.SetupLink(b.Context(), "one")
+			asked <- err
+		}()
+		synctest.Wait()
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			if err := b.node.Stop(b.Context()); err != nil {
+				b.Error(err)
+			}
+			b.deeds.did("the node has stopped")
+		}()
+		if err := <-asked; !errors.Is(err, errStopping) {
+			b.Errorf("whoever asked is told %v", err)
+		}
+		<-stopped
+		b.did("setup-link", "its program is gone", "the node has stopped")
+		for what, does := range map[string]func() error{
+			"a link": func() error { _, err := b.node.SetupLink(b.Context(), "one"); return err },
+			"a home": func() error { _, err := b.node.Create(b.Context(), "late.example"); return err },
+			"a bar":  func() error { return b.node.Bar(b.Context(), "one") },
+		} {
+			if err := does(); !errors.Is(err, errStopping) {
+				b.Errorf("%s is had of a node that has stopped: %v", what, err)
+			}
+		}
+	}, lives)
+	// Where it does not end, whoever stops the node hears of that.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
+		b.machine.asks = func(context.Context, store.Home) (string, error) {
+			time.Sleep(time.Hour)
+			return "", nil
+		}
+		go func() { _, _ = b.node.SetupLink(t.Context(), "one") }()
+		synctest.Wait()
+		within, done := context.WithTimeout(t.Context(), time.Second)
+		defer done()
+		if err := b.node.Stop(within); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("it stopped with %v", err)
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+// A home that ended with a fault, or found another's lease, may have a lease
+// that stands, and whoever has it the home's files.
+func TestAHomeIsNotRemovedWhileALeaseMayStand(t *testing.T) {
+	for _, one := range []struct {
+		what  string
+		start func(*fake)
+		waits bool
+	}{
+		{"held", ends(75), true}, {"faulted", ends(70), true}, {"killed", func(p *fake) {
+			p.exit = control.Exit{Signal: syscall.SIGKILL}
+			close(p.ended)
+			close(p.lines)
+		}, true}, {"refused", ends(78), false}, {"closed", lives, false},
+	} {
+		on(t, func(b bench) {
+			if visit, err := b.node.Enter(b.Context(), host); err == nil {
+				visit.Leave()
+			}
+			if err := b.node.Close(b.Context(), "one"); err != nil {
+				b.Error(err)
+			}
+			b.take()
+			if one.waits {
+				for _, wait := range []time.Duration{0, leaseFor - time.Millisecond} {
+					time.Sleep(wait)
+					if err := b.node.Remove(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "lease") {
+						b.Errorf("one that %s was removed after %s: %v", one.what, wait, err)
+					}
+				}
+				b.did()
+				time.Sleep(time.Millisecond)
+			}
+			if err := b.node.Remove(b.Context(), "one"); err != nil {
+				b.Errorf("one that %s: %v", one.what, err)
+			}
+			b.did("row removed", "unmake", "row gone")
+			b.home.state = store.Closed // For what is asked of every test's.
+		}, one.start)
+	}
+	// Whatever ended one that ran as its node was killed, it is as little known.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Open}, {ID: "two", Host: "two.example", State: store.Closed}}, lives)
+		if err := b.node.Remove(t.Context(), "one"); err == nil {
+			t.Error("one that ran was removed at once")
+		}
+		if err := b.node.Remove(t.Context(), "two"); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(leaseFor)
+		if err := b.node.Remove(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{
@@ -250,23 +448,14 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 			{ID: "two", Host: "two.example", State: store.Closed}, {ID: "six", Host: "six.example", State: store.Moving},
 		}, next(time.Hour), lives)
 		b.enter().Leave()
-		if parts, err := b.node.Parts(t.Context()); err == nil {
-			t.Errorf("there is a snapshot of a home that is open: %v", parts)
-		}
-		if err := b.node.Close(t.Context(), "one"); err != nil {
-			t.Error(err)
-		}
-		// Nor of one that the next request may open.
-		if parts, err := b.node.Parts(t.Context()); err == nil {
-			t.Errorf("there is a snapshot of a home that is closed: %v", parts)
-		}
 		for range 2 { // Barring what is barred is nothing.
 			if err := b.node.Bar(t.Context()); err != nil {
 				t.Error(err)
 			}
 		}
-		if parts, err := b.node.Parts(t.Context()); err != nil || len(parts) != 3 || parts[0].ID != "one" {
-			t.Errorf("a snapshot is of %v, %v", parts, err)
+		// What a node that serves has of them may change, held or not.
+		if parts, err := b.node.Parts(t.Context()); err == nil {
+			t.Errorf("a snapshot is of %v", parts)
 		}
 		b.is(store.Barred)
 		b.take()
@@ -274,7 +463,7 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 		b.refused()
 		b.did()
 		// The second cannot declare it. The first has by then.
-		b.machine.asks = func(home store.Home) (string, error) {
+		b.machine.asks = func(_ context.Context, home store.Home) (string, error) {
 			if home.ID == "two" {
 				return "", errors.New("it is damaged")
 			}
@@ -305,6 +494,25 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 	})
 }
 
+// That nothing was declared is no restore of the homes there are, which
+// whoever restored them would take it for.
+func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, state := range []store.State{store.Closed, store.Open, store.Moving} {
+			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
+			if declared, err := b.node.Unbar(t.Context()); err == nil {
+				t.Errorf("of one that is %s it is said that %v were declared", state, declared)
+			}
+		}
+		for _, homes := range [][]store.Home{nil, {{ID: "one", Host: host, State: store.Removed}}} {
+			b := with(t, homes, lives)
+			if declared, err := b.node.Unbar(t.Context()); err != nil || len(declared) != 0 {
+				t.Errorf("of a machine with no home: %v, %v", declared, err)
+			}
+		}
+	})
+}
+
 func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := changed(t, []store.Home{
@@ -320,6 +528,11 @@ func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 		if state := b.node.all["six"].now(); state != store.Moving {
 			t.Errorf("one that was moving is %s", state)
 		}
+		// Nor is one made that would open with nothing declared of it.
+		if id, err := b.node.Create(t.Context(), "new.example"); !errors.Is(err, errRestoring) {
+			t.Errorf("%q was made: %v", id, err)
+		}
+		b.did()
 	})
 }
 
@@ -330,7 +543,7 @@ func TestANodeThatIsAloneOpensNoHomeByItself(t *testing.T) {
 			{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(time.Hour))},
 			{ID: "two", Host: "two.example", State: store.Open},
 		}, func(c *Config, _ bench) { c.Alone = true }, lives)
-		if did := b.take(); len(did) != 1 || !strings.HasPrefix(did[0], "row closed 0, due ") {
+		if did := b.take(); !slices.Equal(did, []string{"row closed 0"}) {
 			t.Errorf("it did %v", did)
 		}
 		if _, err := b.node.SetupLink(t.Context(), "one"); err != nil {
@@ -405,6 +618,15 @@ func TestADeclaredRestoreIsReadAndWrittenAsItIsPinned(t *testing.T) {
 		}
 		if again, err := ReadDeclared(WriteDeclared(want)); err != nil || !slices.Equal(again, want) {
 			t.Errorf("%s: written and read, it is %v, %v", one.Why, again, err)
+		}
+	}
+	for why, output := range map[string]string{
+		"less than none": "CYFR_RESTORE_DECLARED=-1\n", "less than none, and then one": "CYFR_RESTORE_DECLARED=-1\nCYFR_RESTORE_ID=a:rst_1\nCYFR_RESTORE_DECLARED=1\n",
+		"one before it is":   "CYFR_RESTORE_DECLARED=1\nCYFR_RESTORE_ID=a:rst_1\n",
+		"none, and then one": "CYFR_RESTORE_DECLARED=0\nCYFR_RESTORE_ID=a:rst_1\nCYFR_RESTORE_DECLARED=1\n", "a count past any": "CYFR_RESTORE_DECLARED=4294967296\n",
+	} {
+		if got, err := ReadDeclared(output); err == nil {
+			t.Errorf("%s: %v", why, got)
 		}
 	}
 	for _, one := range pinned.Outputs.Refused {

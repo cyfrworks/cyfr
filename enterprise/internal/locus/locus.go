@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
@@ -54,9 +55,6 @@ const (
 	// islandSize is how much of a network's address is an island's: eight
 	// addresses, of which the machine has one and the guard another.
 	islandSize = 29
-	// findWithin is how long a home that wakes waits for a network that is
-	// not there any more, once.
-	findWithin = 500 * time.Millisecond
 	// healthyWithin is how long a guard has to have every rule in place.
 	healthyWithin = time.Minute
 	lookAgain     = 100 * time.Millisecond
@@ -72,7 +70,8 @@ const (
 // Config is what every home's Locus is.
 type Config struct {
 	Engine Engine
-	// Image is the Locus image.
+	// Image is the Locus image, or empty where homes have no Locus: then none
+	// is given one, and what one had before is still found and taken away.
 	Image string
 	// Net is where the islands are: a private network that is nothing else's.
 	Net netip.Prefix
@@ -123,15 +122,15 @@ type Loci struct {
 	last    chan struct{}
 	ended   context.Context
 	end     context.CancelFunc
-	// has is whether an address is this machine's.
-	has func(netip.Addr) bool
+	// listens is why nobody can listen at an address of this machine's now.
+	listens func(netip.AddrPort) error
 }
 
 // island is one home's.
 type island struct {
 	store.Home
-	// at is one at a time: whoever starts, ends or takes away.
-	at sync.Mutex
+	// at has room for one at a time: whoever starts, ends or takes away.
+	at chan struct{}
 
 	// These are the Loci's mu's: whether it is to be there, how often that
 	// was said, whether somebody sees to it, and whoever does is told by turned.
@@ -139,6 +138,18 @@ type island struct {
 	turns  int
 	busy   bool
 	turned chan struct{}
+	// gone is one that was taken away with its home.
+	gone bool
+}
+
+// takes has nobody else at the island until done is called.
+func (one *island) takes(ctx context.Context) (done func(), err error) {
+	select {
+	case one.at <- struct{}{}:
+		return func() { <-one.at }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("its Locus is being seen to: %w", context.Cause(ctx))
+	}
 }
 
 // New is the Loci of a node.
@@ -146,7 +157,7 @@ func New(config Config) (*Loci, error) {
 	if !config.Net.IsValid() || !config.Net.Addr().Is4() || !config.Net.Addr().IsPrivate() || config.Net.Bits() > 24 || config.Net != config.Net.Masked() {
 		return nil, fmt.Errorf("the homes' Loci are in a private IPv4 network of 256 addresses at the least, and not in %s", config.Net)
 	}
-	l := &Loci{Config: config, all: map[string]*island{}, last: make(chan struct{}), has: has}
+	l := &Loci{Config: config, all: map[string]*island{}, last: make(chan struct{}), listens: listens}
 	l.ended, l.end = context.WithCancel(context.Background())
 	return l, nil
 }
@@ -156,7 +167,7 @@ func (l *Loci) of(home store.Home) *island {
 	defer l.mu.Unlock()
 	one := l.all[home.ID]
 	if one == nil {
-		one = &island{Home: home, turned: make(chan struct{}, 1)}
+		one = &island{Home: home, at: make(chan struct{}, 1), turned: make(chan struct{}, 1)}
 		l.all[home.ID] = one
 	}
 	return one
@@ -185,8 +196,19 @@ const (
 	guest  = "guest"
 )
 
+// had is whether there is, or was, anything of a Locus of the home's. Its key
+// is there before all else of it, and goes with the home's folder, after all
+// else.
+func had(home store.Home) bool {
+	_, err := os.Lstat(filepath.Join(home.Folder, keysFile))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // Make makes the home's network, its volumes and its key.
 func (l *Loci) Make(ctx context.Context, home store.Home) error {
+	if l.Image == "" {
+		return nil
+	}
 	if _, err := l.secret(home); err != nil {
 		return err
 	}
@@ -218,13 +240,19 @@ func (l *Loci) network(ctx context.Context, home store.Home) error {
 // Unmake takes all of it away, what the home's programs kept with it. The
 // key goes with the home's folder.
 func (l *Loci) Unmake(ctx context.Context, home store.Home) error {
+	if !had(home) {
+		return nil
+	}
 	one := l.of(home)
-	one.at.Lock()
-	defer one.at.Unlock()
-	if err := l.stop(ctx, home); err != nil {
+	done, err := one.takes(ctx)
+	if err != nil {
 		return err
 	}
-	err := gone(l.Engine.call(ctx, http.MethodDelete, "/networks/"+name(home, "locus"), nil, nil, nil))
+	defer done()
+	if err := l.stop(ctx, home); err != nil {
+		return fmt.Errorf("its Locus is there still: %w", err)
+	}
+	err = gone(l.Engine.call(ctx, http.MethodDelete, "/networks/"+name(home, "locus"), nil, nil, nil))
 	for _, volume := range []string{kept, socket, guest} {
 		err = errors.Join(err, gone(l.Engine.call(ctx, http.MethodDelete, "/volumes/"+name(home, volume), nil, nil, nil)))
 	}
@@ -233,6 +261,7 @@ func (l *Loci) Unmake(ctx context.Context, home store.Home) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	one.gone = true
 	delete(l.all, home.ID)
 	return nil
 }
@@ -267,47 +296,48 @@ func derived(secret, service string) string {
 	return hex.EncodeToString(by.Sum(nil))
 }
 
-// Endpoint is what the home is told of its Locus. A home whose network is
-// not to be had is told of none, and opens all the same: at an address that
-// the machine does not have it could not listen, and would not open.
-func (l *Loci) Endpoint(home store.Home) (*control.Locus, error) {
+// Endpoint is what the home is told of its Locus. A home that could not
+// listen for it is told of none, and opens all the same: its network may not be
+// there, or another have its port. The engine is not asked meanwhile, but has
+// its network be there for the next time.
+func (l *Loci) Endpoint(home store.Home) *control.Locus {
+	if l.Image == "" {
+		return nil
+	}
 	_, machine, guard := l.addresses(home)
 	secret, err := l.secret(home)
-	if err == nil && !l.has(machine) {
-		ctx, done := context.WithTimeout(l.ended, findWithin)
-		defer done()
-		err = l.network(ctx, home)
-		if err == nil && !l.has(machine) {
-			err = fmt.Errorf("this machine has no address %s", machine)
+	if err == nil {
+		if err = l.listens(netip.AddrPortFrom(machine, homePort)); err != nil {
+			l.End(home)
 		}
 	}
 	if err != nil {
 		l.Log.Error("a home opens without a Locus", "home", home.ID, "why", err)
-		return nil, nil
+		return nil
 	}
 	return &control.Locus{
 		Worker: fmt.Sprintf("http://%s:%d", guard, workerPort), Service: service, Secret: control.Secret(secret),
 		HostAPI: fmt.Sprintf("http://%s:%d", machine, homePort), HostBind: fmt.Sprintf("%s:%d", machine, homePort),
-	}, nil
+	}
 }
 
-// has is whether the address is one of this machine's.
-func has(at netip.Addr) bool {
-	all, err := net.InterfaceAddrs()
+// listens is why nobody can listen at the address now, or nil.
+func listens(at netip.AddrPort) error {
+	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(at))
 	if err != nil {
-		return false
+		return err
 	}
-	for _, one := range all {
-		if of, is := one.(*net.IPNet); is && of.IP.Equal(at.AsSlice()) {
-			return true
-		}
-	}
-	return false
+	return listener.Close()
 }
 
 // Begin has the home's Locus be there, and End has it be there no more.
 func (l *Loci) Begin(home store.Home) { l.turn(home, true) }
-func (l *Loci) End(home store.Home)   { l.turn(home, false) }
+
+func (l *Loci) End(home store.Home) {
+	if had(home) {
+		l.turn(home, false)
+	}
+}
 
 func (l *Loci) turn(home store.Home, there bool) {
 	one := l.of(home)
@@ -371,12 +401,34 @@ func (l *Loci) isLast() bool {
 }
 
 func (l *Loci) be(one *island, there bool) error {
-	one.at.Lock()
-	defer one.at.Unlock()
+	done, err := one.takes(l.ended)
+	if err != nil {
+		return err
+	}
+	defer done()
+	l.mu.Lock()
+	gone := one.gone
+	l.mu.Unlock()
+	if gone {
+		return nil
+	}
 	if there {
 		return l.start(l.ended, one.Home)
 	}
-	return l.stop(l.ended, one.Home)
+	if err := l.stop(l.ended, one.Home); err != nil {
+		return err
+	}
+	// What an engine that began after this process did not have yet, or was
+	// taken away, is there again before the home is told of it. A node that
+	// ends has no use for it.
+	_, machine, _ := l.addresses(one.Home)
+	if l.Image != "" && !l.isLast() && errors.Is(l.listens(netip.AddrPortFrom(machine, homePort)), syscall.EADDRNOTAVAIL) {
+		// One that is there and has not that address is not mended by asking.
+		if err := l.network(l.ended, one.Home); !isStatus(err, http.StatusConflict) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Settle is the end of a node that has stopped: it waits until every Locus is
@@ -395,17 +447,23 @@ func (l *Loci) Settle(ctx context.Context) error {
 	return nil
 }
 
-// Kept is the folder of what the home's programs keep. Nothing of its Locus
-// is there any more that could change it.
+// Kept is the folder of what the home's programs keep, or nothing where no
+// Locus of its ever had one. Nothing of its Locus is there any more that
+// could change it.
 func (l *Loci) Kept(ctx context.Context, home store.Home) (string, error) {
-	one := l.of(home)
-	one.at.Lock()
-	defer one.at.Unlock()
-	if err := l.stop(ctx, home); err != nil {
+	if !had(home) {
+		return "", nil
+	}
+	done, err := l.of(home).takes(ctx)
+	if err != nil {
 		return "", err
 	}
+	defer done()
+	if err := l.stop(ctx, home); err != nil {
+		return "", fmt.Errorf("its Locus is there still: %w", err)
+	}
 	var volume struct{ Mountpoint string }
-	if err := l.Engine.call(ctx, http.MethodGet, "/volumes/"+name(home, kept), nil, nil, &volume); err != nil {
+	if err := gone(l.Engine.call(ctx, http.MethodGet, "/volumes/"+name(home, kept), nil, nil, &volume)); err != nil {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return volume.Mountpoint, nil
@@ -516,7 +574,7 @@ func (l *Loci) stop(ctx context.Context, home store.Home) error {
 				continue
 			}
 			within := url.Values{"t": {fmt.Sprint(int(what.within.Seconds()))}}
-			if err := gone(l.Engine.call(ctx, http.MethodPost, "/containers/"+one.ID+"/stop", within, nil, nil)); err != nil {
+			if err := gone(l.Engine.callFor(ctx, what.within+answersWithin, http.MethodPost, "/containers/"+one.ID+"/stop", within, nil, nil)); err != nil {
 				return fmt.Errorf("its %s: %w", what.name, err)
 			}
 			if err := gone(l.Engine.call(ctx, http.MethodDelete, "/containers/"+one.ID, url.Values{"force": {"1"}}, nil, nil)); err != nil {

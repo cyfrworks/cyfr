@@ -48,8 +48,9 @@ type options struct {
 	// has one. profiles is the folder of what its containers are held by.
 	locus    locus.Config
 	profiles string
-	// base is the group that the homes' are in.
-	base string
+	// groups are those that the homes' are in, or were: this node's own, and
+	// those of nodes before it that may have left something there.
+	groups []string
 }
 
 // read is what serve is started with. What is wrong with it is said.
@@ -145,17 +146,17 @@ func addressOf(listen string) (netip.Addr, bool) {
 }
 
 // settings are what a command that no cyfr-hostd is there to do knows the
-// homes' programs by: what serve was started with last, and the group that
-// what it left of them is in. There is no secret among it.
+// homes' programs by: what serve was started with last, and the groups that
+// what it left of them may be in. There is no secret among it.
 type settings struct {
-	Serve []string `json:"serve"`
-	Group string   `json:"group,omitempty"`
+	Serve  []string `json:"serve"`
+	Groups []string `json:"groups"`
 }
 
 func settingsOf(root string) string { return filepath.Join(root, "settings.json") }
 
 func (o options) keep() error {
-	text, err := json.Marshal(settings{o.args, o.base})
+	text, err := json.Marshal(settings{o.args, o.groups})
 	if err != nil {
 		return err
 	}
@@ -166,24 +167,36 @@ func (o options) keep() error {
 	return os.Rename(path+".new", path)
 }
 
-// kept is what serve was started with last at the root.
-func kept(root string) (options, error) {
+// last are the settings at the root, of which there are none before the
+// first cyfr-hostd has served homes there.
+func last(root string) (had settings, err error) {
 	text, err := os.ReadFile(settingsOf(root))
 	if errors.Is(err, fs.ErrNotExist) {
-		return options{}, fmt.Errorf("no cyfr-hostd has served homes at %s yet", root)
+		return had, nil
 	}
+	if err == nil {
+		err = json.Unmarshal(text, &had)
+	}
+	if err != nil {
+		return had, fmt.Errorf("%s: %w", settingsOf(root), err)
+	}
+	return had, nil
+}
+
+// kept is what serve was started with last at the root.
+func kept(root string) (options, error) {
+	had, err := last(root)
 	if err != nil {
 		return options{}, err
 	}
-	var had settings
-	if err := json.Unmarshal(text, &had); err != nil {
-		return options{}, fmt.Errorf("%s: %w", settingsOf(root), err)
+	if had.Serve == nil {
+		return options{}, fmt.Errorf("no cyfr-hostd has served homes at %s yet", root)
 	}
 	o, err := read(had.Serve, io.Discard)
 	if err != nil {
 		return options{}, fmt.Errorf("%s: %w", settingsOf(root), err)
 	}
 	// It may have been moved, or be a copy.
-	o.root, o.base = root, had.Group
+	o.root, o.groups = root, had.Groups
 	return o, nil
 }
