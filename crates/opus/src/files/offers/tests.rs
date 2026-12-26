@@ -6,16 +6,25 @@
 
 use arca::testkit::delivered;
 use arca::{OutboxRecord, StoreError};
-use prima::{Actor, Generation, Revision, TurnId};
-use sanctum::cards::{Checked, Fact, Line, LineKind};
+use prima::{Generation, Revision, TurnId};
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{SystemSettle, SystemSettleArgs};
-use sanctum::testing::{athanor_of, by_device};
+use sanctum::testing::by_device;
 use sanctum::{Caller, Execution, RawCall, TurnClaim};
 
 use super::*;
 use crate::files::home::{Home, home, live_home};
 use crate::ops::{FileOfferArgs, FileOffersArgs};
+
+impl Offering {
+    /// What nobody was asked about.
+    pub(in crate::files) fn made(self) -> Made {
+        match self {
+            Self::Made(made) => made,
+            Self::Asked(card) => panic!("{card} is asked"),
+        }
+    }
+}
 
 impl Home {
     /// Tells Opus that `person` was given a seat in the thread, or lost
@@ -82,7 +91,7 @@ async fn an_offer_is_reached_by_the_seats_of_its_two_people_alone() {
     raw.idem = Some("k1".to_owned());
     let gate = home.opus.sanctum.gate();
     let call = gate.admit::<FileOffer>(&caller, raw).await.unwrap();
-    let offer = home.files().offer(call).await.unwrap().id;
+    let offer = home.files().offer(call).await.unwrap().made().id;
 
     let reaches = async |who| {
         let (thread, id) = (home.thread, offer.to_string());
@@ -203,16 +212,11 @@ async fn whoever_leaves_many_offers_behind_has_them_ended_a_part_at_a_time() {
 }
 
 /// A step of a turn of the sender's, which is open.
-fn turn(home: &Home) -> (Caller, Actor) {
+fn turn(home: &Home) -> Caller {
     let (id, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
     home.turns
         .open(home.sender, Execution::Turn { turn: id, fence });
-    let actor = Actor::Turn {
-        id,
-        person: home.sender,
-    };
-    let claim = TurnClaim::new(id, fence, home.sender, None);
-    (Caller::Turn(claim), actor)
+    Caller::Turn(TurnClaim::new(id, fence, home.sender, None))
 }
 
 /// Nobody but its person reads in an athanor, so what a turn takes from it to
@@ -221,81 +225,91 @@ fn turn(home: &Home) -> (Caller, Actor) {
 #[tokio::test]
 async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
     let home = live_home().await;
-    let (caller, by) = turn(&home);
+    let caller = turn(&home);
     home.puts(home.sender, "data/a.txt", TEN).await;
     let offer = async || {
         let call = home.offering(&caller, &["a.txt"]).await;
         home.files().offer(call).await
     };
-    let refused = |came: Result<Made, Refusal>| {
-        let why = came.unwrap_err();
-        assert_eq!(why.reason.as_str(), "offer_widens");
+    let asked = |came: Result<Offering, Refusal>| match came.unwrap() {
+        Offering::Asked(card) => card,
+        Offering::Made(made) => panic!("{made:?} was offered with nobody asked"),
     };
-    refused(offer().await);
+    let card = asked(offer().await);
+    assert_eq!(asked(offer().await), card, "it is the same question");
     assert!(home.kept(home.recipient).await.is_empty());
     assert_eq!(home.used(home.sender).await, 10);
 
     // Its person is asked about exactly this, and says yes.
-    let own = ScopeId::Athanor(athanor_of(home.sender));
-    let file = |bytes: &[u8]| Offered {
-        name: "a.txt".to_owned(),
-        size: bytes.len() as u64,
-        digest: Digest::of(bytes),
-    };
-    let digest = said(home.thread, home.recipient, &[file(TEN)]).unwrap();
-    let words = Said {
-        by,
-        fence: Generation::FIRST,
-        manifest: Digest::of(own.to_string().as_bytes()),
-        read_scopes: ScopeSet::from_iter([own]),
-        digest,
-    };
-    let (sanctum, thread, sender) = (home.opus.sanctum.clone(), home.thread, home.sender);
-    let asked = home.opus.sanctum.store().write(Lane::Normal, move |tx| {
-        let seat = arca::testkit::seated(tx, thread, sender);
-        let Clearance::Wider(widening) = sanctum.flow().clear(&tx.shared(&seat), &words)? else {
-            panic!("it is wider");
+    let settles = async |card, verdict| {
+        let settles = SystemSettleArgs {
+            card,
+            revision: 0,
+            verdict,
+            signed: None,
         };
-        let line = Line {
-            by,
-            fence: Generation::FIRST,
-            number: 1,
-            manifest: words.manifest,
-            entry: None,
-            digest,
-            kind: LineKind::Aloud { widening },
-            facts: vec![Fact {
-                label: "File".to_owned(),
-                value: "a.txt".to_owned(),
-                untrusted: true,
-            }],
-        };
-        match sanctum.cards().check(tx, line)? {
-            Checked::Asked(card) => Ok::<_, Refusal>(card),
-            Checked::Allowed(_) | Checked::Refused(_) => panic!("its person is asked"),
-        }
-    });
-    let settles = SystemSettleArgs {
-        card: asked.await.unwrap(),
-        revision: 0,
-        verdict: Verdict::AllowOnce,
-        signed: None,
+        let call = home.call::<SystemSettle>(home.sender, &settles).await;
+        home.opus.sanctum.cards().settle(call).await.unwrap();
     };
-    let call = home.call::<SystemSettle>(home.sender, &settles).await;
-    home.opus.sanctum.cards().settle(call).await.unwrap();
+    settles(card, Verdict::AllowOnce).await;
 
-    // Another file by the same name is not what was allowed.
+    // Another file by the same name is not what was allowed, and what they
+    // said no to is not asked about again.
     home.puts(home.sender, "data/a.txt", b"something else")
         .await;
-    refused(offer().await);
+    let other = asked(offer().await);
+    assert_ne!(other, card);
+    settles(other, Verdict::Deny).await;
+    let denied = offer().await.unwrap_err();
+    assert_eq!(denied.class, Class::Forbidden);
     home.puts(home.sender, "data/a.txt", TEN).await;
-    let made = offer().await.unwrap();
+    let made = offer().await.unwrap().made();
     let kept = home.kept(home.recipient).await;
     assert_eq!(kept, [(made.id, OfferState::Offered)]);
-    refused(offer().await);
+    offer().await.expect_err("they allowed it once");
 
     // A person chose to, and nobody is asked.
     let call = home.offering(&by_device(home.sender), &["a.txt"]).await;
     home.files().offer(call).await.unwrap();
     assert_eq!(home.kept(home.recipient).await.len(), 2);
+}
+
+/// A card holds as many lines as there may be files with the longest names.
+#[test]
+fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {
+    let to = PersonId::mint(1, [2; 10]);
+    let offered = |name: String| Offered {
+        name,
+        size: 1,
+        digest: Digest::of(b"x"),
+    };
+    let files: Vec<_> = (10..42)
+        .map(|n| offered(format!("{n}{}", "é".repeat(120))))
+        .collect();
+    let facts = shown(to, &files);
+    assert_eq!(
+        (facts[0].label.as_str(), &facts[0].value),
+        ("To", &to.to_string())
+    );
+    assert!(facts[1..].iter().all(|fact| fact.untrusted));
+    assert!(facts.iter().all(|fact| fact.value.chars().count() <= 512));
+    assert!(facts.len() <= 12, "{}", facts.len());
+    let said: Vec<_> = facts[1..]
+        .iter()
+        .flat_map(|fact| fact.value.split(", "))
+        .collect();
+    let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(said, names);
+}
+
+/// No number a turn counts to, and none a row cannot hold.
+#[test]
+fn an_offer_is_asked_about_under_a_number_of_its_own() {
+    let (one, other) = (Digest::of(b"1"), Digest::of(b"2"));
+    let asked = question(one, Revision(1));
+    assert_eq!(asked, question(one, Revision(1)));
+    for number in [question(one, Revision(2)), question(other, Revision(1))] {
+        assert_ne!(number, asked);
+        assert!((1 << 62..1 << 63).contains(&number));
+    }
 }

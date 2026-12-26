@@ -219,7 +219,7 @@ impl Home {
         }
         let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
         let call = self.offering(&by_device(self.sender), &names).await;
-        self.files().offer(call).await.unwrap().id
+        self.files().offer(call).await.unwrap().made().id
     }
 
     /// `f` in the rows of `who`.

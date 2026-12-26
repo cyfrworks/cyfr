@@ -10,6 +10,12 @@ pub mod toolserver {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ToolserverCallArgs {
         pub arguments: ::prima::json::Document,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub declared: Option<String>,
         pub server: String,
         pub tool: String,
     }
@@ -22,6 +28,9 @@ pub mod toolserver {
     impl ::prima::op::Bounded for ToolserverCallArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_document("arguments", &self.arguments, 262144)?;
+            if let Some(value) = &self.declared {
+                ::prima::op::check_text("declared", value, 71, 71)?;
+            }
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             ::prima::op::check_text("tool", &self.tool, 1, 200)?;
             Ok(())
@@ -64,7 +73,12 @@ pub mod toolserver {
                 arg: "server",
                 kind: "toolserver",
             }),
-            labels: &[("arguments", "With"), ("server", "Server"), ("tool", "Tool")],
+            labels: &[
+                ("arguments", "With"),
+                ("declared", "Declared"),
+                ("server", "Server"),
+                ("tool", "Tool"),
+            ],
             title: "Use this tool",
             sentence: None,
         };
@@ -267,6 +281,7 @@ pub mod toolserver {
         Servers { servers: Vec<Server> },
         #[serde(rename = "tool")]
         Tool {
+            declared: String,
             #[serde(
                 default,
                 deserialize_with = "::prima::op::present",

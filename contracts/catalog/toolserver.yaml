@@ -117,9 +117,10 @@ operations:
       tool:
         type: object
         additionalProperties: false
-        required: [tool, input_schema]
+        required: [tool, declared, input_schema]
         properties:
           tool: { $ref: "#/$defs/ToolName" }
+          declared: { $ref: "#/$defs/Digest" }
           description: { type: string, maxLength: 8192 }
           input_schema: { x-document: { maxBytes: 65536 } }
     words:
@@ -182,6 +183,9 @@ operations:
         tool: { $ref: "#/$defs/ToolName" }
         # As the tool's own schema has them.
         arguments: { x-document: { maxBytes: 262144 } }
+        # As its caller read it: a tool its server declared anew since then is
+        # another tool, and is not used.
+        declared: { $ref: "#/$defs/Digest" }
     answers:
       # What the tool answered, as JSON. It may say that it failed. An answer
       # longer than this holds is cut, and says so.
@@ -195,12 +199,14 @@ operations:
           cut: { type: boolean }
     words:
       title: Use this tool
-      labels: { server: Server, tool: Tool, arguments: With }
+      labels: { server: Server, tool: Tool, arguments: With, declared: Declared }
 
 $defs:
   Name: { type: string, minLength: 1, maxLength: 40 }
   ToolName: { type: string, minLength: 1, maxLength: 200 }
   Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  # Of what a server declares of a tool, and of where that server is.
+  Digest: { type: string, minLength: 71, maxLength: 71 }
   Patterns:
     type: array
     minItems: 1

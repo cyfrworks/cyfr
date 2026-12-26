@@ -45,7 +45,7 @@ export interface FileOfferArgs {
   thread: SharedThreadId;
   to: PersonId;
 }
-export type FileOfferAnswer = { offered: { expires_at: Time; offer: OfferId } };
+export type FileOfferAnswer = { asked: { card: CardId } } | { offered: { expires_at: Time; offer: OfferId } };
 
 /** The files offered to you and by you in a shared thread. */
 export interface FileOffersArgs {
@@ -78,6 +78,8 @@ export interface FileWriteArgs {
 export type FileWriteAnswer = { changed: { revision: Revision; size: Bytes } } | { written: { revision: Revision; size: Bytes } };
 
 export type Bytes = number;
+
+export type CardId = string;
 
 export type Content = { text: string } | { base64: string };
 

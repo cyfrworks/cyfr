@@ -30,7 +30,6 @@ use std::time::Duration;
 
 use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
-use prima::digest::Digest;
 use prima::json;
 use prima::net;
 use prima::teller::Template;
@@ -363,6 +362,7 @@ impl ToolServers<'_> {
             let schema = json::Document::parse(&found.input_schema);
             return Ok(ToolserverListAnswer::Tool {
                 tool: found.tool,
+                declared: found.digest.to_string(),
                 description: found.description,
                 input_schema: schema.map_err(|_| rows::CORRUPT)?,
             });
@@ -382,15 +382,12 @@ impl ToolServers<'_> {
         })
     }
 
-    /// Uses a tool of a server its caller connected, once. `held` is of the
-    /// declaration their card was for, if they had one: a tool declared anew
-    /// since then is another tool. Nothing is sent to a server that is no
+    /// Uses a tool of a server its caller connected, once. Nothing is sent to a server that is no
     /// longer as it was found here, and what came of one whose answer was
     /// lost is not known.
     pub async fn call(
         &self,
         op: Admitted<ToolserverCall>,
-        held: Option<Digest>,
     ) -> Result<ToolserverCallAnswer, Refusal> {
         let op = Arc::new(op);
         let mut found = self.finds(&op).await?;
@@ -409,7 +406,8 @@ impl ToolServers<'_> {
             }
         }
         let (server, tool) = (found.server, found.tool.ok_or(NO_TOOL)?);
-        if held.is_some_and(|held| held != tool.digest) {
+        let declared = op.args().declared.as_ref();
+        if declared.is_some_and(|declared| *declared != tool.digest.to_string()) {
             return Err(TOOL_CHANGED);
         }
         let _at_work = self.opus.links.begins(server.ask)?;

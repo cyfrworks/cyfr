@@ -16,6 +16,11 @@
           "arguments": {
             "type": "object"
           },
+          "declared": {
+            "maxLength": 71,
+            "minLength": 71,
+            "type": "string"
+          },
           "server": {
             "maxLength": 40,
             "minLength": 1,
@@ -261,6 +266,11 @@
               "tool": {
                 "additionalProperties": false,
                 "properties": {
+                  "declared": {
+                    "maxLength": 71,
+                    "minLength": 71,
+                    "type": "string"
+                  },
                   "description": {
                     "maxLength": 8192,
                     "minLength": 0,
@@ -276,6 +286,7 @@
                   }
                 },
                 "required": [
+                  "declared",
                   "input_schema",
                   "tool"
                 ],

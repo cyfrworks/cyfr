@@ -17,8 +17,7 @@ impl ToolserverHandlers for Opus {
         &self,
         call: Admitted<ToolserverCall>,
     ) -> BoxFuture<'_, Result<ToolserverCallAnswer, Refusal>> {
-        // A call by name says nothing of the declaration its caller saw.
-        Box::pin(async move { self.tool_servers().call(call, None).await })
+        Box::pin(async move { self.tool_servers().call(call).await })
     }
 
     /// What the tool answered was given once and is kept nowhere.

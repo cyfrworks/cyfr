@@ -229,6 +229,15 @@ operations:
         properties:
           offer: { $ref: "#/$defs/OfferId" }
           expires_at: { $ref: "#/$defs/Time" }
+      # For a turn: its person is asked first, since someone who sits there
+      # could not have read these files. It offers them again once they said
+      # yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Offer these files
       sentence: They get a copy once they accept. Until then you can take it back.
@@ -366,6 +375,12 @@ operations:
       labels: { thread: In, offer: Offer }
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Path: { type: string, minLength: 5, maxLength: 1024 }
   FileName: { type: string, minLength: 1, maxLength: 255 }
   Bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }

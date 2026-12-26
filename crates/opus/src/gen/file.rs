@@ -379,6 +379,8 @@ pub mod file {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum FileOfferAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "offered")]
         Offered { expires_at: u64, offer: ::prima::OfferId },
     }
