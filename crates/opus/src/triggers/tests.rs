@@ -110,6 +110,7 @@ impl Home {
             root: Root::new(Secret::new([7; 32])),
             egress: EgressPolicy::default(),
             builds: None,
+            backends: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
         Self {

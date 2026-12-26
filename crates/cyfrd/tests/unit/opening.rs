@@ -18,9 +18,10 @@ use super::*;
 fn every_record_has_a_consumer_and_every_consumer_a_record() {
     let apart = [
         "compendium.entry.activated has no consumer",
-        "compendium.entry.removed has no consumer",
         "compendium.build.ended has no consumer",
-        "opus.run.ended has no consumer",
+        "opus.schedule.fired has no consumer",
+        "opus.webhook.received has no consumer",
+        "opus.standing waits for sanctum.standing.changed, which nobody emits",
     ];
     assert_eq!(arca::unheard(DOMAINS), apart);
 }
