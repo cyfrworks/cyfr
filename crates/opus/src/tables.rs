@@ -400,23 +400,23 @@ arca::statements! { OpusTables;
     // --- Tool servers ---
 
     TOOL_SERVER = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
-        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        s.tools_digest, s.answered_by, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
         FROM own_opus_tool_servers s WHERE s.name = :name";
     TOOL_SERVERS = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
-        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        s.tools_digest, s.answered_by, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
         FROM own_opus_tool_servers s ORDER BY s.name";
     // The one an ask is of, while it is as it was when it was to be asked.
     TOOL_SERVER_ASKED = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
-        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        s.tools_digest, s.answered_by, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
         FROM own_opus_tool_servers s WHERE s.ask_id = :ask_id AND s.revision = :revision";
     // The change a call made, while no other was made after it.
     TOOL_SERVER_CALLED = query "SELECT s.name, s.revision FROM own_opus_tool_servers s
         WHERE s.call_key = :call_key";
     ADD_TOOL_SERVER = insert opus_tool_servers (name, ask_id, reached, patterns, revision, state,
-        reason, tools_digest, call_key);
-    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = revision + 1, state = 'unasked', reason = NULL, tools_digest = NULL, call_key = :call_key"
+        reason, tools_digest, answered_by, call_key);
+    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = revision + 1, state = 'unasked', reason = NULL, tools_digest = NULL, answered_by = NULL, call_key = :call_key"
         where "name = :name AND revision = :seen";
-    SET_TOOL_SERVER_STATE = update opus_tool_servers set "state = :state, reason = :reason, tools_digest = :tools_digest"
+    SET_TOOL_SERVER_STATE = update opus_tool_servers set "state = :state, reason = :reason, tools_digest = :tools_digest, answered_by = :answered_by"
         where "name = :name";
     DROP_TOOL_SERVER = delete opus_tool_servers where "name = :name";
 

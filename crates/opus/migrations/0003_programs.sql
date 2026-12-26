@@ -94,6 +94,8 @@ CREATE TABLE opus_tool_servers (
     state        TEXT    NOT NULL CHECK (state IN ('unasked', 'connected', 'failing')),
     reason       TEXT,
     tools_digest TEXT,
+    -- Which program last answered, or did not, for one that is a program.
+    answered_by  TEXT,
     call_key     TEXT,
     PRIMARY KEY (athanor_id, name),
     UNIQUE (athanor_id, ask_id)

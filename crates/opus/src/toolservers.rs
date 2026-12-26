@@ -218,7 +218,10 @@ pub(crate) fn declared(
     server: &str,
     tool: &str,
 ) -> Result<Option<ToolFacts>, Refusal> {
-    let found = rows::tool(rows, server, tool)?;
+    let Some(server) = rows::server(rows, server)? else {
+        return Ok(None);
+    };
+    let found = rows::tool(rows, &server, tool)?;
     Ok(found.map(|found| ToolFacts {
         digest: found.digest,
         input_schema: found.input_schema,
@@ -355,12 +358,12 @@ impl ToolServers<'_> {
                 servers: servers.collect(),
             });
         };
-        rows::server(rows, name)?.ok_or(NO_SERVER)?;
+        let server = rows::server(rows, name)?.ok_or(NO_SERVER)?;
         if let Some(tool) = &args.tool {
             if args.after.is_some() {
                 return Err(TOOL_ELSEWHERE);
             }
-            let found = rows::tool(rows, name, tool)?.ok_or(NO_TOOL)?;
+            let found = rows::tool(rows, &server, tool)?.ok_or(NO_TOOL)?;
             let schema = json::Document::parse(&found.input_schema);
             return Ok(ToolserverListAnswer::Tool {
                 tool: found.tool,
@@ -370,7 +373,7 @@ impl ToolServers<'_> {
             });
         }
         let after = args.after.as_deref().unwrap_or_default();
-        let mut tools = rows::tools_after(rows, name, after, AT_ONCE + 1)?;
+        let mut tools = rows::tools_after(rows, &server, after, AT_ONCE + 1)?;
         let more = tools.len() as u64 > AT_ONCE;
         tools.truncate(AT_ONCE as usize);
         let next = tools.last().filter(|_| more).map(|last| last.tool.clone());
@@ -547,7 +550,8 @@ impl ToolServers<'_> {
             let args = op.args();
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &args.server)?.ok_or(NO_SERVER)?;
-            let tool = rows::tool(&rows, &args.server, &args.tool)?;
+            is_a_program(&rows, &server.at)?;
+            let tool = rows::tool(&rows, &server, &args.tool)?;
             let (now, home) = (tx.now().0, tx.home::<OpusTables>());
             let connected = matches!(server.state, ServerState::Connected);
             let (mut just_asked, mut wanted) = (false, false);

@@ -26,6 +26,7 @@ use crate::ops::{
     ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramUpdate, ProgramUpdateArgs,
 };
 use crate::tables::OpusTables;
+use crate::toolservers::ToolServers;
 
 const NAME_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
@@ -122,6 +123,7 @@ impl Programs<'_> {
             if let Some(folder) = &program.folder {
                 rows::add_folder(&home, folder, owner.athanor())?;
             }
+            ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
             Ok(made(&program))
         });
@@ -169,6 +171,7 @@ impl Programs<'_> {
                 }
                 opus.programs().leaves(tx, was.folder.as_deref())?;
             }
+            ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
             Ok(made(&program))
         });
@@ -195,6 +198,7 @@ impl Programs<'_> {
             let given = Defined::Program(&program.server);
             opus.sanctum.cards().undefine(tx, &owner, given)?;
             opus.programs().leaves(tx, program.folder.as_deref())?;
+            ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
             Ok(program.name)
         });

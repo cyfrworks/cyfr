@@ -243,8 +243,9 @@ pub(crate) struct Declared {
     pub(crate) description: Option<String>,
     /// The JSON Schema of its arguments, an object.
     pub(crate) input_schema: String,
-    /// Of all of it, and of where its server is reached: a tool declared
-    /// anew is another tool, and so is one of the same name elsewhere.
+    /// Of all of it, and of where its server is reached and which program it
+    /// is: a tool declared anew is another tool, and so is one of the same
+    /// name elsewhere, or of another program.
     pub(crate) digest: Digest,
 }
 

@@ -7,13 +7,14 @@
 use std::sync::Arc;
 
 use arca::testkit::{athanor, clock, opening_with_domains};
-use arca::{Lane, Opening, PurgeCap, Reaction, StoreError};
+use arca::{Lane, Opening, PurgeCap, Reaction, StoreError, Value};
 use prima::ScopeId;
 use sanctum::testing::{athanor_of, numbered, people};
 
 use super::rows::{self, Ask, Definition};
 use super::*;
 use crate::purge::batch;
+use crate::tables::TOOLS_AFTER;
 
 /// Two people have a server of the same name, each with its own tools and
 /// its own time to be asked. One athanor is erased, a few rows at a time.
@@ -40,7 +41,7 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
                 .map(|n| json::object([("name", format!("t{n}").as_str().into())]))
                 .collect();
             let listed = listed.iter().map(|tool| (tool, None));
-            let tools = tools::taken(listed, None, &server.reached).unwrap();
+            let tools = tools::taken(listed, None, &server.place()).unwrap();
             rows::connected(&rows, &server, &tools, tools::digest_of(&tools))?;
             let ask = Ask {
                 id,
@@ -71,9 +72,14 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
     let left = store.write(Lane::Normal, move |tx| {
         let left = [gone, stays].map(|of| {
             let rows = tx.athanor(&athanor(tx, of));
-            let server = rows::server(&rows, "github")?.is_some();
-            let tools = rows::tools_after(&rows, "github", "", 10)?.len();
-            Ok::<_, StoreError>((server, tools))
+            // Whether or not there is a server they are of.
+            let all = [
+                ("server", Value::Text("github")),
+                ("after", Value::Text("")),
+                ("most", Value::Integer(10)),
+            ];
+            let tools: Vec<Declared> = rows.many(TOOLS_AFTER, all)?;
+            Ok::<_, StoreError>((rows::server(&rows, "github")?.is_some(), tools.len()))
         });
         let due = rows::due(&tx.home::<OpusTables>(), 1, 10)?;
         let due: Vec<_> = due.into_iter().map(|ask| ask.person).collect();

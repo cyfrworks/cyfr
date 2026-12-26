@@ -107,12 +107,11 @@ impl Whose {
             Self::Call(op, digest) => {
                 let owner = op.enter(tx)?;
                 let rows = tx.read_athanor(&owner);
-                let same = rows::asked(&rows, server.ask, server.revision)?;
-                let tool = rows::tool(&rows, &server.name, &op.args().tool)?;
+                let server = rows::asked(&rows, server.ask, server.revision)?;
+                let server = server.ok_or(TOOL_CHANGED)?;
+                let tool = rows::tool(&rows, &server, &op.args().tool)?;
                 let as_it_was = tool.is_some_and(|tool| tool.digest == *digest);
-                (same.is_some() && as_it_was)
-                    .then_some(owner)
-                    .ok_or(TOOL_CHANGED)
+                as_it_was.then_some(owner).ok_or(TOOL_CHANGED)
             }
         }
     }
@@ -201,7 +200,7 @@ impl Outward {
         let store = self.opus.sanctum.store();
         let of = self.clone();
         let allowed = store.read(move |tx| of.leave(tx, line)).await?;
-        self.opus.renewed(allowed).await?;
+        drop(self.opus.renewed(allowed).await?);
         let address = self.opus.pins(&self.to).await?;
         // The renewal and the lookup took their time. The credential is
         // handed over, as it is by now, for what a transaction of the writer
