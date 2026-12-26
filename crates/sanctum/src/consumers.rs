@@ -227,17 +227,71 @@ impl Consumer for EndedWork {
     }
 }
 
+/// Whether `recipient` is `reader`, or a part of it: what is behind the
+/// reader's name begins with a `:`.
+fn is_of(recipient: &str, reader: &str) -> bool {
+    let rest = recipient.strip_prefix(reader);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
+
 /// Forgets what was disclosed to `reader`, or to one attempt of it
 /// (`reader:attempt`), and drops the envelopes that only that kept.
 fn forget(rows: &RowsMut<'_, '_>, athanor: AthanorId, reader: &str) -> Result<(), Refusal> {
-    let its = |recipient: &str| {
-        let rest = recipient.strip_prefix(reader);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-    };
     let shown = rows.disclosures(athanor)?.into_iter();
-    let over: BTreeSet<_> = shown.map(|it| it.recipient).filter(|it| its(it)).collect();
+    let shown = shown.map(|it| it.recipient);
+    let over: BTreeSet<_> = shown.filter(|it| is_of(it, reader)).collect();
     for recipient in &over {
         rows.drop_disclosures(athanor, recipient)?;
     }
     Ok(vault::drop_unread(rows, athanor)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::Generation;
+    use prima::teller::SessionOwner;
+
+    use super::*;
+    use crate::Reader;
+    use crate::cards::recipient;
+
+    /// What one was shown goes with it alone, however alike another's names
+    /// and numbers begin.
+    #[test]
+    fn nothing_is_forgotten_of_a_reader_whose_name_only_begins_the_same() {
+        let athanor = |n: u8| AthanorId::mint(1, [n; 10]);
+        let mut versions = Vec::new();
+        for of in [athanor(1), athanor(2)] {
+            for server in ["mcp_1", "mcp_10", "mcp_1:3", "mcp_1:3:4", "mcp", "", ":"] {
+                versions.extend([1, 3, 10, 11, 33].map(|epoch| (of, server, epoch)));
+            }
+        }
+        for (of, server, epoch) in &versions {
+            for (generation, boot) in [(1, "bb_1"), (10, "bb_1:1"), (3, "")] {
+                let shown = recipient(&Reader::Session(SessionOwner {
+                    athanor: *of,
+                    server: (*server).to_owned(),
+                    generation,
+                    epoch: *epoch,
+                    boot: boot.to_owned(),
+                }));
+                for over in &versions {
+                    let is_it = over == &(*of, *server, *epoch);
+                    let over = sessions_of(over.0, over.1, over.2);
+                    assert_eq!(is_of(&shown, &over), is_it, "{shown} of {over}");
+                }
+            }
+        }
+        let run = |n: u8| RunId::mint(1, [n; 10]);
+        for attempt in [1, 10] {
+            let attempt = Generation::new(attempt).unwrap();
+            let shown = recipient(&Reader::Attempt {
+                run: run(1),
+                attempt,
+            });
+            assert!(is_of(&shown, &format!("run:{}", run(1))));
+            assert!(!is_of(&shown, &format!("run:{}", run(2))));
+        }
+        assert!(!is_of("run:1:10", "run:1:1"));
+    }
 }

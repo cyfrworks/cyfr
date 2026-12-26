@@ -209,9 +209,11 @@ pub(crate) struct Disclosure {
 
 /// The sessions of a program at one version, whichever opening of the home had
 /// them and whichever start of their service. What each of those was shown is
-/// written down under a name that begins with this one.
+/// written down under a name that begins with this one and a `:`. The length
+/// of the server's name is said before it, so that no other name, whatever is
+/// in it, begins so.
 pub(crate) fn sessions_of(athanor: AthanorId, server: &str, epoch: u64) -> String {
-    format!("session:{athanor}:{server}:{epoch}")
+    format!("session:{athanor}:{epoch}:{}:{server}", server.len())
 }
 
 /// Who a disclosure is to, as its row names them and as whoever masks what
