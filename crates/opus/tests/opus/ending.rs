@@ -151,11 +151,22 @@ pub fn ended_at(
     }
 }
 
-/// Ends the process at every place there is, the first time it comes to it
-/// and every later one, and has `sees` look at what each left: at which
-/// place it was, how that is called, and whether it was killed there or was
-/// done before.
+/// Ends the process at every place there is (`ended_at_each`).
 pub fn ended_everywhere(
+    made: &Path,
+    named: &str,
+    telling: &str,
+    sees: impl Fn(&Case, Point, &str, bool) + Sync,
+) {
+    ended_at_each(Point::ALL, made, named, telling, sees);
+}
+
+/// Ends the process at each of `places`, the first time it comes to it and
+/// every later one, and has `sees` look at what each left: at which place it
+/// was, how that is called, and whether it was killed there or was done
+/// before.
+pub fn ended_at_each(
+    places: &[Point],
     made: &Path,
     named: &str,
     telling: &str,
@@ -163,9 +174,9 @@ pub fn ended_everywhere(
 ) {
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..AT_ONCE {
+        for _ in 0..AT_ONCE.min(places.len()) {
             scope.spawn(|| {
-                while let Some(point) = Point::ALL.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some(point) = places.get(next.fetch_add(1, Ordering::Relaxed)) {
                     for passes in 0.. {
                         let (case, ended) = ended_at(made, named, telling, (*point, passes));
                         let killed = !ended.success();

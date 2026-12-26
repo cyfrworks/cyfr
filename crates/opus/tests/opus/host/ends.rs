@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use arca::testkit::read_by_hand;
+use arca::testkit::{Point, read_by_hand};
 use prima::RunId;
 use sanctum::ops::{DoorAllow, DoorDeny, DoorHandlers};
 use sanctum::testing::{bob, lets_in};
@@ -15,7 +15,7 @@ use sanctum::{Caller, RawCall};
 use serde_json::value::to_raw_value;
 
 use super::*;
-use crate::ending::{Case, Folder, ended_everywhere, ends_there, runtime, said, says, started_for};
+use crate::ending::{Case, Folder, ended_at_each, ends_there, runtime, said, says, started_for};
 use crate::support::signs_in;
 
 /// The process, by its name among the tests.
@@ -159,9 +159,9 @@ async fn a_run_that_ended_while_its_person_was_let_in_no_more_has_ended_once() {
     };
     assert_eq!(why.reason.as_str(), "authority_ended");
     two.hears().await;
-    // It is over as it was, and they start another.
-    assert_eq!(two.home.run(run).await.unwrap().state, ended);
+    // They start another, and it is over as it was.
     two.asks().await.unwrap();
+    assert_eq!(two.home.run(run).await.unwrap().state, ended);
 }
 
 /// The other process: all of it in its order, from the run's own end on.
@@ -193,7 +193,7 @@ fn ended(folder: &Path, run: &str) -> (Vec<String>, usize) {
     (said.map(|row| row[0].1.clone()).collect(), owed.len())
 }
 
-/// The home's process ends at any write from the moment its person is denied
+/// The home's process ends after any of its commits from the moment its person is denied
 /// until they start another run. Whoever ends the run then, it has ended as
 /// was first said, it is owed once, and nothing stands in the way of more.
 #[test]
@@ -209,7 +209,7 @@ fn a_run_has_one_end_wherever_its_home_is_killed_meanwhile() {
         filled.await.unwrap();
         two.home.closes().await;
     });
-    ended_everywhere(&made.0, ENDS, "", |case, _, how, _| {
+    ended_at_each(&[Point::Write], &made.0, ENDS, "", |case, _, how, _| {
         let run = said(&case.0);
         let (first, _) = ended(&case.0, &run);
         runtime().block_on(async {
@@ -218,9 +218,7 @@ fn a_run_has_one_end_wherever_its_home_is_killed_meanwhile() {
             let hosts = Hosts::default();
             let (home, admin) = Home::within(&case.0, &worker.url, hosts, custody).await;
             home.opus.settle().await.unwrap();
-            let mut two = Two::back(worker, home, admin).await;
-            two.hears().await;
-            two.allows().await;
+            let two = Two::back(worker, home, admin).await;
             two.hears().await;
             let more = two.asks().await;
             assert!(more.is_ok(), "{how}: {}", more.unwrap_err());

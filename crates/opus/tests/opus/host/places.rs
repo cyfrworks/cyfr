@@ -25,14 +25,19 @@ async fn runs(
     (run, started)
 }
 
-/// One person asks for more than the teller serves the whole home, and nobody
-/// answers any of it. Another's request leaves the home all the same, and
-/// what found no place is refused before it could.
+/// One person asks for more than the teller serves the whole home, and none
+/// of it comes to an end: half is never answered, and half breaks off behind
+/// its head. Another's request leaves the home all the same, and what found
+/// no place is refused before it could.
 #[tokio::test]
 async fn one_person_does_not_have_the_teller_to_themselves() {
     const ASKED: usize = 72;
-    let silent = (0..12).fold(FakeCustody::default(), |custody, _| custody.stalls(None).0);
-    let custody = silent.answers(Ok(head()));
+    let stalls = |custody: FakeCustody, n| {
+        let begun = (n % 2 == 0).then(|| (head(), vec![b"some".to_vec()]));
+        custody.stalls(begun).0
+    };
+    let custody = (0..12).fold(FakeCustody::default(), stalls);
+    let custody = custody.answers(Ok(head()));
     let lines = vec![LineAnswer::Allow; ASKED + 1];
     let (mut home, mut worker) = home(lines, custody).await;
     let [me, other, _] = people().seated;
@@ -66,7 +71,7 @@ async fn one_person_does_not_have_the_teller_to_themselves() {
     assert!(matches!(sent, Reply::Frames(_)), "{sent:?}");
     assert_eq!(began.elapsed().as_secs(), 0);
 
-    let (mut busy, mut lost) = (0, 0);
+    let (mut busy, mut lost, mut broken) = (0, 0, 0);
     for call in calls {
         let (answered, at) = call.await.unwrap();
         match at.duration_since(began).as_secs() {
@@ -75,19 +80,27 @@ async fn one_person_does_not_have_the_teller_to_themselves() {
                 assert_eq!(guest(answered), "rate_limited");
                 busy += 1;
             }
-            // It was sent, and nobody knows what came of it.
-            _ => {
-                assert_eq!(answered.refused().0, "lost");
-                lost += 1;
-            }
+            // It was sent, and its answer is waited for as long as it may
+            // take. Of one that had none nobody knows what came.
+            _ => match answered {
+                Reply::Frames(frames) => {
+                    let end = frames.last().unwrap();
+                    assert!(matches!(end, Frame::Error { kind, .. } if kind == "timeout"));
+                    broken += 1;
+                }
+                answered => {
+                    assert_eq!(answered.refused().0, "lost");
+                    lost += 1;
+                }
+            },
         }
     }
-    assert_eq!((busy, lost), (ASKED - 12, 12));
+    assert_eq!((busy, lost, broken), (ASKED - 12, 6, 6));
     assert_eq!(home.custody.asked().len(), 13);
     // What was refused is in no doubt.
     let mut unsure = 0;
     for (run, _) in &mine {
         unsure += home.run(*run).await.unwrap().uncertain_posts.len();
     }
-    assert_eq!(unsure, 12);
+    assert_eq!(unsure, 6);
 }
