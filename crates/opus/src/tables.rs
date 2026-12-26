@@ -36,6 +36,7 @@ arca::domain! {
         opus_programs: Athanor,
         opus_sessions: Athanor,
         opus_attached: Home,
+        opus_folders: Home,
         opus_tool_servers: Athanor,
         opus_file_trees: Athanor,
         opus_tools: Athanor,
@@ -427,12 +428,91 @@ arca::statements! { OpusTables;
         where "ask_id = :ask_id";
     DROP_TOOL_ASK = delete opus_tool_asks where "ask_id = :ask_id";
 
+    // --- Programs ---
+
+    PROGRAM = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
+        FROM own_opus_programs p WHERE p.name = :name";
+    PROGRAM_OF = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
+        FROM own_opus_programs p WHERE p.server_id = :server_id";
+    PROGRAMS = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
+        FROM own_opus_programs p ORDER BY p.name";
+    PROGRAM_BY_KEY = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
+        FROM own_opus_programs p WHERE p.call_key = :call_key";
+    ADD_PROGRAM = insert opus_programs (name, server_id, way, definition, revision, epoch, folder_id, call_key);
+    // From the revision its person changed it from, and from no other.
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, call_key = :call_key"
+        where "name = :name AND revision = :revision";
+    DROP_PROGRAM = delete opus_programs where "name = :name";
+
+    // A session as its athanor's rows have it, or as the home's own list
+    // does where they do not say yet how it ended.
+    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at,
+        CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
+        FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
+        WHERE s.session_id = :session_id";
+    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at,
+        CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
+        FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
+        WHERE s.call_key = :call_key";
+    // Those of one program, the last one opened first.
+    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at,
+        CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
+        FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
+        WHERE s.server_id = :server_id ORDER BY s.session_id DESC";
+    ADD_SESSION = insert opus_sessions (session_id, server_id, way, generation, epoch, folder_id, state,
+        reason, call_key, opened_at);
+    RUNS_SESSION = update opus_sessions set "state = 'open'" where "session_id = :session_id AND state = 'opening'";
+    TAKE_SESSION = update opus_sessions set "generation = :generation" where "session_id = :session_id";
+    // The first end stands.
+    END_SESSION = update opus_sessions set "state = 'ended', reason = :reason"
+        where "session_id = :session_id AND state <> 'ended'";
+    DROP_SESSION = delete opus_sessions where "session_id = :session_id AND state = 'ended'";
+    // Whether a session of this athanor is open and held at this generation.
+    HOLDS_SESSION = query "SELECT count(*) AS n
+        FROM own_opus_sessions s JOIN opus_attached a ON a.session_id = s.session_id
+        WHERE s.session_id = :session_id AND s.generation = :generation AND s.state <> 'ended' AND a.ended IS NULL";
+
+    ATTACHED = query "SELECT a.session_id, a.athanor_id, a.person_id, a.server_id, a.generation, a.epoch,
+        a.opening, a.folder_id, a.process_key, a.mode, a.lifetime
+        FROM opus_attached a WHERE a.session_id = :session_id AND a.ended IS NULL";
+    // Each that is open, by the opening that asked for it, or by whose it is
+    // and what started it.
+    ATTACHED_BEFORE = query "SELECT a.session_id FROM opus_attached a
+        WHERE a.ended IS NULL AND a.opening <> :opening ORDER BY a.session_id LIMIT 64";
+    ATTACHED_NOW = query "SELECT a.session_id FROM opus_attached a WHERE a.ended IS NULL ORDER BY a.session_id";
+    ATTACHED_UNDER = query "SELECT a.session_id FROM opus_attached a
+        WHERE a.ended IS NULL AND a.athanor_id = :athanor_id AND (:standing_id IS NULL OR a.standing_id = :standing_id)
+        ORDER BY a.session_id";
+    ADD_ATTACHED = insert opus_attached (session_id, athanor_id, person_id, standing_id, server_id, generation, epoch,
+        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed);
+    ASK_ATTACHED = update opus_attached set "lifetime = :lifetime" where "session_id = :session_id AND ended IS NULL";
+    TAKE_ATTACHED = update opus_attached set "generation = :generation" where "session_id = :session_id AND ended IS NULL";
+    // The first end stands. One that was asked for is to be closed, whatever came of asking.
+    END_ATTACHED = update opus_attached set "ended = :ended, written = :written, close_owed = (lifetime IS NOT NULL)"
+        where "session_id = :session_id AND ended IS NULL";
+    // The processes the service is still to be told to end.
+    CLOSES_OWED = query "SELECT a.session_id, a.athanor_id, a.person_id, a.server_id, a.generation, a.epoch,
+        a.opening, a.folder_id, a.process_key, a.mode, a.lifetime
+        FROM opus_attached a WHERE a.close_owed = 1 ORDER BY a.session_id";
+    CLOSED = update opus_attached set "close_owed = 0" where "session_id = :session_id";
+    DETACHED = delete opus_attached where "ended IS NOT NULL AND written = 1 AND close_owed = 0";
+    // The ends of an athanor's sessions that its own rows do not say yet.
+    UNWRITTEN_ENDS = query "SELECT s.session_id, a.ended FROM own_opus_sessions s
+        JOIN opus_attached a ON a.session_id = s.session_id
+        WHERE a.ended IS NOT NULL AND a.written = 0 ORDER BY s.session_id";
+    WRITTEN_END = update opus_attached set "written = 1" where "session_id = :session_id";
+
+    ADD_FOLDER = insert opus_folders (folder_id, athanor_id);
+    DROP_FOLDER = delete opus_folders where "folder_id = :folder_id";
+    FOLDERS = query "SELECT f.folder_id FROM opus_folders f ORDER BY f.folder_id";
+
     // --- What the home's own lists have of a scope that is erased ---
 
     DROP_LIVE_OF = delete opus_live where "athanor_id = :scope";
     DROP_DUE_OF = delete opus_due where "athanor_id = :scope";
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";
+    DROP_FOLDERS_OF = delete opus_folders where "athanor_id = :scope";
     DROP_USE_OF = delete opus_usage where "athanor_id = :scope";
     DROP_COUNTED_OF = delete opus_usage_athanors where "athanor_id = :scope";
     DROP_TOOL_ASKS_OF = delete opus_tool_asks where "athanor_id = :scope";

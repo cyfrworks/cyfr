@@ -912,7 +912,7 @@ async fn nothing_is_left_of_what_started_by_itself_once_its_athanor_is_erased() 
 
     by_hand(&folder.0, "UPDATE sanctum_athanors SET state = 'purging'");
     let (home, lease) = Home::in_folder(&folder.0, &clock).await;
-    let purge = || crate::purge::Purge(home.sanctum.clone());
+    let purge = || crate::purge::Purge(home.opus.clone());
     let gone = || home.hears(purge(), sanctum::ATHANOR_PURGING, json!({}));
     while gone().await == Reaction::More {}
     drop(home);

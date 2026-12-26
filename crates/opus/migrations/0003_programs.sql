@@ -46,10 +46,11 @@ CREATE UNIQUE INDEX opus_sessions_called ON opus_sessions (athanor_id, call_key)
 
 -- The sessions that are open or that the backends service is still to be told
 -- to end, by their own id, for whoever settles them with nobody's rows
--- entered: whose each is, and the process it was asked for as. `opening` is
--- the generation of the home that asked. `ended` is how one ended, and
--- `written` whether its athanor's rows say so. It goes with its athanor
--- (`opus.purge`).
+-- entered: whose each is, and the process it is asked for as. `opening` is
+-- the generation of the home that asks, and `lifetime` the name the process
+-- has before it is asked for: without one nothing was asked for yet. `ended`
+-- is how one ended, and `written` whether its athanor's rows say so. It goes
+-- with its athanor (`opus.purge`).
 CREATE TABLE opus_attached (
     session_id  TEXT    NOT NULL PRIMARY KEY,
     athanor_id  TEXT    NOT NULL,
@@ -62,7 +63,7 @@ CREATE TABLE opus_attached (
     folder_id   TEXT,
     process_key TEXT    NOT NULL,
     mode        TEXT    NOT NULL CHECK (mode IN ('run', 'terminal')),
-    lifetime    TEXT    NOT NULL,
+    lifetime    TEXT,
     ended       TEXT,
     written     INTEGER NOT NULL CHECK (written IN (0, 1)),
     close_owed  INTEGER NOT NULL CHECK (close_owed IN (0, 1))

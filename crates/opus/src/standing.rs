@@ -5,10 +5,11 @@
 //! gone had started ends, and one that is given back starts things again.
 
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, Value, WriteTx};
-use prima::{AthanorId, Refusal, ScopeId, StandingId};
+use prima::{Refusal, ScopeId};
 use sanctum::{Entered, STANDING_CHANGED, StandingChange, StandingChanged};
 
 use crate::Opus;
+use crate::programs;
 use crate::runs::{Ending, RunEnd, settle_anywhere, written_down};
 use crate::tables::{CURSORS, DROP_DUE_OF, DROP_SLUGS_OF, GIVEN_UP, OPEN_OF, OpusTables};
 use crate::triggers::{self, NamedRun};
@@ -48,7 +49,10 @@ impl Consumer for Changes {
             if let Some(rows) = rows {
                 match standing {
                     Some(id) => triggers::wake(&rows, id)?,
-                    None => written_down(&rows)?,
+                    None => {
+                        written_down(&rows)?;
+                        programs::written_down(&rows)?;
+                    }
                 }
             }
             return Ok(Reaction::Done);
@@ -75,22 +79,10 @@ impl Consumer for Changes {
             // Their person's own place is gone too, and that stops them all.
             (None, Some(_)) => {}
         }
-        ends_sessions(tx, athanor, standing)?;
+        programs::ends_under(opus, tx, athanor, standing)?;
         if let (Some(rows), Some(id), StandingChange::Revoked) = (&rows, standing, change) {
             triggers::forget(rows, id)?;
         }
         Ok(Reaction::Done)
     }
-}
-
-/// Ends the program sessions of `athanor` that stand on `standing`, or every
-/// one where its person's own place in the home is gone.
-pub(crate) fn ends_sessions(
-    tx: &WriteTx<'_>,
-    athanor: AthanorId,
-    standing: Option<StandingId>,
-) -> Result<(), Refusal> {
-    // No program session is run in this release, so none is open.
-    let _ = (tx, athanor, standing);
-    Ok(())
 }

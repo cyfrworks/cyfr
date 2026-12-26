@@ -160,6 +160,11 @@ impl Over {
         Self(Cow::Owned(word))
     }
 
+    /// Whether its process ended by itself, so that what it wrote is whole.
+    pub(crate) fn is_exit(&self) -> bool {
+        self.0.starts_with("exited")
+    }
+
     pub(crate) fn word(&self) -> &str {
         &self.0
     }
@@ -189,6 +194,9 @@ impl Over {
             "refused:capacity" => "There was no room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
             "refused:program_failed" => "It ended badly too often. Change it to try again.",
+            "refused:definition" => {
+                "It may use a credential it was given no more. Confirm the program again."
+            }
             "refused:hosts_unresolved" => "None of the hosts it may reach was found.",
             "driver:old_driver" | "driver:new_driver" => {
                 "What runs your programs is of another release than this CYFR."

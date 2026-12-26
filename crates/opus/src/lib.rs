@@ -54,7 +54,7 @@ pub use locus::{
     BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint,
 };
 pub use ports::{PackMount, PackSource};
-pub use programs::Programs;
+pub use programs::{Acted, PROGRAMS_CHANGED, Programs, SESSION_ENDED, SESSION_ENDS, SessionEnded};
 pub use runs::{
     Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,
     RunView, Runs, Stopped, UncertainPost,
@@ -67,7 +67,7 @@ pub use webhooks::{Received, WEBHOOK_RECEIVED, WebhookReceived, Webhooks};
 /// Opus's tables, the records its commits owe and its own consumers, for
 /// `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>()
-    .emitting(&[RUN_ENDS, SCHEDULE_FIRED, WEBHOOK_RECEIVED])
+    .emitting(&[RUN_ENDS, SESSION_ENDS, SCHEDULE_FIRED, WEBHOOK_RECEIVED])
     .consuming(&[
         <runs::Settled as arca::Consumer>::SPEC,
         <standing::Changes as arca::Consumer>::SPEC,
@@ -88,7 +88,6 @@ pub struct Opus {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
     locus: Arc<LocusClient>,
-    #[expect(dead_code, reason = "no program session is run in this release")]
     packs: Arc<dyn PackSource>,
     /// Where a person's files are kept, at the cost of whoever has them.
     blobs: Blobs,
@@ -97,6 +96,8 @@ pub struct Opus {
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
     nonces: Arc<locus::host::Nonces>,
+    /// The programs of its people that this opening runs.
+    held: Arc<programs::Held>,
     /// How the tool servers outside are spoken to.
     links: Arc<toolservers::Links>,
 }
@@ -119,6 +120,7 @@ impl Opus {
             engine: runs::Engine::Locus,
             names: Arc::new(ports::SystemNames),
             nonces: Arc::default(),
+            held: Arc::default(),
             links: Arc::default(),
         }
     }
@@ -168,9 +170,13 @@ impl Opus {
     /// Settles what the last opening left undone. It runs before the Gate
     /// opens. An attempt is its opening's: one an earlier opening gave out
     /// and left open is ended here, its worker service is told so, and a
-    /// call of it names another opening and is refused.
+    /// call of it names another opening and is refused. A session of a
+    /// program ends with it as well.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(self.orphans())
+        Box::pin(async {
+            self.orphans().await?;
+            self.left_sessions().await
+        })
     }
 
     /// Starts what Opus does by itself: ending each attempt nobody holds
@@ -179,7 +185,8 @@ impl Opus {
     /// what its person answered, starting each schedule and each feed at its
     /// time for as long as its standing acts, ending the offers whose time
     /// came or whose people parted, asking the tool servers in use what they
-    /// offer, and reading what the home's Locus counted.
+    /// offer, speaking for its people's programs to the service that runs
+    /// them, and reading what the home's Locus counted.
     pub fn start(self: &Arc<Self>) {
         let tasks = self.sanctum.tasks();
         tasks.run("opus.upkeep", self.upkeep());
@@ -187,6 +194,7 @@ impl Opus {
         tasks.run("opus.files", self.sweeps());
         tasks.run("opus.tool_servers", self.tool_servers().rounds());
         tasks.run("opus.usage_reports", self.reads_usage());
+        tasks.run("opus.programs", self.speaks_for_programs());
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
         self.sanctum
             .consumes(standing::Changes(self.as_ref().clone()));
@@ -195,7 +203,7 @@ impl Opus {
         self.sanctum.consumes(feeds::Results(self.as_ref().clone()));
         self.sanctum
             .consumes(files::LostSeats(self.sanctum.clone()));
-        self.sanctum.consumes(purge::Purge(self.sanctum.clone()));
+        self.sanctum.consumes(purge::Purge(self.as_ref().clone()));
         self.sanctum.consumes(usage::Counted);
     }
 }

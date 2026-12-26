@@ -10,6 +10,7 @@ pub(crate) mod feed;
 pub(crate) mod files;
 pub(crate) mod fire;
 mod line;
+pub(crate) mod packs;
 pub(crate) mod program;
 pub(crate) mod run;
 pub(crate) mod session;

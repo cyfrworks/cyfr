@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What this opening of the home knows of the programs it runs, in memory
+//! alone: the start of the backends service it speaks to, the versions of
+//! programs it had that run, and each session that goes on. None of it
+//! outlives the opening, and nothing waits while it is locked.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use prima::task::{Canceller, Token};
+use prima::teller::SessionOwner;
+use prima::{AthanorId, RunId};
+use tokio::sync::{Notify, OnceCell};
+
+use super::output::{Tail, Written};
+use crate::core::session::Over;
+use crate::locus::backends::message::{Process, Size};
+use crate::ops::program::Way;
+
+pub(super) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Nothing panics while it holds one of these.
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A program at one version, as the service runs it for this opening.
+pub(crate) struct Owner {
+    pub(crate) of: SessionOwner,
+    /// Whether its environment holds a credential, so that all it writes is
+    /// masked.
+    pub(crate) is_shown: bool,
+    /// Set once the service said that it runs it. Whoever comes first asks,
+    /// and the others wait for that answer.
+    pub(super) synced: OnceCell<()>,
+}
+
+/// The process a session's was asked for as.
+#[derive(Clone)]
+pub(crate) struct Asked {
+    pub(crate) owner: Arc<Owner>,
+    pub(crate) process: Process,
+}
+
+/// A session that goes on.
+pub(crate) struct Live {
+    pub(crate) id: RunId,
+    pub(crate) athanor: AthanorId,
+    pub(crate) person: prima::PersonId,
+    /// What the backends service knows its program by, and the version of it
+    /// the session is of.
+    pub(crate) server: String,
+    pub(crate) epoch: u64,
+    pub(crate) way: Way,
+    /// Whether its program is given a credential,
+    pub(super) is_shown: bool,
+    /// and whether it is run with its person's packs.
+    pub(super) loads_packs: bool,
+    pub(crate) folder: Option<String>,
+    pub(crate) process_key: String,
+    /// The words after its program's command, and its terminal's size as it
+    /// opens.
+    pub(super) argv: Vec<String>,
+    pub(super) size: Option<Size>,
+    pub(super) asked: Mutex<Option<Asked>>,
+    /// What the service calls its process, once it said that it runs.
+    pub(super) named: OnceCell<String>,
+    /// Who holds it now.
+    pub(super) generation: AtomicU64,
+    /// Its last use, in Unix milliseconds by the store's clock.
+    pub(super) used_at: AtomicU64,
+    /// How it ended, once somebody found that it did. What its rows say is
+    /// written after.
+    over: OnceLock<Over>,
+    ends: Canceller,
+    pub(super) ended: Token,
+    /// Cancelled once what it was opened by may act no more.
+    pub(super) right: Token,
+    /// What its process writes, for one who reads at a time,
+    pub(super) reader: tokio::sync::Mutex<Option<Written>>,
+    /// and the end of it, for everyone who reads a terminal.
+    pub(super) tail: Tail,
+}
+
+/// How a session is asked for.
+pub(super) struct New {
+    pub(super) id: RunId,
+    pub(super) athanor: AthanorId,
+    pub(super) person: prima::PersonId,
+    pub(super) server: String,
+    pub(super) epoch: u64,
+    pub(super) way: Way,
+    pub(super) is_shown: bool,
+    pub(super) loads_packs: bool,
+    pub(super) folder: Option<String>,
+    pub(super) process_key: String,
+    pub(super) argv: Vec<String>,
+    pub(super) size: Option<Size>,
+    pub(super) now: u64,
+    pub(super) right: Token,
+}
+
+impl Live {
+    pub(super) fn new(new: New) -> Self {
+        let (ends, ended) = Token::new();
+        Self {
+            id: new.id,
+            athanor: new.athanor,
+            person: new.person,
+            server: new.server,
+            epoch: new.epoch,
+            way: new.way,
+            is_shown: new.is_shown,
+            loads_packs: new.loads_packs,
+            folder: new.folder,
+            process_key: new.process_key,
+            argv: new.argv,
+            size: new.size,
+            asked: Mutex::new(None),
+            named: OnceCell::new(),
+            generation: AtomicU64::new(prima::Generation::FIRST.get()),
+            used_at: AtomicU64::new(new.now),
+            over: OnceLock::new(),
+            ends,
+            ended,
+            right: new.right,
+            reader: tokio::sync::Mutex::new(None),
+            tail: Tail::default(),
+        }
+    }
+
+    pub(super) fn asked(&self) -> Option<Asked> {
+        lock(&self.asked).clone()
+    }
+
+    /// It is over, as `over` says. The first end that is found stands.
+    pub(super) fn finds(&self, over: Over) {
+        // One that was found before stays.
+        let _ = self.over.set(over);
+        self.ends.cancel();
+    }
+
+    /// How it ended, if anyone found that it did.
+    pub(crate) fn over(&self) -> Option<&Over> {
+        self.over.get()
+    }
+
+    pub(super) fn uses(&self, now: u64) {
+        self.used_at.fetch_max(now, Ordering::Relaxed);
+    }
+
+    pub(super) fn is_held_at(&self, generation: prima::Generation) -> bool {
+        self.generation.load(Ordering::Relaxed) == generation.get()
+    }
+}
+
+struct Known {
+    /// The start of the service, as it greeted this opening. Whoever comes
+    /// first greets it, and the others wait for that.
+    greeting: Arc<OnceCell<String>>,
+    /// Whether a later opening of the home speaks for its programs now. This
+    /// one says nothing more.
+    is_over: bool,
+    owners: BTreeMap<String, Arc<Owner>>,
+    live: BTreeMap<RunId, Arc<Live>>,
+    /// The athanors that were erased here and whose disks the service was
+    /// not heard to have removed.
+    erased: BTreeSet<AthanorId>,
+    /// Whether the service may have a folder that no program keeps.
+    sweeps: bool,
+}
+
+/// All of it.
+pub(crate) struct Held {
+    known: Mutex<Known>,
+    /// Told whenever a session's end is owed to the service,
+    pub(super) owes: Notify,
+    /// and whenever a folder's is.
+    pub(super) folders: Notify,
+}
+
+impl Default for Held {
+    fn default() -> Self {
+        let known = Known {
+            greeting: Arc::default(),
+            is_over: false,
+            owners: BTreeMap::new(),
+            live: BTreeMap::new(),
+            erased: BTreeSet::new(),
+            // What an earlier opening left is looked over once.
+            sweeps: true,
+        };
+        Self {
+            known: Mutex::new(known),
+            owes: Notify::new(),
+            folders: Notify::new(),
+        }
+    }
+}
+
+impl Held {
+    fn known(&self) -> MutexGuard<'_, Known> {
+        lock(&self.known)
+    }
+
+    pub(super) fn greeting(&self) -> Arc<OnceCell<String>> {
+        self.known().greeting.clone()
+    }
+
+    pub(super) fn is_over(&self) -> bool {
+        self.known().is_over
+    }
+
+    /// A later opening of the home was heard of. This one is done for good.
+    pub(super) fn is_taken_over(&self) {
+        self.known().is_over = true;
+        self.owes.notify_one();
+        self.folders.notify_one();
+    }
+
+    /// The service at its start `boot` is there no more: it is greeted anew,
+    /// and every session that ran on it is over with it.
+    pub(super) fn restarted(&self, boot: &str) {
+        let over: Vec<Arc<Live>> = {
+            let mut known = self.known();
+            if known.greeting.get().is_some_and(|known| known == boot) {
+                known.greeting = Arc::default();
+            }
+            known.owners.retain(|_, owner| owner.of.boot != boot);
+            // Whatever it kept is there still, and may be nobody's.
+            known.sweeps = true;
+            let ran = |live: &&Arc<Live>| {
+                let asked = live.asked();
+                live.named.initialized() && asked.is_some_and(|it| it.owner.of.boot == boot)
+            };
+            known.live.values().filter(ran).cloned().collect()
+        };
+        over.iter().for_each(|live| live.finds(Over::RESTARTED));
+        self.owes.notify_one();
+        self.folders.notify_one();
+    }
+
+    /// The program `of` names, at that version and no other. One at an
+    /// earlier version, or at another start of the service, is let go of.
+    pub(super) fn owner(&self, of: SessionOwner, is_shown: bool) -> Arc<Owner> {
+        let mut known = self.known();
+        if let Some(owner) = known.owners.get(&of.server)
+            && owner.of == of
+        {
+            return owner.clone();
+        }
+        let owner = Arc::new(Owner {
+            of,
+            is_shown,
+            synced: OnceCell::new(),
+        });
+        known.owners.insert(owner.of.server.clone(), owner.clone());
+        owner
+    }
+
+    /// Lets go of `owner`: the service runs it no more, or never will.
+    pub(super) fn drops(&self, owner: &Arc<Owner>) {
+        let mut known = self.known();
+        let is_it = |it: &Arc<Owner>| Arc::ptr_eq(it, owner);
+        if known.owners.get(&owner.of.server).is_some_and(is_it) {
+            known.owners.remove(&owner.of.server);
+        }
+    }
+
+    /// Every version the service runs for this opening, and whether anything
+    /// goes on of it.
+    pub(super) fn owners(&self) -> Vec<(Arc<Owner>, bool)> {
+        let known = self.known();
+        let goes_on = |owner: &Arc<Owner>| {
+            let its = |live: &Arc<Live>| {
+                live.server == owner.of.server
+                    && live.epoch == owner.of.epoch
+                    && live.over().is_none()
+            };
+            known.live.values().any(its)
+        };
+        let owners = known.owners.values();
+        owners.map(|it| (it.clone(), goes_on(it))).collect()
+    }
+
+    pub(super) fn begins(&self, live: Arc<Live>) {
+        self.known().live.insert(live.id, live);
+    }
+
+    pub(crate) fn live(&self, id: RunId) -> Option<Arc<Live>> {
+        self.known().live.get(&id).cloned()
+    }
+
+    pub(super) fn all(&self) -> Vec<Arc<Live>> {
+        self.known().live.values().cloned().collect()
+    }
+
+    /// The session that goes on of the program `server` under `key`.
+    pub(super) fn of_key(&self, server: &str, key: &str) -> Option<Arc<Live>> {
+        let known = self.known();
+        let is_it = |live: &&Arc<Live>| {
+            live.server == server && live.process_key == key && live.over().is_none()
+        };
+        known.live.values().find(is_it).cloned()
+    }
+
+    /// The rows say that the session `id` ended so.
+    pub(super) fn ended(&self, id: RunId, over: Over) {
+        let live = self.known().live.remove(&id);
+        if let Some(live) = live {
+            live.finds(over);
+        }
+        self.owes.notify_one();
+    }
+
+    /// A program keeps a folder no more.
+    pub(super) fn left_a_folder(&self) {
+        self.sweeps_again();
+        self.folders.notify_one();
+    }
+
+    /// Something of it was not done, and is asked for again in its time.
+    pub(super) fn sweeps_again(&self) {
+        self.known().sweeps = true;
+    }
+
+    /// Whether the service's folders are to be looked over, from now on
+    /// until something is owed again.
+    pub(super) fn takes_sweep(&self) -> bool {
+        std::mem::take(&mut self.known().sweeps)
+    }
+
+    pub(crate) fn erases(&self, athanor: AthanorId) {
+        self.known().erased.insert(athanor);
+        self.left_a_folder();
+    }
+
+    pub(super) fn erased(&self) -> Vec<AthanorId> {
+        self.known().erased.iter().copied().collect()
+    }
+
+    pub(super) fn is_removed(&self, athanor: AthanorId) {
+        self.known().erased.remove(&athanor);
+    }
+}

@@ -61,7 +61,8 @@ impl Fences {
     /// at the time of the transaction `rows` are read in: not one that
     /// ended, was taken over, or never was, and not one nobody holds any
     /// more, whether or not anything has ended it yet. What a person's
-    /// transfers go on as is open while there is one of theirs to see to.
+    /// transfers go on as is open while there is one of theirs to see to, and
+    /// a session of a program until it ended or another holds it.
     pub fn holds(
         &self,
         rows: &AthanorRead<'_, '_>,
@@ -70,6 +71,7 @@ impl Fences {
     ) -> Result<bool, Refusal> {
         Ok(crate::rows::holds(rows, run, attempt)?
             || crate::files::holds(rows, run, attempt)?
+            || crate::programs::holds(rows, run, attempt)?
             || crate::toolservers::holds(rows, run, attempt)?)
     }
 }

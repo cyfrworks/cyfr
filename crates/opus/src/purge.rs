@@ -3,15 +3,14 @@
 
 //! Deleting what an erased scope left here, without looking at it.
 
-use std::sync::Arc;
-
 use arca::{Consumer, ConsumerSpec, Delivered, PurgeCap, Purged, Reaction, Value, WriteTx};
-use prima::Refusal;
-use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING, Sanctum};
+use prima::{Refusal, ScopeId};
+use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
 
+use crate::Opus;
 use crate::tables::{
-    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_LIVE_OF, DROP_SLUGS_OF,
-    DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
+    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_FOLDERS_OF, DROP_LIVE_OF,
+    DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
 };
 
 /// How many rows go in one commit: nobody else writes while they do.
@@ -19,8 +18,9 @@ const BATCH: u32 = 500;
 
 /// Deletes the rows and the blobs of an athanor or of a shared thread. The
 /// capability it is handed deletes and does nothing else, so nothing of
-/// what it deletes is read, and nobody need sit there any more.
-pub(crate) struct Purge(pub(crate) Arc<Sanctum>);
+/// what it deletes is read, and nobody need sit there any more. What Locus
+/// has of an athanor is removed once its last row went.
+pub(crate) struct Purge(pub(crate) Opus);
 
 impl Consumer for Purge {
     type Domain = OpusTables;
@@ -32,7 +32,14 @@ impl Consumer for Purge {
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        batch(tx, &self.0.reactions().purge(tx, record)?, BATCH)
+        let Self(opus) = self;
+        let gone = opus.sanctum.reactions().purge(tx, record)?;
+        let reaction = batch(tx, &gone, BATCH)?;
+        if let (Reaction::Done, ScopeId::Athanor(athanor)) = (&reaction, gone.scope()) {
+            let opus = opus.clone();
+            tx.after_commit(move || opus.erased_disk(athanor));
+        }
+        Ok(reaction)
     }
 }
 
@@ -51,6 +58,7 @@ pub(crate) fn batch<'x>(
         DROP_DUE_OF,
         DROP_SLUGS_OF,
         DROP_ATTACHED_OF,
+        DROP_FOLDERS_OF,
         DROP_USE_OF,
         DROP_COUNTED_OF,
         DROP_TOOL_ASKS_OF,

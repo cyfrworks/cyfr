@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Adding a program, changing it, looking at it and removing it.
+
+use opus::testkit::locus::backends::Operation;
+use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::teller::CredentialKind;
+use sanctum::VaultEntry;
+use sanctum::testing::{answers_kept, revokes, store};
+
+use super::*;
+
+#[tokio::test]
+async fn a_program_is_added_listed_changed_and_removed() {
+    let home = Home::open().await;
+    let args = json!({
+        "program": "github", "way": "mcp", "command": "run --token $TOKEN",
+        "environment": [
+            { "name": "TOKEN", "is": { "credential": { "entry": EntryId::mint(1, [1; 10]) } } },
+            { "name": "TZ", "is": { "text": "UTC" } },
+        ],
+        "folder": { "scratch": {} }, "hosts": ["api.github.com"],
+    });
+    let made = home.creates(&args).await.unwrap();
+    assert_eq!(
+        (&made["created"]["program"], &made["created"]["revision"]),
+        (&json!("github"), &json!(1))
+    );
+    let warnings = made["created"]["warnings"].as_array().unwrap();
+    assert!(
+        warnings[0].as_str().unwrap().contains("TOKEN"),
+        "{warnings:?}"
+    );
+    home.creates(&shell()).await.unwrap();
+    let [github, shell_] = home.lists().await.try_into().unwrap();
+    // The names of its variables alone: never what they hold.
+    assert_eq!(
+        github,
+        json!({
+            "program": "github", "way": "mcp", "revision": 1, "command": "run --token $TOKEN",
+            "folder": { "scratch": {} }, "environment": ["TOKEN", "TZ"],
+            "hosts": ["api.github.com"], "sessions": [],
+        })
+    );
+    assert_eq!(shell_["program"], "shell");
+
+    let taken = home.creates(&args).await.unwrap_err();
+    assert_eq!(refused(&taken), (Class::Conflict, "program_exists"));
+    // It is changed from what its person saw, and from nothing else.
+    let mut changed = json!({ "program": "github", "seen": 2, "command": "run",
+        "folder": { "scratch": {} } });
+    let no = home.update(raw(&changed)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_changed"));
+    changed["seen"] = 1.into();
+    let made = home.update(raw(&changed)).await.unwrap();
+    assert_eq!(
+        made["updated"],
+        json!({ "program": "github", "revision": 2 })
+    );
+    let listed = &home.lists().await[0];
+    // What is left out is as it is for a new one, and how it is used stays.
+    assert_eq!(
+        (&listed["environment"], &listed["hosts"]),
+        (&json!([]), &json!([]))
+    );
+    assert_eq!(listed["way"], "mcp");
+
+    assert_eq!(
+        home.deletes("github").await.unwrap()["deleted"]["program"],
+        "github"
+    );
+    assert_eq!(home.lists().await.len(), 1);
+    let no = home.deletes("github").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::NotFound, "program_not_found"));
+    changed["seen"] = 2.into();
+    assert_eq!(
+        home.update(raw(&changed)).await.unwrap_err().class(),
+        Class::NotFound
+    );
+}
+
+#[tokio::test]
+async fn a_program_that_cannot_be_run_is_not_added() {
+    let home = Home::open().await;
+    for (member, value, reason) in [
+        ("program", json!("My shell"), "program_name"),
+        (
+            "command",
+            json!("run vault:key"),
+            "program_command_credential",
+        ),
+        ("hosts", json!(["*.example.com"]), "program_hosts"),
+        ("hosts", json!([]), "program_hosts"),
+        (
+            "environment",
+            json!([{ "name": "PATH", "is": { "text": "x" } }]),
+            "program_variable_reserved",
+        ),
+        (
+            "environment",
+            json!([{ "name": "KEY", "is": { "text": "x" } }]),
+            "program_variable_text",
+        ),
+    ] {
+        let mut args = shell();
+        args[member] = value;
+        let no = home.creates(&args).await.unwrap_err();
+        assert_eq!(refused(&no), (Class::InvalidArgument, reason));
+    }
+    assert!(home.lists().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_person_has_only_so_many_programs() {
+    let home = Home::open().await;
+    let named = |at: usize| {
+        let mut args = shell();
+        args["program"] = format!("p{at}").into();
+        args
+    };
+    for at in 0..32 {
+        home.creates(&named(at)).await.unwrap();
+    }
+    let no = home.creates(&named(32)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_limit"));
+    assert_eq!(home.lists().await.len(), 32);
+}
+
+/// Asked again under its key it is answered as it was, and done once.
+#[tokio::test]
+async fn what_was_made_under_a_key_is_answered_as_it_was() {
+    let home = Home::open().await;
+    let made = home.create(keyed("k1", &shell())).await.unwrap();
+    assert_eq!(home.create(keyed("k1", &shell())).await.unwrap(), made);
+    let changes = json!({ "program": "shell", "seen": 1, "command": "other",
+        "folder": { "scratch": {} } });
+    let changed = home.update(keyed("k2", &changes)).await.unwrap();
+    assert_eq!(home.update(keyed("k2", &changes)).await.unwrap(), changed);
+    assert_eq!(home.lists().await[0]["revision"], 2);
+    // The row says no more what the first call made.
+    let gone = home.create(keyed("k1", &shell())).await.unwrap_err();
+    assert_eq!(gone.class(), Class::Uncertain);
+}
+
+/// What ran of a program ends as it is changed, and the next is the program
+/// it is now, in the folder it kept.
+#[tokio::test]
+async fn a_program_that_is_changed_ends_what_runs_of_it() {
+    let home = Home::open().await;
+    for command in ["the-shell", "another"] {
+        home.backends.plays(command, || echoes);
+    }
+    home.creates(&shell()).await.unwrap();
+    let speaks = home.speaks();
+    let session = home.opens("shell").await.unwrap();
+    let mut shown = home.watches("shell", session, None).await.unwrap();
+    assert_eq!(shows(&mut shown).await, "$ ");
+    let before = home.backends.running().remove(0).1;
+    let changes = json!({ "program": "shell", "seen": 1, "command": "another",
+        "folder": { "kept": { "megabytes": 128 } } });
+    home.update(raw(&changes)).await.unwrap();
+    assert_eq!(shows(&mut shown).await, "ended: The program was changed.");
+    let no = home.types("shell", session, "x").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+    home.backends.until_running(0).await;
+
+    home.opens("shell").await.unwrap();
+    let after = home.backends.running().remove(0).1;
+    assert_eq!(
+        (&*before.command, &*after.command),
+        ("the-shell", "another")
+    );
+    assert_eq!(before.of.epoch + 1, after.of.epoch);
+    assert_eq!(before.process.home_id, after.process.home_id);
+    speaks.cancel();
+}
+
+/// Its folder goes once nothing keeps it, however long the service takes to
+/// say so.
+#[tokio::test]
+async fn a_program_s_folder_is_removed_once_the_program_is() {
+    let home = Home::open().await;
+    home.creates(&shell()).await.unwrap();
+    let other = json!({ "program": "other", "way": "terminal", "command": "x",
+        "folder": { "kept": { "megabytes": 1 } } });
+    home.creates(&other).await.unwrap();
+    for name in ["shell", "other"] {
+        home.opens(name).await.unwrap();
+    }
+    let speaks = home.speaks();
+    home.backends.loses(Operation::Home);
+    home.deletes("shell").await.unwrap();
+    // The program that is left keeps its own.
+    let [(_, start)] = <[_; 1]>::try_from(home.backends.until_running(1).await).unwrap();
+    let kept = start.process.home_id.unwrap();
+    home.until_folders(&[&kept]).await;
+    // One that keeps none any more leaves the folder it had.
+    let changes =
+        json!({ "program": "other", "seen": 1, "command": "x", "folder": { "scratch": {} } });
+    home.update(raw(&changes)).await.unwrap();
+    home.until_folders(&[]).await;
+    speaks.cancel();
+}
+
+/// A removal only takes away: it is done though the home takes on nothing.
+#[tokio::test]
+async fn a_program_is_removed_though_the_disk_is_nearly_full() {
+    let home = Home::open().await;
+    home.creates(&shell()).await.unwrap();
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    let mut second = shell();
+    second["program"] = "second".into();
+    assert_eq!(
+        home.creates(&second).await.unwrap_err().class(),
+        Class::Unavailable
+    );
+    home.deletes("shell").await.unwrap();
+    assert!(home.lists().await.is_empty());
+}
+
+// --- With the Gate a home has ---
+
+const SECRET: &str = "sk-canary-0123456789";
+
+impl Home {
+    /// Signs for `call`, which is refused until it was, and has it made.
+    async fn signs_for(&self, args: &Value, seen: bool) -> Value {
+        let asks = async |raw: RawCall| {
+            if seen {
+                self.update(raw).await
+            } else {
+                self.create(raw).await
+            }
+        };
+        let card = asks(raw(args)).await.unwrap_err().card().unwrap();
+        signs(&self.sanctum, &self.who, card).await;
+        let signed = RawCall {
+            confirmation: Some(card),
+            ..raw(args)
+        };
+        asks(signed).await.unwrap()
+    }
+
+    /// The teller seals `value` for whoever is next shown one credential. It
+    /// is asked for it once in vain, to be told who that is.
+    async fn shows_next(&self, name: &str, value: &str) {
+        let no = self.opens(name).await.unwrap_err();
+        assert_eq!(no.class(), Class::Unavailable, "{no}");
+        let asked = self.custody.asked().into_iter().rev();
+        let to = asked.filter_map(|(job, _)| match job {
+            Job::Disclose { to, .. } => Some(to),
+            _ => None,
+        });
+        let to = to.take(1).next().expect("the teller was asked");
+        let environment = json!({ "program": { "TOKEN": value } }).to_string();
+        let sealed = to.seal(environment.as_bytes(), &[5; 12]).unwrap();
+        drop(
+            self.custody
+                .clone()
+                .answers(Ok(Answer::Disclosed { sealed })),
+        );
+    }
+}
+
+/// With the Gate a home has: a program is given the credential its person
+/// signed for with it, by the definition they signed for and by no other,
+/// and none once they changed it, took it back or removed it.
+#[tokio::test]
+async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
+    let home = Home::live().await;
+    let entry = VaultEntry {
+        entry: EntryId::mint(1, [1; 10]),
+        revision: 1,
+        name: "GitHub".to_owned(),
+        destination: Destination {
+            hosts: vec![HostPattern::parse("api.example").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Post],
+            paths: Vec::new(),
+        },
+        disclosable: true,
+        live: true,
+    };
+    let key = entry.entry;
+    store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
+    let of = |command: &str| {
+        json!({
+            "program": "github", "way": "terminal", "command": command,
+            "environment": [{ "name": "TOKEN", "is": { "credential": { "entry": key } } }],
+            "folder": { "scratch": {} },
+        })
+    };
+    home.signs_for(&of("first"), false).await;
+    assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
+    home.shows_next("github", SECRET).await;
+    home.opens("github").await.unwrap();
+    let start: Start = home.backends.running().remove(0).1;
+    assert_eq!(start.environment["TOKEN"], SECRET);
+    // It was shown to this version of the program, and that is written down.
+    let to = sanctum::Reader::Session(prima::teller::SessionOwner {
+        athanor: athanor_kept(&home.sanctum, home.me).await,
+        server: start.of.owner.server.clone(),
+        generation: start.of.generation,
+        epoch: start.of.epoch,
+        boot: home.backends.boot(),
+    });
+    assert_eq!(
+        sanctum::testing::disclosed(&home.sanctum, to).await.len(),
+        1
+    );
+
+    // As it is changed they sign for it anew, and what they signed for
+    // before gives nothing any more.
+    let mut changed = of("second");
+    changed.as_object_mut().unwrap().remove("way");
+    changed["seen"] = 1.into();
+    home.signs_for(&changed, true).await;
+    assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
+    home.shows_next("github", SECRET).await;
+    home.opens("github").await.unwrap();
+
+    // The credential ended: the program is not run without it.
+    revokes(&home.sanctum, key).await;
+    changed["seen"] = 2.into();
+    let card = home
+        .update(raw(&changed))
+        .await
+        .unwrap_err()
+        .card()
+        .unwrap();
+    signs(&home.sanctum, &home.who, card).await;
+    let signed = RawCall {
+        confirmation: Some(card),
+        ..raw(&changed)
+    };
+    let no = home.update(signed).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::NotFound, "no_credential_fits"));
+    home.deletes("github").await.unwrap();
+    assert_eq!(answers_kept(&home.sanctum, home.me).await, 0);
+}
+
+/// A credential that ended since is given to nobody, and whoever opens the
+/// program is told to confirm it again.
+#[tokio::test]
+async fn a_program_whose_credential_ended_is_not_run() {
+    let home = Home::live().await;
+    let key = EntryId::mint(1, [1; 10]);
+    let entry = VaultEntry {
+        entry: key,
+        revision: 1,
+        name: "GitHub".to_owned(),
+        destination: Destination {
+            hosts: vec![HostPattern::parse("api.example").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Post],
+            paths: Vec::new(),
+        },
+        disclosable: true,
+        live: true,
+    };
+    store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
+    let args = json!({
+        "program": "github", "way": "terminal", "command": "first",
+        "environment": [{ "name": "TOKEN", "is": { "credential": { "entry": key } } }],
+        "folder": { "scratch": {} },
+    });
+    home.signs_for(&args, false).await;
+    revokes(&home.sanctum, key).await;
+    let no = home.opens("github").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
+    let expected = "It may use a credential it was given no more. Confirm the program again.";
+    assert_eq!(
+        home.stands().await,
+        ("ended".to_owned(), Some(expected.to_owned()))
+    );
+    assert!(home.backends.running().is_empty());
+}
