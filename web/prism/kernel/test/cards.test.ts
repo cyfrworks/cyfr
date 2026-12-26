@@ -455,6 +455,28 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   assert.equal(home.sent.length, sent);
 });
 
+test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
+  const { home, store, confirmations } = layered();
+  const sent = home.sent.length;
+  const call = { op: "vault.put", args: { entry: "e" }, idem: "k1" };
+  const none: unknown[] = [null, 7, {}, "vault.put", [], [call], true];
+  // A call with a part missing, or of another kind than a call's.
+  none.push({ op: call.op, args: call.args }, { op: call.op, idem: call.idem }, { args: call.args, idem: call.idem });
+  none.push({ ...call, op: 7 }, { ...call, idem: null }, { ...call, args: null }, { ...call, args: [] }, { ...call, args: "{}" });
+  for (const kept of none) {
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    assert.equal(confirmations.holds(CARD), false, JSON.stringify(kept));
+    assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, JSON.stringify(kept));
+  }
+  assert.equal(home.sent.length, sent);
+  // The call whole is held, and nothing else was in its way.
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: call }));
+  assert.equal(confirmations.holds(CARD), true);
+  void confirmations.signed(CARD, 3, "c2lnbmVk");
+  const settled = home.sent.at(-1) as Json;
+  assert.deepEqual([home.sent.length, settled.op], [sent + 1, "system.settle"]);
+});
+
 test("a change is signed on the account's pages, settled, and made again to the letter", async () => {
   const { layer, button, home, store, left, confirmations, wait } = layered();
   const [, first, repeated] = vectors.calls as [Json, Json, Json];

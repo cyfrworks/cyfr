@@ -401,6 +401,16 @@ async fn a_key_that_is_none_is_refused_before_the_home_reads_it() {
             assert_eq!((reply.status, reply.why()), (400, unreadable.clone()));
         }
     }
+    // A key given twice is no one key, whether the two agree or not.
+    for second in ["k1", "k2"] {
+        for ask in [call(), call().header("cookie", &cookie)] {
+            let twice = ask
+                .header("idempotency-key", "k1")
+                .header("idempotency-key", second);
+            let reply = house.page(twice).await;
+            assert_eq!((reply.status, reply.why()), (400, unreadable.clone()));
+        }
+    }
     assert!(house.thread.sent.lock().unwrap().is_empty());
     assert_eq!(sanctum::testing::decided(&house.sanctum).await, before);
 

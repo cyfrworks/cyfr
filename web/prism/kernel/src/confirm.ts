@@ -128,10 +128,15 @@ export class Confirmations {
     return this.#sync.call("system.settle", { card: card.card, revision: card.revision, verdict }, crypto.randomUUID());
   }
 
-  /** The call kept for `card`: its own, under a card's id. What every object has (`toString`, `__proto__`) is no call. */
+  /**
+   * The call kept for `card`: its own, under a card's id, and whole. What every object has (`toString`, `__proto__`)
+   * is no call, and neither is what the tab's storage holds there that could not be made again as one.
+   */
   #asked(card: string): Asked | undefined {
-    const waiting = this.#waiting();
-    return isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
+    const waiting: Record<string, unknown> = this.#waiting();
+    const kept = isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
+    const whole = isObject(kept) && typeof kept.op === "string" && typeof kept.idem === "string" && isObject(kept.args);
+    return whole ? (kept as Asked) : undefined;
   }
 
   #waiting(): Record<string, Asked> {
