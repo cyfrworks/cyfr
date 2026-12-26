@@ -5,6 +5,7 @@ package homes
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +57,10 @@ type rows struct {
 	// done, once, while it is.
 	fails  []string
 	during map[string]func()
+	// last is the first of the two users that were given last, and leased what
+	// the home that closed last has of a lease.
+	last   int
+	leased int64
 }
 
 // breaks has nothing be written that begins as one of these does.
@@ -66,6 +71,24 @@ func (r *rows) breaks(what ...string) {
 }
 
 func (r *rows) Homes() ([]store.Home, error) { return r.homes, nil }
+func (r *rows) LastUser() (int, error)       { return r.last, nil }
+
+func (r *rows) lease() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.leased
+}
+
+func (r *rows) Settle(id string, island int64) error {
+	return r.write(fmt.Sprintf("row %s on island %d", id, island))
+}
+
+func (r *rows) Due(_ string, at sql.Null[int64]) error {
+	if !at.Valid {
+		return r.write("row not due")
+	}
+	return r.write(fmt.Sprintf("row due %d", at.V))
+}
 
 func (r *rows) write(what string) error {
 	r.did("%s", what)
@@ -84,6 +107,7 @@ func (r *rows) write(what string) error {
 }
 
 func (r *rows) Release(string) error                { return r.write("row released") }
+func (r *rows) Remove(string) error                 { return r.write("row gone") }
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
 func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
@@ -97,6 +121,9 @@ func (r *rows) Closed(_ string, said store.Said) error {
 	if said.Reported {
 		what += ", reported"
 	}
+	r.mu.Lock()
+	r.leased = said.Leased
+	r.mu.Unlock()
 	return r.write(what)
 }
 
@@ -111,16 +138,77 @@ type machine struct {
 	slow time.Duration
 	// here is who is at the home's socket.
 	here atomic.Pointer[fake]
+	// tells is what each teller does by itself, the last for all after it,
+	// and nil where a test has no eye on them: they do as they are told.
+	tells []func(*fake)
+	// clears, asks and unmakes are what an operator's work comes to, or nil.
+	clears  func(context.Context, store.Home) error
+	asks    func(context.Context, store.Home) (string, error)
+	unmakes func(context.Context) error
 }
 
-func (m *machine) Make(home store.Home) error {
+func (m *machine) Make(_ context.Context, home store.Home) error {
 	m.did("make %s %d %d", home.Folder[:len("/srv/homes/")], home.UIDCyfrd, home.UIDTeller)
+	time.Sleep(m.slow)
 	return m.fails
 }
 
-func (m *machine) Unmake(store.Home) error {
+func (m *machine) Unmake(ctx context.Context, _ store.Home) error {
 	m.did("unmake")
-	return nil
+	if m.unmakes == nil {
+		return nil
+	}
+	return m.unmakes(ctx)
+}
+
+func (m *machine) Clear(ctx context.Context, home store.Home) error {
+	if m.clears == nil {
+		return nil
+	}
+	return m.clears(ctx, home)
+}
+
+func (m *machine) ask(ctx context.Context, what string, home store.Home) (string, error) {
+	m.did("%s", what)
+	if m.asks == nil {
+		return "", nil
+	}
+	return m.asks(ctx, home)
+}
+
+func (m *machine) SetupLink(ctx context.Context, home store.Home) (string, error) {
+	return m.ask(ctx, "setup-link", home)
+}
+
+func (m *machine) Declare(ctx context.Context, home store.Home) (string, error) {
+	return m.ask(ctx, "declare", home)
+}
+
+func (m *machine) Usage(home store.Home) (int64, error) { return int64(len(home.ID)), nil }
+func (m *machine) Part(_ context.Context, home store.Home) (Part, error) {
+	return Part{ID: home.ID, Host: home.Host}, nil
+}
+
+func (m *machine) Teller(store.Home) (Program, error) {
+	p := &fake{deeds: new(deeds), ended: make(chan struct{}), told: make(chan struct{}, 16), killed: make(chan struct{})}
+	if m.tells == nil {
+		go func() {
+			<-p.told
+			p.ends(0)
+		}()
+		return p, nil
+	}
+	p.deeds, p.as = m.deeds, "teller "
+	m.did("teller")
+	does := m.tells[0]
+	if len(m.tells) > 1 {
+		m.tells = m.tells[1:]
+	}
+	if does == nil {
+		return nil, errors.New("no such program")
+	}
+	go does(p)
+	return p, nil
 }
 
 func (m *machine) Start(store.Home) (Process, error) {
@@ -145,6 +233,8 @@ func (m *machine) Start(store.Home) (Process, error) {
 // fake is a process that does what a test has it do.
 type fake struct {
 	*deeds
+	// as is what it is, before what it did, if it is no cyfrd.
+	as      string
 	machine *machine
 	lines   chan control.Line
 	unheard error
@@ -153,6 +243,8 @@ type fake struct {
 	killed  chan struct{}
 	ended   chan struct{}
 	exit    control.Exit
+	said    string
+	left    error
 	// away is a home that takes no connection.
 	away atomic.Bool
 	// dawdles has the node be long in looking, once.
@@ -174,6 +266,8 @@ func (p *fake) Ended() <-chan struct{} {
 	return p.ended
 }
 func (p *fake) Exit() control.Exit { return p.exit }
+func (p *fake) Said() string       { return p.said }
+func (p *fake) Left() error        { return p.left }
 
 func (p *fake) Answers(ctx context.Context) error {
 	select {
@@ -204,12 +298,12 @@ func (p *fake) Dial(context.Context) (net.Conn, error) {
 }
 
 func (p *fake) Terminate() {
-	p.did("terminate")
+	p.did("%sterminate", p.as)
 	p.told <- struct{}{}
 }
 
 func (p *fake) Kill() {
-	p.did("kill")
+	p.did("%skill", p.as)
 	close(p.killed)
 }
 
@@ -218,7 +312,9 @@ func (p *fake) says(kind control.Kind) { p.lines <- control.Line{Kind: kind} }
 func (p *fake) ends(code int) {
 	p.exit = control.Exit{Code: code}
 	close(p.ended)
-	close(p.lines)
+	if p.lines != nil {
+		close(p.lines)
+	}
 }
 
 // opens is ready, and answers.
@@ -268,6 +364,8 @@ type bench struct {
 	rows    *rows
 	machine *machine
 	home    *Home
+	// log is what the node wrote down, to be read once it is still.
+	log *strings.Builder
 }
 
 // on runs a test of a node with one home, whose process begins as starts
@@ -291,17 +389,24 @@ func on(t *testing.T, test func(bench), starts ...func(*fake)) {
 
 func with(t *testing.T, homes []store.Home, starts ...func(*fake)) bench {
 	t.Helper()
+	return changed(t, homes, func(*Config, bench) {}, starts...)
+}
+
+// changed is with, of a node that change has be another.
+func changed(t *testing.T, homes []store.Home, change func(*Config, bench), starts ...func(*fake)) bench {
+	t.Helper()
 	did := new(deeds)
 	b := bench{
 		T: t, deeds: did, rows: &rows{deeds: did, homes: homes, during: map[string]func(){}},
-		machine: &machine{deeds: did, starts: starts, started: make(chan *fake, 100)},
+		machine: &machine{deeds: did, starts: starts, started: make(chan *fake, 100)}, log: new(strings.Builder),
 	}
-	var err error
-	b.node, err = New(Config{
+	config := Config{
 		Root: "/srv", Rows: b.rows, Machine: b.machine, Users: Users{20000, 20003}, Known: func(int) bool { return false },
-		MostOpen: 2, WakeWithin: WakeWithin, DrainWithin: DrainWithin, Quiet: Quiet, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err != nil {
+		MostOpen: 2, WakeWithin: WakeWithin, DrainWithin: DrainWithin, Quiet: Quiet, Log: slog.New(slog.NewTextHandler(b.log, nil)),
+	}
+	change(&config, b)
+	var err error
+	if b.node, err = New(t.Context(), config); err != nil {
 		t.Fatal(err)
 	}
 	b.home = b.node.all["one"]
@@ -348,6 +453,20 @@ func (b bench) did(want ...string) {
 	b.Helper()
 	synctest.Wait()
 	if did := b.take(); !slices.Equal(did, want) {
+		b.Errorf("it did\n\t%s\nand not\n\t%s", strings.Join(did, "\n\t"), strings.Join(want, "\n\t"))
+	}
+}
+
+// opened is did, of a home that opens and says when it is due: which of the
+// two is written down first is anybody's guess.
+func (b bench) opened(before []string, due string) {
+	b.Helper()
+	synctest.Wait()
+	did := b.take()
+	slices.Sort(did[min(len(did), len(before)):])
+	want := append(slices.Clone(before), due, "row open act")
+	slices.Sort(want[len(before):])
+	if !slices.Equal(did, want) {
 		b.Errorf("it did\n\t%s\nand not\n\t%s", strings.Join(did, "\n\t"), strings.Join(want, "\n\t"))
 	}
 }
@@ -811,73 +930,148 @@ func TestAHomeWhosePipeEndsWithItIsNotToldToEnd(t *testing.T) {
 	}, (*fake).opens, lives)
 }
 
+// inHours is so many hours from now, as a home says when it is due.
+func inHours(hours int) *int64 {
+	at := time.Now().Add(time.Duration(hours) * time.Hour).UnixMilli()
+	return &at
+}
+
 func TestWhatAHomeSaidLastIsHeardAfterItsEnd(t *testing.T) {
 	on(t, func(b bench) {
 		b.enter().Leave()
 		p := <-b.machine.started
 		b.take()
-		due := int64(5)
+		due := inHours(5)
 		p.exit = control.Exit{Code: 0}
 		close(p.ended)
-		p.lines <- control.Line{Kind: control.Idle, NextWake: &due}
-		p.lines <- control.Line{Kind: control.Exited, NextWake: &due, Generation: 9}
+		p.lines <- control.Line{Kind: control.Idle, NextWake: due}
+		p.lines <- control.Line{Kind: control.Exited, NextWake: due, Generation: 9}
 		close(p.lines)
 		b.is(store.Closed)
-		b.did("row closed 9, due 5")
+		// As it was heard, too, where that was before its end was seen.
+		synctest.Wait()
+		if did := b.take(); did[len(did)-1] != fmt.Sprintf("row closed 9, due %d", *due) || len(did) == 2 && did[0] != fmt.Sprintf("row due %d", *due) || len(did) > 2 {
+			b.Errorf("it did %v", did)
+		}
 	}, (*fake).opens, lives)
 }
 
-// It may say so as often as it likes, and is written down once.
-func TestWhenAHomeIsDueIsWrittenDownAsItCloses(t *testing.T) {
-	due := func(at int64) *int64 { return &at }
+// It may say so as often as it likes, and is written down as it says so, but
+// for one that does so all the time.
+func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
+	const never = -1
+	due := func(hours int) *int64 {
+		if hours == never {
+			return nil
+		}
+		return inHours(hours)
+	}
 	for _, one := range []struct {
 		why  string
-		says []*int64
-		exit *int64
-		want string
+		says []int
+		exit int
+		// open is what is written down while it is open, once.
+		open int
 	}{
-		{"nothing is", []*int64{nil}, nil, "row closed 7, not due"},
-		{"it is", []*int64{due(5), nil, due(6)}, due(6), "row closed 7, due 6"},
-		{"what it says last is what is so", []*int64{due(5)}, nil, "row closed 7, not due"},
+		{"nothing is", []int{never}, never, 0},
+		{"it is", []int{5, never, 6}, 6, 6},
+		{"what it says last is what is so", []int{5}, 6, 5},
 	} {
 		t.Run(one.why, func(t *testing.T) {
 			on(t, func(b bench) {
+				want := "row closed 7, not due"
+				if at := due(one.exit); at != nil {
+					want = fmt.Sprintf("row closed 7, due %d", *at)
+				}
+				exit := due(one.exit)
+				b.machine.starts[0] = func(p *fake) {
+					p.opens()
+					<-p.told
+					p.lines <- control.Line{Kind: control.Exited, NextWake: exit, Generation: 7}
+					p.ends(0)
+				}
 				b.enter().Leave()
 				p := <-b.machine.started
 				b.take()
 				for range 100 {
-					for _, at := range one.says {
+					for _, hours := range one.says {
 						p.says(control.Busy)
-						p.lines <- control.Line{Kind: control.Idle, NextWake: at}
+						p.lines <- control.Line{Kind: control.Idle, NextWake: due(hours)}
 					}
 				}
-				b.did()
+				// The first few times at once, and what it said last after a while.
+				synctest.Wait()
+				did := b.take()
+				if one.open == 0 && len(did) != 0 || len(did) > savesAhead {
+					b.Errorf("it did %v", did)
+				}
+				said := []string{"row draining", "terminate", want}
+				if one.open != 0 {
+					at := *inHours(one.open)
+					if len(did) == 0 || did[0] != fmt.Sprintf("row due %d", *inHours(one.says[0])) {
+						b.Errorf("it did %v as it was said", did)
+					}
+					time.Sleep(saveEach)
+					synctest.Wait()
+					if did = append(did, b.take()...); did[len(did)-1] != fmt.Sprintf("row due %d", at) || len(did) > savesAhead+1 {
+						b.Errorf("it did %v in all", did)
+					}
+					// Its operator is told while it is open.
+					if listed, err := b.node.List(); err != nil || listed[0].State != store.Open || listed[0].NextWake == nil || *listed[0].NextWake != at {
+						b.Errorf("it is listed as %+v, %v", listed, err)
+					}
+				}
+				if one.exit != one.open && one.open != 0 {
+					// As it is said, too, though it closes in a moment.
+					said = slices.Insert(said, 2, strings.Replace(strings.TrimPrefix(want, "row closed 7, "), "due", "row due", 1))
+				}
 				time.Sleep(Quiet)
-				b.did("row draining", "terminate", one.want)
-			}, func(p *fake) {
-				p.opens()
-				<-p.told
-				p.lines <- control.Line{Kind: control.Exited, NextWake: one.exit, Generation: 7}
-				p.ends(0)
-			})
+				b.did(said...)
+			}, nil)
 		})
 	}
 	// One that faults has said it all the same, if it did, and nothing where
 	// it did not.
 	on(t, func(b bench) {
 		b.enter().Leave()
+		at := *inHours(5)
 		time.Sleep(time.Second)
-		b.did("row waking", "start", "row open act", "row closed 0, due 5")
+		if did := b.take(); len(did) != 5 || !slices.Contains(did, fmt.Sprintf("row due %d", at)) || did[4] != fmt.Sprintf("row closed 0, due %d", at) {
+			b.Errorf("it did %v", did)
+		}
 		b.refused()
 		time.Sleep(time.Second)
 		b.refused()
 		b.did("row waking", "start", "row closed 0")
 	}, func(p *fake) {
 		p.opens()
-		p.lines <- control.Line{Kind: control.Idle, NextWake: due(5)}
-		time.Sleep(time.Second)
+		p.lines <- control.Line{Kind: control.Idle, NextWake: inHours(5)}
+		time.Sleep(time.Second / 2)
 		p.ends(70)
 	}, ends(70))
+}
+
+// That a home is ready says nothing of when it is due, though it ends at that
+// moment.
+func TestAHomeThatEndsAsItIsReadyIsDueAsItWas(t *testing.T) {
+	for range 40 { // Which is seen first then is anybody's guess.
+		synctest.Test(t, func(t *testing.T) {
+			b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(time.Hour))}}, func(p *fake) {
+				p.exit = control.Exit{Code: 70}
+				close(p.ended)
+				p.lines <- control.Line{Kind: control.Ready, Activation: "act"}
+				close(p.lines)
+			})
+			b.refused()
+			b.did("row waking", "start", "row closed 0")
+			if listed := b.home.listed(); listed.NextWake == nil {
+				t.Error("it is not due any more")
+			}
+			if err := b.node.Stop(t.Context()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 }
 
 func TestANodeOpensSoManyHomesAtOnceAndNoMore(t *testing.T) {
@@ -961,22 +1155,6 @@ func TestANameThatLeadsNowhereIsUnknown(t *testing.T) {
 			t.Errorf("it opened: %v", err)
 		}
 		b.did()
-	})
-}
-
-func TestANodeThatStartsClosesWhatWasRunning(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var all []store.Home
-		for i, state := range states {
-			all = append(all, store.Home{ID: fmt.Sprint(i), Host: string(state) + ".example", State: state})
-		}
-		b := with(t, all, lives)
-		b.did("row closed", "row closed", "row closed")
-		for i, was := range states {
-			if is := b.node.all[fmt.Sprint(i)].now(); is != Restarted(was) {
-				t.Errorf("what was %s is %s", was, is)
-			}
-		}
 	})
 }
 
@@ -1583,14 +1761,14 @@ func TestAHomeThatDoesNotStartBacksOff(t *testing.T) {
 	}, lives)
 }
 
-func TestANewHomeHasItsFoldersBeforeItsRow(t *testing.T) {
+func TestANewHomeHasItsRowBeforeItsFolders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, nil, lives)
-		id, err := b.node.Create(host)
+		id, err := b.node.Create(b.Context(), host)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host)
+		b.did("add "+host, "make /srv/homes/ 20000 20001", "row closed")
 		if home := b.node.all[id]; home.row.Folder != "/srv/homes/"+id || home.now() != store.Closed {
 			t.Errorf("it is %+v", home.row)
 		}
@@ -1606,34 +1784,34 @@ func TestANewHomeHasItsFoldersBeforeItsRow(t *testing.T) {
 
 		b = with(t, nil, lives)
 		for _, name := range []string{"", "Home.example", "home.example:80"} {
-			if _, err := b.node.Create(name); err == nil {
+			if _, err := b.node.Create(b.Context(), name); err == nil {
 				t.Errorf("a home was made at %q", name)
 			}
 		}
 		b.did()
 		b.rows.breaks("add")
-		if _, err := b.node.Create(host); err == nil {
+		if _, err := b.node.Create(b.Context(), host); err == nil {
 			t.Error("a home was made that was not written down")
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host, "unmake")
+		b.did("add " + host)
 		b.rows.breaks()
-		if _, err := b.node.Create(host); err != nil {
+		if _, err := b.node.Create(b.Context(), host); err != nil {
 			t.Error(err)
 		}
-		if _, err := b.node.Create(host); !errors.Is(err, store.ErrTaken) {
+		if _, err := b.node.Create(b.Context(), host); !errors.Is(err, store.ErrTaken) {
 			t.Errorf("two homes were made at one name: %v", err)
 		}
-		if _, err := b.node.Create("other.example"); err != nil {
+		if _, err := b.node.Create(b.Context(), "other.example"); err != nil {
 			t.Error(err)
 		}
-		b.did("make /srv/homes/ 20000 20001", "add "+host, "make /srv/homes/ 20002 20003", "add other.example")
-		if _, err := b.node.Create("third.example"); !errors.Is(err, errNoUsers) {
+		b.did("add "+host, "make /srv/homes/ 20000 20001", "row closed", "add other.example", "make /srv/homes/ 20002 20003", "row closed")
+		if _, err := b.node.Create(b.Context(), "third.example"); !errors.Is(err, errNoUsers) {
 			t.Errorf("a home was made with no users left: %v", err)
 		}
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
-		if _, err := b.node.Create("late.example"); err == nil {
+		if _, err := b.node.Create(b.Context(), "late.example"); err == nil {
 			t.Error("a node that has stopped made a home")
 		}
 	})

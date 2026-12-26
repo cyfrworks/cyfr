@@ -86,7 +86,7 @@ func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, addr
 	var log syncBuffer
 	server := httptest.NewUnstartedServer(nil)
 	written := slog.New(slog.NewJSONHandler(&log, nil))
-	server.Config = NewServer(home, written)
+	server.Config = NewServer(home, written, nil)
 	server.Config.Handler = newRouter(home, written, lingers)
 	server.Start()
 	t.Cleanup(server.Close)
