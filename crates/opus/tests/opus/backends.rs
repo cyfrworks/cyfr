@@ -26,7 +26,7 @@ use prima::teller::{SessionOwner, Variable};
 use prima::{AthanorId, Class};
 use sanctum::Disclosed;
 
-use crate::support::root;
+use crate::support::{nonce, root};
 
 const GENERATION: u64 = 3;
 const SECRET: &str = "sk-canary-0123456789";
@@ -521,7 +521,7 @@ async fn a_secret_reaches_its_process_and_no_line_of_it_comes_back() {
     assert!(to.is_of(prima::HomeId::mint([1; 10]), of.athanor));
     // The teller's part.
     let plain = format!(r#"{{"program":{{"API_TOKEN":"{SECRET}","NODE_ENV":"test"}}}}"#);
-    let sealed = to.seal(plain.as_bytes(), &[7; 12]).unwrap();
+    let sealed = to.seal(plain.as_bytes(), &nonce()).unwrap();
     let environment = Environment::disclosed(Disclosed { sealed });
 
     let sync = sync(&of, vec![one], environment);

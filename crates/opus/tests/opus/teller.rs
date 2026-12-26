@@ -18,6 +18,8 @@ use sanctum::Custody;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::support::nonce;
+
 /// What this teller holds, in the place of every credential there is.
 pub const SECRET: &str = "sk-live-7f3Aq9";
 
@@ -109,9 +111,7 @@ async fn one(mut stream: UnixStream, asked: Arc<Mutex<Vec<&'static str>>>) {
         Job::Disclose { to, values, .. } => {
             asked.lock().unwrap().push("disclose");
             assert_eq!(values.len(), 1);
-            let mut iv = [0; 12];
-            getrandom::fill(&mut iv).unwrap();
-            let sealed = to.seal(write_ok(&SECRET.into()).as_bytes(), &iv);
+            let sealed = to.seal(write_ok(&SECRET.into()).as_bytes(), &nonce());
             let answer = Answer::Disclosed {
                 sealed: sealed.unwrap(),
             };

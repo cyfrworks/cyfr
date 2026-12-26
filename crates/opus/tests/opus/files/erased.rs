@@ -44,26 +44,25 @@ pub(super) fn left(folder: &Path, scope: &str) -> Vec<String> {
     left.into_iter().map(|(table, _)| table).collect()
 }
 
-/// An account as a directory names one.
-fn account() -> String {
+/// Whoever is denied, as their directory names them.
+fn denied() -> String {
     format!("per_{}", "ab".repeat(32))
 }
 
-/// Gives `who` that account in the home of `folder`: a test's people have
+/// Has the home of `folder` know `who` by that name: a test's people have
 /// none that the door takes, and the door is the way out of a home.
 fn is_known(folder: &Path, who: PersonId) {
-    let account = account();
-    let known =
-        format!("UPDATE sanctum_people SET account = '{account}' WHERE person_id = '{who}'");
+    let named = denied();
+    let known = format!("UPDATE sanctum_people SET account = '{named}' WHERE person_id = '{who}'");
     testkit::by_hand(folder, &known);
 }
 
 impl Home {
-    /// Lets whoever has the account in no more, which takes every seat of
-    /// theirs away.
+    /// Lets whoever has that name in no more, which takes every seat of theirs
+    /// away.
     async fn denies(&self) {
         let (admin, first) = (signed_in(&self.sanctum).await.0, self.sanctum.clone());
-        let args = json!({ "account": account() });
+        let args = json!({ "account": denied() });
         let denied = self.sanctum.gate().answer::<DoorDeny>(
             &admin,
             RawCall::new(to_raw_value(&args).unwrap().into()),
@@ -106,7 +105,7 @@ impl Home {
     async fn asks_to_erase(&self) {
         self.clock.advance_ms(KEPT_MS);
         let admin = signed_in(&self.sanctum).await.0;
-        let args = json!({ "account": account() });
+        let args = json!({ "account": denied() });
         let asks = async |confirmation: Option<CardId>| {
             let (first, again) = (self.sanctum.clone(), self.sanctum.clone());
             let raw = RawCall {
