@@ -517,6 +517,7 @@ impl Acting for Live {
         let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
         let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
         let found = whose(rows, athanor.person, Some(id))?;
+        crate::people::unpaused(rows, athanor.person)?;
         Ok((found, ceiling_of(&row)))
     }
 

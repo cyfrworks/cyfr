@@ -26,6 +26,7 @@ use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
     Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
+use crate::people;
 use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
@@ -616,6 +617,7 @@ impl Judge for Live {
             basis.device.as_ref(),
         )?;
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
+        people::unpaused(rows, found.person)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
         } else {

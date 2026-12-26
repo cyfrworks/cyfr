@@ -368,9 +368,10 @@ impl Sanctum {
     }
 
     /// Starts Sanctum's own consumer of the records it is owed, and takes up
-    /// the calls of approved frame requests that the last opening left. It
-    /// has no sweep that runs by itself: a card, a code and a session each
-    /// end at their time when they are next looked at.
+    /// the calls of approved frame requests that the last opening left. What
+    /// nobody reads any more is looked for, and so is what the directory says
+    /// of the accounts that are here. A card, a code and a session each end at
+    /// their time when they are next looked at.
     pub fn start(&self) {
         let calls = FrameCalls::of(self);
         calls.take_up();
@@ -384,6 +385,11 @@ impl Sanctum {
             Box::pin(purge::sweeps(core.clone(), token))
         };
         self.tasks.run("sanctum.retention", Box::new(sweeps));
+        let core = self.core.clone();
+        let follows = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(people::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.directory", Box::new(follows));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

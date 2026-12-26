@@ -72,7 +72,7 @@ mod standings;
 mod threads;
 mod vault;
 
-pub use account::{Account, Directory, alice, bob, request};
+pub use account::{Account, Directory, alice, bob, carol, request};
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, keys, standing, stores, suspend_all};
 pub use threads::{
@@ -1042,8 +1042,49 @@ pub async fn archived_since(sanctum: &Sanctum, person: PersonId, at: u64) {
 /// A reading of `person`'s whole account `log` reaches the home now, however
 /// long ago it was asked for. It answers how far the home has read after.
 pub async fn reading_arrives(sanctum: &Sanctum, person: PersonId, log: &[String]) -> u64 {
-    let arrived = crate::people::arrives(&sanctum.core, person, log).await;
+    reading_of(sanctum, person, log, sanctum.core.store.now()).await
+}
+
+/// The same of a reading that was asked for at `at`.
+pub async fn reading_of(sanctum: &Sanctum, person: PersonId, log: &[String], at: WallTime) -> u64 {
+    let arrived = crate::people::arrives(&sanctum.core, person, log, at).await;
     arrived.expect("the log is one of the account's")
+}
+
+/// When the home last read `person`'s account.
+pub async fn read_at(sanctum: &Sanctum, person: PersonId) -> WallTime {
+    let core = sanctum.core.clone();
+    let read = sanctum.core.store.read(move |tx| {
+        let row = core.rows(tx).person(person)?;
+        Ok::<_, Refusal>(row.map(|row| WallTime(row.read_at)))
+    });
+    let read = read.await.expect("the person's row is read");
+    read.expect("the home knows them")
+}
+
+/// Reads once the log of every account a session or a device goes on for.
+pub async fn follow_all(sanctum: &Sanctum) {
+    let followed = crate::people::follow_all(&sanctum.core).await;
+    followed.expect("the accounts are looked for");
+}
+
+/// The person of `account` administers the home, as they do once a promotion
+/// of theirs was signed for.
+pub async fn administers(sanctum: &Sanctum, account: &Account) {
+    let (core, named) = (sanctum.core.clone(), account.identifier.clone());
+    let made = sanctum.core.store.write(Lane::Normal, move |tx| {
+        crate::door::administers(&core, tx, &named, true)
+    });
+    made.await.expect("the home lets them in");
+}
+
+/// `person` leaves the home, and everything they had there ends.
+pub async fn departs(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let left = sanctum.core.store.write(Lane::Control, move |tx| {
+        crate::door::depart(&core, tx, person)
+    });
+    left.await.expect("everything of theirs ends");
 }
 
 /// Looks once for the shared threads that were kept long enough, and says
