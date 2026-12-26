@@ -122,7 +122,7 @@ test("the kernel's lines are counted of what is written by hand, and its bytes o
   const source = readdirSync(at("../kernel/src"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".ts"));
   const lines = (generated: boolean) =>
     source
-      .filter((entry) => `${entry.parentPath}/`.startsWith(at("../kernel/src/gen/")) === generated)
+      .filter((entry) => `${entry.parentPath}/`.startsWith(at("../kernel/src/gen/allow/")) === generated)
       .reduce((total, entry) => total + readFileSync(`${entry.parentPath}/${entry.name}`, "utf8").split("\n").length - 1, 0);
   assert.ok(lines(true) > 0);
   assert.equal(kernel.source_lines, lines(false));

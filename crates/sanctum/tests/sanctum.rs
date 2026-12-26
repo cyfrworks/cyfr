@@ -938,6 +938,61 @@ async fn a_share_says_who_it_is_with_on_its_card() {
     }
 }
 
+/// A pull is its person's own call: made by themselves or by a key of
+/// theirs, and by nothing else that acts for them.
+#[tokio::test]
+async fn a_registry_credential_is_allowed_its_person_and_a_key_of_theirs() {
+    use sanctum::Ceiling;
+    use sanctum::authority::StandingKind;
+
+    let gate = AllowGate::default();
+    let rights = gate.rights.clone();
+    let sanctum = Arc::new(gate.sanctum(Parts::default()));
+    let person = people().seated[0];
+    let entry = prima::EntryId::mint(1, [5; 10]);
+    let mut asked = Vec::new();
+    asked.push((testing::person(person), None, true));
+    for (number, kind) in StandingKind::ALL.into_iter().enumerate() {
+        let standing = StandingId::mint(1, [number as u8 + 1; 10]);
+        let caller = testing::channel(standing, person);
+        asked.push((caller, Some((standing, kind)), kind == StandingKind::Key));
+    }
+    for (caller, standing, allowed) in asked {
+        if let Some((standing, kind)) = standing {
+            let effects = Vec::new();
+            rights.stand(standing, person, Ceiling { kind, effects });
+        }
+        let call = sanctum
+            .gate()
+            .admit::<ChannelPair>(&caller, raw(pair()))
+            .await;
+        let call = call.unwrap_or_else(|why| panic!("{why}"));
+        let cards = sanctum.cards();
+        let pulled = sanctum
+            .store()
+            .read(move |tx| cards.registry(tx, &call, entry));
+        let pulled = pulled.await.map(drop).map_err(|why| why.reason);
+        let refused = Err(prima::Reason::new("registry_not_its_person"));
+        let kind = standing.map(|(_, kind)| kind);
+        assert_eq!(pulled, if allowed { Ok(()) } else { refused }, "{kind:?}");
+    }
+    // A standing nobody holds any more makes nobody's call.
+    let gone = StandingId::mint(1, [9; 10]);
+    let caller = testing::channel(gone, person);
+    let call = sanctum
+        .gate()
+        .admit::<ChannelPair>(&caller, raw(pair()))
+        .await;
+    let (call, cards) = (call.unwrap(), sanctum.cards());
+    let pulled = sanctum
+        .store()
+        .read(move |tx| cards.registry(tx, &call, entry));
+    assert_eq!(
+        pulled.await.map(drop).map_err(|why| why.class),
+        Err(Class::Unauthenticated)
+    );
+}
+
 /// A test's Gate holds the standings and the shares a test tells it of, and
 /// its teller says of a body what a test has it say: nothing another
 /// crate's test asks of them is left unanswered.

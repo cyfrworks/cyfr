@@ -75,6 +75,9 @@ struct Invoke;
 struct Probe;
 /// A run of a reagent, by the name and on the planes Opus declares it.
 struct Start;
+/// Something its person signs for that only takes authority away, as
+/// removing a device is.
+struct Remove;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,6 +160,22 @@ impl Operation for Probe {
         &[Plane::External, Plane::Run, Plane::Turn],
         None,
     );
+    type Args = ProbeArgs;
+    type Answer = ();
+
+    fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Remove {
+    const NAME: OpName = OpName::declared("test.remove");
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, Effect::Write, &[Plane::External], None);
+        decl.fresh = Some(prima::op::Fresh::PairingRevocation);
+        decl.reduces_authority = Reduces::Yes;
+        decl
+    };
     type Args = ProbeArgs;
     type Answer = ();
 
@@ -322,7 +341,11 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
     let catalog = sanctum::ops::declare(Catalog::default());
     let parts = Parts {
         clock: clock.clone(),
-        catalog: catalog.with::<Invoke>().with::<Probe>().with::<Start>(),
+        catalog: catalog
+            .with::<Invoke>()
+            .with::<Probe>()
+            .with::<Start>()
+            .with::<Remove>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         custody: teller.custody(),
@@ -3175,6 +3198,39 @@ async fn a_card_that_is_left_waits_for_its_person() {
     assert_eq!(home.owed(), 1);
 }
 
+/// A home whose storage is depleted still takes what only takes authority
+/// away, start to end: the change is asked for, its card is signed and
+/// believed against the account as its directory has it now, and the call
+/// is made. A change that takes authority on is not asked for there.
+#[tokio::test]
+async fn a_depleted_home_asks_for_signs_and_makes_a_change_that_takes_authority_away() {
+    // Whether its directory answers or not: where it does, the home keeps
+    // its reading of the account as it settles, which takes no more room
+    // than the reading before it.
+    for reachable in [true, false] {
+        let home = home();
+        let me = home.alice().await;
+        let store = home.sanctum.store();
+        home.clock.leave_free(0);
+        arca::testkit::look_at_disk(store);
+        assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+        home.directory.reachable(reachable);
+
+        let gate = home.sanctum.gate();
+        let card = asked(done::<Remove>(gate, &me, raw(json!({}))).await);
+        let shown = home.card(&me, card).await;
+        assert_eq!(shown.verdicts, [Verdict::Cancel, Verdict::Sign]);
+        assert!(shown.signing.is_some(), "{reachable}");
+        answer(home.signs(&me, &alice(), card).await);
+        let made = done::<Remove>(gate, &me, with(card, json!({}))).await;
+        assert!(made.is_ok(), "{reachable}");
+
+        let no_room = at(Class::Unavailable, "storage_depleted", Stage::Handler);
+        let put = home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
+        assert_eq!(why(put.await), no_room, "{reachable}");
+    }
+}
+
 /// A card whose time is up ends while the home's storage is depleted too:
 /// its end takes nothing on. What still waits is shown after it, with the
 /// answer a depleted home takes.
@@ -3365,6 +3421,27 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
         assert_eq!(enters(&home, &admitted).await, Ok(()));
         assert_eq!(allowed(&home, &acting, KEY).await.map(drop), not_theirs);
     }
+    // A paired chat is admitted to answer its person's cards, and is
+    // allowed no credential by that.
+    let (_, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    let settle = json!({ "card": CardId::mint(1, [3; 10]), "revision": 0, "verdict": "deny" });
+    let call = home
+        .sanctum
+        .gate()
+        .admit::<SystemSettle>(&chat, raw(settle));
+    let call = call.await.unwrap();
+    assert!(matches!(call.actor(), Actor::Standing { .. }));
+    let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
+    let chats = home.sanctum.store();
+    let chats = chats.read(move |tx| cards.registry(tx, &call, entry));
+    let chats = chats.await.map(drop).map_err(|why| (why.class, why.reason));
+    let refused = (
+        Class::Forbidden,
+        prima::Reason::new("registry_not_its_person"),
+    );
+    assert_eq!(chats, Err(refused));
+
     // Its person is allowed it still, and is not once the right their call
     // was admitted by has ended.
     assert!(allowed(&home, &me, KEY).await.is_ok());

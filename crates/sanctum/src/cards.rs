@@ -24,6 +24,7 @@ use prima::{
     Refusal, Stage, StandingId,
 };
 
+use crate::authority::StandingKind;
 use crate::deck::{self, Settlement};
 use crate::frames::FrameContext;
 use crate::gate::RawCall;
@@ -438,11 +439,13 @@ impl Cards {
     /// What a person's own pull or push of a release allows: one request to
     /// a registry with the credential they keep for it, if the right their
     /// call was admitted by still stands in `tx`. Nobody is asked, since
-    /// they are the one who acts: the call is theirs, made by themselves or
-    /// by a key of theirs, and the credential is one of their own athanor.
-    /// What a run or a turn calls acts by itself, and is refused here: it
-    /// asks on a line like any other. Nothing else is taken for the call,
-    /// so nobody who entered an athanor another way is allowed by this:
+    /// they are the one who acts: the call is theirs, made by themselves in
+    /// a session or by a device, or by a key of their own, and the
+    /// credential is one of their own athanor. Whatever else acts for them
+    /// is refused here: a paired chat, which answers cards and is handed
+    /// no credential, and a run or a turn, which acts by itself and asks on
+    /// a line like any other. Nothing else is taken for the call, so nobody
+    /// who entered an athanor another way is allowed by this:
     ///
     /// ```compile_fail,E0308
     /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
@@ -468,19 +471,17 @@ impl Cards {
             Reason::new("registry_not_its_person"),
             "Only its person can do this.",
         );
+        let owner = call.enter(tx)?;
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
         let theirs = match call.actor() {
-            Actor::Person(_) | Actor::Standing { .. } => call.execution().is_none(),
+            Actor::Person(_) => true,
+            // Of the standings, a key alone makes its person's own calls.
+            Actor::Standing { id, .. } => judge.hold(&rows, id)?.1.kind == StandingKind::Key,
             Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => false,
         };
-        if !theirs {
+        if !theirs || call.execution().is_some() || owner.access() != Access::Own {
             return Err(NOT_ITS_PERSON);
         }
-        let owner = call.enter(tx)?;
-        if owner.access() != Access::Own {
-            return Err(NOT_ITS_PERSON);
-        }
-        let rows = self.core.rows(tx);
-        let judge = &self.core.judge;
         judge.registry(&self.core, &rows, owner.athanor(), entry)
     }
 

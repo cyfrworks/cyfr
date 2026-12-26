@@ -28,12 +28,13 @@ const at = (path) => fileURLToPath(new URL(path, root));
 
 /**
  * The most the kernel may be: lines of the source that is written by hand,
- * and bytes gzipped of all of it. What the catalog generates into
- * `kernel/src/gen/` grows with the catalog and is read by nobody line for
- * line: it counts towards the bytes alone.
+ * and bytes gzipped of all of it. The lists the catalog generates into
+ * `kernel/src/gen/allow/` grow with the catalog and are read by nobody line
+ * for line: they count towards the bytes alone. Nothing else is set apart,
+ * whatever folder it is in.
  */
 export const KERNEL_LINES = 2000;
-const GENERATED = "kernel/src/gen/";
+const GENERATED = "kernel/src/gen/allow/";
 export const KERNEL_GZIP_BYTES = 20_000;
 export const SDK_GZIP_BYTES = 10_000;
 
