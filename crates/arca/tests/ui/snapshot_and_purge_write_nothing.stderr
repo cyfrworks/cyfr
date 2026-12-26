@@ -1,0 +1,17 @@
+error[E0599]: no method named `run` found for reference `&AthanorRead<'_, '_>` in the current scope
+ --> tests/ui/snapshot_and_purge_write_nothing.rs:9:18
+  |
+9 |     let _ = rows.run(of, ());
+  |                  ^^^ method not found in `&AthanorRead<'_, '_>`
+
+error[E0599]: no method named `run` found for reference `&PurgeTx<'_, '_>` in the current scope
+  --> tests/ui/snapshot_and_purge_write_nothing.rs:13:18
+   |
+13 |     let _ = gone.run(of, ());
+   |                  ^^^ method not found in `&PurgeTx<'_, '_>`
+
+error[E0599]: no method named `many` found for reference `&PurgeTx<'_, '_>` in the current scope
+  --> tests/ui/snapshot_and_purge_write_nothing.rs:17:18
+   |
+17 |     let _ = gone.many::<D, R>(of, ());
+   |                  ^^^^ method not found in `&PurgeTx<'_, '_>`

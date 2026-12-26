@@ -1,0 +1,37 @@
+error: lifetime may not live long enough
+ --> tests/ui/seat_check_of_a_write_in_a_snapshot.rs:9:5
+  |
+8 | fn beside<'a, 'b>(snapshot: &ReadTx<'b>, seat: SeatCheck<'a>) {
+  |           --  -- lifetime `'b` defined here
+  |           |
+  |           lifetime `'a` defined here
+9 |     snapshot.shared(&seat);
+  |     ^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'a` must outlive `'b`
+  |
+  = help: consider adding the following bound: `'a: 'b`
+  = note: requirement occurs because of the type `ReadTx<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `ReadTx<'x>` is invariant over the parameter `'x`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+ --> tests/ui/seat_check_of_a_write_in_a_snapshot.rs:9:5
+  |
+8 | fn beside<'a, 'b>(snapshot: &ReadTx<'b>, seat: SeatCheck<'a>) {
+  |           --  -- lifetime `'b` defined here
+  |           |
+  |           lifetime `'a` defined here
+9 |     snapshot.shared(&seat);
+  |     ^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'b` must outlive `'a`
+  |
+  = help: consider adding the following bound: `'b: 'a`
+  = note: requirement occurs because of the type `SeatCheck<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `SeatCheck<'x>` is invariant over the parameter `'x`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: one or more lifetime errors were found in this item
+ --> tests/ui/seat_check_of_a_write_in_a_snapshot.rs:8:4
+  |
+8 | fn beside<'a, 'b>(snapshot: &ReadTx<'b>, seat: SeatCheck<'a>) {
+  |    ^^^^^^
+  |
+  = help: `'a` and `'b` must be the same: replace one with the other
