@@ -15,8 +15,7 @@ use std::sync::Arc;
 
 use arca::{AthanorGrant, AthanorTx, Head, Lane, OutboxRecord, RecordKind, ScopedTx, WriteTx};
 use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, RunId, StandingId};
-use sanctum::Execution;
-use serde::{Deserialize, Serialize};
+use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
 use super::held::{Asked, Held, Live, New, lock};
@@ -39,22 +38,7 @@ pub const PROGRAMS_CHANGED: Head = Head::new("opus.program.changed");
 /// Rises when a session of a program ends.
 pub const SESSION_ENDED: Head = Head::of(SESSION_ENDS);
 /// Owed when a session of a program ends, in its athanor's scope.
-pub const SESSION_ENDS: RecordKind = RecordKind::new("opus.session.ended");
-
-/// What an `opus.session.ended` record says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionEnded {
-    pub session: String,
-    /// The version of its program that is over with it.
-    pub over: Option<ProgramVersion>,
-}
-
-/// A program at one version, which all its sessions of a time share.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProgramVersion {
-    pub server: String,
-    pub epoch: u64,
-}
+pub const SESSION_ENDS: RecordKind = sanctum::PROGRAM_SESSION_ENDED;
 
 const OTHER_WAY: Refusal = Refusal::new(
     Class::Conflict,
@@ -186,7 +170,7 @@ fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
         kind: SESSION_ENDS,
         source_id: session.clone(),
         source_revision: Revision(1),
-        payload: json!(SessionEnded { session, over }),
+        payload: json!(ProgramSessionEnded { session, over }),
     })?;
     rows.signal(PROGRAMS_CHANGED);
     Ok(())

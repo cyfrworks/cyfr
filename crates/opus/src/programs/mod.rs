@@ -40,7 +40,7 @@ pub use brain::{
     BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, BrainWoke,
 };
 pub(crate) use held::Held;
-pub use sessions::{PROGRAMS_CHANGED, ProgramVersion, SESSION_ENDED, SESSION_ENDS, SessionEnded};
+pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS};
 pub(crate) use sessions::{ends_under, entering, holds, written_down};
 pub use terminal::Acted;
 

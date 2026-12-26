@@ -321,7 +321,10 @@ async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, O
             };
             let of = Reader::Session(asked.owner.of.clone());
             let custody = pulls.opus.sanctum.custody();
-            if let Ok(masked) = custody.mask(of, Source::new(raw)).await {
+            let masked = custody.mask(of, Source::new(raw)).await;
+            // What it was shown is forgotten once its session is over. A mask
+            // that was begun after may know nothing of it.
+            if let (Ok(masked), None) = (masked, live.over()) {
                 return Ok(masked.masked);
             }
         }

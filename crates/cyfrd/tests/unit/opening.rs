@@ -20,7 +20,6 @@ fn every_record_has_a_consumer_and_every_consumer_a_record() {
         "compendium.build.ended has no consumer",
         "opus.schedule.fired has no consumer",
         "opus.webhook.received has no consumer",
-        "sanctum.run waits for opus.session.ended, which nobody emits",
         "sanctum.run waits for aqua.turn.ended, which nobody emits",
     ];
     assert_eq!(arca::unheard(DOMAINS), apart);
@@ -39,7 +38,7 @@ fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
     let hears = consumers.find(|it| it.name == "sanctum.run").unwrap();
     let ends = [
         opus::RUN_ENDS,
-        sanctum::PROGRAM_SESSION_ENDED,
+        opus::SESSION_ENDS,
         sanctum::TURN_ENDED,
     ];
     assert_eq!(hears.subscribes, ends);
