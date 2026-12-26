@@ -4,6 +4,7 @@
 """The licence boundary, checked over a checkout's tracked files:
 
     python3 -I scripts/ci/license-boundary.py [ROOT]
+    python3 -I scripts/ci/license-boundary.py --self-test
 
 ROOT is the checkout, the current directory by default. Every breach is
 printed as a GitHub error line and the exit is 1. tests/license_boundary_test.py
@@ -21,10 +22,9 @@ holds each rule to a case, and runs this on the checkout itself.
    that must show such a line is in EXAMPLES, which is exact.
 4. Checked: every file of CHECKED_TYPES, but under the paths NOT_CHECKED
    names, which is exact; in the zones every one.
-5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
-   least one line, every such line to Apache-2.0, and one of them after the
-   last line beginning with FROM. A line sets it when it is no comment
-   line (it does not begin with #) and names the key whole. One exception,
+5. Each shipping Dockerfile sets org.opencontainers.image.licenses in a
+   LABEL instruction after its last FROM. Every LABEL instruction setting
+   that key gives it the value Apache-2.0. One exception,
    the image that carries the hosting application: in `Dockerfile` alone,
    when its last FROM line is exactly the release selector
    `FROM final-${CYFR_RELEASE}`, no line after it sets the key; the
@@ -46,22 +46,25 @@ holds each rule to a case, and runs this on the checkout itself.
      Enterprise's by alias, import, require or use (.ex: a test's own .exs
      may show one that is refused).
    A path that a file must show as an example is in SHOWS, which is exact.
+7. Every tracked symlink resolves inside the checkout to a target with the
+   same licence. An Apache-2.0 link also has no FSL zone under its target.
+   A file it names is read under the symlink's tracked path.
 
 What it deliberately does not do: it reads no comment or string for a
 header, so one below line five, or after code, is missing; for rule 6 a
 path in a comment counts, and a Go import in one does not, and an Elixir module that is only called by
 its whole name does not, which Cyfr.BoundariesTest finds in what was
-compiled; it reads a Dockerfile
-stage only by its FROM line's name, so an inherited label does not count
-and a FROM line inside a heredoc makes it refuse; and the label on a built
-image is proved where images are built (tests/release-boot/
-enterprise-image.sh), not here.
+compiled. A Dockerfile stage's own LABEL sets its licence. The built
+image's label is checked by tests/release-boot/enterprise-image.sh.
 """
 
 import os
 import re
+import shlex
 import subprocess
 import sys
+from collections import deque
+from pathlib import Path
 
 ZONES = ("apps/enterprise/", "enterprise/")
 FSL = "FSL-1.1-Apache-2.0"
@@ -74,7 +77,7 @@ HEADER = re.compile(
     % ("|".join(map(re.escape, OPENERS)), "|".join(map(re.escape, CLOSERS)))
 )
 
-CHECKED_TYPES = (".ex", ".exs", ".go", ".py", ".mjs", ".js", ".wit")
+CHECKED_TYPES = (".ex", ".exs", ".go", ".py", ".mjs", ".js", ".wit", ".rs", ".ts")
 # CYFR's own source of the checked types that carries no header yet, and
 # third parties' code; each path must still hold a checked file without one.
 NOT_CHECKED = {
@@ -109,11 +112,9 @@ PATH_SAID = re.compile(r"[\w.@~+*$%/-]+")
 ELIXIR_APP = re.compile(r"(?<![\w:]):enterprise\b")
 ELIXIR_TAKES = re.compile(r"^\s*(?:alias|import|require|use)[\s(]+Enterprise\b", re.MULTILINE)
 
-SHIPPING = ["Dockerfile", "Dockerfile.locus"]
+SHIPPING = ["Dockerfile", "Dockerfile.locus", "Dockerfile.cyfrd"]
 LABEL_KEY = "org.opencontainers.image.licenses"
-# The key named whole, not as the tail or head of a longer key.
-LABEL_NAMED = re.compile(r"(?<![\w.-])" + re.escape(LABEL_KEY) + r"(?![\w.-])")
-LABEL_SET = re.compile(LABEL_NAMED.pattern + r"""(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s\\]+)""")
+LABEL_LINE = re.compile(r"^\s*LABEL\s+(.*)$", re.IGNORECASE)
 FROM_LINE = re.compile(r"^\s*FROM\s", re.IGNORECASE)
 # A FROM line's stage name, when it gives one.
 STAGE_NAME = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*\S+\s+AS\s+(\S+)\s*$", re.IGNORECASE)
@@ -125,6 +126,9 @@ SELECTED = {"final-cyfr": APACHE, "final-cyfr_enterprise": BOTH}
 SELECTOR_DEFAULT = "ARG CYFR_RELEASE=cyfr"
 # An ARG instruction's names, each with its default when it gives one.
 ARG_LINE = re.compile(r"^\s*ARG\s+(.*)$", re.IGNORECASE)
+HEREDOC_INSTRUCTION = re.compile(r"^\s*(?:RUN|COPY|ADD)\s", re.IGNORECASE)
+# Match a heredoc opener, or consume a quoted argument before looking again.
+HEREDOC = re.compile(r"""(?<![<\\])<<(?P<tabs>-?)(?P<quote>['"]?)(?P<end>[\w.-]+)(?P=quote)(?=\s|$)|"[^"]*"|'[^']*'""")
 
 
 def header_id(line):
@@ -150,22 +154,56 @@ def tracked(root):
     return [p for p in out.decode().split("\0") if p]
 
 
-def lines_of(root, path):
-    """The file's lines, or None for a binary, a symlink or a file not on disk."""
-    full = os.path.join(root, path)
-    if os.path.islink(full) or not os.path.isfile(full):
+def is_fsl(path):
+    # A target can be the directory that starts the zone.
+    return (path + "/").startswith(ZONES)
+
+
+def link_stays_in_zone(path, target, root):
+    if not target.is_relative_to(root):
+        return False
+    relative = target.relative_to(root)
+    if is_fsl(path):
+        return is_fsl(relative.as_posix())
+    return not is_fsl(relative.as_posix()) and not any(
+        Path(zone).is_relative_to(relative) for zone in ZONES
+    )
+
+
+def file_paths(root):
+    """Tracked files and permitted targets, with a breach for each invalid link."""
+    paths, errors = {}, []
+    for path in tracked(root):
+        full = root / path
+        if full.is_symlink():
+            try:
+                target = full.resolve(strict=True)
+            except (OSError, RuntimeError) as why:
+                errors.append((path, f"cannot resolve symlink: {why}"))
+                continue
+            if not link_stays_in_zone(path, target, root):
+                errors.append((path, f"symlink leaves its licence zone: {target}"))
+                continue
+            full = target
+        paths[path] = full
+    return paths, errors
+
+
+def lines_of(full):
+    """The file's lines, or None for a binary or a file not on disk."""
+    if full is None or full.is_symlink() or not full.is_file():
         return None
-    data = open(full, "rb").read()
+    data = full.read_bytes()
     return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace").splitlines()
 
 
-def check_files(root, not_checked, examples):
+def check_files(paths, not_checked, examples):
     errors, unheaded, shown = [], set(), set()
-    for path in tracked(root):
-        lines = lines_of(root, path)
+    for path, full in paths.items():
+        lines = lines_of(full)
         if lines is None:
             continue
-        zone = path.startswith(ZONES)
+        zone = is_fsl(path)
         want = FSL if zone else APACHE
         if path.endswith(CHECKED_TYPES):
             skip = None if zone else next((p for p in not_checked if path == p or (p.endswith("/") and path.startswith(p))), None)
@@ -258,12 +296,12 @@ def dependencies(path, text, folders):
     return sorted(found.items())
 
 
-def check_dependencies(root, shows):
+def check_dependencies(root, paths, shows):
     errors, shown = [], set()
-    for path in tracked(root):
-        if not path.startswith(DEPENDENTS) or path.startswith(ZONES) or not path.endswith(READ_TYPES):
+    for path, full in paths.items():
+        if not path.startswith(DEPENDENTS) or is_fsl(path) or not path.endswith(READ_TYPES):
             continue
-        for n, what in dependencies(path, "\n".join(lines_of(root, path) or []), list(bases(root, path))):
+        for n, what in dependencies(path, "\n".join(lines_of(full) or []), list(bases(root, path))):
             if (path, what) in shows:
                 shown.add((path, what))
                 continue
@@ -273,34 +311,37 @@ def check_dependencies(root, shows):
     return errors
 
 
-def check_label(root, dockerfile):
-    lines = lines_of(root, dockerfile)
+def check_label(paths, dockerfile):
+    lines = lines_of(paths.get(dockerfile))
     if lines is None:
         return [(dockerfile, "a shipping Dockerfile is missing")]
-    froms = [n for n, line in enumerate(lines, 1) if FROM_LINE.match(line)]
-    last_from = froms[-1] if froms else 0
-    selector = dockerfile == "Dockerfile" and last_from and lines[last_from - 1].strip() == SELECTOR
+    parsed = instructions(lines)
+    froms = [(n, line) for n, line in parsed if FROM_LINE.match(line)]
+    last_from, last_stage = froms[-1] if froms else (0, "")
+    selector = dockerfile == "Dockerfile" and last_stage.strip() == SELECTOR
     errors, last_set, stage, finals = [], 0, None, {}
-    for n, line in enumerate(lines, 1):
+    for n, line in parsed:
         if FROM_LINE.match(line):
             m = STAGE_NAME.match(line)
             stage = m.group(1) if m else None
             if stage and stage.lower().startswith("final-"):
                 finals.setdefault(stage, [])
-        named = len(LABEL_NAMED.findall(line))
-        if not named or line.lstrip().startswith("#"):
+        label = LABEL_LINE.match(line)
+        if label is None:
             continue
-        values = [v.strip("\"'") for v in LABEL_SET.findall(line)]
+        values = licence_values(label.group(1))
+        if not values:
+            continue
         want = SELECTED.get(stage, APACHE) if selector else APACHE
-        if stage == "final-cyfr_enterprise" and selector and len(values) == named and any(v != BOTH for v in values):
+        if stage == "final-cyfr_enterprise" and selector and any(v != BOTH for v in values):
             errors.append((dockerfile, f"line {n} labels final-cyfr_enterprise, the Fair Source image's stage, other than {BOTH}: {line.strip()}"))
-        elif len(values) != named or any(v != want for v in values):
+        elif any(v != want for v in values):
             errors.append((dockerfile, f"line {n} sets {LABEL_KEY} to other than {APACHE}: {line.strip()}"))
         if stage in finals:
             finals[stage] += values
         last_set = n
     if selector:
-        errors += [(dockerfile, f"the last FROM line is the release selector {SELECTOR}, but {why}") for why in selector_breaches(lines, last_set, last_from, finals)]
+        errors += [(dockerfile, f"the last FROM line is the release selector {SELECTOR}, but {why}") for why in selector_breaches(parsed, last_set, last_from, finals)]
     elif not last_set:
         errors.append((dockerfile, f"no line sets {LABEL_KEY}; it must be {APACHE}"))
     elif last_set < last_from:
@@ -308,29 +349,47 @@ def check_label(root, dockerfile):
     return errors
 
 
+def licence_values(arguments):
+    """Values of the licence key in LABEL's assignment or legacy pair form."""
+    try:
+        words = shlex.split(arguments)
+    except ValueError:
+        return [None] if LABEL_KEY in arguments else []
+    if not words:
+        return []
+    if "=" not in words[0]:
+        return [" ".join(words[1:])] if words[0] == LABEL_KEY else []
+    return [value for key, _, value in (word.partition("=") for word in words) if key == LABEL_KEY]
+
+
 def instructions(lines):
-    """The Dockerfile's instructions, each as (its first line's number, its
-    lines joined): a line ending in a backslash continues onto the next, and
-    a comment line inside an instruction is skipped, as BuildKit reads them."""
+    """Join continuations and skip comment lines and heredoc bodies."""
     out, start, parts = [], 0, []
+    heredocs = deque()
     for n, line in enumerate(lines, 1):
-        if line.lstrip().startswith("#"):
-            if not parts:
-                out.append((n, line))
+        if heredocs:
+            end, strip_tabs = heredocs[0]
+            if (line.lstrip("\t") if strip_tabs else line) == end:
+                heredocs.popleft()
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
         if not parts:
             start = n
         if line.rstrip().endswith("\\"):
             parts.append(line.rstrip()[:-1])
             continue
-        out.append((start, " ".join(parts + [line])))
+        text = " ".join(parts + [line])
+        out.append((start, text))
+        if HEREDOC_INSTRUCTION.match(text):
+            heredocs.extend((m["end"], m["tabs"] == "-") for m in HEREDOC.finditer(text) if m["end"])
         parts = []
     if parts:
         out.append((start, " ".join(parts)))
     return out
 
 
-def selector_breaches(lines, last_set, last_from, finals):
+def selector_breaches(parsed, last_set, last_from, finals):
     """What the release selector's shape lacks: no label after it, exactly
     the two final stages each labelled, and the argument's default."""
     breaches = []
@@ -341,8 +400,8 @@ def selector_breaches(lines, last_set, last_from, finals):
     for name in sorted(set(SELECTED) & set(finals)):
         if not finals[name]:
             breaches.append(f"the stage {name} labels no licence; it must be {SELECTED[name]}")
-    first_from = next(n for n, line in enumerate(lines, 1) if FROM_LINE.match(line))
-    args = [(n, text) for n, text in instructions(lines) if (m := ARG_LINE.match(text))
+    first_from = next(n for n, line in parsed if FROM_LINE.match(line))
+    args = [(n, text) for n, text in parsed if (m := ARG_LINE.match(text))
             and any(word.startswith("CYFR_RELEASE=") for word in m.group(1).split())]
     defaults = [n for n, _text in args]
     if len(args) != 1 or args[0][0] >= first_from or args[0][1].strip() != SELECTOR_DEFAULT:
@@ -352,14 +411,75 @@ def selector_breaches(lines, last_set, last_from, finals):
 
 def check(root, not_checked=None, examples=None, shows=None):
     """Every breach in the checkout at ROOT, as (path, message)."""
-    errors = check_files(root, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
-    errors += check_dependencies(root, SHOWS if shows is None else shows)
+    root = Path(root).resolve()
+    paths, errors = file_paths(root)
+    errors += check_files(paths, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
+    errors += check_dependencies(root, paths, SHOWS if shows is None else shows)
     for dockerfile in SHIPPING:
-        errors += check_label(root, dockerfile)
+        errors += check_label(paths, dockerfile)
     return errors
 
 
+def self_test():
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix="cyfr-license-boundary-") as directory:
+        root = Path(directory) / "checkout"
+        root.mkdir()
+
+        def write(path, text):
+            full = root / path
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(text, encoding="utf-8")
+
+        def track():
+            subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+
+        def breaches():
+            return check(root, not_checked={}, examples={}, shows={})
+
+        subprocess.run(["git", "-C", root, "init", "-q"], check=True)
+        shipping = f'FROM scratch\nLABEL {LABEL_KEY}="{APACHE}"\n'
+        for path in ("Dockerfile", "Dockerfile.locus", "Dockerfile.cyfrd"):
+            write(path, shipping)
+        write("crates/a.rs", f"// SPDX-License-Identifier: {APACHE}\n")
+        write("enterprise/a.ts", f"// SPDX-License-Identifier: {FSL}\n")
+        (root / "crates/alias.rs").symlink_to("a.rs")
+        track()
+        assert not (errors := breaches()), errors
+
+        outside = Path(directory) / "outside.txt"
+        outside.touch()
+        (root / "crates/outside").symlink_to(outside)
+        (root / "crates/fsl").symlink_to("../enterprise")
+        (root / "enterprise/apache").symlink_to("../crates")
+        (root / "crates/indirect").symlink_to("fsl/a.ts")
+        (root / "crates/dangling").symlink_to("missing")
+        write("crates/unheaded.rs", "fn f() {}\n")
+        write("enterprise/unheaded.ts", "export {};\n")
+        write("Dockerfile.cyfrd", shipping + "FROM scratch\n")
+        track()
+        expected = {
+            "crates/outside": "symlink leaves its licence zone",
+            "crates/fsl": "symlink leaves its licence zone",
+            "enterprise/apache": "symlink leaves its licence zone",
+            "crates/indirect": "symlink leaves its licence zone",
+            "crates/dangling": "cannot resolve symlink",
+            "crates/unheaded.rs": "a checked file must carry exactly one header",
+            "enterprise/unheaded.ts": "a checked file must carry exactly one header",
+            "Dockerfile.cyfrd": "after the last FROM line",
+        }
+        errors = breaches()
+        assert len(errors) == len(expected), errors
+        for path, message in errors:
+            assert expected.pop(path) in message, (path, message)
+    print("license boundary self-test passed")
+    return 0
+
+
 def main(argv):
+    if argv[1:] == ["--self-test"]:
+        return self_test()
     errors = check(argv[1] if len(argv) > 1 else ".")
     for path, message in errors:
         print(f"::error file={path}::{message}")

@@ -143,6 +143,7 @@ fn root() -> Result<PathBuf, String> {
 fn deps(root: &Path) -> Result<String, String> {
     let workspace = Workspace::read(root)?;
     let mut broken = graph::broken(&workspace);
+    broken.extend(graph::server_ownership(&workspace)?);
     broken.extend(posture::broken(&workspace)?);
     broken.extend(uses::broken(&workspace)?);
     broken.extend(size::broken(&workspace)?);

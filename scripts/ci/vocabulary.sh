@@ -40,6 +40,11 @@ regex=-E
 if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 
 paths='apps config wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
+paths+=' Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml
+  Dockerfile.cyfrd Dockerfile.cyfrd.dockerignore deploy/v2 web/prism seed/aqua
+  contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema
+  crates/aqua crates/aqua-core crates/aqua-memory crates/arca crates/bridges crates/build crates/compendium
+  crates/opus crates/prima crates/sanctum crates/teller crates/workspace-check'
 # The passphrase word list is BIP-0039's English list, third-party
 # data pinned by its SHA-256 (internal/holder), not CYFR's words.
 # Antigravity's own command that removes a session is held in one file of

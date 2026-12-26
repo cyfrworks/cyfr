@@ -45,6 +45,7 @@ jobs:
       lane: ${{ steps.change.outputs.lane }}
       packages: ${{ steps.change.outputs.packages }}
       suites: ${{ steps.change.outputs.suites }}
+      run_prism: ${{ contains(steps.change.outputs.suites, 'prism-') }}
     env: &linker
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
       CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
@@ -199,7 +200,7 @@ jobs:
   prism:
     name: Prism
     needs: classify
-    if: contains(needs.classify.outputs.suites, 'prism-')
+    if: needs.classify.outputs.run_prism == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -213,3 +214,48 @@ jobs:
 
       - name: Test Prism
         run: scripts/v2/prism.sh
+
+  dependency-policy:
+    name: Workspace dependency policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Set out cargo-deny
+        id: cargo-deny
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: ${{ runner.os }}-cargo-deny-0.22.3
+
+      - name: Set up cargo-deny
+        if: steps.cargo-deny.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --version 0.22.3 --locked
+
+      - name: Check dependency bans, licences and sources
+        run: cargo deny --locked check bans licenses sources
+
+  verdict:
+    name: Fast product verdict
+    needs: [classify, crates, prism, dependency-policy]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that the selected jobs passed
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          CRATES: ${{ needs.crates.result }}
+          DEPENDENCY_POLICY: ${{ needs.dependency-policy.result }}
+          RUN_PRISM: ${{ needs.classify.outputs.run_prism }}
+          PRISM: ${{ needs.prism.result }}
+        run: |
+          printf 'classify=%s crates=%s dependency-policy=%s run-prism=%s prism=%s\n' \
+            "$CLASSIFY" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM"
+          [ "$CLASSIFY:$CRATES:$DEPENDENCY_POLICY" = success:success:success ] || exit 1
+          case "$RUN_PRISM:$PRISM" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac

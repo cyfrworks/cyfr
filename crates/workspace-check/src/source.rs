@@ -5,16 +5,20 @@
 //! their `mod` items, without what is there for tests alone, and the words
 //! that are in it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use syn::buffer::{Cursor, TokenBuffer};
+use syn::ext::IdentExt;
+use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, Ident, ImplItem, Item, ItemMod, Lit, Macro, Meta, Stmt, Token, UseTree,
+    Attribute, Expr, ExprPath, Ident, ImplItem, Item, ItemImpl, ItemMod, ItemType, Lit, Macro,
+    Meta, Stmt, Token, Type, UseTree,
 };
 
-use crate::posture;
+use crate::{manifest::joined, posture};
 
 /// One file as a release has it.
 #[derive(Debug)]
@@ -38,9 +42,11 @@ pub fn of(root: &Path, roots: &BTreeSet<String>) -> Result<Vec<Source>, String> 
         .map(|path| (path.clone(), folder(path).to_owned()))
         .collect();
     let mut seen = BTreeSet::new();
-    let mut read = Vec::new();
+    let mut read = BTreeMap::new();
+    let mut aliases = BTreeSet::new();
+    let mut type_aliases = BTreeSet::new();
     while let Some((path, within)) = left.pop() {
-        if !seen.insert(path.clone()) {
+        if !seen.insert((path.clone(), within.clone())) {
             continue;
         }
         let text =
@@ -51,29 +57,85 @@ pub fn of(root: &Path, roots: &BTreeSet<String>) -> Result<Vec<Source>, String> 
             continue;
         }
         let mut reader = Reader {
+            path: &path,
             within,
             beside: folder(&path).to_owned(),
             ..Reader::default()
         };
         reader.visit_file(&file);
-        for places in reader.modules {
+        if let Some(why) = reader.error {
+            return Err(format!("{path}: {why}"));
+        }
+        aliases.extend(reader.aliases);
+        type_aliases.extend(reader.type_aliases);
+        for (places, within) in reader.modules {
             let found = places.iter().find(|it| root.join(it).is_file());
             let found = found.ok_or_else(|| format!("{path}: no {}", places.join(" and no ")))?;
-            // `x/mod.rs` and `x.rs` have the same folder for theirs.
-            let stem = found.strip_suffix("/mod.rs");
-            let stem = stem.or_else(|| found.strip_suffix(".rs")).unwrap_or(found);
-            left.push((found.clone(), stem.to_owned()));
+            left.push((found.clone(), within));
         }
-        read.push(Source {
-            path,
-            words: reader.words,
-            macros: reader.macros,
-            pairs: reader.pairs,
-            lines: lines(&text),
-        });
+        read.insert(
+            path.clone(),
+            Source {
+                words: reader.words,
+                macros: reader.macros,
+                pairs: reader.pairs,
+                lines: lines(&text),
+                path,
+            },
+        );
     }
-    read.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(read)
+    let includes = aliases_of(&aliases, "include");
+    aliases.extend(type_aliases);
+    let ingress = aliases_of(&aliases, "AcceptedIngress");
+    for source in read.values_mut() {
+        if let Some(alias) = source
+            .macros
+            .intersection(&includes)
+            .find(|name| *name != "include")
+        {
+            return Err(format!(
+                "{}: {alias}! is an alias for include! source that the static walker cannot read",
+                source.path
+            ));
+        }
+        if ingress
+            .iter()
+            .any(|name| source.pairs.contains(&format!("{name}::seal")))
+        {
+            source.pairs.insert("AcceptedIngress::seal".to_owned());
+        }
+    }
+    Ok(read.into_values().collect())
+}
+
+/// Follow renames after the crate is walked, since an import can appear
+/// after its use or be re-exported by another module.
+fn aliases_of(aliases: &BTreeSet<(String, String)>, original: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::from([original.to_owned()]);
+    loop {
+        let count = names.len();
+        for (name, alias) in aliases {
+            if names.contains(name) {
+                names.insert(alias.clone());
+            }
+        }
+        if names.len() == count {
+            return names;
+        }
+    }
+}
+
+fn type_name(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Path(ty) => ty
+            .path
+            .segments
+            .last()
+            .map(|it| it.ident.unraw().to_string()),
+        Type::Group(ty) => type_name(&ty.elem),
+        Type::Paren(ty) => type_name(&ty.elem),
+        _ => None,
+    }
 }
 
 fn folder(path: &str) -> &str {
@@ -130,53 +192,89 @@ fn needs_tests(condition: &Meta) -> bool {
 }
 
 #[derive(Default)]
-struct Reader {
+struct Reader<'a> {
+    path: &'a str,
     /// The folder of the modules declared here.
     within: String,
     /// The folder of the file itself, which `#[path]` is from.
     beside: String,
     /// The places each module's file may be at.
-    modules: Vec<Vec<String>>,
+    modules: Vec<(Vec<String>, String)>,
+    error: Option<String>,
     words: BTreeSet<String>,
     macros: BTreeSet<String>,
     pairs: BTreeSet<String>,
+    aliases: BTreeSet<(String, String)>,
+    type_aliases: BTreeSet<(String, String)>,
+    self_type: Option<String>,
 }
 
-fn joined(folder: &str, path: &str) -> String {
-    let mut parts: Vec<&str> = folder.split('/').filter(|it| !it.is_empty()).collect();
-    for part in path.split('/') {
-        if part == ".." {
-            parts.pop();
-        } else {
-            parts.push(part);
+fn has_conditional_path(mut args: Cursor<'_>) -> bool {
+    while let Some((_, rest)) = args.token_tree() {
+        if args
+            .punct()
+            .is_some_and(|(punct, _)| punct.as_char() == ',')
+            && let Some((name, after)) = rest.ident()
+        {
+            let name = name.unraw();
+            if name == "path" {
+                return true;
+            }
+            if name == "cfg_attr"
+                && let Some((nested, _, _, _)) = after.any_group()
+                && has_conditional_path(nested)
+            {
+                return true;
+            }
         }
+        args = rest;
     }
-    parts.join("/")
+    false
 }
 
-impl Reader {
-    /// What a macro is given is no syntax to `syn`, and its words are words
-    /// all the same.
+impl Reader<'_> {
+    fn pair(&mut self, first: &str, second: &str) {
+        let first = if first == "Self" {
+            self.self_type.as_deref().unwrap_or(first)
+        } else {
+            first
+        };
+        self.pairs.insert(format!("{first}::{second}"));
+    }
+
+    /// Keep the words and adjacent path names in a macro's input.
     fn tokens(&mut self, text: &str) {
         let letter = |it: char| it.is_alphanumeric() || it == '_';
         let words = text.split(|it| !letter(it)).filter(|it| !it.is_empty());
         self.words.extend(words.map(str::to_owned));
-        for (at, _) in text.match_indices('!') {
-            // `a != b` runs nothing.
-            let before = text[..at].trim_end();
-            let name = before.rsplit(|it| !letter(it)).next().unwrap_or_default();
-            if !name.is_empty() && !text[at + 1..].starts_with('=') {
-                self.macros.insert(name.to_owned());
-            }
-        }
         let closed: String = text.split_whitespace().collect();
         let mut names = closed.split("::").peekable();
         while let Some(before) = names.next() {
             let last = before.rsplit(|it| !letter(it)).next().unwrap_or_default();
             if let Some(after) = names.peek() {
+                let after = after.strip_prefix("r#").unwrap_or(after);
                 let first = after.split(|it| !letter(it)).next().unwrap_or_default();
-                self.pairs.insert(format!("{last}::{first}"));
+                self.pair(last, first);
             }
+        }
+    }
+
+    /// Macro input may mix Rust paths with other tokens. Parse candidate
+    /// paths so generic arguments and qualified types follow Rust's syntax.
+    fn token_paths(&mut self, tokens: Cursor<'_>) {
+        let scan = |input: ParseStream<'_>| {
+            while !input.is_empty() {
+                if (input.peek(Token![<]) || input.peek(Ident::peek_any) && input.peek2(Token![::]))
+                    && let Ok(path) = input.fork().parse::<ExprPath>()
+                {
+                    self.visit_expr_path(&path);
+                }
+                input.parse::<proc_macro2::TokenTree>()?;
+            }
+            Ok(())
+        };
+        if let Err(why) = scan.parse2(tokens.token_stream()) {
+            self.error.get_or_insert_with(|| why.to_string());
         }
     }
 
@@ -192,43 +290,206 @@ impl Reader {
             }
         };
         if let Some(before) = before {
-            self.pairs.insert(format!("{before}::{name}"));
+            self.pair(&before.unraw().to_string(), &name.unraw().to_string());
+        }
+        if let UseTree::Rename(rename) = tree {
+            let original = if name == "self" {
+                before.unwrap_or(name)
+            } else {
+                name
+            };
+            self.aliases.insert((
+                original.unraw().to_string(),
+                rename.rename.unraw().to_string(),
+            ));
         }
         if let UseTree::Path(path) = tree {
             self.used(Some(name), &path.tree);
         }
     }
 
-    fn module(&mut self, item: &ItemMod) {
-        let name = item.ident.to_string();
-        let name = name.trim_start_matches("r#");
+    fn module(&mut self, item: &ItemMod) -> Result<(), String> {
+        let name = item.ident.unraw().to_string();
+        let mut given = None;
+        for attr in &item.attrs {
+            self.visit_attribute(attr);
+            if attr
+                .path()
+                .get_ident()
+                .is_some_and(|it| it.unraw() == "path")
+            {
+                let Meta::NameValue(syn::MetaNameValue {
+                    value:
+                        Expr::Lit(syn::ExprLit {
+                            lit: Lit::Str(path),
+                            ..
+                        }),
+                    ..
+                }) = &attr.meta
+                else {
+                    return Err("a module's #[path] must name a literal path".to_owned());
+                };
+                if given.is_some() {
+                    return Err("a module must have at most one #[path]".to_owned());
+                }
+                given = Some(joined(&self.beside, &path.value())?);
+            }
+        }
         if let Some((_, items)) = &item.content {
-            let within = joined(&self.within, name);
-            let outer = std::mem::replace(&mut self.within, within);
+            let within = given.unwrap_or(joined(&self.within, &name)?);
+            let outer = std::mem::replace(&mut self.within, within.clone());
+            let beside = std::mem::replace(&mut self.beside, within);
             items.iter().for_each(|item| self.visit_item(item));
             self.within = outer;
-            return;
+            self.beside = beside;
+        } else if let Some(path) = given {
+            let within = folder(&path).to_owned();
+            self.modules.push((vec![path], within));
+        } else {
+            let within = joined(&self.within, &name)?;
+            self.modules.push((
+                vec![format!("{within}.rs"), format!("{within}/mod.rs")],
+                within,
+            ));
         }
-        let given = item
-            .attrs
-            .iter()
-            .find_map(|attribute| match &attribute.meta {
-                Meta::NameValue(pair) if pair.path.is_ident("path") => match &pair.value {
-                    Expr::Lit(value) => match &value.lit {
-                        Lit::Str(path) => Some(path.value()),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            });
-        self.modules.push(match given {
-            Some(path) => vec![joined(&self.beside, &path)],
-            None => ["{}.rs", "{}/mod.rs"]
-                .map(|form| joined(&self.within, &form.replace("{}", name)))
-                .into(),
-        });
+        Ok(())
     }
+
+    /// The build index generates these catalog wrappers and Arca's SQL
+    /// literals. The exception is for each existing call, by file and
+    /// arguments; it does not admit other Rust files through the same caller.
+    fn include(&mut self, args: Cursor<'_>) {
+        let output = match self.path {
+            "crates/aqua/src/gen.rs"
+            | "crates/aqua-memory/src/gen.rs"
+            | "crates/compendium/src/gen.rs"
+            | "crates/opus/src/gen.rs"
+            | "crates/sanctum/src/gen.rs" => Some("/gen.rs"),
+            "crates/cyfrd/src/gen/roster.rs" => Some("/roster.rs"),
+            "crates/arca/src/domain.rs" => Some("/migrations.rs"),
+            _ => None,
+        };
+        if !output.is_some_and(|output| {
+            let expected: Macro =
+                syn::parse_str(&format!("include!(concat!(env!(\"OUT_DIR\"), {output:?}))"))
+                    .expect("the build index call parses");
+            args.token_stream().to_string() == expected.tokens.to_string()
+        }) {
+            self.error.get_or_insert_with(|| {
+                "include! source is not known to the static walker".to_owned()
+            });
+        }
+    }
+
+    /// A use item emitted by a macro can rename another source macro.
+    fn token_use(&mut self, mut cursor: Cursor<'_>) {
+        let mut statement = proc_macro2::TokenStream::new();
+        while let Some((token, after)) = cursor.token_tree() {
+            let ended = matches!(&token, proc_macro2::TokenTree::Punct(p) if p.as_char() == ';');
+            statement.extend([token]);
+            if ended {
+                if let Ok(item) = syn::parse2::<syn::ItemUse>(statement) {
+                    self.used(None, &item.tree);
+                }
+                break;
+            }
+            cursor = after;
+        }
+    }
+
+    /// Macros can hold source syntax that the AST visitor cannot see.
+    fn token_forms(&mut self, mut tokens: Cursor<'_>, in_macro_rules: bool) {
+        self.token_paths(tokens);
+        while let Some((_, rest)) = tokens.token_tree() {
+            if in_macro_rules
+                && let Some((dollar, tail)) = tokens.punct()
+                && dollar.as_char() == '$'
+                && let Some((name, tail)) = tail.ident()
+                && let Some((bang, after)) = tail.punct()
+                && bang.as_char() == '!'
+                && !(bang.spacing() == proc_macro2::Spacing::Joint
+                    && after.punct().is_some_and(|(next, _)| next.as_char() == '='))
+            {
+                self.error.get_or_insert_with(|| {
+                    format!("a macro-name metavariable ${name}! is not known to the static walker")
+                });
+            }
+            if let Some((ident, tail)) = tokens.ident()
+                && let Some((punct, tail)) = tail.punct()
+                && punct.as_char() == '!'
+                && let Some((args, _, _, _)) = tail.any_group()
+            {
+                let name = ident.unraw().to_string();
+                if name == "include" {
+                    self.include(args);
+                }
+                self.macros.insert(name);
+            }
+            if tokens.ident().is_some_and(|(word, _)| word == "use") {
+                self.token_use(tokens);
+            }
+            if let Some((name, after)) = tokens.ident()
+                && name == "mod"
+                && let Some(tail) = module_name(after)
+                && tail
+                    .punct()
+                    .is_some_and(|(punct, _)| punct.as_char() == ';')
+            {
+                self.error.get_or_insert_with(|| {
+                    "a macro's external module is not known to the static walker".to_owned()
+                });
+            }
+            if let Some((punct, mut tail)) = tokens.punct()
+                && punct.as_char() == '#'
+            {
+                if let Some((punct, after)) = tail.punct()
+                    && punct.as_char() == '!'
+                {
+                    tail = after;
+                }
+                if let Some((args, _, _, _)) = tail.any_group()
+                    && let Some((name, after)) = args.ident()
+                {
+                    let name = name.unraw();
+                    if name == "cfg_attr"
+                        && let Some((args, _, _, _)) = after.any_group()
+                    {
+                        self.conditional_path(args);
+                    }
+                    if name == "path"
+                        && after
+                            .punct()
+                            .is_some_and(|(punct, _)| punct.as_char() == '=')
+                    {
+                        self.error.get_or_insert_with(|| {
+                            "a macro's #[path] is not known to the static walker".to_owned()
+                        });
+                    }
+                }
+            }
+            if let Some((group, _, _, _)) = tokens.any_group() {
+                self.token_forms(group, in_macro_rules);
+            }
+            tokens = rest;
+        }
+    }
+
+    fn conditional_path(&mut self, args: Cursor<'_>) {
+        if has_conditional_path(args) {
+            self.error.get_or_insert_with(|| {
+                "cfg_attr with #[path] is not known to the static walker".to_owned()
+            });
+        }
+    }
+}
+
+fn module_name(tokens: Cursor<'_>) -> Option<Cursor<'_>> {
+    // A macro may substitute a name in an external module declaration.
+    let tokens = match tokens.punct() {
+        Some((punct, after)) if punct.as_char() == '$' => after,
+        _ => tokens,
+    };
+    tokens.ident().map(|(_, after)| after)
 }
 
 fn attributes(item: &Item) -> &[Attribute] {
@@ -252,13 +513,17 @@ fn attributes(item: &Item) -> &[Attribute] {
     }
 }
 
-impl<'a> Visit<'a> for Reader {
+impl<'a> Visit<'a> for Reader<'_> {
     fn visit_item(&mut self, item: &'a Item) {
         if attributes(item).iter().any(is_for_tests) {
             return;
         }
         match item {
-            Item::Mod(module) => self.module(module),
+            Item::Mod(module) => {
+                if let Err(why) = self.module(module) {
+                    self.error.get_or_insert(why);
+                }
+            }
             Item::Use(uses) => {
                 self.used(None, &uses.tree);
                 visit::visit_item(self, item);
@@ -294,26 +559,65 @@ impl<'a> Visit<'a> for Reader {
         let names: Vec<String> = path
             .segments
             .iter()
-            .map(|it| it.ident.to_string())
+            .map(|it| it.ident.unraw().to_string())
             .collect();
-        let pairs = names.windows(2).map(|pair| pair.join("::"));
-        self.pairs.extend(pairs);
+        for pair in names.windows(2) {
+            self.pair(&pair[0], &pair[1]);
+        }
         visit::visit_path(self, path);
     }
 
+    fn visit_expr_path(&mut self, expr: &'a ExprPath) {
+        if let Some(qualified) = &expr.qself
+            && let Some(ty) = type_name(&qualified.ty)
+            && let Some(member) = expr.path.segments.iter().nth(qualified.position)
+        {
+            self.pair(&ty, &member.ident.unraw().to_string());
+        }
+        visit::visit_expr_path(self, expr);
+    }
+
+    fn visit_item_type(&mut self, item: &'a ItemType) {
+        if let Some(ty) = type_name(&item.ty) {
+            self.type_aliases
+                .insert((ty, item.ident.unraw().to_string()));
+        }
+        visit::visit_item_type(self, item);
+    }
+
+    fn visit_item_impl(&mut self, item: &'a ItemImpl) {
+        let outer = std::mem::replace(&mut self.self_type, type_name(&item.self_ty));
+        visit::visit_item_impl(self, item);
+        self.self_type = outer;
+    }
+
     fn visit_ident(&mut self, ident: &'a Ident) {
-        self.words.insert(ident.to_string());
+        self.words.insert(ident.unraw().to_string());
     }
 
     fn visit_macro(&mut self, item: &'a Macro) {
         let name = item.path.segments.last();
-        self.macros.extend(name.map(|it| it.ident.to_string()));
+        self.macros
+            .extend(name.map(|it| it.ident.unraw().to_string()));
+        let buffer = TokenBuffer::new2(item.tokens.clone());
+        if name.is_some_and(|it| it.ident.unraw() == "include") {
+            self.include(buffer.begin());
+        }
+        self.token_forms(buffer.begin(), item.path.is_ident("macro_rules"));
         self.tokens(&item.tokens.to_string());
         visit::visit_macro(self, item);
     }
 
-    // What an attribute says is no code of the file's: a comment is one too.
-    fn visit_attribute(&mut self, _: &'a Attribute) {}
+    fn visit_attribute(&mut self, attribute: &'a Attribute) {
+        if let Meta::List(list) = &attribute.meta
+            && list
+                .path
+                .get_ident()
+                .is_some_and(|it| it.unraw() == "cfg_attr")
+        {
+            self.conditional_path(TokenBuffer::new2(list.tokens.clone()).begin());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -344,7 +648,7 @@ mod tests {
                 ("src/a/deep/deeper.rs", ""),
                 ("src/b/c.rs", ""),
                 ("src/far/d.rs", "mod near;"),
-                ("src/far/d/near.rs", "#![cfg(test)]\nfn t() { spawn() }"),
+                ("src/far/near.rs", "#![cfg(test)]\nfn t() { spawn() }"),
                 ("src/t.rs", ""),
                 ("src/kit.rs", ""),
                 ("src/stray.rs", ""),
@@ -368,6 +672,187 @@ mod tests {
     fn a_module_whose_file_is_not_there_is_an_error() {
         let why = read("gone", &[("src/lib.rs", "mod gone;")]).unwrap_err();
         assert_eq!(why, "src/lib.rs: no src/gone.rs and no src/gone/mod.rs");
+    }
+
+    #[test]
+    fn paths_inside_inline_and_external_modules_follow_rusts_directories() {
+        let read = read(
+            "inside-modules",
+            &[
+                ("src/lib.rs", "mod outer;"),
+                (
+                    "src/outer.rs",
+                    "
+                    #[path = \"beside.rs\"] mod beside;
+                    mod inner { #[path = \"here.rs\"] mod here; }
+                    #[path = \"elsewhere\"] mod elsewhere { mod child; }
+                ",
+                ),
+                ("src/beside.rs", "mod sibling;"),
+                ("src/sibling.rs", ""),
+                ("src/outer/inner/here.rs", ""),
+                ("src/elsewhere/child.rs", ""),
+            ],
+        )
+        .unwrap();
+        let paths: Vec<_> = read.into_iter().map(|file| file.path).collect();
+        assert_eq!(
+            paths,
+            [
+                "src/beside.rs",
+                "src/elsewhere/child.rs",
+                "src/lib.rs",
+                "src/outer.rs",
+                "src/outer/inner/here.rs",
+                "src/sibling.rs",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_conditional_path_is_refused() {
+        for text in [
+            "#[cfg_attr(unix, path = \"hidden.rs\")] mod hidden;",
+            "#[cfg_attr(unix, cfg_attr(not(test), path = \"hidden.rs\"))] mod hidden;",
+            "mod outer { #[cfg_attr(unix, path = \"hidden.rs\")] mod hidden; }",
+            "macro_rules! make { ($cond:meta) => { #[cfg_attr($cond, path = \"hidden.rs\")] mod hidden; } }",
+        ] {
+            let why = read("conditional-path", &[("src/lib.rs", text)]).unwrap_err();
+            assert!(why.contains("cfg_attr with #[path]"), "{text}: {why}");
+        }
+        assert!(
+            read(
+                "conditional-test",
+                &[(
+                    "src/lib.rs",
+                    "#[cfg(test)] #[cfg_attr(unix, path = \"hidden.rs\")] mod hidden;",
+                )]
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn only_the_build_indexs_includes_are_allowed() {
+        for text in [
+            "include!(\"other.rs\");",
+            "fn read() { let _ = std::r#include!(\"other.rs\"); }",
+            "macro_rules! hidden { () => { include!(\"other.rs\"); } }",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));",
+        ] {
+            let why = read("include", &[("src/lib.rs", text)]).unwrap_err();
+            assert!(why.contains("include! source"), "{text}: {why}");
+        }
+        one(
+            "include-in-text",
+            r#"fn f() { println!("include!(\"other.rs\")"); }"#,
+        );
+        one("include-test", r#"#[cfg(test)] include!("other.rs");"#);
+        one(
+            "include-data",
+            r#"const DATA: &str = include_str!("words.txt");"#,
+        );
+
+        let scratch = Scratch::new("build-index-caller");
+        let path = "crates/aqua/src/gen.rs";
+        let roots = [path.to_owned()].into();
+        scratch.write(path, r#"include!(concat!(env!("OUT_DIR"), "/gen.rs"));"#);
+        assert!(of(&scratch.0, &roots).is_ok());
+        scratch.write(path, r#"include!(concat!(env!("OUT_DIR"), "/other.rs"));"#);
+        assert!(
+            of(&scratch.0, &roots)
+                .unwrap_err()
+                .contains("include! source")
+        );
+    }
+
+    #[test]
+    fn aliases_of_source_includes_are_refused() {
+        for (text, alias) in [
+            ("use std::include as embed; embed!(\"other.rs\");", "embed"),
+            (
+                "use core::{r#include as r#include_str}; r#include_str!(\"other.rs\");",
+                "include_str",
+            ),
+            (
+                "macro_rules! body { () => { embed!(\"other.rs\"); } } use std::include as embed;",
+                "embed",
+            ),
+            (
+                "macro_rules! body { () => { use std::include as embed; embed!(\"other.rs\"); } }",
+                "embed",
+            ),
+        ] {
+            let why = read("include-alias", &[("src/lib.rs", text)]).unwrap_err();
+            assert!(
+                why.contains(&format!("{alias}! is an alias for include!")),
+                "{why}"
+            );
+        }
+        let why = read(
+            "include-reexport",
+            &[
+                ("src/lib.rs", "pub use std::include as embed; mod sub;"),
+                (
+                    "src/sub.rs",
+                    "use crate::embed as body; body!(\"other.rs\");",
+                ),
+            ],
+        )
+        .unwrap_err();
+        assert!(why.starts_with("src/sub.rs: body!"), "{why}");
+        one(
+            "include-data-alias",
+            "use std::include_bytes as bytes; const B: &[u8] = bytes!(\"data\");",
+        );
+    }
+
+    #[test]
+    fn macros_cannot_emit_unwalked_module_files() {
+        for (text, expected) in [
+            (
+                "macro_rules! source { () => { mod hidden; } }",
+                "a macro's external module",
+            ),
+            (
+                "macro_rules! source { ($m:ident) => { mod $m; } }",
+                "a macro's external module",
+            ),
+            (
+                "macro_rules! source { ($p:literal) => { #[path = $p] mod hidden; } }",
+                "a macro's #[path]",
+            ),
+        ] {
+            let why = read("source-macro", &[("src/lib.rs", text)]).unwrap_err();
+            assert!(why.contains(expected), "{text}: {why}");
+        }
+        one(
+            "inline-module-macro",
+            "macro_rules! source { () => { mod inside {} } }",
+        );
+    }
+
+    #[test]
+    fn macro_rules_cannot_substitute_the_name_of_a_macro_call() {
+        let why = read(
+            "macro-name-metavariable",
+            &[
+                (
+                    "src/lib.rs",
+                    r#"macro_rules! w { ($m:ident) => { $m!("hidden.rs"); } } w!(include);"#,
+                ),
+                ("src/hidden.rs", "fn hidden() {}"),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            "src/lib.rs: a macro-name metavariable $m! is not known to the static walker"
+        );
+        one(
+            "macro-metavariable-comparison",
+            "macro_rules! different { ($a:expr, $b:expr) => { $a != $b } }",
+        );
     }
 
     fn one(name: &str, text: &str) -> Source {
@@ -432,11 +917,34 @@ mod tests {
             "fn f() { AcceptedIngress::<C>::seal(x) }",
             "fn f() { try_it!(AcceptedIngress :: seal(x)) }",
             "use prima::{Peer, AcceptedIngress::{self, seal as harmless}};",
+            "fn f() { prima::r#AcceptedIngress::<C>::r#seal(x) }",
+            "fn f() { try_it!(r#AcceptedIngress :: r#seal(x)) }",
+            "use r#prima::{Peer, r#AcceptedIngress::{self, r#seal as harmless}};",
         ] {
             let pairs = one("pairs", text).pairs;
             assert!(pairs.contains("AcceptedIngress::seal"), "{text}: {pairs:?}");
         }
         let apart = one("apart", "fn f(a: AcceptedIngress) { key.seal(a) }");
+        assert!(!apart.pairs.contains("AcceptedIngress::seal"));
+    }
+
+    #[test]
+    fn macro_arguments_keep_qualified_and_generic_path_pairs() {
+        for text in [
+            "fn f() { vec![<prima::AcceptedIngress<()>>::seal(way, peer, ())] }",
+            "fn f() { vec![<prima::AcceptedIngress::<Vec<()>>>::seal(way, peer, ())] }",
+            "fn f() { vec![prima::AcceptedIngress::<Vec<()>>::seal(way, peer, ())] }",
+            "use prima::AcceptedIngress as A; fn f() { vec![<A<()>>::seal(way, peer, ())] }",
+            "type A<T> = prima::AcceptedIngress<T>; fn f() { outer!(vec![<A<()> as Maker>::seal(x)]) }",
+        ] {
+            let pairs = one("macro-path-pairs", text).pairs;
+            assert!(pairs.contains("AcceptedIngress::seal"), "{text}: {pairs:?}");
+        }
+        let apart = one(
+            "macro-unrelated-type",
+            "fn f() { vec![<Other<prima::AcceptedIngress<()>>>::seal(x)] }",
+        );
+        assert!(apart.pairs.contains("Other::seal"));
         assert!(!apart.pairs.contains("AcceptedIngress::seal"));
     }
 

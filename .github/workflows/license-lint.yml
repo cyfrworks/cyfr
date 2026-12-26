@@ -5,7 +5,7 @@ name: License Lint
 
 # The licence boundary (scripts/ci/license-boundary.py, whose header states
 # its rules): `apps/enterprise` and `enterprise` are the FSL-1.1-Apache-2.0
-# zones, all other CYFR source is Apache-2.0 and depends on neither, and both
+# zones, all other CYFR source is Apache-2.0 and depends on neither, and the
 # public images are labelled Apache-2.0 alone.
 
 # No path filter: the boundary reads every tracked file, so any change can
@@ -29,6 +29,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test symlinks, Rust and TypeScript headers, and the CYFR image label
+        run: python3 -I scripts/ci/license-boundary.py --self-test
 
       # The check's own cases, each rule broken once, then the check on
       # this checkout.

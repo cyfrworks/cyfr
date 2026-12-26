@@ -2336,6 +2336,7 @@ dependencies = [
 name = "workspace-check"
 version = "0.0.0"
 dependencies = [
+ "proc-macro2",
  "serde_yaml_ng",
  "syn 3.0.10",
  "toml",

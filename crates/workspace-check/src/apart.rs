@@ -50,9 +50,13 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
             ));
         }
     }
+    let root = workspace
+        .root
+        .canonicalize()
+        .map_err(|why| format!("{}: {why}", workspace.root.display()))?;
     let mut read = 0;
     for path in OURS {
-        naming(&workspace.root, path, &mut read, &mut broken)?;
+        naming(&root, path, &mut read, &mut broken)?;
     }
     if read == 0 {
         return Err("no file of V2 was found, so none was read".to_owned());
@@ -78,21 +82,39 @@ fn naming(
     broken: &mut Vec<String>,
 ) -> Result<(), String> {
     let at = root.join(path);
-    if path == THIS || path.ends_with(".md") || at.is_symlink() {
+    if at.is_symlink() {
+        match at.canonicalize() {
+            Ok(target) => {
+                let permitted = target.strip_prefix(root).is_ok_and(|target| {
+                    !APART
+                        .iter()
+                        .map(Path::new)
+                        .any(|zone| target.starts_with(zone) || zone.starts_with(target))
+                });
+                if !permitted {
+                    broken.push(format!(
+                        "{path}: symlink leaves the Apache-2.0 zone: {}",
+                        target.display()
+                    ));
+                }
+            }
+            Err(why) => broken.push(format!("{path}: cannot resolve symlink: {why}")),
+        }
         return Ok(());
     }
     if at.is_dir() {
         let wrong = |why| format!("{path}: {why}");
         for entry in std::fs::read_dir(&at).map_err(wrong)? {
-            let name = entry.map_err(wrong)?.file_name();
+            let entry = entry.map_err(wrong)?;
+            let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !MADE.contains(&&*name) {
+            if !MADE.contains(&&*name) || entry.file_type().map_err(wrong)?.is_symlink() {
                 naming(root, &format!("{path}/{name}"), read, broken)?;
             }
         }
         return Ok(());
     }
-    if !at.is_file() {
+    if !at.is_file() || path.ends_with(".md") || Path::new(path).starts_with(THIS) {
         return Ok(());
     }
     let bytes = std::fs::read(&at).map_err(|why| format!("{path}: {why}"))?;
@@ -167,6 +189,102 @@ mod tests {
                 format!("{folder} is of the hosting application, and no crate of this workspace");
             assert!(said.contains(&word), "{said:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_apache_symlink_must_resolve_inside_its_zone() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = Scratch::new("license-links");
+        let outside = Scratch::new("outside");
+        scratch.write("Cargo.toml", ROOT);
+        scratch.write("crates/arca/Cargo.toml", MANIFEST);
+        scratch.write("enterprise/secret.txt", "");
+        scratch.write("apps/enterprise/private.txt", "");
+        scratch.write("crates/workspace-check/src/lib.rs", "");
+        outside.write("external.txt", "");
+        let workspace = Workspace::read(&scratch.0).unwrap();
+        let link = |path: &str, target: &Path| symlink(target, scratch.0.join(path)).unwrap();
+        link("crates/arca/manifest", Path::new("Cargo.toml"));
+        assert!(broken(&workspace).unwrap().is_empty());
+
+        link("crates/arca/other.md", &scratch.0.join("enterprise"));
+        link(
+            "crates/workspace-check/src/private.txt",
+            &scratch.0.join("apps/enterprise/private.txt"),
+        );
+        link("crates/arca/external", &outside.0.join("external.txt"));
+        link("crates/arca/missing", Path::new("missing.txt"));
+        let errors = broken(&workspace).unwrap();
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        for path in [
+            "crates/arca/other.md",
+            "crates/workspace-check/src/private.txt",
+            "crates/arca/external",
+        ] {
+            assert!(
+                errors.iter().any(|error| {
+                    error.starts_with(&format!("{path}: symlink leaves the Apache-2.0 zone:"))
+                }),
+                "{errors:?}"
+            );
+        }
+        assert!(
+            errors
+                .iter()
+                .any(|error| { error.starts_with("crates/arca/missing: cannot resolve symlink:") }),
+            "{errors:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_cannot_reach_a_licence_zone_through_its_parent_or_an_ignored_name() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = Scratch::new("license-parent-links");
+        scratch.write("Cargo.toml", ROOT);
+        scratch.write("crates/arca/Cargo.toml", MANIFEST);
+        scratch.write("apps/enterprise/private.txt", "");
+        scratch.write("enterprise/secret.txt", "");
+        let workspace = Workspace::read(&scratch.0).unwrap();
+        for (name, target) in [
+            ("checkout", ""),
+            ("apps", "apps"),
+            ("data", "enterprise"),
+            ("target", "apps/enterprise"),
+            ("dist", "apps"),
+            ("node_modules", ""),
+        ] {
+            symlink(
+                scratch.0.join(target),
+                scratch.0.join("crates/arca").join(name),
+            )
+            .unwrap();
+        }
+        let mut links: Vec<_> = broken(&workspace)
+            .unwrap()
+            .into_iter()
+            .map(|error| {
+                let (path, _) = error
+                    .split_once(": symlink leaves the Apache-2.0 zone: ")
+                    .unwrap();
+                path.to_owned()
+            })
+            .collect();
+        links.sort();
+        assert_eq!(
+            links,
+            [
+                "crates/arca/apps",
+                "crates/arca/checkout",
+                "crates/arca/data",
+                "crates/arca/dist",
+                "crates/arca/node_modules",
+                "crates/arca/target",
+            ]
+        );
     }
 
     #[test]

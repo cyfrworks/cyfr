@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: V2 fuzz
+
+on:
+  schedule:
+    - cron: '35 3 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rust:
+    name: Fuzz ${{ matrix.crate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [prima, teller]
+    defaults:
+      run:
+        working-directory: crates/${{ matrix.crate }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Test each Rust fuzz target for fifteen seconds
+        run: |
+          targets="$(cargo +nightly fuzz list)"
+          [ -n "$targets" ]
+          # Build once, with debug assertions on for Teller's testkit.
+          cargo +nightly fuzz build
+          git diff --exit-code -- fuzz/Cargo.lock
+          status=0
+          while IFS= read -r target; do
+            echo "::group::$target"
+            cargo +nightly fuzz run "$target" -- -max_total_time=15 -verbosity=0 -print_final_stats=1 || status=1
+            echo "::endgroup::"
+          done <<<"$targets"
+          exit "$status"
+
+  keeper:
+    name: Fuzz Keeper
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/locus/keeper
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - name: Test each Go fuzz target for fifteen seconds
+        shell: bash
+        run: |
+          package=./internal/wire/locusbackends
+          targets="$(go test "$package" -list '^Fuzz' | grep '^Fuzz')"
+          status=0
+          while IFS= read -r target; do
+            echo "::group::$target"
+            go test "$package" -run '^$' -fuzz "^$target\$" -fuzztime 15s -parallel 2 || status=1
+            echo "::endgroup::"
+          done <<<"$targets"
+          exit "$status"
