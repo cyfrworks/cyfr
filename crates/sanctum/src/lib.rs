@@ -100,7 +100,7 @@ pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use rates::Client;
 pub use reactions::{Entered, Left, Reactions};
-pub use shared_threads::{SHARED_THREADS, SharedThreads, Unseated};
+pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};

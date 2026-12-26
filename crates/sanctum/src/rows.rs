@@ -145,6 +145,8 @@ pub(crate) struct SeatRow {
     /// Whether they put the thread away, for themselves alone.
     pub(crate) archived: bool,
     pub(crate) seated_at: u64,
+    /// The thread's revision that gave them the seat.
+    pub(crate) since: u64,
 }
 
 /// What the door keeps of one account or one invitation.

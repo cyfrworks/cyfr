@@ -51,7 +51,7 @@ pub(crate) const PATH_INVALID: Refusal = Refusal::new(
     Reason::new("file_path_invalid"),
     "A file is named by its path under data/, and a folder by one that ends in a slash.",
 );
-const KEEPS_CHANGING: Refusal = Refusal::new(
+pub(crate) const KEEPS_CHANGING: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_keeps_changing"),
     "This file is being written over and over. Try again in a moment.",
@@ -63,7 +63,7 @@ const NO_REVISION: Refusal = Refusal::new(
 );
 
 /// How often something that changes while it is looked at is looked at.
-const TRIES: usize = 4;
+pub(crate) const TRIES: usize = 4;
 
 /// A row that does not read as what was written there.
 const CORRUPT: StoreError = StoreError::Corrupt {
@@ -140,7 +140,7 @@ fn own(rows: &AthanorTx<'_, '_>) -> Result<Tree, Refusal> {
 
 /// What goes on for a person's transfers while they are away: an execution
 /// of their own athanor's, which Opus holds open for as long as there is
-/// something of theirs to end or to put in its place.
+/// something they accepted to put in its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Transfers {
     person: PersonId,
@@ -165,7 +165,7 @@ impl Transfers {
     }
 
     /// The person's own athanor, while the home lets them in. What they
-    /// accepted or offered with is asked no more: it was their doing then.
+    /// accepted with is asked no more: it was their doing then.
     fn enter<'x>(&self, sanctum: &Sanctum, tx: &impl Tx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
         sanctum.enter_execution(tx, self.person, self.execution(), None)
     }

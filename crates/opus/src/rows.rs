@@ -117,7 +117,7 @@ impl HomeRows for AthanorTx<'_, '_> {
 }
 
 /// A column that may hold nothing.
-fn optional(row: &Row<'_>, name: &str) -> Result<Option<String>, StoreError> {
+pub(crate) fn optional(row: &Row<'_>, name: &str) -> Result<Option<String>, StoreError> {
     match row.get(name)? {
         Value::Null => Ok(None),
         Value::Text(text) => Ok(Some(text.to_owned())),

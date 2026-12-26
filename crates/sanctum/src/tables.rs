@@ -123,11 +123,11 @@ arca::statements! { SanctumTables;
     PURGE_SEATS = delete sanctum_seats where "shared_thread_id = :shared_thread_id";
     DROP_THREAD = delete sanctum_shared_threads where "shared_thread_id = :shared_thread_id";
 
-    SEAT = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id AND person_id = :person_id";
-    SEATS = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id ORDER BY person_id";
-    SEATS_OF = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE person_id = :person_id ORDER BY shared_thread_id";
+    SEAT = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at, since FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id AND person_id = :person_id";
+    SEATS = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at, since FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id ORDER BY person_id";
+    SEATS_OF = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at, since FROM sanctum_seats WHERE person_id = :person_id ORDER BY shared_thread_id";
     PAIRS_OF = query "SELECT count(*) AS count FROM sanctum_seats s JOIN sanctum_shared_threads t ON t.shared_thread_id = s.shared_thread_id WHERE s.person_id = :person_id AND t.kind = 'pair'";
-    ADD_SEAT = insert sanctum_seats (shared_thread_id, person_id, aqua_listens, archived, seated_at);
+    ADD_SEAT = insert sanctum_seats (shared_thread_id, person_id, aqua_listens, archived, seated_at, since);
     SET_SEAT = update sanctum_seats set "aqua_listens = :aqua_listens, archived = :archived" where "shared_thread_id = :shared_thread_id AND person_id = :person_id";
     DROP_SEAT = delete sanctum_seats where "shared_thread_id = :shared_thread_id AND person_id = :person_id";
 
@@ -1157,6 +1157,7 @@ impl Record for SeatRow {
             aqua_listens: read.flag("aqua_listens")?,
             archived: read.flag("archived")?,
             seated_at: read.number("seated_at")?,
+            since: read.number("since")?,
         })
     }
 }
@@ -1168,6 +1169,7 @@ fn seat(row: &SeatRow) -> Binds {
         ("aqua_listens", flag(row.aqua_listens)),
         ("archived", flag(row.archived)),
         ("seated_at", number(row.seated_at)),
+        ("since", number(row.since)),
     ])
 }
 

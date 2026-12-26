@@ -4,6 +4,8 @@
 //! What ends an offer that its two people did not, and what a turn may offer
 //! for its person.
 
+use std::collections::BTreeMap;
+
 use arca::testkit::delivered;
 use arca::{OutboxRecord, StoreError};
 use prima::Revision;
@@ -36,8 +38,12 @@ impl Offering {
 
 impl Home {
     /// Tells Opus that `person` was given a seat in the thread, or lost
-    /// theirs.
-    async fn hears(&self, person: PersonId, seated: bool) -> Result<Reaction, Refusal> {
+    /// theirs, which was at `at` from then on.
+    async fn hears(
+        &self,
+        (person, at): (PersonId, Revision),
+        seated: bool,
+    ) -> Result<Reaction, Refusal> {
         let (consumer, thread) = (LostSeats(self.opus.sanctum.clone()), self.thread);
         let reacted = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let said = SeatChanged {
@@ -48,13 +54,25 @@ impl Home {
             let record = OutboxRecord {
                 kind: SEAT_CHANGED,
                 source_id: thread.to_string(),
-                source_revision: Revision(1),
+                source_revision: at,
                 payload: serde_json::to_value(said).map_err(|_| StoreError::Internal)?,
             };
             let record = delivered(tx, Some(ScopeId::Shared(thread)), record);
             consumer.react(tx, &record)
         });
         reacted.await
+    }
+
+    /// `person` leaves the thread, which nobody has seen to yet.
+    fn leaves(&self, person: PersonId) -> (PersonId, Revision) {
+        (person, self.rights.unseat(person, self.thread))
+    }
+
+    /// How many offers the sender's rows say are open.
+    async fn open(&self) -> usize {
+        let kept = self.kept(self.sender).await.into_iter();
+        kept.filter(|(_, state)| *state == OfferState::Offered)
+            .count()
     }
 
     /// Each offer `who` sees, and how its row says it stands: what a reader
@@ -120,7 +138,6 @@ async fn an_offer_is_reached_by_the_seats_of_its_two_people_alone() {
             let found = find(&rows, offer).is_ok();
             let all = [("offer_id", Value::Text("p")), ("most", stored(500))];
             let listed: Vec<Offer> = rows.many(OFFERS, all)?;
-            let open: Vec<Between> = rows.many(OPEN_OFFERS, ())?;
             let key = [("call_key", Value::Text("k1"))];
             let under: Option<Made> = rows.one(OFFERED_UNDER, key)?;
             // It is asked to end as it is, which changes nothing of it.
@@ -129,27 +146,21 @@ async fn an_offer_is_reached_by_the_seats_of_its_two_people_alone() {
                 ("offer_id", Value::Text(&id)),
             ];
             let ended = rows.run(END_OFFER, same).map_or(0, |ended| ended.0);
-            Err::<(), _>(Undone::Reached(
-                found,
-                listed.len(),
-                open.len(),
-                under.is_some(),
-                ended,
-            ))
+            Err::<(), _>(Undone::Reached(found, listed.len(), under.is_some(), ended))
         });
         reached.await.unwrap_err()
     };
     assert_eq!(
         reaches(home.sender).await,
-        Undone::Reached(true, 1, 1, true, 1)
+        Undone::Reached(true, 1, true, 1)
     );
     assert_eq!(
         reaches(home.recipient).await,
-        Undone::Reached(true, 1, 1, false, 1)
+        Undone::Reached(true, 1, false, 1)
     );
     assert_eq!(
         reaches(home.other).await,
-        Undone::Reached(false, 0, 0, false, 0)
+        Undone::Reached(false, 0, false, 0)
     );
     assert_eq!(
         home.kept(home.recipient).await,
@@ -162,7 +173,7 @@ async fn an_offer_is_reached_by_the_seats_of_its_two_people_alone() {
 /// nothing of it is kept.
 #[derive(Debug, PartialEq, Eq)]
 enum Undone {
-    Reached(bool, usize, usize, bool, u64),
+    Reached(bool, usize, bool, u64),
     Failed(StoreError),
 }
 
@@ -180,9 +191,9 @@ async fn an_offer_ends_once_one_of_its_two_has_left_and_not_for_anyone_else() {
         let offer = home.offers(&[("a.txt", TEN), ("b.txt", b"b")]).await;
         assert_eq!(home.used(home.sender).await, 22);
         // Someone else goes, and someone is given a seat.
-        home.rights.unseat(home.other, home.thread);
-        for (person, seated) in [(home.other, false), (home.sender, true)] {
-            let heard = home.hears(person, seated).await;
+        let (other, at) = home.leaves(home.other);
+        for (person, seated) in [(other, false), (home.sender, true)] {
+            let heard = home.hears((person, at), seated).await;
             assert_eq!(heard, Ok(Reaction::Done));
         }
         assert_eq!(home.kept(home.recipient).await, [(offer, Offered)]);
@@ -192,11 +203,11 @@ async fn an_offer_ends_once_one_of_its_two_has_left_and_not_for_anyone_else() {
         } else {
             (home.recipient, home.sender)
         };
-        home.rights.unseat(goes, home.thread);
+        let left = home.leaves(goes);
         // It is over for whoever looks, before anything has ended it.
         assert_eq!(home.told(stays).await, Ended);
         assert_eq!(home.kept(stays).await, [(offer, Offered)]);
-        assert_eq!(home.hears(goes, false).await, Ok(Reaction::Done));
+        assert_eq!(home.hears(left, false).await, Ok(Reaction::Done));
         assert_eq!(home.kept(stays).await, [(offer, Ended)]);
         // Its copies are gone, and so is what its sender paid for them.
         let thread = ScopeId::Shared(home.thread);
@@ -205,7 +216,7 @@ async fn an_offer_ends_once_one_of_its_two_has_left_and_not_for_anyone_else() {
         // Seated again, they find it ended.
         home.rights.seat_again(goes, home.thread);
         assert_eq!(home.told(stays).await, Ended);
-        assert_eq!(home.hears(goes, false).await, Ok(Reaction::Done));
+        assert_eq!(home.hears(left, false).await, Ok(Reaction::Done));
         assert_eq!(home.used(home.sender).await, 11);
     }
 }
@@ -218,75 +229,99 @@ async fn whoever_leaves_many_offers_behind_has_them_ended_a_part_at_a_time() {
         let call = home.offering(&by_device(home.sender), &["a.txt"]).await;
         home.files().offer(call).await.unwrap();
     }
-    home.rights.unseat(home.recipient, home.thread);
-    let left = home.recipient;
-    let open = async || {
-        let kept = home.kept(home.sender).await.into_iter();
-        kept.filter(|(_, state)| *state == OfferState::Offered)
-            .count()
-    };
+    let left = home.leaves(home.recipient);
     assert_eq!(home.hears(left, false).await, Ok(Reaction::More));
-    assert_eq!(open().await, 1);
+    assert_eq!(home.open().await, 1);
     assert_eq!(home.hears(left, false).await, Ok(Reaction::Done));
-    assert_eq!(open().await, 0);
+    assert_eq!(home.open().await, 0);
 }
 
-/// Once nobody sits in a thread, whoever left it ends what they had offered
-/// there, and no one else does. Its copies are gone and its sender is paid
-/// back then, and whoever sits there again finds it ended.
+/// The two may both have left before anybody saw to either, while someone
+/// else sits there still or has left as well. Whichever is heard of first
+/// ends what was between them, and its sender is paid back then.
 #[tokio::test]
-async fn what_was_offered_in_a_thread_nobody_sits_in_ends_as_its_senders() {
+async fn whichever_of_the_two_is_heard_of_first_ends_it_whoever_else_sits_there() {
     use OfferState::{Ended, Offered};
-    let home = home();
-    let offer = home.offers(&[("a.txt", TEN), ("b.txt", b"b")]).await;
-    let all = [home.sender, home.recipient, home.other];
-    for who in all {
-        home.rights.unseat(who, home.thread);
-    }
-    for (person, seated) in [
-        (home.other, false),
-        (home.recipient, false),
-        (home.sender, true),
-    ] {
-        assert_eq!(home.hears(person, seated).await, Ok(Reaction::Done));
+    for (is_sender, other_stays) in [(true, true), (true, false), (false, true), (false, false)] {
+        let home = home();
+        let offer = home.offers(&[("a.txt", TEN), ("b.txt", b"b")]).await;
+        let gone = [home.leaves(home.sender), home.leaves(home.recipient)];
+        if !other_stays {
+            let other = home.leaves(home.other);
+            assert_eq!(home.hears(other, false).await, Ok(Reaction::Done));
+        }
         assert_eq!(home.kept(home.sender).await, [(offer, Offered)]);
+        assert_eq!(home.used(home.sender).await, 22);
+        let [sender, recipient] = gone;
+        let first = if is_sender { sender } else { recipient };
+        assert_eq!(home.hears(first, false).await, Ok(Reaction::Done));
+        assert_eq!(home.kept(home.sender).await, [(offer, Ended)]);
+        assert_eq!(home.used(home.sender).await, 11);
+        let thread = ScopeId::Shared(home.thread);
+        assert!(!home.copied(thread, TEN).await && !home.copied(thread, b"b").await);
+        // It is done with, and is not seen to again.
+        home.files().sweep().await.unwrap();
+        for left in gone {
+            assert_eq!(home.hears(left, false).await, Ok(Reaction::Done));
+        }
+        for who in [home.sender, home.recipient] {
+            home.rights.seat_again(who, home.thread);
+        }
+        assert_eq!(home.told(home.recipient).await, Ended);
+        assert_eq!(home.used(home.sender).await, 11);
     }
-    assert_eq!(home.used(home.sender).await, 22);
-    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::Done));
-    assert_eq!(home.kept(home.sender).await, [(offer, Ended)]);
-    assert_eq!(home.used(home.sender).await, 11);
-    let thread = ScopeId::Shared(home.thread);
-    assert!(!home.copied(thread, TEN).await && !home.copied(thread, b"b").await);
-    // It is done with, and is not seen to again.
-    home.files().sweep().await.unwrap();
-    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::Done));
-    for who in all {
-        home.rights.seat_again(who, home.thread);
-    }
-    assert_eq!(home.told(home.recipient).await, Ended);
-    assert_eq!(home.used(home.sender).await, 11);
 }
 
+/// Whoever left and is back sits there anew, in the very instant they left or
+/// later. What was offered before is over from then on, before anybody saw
+/// to it, and what is offered since is not ended with it.
 #[tokio::test]
-async fn what_was_offered_where_nobody_sits_is_ended_a_part_at_a_time() {
+async fn an_offer_is_of_the_seats_its_two_had_and_of_no_later_ones() {
+    use OfferState::{Ended, Offered};
+    for by_sender in [true, false] {
+        let home = home();
+        let before = home.offers(&[("a.txt", TEN)]).await;
+        let (goes, stays) = if by_sender {
+            (home.sender, home.recipient)
+        } else {
+            (home.recipient, home.sender)
+        };
+        let left = home.leaves(goes);
+        home.rights.seat_again(goes, home.thread);
+        for who in [goes, stays] {
+            assert_eq!(home.told(who).await, Ended);
+        }
+        // Its row says so once it is heard of, and that of the next does not.
+        let since = home.offers(&[("b.txt", b"b")]).await;
+        assert_eq!(home.used(home.sender).await, 22);
+        let kept = async || BTreeMap::from_iter(home.kept(stays).await);
+        assert_eq!(kept().await, [(since, Offered), (before, Offered)].into());
+        assert_eq!(home.hears(left, false).await, Ok(Reaction::Done));
+        assert_eq!(kept().await, [(since, Offered), (before, Ended)].into());
+        assert_eq!(home.used(home.sender).await, 12);
+        // Someone else who leaves ends nothing between the two.
+        let other = home.leaves(home.other);
+        assert_eq!(home.hears(other, false).await, Ok(Reaction::Done));
+        assert_eq!(kept().await, [(since, Offered), (before, Ended)].into());
+    }
+}
+
+/// An offer whose time came ends as its sender's, who may sit there no more
+/// and be let in nowhere, and pays them back.
+#[tokio::test]
+async fn an_offer_whose_time_came_needs_nobodys_seat() {
     let home = home();
-    home.puts(home.sender, "data/a.txt", b"").await;
-    for _ in 0..=ENDED_AT_ONCE {
-        let call = home.offering(&by_device(home.sender), &["a.txt"]).await;
-        home.files().offer(call).await.unwrap();
-    }
+    let offer = home.offers(&[("a.txt", TEN)]).await;
     for who in [home.sender, home.recipient, home.other] {
-        home.rights.unseat(who, home.thread);
+        home.leaves(who);
     }
-    let open = async || {
-        let kept = home.kept(home.sender).await.into_iter();
-        kept.filter(|(_, state)| *state == OfferState::Offered)
-            .count()
-    };
-    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::More));
-    assert_eq!(open().await, 1);
-    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::Done));
-    assert_eq!(open().await, 0);
+    home.clock.advance_ms(OPEN_MS - 1);
+    home.files().sweep().await.unwrap();
+    assert_eq!(home.kept(home.sender).await, [(offer, OfferState::Offered)]);
+    home.clock.advance_ms(1);
+    home.files().sweep().await.unwrap();
+    assert_eq!(home.kept(home.sender).await, [(offer, OfferState::Ended)]);
+    assert_eq!(home.used(home.sender).await, 10);
 }
 
 /// Nobody but its person reads in an athanor, so what a turn takes from it to

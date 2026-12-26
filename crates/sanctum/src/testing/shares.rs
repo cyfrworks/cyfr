@@ -253,7 +253,8 @@ pub async fn seat(sanctum: &Sanctum, thread: SharedThreadId, person: PersonId) {
     let core = sanctum.core.clone();
     let seated = sanctum.core.store.write(Lane::Normal, move |tx| {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
-        if rows.thread(thread)?.is_none() {
+        let there = rows.thread(thread)?;
+        if there.is_none() {
             rows.add_thread(&SharedThreadRow {
                 id: thread,
                 kind: ThreadKind::Group,
@@ -273,6 +274,7 @@ pub async fn seat(sanctum: &Sanctum, thread: SharedThreadId, person: PersonId) {
             aqua_listens: false,
             archived: false,
             seated_at: now,
+            since: there.map_or(1, |row| row.rev),
         })?;
         Ok::<_, Refusal>(())
     });

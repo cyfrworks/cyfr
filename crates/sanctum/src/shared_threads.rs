@@ -20,6 +20,7 @@ use crate::events::{self, SeatChanged};
 use crate::frames::{self, FRAMES};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
+use crate::reactions::Left;
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
@@ -73,6 +74,16 @@ const PAIRED_ENOUGH: Refusal = Refusal::new(
     Reason::new("pairs_at_cap"),
     "One of you has as many threads with one other person as this CYFR allows.",
 );
+
+/// Someone who sits in a shared thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seated {
+    pub person: PersonId,
+    /// The revision of the thread that gave them the seat. What was begun
+    /// there at an older one was not begun beside them, also where they had a
+    /// seat then: they have left since.
+    pub since: Revision,
+}
 
 /// What taking a seat away left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,10 +199,32 @@ impl SharedThreads {
         tx: &impl Tx<'x>,
         seat: &SeatCheck<'x>,
     ) -> Result<Vec<PersonId>, Refusal> {
+        let seats = self.seats(tx, seat)?.into_iter();
+        Ok(seats.map(|seated| seated.person).collect())
+    }
+
+    /// The same, each with since when they sit there.
+    pub fn seats<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        seat: &SeatCheck<'x>,
+    ) -> Result<Vec<Seated>, Refusal> {
         self.held(tx, seat)?;
         let rows = self.core.rows(tx);
         let sitting = self.core.judge.sitting(&rows, seat.thread())?;
-        Ok(sitting.into_iter().map(|(person, _)| person).collect())
+        Ok(sitting.into_iter().map(|(seated, _)| seated).collect())
+    }
+
+    /// `person`, as whom something they began in `thread` is ended once its
+    /// time has come, whether or not they still sit there. None once the
+    /// thread is being erased.
+    pub fn left<'t, 'x>(
+        &self,
+        tx: &'t WriteTx<'x>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<Option<Left<'t, 'x>>, Refusal> {
+        Left::of(&self.core, tx, thread, person)
     }
 
     /// The thread that was made by the call of `key`.
@@ -280,7 +313,7 @@ pub(crate) trait Seats: Send + Sync {
         &self,
         rows: &Rows<'_, '_>,
         thread: SharedThreadId,
-    ) -> Result<Vec<(PersonId, StandingRev)>, Refusal>;
+    ) -> Result<Vec<(Seated, StandingRev)>, Refusal>;
 
     fn make(
         &self,
@@ -401,15 +434,16 @@ fn give(
     person: PersonId,
 ) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
+    row.audience_rev += 1;
+    row.rev += 1;
     rows.add_seat(&SeatRow {
         thread: row.id,
         person,
         aqua_listens: true,
         archived: false,
         seated_at: tx.now().0,
+        since: row.rev,
     })?;
-    row.audience_rev += 1;
-    row.rev += 1;
     (row.state, row.closed_at) = (ThreadState::Open, None);
     rows.set_thread(row)?;
     seat_changed(&rows, (row.id, row.rev), person, true)?;
@@ -478,12 +512,16 @@ impl Seats for Live {
         &self,
         rows: &Rows<'_, '_>,
         thread: SharedThreadId,
-    ) -> Result<Vec<(PersonId, StandingRev)>, Refusal> {
+    ) -> Result<Vec<(Seated, StandingRev)>, Refusal> {
         let Some(row) = open(rows, thread)? else {
             return Ok(Vec::new());
         };
         let seats = rows.seats(thread)?.into_iter();
-        Ok(seats.map(|seat| (seat.person, standing(&row))).collect())
+        let seated = |seat: SeatRow| Seated {
+            person: seat.person,
+            since: Revision(seat.since),
+        };
+        Ok(seats.map(|seat| (seated(seat), standing(&row))).collect())
     }
 
     fn make(

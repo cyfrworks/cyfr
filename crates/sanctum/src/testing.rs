@@ -229,11 +229,13 @@ impl Rights {
         taken.end(|whose, _| whose == person);
     }
 
-    /// `person` leaves `thread`. Every stream they have of it ends.
-    pub fn unseat(&self, person: PersonId, thread: SharedThreadId) {
+    /// `person` leaves `thread`, and every stream they have of it ends. The
+    /// record that says so is of the thread's revision that is answered.
+    pub fn unseat(&self, person: PersonId, thread: SharedThreadId) -> Revision {
         let mut taken = lock(&self.0);
-        taken.threads.unseat(person, thread);
+        let left = taken.threads.unseat(person, thread);
         taken.end(|whose, of| whose == person && of == Some(thread));
+        left
     }
 
     /// `person` is added to `thread` again. What ended with their seat stays

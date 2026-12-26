@@ -306,7 +306,9 @@ async fn aqua_neither_acts_nor_answers_where_its_caller_sits_no_more() {
     assert!(first.is_ok());
     let caller = person(me);
     for key in ["k1", "k2"] {
-        let leaves = || rights.unseat(me, thread);
+        let leaves = || {
+            rights.unseat(me, thread);
+        };
         let class = overtaken(&sanctum, &threads, (&caller, key), say.clone(), leaves).await;
         assert_eq!(class, Class::NotFound);
         rights.seat_again(me, thread);

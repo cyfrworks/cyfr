@@ -9,12 +9,12 @@ use arca::{
     Access, AthanorGrant, Change, Changed, Delivered, Domain, HolderId, Params, PurgeCap, ScopedTx,
     SeatCheck, SharedTx, StandingRev, StoreError, WriteTx,
 };
-use prima::{Class, PersonId, Reason, Refusal, ScopeId};
+use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, SharedThreadId};
 
 use crate::Core;
 use crate::events::{SEAT_CHANGED, SeatChanged};
 use crate::live::{Live, whose};
-use crate::rows::{AthanorState, SharedThreadRow, ThreadState};
+use crate::rows::{AthanorState, ThreadState};
 
 /// Where the record's scope can be entered.
 pub enum Entered<'x> {
@@ -25,8 +25,8 @@ pub enum Entered<'x> {
     Nothing,
 }
 
-/// Someone who lost their seat in a shared thread nobody sits in any more. A
-/// consumer ends as theirs what they had begun there. It is no seat, and
+/// Someone as whom what they had begun in a shared thread is ended, whether or
+/// not they sit there by now, and whoever else does. It is no seat, and
 /// nothing of the thread is read by it: a statement that changes rows finds
 /// them as `:seat`, and answers how many it changed.
 ///
@@ -43,7 +43,29 @@ pub struct Left<'t, 'x> {
     rows: SharedTx<'t, 'x>,
 }
 
-impl Left<'_, '_> {
+impl<'t, 'x> Left<'t, 'x> {
+    /// Of `person` in `thread`. None once that is being erased, which has
+    /// everything of it deleted.
+    pub(crate) fn of(
+        core: &Core,
+        tx: &'t WriteTx<'x>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<Option<Self>, Refusal> {
+        let row = core.rows(tx).thread(thread)?;
+        if row.is_some_and(|row| row.state == ThreadState::Purging) {
+            return Ok(None);
+        }
+        // It opens the thread's rows for `Left` alone, which hands neither it
+        // nor them to anybody, and stands for nobody's right to be there.
+        let nobodys = StandingRev(Revision(0));
+        let seat = SeatCheck::mint(&core.cap, tx, thread, person, nobodys);
+        Ok(Some(Self {
+            person,
+            rows: tx.shared(&seat),
+        }))
+    }
+
     pub fn person(&self) -> PersonId {
         self.person
     }
@@ -84,8 +106,8 @@ impl Reactions {
             Some(ScopeId::Athanor(id)) => id,
             Some(ScopeId::Shared(thread)) => {
                 let sitting = self.core.judge.sitting(&self.core.rows(tx), thread)?;
-                let seats = sitting.into_iter().map(|(person, standing)| {
-                    SeatCheck::mint(&self.core.cap, tx, thread, person, standing)
+                let seats = sitting.into_iter().map(|(seated, standing)| {
+                    SeatCheck::mint(&self.core.cap, tx, thread, seated.person, standing)
                 });
                 return Ok(Entered::Seats(seats.collect()));
             }
@@ -109,10 +131,11 @@ impl Reactions {
         }
     }
 
-    /// Whoever lost their seat by `record`, for a consumer of `SEAT_CHANGED`,
-    /// once nobody sits in its thread. None while anybody does, by whose seat
-    /// the thread is entered, and once the thread is being erased, which has
-    /// everything of it deleted.
+    /// Whoever lost their seat by `record`, for a consumer of `SEAT_CHANGED`:
+    /// what they had begun there by then is what they began at an older
+    /// revision of the thread than the record's. They may sit there again,
+    /// and what they began since is not. None where nobody lost a seat, and
+    /// once the thread is being erased.
     pub fn left<'t, 'x>(
         &self,
         tx: &'t WriteTx<'x>,
@@ -129,22 +152,10 @@ impl Reactions {
             person,
             seated,
         } = record.read()?;
-        let rows = self.core.rows(tx);
-        let erasing = |row: &SharedThreadRow| row.state == ThreadState::Purging;
-        let is_left = !seated
-            && of == thread
-            && self.core.judge.sitting(&rows, thread)?.is_empty()
-            && !rows.thread(thread)?.as_ref().is_some_and(erasing);
-        Ok(is_left.then(|| {
-            // It opens the thread's rows for `Left` alone, which hands neither
-            // it nor them to anybody.
-            let standing = StandingRev(record.source_revision());
-            let seat = SeatCheck::mint(&self.core.cap, tx, thread, person, standing);
-            Left {
-                person,
-                rows: tx.shared(&seat),
-            }
-        }))
+        if seated || of != thread {
+            return Ok(None);
+        }
+        Left::of(&self.core, tx, thread, person)
     }
 
     /// For a consumer of a `…purging` record, once `tx` shows the scope is

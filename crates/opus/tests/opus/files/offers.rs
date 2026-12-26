@@ -491,39 +491,56 @@ async fn an_offer_ends_as_the_pair_it_was_made_in_closes() {
     }
 }
 
-/// The two may be back before anybody saw to what they left. What was offered
-/// before ends all the same, and what was offered since does not.
+/// The two may be back before anybody saw to what they left, and in the same
+/// instant. What was offered before is over at once and is nobody's to take,
+/// and what was offered since goes on.
 #[tokio::test]
 async fn an_offer_of_before_a_pair_closed_is_not_open_as_it_opens_again() {
     let (home, offer) = between_two().await;
     sanctum::testing::unseated(&home.sanctum, home.sender).await;
-    home.clock.advance_ms(1_000);
     assert_eq!(home.pairs().await, home.thread);
-    home.clock.advance_ms(1_000);
+    for who in [home.sender, home.recipient] {
+        assert_eq!(home.stands(who).await, ["ended"]);
+    }
+    let taken = home.takes(&offer, "data/inbox/");
+    let refused = home.refused(home.recipient, "accept", taken.clone()).await;
+    assert_eq!(refused, "offer_ended");
     let since = home.offers(&["data/a"]).await;
     assert_eq!(home.used(home.sender).await, 30);
     home.hears_who_left(async || home.used(home.sender).await == 20)
         .await;
     let stands = home.sees(home.recipient).await.into_iter();
-    let stands: Vec<_> = stands
-        .map(|it| (it["offer"].clone(), it["state"].clone()))
+    let said = |it: &Value| it.as_str().unwrap().to_owned();
+    let stands: BTreeMap<_, _> = stands
+        .map(|it| (said(&it["offer"]), said(&it["state"])))
         .collect();
     let expected = [(since, "offered"), (offer, "ended")];
-    assert_eq!(
-        stands,
-        expected.map(|(id, state)| (json!(id), json!(state)))
-    );
+    let expected = expected.map(|(id, state)| (id, state.to_owned()));
+    assert_eq!(stands, expected.into());
+    let refused = home.refused(home.recipient, "accept", taken).await;
+    assert_eq!(refused, "offer_ended");
 }
 
-/// The same of a group, which everyone leaves one after the other.
+/// The same of a group both leave before anybody saw to either, whoever else
+/// sits there still, has left by then or leaves afterwards.
 #[tokio::test]
-async fn an_offer_ends_as_the_last_of_a_group_leaves() {
-    let home = Home::new().await;
-    home.writes(home.sender, "data/a", "ten bytes.").await;
-    home.offers(&["data/a"]).await;
-    for who in [home.other, home.sender, home.recipient] {
-        sanctum::testing::unseated(&home.sanctum, who).await;
+async fn an_offer_in_a_group_ends_as_its_two_leave_whoever_else_sits_there() {
+    for (before, after) in [(false, false), (true, false), (false, true)] {
+        let home = Home::new().await;
+        home.writes(home.sender, "data/a", "ten bytes.").await;
+        home.offers(&["data/a"]).await;
+        assert_eq!(home.used(home.sender).await, 20);
+        let leaves = async |who| sanctum::testing::unseated(&home.sanctum, who).await;
+        if before {
+            leaves(home.other).await;
+        }
+        leaves(home.sender).await;
+        leaves(home.recipient).await;
+        if after {
+            leaves(home.other).await;
+        }
+        home.hears_who_left(async || home.used(home.sender).await == 10)
+            .await;
+        assert!(!home.copied(b"ten bytes.").await);
     }
-    home.hears_who_left(async || home.used(home.sender).await == 10)
-        .await;
 }

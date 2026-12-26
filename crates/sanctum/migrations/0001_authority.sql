@@ -57,6 +57,9 @@ CREATE TABLE sanctum_seats (
     aqua_listens INTEGER NOT NULL CHECK (aqua_listens IN (0, 1)),
     archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
     seated_at INTEGER NOT NULL,
+    -- The revision of the thread that gave it: what is older was begun by
+    -- somebody who has left since.
+    since INTEGER NOT NULL,
     PRIMARY KEY (shared_thread_id, person_id)
 ) STRICT;
 

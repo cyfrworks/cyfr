@@ -3,10 +3,10 @@
 
 -- A person's file tree, under `data/`, and what is offered of it.
 
--- What an athanor has of its files as a whole: the last revision it gave
--- one, which it gives no other, and the execution its person's transfers go
--- on as while they are away. That is open for as long as `opus_file_sweeps`
--- has something of it. An athanor has one row.
+-- What an athanor has of its files as a whole: the last revision it gave,
+-- which it gives nothing else, and the execution the files its person
+-- accepted go on as while they are away. That is open for as long as
+-- `opus_file_sweeps` has something of it. An athanor has one row.
 CREATE TABLE opus_file_trees (
     athanor_id TEXT    NOT NULL,
     run_id     TEXT    NOT NULL,
@@ -17,6 +17,8 @@ CREATE TABLE opus_file_trees (
 
 -- `folder` is everything before the name, and ends in `/`. `read_scopes` is
 -- what the runs that wrote it had read, as JSON: so has whoever reads it.
+-- `placed` is the revision its athanor gave as the file came to where it is:
+-- its own, or, where it was moved there since, a later one.
 CREATE TABLE opus_files (
     athanor_id  TEXT    NOT NULL,
     path        TEXT    NOT NULL,
@@ -25,6 +27,7 @@ CREATE TABLE opus_files (
     holder      TEXT    NOT NULL,
     size        INTEGER NOT NULL,
     revision    INTEGER NOT NULL,
+    placed      INTEGER NOT NULL,
     written_at  INTEGER NOT NULL,
     read_scopes TEXT    NOT NULL,
     PRIMARY KEY (athanor_id, path)
@@ -35,7 +38,9 @@ CREATE INDEX opus_files_in_a_folder ON opus_files (athanor_id, folder, path);
 -- One file of an offer, in the thread both of its people sit in. `digest` is
 -- of the copy made as it was offered, and `snapshot` is that copy, which
 -- `holder` holds until the offer ends. `read_scopes` is the file's as it was
--- offered, and is told to its sender alone.
+-- offered, and is told to its sender alone. `thread_rev` is the thread's
+-- revision as it was offered: an offer is of the seats its two people had
+-- then, and is over once either has left, also if they are back.
 CREATE TABLE opus_file_offers (
     shared_thread_id TEXT    NOT NULL,
     offer_id         TEXT    NOT NULL,
@@ -49,6 +54,7 @@ CREATE TABLE opus_file_offers (
     snapshot         TEXT,
     holder           TEXT,
     state            TEXT    NOT NULL CHECK (state IN ('offered', 'accepted', 'declined', 'withdrawn', 'ended')),
+    thread_rev       INTEGER NOT NULL,
     offered_at       INTEGER NOT NULL,
     expires_at       INTEGER NOT NULL,
     call_key         TEXT,
@@ -80,18 +86,25 @@ CREATE TABLE opus_file_receipts (
 CREATE INDEX opus_file_receipts_on_their_way ON opus_file_receipts (athanor_id) WHERE state = 'received';
 
 -- The offers that are open and the acceptances that are not completed, for
--- the sweep, which has entered nobody's rows. It says whom to enter as, by
--- which execution of theirs, and when. `scope_id` is the thread's or the
--- recipient's athanor's, and a row goes with it (`opus.purge`).
+-- whoever sees to them with nobody there and has entered nobody's rows:
+-- whose each is, and when it is due. `scope_id` is the thread's or the
+-- recipient's athanor's, and a row goes with it (`opus.purge`). An offer is
+-- over by then, and sooner once either of its two has left the thread, whose
+-- revision it was made at is `thread_rev`. An acceptance goes on as an
+-- execution of its person's.
 CREATE TABLE opus_file_sweeps (
     kind       TEXT    NOT NULL CHECK (kind IN ('offer', 'receipt')),
     offer_id   TEXT    NOT NULL,
     scope_id   TEXT    NOT NULL,
     person_id  TEXT    NOT NULL,
-    run_id     TEXT    NOT NULL,
-    generation INTEGER NOT NULL,
+    recipient  TEXT,
+    thread_rev INTEGER,
+    run_id     TEXT,
+    generation INTEGER,
     due_at     INTEGER NOT NULL,
-    PRIMARY KEY (kind, offer_id)
+    PRIMARY KEY (kind, offer_id),
+    CHECK (iif(kind = 'offer', recipient IS NOT NULL AND thread_rev IS NOT NULL AND run_id IS NULL AND generation IS NULL,
+        recipient IS NULL AND thread_rev IS NULL AND run_id IS NOT NULL AND generation IS NOT NULL))
 ) STRICT;
 
 CREATE INDEX opus_file_sweeps_of_a_scope ON opus_file_sweeps (scope_id);

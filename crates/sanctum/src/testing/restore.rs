@@ -252,6 +252,7 @@ fn seated(rows: &RowsMut<'_, '_>, first: PersonId, other: &PersonRow) -> Kept<Fi
             aqua_listens: !archived,
             archived,
             seated_at: 9,
+            since: 2,
         })?;
     }
     let standing = |at| StandingId::mint(2, [at; 10]);

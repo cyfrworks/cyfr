@@ -416,9 +416,10 @@ pub(crate) enum Wrote {
     Changed(Stands),
 }
 
-/// The next revision of the athanor's files. No two of them ever had one, so
+/// The next revision of the athanor's files. No two files ever had one, so
 /// that whoever saw a file at one saw these bytes, whatever was moved or
-/// deleted since.
+/// deleted since. A move takes one too, by which what it moved came to its
+/// place.
 fn revised(rows: &AthanorTx<'_, '_>) -> Result<u64, Refusal> {
     let next = own(rows)?.revision + 1;
     rows.run(REVISED, [("revision", stored(next))])?;
@@ -515,6 +516,7 @@ pub(crate) fn add(
         ("holder", Value::Text(&holder.0)),
         ("size", stored(blob.size)),
         ("revision", stored(revision)),
+        ("placed", stored(revision)),
         ("written_at", stored(rows.now().0)),
         ("read_scopes", Value::Text(&read_scopes)),
     ];
@@ -623,7 +625,8 @@ pub(crate) fn delete(
 }
 
 /// A folder that is deleted a part at a time, each in a transaction of its
-/// own: what was in it as the first began, and nothing written there since.
+/// own: what was in it as the first began, and nothing that was written or
+/// moved there since.
 pub(crate) struct Leaving {
     folder: FolderPath,
     /// The last revision there was by then.
@@ -695,13 +698,15 @@ impl Moving {
     }
 
     /// Moves it. Each file stays the same file, at its revision.
-    pub(crate) fn moves(self, rows: &AthanorTx<'_, '_>) -> Result<Touched, StoreError> {
+    pub(crate) fn moves(self, rows: &AthanorTx<'_, '_>) -> Result<Touched, Refusal> {
+        let placed = ("placed", stored(revised(rows)?));
         match &self.way {
             Way::File(path, to) => {
                 let moved = [
                     ("to", Value::Text(to.as_str())),
                     ("folder", Value::Text(to.folder())),
                     ("path", Value::Text(path.as_str())),
+                    placed,
                 ];
                 rows.run(MOVE_FILE, moved)?;
             }
@@ -711,6 +716,7 @@ impl Moving {
                     ("to", Value::Text(to.as_str())),
                     ("from", Value::Text(folder.as_str())),
                     ("end", Value::Text(&end)),
+                    placed,
                 ];
                 rows.run(MOVE_FOLDER, moved)?;
             }
@@ -828,7 +834,8 @@ mod tests {
     }
 
     /// What is deleted a part at a time is what was there at its beginning: a
-    /// file that is written meanwhile, or written over, stays.
+    /// file that is written meanwhile, or written over, stays, and so does
+    /// one that was moved there, however old it is.
     #[tokio::test]
     async fn a_folder_goes_as_it_was_when_its_first_part_did() {
         let (home, folder) = (home(), FolderPath::parse("data/in/").unwrap());
@@ -836,7 +843,18 @@ mod tests {
         for n in 0..=DELETED_AT_ONCE {
             home.puts(me, &format!("data/in/{n:03}"), b"1").await;
         }
-        home.puts(me, "data/in/over", b"1").await;
+        for older in [
+            "data/in/over",
+            "data/in/turned",
+            "data/old",
+            "data/side/deep/a",
+        ] {
+            home.puts(me, older, b"1").await;
+        }
+        let moves = |path: &str, to: &str| {
+            let way = Way::parse(path, to).unwrap();
+            home.rows(me, |rows| Moving::of(rows, way)?.moves(rows))
+        };
         let part = |left: Option<Leaving>| {
             let folder = folder.clone();
             home.rows(me, move |rows| {
@@ -848,10 +866,19 @@ mod tests {
         assert_eq!(gone.files, DELETED_AT_ONCE);
         home.puts(me, "data/in/new", b"2").await;
         home.puts(me, "data/in/over", b"2").await;
+        for (path, to) in [
+            ("data/old", "data/in/old"),
+            ("data/side/", "data/in/side/"),
+            ("data/in/turned", "data/in/under"),
+        ] {
+            assert_eq!(moves(path, to).await.unwrap().files, 1);
+        }
         let (gone, left) = part(left).await.unwrap();
         assert_eq!((gone.files, left.is_none()), (1, true));
         let stay = home.everything(me).await.into_keys();
-        assert_eq!(stay.collect::<Vec<_>>(), ["data/in/new", "data/in/over"]);
+        let stay: Vec<_> = stay.collect();
+        let moved = ["new", "old", "over", "side/deep/a", "under"];
+        assert_eq!(stay, moved.map(|name| format!("data/in/{name}")));
     }
 
     /// Whoever reads a file has read what those who wrote what is in it had.

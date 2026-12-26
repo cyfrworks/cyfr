@@ -403,8 +403,8 @@ impl Files<'_> {
             // Whoever accepts puts them in their places themselves. The sweep
             // looks once they had the time.
             let due_at = tx.now().0 + CLAIM_MS;
-            let of = (Kind::Receipt, offer.id);
-            sweep::awaits(&tx.home::<OpusTables>(), of, theirs.scope(), &whose, due_at)?;
+            let to = theirs.scope();
+            sweep::accepted(&tx.home::<OpusTables>(), offer.id, to, &whose, due_at)?;
             Ok(whose)
         });
         received.await
