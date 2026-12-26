@@ -996,6 +996,16 @@ async fn a_card_shows_what_would_be_done() {
             ],
         ),
         (
+            "entry.fork",
+            json!({ "entry": "r:local.kept", "into": "r:local.mine" }),
+            "Make your own",
+            vec![
+                ("Yours?", "r:local.mine"),
+                ("Made from?", "r:local.kept:1.0.0"),
+                (whole, "Make your own: r:local.mine"),
+            ],
+        ),
+        (
             "entry.remove",
             json!({ "entry": "r:local.kept" }),
             "Remove this",
@@ -1118,18 +1128,6 @@ async fn a_card_shows_what_would_be_done() {
         assert_eq!(shown[0], ("Asked by", "Your Aqua"));
         assert_eq!(shown[1..], facts, "{named}");
     }
-    // What is forked from what, however the entry that is made is labelled.
-    let home = Turned::new().await;
-    let forks = json!({ "entry": "r:local.kept", "into": "r:local.mine" });
-    let card = home.asked("entry.fork", &forks).await;
-    let (_, _, shown) = home.shown(card).await;
-    let values: Vec<_> = shown.iter().map(|(_, value)| value.as_str()).collect();
-    let made = "Make your own: r:local.mine";
-    assert_eq!(
-        values,
-        ["Your Aqua", "r:local.mine", "r:local.kept:1.0.0", made]
-    );
-    assert_eq!(shown[2].0, "Made from?");
 }
 
 /// The build that a turn orders is ordered once its person said yes, by the
