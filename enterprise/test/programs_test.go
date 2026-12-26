@@ -484,11 +484,22 @@ func TestAGroupThatDoesNotGoIsSaid(t *testing.T) {
 		t.Skip("no process has a group here")
 	}
 	home := n.Homes[0]
-	group, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", n.ask(home.Host, "/").PID))
+	text, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", n.ask(home.Host, "/").PID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	inside := "/sys/fs/cgroup" + strings.TrimPrefix(strings.TrimSpace(string(group)), "0::") + "/inside"
+	group := filepath.Join("/sys/fs/cgroup", strings.TrimPrefix(strings.TrimSpace(string(text)), "0::"))
+	// Hold the old cgroup's inode so it cannot be reused for the new group.
+	old, err := os.Open(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	before, err := old.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(group, "inside")
 	if err := os.Mkdir(inside, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -499,13 +510,21 @@ func TestAGroupThatDoesNotGoIsSaid(t *testing.T) {
 		t.Error(err)
 	}
 	if err := n.Open(t.Context(), home.ID); err != nil {
-		t.Error(err)
+		t.Fatal(err)
+	}
+	after, err := os.Stat(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Error("it opened in the old group")
 	}
 	// One that does not start leaves no group.
 	other := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Cyfrd = "/none" })
 	other.refused(other.Homes[0])
-	if all, _ := filepath.Glob("/sys/fs/cgroup/*/" + other.Homes[0].ID); len(all) != 0 {
-		t.Errorf("there is %v", all)
+	left := filepath.Join(filepath.Dir(filepath.Dir(group)), other.Homes[0].ID)
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its group %s: got %v, want it gone", left, err)
 	}
 }
 

@@ -979,16 +979,10 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 	} {
 		t.Run(one.why, func(t *testing.T) {
 			on(t, func(b bench) {
-				want := "row closed 7, not due"
-				if at := due(one.exit); at != nil {
-					want = fmt.Sprintf("row closed 7, due %d", *at)
-				}
 				exit := due(one.exit)
-				b.machine.starts[0] = func(p *fake) {
-					p.opens()
-					<-p.told
-					p.lines <- control.Line{Kind: control.Exited, NextWake: exit, Generation: 7}
-					p.ends(0)
+				want := "row closed 7, not due"
+				if exit != nil {
+					want = fmt.Sprintf("row closed 7, due %d", *exit)
 				}
 				b.enter().Leave()
 				p := <-b.machine.started
@@ -1005,7 +999,6 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 				if one.open == 0 && len(did) != 0 || len(did) > savesAhead {
 					b.Errorf("it did %v", did)
 				}
-				said := []string{"row draining", "terminate", want}
 				if one.open != 0 {
 					at := *inHours(one.open)
 					if len(did) == 0 || did[0] != fmt.Sprintf("row due %d", *inHours(one.says[0])) {
@@ -1021,13 +1014,18 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 						b.Errorf("it is listed as %+v, %v", listed, err)
 					}
 				}
-				if one.exit != one.open && one.open != 0 {
-					// As it is said, too, though it closes in a moment.
-					said = slices.Insert(said, 2, strings.Replace(strings.TrimPrefix(want, "row closed 7, "), "due", "row due", 1))
-				}
 				time.Sleep(Quiet)
-				b.did(said...)
-			}, nil)
+				b.did("row draining", "terminate")
+				p.lines <- control.Line{Kind: control.Exited, NextWake: exit, Generation: 7}
+				// Hear the last line while the process is still there.
+				if one.exit != one.open && one.open != 0 {
+					b.did(fmt.Sprintf("row due %d", *exit))
+				} else {
+					b.did()
+				}
+				p.ends(0)
+				b.did(want)
+			}, (*fake).opens)
 		})
 	}
 	// One that faults has said it all the same, if it did, and nothing where
@@ -1160,17 +1158,28 @@ func TestANameThatLeadsNowhereIsUnknown(t *testing.T) {
 
 func TestWhoGivesUpWaitingIsLetGo(t *testing.T) {
 	on(t, func(b bench) {
-		within, done := context.WithTimeout(b.Context(), time.Second)
-		defer done()
-		if _, err := b.node.Enter(within, host); !errors.Is(err, context.DeadlineExceeded) {
+		finish := make(chan struct{})
+		b.machine.starts[0] = func(p *fake) {
+			<-p.told
+			<-finish
+			p.ends(0)
+		}
+		enter, cancelEnter := context.WithTimeout(b.Context(), time.Second)
+		defer cancelEnter()
+		if _, err := b.node.Enter(enter, host); !errors.Is(err, context.DeadlineExceeded) {
 			b.Error(err)
 		}
 		// The home wakes all the same.
 		b.is(store.Waking)
+		within, cancelClose := context.WithTimeout(b.Context(), time.Second)
+		defer cancelClose()
 		if err := b.node.Close(within, "one"); !errors.Is(err, context.DeadlineExceeded) {
 			b.Error(err)
 		}
-	}, silent)
+		b.did("row waking", "start", "terminate")
+		close(finish)
+		b.is(store.Closed)
+	}, nil)
 }
 
 func TestAHomeThatIsClosedWhileItWakesIsToldAtOnce(t *testing.T) {
