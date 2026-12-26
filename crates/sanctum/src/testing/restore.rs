@@ -461,6 +461,21 @@ fn things(
             open: !ended,
         })?;
     }
+    // Each of the two visits an app the other shares.
+    for (at, person, athanor, session) in [(4, me, others, 1), (5, filled.other, mine, 3)] {
+        rows.add_frame(&FrameRow {
+            id: FrameId::mint(2, [at; 10]),
+            person,
+            athanor,
+            session: SessionId::mint(2, [session; 10]),
+            entry: entry("t:local.weather-lookup:0.5.0"),
+            manifest: digest("a manifest"),
+            binding: FrameBinding::Tincture,
+            share: Some(ShareId::mint(2, [2; 10])),
+            expires_at: 1 << 50,
+            open: true,
+        })?;
+    }
     rows.put_rate(&RateRow {
         caller: "somebody".to_owned(),
         bucket: "sign_in".to_owned(),

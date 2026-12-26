@@ -21,11 +21,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use arca::Lane;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
+use prima::locus::host_api::CallFields;
+use prima::locus::worker::Attempt;
 use prima::teller::{
-    ACK_BYTES, Answer, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
-    Grant, GrantCode, Held, IntakeKey, Job, MAX_FRAME_BYTES, MAX_IN_FLIGHT_BYTES, Opening, Owed,
-    Placement, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal, Template, VERSION,
-    Variable,
+    ACK_BYTES, Answer, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
+    FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_FRAME_BYTES, MAX_IN_FLIGHT_BYTES,
+    Opening, Owed, Placement, RecipientKey, RequestHead, Sealed, SendLimits, SessionOwner,
+    TellerRefusal, Template, VERSION, Variable,
 };
 use prima::{
     Activation, Actor, Class, EntryId, Generation, HomeId, Refusal, RunId, Secret, StandingId,
@@ -831,55 +833,132 @@ async fn a_secret_is_sealed_and_sealed_again_for_less() {
     );
 }
 
-#[tokio::test]
-async fn values_are_disclosed_together_to_the_one_that_reads_them() {
-    let kept = FakeKept::default();
-    let held = &kept.disclosed[0];
-    let to = Recipient::Session {
-        key: prima::teller::RecipientKey::new(&Secret::new([7; 32])),
-        owner: owner(),
+/// A session's environment, sealed to whoever `owner` is.
+fn to_session(owner: SessionOwner) -> Recipient {
+    Recipient::Session {
+        key: RecipientKey::new(&Secret::new([7; 32])),
+        owner,
         programs: [(
             "fetch".to_owned(),
             [("KEY".to_owned(), Variable::Value(0))].into(),
         )]
         .into(),
-    };
-    let (path, served) = answering(Answer::Disclosed {
-        sealed: "for the reader".to_owned(),
-    });
-    let value = |field: &str| jobs::disclosing(Generation::FIRST, held, field, &reader());
-    let values = vec![value("id"), value("key")];
-    let custody = Custody::new(&path);
-    let disclosed = custody.disclose(values, reader(), to.clone()).await;
-    assert_eq!(disclosed.unwrap().sealed, "for the reader");
-    let Job::Disclose {
-        generation,
-        values,
-        to: asked,
-    } = served.await.unwrap()
-    else {
-        panic!("another job")
-    };
-    assert_eq!((generation, asked), (Generation::FIRST, to.clone()));
-    let fields: Vec<_> = values.iter().map(|value| value.field.as_str()).collect();
-    assert_eq!(fields, ["id", "key"]);
-    assert!(values.iter().all(|value| value.envelope == held.envelope));
+    }
+}
 
-    // Of nothing, nobody is asked.
+/// The answer to a call of the run `execution`'s attempt at `fence`.
+fn to_runner(execution: &str, fence: u64) -> Recipient {
+    Recipient::Runner {
+        key: RecipientKey::new(&Secret::new([7; 32])),
+        call: Box::new(CallFields {
+            attempt: Attempt {
+                athanor_id: owner().athanor.to_string(),
+                execution_id: execution.to_owned(),
+                attempt: "att_1".to_owned(),
+                fence,
+                generation: 7,
+                service: "wrk_1".to_owned(),
+            },
+            boot: "boot_1".to_owned(),
+            runner: "run_1".to_owned(),
+            member: "cyfr@10.0.0.1".to_owned(),
+            ts: 1,
+            nonce: "n_1".to_owned(),
+        }),
+    }
+}
+
+/// The run of `reader`.
+fn execution() -> String {
+    RunId::mint(1, [1; 10]).to_string()
+}
+
+#[tokio::test]
+async fn values_are_disclosed_together_to_the_one_that_reads_them() {
+    let kept = FakeKept::default();
+    let held = &kept.disclosed[0];
+    for (reader, to) in [
+        (Reader::Session(owner()), to_session(owner())),
+        (reader(), to_runner(&execution(), 1)),
+    ] {
+        let (path, served) = answering(Answer::Disclosed {
+            sealed: "for the reader".to_owned(),
+        });
+        let value = |field: &str| jobs::disclosing(Generation::FIRST, held, field, &reader);
+        let values = vec![value("id"), value("key")];
+        let custody = Custody::new(&path);
+        let disclosed = custody.disclose(values, to.clone()).await;
+        assert_eq!(disclosed.unwrap().sealed, "for the reader");
+        let value = |field: &str| Disclosing {
+            binding: held.binding.clone(),
+            envelope: held.envelope.clone(),
+            field: field.to_owned(),
+        };
+        let asked = Job::Disclose {
+            generation: Generation::FIRST,
+            values: vec![value("id"), value("key")],
+            to,
+        };
+        assert_eq!(served.await.unwrap(), asked);
+    }
+}
+
+/// What one reader was allowed is sealed to no other: not to another run or
+/// attempt, nor to another session or lifetime of one. The teller, which
+/// could not tell, is not asked.
+#[tokio::test]
+async fn nothing_is_sealed_to_another_than_its_reader() {
+    let kept = FakeKept::default();
+    let held = &kept.disclosed[0];
     let nobody = Custody::new(Path::new("/nowhere"));
-    let nothing = nobody.disclose(Vec::new(), reader(), to.clone());
-    assert_eq!(
-        named(&nothing.await.unwrap_err()).1,
-        "no_disclosure_allowed"
-    );
-    // Nor of a leave to attach, or of one to show another reader.
-    let attach = vec![jobs::allowed(Generation::FIRST, held)];
-    let attach = nobody.disclose(attach, reader(), to.clone()).await;
-    assert_eq!(named(&attach.unwrap_err()).1, "no_disclosure_allowed");
-    let another = Reader::Session(owner());
-    let theirs = vec![jobs::disclosing(Generation::FIRST, held, "id", &another)];
-    let theirs = nobody.disclose(theirs, reader(), to).await;
-    assert_eq!(named(&theirs.unwrap_err()).1, "no_disclosure_allowed");
+    let another_run = RunId::mint(1, [2; 10]).to_string();
+    let restarted = SessionOwner {
+        boot: "bb_2".to_owned(),
+        ..owner()
+    };
+    let attach = || jobs::allowed(Generation::FIRST, held);
+    let shows = |reader: &Reader| jobs::disclosing(Generation::FIRST, held, "id", reader);
+    let session = Reader::Session(owner());
+    for (what, values, to) in [
+        ("nothing", vec![], to_runner(&execution(), 1)),
+        (
+            "a leave to attach",
+            vec![attach()],
+            to_runner(&execution(), 1),
+        ),
+        (
+            "another run",
+            vec![shows(&reader())],
+            to_runner(&another_run, 1),
+        ),
+        (
+            "another attempt",
+            vec![shows(&reader())],
+            to_runner(&execution(), 2),
+        ),
+        (
+            "no attempt",
+            vec![shows(&reader())],
+            to_runner(&execution(), 0),
+        ),
+        ("no run", vec![shows(&reader())], to_runner("exec_1", 1)),
+        ("a session", vec![shows(&reader())], to_session(owner())),
+        ("a run", vec![shows(&session)], to_runner(&execution(), 1)),
+        (
+            "another lifetime",
+            vec![shows(&session)],
+            to_session(restarted),
+        ),
+        (
+            "one of the two",
+            vec![shows(&session), shows(&reader())],
+            to_session(owner()),
+        ),
+    ] {
+        let refused = nobody.disclose(values, to).await.unwrap_err();
+        let expected = (Class::Internal, "no_disclosure_allowed");
+        assert_eq!(named(&refused), expected, "{what}");
+    }
 }
 
 fn owner() -> SessionOwner {

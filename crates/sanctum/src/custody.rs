@@ -1031,6 +1031,21 @@ pub enum Reader {
     Session(SessionOwner),
 }
 
+impl Reader {
+    /// Whoever opens what is sealed to `to`: the attempt whose call it
+    /// answers, or the session it is the environment of. None where the call
+    /// names no run's attempt.
+    fn of(to: &Recipient) -> Option<Self> {
+        Some(match to {
+            Recipient::Runner { call, .. } => Self::Attempt {
+                run: RunId::parse(&call.attempt.execution_id).ok()?,
+                attempt: Generation::new(call.attempt.fence)?,
+            },
+            Recipient::Session { owner, .. } => Self::Session(owner.clone()),
+        })
+    }
+}
+
 /// One piece of what a reader writes.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Raw {
@@ -1233,15 +1248,16 @@ impl Custody {
 
     /// Has fields of credentials sealed for the one attempt or session that
     /// may read them: a runner's one value, or all of a session's
-    /// environment. Each leave says its field and names `reader`, and the
-    /// row that says so was committed with it. The values come back sealed
-    /// to `to`: the home is shown none.
+    /// environment. The values come back sealed to `to`, which says itself
+    /// whose they are: each leave says its field and names that very reader,
+    /// and the row that says so was committed with it. The home is shown
+    /// none.
     pub async fn disclose(
         &self,
         values: Vec<Allowed>,
-        reader: Reader,
         to: Recipient,
     ) -> Result<Disclosed, Refusal> {
+        let reader = Reader::of(&to).ok_or(NOTHING_TO_DISCLOSE)?;
         let mut oldest = None;
         let mut disclosing = Vec::with_capacity(values.len());
         for allowed in values {

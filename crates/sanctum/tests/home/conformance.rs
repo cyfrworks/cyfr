@@ -693,7 +693,7 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
 impl Home {
     /// Another session of `person`, whom the home knows, at the test's
     /// address.
-    async fn session_of(&self, person: PersonId) -> Caller {
+    pub(super) async fn session_of(&self, person: PersonId) -> Caller {
         let caller = signed_in(person).0.into();
         known(&self.sanctum, &[&caller]).await;
         caller

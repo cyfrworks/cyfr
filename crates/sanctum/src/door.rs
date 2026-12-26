@@ -11,16 +11,16 @@
 
 use std::sync::Arc;
 
-use arca::{OutboxRecord, Tx, WriteTx};
+use arca::{Tx, WriteTx};
 use prima::digest::Digest;
 use prima::identity::Identifier;
-use prima::{Class, Operation, PersonId, Reason, Refusal, Revision};
+use prima::{Class, Operation, PersonId, Reason, Refusal};
 
-use crate::events::{ATHANOR_PURGING, StandingChange, StandingChanged, standing_changed};
+use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
 use crate::people::{Drawn, draw};
-use crate::purge::RETENTION_MS;
-use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
+use crate::purge::{self, RETENTION_MS};
+use crate::rows::{AthanorState, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
 use crate::{Admitted, Core, Repeat, deck, entropy, frames, shared_threads, shares, standings};
 
@@ -311,18 +311,6 @@ pub(crate) fn erase(core: &Core, tx: &WriteTx<'_>, named: &str) -> Result<String
     if kept_until.is_none_or(|until| tx.now().0 < until) {
         return Err(KEPT);
     }
-    let erasing = AthanorRow {
-        state: AthanorState::Purging,
-        rev: athanor.rev + 1,
-        ..athanor
-    };
-    rows.set_athanor(&erasing)?;
-    let record = OutboxRecord {
-        kind: ATHANOR_PURGING,
-        source_id: erasing.id.to_string(),
-        source_revision: Revision(erasing.rev),
-        payload: serde_json::Value::Null,
-    };
-    rows.emit(erasing.id, record)?;
+    purge::begin(&rows, athanor)?;
     Ok(named)
 }

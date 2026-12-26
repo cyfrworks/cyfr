@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::cards::Withdrawal;
 use crate::rows::{CardRow, CardState};
 use crate::tables::{RowsMut, SanctumTables};
-use crate::{Core, Entered, Reactions, Sanctum, deck, frames};
+use crate::{Core, Entered, Reactions, Sanctum, deck, frames, vault};
 
 /// Owed when another version of an entry becomes the active one of an
 /// athanor.
@@ -228,27 +228,16 @@ impl Consumer for EndedWork {
 }
 
 /// Forgets what was disclosed to `reader`, or to one attempt of it
-/// (`reader:attempt`), and drops the envelopes that only that kept: the ones
-/// of a revision that was replaced and that nobody else reads.
+/// (`reader:attempt`), and drops the envelopes that only that kept.
 fn forget(rows: &RowsMut<'_, '_>, athanor: AthanorId, reader: &str) -> Result<(), Refusal> {
     let its = |recipient: &str| {
         let rest = recipient.strip_prefix(reader);
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
     };
-    let (over, live): (Vec<_>, Vec<_>) = rows
-        .disclosures(athanor)?
-        .into_iter()
-        .partition(|disclosed| its(&disclosed.recipient));
-    for recipient in over.iter().map(|it| &it.recipient).collect::<BTreeSet<_>>() {
+    let shown = rows.disclosures(athanor)?.into_iter();
+    let over: BTreeSet<_> = shown.map(|it| it.recipient).filter(|it| its(it)).collect();
+    for recipient in &over {
         rows.drop_disclosures(athanor, recipient)?;
     }
-    let read: BTreeSet<_> = live.iter().map(|it| (it.entry, it.revision)).collect();
-    for (entry, revision) in rows.envelopes(athanor)? {
-        let current = rows.entry(entry)?.map(|entry| entry.revision);
-        let replaced = current.is_some_and(|current| revision < current);
-        if replaced && !read.contains(&(entry, revision)) {
-            rows.drop_envelope(entry, revision)?;
-        }
-    }
-    Ok(())
+    Ok(vault::drop_unread(rows, athanor)?)
 }

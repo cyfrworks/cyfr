@@ -24,9 +24,9 @@ use sanctum::{RestoreError, Restored};
 
 use super::*;
 
-type Row = BTreeMap<String, String>;
+pub(super) type Row = BTreeMap<String, String>;
 /// Every row of every table of a home, by the table's name.
-type Kept = BTreeMap<String, Vec<Row>>;
+pub(super) type Kept = BTreeMap<String, Vec<Row>>;
 
 fn declared() -> RestoreId {
     RestoreId::mint(3, [7; 10])
@@ -81,7 +81,7 @@ fn rows(folder: &Path, table: &str) -> Vec<Row> {
 }
 
 /// What the home's file keeps of Sanctum's, and what its commits owe.
-fn kept(folder: &Path) -> Kept {
+pub(super) fn kept(folder: &Path) -> Kept {
     let own = sanctum::DOMAIN.tables.iter().map(|table| table.name);
     own.chain(["outbox"])
         .map(|table| (table.to_owned(), rows(folder, table)))
