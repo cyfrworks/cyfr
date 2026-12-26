@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a run that was shown a credential brings to a card: nothing the
+//! teller would mask, whatever it asks for and whatever its person allowed
+//! before.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use opus::{Aloud, Spoken};
+use prima::digest::Digest;
+use prima::{Generation, SharedThreadId};
+use sanctum::cards::Fact;
+use sanctum::testing::sits;
+
+use super::secrets::Shown;
+use super::*;
+use crate::ending::Folder;
+use crate::teller::SECRET;
+
+/// Every file of the home in `folder` that has `text` anywhere in it.
+fn has(folder: &Path, text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_dir() {
+            found.extend(has(&path, text));
+        } else if let Ok(bytes) = std::fs::read(&path)
+            && bytes.windows(text.len()).any(|it| it == text.as_bytes())
+        {
+            found.push(path.display().to_string());
+        }
+    }
+    found
+}
+
+fn file(ask_no: u64, action: &str, path: &str) -> (Callback, String) {
+    let mut args = json!({ "action": action, "ask_no": ask_no, "path": path });
+    if action == "write" {
+        args["content"] = json!("aGk=");
+    }
+    (Callback::Storage, args.to_string())
+}
+
+fn sends(ask_no: u64, url: &str) -> (Callback, String) {
+    let request = json!({
+        "ask_no": ask_no, "call_id": call_id(1), "connection": "bearer", "headers": [],
+        "method": "GET", "purpose": "fetch", "url": url,
+    });
+    (Callback::AttachedFetch, request.to_string())
+}
+
+fn asks(ask_no: u64, summary: &str, operation: &str) -> (Callback, String) {
+    let asked = json!({
+        "action": "send_it", "ask_no": ask_no, "operation": operation, "summary": summary,
+    });
+    (Callback::QuestionAsk, asked.to_string())
+}
+
+/// Every call that asks a person, each with the credential in a text that its
+/// card would show, as it is or as it is often written.
+fn telling() -> Vec<(Callback, String)> {
+    let (one, other) = SECRET.split_at(6);
+    let encoded = prima::b64::encode(SECRET.as_bytes());
+    vec![
+        (
+            Callback::EgressPin,
+            pin(7, &format!("https://{SECRET}.service.test/")),
+        ),
+        file(7, "write", &format!("data/{SECRET}.txt")),
+        file(7, "read", &format!("data/{SECRET}/notes.txt")),
+        file(7, "delete", &format!("data/of-{SECRET}")),
+        file(7, "list", &format!("data/{SECRET}/")),
+        file(7, "write", &format!("data/{encoded}")),
+        sends(7, &format!("https://{SECRET}.service.test/v1")),
+        sends(7, &format!("https://api.service.test/v1/{SECRET}/me")),
+        asks(7, &format!("Send {SECRET}"), "PUT /k"),
+        asks(7, "Send the key", &format!("PUT /k {SECRET}")),
+        // Told in two halves, one after the other.
+        asks(7, &format!("Send {one}"), &format!("{other} is the rest")),
+    ]
+}
+
+#[tokio::test]
+async fn no_card_shows_a_credential_and_nothing_of_the_call_is_kept() {
+    let folder = Folder::new();
+    let mut shown = Shown::within(&folder).await;
+    let events = shown.home.events(shown.run).await;
+    for (callback, args) in telling() {
+        let said = told(shown.runner.call(callback, &args).await);
+        assert!(!said.contains(SECRET), "{args}");
+        let expected = match callback {
+            Callback::QuestionAsk => r#"{"answer":{"none":"invalid"}}"#.to_owned(),
+            Callback::AttachedFetch => {
+                format!(r#"line_denied {{"ask_no":7,"call_id":"{}"}}"#, call_id(1))
+            }
+            _ => r#"line_denied {"ask_no":7}"#.to_owned(),
+        };
+        assert_eq!(said, expected, "{args}");
+        let state = shown.home.run(shown.run).await.unwrap().state;
+        assert_eq!(state, RunState::Running, "{args}");
+    }
+    assert_eq!(shown.home.events(shown.run).await, events);
+    // The number is still nobody's, and what tells nothing goes to a card.
+    let (callback, args) = file(7, "write", "data/notes/a.txt");
+    let asked = shown.runner.call(callback, &args).await;
+    assert_eq!(asked.refused().0, "asked");
+    shown.home.closes().await;
+    assert_eq!(has(&folder, SECRET), Vec::<String>::new());
+    assert!(!has(&folder, "data/notes/a.txt").is_empty());
+}
+
+/// How an answer reads.
+fn told(reply: Reply) -> String {
+    match reply {
+        Reply::Ok(answer) => prima::json::write(&answer),
+        other => {
+            let (error, fields) = other.refused();
+            format!("{error} {fields}")
+        }
+    }
+}
+
+/// What its person allowed for good is matched before anyone is asked: it
+/// lets nothing through that no card would show.
+#[tokio::test]
+async fn a_standing_answer_lets_no_credential_through() {
+    let folder = Folder::new();
+    let mut shown = Shown::within(&folder).await;
+    let (callback, args) = file(2, "write", "data/notes.txt");
+    let asked = shown.runner.call(callback, &args).await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    answers(&shown.home, &shown.browser, (card, 0), "allow_always").await;
+    shown.home.settle(card, true).await;
+    shown.runner.call(callback, &args).await.ok();
+    // Allowed with nobody asked, and this one not.
+    let (callback, args) = file(3, "write", "data/more.txt");
+    shown.runner.call(callback, &args).await.ok();
+    let (callback, args) = file(4, "write", &format!("data/{SECRET}.txt"));
+    let refused = shown.runner.call(callback, &args).await;
+    assert_eq!(
+        refused.refused(),
+        ("line_denied".into(), r#"{"ask_no":4}"#.into())
+    );
+    // Where the teller cannot be asked, nobody can say what a card would
+    // show, and nothing is done.
+    shown.teller.goes_away(true);
+    for (callback, args) in [file(5, "write", "data/most.txt"), asks(5, "Send", "PUT /k")] {
+        let refused = told(shown.runner.call(callback, &args).await);
+        let expected = ["unavailable {}", r#"{"answer":{"none":"unavailable"}}"#];
+        assert!(expected.contains(&&*refused), "{refused}");
+    }
+    shown.home.closes().await;
+    assert_eq!(has(&folder, SECRET), Vec::<String>::new());
+    for (path, is_there) in [("data/more.txt", true), ("data/most.txt", false)] {
+        assert_eq!(!has(&folder, path).is_empty(), is_there, "{path}");
+    }
+}
+
+/// Where nobody but its person sits, a run says what it has read and nobody
+/// is asked: a credential it was shown is not among that.
+#[tokio::test]
+async fn a_credential_is_not_said_where_others_read() {
+    let shown = Shown::within(&Folder::new()).await;
+    let thread = SharedThreadId::mint(1, [7; 10]);
+    sits(&shown.home.sanctum, thread, &[shown.home.me]).await;
+    let written = Arc::new(AtomicU64::new(0));
+    let says = async |words: String| {
+        let fact = |label: &str, value: String| Fact {
+            label: label.to_owned(),
+            value,
+            untrusted: true,
+        };
+        let aloud = Aloud {
+            run: shown.run,
+            attempt: Generation::FIRST,
+            thread,
+            digest: Digest::of(words.as_bytes()),
+            words: vec![fact("It says", words)],
+        };
+        let written = written.clone();
+        let write = move |_: &arca::SharedTx<'_, '_>, _: sanctum::Cleared<'_>| {
+            Ok(written.fetch_add(1, Ordering::Relaxed) + 1)
+        };
+        shown.home.opus.runs().say(aloud, write).await
+    };
+    let refused = says(format!("The key is {SECRET}.")).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "aloud_tells");
+    assert_eq!(written.load(Ordering::Relaxed), 0);
+    let said = says("The key works.".to_owned()).await;
+    assert_eq!(said, Ok(Spoken::Said(1)));
+}

@@ -248,8 +248,19 @@ impl Home {
         hosts: Hosts,
         custody: FakeCustody,
     ) -> (Self, sanctum::Caller) {
-        let places = (worker, "http://127.0.0.1:1", hosts, listed(&[]));
         let teller = custody.unkept();
+        Self::within_with(folder, worker, hosts, custody, teller).await
+    }
+
+    /// The same, with the teller that `teller` asks.
+    pub async fn within_with(
+        folder: &Path,
+        worker: &str,
+        hosts: Hosts,
+        custody: FakeCustody,
+        teller: Custody,
+    ) -> (Self, sanctum::Caller) {
+        let places = (worker, "http://127.0.0.1:1", hosts, listed(&[]));
         let (home, browser) = Self::of(Gate::Within(folder), places, custody, teller).await;
         (home, browser.expect("its person signed in"))
     }

@@ -36,6 +36,7 @@ use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::ToolserverCall;
 use crate::ops::toolserver::{At, Attached};
+use crate::places::{Place, Use};
 use crate::programs::entering;
 use crate::{EgressPolicy, Opus};
 
@@ -186,8 +187,11 @@ impl Outward {
         cards.tool_server(tx, &owner, &signed, Method::Post, line)
     }
 
-    /// `post` as the teller is to send it, and the leave to. It has not left.
-    async fn readies(self: Arc<Self>, post: Post) -> Result<(Allowed, Attach), Refusal> {
+    /// `post` as the teller is to send it, with the leave to and a place
+    /// there. It has not left.
+    async fn readies(self: Arc<Self>, post: Post) -> Result<(Place, Allowed, Attach), Refusal> {
+        let left = post.until.saturating_duration_since(Instant::now());
+        let place = self.opus.place(self.whose.person(), Use::Ask, left).await?;
         let attached = self.attached.as_ref().ok_or(UNATTACHED)?;
         let (name, template) = placed(attached)?;
         let head = RequestHead {
@@ -222,7 +226,7 @@ impl Outward {
             },
             body: post.body,
         };
-        Ok((allowed, attach))
+        Ok((place, allowed, attach))
     }
 }
 
@@ -231,10 +235,9 @@ impl Posts for Arc<Outward> {
         Box::pin(async move {
             let until = post.until;
             let ready = timeout_at(until, self.clone().readies(post)).await;
-            let (allowed, attach) = ready.map_err(|_| NOT_IN_TIME)??;
+            let (place, allowed, attach) = ready.map_err(|_| NOT_IN_TIME)??;
             // From here it may be on its way.
-            let custody = self.opus.sanctum.custody();
-            let sent = timeout_at(until, custody.send(allowed, attach)).await;
+            let sent = timeout_at(until, place.sends(allowed, attach)).await;
             sent.map_err(|_| UNHEARD)?
         })
     }

@@ -11,6 +11,7 @@ use prima::json::{Value, object};
 use prima::testkit::{text, vectors};
 use sanctum::VaultEntry;
 
+use super::secrets::finds_nothing;
 use super::*;
 use crate::support::{posts_report, signed_report};
 
@@ -212,7 +213,11 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
             ],
         };
         let custody = match section.as_str() {
-            "secret" => FakeCustody::default().answers(sealed("s3cr3t")),
+            "secret" => {
+                let shown = FakeCustody::default().answers(sealed("s3cr3t"));
+                let again = ["service.test", "api_key", "Need", "api_key", "api_key"];
+                finds_nothing(shown, &again)
+            }
             _ => FakeCustody::default().answers(Ok(head())),
         };
         let (home, mut worker) = holds_vector(lines, custody).await;

@@ -19,13 +19,14 @@ use prima::json::{self, Value, object};
 use prima::locus::host_api::{Callback, End, read_push_deltas, read_record_denial};
 use prima::task::BoxFuture;
 use prima::{Class, Generation, Reason, RunId};
-use sanctum::{Items, Raw, Source};
+use sanctum::{Items, Raw, Reader, Source};
 use tokio::sync::OwnedMutexGuard;
 
 use super::{LOST, Of, denied, unread};
 use crate::core::budget::Kind;
 use crate::core::unsaid::{Place, asked, places, without};
 use crate::locus::host::{Answer, Call};
+use crate::places::Use;
 use crate::runs::RUN_EVENTS;
 use crate::{Opus, rows};
 
@@ -257,22 +258,6 @@ impl Opus {
         Some((said, end))
     }
 
-    /// `texts` with every credential masked that the attempt was shown.
-    pub(super) async fn masked_texts(
-        &self,
-        of: &Of,
-        texts: Vec<String>,
-    ) -> Result<Vec<String>, Refusal> {
-        let values = texts.iter().map(|text| text.as_str().into()).collect();
-        let (masked, _) = self.settled(of, vec![Value::List(values)], true).await?;
-        let texts = masked.iter().filter_map(Value::as_list).flatten();
-        let texts: Vec<_> = texts
-            .filter_map(Value::as_text)
-            .map(str::to_owned)
-            .collect();
-        Ok(texts)
-    }
-
     /// What may be written down of `said`, each with nothing in it that the
     /// teller finds, by itself or with the others, and what has to wait: the
     /// first in which something may begin that is not said whole yet, and
@@ -291,7 +276,7 @@ impl Opus {
         for _ in 0..MASKS {
             let places = places(&said);
             let text = asked(&said, &places);
-            let masked = self.masks(of, &text, false).await?;
+            let masked = self.masks((of.run, of.fence), &text, false).await?;
             if masked == text {
                 at = Some(places);
                 break;
@@ -322,20 +307,26 @@ impl Opus {
         if !is_asked {
             return Ok(Some(place.first()));
         }
-        let cut = self.masks(of, &place.text, true).await?;
+        let cut = self.masks((of.run, of.fence), &place.text, true).await?;
         Ok(place.unfinished(&cut))
     }
 
-    /// `text` as the teller masks it of all the attempt was shown, as one
-    /// that is whole or was `cut` short.
-    async fn masks(&self, of: &Of, text: &str, cut: bool) -> Result<String, Refusal> {
+    /// `text` as the teller masks it of all that `attempt` of `run` was shown,
+    /// as one that is whole or was `cut` short.
+    pub(super) async fn masks(
+        &self,
+        (run, attempt): (RunId, Generation),
+        text: &str,
+        cut: bool,
+    ) -> Result<String, Refusal> {
         let mut raw = vec![Raw::Data(text.as_bytes().to_vec())];
         if cut {
             // The last goes first.
             raw.insert(0, Raw::Cut);
         }
-        let custody = self.sanctum.custody();
-        let mut masked = custody.mask(of.reader(), Source::new(Text(raw))).await?;
+        let place = self.place_of(run, Use::Look).await?;
+        let of = Reader::Attempt { run, attempt };
+        let mut masked = place.masks(of, Source::new(Text(raw))).await?;
         let mut out = Vec::with_capacity(text.len());
         while let Some(piece) = masked.masked.next().await {
             out.extend(piece?);

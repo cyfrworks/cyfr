@@ -15,7 +15,7 @@
 //! credential it is shown, `questions` what it asks its person, `children`
 //! the runs it starts, `tools` the operations it calls, `storage` the files
 //! it reaches, and `events` what it says. `aloud` is what it says where
-//! others read.
+//! others read, and `shown` what the teller looks at before a card shows it.
 
 mod aloud;
 mod children;
@@ -24,9 +24,11 @@ mod events;
 mod life;
 mod questions;
 mod secrets;
+mod shown;
 pub(crate) mod storage;
 pub(crate) mod tools;
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,11 +46,14 @@ use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
 use crate::locus::host::{Answer, Call};
 use crate::locus::read_attempt_id;
+use crate::places::{BUSY, CALL_WAITS, Place, Use};
 use crate::runs::{
     EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
 };
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
+
+use shown::{Guard, Looked, Unasked};
 
 pub use aloud::{Aloud, Spoken};
 pub(crate) use events::{MAX_EVENTS, Unsaid};
@@ -94,13 +99,16 @@ impl From<Refusal> for Gone {
 
 /// Why a call goes no further in its transaction: it has its answer, which
 /// is given once the transaction has committed, or the home could not
-/// decide it, and nothing the transaction did is kept.
-enum Halt {
+/// decide it, and nothing the transaction did is kept. One that may ask a
+/// guarded call can come to what the teller is to look at first (`shown`),
+/// and no other can.
+enum Halt<S = Infallible> {
     Answered(Answer),
     Failed(Refusal),
+    Shows(S),
 }
 
-impl From<Gone> for Halt {
+impl<S> From<Gone> for Halt<S> {
     fn from(gone: Gone) -> Self {
         match gone {
             Gone::Lost => Self::Answered(Answer::refused(LOST)),
@@ -110,13 +118,13 @@ impl From<Gone> for Halt {
     }
 }
 
-impl From<StoreError> for Halt {
+impl<S> From<StoreError> for Halt<S> {
     fn from(why: StoreError) -> Self {
         Self::Failed(why.into())
     }
 }
 
-impl From<Refusal> for Halt {
+impl<S> From<Refusal> for Halt<S> {
     fn from(why: Refusal) -> Self {
         Self::Failed(why)
     }
@@ -124,7 +132,7 @@ impl From<Refusal> for Halt {
 
 type Step<T> = Result<T, Halt>;
 
-fn answered<T>(answer: Answer) -> Step<T> {
+fn answered<T, S>(answer: Answer) -> Result<T, Halt<S>> {
     Err(Halt::Answered(answer))
 }
 
@@ -248,6 +256,7 @@ impl Of {
         &'a self,
         live: &'a Live<'t, 'x>,
         runnable: &'a Runnable,
+        looked: &'a Looked,
     ) -> Asker<'a, 't, 'x> {
         Asker {
             sanctum: &self.sanctum,
@@ -256,6 +265,8 @@ impl Of {
             person: live.attempt.person,
             fence: self.fence,
             runnable,
+            holder: live.holder,
+            looked,
         }
     }
 
@@ -300,6 +311,8 @@ struct Guarded {
     digest: Digest,
     kind: LineKind,
     facts: Vec<Fact>,
+    /// What of `kind` and `facts` its guest wrote in another spelling.
+    written: Vec<String>,
 }
 
 /// What a guarded call comes to the first time it is decided.
@@ -336,20 +349,28 @@ struct Asker<'a, 't, 'x> {
     person: PersonId,
     fence: Generation,
     runnable: &'a Runnable,
+    /// Whether its attempt was shown a credential, and what the teller has
+    /// looked at for it.
+    holder: bool,
+    looked: &'a Looked,
 }
 
 /// Asks Sanctum about one guarded call and writes down what its number has
-/// come to. A run that nobody is there to answer for ends here: its card is
-/// left for its person in the very transaction that ends it, and whatever
-/// began the tree it is of ends with it, since nothing of it goes on without
-/// the answer.
-fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Verdict, Refusal> {
+/// come to. What a card would show of an attempt that holds a credential is
+/// what the teller has looked at, or Sanctum is not asked. A run that nobody
+/// is there to answer for ends here: its card is left for its person in the
+/// very transaction that ends it, and whatever began the tree it is of ends
+/// with it, since nothing of it goes on without the answer.
+fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Verdict, Unasked> {
     let Guarded {
         ask_no,
         digest,
         kind,
         facts,
+        written,
     } = guarded;
+    let shown = || shown::text(&kind, &facts, &written);
+    by.looked.holds(by.holder, shown)?;
     let (rows, run) = (by.rows, by.run);
     let line = Line {
         by: Actor::Run {
@@ -392,8 +413,9 @@ fn decide(
     of: &Of,
     live: &Live<'_, '_>,
     runnable: &Runnable,
+    looked: &Looked,
     guarded: Guarded,
-) -> Step<(Option<Allowed>, Option<Pin>)> {
+) -> Guard<(Option<Allowed>, Option<Pin>)> {
     let ask_no = guarded.ask_no;
     let line = rows::line(&live.rows, of.run, ask_no)?;
     let standing = core::standing(line.as_ref(), guarded.digest);
@@ -407,7 +429,7 @@ fn decide(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
     );
-    match asks(tx, &of.asker(live, runnable), guarded)? {
+    match asks(tx, &of.asker(live, runnable, looked), guarded)? {
         Verdict::Allowed(allowed) => Ok((Some(allowed), None)),
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
         // Nobody said no: there is no credential to say it of.
@@ -426,16 +448,27 @@ fn once(
     of: &Of,
     live: &Live<'_, '_>,
     runnable: &Runnable,
+    looked: &Looked,
     guarded: Guarded,
-) -> Step<Allowed> {
+) -> Guard<Allowed> {
     let (ask_no, digest) = (guarded.ask_no, guarded.digest);
-    let (allowed, _) = decide(tx, of, live, runnable, guarded)?;
+    let (allowed, _) = decide(tx, of, live, runnable, looked, guarded)?;
     let Some(allowed) = allowed else {
         return answered(by_number("spent", ask_no));
     };
     let state = Asked::Spent;
     rows::decide(&live.rows, of.run, ask_no, &core::Line { digest, state })?;
     Ok(allowed)
+}
+
+/// What a call is answered that has no place at the teller: `busy` where
+/// none was free in its time.
+fn unplaced(why: &Refusal, busy: Answer) -> Answer {
+    match why.class {
+        _ if *why == BUSY => busy,
+        Class::Stale => Answer::refused(LOST),
+        _ => Answer::refused("unavailable"),
+    }
 }
 
 /// What a guest is told where its person has no credential that fits.
@@ -453,6 +486,20 @@ impl Opus {
         self.sanctum.store().write(Lane::Normal, f).await
     }
 
+    /// A place at the teller for something of `run`'s: one of those of the
+    /// person it answers to.
+    async fn place_of(&self, run: RunId, of: Use) -> Result<Place, Refusal> {
+        const NOBODYS: Refusal = Refusal::new(
+            Class::Stale,
+            Reason::new("attempt_over"),
+            "What asked for this has ended.",
+        );
+        let store = self.sanctum.store();
+        let whose = store.read(move |tx| Ok::<_, Refusal>(rows::whose(&tx.home(), run)?));
+        let whose = whose.await?.ok_or(NOBODYS)?;
+        self.place(whose, of, CALL_WAITS).await
+    }
+
     /// `f`, in a transaction of the writer: what it came to, or the answer
     /// it stopped at. Either is had only once the transaction has
     /// committed, with everything `f` wrote. Where it does not commit, or
@@ -466,6 +513,7 @@ impl Opus {
             Ok(done) => Ok(Ok(done)),
             Err(Halt::Answered(answer)) => Ok(Err(answer)),
             Err(Halt::Failed(why)) => Err(why),
+            Err(Halt::Shows(never)) => match never {},
         });
         done.await
             .unwrap_or_else(|_| Err(Answer::refused("unavailable")))

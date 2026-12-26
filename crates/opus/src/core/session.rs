@@ -108,6 +108,8 @@ impl Over {
     pub(crate) const RENEWED: Self = Self::of("renewed");
     /// It was greeted as a server of tools, and did not answer as one.
     pub(crate) const UNREADY: Self = Self::of("unready");
+    /// Its person has as many sessions masked as may be at once.
+    pub(crate) const BUSY: Self = Self::of("busy");
 
     const fn of(word: &'static str) -> Self {
         Self(Cow::Borrowed(word))
@@ -197,6 +199,7 @@ impl Over {
             "unshown" => "What it writes cannot be shown safely just now.",
             "renewed" => "What it uses of your vault was renewed.",
             "unready" => "The program did not answer as a server of tools does.",
+            "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There was no room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
             "refused:program_failed" => "It ended badly too often. Change it to try again.",
@@ -350,6 +353,7 @@ mod tests {
             Over::UNSHOWN,
             Over::RENEWED,
             Over::UNREADY,
+            Over::BUSY,
             Over::exited(Some(3)),
             Over::refused("capacity"),
             Over::refused("packs_refused"),
@@ -398,6 +402,7 @@ mod tests {
             Over::IDLE,
             Over::UNSHOWN,
             Over::RENEWED,
+            Over::BUSY,
             Over::refused("capacity"),
             Over::refused("definition"),
             Over::driver("unfit"),

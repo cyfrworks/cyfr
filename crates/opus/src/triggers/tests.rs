@@ -877,7 +877,7 @@ async fn everything_of_a_person_who_is_let_in_no_more_ends() {
     for run in &runs {
         assert_eq!(home.state(*run).await, RunState::Ended(RunEnd::Stopped));
     }
-    let unwritten = || home.among(|rows| Ok(rows::unwritten(rows)?.len()));
+    let unwritten = || home.among(|rows| Ok(rows::unwritten(rows, 9)?.len()));
     let owed = || home.among(|rows| Ok(rows::owed(rows)?.len()));
     assert_eq!((unwritten().await, owed().await), (2, 2));
 

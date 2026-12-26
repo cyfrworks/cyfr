@@ -54,7 +54,9 @@ impl Consumer for Changes {
                 (Some(grant), Some(id)) => triggers::wake(opus, tx, grant, id)?,
                 (Some(grant), None) => {
                     let rows = tx.athanor(grant);
-                    written_down(&rows)?;
+                    if written_down(&rows)? {
+                        return Ok(Reaction::More);
+                    }
                     programs::written_down(&rows)?;
                 }
                 (None, _) => {}

@@ -21,9 +21,12 @@ use prima::teller::{Recipient, RecipientKey};
 use sanctum::cards::{Allowed, LineKind};
 
 use super::egress::{NAMED, fact, unrenewed};
-use super::{Guarded, LOST, Live, Of, Step, answered, denied, once, provider, unread};
+use super::{
+    Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unplaced, unread,
+};
 use crate::locus::calls::{read_oauth_token, read_secret_get};
 use crate::locus::host::Answer;
+use crate::places::Use;
 use crate::rows::Known;
 use crate::{Opus, rows};
 
@@ -31,6 +34,7 @@ use crate::{Opus, rows};
 const ACCESS_TOKEN: &str = "access_token";
 
 /// What is asked for: a field of a need, or a provider's token.
+#[derive(Clone)]
 struct Wanted {
     callback: Callback,
     ask_no: u64,
@@ -59,7 +63,7 @@ impl Wanted {
 
     /// The need of `runnable`'s it is of. One that is only ever attached to a
     /// request shows it to nobody, and one no need has is asked of nobody.
-    fn need<'a>(&self, live: &Live<'_, '_>, runnable: &'a Runnable) -> Step<&'a Need> {
+    fn need<'a>(&self, live: &Live<'_, '_>, runnable: &'a Runnable) -> Guard<&'a Need> {
         let its = || runnable.needs.iter().filter(|need| self.is_of(need));
         if let Some(need) = its().find(|need| need.attach.is_none()) {
             return Ok(need);
@@ -75,7 +79,7 @@ impl Wanted {
     }
 
     /// Decides it in the transaction that has the attempt be a holder.
-    fn allowed(&self, tx: &WriteTx<'_>, of: &Of) -> Step<Allowed> {
+    fn allowed(&self, tx: &WriteTx<'_>, of: &Of, looked: &Looked) -> Guard<Allowed> {
         let live = of.live(tx, false)?;
         let runnable = live.runnable(of)?;
         let need = self.need(&live, &runnable)?;
@@ -91,8 +95,9 @@ impl Wanted {
                 to: of.reader(),
             },
             facts: vec![fact("Need", &need.name, false)],
+            written: vec![self.named.clone()],
         };
-        let allowed = once(tx, of, &live, &runnable, guarded)?;
+        let allowed = once(tx, of, &live, &runnable, looked, guarded)?;
         rows::holds_credential(&live.rows, of.run, of.fence)?;
         rows::posted(&live.rows, of.run, &of.post(self.callback), Known::Sent)?;
         Ok(allowed)
@@ -141,10 +146,16 @@ impl Opus {
         let Ok(keys) = endpoint.root.attempt_keys(&of.call.attempt) else {
             return Answer::refused("unavailable");
         };
+        let place = match self.place_of(of.run, Use::Ask).await {
+            Ok(place) => place,
+            Err(why) => return unplaced(&why, Answer::refused("unavailable")),
+        };
         let (at, callback, named) = (of.clone(), wanted.callback, wanted.named.clone());
-        let allowed = match self.step(move |tx| wanted.allowed(tx, &at)).await {
+        let ask_no = wanted.ask_no;
+        let allows = move |tx: &WriteTx<'_>, by: &Looked| wanted.allowed(tx, &at, by);
+        let allowed = match self.guarded(&of, allows).await {
             Ok(allowed) => allowed,
-            Err(answer) => return answer,
+            Err(stopped) => return stopped.answer(ask_no),
         };
         // Committed: from here on the attempt is one that holds it, whether
         // or not it is ever shown.
@@ -160,8 +171,7 @@ impl Opus {
                 return unrenewed(&why);
             }
         };
-        let custody = self.sanctum.custody();
-        let shown = custody.disclose(vec![allowed], to).await;
+        let shown = place.discloses(vec![allowed], to).await;
         // Sealed for one call and answered to nobody, it was shown to nobody.
         self.came(&of, post, Known::Answered).await;
         match shown {

@@ -25,4 +25,4 @@ mod url;
 pub(crate) mod usage;
 
 pub(crate) use line::{Asked, Line, Standing, standing};
-pub(crate) use url::Url;
+pub(crate) use url::{Url, authority};

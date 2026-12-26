@@ -12,7 +12,7 @@ use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
 use sanctum::authority::StandingKind;
-use sanctum::{Admitted, MacScheme, PresentedMac, Repeat, Verified};
+use sanctum::{Admitted, PresentedMac, Repeat, Verified};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -25,6 +25,7 @@ use crate::ops::{
     WebhookCreate, WebhookCreateAnswer, WebhookDelete, WebhookDeleteAnswer, WebhookList,
     WebhookListAnswer,
 };
+use crate::places::{SESSION_WAITS, Use};
 use crate::runs::{Begun, Origin, undecided};
 use crate::tables::{
     ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, LAST_DELIVERY, OpusTables, SLUG, WEBHOOK, WEBHOOK_CALLED,
@@ -422,14 +423,15 @@ impl Webhooks<'_> {
                     triggers::silence(&home, id)?;
                     return Ok(None);
                 };
-                Ok::<_, Refusal>(find(&tx.athanor(live.grant()), id)?)
+                let webhook = find(&tx.athanor(live.grant()), id)?;
+                Ok::<_, Refusal>(webhook.map(|webhook| (live.person(), webhook)))
             }
         });
         // It is never changed, so what it says now is so until it is ended.
-        let webhook = found.await?.ok_or(NOT_TAKEN)?;
+        let (whose, webhook) = found.await?.ok_or(NOT_TAKEN)?;
         let given = presented(&webhook.sent, &headers).ok_or(NOT_TAKEN)?;
-        let (custody, of) = (self.opus.sanctum.custody(), webhook.id);
-        let verified = custody.verify(of, MacScheme::HmacSha256, body.as_bytes(), &given);
+        let place = self.opus.place(whose, Use::Ask, SESSION_WAITS).await?;
+        let verified = place.verifies(webhook.id, body.as_bytes(), &given);
         let alike = |why| if undecided(&why) { why } else { NOT_TAKEN };
         let verified = verified.await.map_err(alike)?;
         // Whoever signed it is told what it lacks.
@@ -585,6 +587,8 @@ impl Webhooks<'_> {
 
 #[cfg(test)]
 mod tests {
+    use sanctum::MacScheme;
+
     use super::*;
     use crate::triggers::tests::Home;
 

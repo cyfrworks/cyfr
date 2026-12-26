@@ -92,10 +92,16 @@ arca::statements! { OpusTables;
     OWED = query "SELECT l.run_id FROM opus_live l WHERE l.kill_owed = 1 ORDER BY l.run_id";
     TOLD = update opus_live set "kill_owed = 0" where "run_id = :run_id";
     OVER = delete opus_live where "ended IS NOT NULL AND written = 1 AND kill_owed = 0 AND kept_until <= :kept_until";
-    // The ends of an athanor's runs that its own rows do not say yet.
-    UNWRITTEN = query "SELECT l.run_id, l.ended, l.refusal FROM own_opus_runs r
-        JOIN opus_live l ON l.run_id = r.run_id
-        WHERE l.ended IS NOT NULL AND l.written = 0 ORDER BY l.run_id";
+    // The ends of an athanor's runs that its own rows do not say yet. They
+    // are looked for in the home's list, which is short, and not among every
+    // run there was.
+    UNWRITTEN = query "SELECT l.run_id, l.ended, l.refusal FROM opus_live l
+        CROSS JOIN own_opus_runs r ON r.run_id = l.run_id
+        WHERE l.athanor_id = :athanor_id AND l.ended IS NOT NULL AND l.written = 0
+        ORDER BY l.run_id LIMIT :most";
+    // The end of one run, where only the home's list says it.
+    FIRST_END = query "SELECT l.run_id, l.ended, l.refusal FROM opus_live l
+        WHERE l.run_id = :run_id AND l.ended IS NOT NULL AND l.written = 0";
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open.

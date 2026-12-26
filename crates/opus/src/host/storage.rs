@@ -7,6 +7,8 @@
 //! What is decided here is whether an act is done, of what, and what its
 //! guest is told. How a file is kept is its tree's (`Tree`).
 
+use std::sync::Arc;
+
 use arca::{AthanorGrant, ScopedRead, WriteTx};
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
@@ -16,7 +18,7 @@ use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
-use super::{Gone, Guarded, Of, Step, answered, denied, once, unread};
+use super::{Gone, Guard, Guarded, Looked, Of, answered, denied, once, unread};
 use crate::core::storage::{Act, covering, may, path_of};
 use crate::locus::calls::{Stored, read_storage};
 use crate::locus::host::Answer;
@@ -182,9 +184,11 @@ impl Opus {
         let (at, act, named) = (of.clone(), stored.act, stored.path.clone());
         let contents = stored.contents.clone().unwrap_or_default();
         let bytes = contents.len() as u64;
-        let allowed = match self.step(move |tx| Self::reached(tx, &at, &stored)).await {
+        let (ask_no, stored) = (stored.ask_no, Arc::new(stored));
+        let reached = move |tx: &WriteTx<'_>, by: &Looked| Self::reached(tx, &at, &stored, by);
+        let allowed = match self.guarded(&of, reached).await {
             Ok(allowed) => allowed,
-            Err(answer) => return answer,
+            Err(stopped) => return stopped.answer(ask_no),
         };
         let Allowed {
             path,
@@ -261,7 +265,7 @@ impl Opus {
 
     /// Whether the run may do what it asks, as its manifest says and as its
     /// person answers. Its number is used up by it.
-    fn reached(tx: &WriteTx<'_>, of: &Of, stored: &Stored) -> Step<Allowed> {
+    fn reached(tx: &WriteTx<'_>, of: &Of, stored: &Stored, looked: &Looked) -> Guard<Allowed> {
         let live = of.live(tx, false)?;
         let runnable = live.runnable(of)?;
         let refused = |message: &str| {
@@ -308,9 +312,10 @@ impl Opus {
                 declared,
             },
             facts: Vec::new(),
+            written: vec![stored.path.clone()],
         };
         // Its permission carries nothing, and is used here.
-        drop(once(tx, of, &live, &runnable, guarded)?);
+        drop(once(tx, of, &live, &runnable, looked, guarded)?);
         Ok(Allowed {
             most: limits.max_response_size.min(carried(&path)),
             path,

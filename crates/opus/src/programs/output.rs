@@ -25,6 +25,7 @@ use crate::locus::backends::answer::{Ended, Reading};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::Mode;
 use crate::locus::backends::{Code, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
+use crate::places::{SESSION_WAITS, Use};
 
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
@@ -320,8 +321,9 @@ async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, O
                 is_cut: false,
             };
             let of = Reader::Session(asked.owner.of.clone());
-            let custody = pulls.opus.sanctum.custody();
-            let masked = custody.mask(of, Source::new(raw)).await;
+            let place = pulls.opus.place(live.person, Use::Stream, SESSION_WAITS);
+            let place = place.await.map_err(|_| Over::BUSY)?;
+            let masked = place.masks(of, Source::new(raw)).await;
             // What it was shown is forgotten once its session is over. A mask
             // that was begun after may know nothing of it.
             if let (Ok(masked), None) = (masked, live.over()) {

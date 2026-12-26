@@ -33,6 +33,7 @@ use crate::core::session::Over;
 use crate::locus::backends::client::{Sealing, Undone};
 use crate::locus::backends::message::{Environment, OwnerEpoch, Sync};
 use crate::locus::backends::{Code, MAX_IDLE_MS, OwnerVersion};
+use crate::places::{Place, SESSION_WAITS, Use};
 use crate::runs::undecided;
 
 /// How long the service runs a program that nobody says is still wanted.
@@ -199,8 +200,9 @@ impl Opus {
 
     async fn syncs(&self, live: &Live, owner: &Owner) -> Result<(), Unsynced> {
         let of = &owner.of;
+        let place = self.place(live.person, Use::Ask, SESSION_WAITS).await?;
         let (program, leaves) = self.is_given(live, of).await?;
-        let environment = self.sealed(of, &program, leaves).await?;
+        let environment = self.sealed(of, &program, leaves, place).await?;
         let version = OwnerVersion::from(of);
         let owner = OwnerEpoch {
             owner: version.owner,
@@ -282,6 +284,7 @@ impl Opus {
         of: &SessionOwner,
         program: &Program,
         leaves: Vec<Allowed>,
+        place: Place,
     ) -> Result<Environment, Refusal> {
         let backends = self.locus.backends()?;
         match backends.sealing(of.clone(), program.definition.sealed_as())? {
@@ -289,7 +292,7 @@ impl Opus {
             Sealing::Sealed(_) => Err(BROKEN),
             Sealing::Disclose(_) if leaves.is_empty() => Err(CORRUPT.into()),
             Sealing::Disclose(to) => {
-                let disclosed = self.sanctum.custody().disclose(leaves, to).await?;
+                let disclosed = place.discloses(leaves, to).await?;
                 Ok(Environment::disclosed(disclosed))
             }
         }

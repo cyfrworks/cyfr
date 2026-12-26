@@ -6,12 +6,20 @@
 
 #[path = "host/aloud.rs"]
 mod aloud;
+#[path = "host/attached_fetch.rs"]
+mod attached_fetch;
+#[path = "host/cards.rs"]
+mod cards;
 #[path = "host/children.rs"]
 mod children;
 #[path = "host/crash.rs"]
 mod crash;
+#[path = "host/ends.rs"]
+mod ends;
 #[path = "host/events.rs"]
 mod events;
+#[path = "host/places.rs"]
+mod places;
 #[path = "host/questions.rs"]
 mod questions;
 #[path = "host/secrets.rs"]

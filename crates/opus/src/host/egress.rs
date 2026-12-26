@@ -17,18 +17,19 @@ use prima::locus::host_api::{
 };
 use prima::net::{self, Blocked, Verdict};
 use prima::task::{BoxFuture, Token};
-use prima::teller::{RequestHead, SendLimits};
+use prima::teller::{Placement, RequestHead, SendLimits};
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::Attach;
 use sanctum::cards::{Allowed, Fact, LineKind, To};
 
 use super::{
     CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
-    standing_answer, unread,
+    standing_answer, unplaced, unread,
 };
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
 use crate::locus::{chosen, now_ms, random};
+use crate::places::Use;
 use crate::rows::Known;
 use crate::runs::UncertainPost;
 use crate::{Opus, rows};
@@ -65,7 +66,7 @@ async fn handed_over(
 /// What an attached request is admitted with.
 struct Admitted {
     allowed: Allowed,
-    placement: prima::teller::Placement,
+    placement: Placement,
     limits: prima::locus::authority::Limits,
 }
 
@@ -105,6 +106,41 @@ fn method_name(method: Method) -> &'static str {
         Method::Delete => "DELETE",
         Method::Options => "OPTIONS",
     }
+}
+
+/// Why a guest's request is refused that says itself what its connection's
+/// credential is placed in, if it does.
+fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Option<Answer> {
+    match placement {
+        Placement::Header { name, .. } => {
+            let own = headers.iter().any(|own| own.eq_ignore_ascii_case(name));
+            let message =
+                format!("Its connection sets the header {name}, and the request may not.");
+            own.then(|| Answer::guest("credential_header_refused", &message))
+        }
+        Placement::Query { name, .. } => {
+            let own = url
+                .query()
+                .is_some_and(|query| core::egress::fills(query, name));
+            let message =
+                format!("Its connection sets the parameter {name}, and the request may not.");
+            own.then(|| Answer::guest("invalid_request", &message))
+        }
+        // The path is the credential's whole: the teller sends no other.
+        Placement::Path { .. } => None,
+    }
+}
+
+/// `response`, unless it is a part of one: a credential that is echoed in it
+/// could be cut in two, and the teller finds no half.
+fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
+    if core::egress::is_a_part(response.status, &response.headers) {
+        return Err(NotSent {
+            kind: "http_error",
+            message: "The other side answered with a part, which is not passed on.".to_owned(),
+        });
+    }
+    Ok(response)
 }
 
 /// What a run is told that was started to use one credential of its person's,
@@ -227,12 +263,13 @@ impl Opus {
             return self.recheck_pin(of, ask_no, digest).await;
         }
         let (at, asked) = (of.clone(), url.clone());
-        let decided = self.step(move |tx| {
+        let written = core::authority(&request.url).to_owned();
+        let decided = self.guarded(&of, move |tx, looked| {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
-            let from = match from {
+            let from = match &from {
                 None => None,
-                Some(from) => match rows::pinned(&live.rows, at.run, &from)? {
+                Some(from) => match rows::pinned(&live.rows, at.run, from)? {
                     Some(first) => Some(first),
                     // It was answered with no request of this run's.
                     None => return answered(Answer::refused("malformed")),
@@ -251,13 +288,14 @@ impl Opus {
                     host: asked.name().to_owned(),
                 },
                 facts: vec![fact("Address", &asked.host, true)],
+                written: vec![written.clone()],
             };
-            decide(tx, &at, &live, &runnable, guarded)
+            decide(tx, &at, &live, &runnable, looked, guarded)
         });
         let held = match decided.await {
             // The permission of a request that carries nothing is used here.
             Ok((_, held)) => held,
-            Err(answer) => return answer,
+            Err(stopped) => return stopped.answer(ask_no),
         };
         // A retry after a lost answer is answered the pin it was given.
         if let Some(pin) = held.filter(|pin| pin.expires_at > now_ms()) {
@@ -332,7 +370,7 @@ impl Opus {
     /// sent by the teller with the key in the place its manifest names.
     /// Nothing is looked up before its person has allowed it, and nothing is
     /// sent for a runner that is `gone`.
-    async fn attached_fetch(&self, of: Of, request: AttachedRequest, gone: &Token) -> Answer {
+    async fn attached_fetch(&self, of: Of, mut request: AttachedRequest, gone: &Token) -> Answer {
         let call_id = request.call_id.clone();
         let named = |answer: Answer| answer.with("call_id", call_id.as_str().into());
         for (name, _) in &request.headers {
@@ -345,6 +383,9 @@ impl Opus {
                 return named(Answer::guest("invalid_request", &message));
             }
         }
+        // An answer that is asked for whole is one the teller can mask.
+        let headers = &mut request.headers;
+        headers.retain(|(name, _)| !core::egress::asks_for_a_part(name));
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
@@ -363,7 +404,9 @@ impl Opus {
         let digest = Digest::of(bound.as_bytes());
         let (at, asked) = (of.clone(), url.clone());
         let (connection, verb) = (request.connection.clone(), request.method);
-        let decided = self.step(move |tx| {
+        let own: Vec<_> = request.headers.iter().map(|it| it.0.clone()).collect();
+        let written = core::authority(&request.url).to_owned();
+        let decided = self.guarded(&of, move |tx, looked| {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
             let need = runnable.needs.iter().find(|need| need.name == connection);
@@ -374,6 +417,9 @@ impl Opus {
             };
             if live.run.connection.is_some() {
                 return answered(Answer::guest("connection_not_granted", NAMED));
+            }
+            if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
+                return answered(refused);
             }
             // Where the key may go is what its manifest names and nothing
             // more.
@@ -417,11 +463,12 @@ impl Opus {
                     fact("Credential", &need.name, false),
                     fact("Address", &asked.host, true),
                 ],
+                written: vec![written.clone()],
             };
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to
             // the home to count.
-            let allowed = once(tx, &at, &live, &runnable, guarded)?;
+            let allowed = once(tx, &at, &live, &runnable, looked, guarded)?;
             let bucket = format!("http:{}", runnable.entry);
             if !rows::take(&live.rows, at.run, &bucket, &runnable.limits, now_ms())? {
                 let message = format!("The rate for {bucket} is spent.");
@@ -440,11 +487,18 @@ impl Opus {
         // Everything before the teller is asked is bounded as any call is,
         // and a call given up here has sent nothing.
         let ready = async {
+            // Its place is there before anyone is asked: a permission is
+            // given once, and is not used up by a home that is busy.
+            let place = self.place_of(of.run, Use::Ask).await;
+            let place = place.map_err(|why| {
+                let busy = Answer::guest("rate_limited", &why.message);
+                unplaced(&why, busy)
+            })?;
             let Admitted {
                 allowed,
                 placement,
                 limits,
-            } = decided.await?;
+            } = decided.await.map_err(|stopped| stopped.answer(ask_no))?;
             // An account's token that is about to end is renewed first, which
             // sends nothing of the run's.
             let renewed = self.renewed(allowed).await;
@@ -497,10 +551,10 @@ impl Opus {
                 Ok(rows::posted(&live.rows, at.run, &post, Known::Sent)?)
             });
             still.await?;
-            Ok((allowed, attach, timeout_ms))
+            Ok((place, allowed, attach, timeout_ms))
         };
         let ready = tokio::time::timeout(CALL_WITHIN, ready).await;
-        let (allowed, attach, timeout_ms) = match ready {
+        let (place, allowed, attach, timeout_ms) = match ready {
             Ok(Ok(ready)) => ready,
             Ok(Err(answer)) => return named(answer),
             Err(_) => return named(Answer::refused("unavailable")),
@@ -513,10 +567,11 @@ impl Opus {
         // as it may take, and its body is read no longer than that.
         let within = Duration::from_millis(timeout_ms);
         let until = tokio::time::Instant::now() + within;
-        let send = self.sanctum.custody().send(allowed, attach);
+        let send = place.sends(allowed, attach);
         match handed_over(send, within, gone).await {
             Some(sent) => {
                 self.came(&of, post, Known::Answered).await;
+                let sent = sent.and_then(whole);
                 Answer::Frames {
                     call_id,
                     sent,
