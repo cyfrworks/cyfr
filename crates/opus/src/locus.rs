@@ -10,6 +10,13 @@
     expect(dead_code, reason = "no program's process is run in this release")
 )]
 pub(crate) mod backends;
+#[cfg_attr(not(test), expect(dead_code, reason = "no program session is run yet"))]
+pub(crate) mod brain;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no person's browser is driven yet")
+)]
+pub(crate) mod browser;
 pub(crate) mod builds;
 pub(crate) mod host;
 pub(crate) mod http;
@@ -18,6 +25,7 @@ pub(crate) mod http;
     expect(dead_code, reason = "no program's process is run in this release")
 )]
 pub(crate) mod logins;
+mod members;
 pub(crate) mod pool;
 
 use std::net::IpAddr;
