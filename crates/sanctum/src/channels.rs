@@ -13,14 +13,17 @@ use prima::teller::CredentialKind;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal, StandingId};
 
 use crate::Core;
+use crate::authority::StandingKind;
 use crate::entropy;
 use crate::gate::{Caller, StandingCaller};
 use crate::live::whose;
+use crate::rates::Tried;
 use crate::rows::{ChannelRow, PendingCode, StandingRow, StandingState};
+use crate::standings::{self, By, PAUSED, Turn, UNPAIRED};
 use crate::tables::Rows;
 
-/// Rises when a channel begins to wait for its code, is paired, or acts no
-/// more: whoever carries chats looks again at which there are
+/// Rises when a channel begins to wait for its code, is paired, acts no more
+/// or acts again: whoever carries chats looks again at which there are
 /// (`Channels::live`).
 pub const CHANNELS: Head = Head::new("sanctum.channel.changed");
 
@@ -28,14 +31,22 @@ pub const CHANNELS: Head = Head::new("sanctum.channel.changed");
 const CODE_MS: u64 = 600_000;
 /// How often a wrong code is sent before the pairing ends.
 const MAX_TRIES: u32 = 5;
-/// Why a standing that was just made does not act yet.
-const UNPAIRED: &str = "unpaired";
 
 /// Every reason a code pairs nothing, said alike.
 const NOT_PAIRED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("not_paired"),
     "This chat is not paired with anyone here.",
+);
+const NO_CHAT: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("channel_not_found"),
+    "There is no such chat of yours.",
+);
+const CHAT_ENDED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("channel_ended"),
+    "This chat is not paired any more.",
 );
 const NO_BOT: Refusal = Refusal::new(
     Class::NotFound,
@@ -119,19 +130,23 @@ pub(crate) fn hashed(code: &str) -> Digest {
     Digest::of(code.trim().to_ascii_uppercase().as_bytes())
 }
 
-/// Ends a standing that waits for a code that will not come, and forgets
-/// the code.
+/// Ends a chat for good, and forgets the code it may have waited for. One
+/// that has ended stays so.
 fn end(core: &Core, tx: &WriteTx<'_>, mut channel: ChannelRow) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
-    if let Some(mut standing) = rows.standing(channel.standing)? {
-        standing.state = StandingState::Revoked;
-        standing.rev += 1;
-        rows.set_standing(&standing)?;
+    if channel.code.take().is_some() {
+        rows.set_channel(&channel)?;
     }
-    channel.code = None;
-    rows.set_channel(&channel)?;
-    core.rights.end_standing(tx, channel.standing);
-    Ok(())
+    match rows.standing(channel.standing)? {
+        Some(standing) => standings::change(core, tx, standing, Turn::Revoke),
+        None => Ok(()),
+    }
+}
+
+/// Whether the standing of a channel has ended for good.
+fn ended(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<bool, Refusal> {
+    let standing = rows.standing(channel.standing)?;
+    Ok(standing.is_none_or(|row| row.state == StandingState::Revoked))
 }
 
 /// Whether a channel still waits for its code.
@@ -152,7 +167,11 @@ fn paired(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<Option<Paired>, R
         Ok(_) => Ok(Some(Paired {
             channel: standing,
             chat: chat.clone(),
-            caller: Caller::Standing(StandingCaller { standing, person }),
+            caller: Caller::Standing(StandingCaller {
+                standing,
+                person,
+                ingress: None,
+            }),
         })),
         Err(why) if why.class == Class::Unauthenticated => Ok(None),
         // Trouble of the home's own says nothing of the chat.
@@ -181,8 +200,12 @@ pub(crate) fn pair(
     let standing = StandingRow {
         id: StandingId::mint(now, drawn.standing),
         athanor,
+        kind: StandingKind::Channel,
         state: StandingState::Suspended(UNPAIRED.to_owned()),
+        effects: crate::authority::tables().effects(StandingKind::Channel),
+        signing: None,
         rev: 1,
+        made_at: now,
     };
     rows.add_standing(&standing)?;
     let expires_at = now + CODE_MS;
@@ -212,9 +235,70 @@ pub(crate) fn pair(
 /// in that person's own vault.
 pub(crate) fn bot(rows: &Rows<'_, '_>, athanor: AthanorId, bot: EntryId) -> Result<(), Refusal> {
     let entry = rows.entry(bot)?.filter(|entry| {
-        entry.athanor == athanor && entry.live && entry.kind == CredentialKind::Chat
+        entry.athanor == athanor && entry.live() && entry.kind == CredentialKind::Chat
     });
     entry.map(drop).ok_or(NO_BOT)
+}
+
+/// The chat of `athanor`'s person whose standing is `id`. Anyone else's is
+/// not found, as one that never was.
+fn theirs(rows: &Rows<'_, '_>, athanor: AthanorId, id: StandingId) -> Result<ChannelRow, Refusal> {
+    let row = rows.channel(id)?.filter(|row| row.athanor == athanor);
+    row.ok_or(NO_CHAT)
+}
+
+/// How its person has a chat, once they changed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub(crate) allow_once: bool,
+    /// Whether it does nothing until its person has it go on.
+    pub(crate) paused: bool,
+}
+
+/// Has the chat `id` allow once or not, and pauses it or has it go on. What
+/// is not said stays as it is.
+pub(crate) fn update(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    athanor: AthanorId,
+    id: StandingId,
+    allow_once: Option<bool>,
+    paused: Option<bool>,
+) -> Result<Kept, Refusal> {
+    let rows = core.rows_mut(tx);
+    let mut row = theirs(&rows, athanor, id)?;
+    if ended(&rows, &row)? {
+        return Err(CHAT_ENDED);
+    }
+    if let Some(allow_once) = allow_once {
+        row.allow_once = allow_once;
+        rows.set_channel(&row)?;
+    }
+    if let Some(paused) = paused {
+        let turn = if paused {
+            Turn::Suspend(PAUSED)
+        } else {
+            Turn::GiveBack(By::Person)
+        };
+        let standing = rows.standing(id)?.ok_or(NO_CHAT)?;
+        standings::change(core, tx, standing, turn)?;
+    }
+    let stands = rows.standing(id)?.ok_or(NO_CHAT)?.state;
+    Ok(Kept {
+        allow_once: row.allow_once,
+        paused: stands == StandingState::Suspended(PAUSED.to_owned()),
+    })
+}
+
+/// Ends the chat `id` for good.
+pub(crate) fn revoke(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    athanor: AthanorId,
+    id: StandingId,
+) -> Result<(), Refusal> {
+    let row = theirs(&core.rows(tx), athanor, id)?;
+    end(core, tx, row)
 }
 
 pub struct Channels {
@@ -281,7 +365,8 @@ impl Channels {
     /// once, and a wrong one is counted: the pairing ends with the fifth, as
     /// it does when its time is up. A chat that is somebody's already guesses
     /// at nothing by what is written there, and one that is paired anew is
-    /// carried by the channel it was paired by before no more.
+    /// carried by the channel it was paired by before no more, whether that
+    /// acts or is suspended: given back, it would carry the chat twice.
     pub async fn redeem(&self, written: &Written, code: Secret<String>) -> Result<Paired, Refusal> {
         let given = hashed(code.expose_secret());
         drop(code);
@@ -289,7 +374,18 @@ impl Channels {
         // A try that pairs nothing is counted, and the count is kept.
         let redeemed = self.core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
-            let (mut waiting, mut theirs) = (None, Vec::new());
+            let tried = Tried::code(&written);
+            if let Err(why) = core.judge.may(&rows, &tried, tx.now()) {
+                return Ok(Err(why));
+            }
+            // Whether or not a code waits, whoever guesses is counted.
+            let pairs_nothing = |known: bool| {
+                if !known {
+                    core.judge.counts(&rows, &tried, tx.now())?;
+                }
+                Ok(Err(NOT_PAIRED))
+            };
+            let (mut waiting, mut theirs, mut known) = (None, Vec::new(), false);
             for row in rows
                 .channels()?
                 .into_iter()
@@ -297,21 +393,22 @@ impl Channels {
             {
                 if pending(&rows, &row)? {
                     waiting = Some(row);
-                } else if written.is_from(&row) && paired(&rows, &row)?.is_some() {
+                } else if written.is_from(&row) && !ended(&rows, &row)? {
+                    known |= paired(&rows, &row)?.is_some();
                     theirs.push(row);
                 }
             }
             // One code of a bot is live at most.
             let waiting = waiting.and_then(|row| row.code.clone().map(|code| (row, code)));
             let Some((mut row, mut code)) = waiting else {
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             };
             if now >= code.expires_at {
                 end(&core, tx, row)?;
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             }
             if !eq_ct(given.as_bytes(), code.hash.as_bytes()) {
-                if theirs.is_empty() {
+                if !known {
                     code.tries += 1;
                     if code.tries >= MAX_TRIES {
                         end(&core, tx, row)?;
@@ -320,10 +417,10 @@ impl Channels {
                         rows.set_channel(&row)?;
                     }
                 }
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             }
-            let Some(mut standing) = rows.standing(row.standing)? else {
-                return Ok(Err(NOT_PAIRED));
+            let Some(standing) = rows.standing(row.standing)? else {
+                return pairs_nothing(known);
             };
             let Written {
                 chat,
@@ -333,9 +430,7 @@ impl Channels {
             } = written;
             (row.chat, row.user, row.code) = (Some(chat), Some(user), None);
             row.paired_by = Some(message);
-            standing.state = StandingState::Active;
-            standing.rev += 1;
-            rows.set_standing(&standing)?;
+            standings::change(&core, tx, standing, Turn::GiveBack(By::Chat))?;
             // Whoever asked for the code still stands in the home.
             let Some(paired) = paired(&rows, &row)? else {
                 return Err(NOT_PAIRED);

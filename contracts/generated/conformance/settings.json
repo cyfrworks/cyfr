@@ -48,6 +48,392 @@
           "why": "as a list of its members"
         }
       ]
+    },
+    "settings.update": {
+      "answers": {
+        "updated": {
+          "least": {
+            "updated": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "updated": {
+              "revision": 9007199254740991
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "caps": {},
+            "revision": 0
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "caps": {
+              "athanor_bytes": 9007199254740991,
+              "pairs_per_person": 1000000,
+              "seats_per_thread": 1000000,
+              "shared_threads_made": 1000000
+            },
+            "revision": 9007199254740991
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 0,
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            {
+              "athanor_bytes": 9007199254740991,
+              "pairs_per_person": 1000000,
+              "seats_per_thread": 1000000,
+              "shared_threads_made": 1000000
+            },
+            9007199254740991
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps left out"
+        },
+        {
+          "args": {
+            "caps": null,
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps null"
+        },
+        {
+          "args": {
+            "caps": {
+              "x_unknown": 1
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps with a member it does not have"
+        },
+        {
+          "args": {
+            "caps": [
+              9007199254740991,
+              1000000,
+              1000000,
+              1000000
+            ],
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps as a list of its members"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 0
+          },
+          "expect": "accepted",
+          "why": "caps athanor_bytes left out"
+        },
+        {
+          "args": {
+            "caps": {
+              "athanor_bytes": null
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps athanor_bytes null"
+        },
+        {
+          "args": {
+            "caps": {
+              "athanor_bytes": -1
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps athanor_bytes one below its least"
+        },
+        {
+          "args": {
+            "caps": {
+              "athanor_bytes": 9007199254740992
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps athanor_bytes one past its most"
+        },
+        {
+          "args": {
+            "caps": {
+              "athanor_bytes": 0.5
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps athanor_bytes a fraction"
+        },
+        {
+          "args": {
+            "caps": {
+              "athanor_bytes": "0"
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps athanor_bytes a text"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 0
+          },
+          "expect": "accepted",
+          "why": "caps pairs_per_person left out"
+        },
+        {
+          "args": {
+            "caps": {
+              "pairs_per_person": null
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps pairs_per_person null"
+        },
+        {
+          "args": {
+            "caps": {
+              "pairs_per_person": -1
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps pairs_per_person one below its least"
+        },
+        {
+          "args": {
+            "caps": {
+              "pairs_per_person": 1000001
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps pairs_per_person one past its most"
+        },
+        {
+          "args": {
+            "caps": {
+              "pairs_per_person": 0.5
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps pairs_per_person a fraction"
+        },
+        {
+          "args": {
+            "caps": {
+              "pairs_per_person": "0"
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps pairs_per_person a text"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 0
+          },
+          "expect": "accepted",
+          "why": "caps seats_per_thread left out"
+        },
+        {
+          "args": {
+            "caps": {
+              "seats_per_thread": null
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps seats_per_thread null"
+        },
+        {
+          "args": {
+            "caps": {
+              "seats_per_thread": 1
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps seats_per_thread one below its least"
+        },
+        {
+          "args": {
+            "caps": {
+              "seats_per_thread": 1000001
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps seats_per_thread one past its most"
+        },
+        {
+          "args": {
+            "caps": {
+              "seats_per_thread": 2.5
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps seats_per_thread a fraction"
+        },
+        {
+          "args": {
+            "caps": {
+              "seats_per_thread": "2"
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps seats_per_thread a text"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 0
+          },
+          "expect": "accepted",
+          "why": "caps shared_threads_made left out"
+        },
+        {
+          "args": {
+            "caps": {
+              "shared_threads_made": null
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps shared_threads_made null"
+        },
+        {
+          "args": {
+            "caps": {
+              "shared_threads_made": -1
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps shared_threads_made one below its least"
+        },
+        {
+          "args": {
+            "caps": {
+              "shared_threads_made": 1000001
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps shared_threads_made one past its most"
+        },
+        {
+          "args": {
+            "caps": {
+              "shared_threads_made": 0.5
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps shared_threads_made a fraction"
+        },
+        {
+          "args": {
+            "caps": {
+              "shared_threads_made": "0"
+            },
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps shared_threads_made a text"
+        },
+        {
+          "args": {
+            "caps": "x",
+            "revision": 0
+          },
+          "expect": "refused",
+          "why": "caps a text"
+        },
+        {
+          "args": {
+            "caps": {}
+          },
+          "expect": "refused",
+          "why": "revision left out"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": null
+          },
+          "expect": "refused",
+          "why": "revision null"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": -1
+          },
+          "expect": "refused",
+          "why": "revision one below its least"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "revision one past its most"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": 0.5
+          },
+          "expect": "refused",
+          "why": "revision a fraction"
+        },
+        {
+          "args": {
+            "caps": {},
+            "revision": "0"
+          },
+          "expect": "refused",
+          "why": "revision a text"
+        }
+      ]
     }
   },
   "streams": {}

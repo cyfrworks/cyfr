@@ -1,0 +1,1078 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A person's devices: how each is let in, signs in for them, opens a
+//! session in the browser beside it, and is let in no more.
+//!
+//! A device says hello over its own channel and signs this home's sign-in
+//! request with its key. One whose account comes to the home with it is let
+//! in at once. Any other waits for its person, who answers it from a session
+//! of theirs. One that is let in has a certificate, and proves its key on
+//! every connection. What it may do ends in the commit that ends the device.
+
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use arca::{Head, Lane, WallTime, WriteTx};
+use ed25519_dalek::SigningKey;
+use prima::digest::Digest;
+use prima::identity::grammar::Home;
+use prima::identity::sign_in::{DeviceAnswer, Request};
+use prima::identity::{Key, State};
+use prima::json;
+use prima::secret::Secret;
+use prima::task::Token;
+use prima::{
+    AthanorId, Class, Ingress, OpDecl, Operation, PersonId, Reason, Refusal, SessionId, Stage,
+};
+
+use crate::cards::{Also, Arguments};
+use crate::device::Id;
+use crate::device::cert::{Certificate, Held, Terms};
+use crate::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
+use crate::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
+use crate::device::wire::{Admission, Hello, Standing};
+use crate::gate::{Going, PersonCaller};
+use crate::live::whose;
+use crate::ops::{PairingReadmit, PairingRemove};
+use crate::people::{
+    Arrival, Curves, Drawn, NewSession, draw, end_session, end_sessions_where, held_of, keep,
+    known_by, reading, sign_in_at, ticket_known_by,
+};
+use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
+use crate::tables::{Rows, RowsMut};
+use crate::{Admitted, Core, entropy};
+
+/// Rises when a device asks to be let in, is answered, or is let in no more.
+/// Whoever holds the channel of one that waits asks again whether it is let
+/// in (`Devices::settled`).
+pub const DEVICES: Head = Head::new("sanctum.device.changed");
+
+/// How long a certificate is good for.
+const CERTIFICATE_MS: u64 = 60 * 60 * 1_000;
+/// How far the home's clock may be behind a certificate's beginning.
+const TOLERANCE_MS: u64 = 60_000;
+/// What the name a home has for a device begins with. The rest is the id of
+/// the device's key.
+const CLIENT: &str = "pcl_";
+
+/// Every reason a device is not let in over its channel, said alike: the
+/// home does not know it, it waits, it was removed, it is someone else's, or
+/// it did not prove its key.
+const NOT_LET_IN: Refusal = Refusal::new(
+    Class::Unauthenticated,
+    Reason::new("device_not_let_in"),
+    "This CYFR does not let this device in.",
+);
+/// Said to a device that proved its key and is let in: it asks for another
+/// certificate (`Devices::renew`), and nothing else of it is wrong.
+const RENEW: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("certificate_not_good"),
+    "This device's certificate is to be renewed.",
+);
+/// The same reasons as a person is told them of a device they name.
+pub(crate) const NO_DEVICE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("device_not_found"),
+    "There is no such device of yours.",
+);
+const NOT_UNLOCKED: Refusal = Refusal::new(
+    Class::Unauthenticated,
+    Reason::new("ticket_refused"),
+    "That did not unlock CYFR here. Unlock it on your device again.",
+);
+const UNPROVEN: Refusal = Refusal::new(
+    Class::Unauthenticated,
+    Reason::new("proof_refused"),
+    "Your device did not prove its key. Try again.",
+);
+const NO_DEVICE_CALLS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("not_a_device"),
+    "Only a device of yours can do this.",
+);
+/// Nobody can say which key let the device in.
+const NO_SIGNER: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("nobody_signed_in"),
+    "Sign in to answer for a device.",
+);
+/// Something of the home's own that no document can say.
+const UNWRITABLE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("device_document_unwritable"),
+    "Something went wrong.",
+);
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the home calls the device of the key `kid`.
+fn client_of(kid: &Digest) -> Result<Id, Refusal> {
+    Id::parse(&format!("{CLIENT}{}", kid.hex())).ok_or(UNWRITABLE)
+}
+
+/// The key of the device the home calls `client`.
+fn kid_of(client: &Id) -> Option<Digest> {
+    let hex = client.as_str().strip_prefix(CLIENT)?;
+    Digest::parse(&format!("sha256:{hex}")).ok()
+}
+
+/// The public half of the device key `kid`, where the account lists it as a
+/// device's.
+pub(crate) fn key_of(account: &State, kid: &Digest) -> Option<[u8; 32]> {
+    match account.key(kid)? {
+        Key::Device { public } => Some(*public),
+        Key::Passkey { .. } => None,
+    }
+}
+
+/// The key this opening of the home signs its certificates with. It is drawn
+/// when the first is signed and kept nowhere else: no copy of the home's
+/// rows says one, and after the home has opened again a device renews its
+/// certificate by the key it has.
+#[derive(Default)]
+pub(crate) struct Installation(OnceLock<SigningKey>);
+
+impl Installation {
+    fn key(&self) -> Result<&SigningKey, Refusal> {
+        if let Some(key) = self.0.get() {
+            return Ok(key);
+        }
+        let mut drawn = entropy::bytes()?;
+        let key = SigningKey::from_bytes(&drawn);
+        drawn.fill(0);
+        Ok(self.0.get_or_init(|| key))
+    }
+}
+
+/// One connection of a device that proved its key under its certificate. It
+/// is no right by itself: whoever holds one ends what they do for it when it
+/// ends.
+#[derive(Clone)]
+pub struct Connection {
+    pub(crate) kid: Digest,
+    key: [u8; 32],
+    /// Where the device reached the home.
+    home: Home,
+    pub(crate) going: Arc<Going>,
+}
+
+impl Connection {
+    /// A connection of the device whose key is `key` at `home`, which ends by
+    /// itself at `until`.
+    pub(crate) fn of(key: [u8; 32], home: Home, until: WallTime) -> Self {
+        Self {
+            kid: Key::Device { public: key }.kid(),
+            key,
+            home,
+            going: Arc::new(Going::until(until)),
+        }
+    }
+
+    /// When it ends by itself: with the certificate it stands under.
+    pub fn expires_at(&self) -> WallTime {
+        self.going.expires_at()
+    }
+
+    /// Cancelled once the device is let in no more, or its channel closed.
+    pub fn revoked(&self) -> &Token {
+        &self.going.revoked
+    }
+
+    /// Where the device reached the home: what it signs is signed there.
+    pub(crate) fn home(&self) -> &Home {
+        &self.home
+    }
+
+    fn binding(&self, athanor: AthanorId) -> Result<Binding, Refusal> {
+        binding(&self.home, athanor, &self.kid, self.key)
+    }
+
+    /// Whether `session` is one this device unlocked where it is now.
+    fn unlocked(&self, session: &SessionRow) -> bool {
+        session.device == Some(self.kid) && session.address == self.home.as_str()
+    }
+}
+
+fn binding(
+    home: &Home,
+    athanor: AthanorId,
+    kid: &Digest,
+    key: [u8; 32],
+) -> Result<Binding, Refusal> {
+    Ok(Binding {
+        home: home.clone(),
+        athanor: Id::parse(&athanor.to_string()).ok_or(UNWRITABLE)?,
+        client_id: client_of(kid)?,
+        device_key: key,
+    })
+}
+
+/// The connections that go on, for whoever ends a device to end them.
+#[derive(Default)]
+pub(crate) struct Connections(Mutex<Vec<Connection>>);
+
+impl Connections {
+    /// Keeps `connection` until its certificate's end, by the commit of the
+    /// `tx` that let the device in: a later one that ends the device finds
+    /// it.
+    fn begin(self: &Arc<Self>, tx: &WriteTx<'_>, connection: Connection) {
+        let (connections, now) = (self.clone(), tx.now());
+        tx.after_commit(move || {
+            let mut held = lock(&connections.0);
+            held.retain(|it| !it.going.is_over(now));
+            held.push(connection);
+        });
+    }
+
+    /// Whether `connection` was the last of its device at its address, now
+    /// that it is over.
+    fn close(&self, connection: &Connection) -> bool {
+        connection.going.over.cancel();
+        let mut held = lock(&self.0);
+        held.retain(|it| !Arc::ptr_eq(&it.going, &connection.going));
+        !held
+            .iter()
+            .any(|it| it.kid == connection.kid && it.home == connection.home)
+    }
+
+    /// Ends every connection of the device `kid`, by the commit of `tx`.
+    fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest) {
+        let connections = self.clone();
+        tx.after_commit(move || {
+            lock(&connections.0).retain(|it| {
+                if it.kid == kid {
+                    it.going.over.cancel();
+                }
+                it.kid != kid
+            });
+        });
+    }
+}
+
+/// A ticket that waits for the browser, and whose session it begins.
+struct Ticketed {
+    ticket: Ticket,
+    session: SessionId,
+    person: PersonId,
+    connection: Connection,
+}
+
+/// What of an unlock waits for its next step: the last challenge and the
+/// last ticket of each device. Both are gone once they are answered, and
+/// when the home closes: a device whose step finds nothing begins again.
+/// What a home keeps of a ticket is its digest.
+///
+/// Each step is made in a transaction that writes, and there is one of those
+/// at a time. So a lock finds either what waits, and ends that, or the
+/// session it began.
+#[derive(Default)]
+pub(crate) struct Unlocking(Mutex<Steps>);
+
+#[derive(Default)]
+struct Steps {
+    challenges: Vec<(Digest, Challenge)>,
+    tickets: Vec<Ticketed>,
+}
+
+impl Unlocking {
+    /// Keeps `challenge`, in the place of any other of the device `kid`.
+    fn asks(&self, kid: Digest, challenge: Challenge) {
+        let mut steps = lock(&self.0);
+        steps.challenges.retain(|(of, _)| *of != kid);
+        steps.challenges.push((kid, challenge));
+    }
+
+    /// The challenge the device `kid` was given, which waits no more.
+    fn asked(&self, kid: Digest) -> Option<Challenge> {
+        let mut steps = lock(&self.0);
+        let at = steps.challenges.iter().position(|(of, _)| *of == kid)?;
+        Some(steps.challenges.remove(at).1)
+    }
+
+    /// Keeps `ticketed`, in the place of any other of its device.
+    fn tickets(&self, ticketed: Ticketed) {
+        let mut steps = lock(&self.0);
+        let kid = ticketed.connection.kid;
+        steps.tickets.retain(|it| it.connection.kid != kid);
+        steps.tickets.push(ticketed);
+    }
+
+    /// What the ticket of this digest is of, which is a ticket no more.
+    fn redeemed(&self, posted: &Digest, now: u64) -> Option<Ticketed> {
+        let mut steps = lock(&self.0);
+        // Every one is compared, so that how long it takes says nothing of
+        // which one it was.
+        let mut found = None;
+        for (at, it) in steps.tickets.iter().enumerate() {
+            if it.ticket.redeem(posted, now) != Err(Unredeemed::UnknownTicket) {
+                found = Some(at);
+            }
+        }
+        let ticketed = steps.tickets.remove(found?);
+        let is_good = ticketed.ticket.redeem(posted, now).is_ok();
+        is_good.then_some(ticketed)
+    }
+
+    /// Forgets every step of the device `kid` that `is` of.
+    fn forget(&self, kid: Digest, is: impl Fn(Option<&Id>) -> bool) {
+        let mut steps = lock(&self.0);
+        steps
+            .challenges
+            .retain(|(of, challenge)| *of != kid || !is(challenge.session()));
+        steps.tickets.retain(|it| {
+            let session = Id::parse(&it.session.to_string());
+            it.connection.kid != kid || !is(session.as_ref())
+        });
+    }
+}
+
+/// Whether `kid` is a device of `person`'s that is let in.
+pub(crate) fn stands(rows: &Rows<'_, '_>, kid: Digest, person: PersonId) -> Kept<bool> {
+    Ok(rows.device(&kid)?.is_some_and(|row| {
+        row.kid == kid && row.person == person && row.state == DeviceState::Admitted
+    }))
+}
+
+/// Lets `device` in no more, in `tx`: its certificate is gone, and so are
+/// its sessions with what was opened in them, its connections and whatever
+/// it had begun to unlock.
+fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), Refusal> {
+    let (rows, kid) = (core.rows_mut(tx), device.kid);
+    (device.certificate, device.signer) = (None, None);
+    (device.state, device.at) = (DeviceState::Removed, tx.now().0);
+    rows.set_device(&device)?;
+    end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
+    core.connections.end(tx, kid);
+    core.unlocking.forget(kid, |_| true);
+    rows.signal(DEVICES);
+    Ok(())
+}
+
+/// Ends every device of `person` that waits or is let in and that `ends`
+/// says.
+pub(crate) fn end_where(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    person: PersonId,
+    ends: impl Fn(&DeviceRow) -> bool,
+) -> Result<(), Refusal> {
+    for device in core.rows(tx).devices_of(person)? {
+        if device.state != DeviceState::Removed && ends(&device) {
+            end(core, tx, device)?;
+        }
+    }
+    Ok(())
+}
+
+/// Lets `device` in, on the word of whoever signed with `signer`, and issues
+/// its certificate.
+fn admit(
+    core: &Core,
+    rows: &RowsMut<'_, '_>,
+    person: &PersonRow,
+    device: &mut DeviceRow,
+    (signer, home): (Digest, &Home),
+    now: u64,
+) -> Result<Certificate, Refusal> {
+    device.signer = Some(signer);
+    (device.state, device.at) = (DeviceState::Admitted, now);
+    rows.signal(DEVICES);
+    certify(core, rows, person, device, home, now)
+}
+
+/// Issues `device`, which is let in, a certificate good at `home`, in the
+/// place of the one it had. A key its account does not list has none.
+fn certify(
+    core: &Core,
+    rows: &RowsMut<'_, '_>,
+    person: &PersonRow,
+    device: &mut DeviceRow,
+    home: &Home,
+    now: u64,
+) -> Result<Certificate, Refusal> {
+    let account = held_of(person)?;
+    key_of(&account, &device.kid).ok_or(NOT_LET_IN)?;
+    let athanor = rows.athanor_of(person.id)?.ok_or(NOT_LET_IN)?;
+    let terms = Terms {
+        kid: device.kid,
+        client_id: client_of(&device.kid)?,
+        identifier: account.identifier,
+        head: account.head,
+        athanor: Id::parse(&athanor.id.to_string()).ok_or(UNWRITABLE)?,
+        audience: home.clone(),
+        not_before: now,
+        expires_at: now + CERTIFICATE_MS,
+    };
+    let issued = terms.issue(core.installation.key()?);
+    let certificate = issued.map_err(|_| UNWRITABLE)?;
+    device.certificate = Some(json::write(&certificate.to_json()));
+    rows.set_device(device)?;
+    Ok(certificate)
+}
+
+/// The certificate `device` has, if it is good at `home` now.
+fn good_at(
+    core: &Core,
+    device: &DeviceRow,
+    home: &Home,
+    now: u64,
+) -> Result<Option<Certificate>, Refusal> {
+    let Some(kept) = &device.certificate else {
+        return Ok(None);
+    };
+    let value = json::read(kept.as_bytes()).ok();
+    let certificate = value.and_then(|value| Certificate::read(&value).ok());
+    let corrupt = arca::StoreError::Corrupt {
+        statement: "DEVICE",
+    };
+    let certificate = certificate.ok_or(corrupt)?;
+    let held = Held {
+        home,
+        head: certificate.terms().head,
+        now,
+        tolerance_ms: TOLERANCE_MS,
+    };
+    let installation = core.installation.key()?.verifying_key().to_bytes();
+    let is_good = certificate.verify(&installation, &held).is_ok();
+    Ok(is_good.then_some(certificate))
+}
+
+/// The key that signs for whoever makes `call`, and the address they are at:
+/// the one that opened their session, or their device's own.
+fn signs_for<O: Operation>(
+    rows: &Rows<'_, '_>,
+    call: &Admitted<O>,
+) -> Result<(Digest, Home), Refusal> {
+    if let Some(device) = call.device() {
+        return Ok((device.kid, device.home.clone()));
+    }
+    let session = call.session().ok_or(NO_SIGNER)?;
+    let session = rows.session(session.id())?.ok_or(NO_SIGNER)?;
+    let home = Home::parse(&session.address).ok_or(NO_SIGNER)?;
+    Ok((session.signer, home))
+}
+
+/// `person`'s device that they name `named`, as it stands where `state` is
+/// what it has to be. One that is anyone else's, or stands otherwise, is
+/// there no more than one nobody has.
+fn named(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    named: &str,
+    state: DeviceState,
+) -> Result<DeviceRow, Refusal> {
+    let kid = Digest::parse(named).map_err(|_| NO_DEVICE)?;
+    let device = rows.device(&kid)?;
+    let theirs = device.filter(|row| row.person == person && row.state == state);
+    theirs.ok_or(NO_DEVICE)
+}
+
+/// The same for one that is to be let in, whose account still lists its key.
+fn listed(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    device: &str,
+    state: DeviceState,
+) -> Result<(PersonRow, DeviceRow), Refusal> {
+    let device = named(rows, person, device, state)?;
+    let person = rows.person(person)?.ok_or(NO_DEVICE)?;
+    key_of(&held_of(&person)?, &device.kid).ok_or(NO_DEVICE)?;
+    Ok((person, device))
+}
+
+/// Lets in, for `call`, the device its person names `device`, which stands
+/// as `from`.
+pub(crate) fn lets_in<O: Operation>(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    call: &Admitted<O>,
+    device: &str,
+    from: DeviceState,
+) -> Result<(), Refusal> {
+    let rows = core.rows_mut(tx);
+    let (signer, home) = signs_for(&rows, call)?;
+    let (person, mut device) = listed(&rows, call.person(), device, from)?;
+    let signed = (signer, &home);
+    admit(core, &rows, &person, &mut device, signed, tx.now().0).map(drop)
+}
+
+/// Lets in no more the device `person` names `device`, which stands as
+/// `from`.
+pub(crate) fn lets_go(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    person: PersonId,
+    device: &str,
+    from: DeviceState,
+) -> Result<(), Refusal> {
+    let device = named(&core.rows(tx), person, device, from)?;
+    end(core, tx, device)
+}
+
+/// Whether the device `person` names `device` stands as `state`, for a call
+/// that is made again.
+pub(crate) fn is(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    device: &str,
+    state: DeviceState,
+) -> Result<bool, Refusal> {
+    match named(rows, person, device, state) {
+        Ok(_) => Ok(true),
+        Err(why) if why == NO_DEVICE => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
+/// What a confirmation shows of the device it is for: what the device calls
+/// itself, beside the id of its key. Nothing for any other operation, and
+/// nobody is asked to sign for a device there is none of.
+pub(crate) fn confirming(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    let device = asked.get("device").and_then(json::Value::as_text);
+    let device = device.unwrap_or_default();
+    let found = if decl.name == PairingReadmit::NAME {
+        listed(rows, person, device, DeviceState::Removed).map(|(_, device)| device)
+    } else if decl.name == PairingRemove::NAME {
+        named(rows, person, device, DeviceState::Admitted)
+    } else {
+        return Ok(Vec::new());
+    };
+    let found = found.map_err(|why| why.at(Stage::Fresh))?;
+    Ok(vec![Also {
+        name: "name",
+        label: "Name",
+        value: found.name,
+    }])
+}
+
+/// The challenge that begins an unlock by the device that makes `call`. It
+/// names the session to be, and waits for the device's proof.
+pub(crate) fn begins<O: Operation>(
+    core: &Core,
+    call: &Admitted<O>,
+    athanor: AthanorId,
+    now: u64,
+) -> Result<Challenge, Refusal> {
+    let device = call.device().ok_or(NO_DEVICE_CALLS)?;
+    let session = SessionId::mint(now, entropy::bytes()?);
+    let purpose = Purpose::Unlock {
+        session: Id::parse(&session.to_string()).ok_or(UNWRITABLE)?,
+    };
+    let nonce = entropy::bytes::<NONCE_BYTES>()?;
+    let challenge = Challenge::issue(device.binding(athanor)?, purpose, nonce, now);
+    core.unlocking.asks(device.kid, challenge.clone());
+    Ok(challenge)
+}
+
+/// The ticket for the challenge `proof` answers, which waits no more
+/// whether or not it does: what the device is told, which alone spells it.
+pub(crate) fn proves<O: Operation>(
+    core: &Core,
+    call: &Admitted<O>,
+    proof: &Proof,
+    now: u64,
+) -> Result<json::Value, Refusal> {
+    let device = call.device().ok_or(NO_DEVICE_CALLS)?;
+    let asked = core.unlocking.asked(device.kid);
+    proof.verify(asked.as_ref(), now).map_err(|_| UNPROVEN)?;
+    let session = asked.as_ref().and_then(Challenge::session);
+    let session = session.ok_or(UNPROVEN)?.clone();
+    let id = SessionId::parse(session.as_str()).map_err(|_| UNWRITABLE)?;
+    let (ticket, said) = Ticket::issue(entropy::bytes::<TICKET_BYTES>()?, session, now);
+    core.unlocking.tickets(Ticketed {
+        ticket,
+        session: id,
+        person: call.person(),
+        connection: device.clone(),
+    });
+    Ok(said)
+}
+
+/// Locks the session `proof` names, if the device that makes `call` signed
+/// it and unlocked that session: the session ends, and so does whatever
+/// would have begun it. Any other session is let be, and the device is not
+/// told that there is one.
+pub(crate) fn locks<O: Operation>(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    call: &Admitted<O>,
+    athanor: AthanorId,
+    proof: &Proof,
+) -> Result<(), Refusal> {
+    let device = call.device().ok_or(NO_DEVICE_CALLS)?;
+    let session = proof.challenge().session().ok_or(UNPROVEN)?.clone();
+    let held = Challenge::lock(device.binding(athanor)?, session.clone());
+    proof
+        .verify(Some(&held), tx.now().0)
+        .map_err(|_| UNPROVEN)?;
+    core.unlocking.forget(device.kid, |it| it == Some(&session));
+    let Ok(id) = SessionId::parse(session.as_str()) else {
+        return Ok(());
+    };
+    match core.rows(tx).session(id)? {
+        Some(row) if device.unlocked(&row) && !row.ended => end_session(core, tx, row),
+        _ => Ok(()),
+    }
+}
+
+/// A device that said hello, until it answers what it is to sign. Whoever
+/// has its channel keeps this, so that the answer is of that very channel.
+#[must_use]
+pub struct Asking {
+    kid: Digest,
+    account: String,
+    name: String,
+    /// The hash of the invitation's code it brought.
+    invitation: Option<Digest>,
+    request: Request,
+    home: Home,
+    ingress: Ingress,
+}
+
+impl Asking {
+    /// What the device signs to say who it is.
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+}
+
+/// A device that proved its key and waits for its person's answer, for
+/// whoever has its channel.
+#[must_use]
+pub struct Waits {
+    kid: Digest,
+    person: PersonId,
+    home: Home,
+    ingress: Ingress,
+}
+
+/// A device that is to prove its key, by the one challenge it was given. A
+/// proof takes it, so each is tried once.
+#[must_use]
+pub struct Proving {
+    kid: Digest,
+    account: String,
+    challenge: Challenge,
+    /// What it connects under. None for one that asks for another.
+    certificate: Option<Box<Certificate>>,
+    home: Home,
+    ingress: Ingress,
+}
+
+impl Proving {
+    pub fn challenge(&self) -> &Challenge {
+        &self.challenge
+    }
+}
+
+/// A device that is let in, on its channel.
+pub struct LetIn {
+    /// Its person, by this connection.
+    pub caller: PersonCaller,
+    /// The certificate it was issued. None for one that connected under its
+    /// own.
+    pub certificate: Option<Box<Certificate>>,
+    pub standing: Standing,
+}
+
+/// What a hello came to.
+#[must_use]
+pub enum Greeted {
+    LetIn(Box<LetIn>),
+    /// Its person is asked. It is not let in until they say so.
+    Waits(Waits),
+}
+
+/// Begins the connection of `device`, which `tx` lets in, until
+/// `certificate` ends.
+fn connected(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    device: &DeviceRow,
+    (certificate, is_new): (Certificate, bool),
+    (home, ingress): (&Home, Ingress),
+) -> Result<LetIn, Refusal> {
+    let person = core.rows(tx).person(device.person)?.ok_or(NOT_LET_IN)?;
+    let key = key_of(&held_of(&person)?, &device.kid).ok_or(NOT_LET_IN)?;
+    let terms = certificate.terms();
+    let standing = Standing {
+        client_id: terms.client_id.clone(),
+        athanor: terms.athanor.clone(),
+        expires_at: terms.expires_at,
+    };
+    let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    core.connections.begin(tx, connection.clone());
+    Ok(LetIn {
+        caller: PersonCaller {
+            person: device.person,
+            ingress,
+            session: None,
+            device: Some(connection),
+            frame: None,
+        },
+        certificate: is_new.then(|| Box::new(certificate)),
+        standing,
+    })
+}
+
+/// The device `kid`, if it is let in and so is its person, with them.
+fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Refusal> {
+    let device = rows.device(&kid)?;
+    let device = device.filter(|row| row.state == DeviceState::Admitted);
+    let device = device.ok_or(NOT_LET_IN)?;
+    whose(rows, device.person, None).map_err(|why| match why.class {
+        Class::Unauthenticated => NOT_LET_IN,
+        _ => why,
+    })?;
+    let person = rows.person(device.person)?.ok_or(NOT_LET_IN)?;
+    Ok((person, device))
+}
+
+/// A person's devices, for whoever has their channels and for the page that
+/// takes a ticket.
+///
+/// A device that is not let in is refused by one refusal, whatever the
+/// reason. One whose certificate is not good is refused as `Class::Stale`
+/// once it has proven its key, and renews. An account whose directory could
+/// not be read is refused as `Class::Unavailable`.
+pub struct Devices {
+    core: Arc<Core>,
+}
+
+impl Devices {
+    pub(crate) fn new(core: Arc<Core>) -> Self {
+        Self { core }
+    }
+
+    /// Takes the hello of a device the home has no certificate of, and asks
+    /// it to sign in at `origin`, where it reached the home. The home keeps
+    /// no setup token: the first account it meets is let in, whatever it
+    /// brings, by a device as by a browser.
+    pub fn hello(&self, origin: &str, ingress: Ingress, hello: Hello) -> Result<Asking, Refusal> {
+        let request = sign_in_at(&self.core, origin)?;
+        let invitation = match &hello.admission {
+            Some(Admission::Invitation(code)) => Some(known_by(code)),
+            Some(Admission::Setup(_)) | None => None,
+        };
+        Ok(Asking {
+            kid: hello.kid,
+            account: hello.identifier.to_string(),
+            name: hello.display_name,
+            invitation,
+            home: request.audience.clone(),
+            request,
+            ingress,
+        })
+    }
+
+    /// Takes the device's answer to what it was asked to sign. Whoever
+    /// begins here with it is let in as they would be at a browser, and
+    /// their device with them, on the word of its own key. The device of
+    /// someone the home knows waits for them, unless it is let in already:
+    /// then it has another certificate.
+    pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
+        let core = &self.core;
+        let reading = reading(core, &asking.account, &asking.home).await?;
+        let now = core.store.now().0;
+        let (request, home) = (&asking.request, &asking.home);
+        let signer = answer.verify(request, &reading.state, home, now, &Curves);
+        let is_its = signer.is_ok_and(|key| key.kid() == asking.kid);
+        if !is_its {
+            return Err(NOT_LET_IN);
+        }
+        let arrival = Arrival {
+            account: asking.account.clone(),
+            reading,
+            signer: asking.kid,
+            invitation: asking.invitation,
+            ids: [entropy::bytes()?, entropy::bytes()?],
+        };
+        let held = core.clone();
+        let greeted = core.store.write(Lane::Normal, move |tx| {
+            let (id, begins) = arrival.lets_in(&held, tx)?;
+            let (rows, now) = (held.rows_mut(tx), tx.now());
+            let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
+            let at = (&asking.home, asking.ingress);
+            let known = rows.device(&asking.kid)?;
+            let is_new = known.is_none();
+            let mut device = known.unwrap_or(DeviceRow {
+                kid: asking.kid,
+                person: id,
+                name: String::new(),
+                certificate: None,
+                signer: None,
+                state: DeviceState::Waiting,
+                at: now.0,
+            });
+            if device.person != id || device.state == DeviceState::Removed {
+                return Err(NOT_LET_IN);
+            }
+            device.name = asking.name;
+            if is_new {
+                rows.add_device(&device)?;
+            }
+            let issued = match device.state {
+                DeviceState::Admitted => certify(&held, &rows, &person, &mut device, at.0, now.0)?,
+                _ if begins => {
+                    let signed = (device.kid, at.0);
+                    admit(&held, &rows, &person, &mut device, signed, now.0)?
+                }
+                _ => {
+                    rows.set_device(&device)?;
+                    rows.signal(DEVICES);
+                    return Ok(Greeted::Waits(Waits {
+                        kid: device.kid,
+                        person: id,
+                        home: asking.home,
+                        ingress: asking.ingress,
+                    }));
+                }
+            };
+            let let_in = connected(&held, tx, &device, (issued, true), at)?;
+            Ok(Greeted::LetIn(Box::new(let_in)))
+        });
+        greeted.await
+    }
+
+    /// Whether the person of a device that waits has answered it: it is let
+    /// in, or none while it waits still. One they refused is refused.
+    pub async fn settled(&self, waits: &Waits) -> Result<Option<LetIn>, Refusal> {
+        let core = self.core.clone();
+        let (kid, of) = (waits.kid, waits.person);
+        let (home, ingress) = (waits.home.clone(), waits.ingress);
+        let settled = self.core.store.write(Lane::Control, move |tx| {
+            let (rows, now) = (core.rows_mut(tx), tx.now());
+            let waits = |row: DeviceRow| row.person == of && row.state == DeviceState::Waiting;
+            if rows.device(&kid)?.is_some_and(waits) {
+                return Ok(None);
+            }
+            let (person, mut device) = let_in(&rows, kid)?;
+            if person.id != of {
+                return Err(NOT_LET_IN);
+            }
+            // The one its person's answer issued is good where they were.
+            let issued = match good_at(&core, &device, &home, now.0)? {
+                Some(certificate) => certificate,
+                None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
+            };
+            let at = (&home, ingress);
+            connected(&core, tx, &device, (issued, true), at).map(Some)
+        });
+        settled.await
+    }
+
+    /// Asks the device the home calls `client` to prove its key, to connect
+    /// at `origin` under `certificate`.
+    pub async fn connect(
+        &self,
+        origin: &str,
+        ingress: Ingress,
+        client: &Id,
+        certificate: Certificate,
+    ) -> Result<Proving, Refusal> {
+        let certificate = Some(Box::new(certificate));
+        self.asks(origin, ingress, client, certificate).await
+    }
+
+    /// Asks the same device to prove its key for another certificate. The
+    /// one it has proves nothing, and is not asked for.
+    pub async fn renew(
+        &self,
+        origin: &str,
+        ingress: Ingress,
+        client: &Id,
+    ) -> Result<Proving, Refusal> {
+        self.asks(origin, ingress, client, None).await
+    }
+
+    async fn asks(
+        &self,
+        origin: &str,
+        ingress: Ingress,
+        client: &Id,
+        certificate: Option<Box<Certificate>>,
+    ) -> Result<Proving, Refusal> {
+        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
+        let kid = kid_of(client).ok_or(NOT_LET_IN)?;
+        let is_its = |it: &Certificate| it.terms().kid == kid && it.terms().client_id == *client;
+        if !certificate.as_deref().is_none_or(is_its) {
+            return Err(NOT_LET_IN);
+        }
+        let core = self.core.clone();
+        let (account, bound) = {
+            let home = home.clone();
+            let found = self.core.store.read(move |tx| {
+                let rows = core.rows(tx);
+                let (person, device) = let_in(&rows, kid)?;
+                let athanor = rows.athanor_of(person.id)?.ok_or(NOT_LET_IN)?;
+                let key = key_of(&held_of(&person)?, &device.kid).ok_or(NOT_LET_IN)?;
+                Ok::<_, Refusal>((person.account, binding(&home, athanor.id, &kid, key)?))
+            });
+            found.await?
+        };
+        let purpose = match certificate {
+            Some(_) => Purpose::Connect,
+            None => Purpose::Renew,
+        };
+        let now = self.core.store.now().0;
+        let nonce = entropy::bytes::<NONCE_BYTES>()?;
+        Ok(Proving {
+            kid,
+            account,
+            challenge: Challenge::issue(bound, purpose, nonce, now),
+            certificate,
+            home,
+            ingress,
+        })
+    }
+
+    /// Lets a device in that proved its key. Its account is read again
+    /// first, so a device whose own key is gone from it, or the key that let
+    /// it in, is let in no more. The certificate it connects under is the
+    /// one the home last issued it.
+    pub async fn proven(&self, proving: Proving, proof: &Proof) -> Result<LetIn, Refusal> {
+        let core = &self.core;
+        let now = core.store.now().0;
+        let proven = proof.verify(Some(&proving.challenge), now);
+        proven.map_err(|_| NOT_LET_IN)?;
+        let reading = reading(core, &proving.account, &proving.home).await?;
+        let held = core.clone();
+        // It takes nothing on: the reading and a certificate replace the
+        // ones before them. So a depleted home lets a device in too, by
+        // which its person takes away what fills it.
+        let let_in = core.store.write(Lane::Control, move |tx| {
+            let (rows, now) = (held.rows_mut(tx), tx.now());
+            let (person, _) = self::let_in(&rows, proving.kid)?;
+            keep(&held, tx, person.id, &reading)?;
+            let (person, mut device) = self::let_in(&rows, proving.kid)?;
+            let home = &proving.home;
+            let certificate = match proving.certificate {
+                Some(given) => {
+                    let good = good_at(&held, &device, home, now.0)?;
+                    let good = good.filter(|good| *good == *given);
+                    (good.ok_or(RENEW)?, false)
+                }
+                None => {
+                    let issued = certify(&held, &rows, &person, &mut device, home, now.0)?;
+                    (issued, true)
+                }
+            };
+            let at = (home, proving.ingress);
+            connected(&held, tx, &device, certificate, at)
+        });
+        let_in.await
+    }
+
+    /// Begins the session a device unlocked, for the browser at `origin`
+    /// that posts its `ticket`. A ticket is good once, at the address the
+    /// device reached the home at.
+    pub async fn redeem(
+        &self,
+        ticket: &Secret<String>,
+        origin: &str,
+        ingress: Ingress,
+    ) -> Result<NewSession, Refusal> {
+        let home = Home::parse(origin).ok_or(NOT_UNLOCKED)?;
+        let posted = ticket_known_by(ticket).ok_or(NOT_UNLOCKED)?;
+        let Drawn { said, hash } = draw()?;
+        let core = self.core.clone();
+        let opened = self.core.store.write(Lane::Normal, move |tx| {
+            let (rows, now) = (core.rows_mut(tx), tx.now());
+            let found = core.unlocking.redeemed(&posted, now.0);
+            let ticketed = found.ok_or(NOT_UNLOCKED)?;
+            let Ticketed {
+                session,
+                person,
+                connection,
+                ..
+            } = ticketed;
+            let is_in = match let_in(&rows, connection.kid) {
+                Ok((owner, _)) => owner.id == person,
+                Err(why) if why == NOT_LET_IN => false,
+                Err(why) => return Err(why),
+            };
+            if !is_in || connection.home != home || connection.going.is_over(now) {
+                return Err(NOT_UNLOCKED);
+            }
+            // Those of the device whose time has come are over.
+            end_sessions_where(&core, tx, person, |it| {
+                connection.unlocked(it) && it.expires_at <= now.0
+            })?;
+            let ends = now.0 + SESSION_LIFETIME_MS;
+            let row = SessionRow {
+                id: session,
+                token: hash,
+                person,
+                address: home.as_str().to_owned(),
+                signer: connection.kid,
+                ingress,
+                device: Some(connection.kid),
+                opened_at: now.0,
+                expires_at: ends.min(connection.expires_at().0),
+                ended: false,
+            };
+            rows.add_session(&row)?;
+            let (sessions, expires_at) = (core.sessions.clone(), WallTime(row.expires_at));
+            tx.after_commit(move || sessions.begin(row.id, expires_at));
+            Ok(expires_at)
+        });
+        Ok(NewSession {
+            expires_at: opened.await?,
+            token: Secret::new(said),
+        })
+    }
+
+    /// Says that the device of `caller` is still there: the sessions it
+    /// unlocked go on, and never past its certificate. Whoever has its
+    /// channel says so every `device::unlock::REFRESH_INTERVAL_MS`. A
+    /// session whose time has come is over, and a device that is let in no
+    /// more is refused.
+    pub async fn refresh(&self, caller: &PersonCaller) -> Result<(), Refusal> {
+        let device = caller.device().ok_or(NOT_LET_IN)?.clone();
+        let (core, person) = (self.core.clone(), caller.person());
+        // It takes nothing on, so a depleted home does it too.
+        let refreshed = self.core.store.write(Lane::Control, move |tx| {
+            let (rows, now) = (core.rows_mut(tx), tx.now());
+            if device.going.is_over(now) || !stands(&rows, device.kid, person)? {
+                return Err(NOT_LET_IN);
+            }
+            let until = (now.0 + SESSION_LIFETIME_MS).min(device.expires_at().0);
+            for mut session in rows.sessions_of(person)? {
+                let ends = session.expires_at;
+                if device.unlocked(&session) && now.0 < ends && ends < until {
+                    session.expires_at = until;
+                    rows.set_session(&session)?;
+                    let (ends, until) = (WallTime(ends), WallTime(until));
+                    core.sessions.extend(tx, session.id, ends, until);
+                }
+            }
+            Ok(())
+        });
+        refreshed.await
+    }
+
+    /// Says that the channel of `caller`'s device closed. With the last of
+    /// a device's channels at an address, the sessions it unlocked there end.
+    pub async fn closed(&self, caller: &PersonCaller) -> Result<(), Refusal> {
+        let Some(device) = caller.device().cloned() else {
+            return Ok(());
+        };
+        let (core, person) = (self.core.clone(), caller.person());
+        let closed = self.core.store.write(Lane::Control, move |tx| {
+            if core.connections.close(&device) {
+                core.unlocking.forget(device.kid, |_| true);
+                end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
+            }
+            Ok(())
+        });
+        closed.await
+    }
+}

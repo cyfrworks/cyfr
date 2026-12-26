@@ -420,7 +420,11 @@ impl Bot {
                     self.greets(&paired);
                     return Ok(());
                 }
-                Err(why) if may_pass(why.class) => return Err(BridgeError::Unavailable),
+                // Whoever guesses too often holds up nobody else's messages:
+                // what they wrote pairs nothing, and does not come again.
+                Err(why) if why.class != Class::RateLimited && may_pass(why.class) => {
+                    return Err(BridgeError::Unavailable);
+                }
                 Err(_) => {}
             }
         }
@@ -472,8 +476,11 @@ impl Bot {
             ..RawCall::of(args)?
         };
         let gate = self.home.sanctum.gate();
-        let answer = gate.dispatch(caller, OpName::declared(name), call).await;
-        answer.map_err(|why| why.refusal().clone())
+        let answered = gate.dispatch(caller, OpName::declared(name), call).await;
+        match answered {
+            Ok(answered) => Ok(answered.answer),
+            Err(why) => Err(why.refusal().clone()),
+        }
     }
 
     /// What its person wrote: a stop, or something for their Aqua.
@@ -602,6 +609,8 @@ impl Attached {
         let address = self.0.site.egress.pick(host, addresses);
         let address = address.ok_or(BridgeError::Unavailable)?;
         let attach = Attach {
+            // A chat's leave is for its channel, and names no one request.
+            line: allowed.line(),
             head: RequestHead {
                 method,
                 url,
@@ -609,6 +618,7 @@ impl Attached {
             },
             address: (address, port).into(),
             placement,
+            field: None,
             limits: LIMITS,
             body,
         };

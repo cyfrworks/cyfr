@@ -165,9 +165,10 @@ async fn tool(
     let name = name.ok_or(NOT_OFFERED)?;
     let empty = || RawValue::from_string("{}".to_owned()).ok();
     let args = arguments.or_else(empty).ok_or(NO_ARGUMENTS)?;
-    let answer = gate
+    let answered = gate
         .dispatch(caller, name, RawCall::new(args.into()))
         .await?;
+    let answer = answered.answer;
     Ok(Came::Tool {
         content: [Text {
             r#type: "text",

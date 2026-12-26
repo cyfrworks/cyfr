@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The door: which accounts the home lets in, who administers it, and what
+//! ends when someone is let in no more.
+//!
+//! An administrator keeps the door, the invitations and the home's
+//! settings, and erases what someone who was removed left behind. None of
+//! it opens anyone's athanor: whoever administers a home is handed no grant
+//! and no seat by doing so.
+
+use std::sync::Arc;
+
+use arca::{OutboxRecord, Tx, WriteTx};
+use prima::digest::Digest;
+use prima::identity::Identifier;
+use prima::{Class, Operation, PersonId, Reason, Refusal, Revision};
+
+use crate::events::{ATHANOR_PURGING, StandingChange, StandingChanged, standing_changed};
+use crate::gate::NOWHERE;
+use crate::people::{Drawn, draw};
+use crate::purge::RETENTION_MS;
+use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
+use crate::tables::RowsMut;
+use crate::{Admitted, Core, Repeat, deck, entropy, frames, shared_threads, shares, standings};
+
+/// How long an invitation waits for whoever it is for.
+pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
+const NOT_AN_ACCOUNT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("not_an_account"),
+    "That is no account.",
+);
+/// An account the home has not met, and one that is not what the change is
+/// for, said alike.
+const NO_PERSON: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("person_not_found"),
+    "There is nobody of that account here.",
+);
+const LAST_ADMINISTRATOR: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("last_administrator"),
+    "This CYFR keeps one administrator at least. Make someone else one first.",
+);
+const ERASING: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("athanor_erasing"),
+    "What they kept here is being erased. Let them in once that is done.",
+);
+const NOT_REMOVED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("athanor_not_archived"),
+    "Remove them from this CYFR first.",
+);
+const KEPT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("athanor_kept"),
+    "What someone left here is kept for 30 days before it can be erased.",
+);
+const NO_INVITATION: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("invitation_not_found"),
+    "There is no such invitation.",
+);
+
+/// The account `text` names, in its one spelling.
+fn account(text: &str) -> Result<String, Refusal> {
+    let identifier = Identifier::parse(text).ok_or(NOT_AN_ACCOUNT)?;
+    Ok(identifier.to_string())
+}
+
+/// The caller of a call that administers the home, if they still do in
+/// `tx`: their right is read again there, and so is that they administer.
+/// Whoever does not is told what anyone is of what is not there.
+pub(crate) fn administrator<'x, O: Operation>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    call: &Admitted<O>,
+) -> Result<PersonRow, Refusal> {
+    drop(call.enter(tx)?);
+    let row = core.rows(tx).person(call.person())?;
+    row.filter(|row| row.admitted && row.administrator)
+        .ok_or(NOWHERE)
+}
+
+/// The same for a call that is made again under its key.
+pub(crate) fn administrator_again<'x, O: Operation>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    call: &Repeat<O>,
+) -> Result<PersonRow, Refusal> {
+    call.stands(tx)?;
+    let row = core.rows(tx).person(call.person())?;
+    row.filter(|row| row.admitted && row.administrator)
+        .ok_or(NOWHERE)
+}
+
+/// Writes the rule of the door for `account`, in the place of any before.
+fn rule(
+    rows: &RowsMut<'_, '_>,
+    account: &str,
+    door: Door,
+    by: PersonId,
+    at: u64,
+) -> Result<(), Refusal> {
+    let row = DoorRow {
+        id: account.to_owned(),
+        door,
+        by,
+        at,
+    };
+    Ok(rows.put_door(&row)?)
+}
+
+/// Lets `named` in: it comes in when it next signs in. Someone the home had
+/// removed is let in again, and their athanor opens as it was. Nothing that
+/// ended when they left comes back.
+pub(crate) fn allow(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    by: PersonId,
+    named: &str,
+) -> Result<(String, Option<PersonId>), Refusal> {
+    let (rows, now, named) = (core.rows_mut(tx), tx.now().0, account(named)?);
+    let known = rows.person_of(&named)?;
+    if let Some(mut person) = known.clone().filter(|row| !row.admitted) {
+        if let Some(mut athanor) = rows.athanor_of(person.id)? {
+            match athanor.state {
+                AthanorState::Purging => return Err(ERASING),
+                AthanorState::Archived | AthanorState::Live => {
+                    (athanor.state, athanor.archived_at) = (AthanorState::Live, None);
+                    athanor.rev += 1;
+                    rows.set_athanor(&athanor)?;
+                }
+            }
+        }
+        person.admitted = true;
+        person.rev += 1;
+        rows.set_person(&person)?;
+    }
+    rule(&rows, &named, Door::Allow, by, now)?;
+    Ok((named, known.map(|row| row.id)))
+}
+
+/// Whether the home would be left with nobody to administer it once
+/// `person` did not.
+fn is_last(rows: &RowsMut<'_, '_>, person: &PersonRow) -> Result<bool, Refusal> {
+    let administers = person.admitted && person.administrator;
+    Ok(administers && rows.administrators()? <= 1)
+}
+
+/// Lets `named` in no more. One commit ends everything they had here:
+/// `depart` says what. An account the home has not met is kept out from now
+/// on.
+pub(crate) fn deny(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    by: PersonId,
+    named: &str,
+) -> Result<(String, Option<PersonId>), Refusal> {
+    let (rows, now, named) = (core.rows_mut(tx), tx.now().0, account(named)?);
+    let known = rows.person_of(&named)?;
+    if let Some(person) = &known {
+        if is_last(&rows, person)? {
+            return Err(LAST_ADMINISTRATOR);
+        }
+        if person.admitted {
+            depart(core, tx, person.id)?;
+        }
+    }
+    rule(&rows, &named, Door::Deny, by, now)?;
+    Ok((named, known.map(|row| row.id)))
+}
+
+/// Ends, in the caller's transaction, everything `person` had in the home:
+/// their sessions with the frames opened in them, their devices, their
+/// seats, their open cards and their shares, and suspends every standing of
+/// theirs. A pair they were of closes, and so does a group left empty.
+/// Their athanor is archived and stays as it is, unread. What they said in
+/// shared threads stays there.
+pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result<(), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    let Some(mut person) = rows.person(id)? else {
+        return Ok(());
+    };
+    person.admitted = false;
+    person.administrator = false;
+    person.rev += 1;
+    rows.set_person(&person)?;
+    crate::people::end_sessions(core, tx, id)?;
+    crate::devices::end_where(core, tx, id, |_| true)?;
+    // Their seats go before what they opened by them does.
+    shared_threads::unseat_everywhere(core, tx, id)?;
+    frames::end_of_person(&rows, id)?;
+    if let Some(mut athanor) = rows.athanor_of(id)? {
+        for mut card in rows.cards_waiting(athanor.id)? {
+            card.state = CardState::Withdrawn;
+            deck::close(&rows, &mut card)?;
+        }
+        shares::revoke_all(core, tx, athanor.id)?;
+        standings::suspend_all(core, tx, athanor.id, standings::PERSON_DENIED)?;
+        if athanor.state == AthanorState::Live {
+            athanor.state = AthanorState::Archived;
+            athanor.archived_at = Some(now);
+        }
+        athanor.rev += 1;
+        rows.set_athanor(&athanor)?;
+    }
+    let changed = StandingChanged {
+        person: id,
+        standing: None,
+        change: StandingChange::Suspended,
+    };
+    standing_changed(&rows, changed);
+    // Whatever they opened or started is told once this has committed.
+    core.rights.end_person(tx, id);
+    Ok(())
+}
+
+/// Makes the person of `named` an administrator, or one no more. The home
+/// keeps one at least.
+pub(crate) fn administers(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    named: &str,
+    administers: bool,
+) -> Result<(String, PersonId), Refusal> {
+    let (rows, named) = (core.rows_mut(tx), account(named)?);
+    let person = rows.person_of(&named)?.filter(|row| row.admitted);
+    let mut person = person.ok_or(NO_PERSON)?;
+    if !administers && is_last(&rows, &person)? {
+        return Err(LAST_ADMINISTRATOR);
+    }
+    if person.administrator != administers {
+        person.administrator = administers;
+        // What they were admitted to before stands on the row as it was.
+        person.rev += 1;
+        rows.set_person(&person)?;
+        if !administers {
+            core.rights.end_person(tx, person.id);
+        }
+    }
+    Ok((named, person.id))
+}
+
+/// An invitation, and the code that is said once.
+pub(crate) struct Invited {
+    pub(crate) id: String,
+    pub(crate) code: String,
+    pub(crate) expires_at: u64,
+}
+
+/// Invites whoever `label` is: the code lets one account in, once, until
+/// its time. The home keeps its hash.
+pub(crate) fn invite(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    by: PersonId,
+    label: &str,
+) -> Result<Invited, Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    let named = Digest::of(&entropy::bytes::<16>()?).to_string();
+    let named = named.rsplit(':').next().unwrap_or_default();
+    let id = format!("inv_{}", &named[..named.len().min(32)]);
+    let Drawn { said: code, hash } = draw()?;
+    let expires_at = now + INVITATION_MS;
+    let door = Door::Invitation {
+        token: hash,
+        label: label.to_owned(),
+        expires_at,
+    };
+    rows.put_door(&DoorRow {
+        id: id.clone(),
+        door,
+        by,
+        at: now,
+    })?;
+    Ok(Invited {
+        id,
+        code,
+        expires_at,
+    })
+}
+
+/// Takes back an invitation nobody has used. One that was used, one whose
+/// time is up and one that never was are not there alike.
+pub(crate) fn uninvite(core: &Core, tx: &WriteTx<'_>, id: &str) -> Result<(), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    let waits = |row: &DoorRow| matches!(&row.door, Door::Invitation { expires_at, .. } if now < *expires_at);
+    let invited = rows.door(id)?.filter(waits).ok_or(NO_INVITATION)?;
+    Ok(rows.drop_door(&invited.id)?)
+}
+
+/// Begins erasing what the person of `named` left behind: they were
+/// removed, and their athanor has been archived for as long as the home
+/// keeps one. Every domain deletes what it keeps there, unread, and Sanctum
+/// the athanor last.
+pub(crate) fn erase(core: &Core, tx: &WriteTx<'_>, named: &str) -> Result<String, Refusal> {
+    let (rows, named) = (core.rows_mut(tx), account(named)?);
+    let person = rows.person_of(&named)?.ok_or(NO_PERSON)?;
+    let athanor = rows.athanor_of(person.id)?.ok_or(NO_PERSON)?;
+    let archived = !person.admitted && athanor.state == AthanorState::Archived;
+    if !archived {
+        return Err(NOT_REMOVED);
+    }
+    let kept_until = athanor
+        .archived_at
+        .map(|at| at.saturating_add(RETENTION_MS));
+    if kept_until.is_none_or(|until| tx.now().0 < until) {
+        return Err(KEPT);
+    }
+    let erasing = AthanorRow {
+        state: AthanorState::Purging,
+        rev: athanor.rev + 1,
+        ..athanor
+    };
+    rows.set_athanor(&erasing)?;
+    let record = OutboxRecord {
+        kind: ATHANOR_PURGING,
+        source_id: erasing.id.to_string(),
+        source_revision: Revision(erasing.rev),
+        payload: serde_json::Value::Null,
+    };
+    rows.emit(erasing.id, record)?;
+    Ok(named)
+}

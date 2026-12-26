@@ -92,6 +92,93 @@
           "why": "label a number"
         }
       ]
+    },
+    "invitation.revoke": {
+      "answers": {
+        "revoked": {
+          "least": {
+            "revoked": {
+              "invitation": "a"
+            }
+          },
+          "most": {
+            "revoked": {
+              "invitation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "invitation": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "invitation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "invitation": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "invitation left out"
+        },
+        {
+          "args": {
+            "invitation": null
+          },
+          "expect": "refused",
+          "why": "invitation null"
+        },
+        {
+          "args": {
+            "invitation": ""
+          },
+          "expect": "refused",
+          "why": "invitation empty"
+        },
+        {
+          "args": {
+            "invitation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "invitation one character past its most"
+        },
+        {
+          "args": {
+            "invitation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "invitation at its most"
+        },
+        {
+          "args": {
+            "invitation": 1
+          },
+          "expect": "refused",
+          "why": "invitation a number"
+        }
+      ]
     }
   },
   "streams": {}

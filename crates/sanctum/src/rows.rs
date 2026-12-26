@@ -3,15 +3,22 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
+use std::fmt;
+
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::teller::CredentialKind;
+use prima::entry::EntryKind;
+use prima::op::Effect;
+use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, StandingId,
+    AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, ShareId,
+    SharedThreadId, StandingId,
 };
+use serde::{Deserialize, Serialize};
 
+use crate::authority::StandingKind;
 use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 
@@ -33,14 +40,105 @@ pub(crate) struct PersonRow {
     pub(crate) read_at: u64,
 }
 
+/// Where an athanor stands. One that is archived opens again when its
+/// person is let in again, and one that is being erased never does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AthanorState {
+    Live,
+    Archived,
+    Purging,
+}
+
 /// A person's one athanor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AthanorRow {
     pub(crate) id: AthanorId,
     pub(crate) person: PersonId,
     pub(crate) name: String,
-    pub(crate) live: bool,
+    pub(crate) state: AthanorState,
     pub(crate) rev: u64,
+    /// When it was last archived.
+    pub(crate) archived_at: Option<u64>,
+}
+
+impl AthanorRow {
+    pub(crate) fn live(&self) -> bool {
+        self.state == AthanorState::Live
+    }
+}
+
+/// Which of the two a shared thread is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThreadKind {
+    Group,
+    /// Of two people, who have one between them.
+    Pair,
+}
+
+/// Where a shared thread stands. One nobody sits in is closed, and one that
+/// is being erased opens no more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThreadState {
+    Open,
+    Closed,
+    Purging,
+}
+
+/// One shared thread: a place people sit in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedThreadRow {
+    pub(crate) id: SharedThreadId,
+    pub(crate) kind: ThreadKind,
+    pub(crate) title: String,
+    /// The two a pair is of, the lesser id first.
+    pub(crate) pair_of: Option<(PersonId, PersonId)>,
+    pub(crate) creator: PersonId,
+    pub(crate) state: ThreadState,
+    /// Rises whenever someone is seated: another audience.
+    pub(crate) audience_rev: u64,
+    /// Rises whenever who sits there changes.
+    pub(crate) rev: u64,
+    pub(crate) closed_at: Option<u64>,
+    /// The key of its creator's call that made it, if that had one.
+    pub(crate) made_under: Option<String>,
+}
+
+/// One person's seat in one shared thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeatRow {
+    pub(crate) thread: SharedThreadId,
+    pub(crate) person: PersonId,
+    /// Whether what is said there reaches their Aqua.
+    pub(crate) aqua_listens: bool,
+    /// Whether they put the thread away, for themselves alone.
+    pub(crate) archived: bool,
+    pub(crate) seated_at: u64,
+}
+
+/// What the door keeps of one account or one invitation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Door {
+    /// The account may come in.
+    Allow,
+    /// The account may not.
+    Deny,
+    /// Whoever brings the code this is the hash of may come in, once,
+    /// until then.
+    Invitation {
+        token: Digest,
+        label: String,
+        expires_at: u64,
+    },
+}
+
+/// One row of the door. A rule's id is its account, and an invitation's is
+/// its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DoorRow {
+    pub(crate) id: String,
+    pub(crate) door: Door,
+    pub(crate) by: PersonId,
+    pub(crate) at: u64,
 }
 
 /// One signed-in session. The token itself is nowhere.
@@ -54,8 +152,34 @@ pub(crate) struct SessionRow {
     /// The account key that signed it in.
     pub(crate) signer: Digest,
     pub(crate) ingress: Ingress,
+    /// The device that unlocked it, and locks it.
+    pub(crate) device: Option<Digest>,
+    pub(crate) opened_at: u64,
     pub(crate) expires_at: u64,
     pub(crate) ended: bool,
+}
+
+/// Where a device stands with its person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceState {
+    /// It asked to be let in, and waits for its person.
+    Waiting,
+    Admitted,
+    Removed,
+}
+
+/// One device of one person, by the id of its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeviceRow {
+    pub(crate) kid: Digest,
+    pub(crate) person: PersonId,
+    pub(crate) name: String,
+    /// The certificate the home issued it. None until it is let in.
+    pub(crate) certificate: Option<String>,
+    /// The account key that let it in.
+    pub(crate) signer: Option<Digest>,
+    pub(crate) state: DeviceState,
+    pub(crate) at: u64,
 }
 
 /// Whether a standing acts.
@@ -67,13 +191,40 @@ pub(crate) enum StandingState {
     Revoked,
 }
 
-/// What acts for a person who is not there. In this home: a paired chat.
+impl StandingState {
+    /// What `contracts/authority.json` calls it.
+    pub(crate) const fn word(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended(_) => "suspended",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
+/// What acts for a person who is not there: a key, a paired chat, a
+/// schedule, a webhook or a feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StandingRow {
     pub(crate) id: StandingId,
     pub(crate) athanor: AthanorId,
+    pub(crate) kind: StandingKind,
     pub(crate) state: StandingState,
+    /// The effects it may have at most, of those its kind may.
+    pub(crate) effects: Vec<Effect>,
+    /// The credential whose secret signs what is sent to it.
+    pub(crate) signing: Option<EntryId>,
     pub(crate) rev: u64,
+    pub(crate) made_at: u64,
+}
+
+/// A key that acts as its person. The token itself is nowhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ApiKeyRow {
+    pub(crate) standing: StandingId,
+    pub(crate) athanor: AthanorId,
+    pub(crate) token: Digest,
+    pub(crate) label: String,
 }
 
 /// A pairing code that waits to be sent. Only its hash is kept.
@@ -101,6 +252,47 @@ pub(crate) struct ChannelRow {
     pub(crate) code: Option<PendingCode>,
 }
 
+/// Where a credential stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryState {
+    Live,
+    /// A restore suspended it, until its person gives it back.
+    Suspended,
+    Revoked,
+    /// Its person is at the provider's page: it holds no tokens yet.
+    Authorizing,
+}
+
+/// A grant that waits for its person to come back from the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingGrant {
+    /// Of what they come back with.
+    pub(crate) hash: Digest,
+    /// What the teller sealed for this attempt.
+    pub(crate) attempt: Envelope,
+    pub(crate) asked: AskedGrant,
+    pub(crate) expires_at: u64,
+}
+
+/// What an account is to be once its person has allowed it, as they signed
+/// for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AskedGrant {
+    /// The client's credential whose binding the attempt is sealed under.
+    pub(crate) client: EntryId,
+    pub(crate) client_revision: u64,
+    /// Which revision of the account its tokens are.
+    pub(crate) revision: u64,
+    pub(crate) name: String,
+    pub(crate) provider: String,
+    pub(crate) destination: Destination,
+    pub(crate) oauth: OauthBinding,
+    pub(crate) scopes: Vec<String>,
+    /// Where the provider sends its person back to.
+    pub(crate) redirect_uri: String,
+}
+
 /// What is known of a credential. Its secret is in its envelopes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EntryRow {
@@ -108,9 +300,137 @@ pub(crate) struct EntryRow {
     pub(crate) athanor: AthanorId,
     pub(crate) name: String,
     pub(crate) kind: CredentialKind,
+    /// Who it is an account or a key at, where its person said.
+    pub(crate) provider: Option<String>,
     pub(crate) destination: Destination,
     pub(crate) disclosable: bool,
+    /// Whether it is offered first where several fit.
+    pub(crate) preferred: bool,
+    pub(crate) state: EntryState,
+    pub(crate) revision: u64,
+    /// For an account and a client: the client's own name at the provider,
+    /// and where tokens are traded.
+    pub(crate) oauth: Option<OauthBinding>,
+    /// For a client: the page its provider asks a person's leave on.
+    pub(crate) sign_in_url: Option<String>,
+    /// What it was granted, and until when its token is good.
+    pub(crate) scopes: Vec<String>,
+    pub(crate) expires_at: Option<u64>,
+    pub(crate) grant: Option<PendingGrant>,
+}
+
+impl EntryRow {
+    /// Whether it may be attached now.
+    pub(crate) fn live(&self) -> bool {
+        self.state == EntryState::Live
+    }
+}
+
+/// What one share is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Subject {
+    Entry(EntryId),
+    Tincture(EntryRef),
+    Reagent(EntryRef),
+}
+
+impl Subject {
+    /// What `text` names, or none where it is no name of anything that is
+    /// shared.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        if let Ok(entry) = EntryId::parse(text) {
+            return Some(Self::Entry(entry));
+        }
+        let entry = EntryRef::parse(text).ok()?;
+        Some(match entry.kind {
+            EntryKind::Tincture => Self::Tincture(entry),
+            EntryKind::Reagent => Self::Reagent(entry),
+        })
+    }
+
+    /// Whether what this names holds `other`: the very same thing, or the
+    /// tincture or the reagent that `other` is one version of.
+    pub(crate) fn holds(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Tincture(all), Self::Tincture(one))
+            | (Self::Reagent(all), Self::Reagent(one)) => {
+                all == one || (all.version().is_none() && *all == one.unversioned())
+            }
+            _ => self == other,
+        }
+    }
+}
+
+impl fmt::Display for Subject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Entry(entry) => entry.fmt(f),
+            Self::Tincture(entry) | Self::Reagent(entry) => entry.fmt(f),
+        }
+    }
+}
+
+/// Whom a share is with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Audience {
+    Person(PersonId),
+    /// Whoever sits in the thread at each use.
+    Thread(SharedThreadId),
+    /// Everyone the home lets in.
+    Everyone,
+}
+
+/// One owner's leave for others to use one thing of theirs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShareRow {
+    pub(crate) id: ShareId,
+    /// The owner's.
+    pub(crate) athanor: AthanorId,
+    pub(crate) subject: Subject,
+    pub(crate) audience: Audience,
+    /// The most uses a day by each person, and by everyone together. None
+    /// is no cap, and nothing is used under one of zero.
+    pub(crate) cap_each: Option<u64>,
+    pub(crate) cap_all: Option<u64>,
     pub(crate) live: bool,
+    pub(crate) made_at: u64,
+}
+
+/// How often one person used one share on one day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShareUse {
+    pub(crate) share: ShareId,
+    pub(crate) person: PersonId,
+    /// The day, counted from the epoch.
+    pub(crate) day: u64,
+    pub(crate) uses: u64,
+}
+
+/// That a field of a credential was disclosed to one attempt or session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DisclosureRow {
+    pub(crate) athanor: AthanorId,
+    /// Who may read it, as its owner names them.
+    pub(crate) recipient: String,
+    pub(crate) entry: EntryId,
+    pub(crate) revision: u64,
+    pub(crate) field: String,
+    pub(crate) at: u64,
+}
+
+/// How often a caller did one kind of thing since `began_at`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RateRow {
+    pub(crate) caller: String,
+    pub(crate) bucket: String,
+    pub(crate) began_at: u64,
+    pub(crate) count: u64,
+}
+
+/// How the home is set up, as JSON, and how often that changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SettingsRow {
+    pub(crate) settings: String,
     pub(crate) revision: u64,
 }
 
@@ -118,7 +438,13 @@ pub(crate) struct EntryRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardKind {
     Line,
+    /// What a reagent asks leave for itself.
+    Ask,
+    /// What a tincture's app asks to do as its person.
+    FrameRequest,
     Fresh,
+    /// What a restore suspended, for its person to look over.
+    RestoreChecklist,
 }
 
 /// Where a card stands.
@@ -154,6 +480,13 @@ pub(crate) struct CardRow {
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,
+    /// The call a frame asked for, as it is made once it is approved.
+    pub(crate) stored_call: Option<String>,
+    /// The frame that asked, which the card ends with.
+    pub(crate) frame: Option<FrameId>,
+    /// Where a line would speak, and how its audience stood when it asked.
+    pub(crate) thread: Option<SharedThreadId>,
+    pub(crate) audience_rev: Option<u64>,
     pub(crate) revision: u64,
     pub(crate) state: CardState,
     pub(crate) verdict: Option<Verdict>,
@@ -193,12 +526,27 @@ impl CardEvent {
 /// A standing answer to one kind of line by one caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AnswerRow {
+    /// What its person names it by to take it back.
+    pub(crate) id: String,
     pub(crate) athanor: AthanorId,
-    /// The manifest of the code that asks.
-    pub(crate) caller: Digest,
+    /// The manifest of the code that asks. None for an answer to any
+    /// caller.
+    pub(crate) caller: Option<Digest>,
+    /// Exactly what it answers: the line as its card kept it.
     pub(crate) line: String,
+    /// Which of the lines it is.
+    pub(crate) kind: String,
     pub(crate) allow: bool,
     pub(crate) entry: Option<EntryId>,
+    pub(crate) share: Option<ShareId>,
+    /// For what is said aloud: where, and to which audience.
+    pub(crate) thread: Option<SharedThreadId>,
+    pub(crate) audience_rev: Option<u64>,
+    /// How the credential it names stood when it was given.
+    pub(crate) bound: Option<Digest>,
+    /// Who asks, and what it is about, as its person reads them.
+    pub(crate) named: String,
+    pub(crate) about: String,
     pub(crate) until: Option<u64>,
 }
 
@@ -212,6 +560,8 @@ pub(crate) struct FrameRow {
     pub(crate) entry: EntryRef,
     pub(crate) manifest: Digest,
     pub(crate) binding: FrameBinding,
+    /// The share it is a visit by. None for a frame of its person's own.
+    pub(crate) share: Option<ShareId>,
     pub(crate) expires_at: u64,
     pub(crate) open: bool,
 }

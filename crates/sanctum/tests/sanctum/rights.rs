@@ -11,14 +11,14 @@ use arca::{Lane, ScopedRead};
 use prima::op::{Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass};
 use prima::task::{BoxFuture, Token};
 use prima::{
-    Catalog, Class, GateRejection, Generation, OpDecl, OpName, Operation, PersonId, Plane, Reason,
-    Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId, Stream, ThreadRef, TurnId,
+    Catalog, Class, Generation, OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId,
+    ScopeId, ScopeSet, SharedThreadId, Stage, StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::ops::{SystemCards, VaultPut};
 use sanctum::testing::{self, AllowGate, Decisions, Fences, Parts, Rights, Signatures, people};
 use sanctum::{
-    Admitted, CallKey, Caller, Event, Grant, Items, RawCall, RawSubject, Repeat, RunClaim, Sanctum,
-    Source, Subscription, TurnClaim, unrepeatable,
+    Admitted, CallKey, Caller, Event, Grant, Items, Outcome, RawCall, RawSubject, Repeat, RunClaim,
+    Sanctum, Source, Subscription, TurnClaim, unrepeatable,
 };
 use serde_json::json;
 use serde_json::value::{RawValue, to_raw_value};
@@ -120,12 +120,7 @@ impl Notes {
         }
     }
 
-    async fn note(
-        &self,
-        sanctum: &Sanctum,
-        caller: &Caller,
-        call: RawCall,
-    ) -> Result<Box<RawValue>, GateRejection> {
+    async fn note(&self, sanctum: &Sanctum, caller: &Caller, call: RawCall) -> Outcome {
         let (first, again) = (self.first(), self.again());
         sanctum
             .gate()
@@ -145,7 +140,7 @@ fn keyed(key: &str, said: &str) -> RawCall {
     }
 }
 
-fn why(answered: Result<Box<RawValue>, GateRejection>) -> (Class, String, Stage) {
+fn why(answered: Outcome) -> (Class, String, Stage) {
     let why = answered.map(drop).unwrap_err();
     assert_eq!(why.card(), None);
     let refusal = why.refusal();
@@ -205,6 +200,33 @@ async fn a_call_made_again_is_answered_what_it_was_and_does_nothing() {
     let refused = admitted.map(drop).unwrap_err();
     assert_eq!(refused.refusal().reason.as_str(), "already_answered");
     assert_eq!(notes.all().len(), 2);
+}
+
+#[tokio::test]
+async fn an_answer_names_whose_rows_it_was_read_from() {
+    let (sanctum, notes) = (home(AllowGate::default()), Notes::default());
+    let [whose, another, _] = people().seated;
+    let (me, own) = (
+        testing::person(whose),
+        ScopeId::Athanor(testing::athanor_of(whose)),
+    );
+    // A call that reached its caller's own rows read those, made the first
+    // time or again.
+    for _ in 0..2 {
+        let answered = notes.note(&sanctum, &me, keyed("k1", "one")).await;
+        assert_eq!(answered.unwrap().read, ScopeSet::from_iter([own]));
+    }
+    // What its owner drew on besides is read with them.
+    let lent = ScopeId::Athanor(testing::athanor_of(another));
+    let first = |call: Admitted<Safe>| -> Answer {
+        call.drew_on(lent);
+        Box::pin(async { Ok(0) })
+    };
+    let answered = sanctum
+        .gate()
+        .answer::<Safe>(&me, text("two"), first, unrepeatable);
+    let read = answered.await.unwrap().read;
+    assert_eq!(read, ScopeSet::from_iter([own, lent]));
 }
 
 #[tokio::test]

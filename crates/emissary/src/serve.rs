@@ -18,9 +18,10 @@ use hyper::header::{
 };
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use prima::{
-    AdmissionEntry, CardId, Class, FrameId, GateRejection, Ingress, OpName, Reason, Refusal, Stage,
+    AdmissionEntry, CardId, Class, FrameId, GateRejection, Ingress, OpName, Peer, Reason, Refusal,
+    Stage,
 };
-use sanctum::{Caller, RawCall, SignInAnswer};
+use sanctum::{Caller, Client, RawCall, SignInAnswer};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
@@ -176,19 +177,20 @@ fn is_framed(headers: &HeaderMap) -> bool {
     destinations.any(|it| matches!(it.as_bytes(), b"iframe" | b"frame"))
 }
 
-/// Answers one request that came in by `ingress`.
+/// Answers one request that came in by an ingress, from whoever is at the
+/// other end of its connection.
 pub(crate) async fn request<C: AsyncConn>(
     home: &Arc<Home>,
-    ingress: Ingress,
+    from: (Ingress, Peer),
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
-    let answered = route::<C>(home, ingress, request).await;
+    let answered = route::<C>(home, from, request).await;
     Ok(answered.unwrap_or_else(|why| refused(&why)))
 }
 
 async fn route<C: AsyncConn>(
     home: &Arc<Home>,
-    ingress: Ingress,
+    (ingress, peer): (Ingress, Peer),
     request: Request<Incoming>,
 ) -> Result<Answer, GateRejection> {
     let (path, headers) = (request.uri().path().to_owned(), request.headers());
@@ -219,7 +221,10 @@ async fn route<C: AsyncConn>(
     match route.admission {
         Admission::Entry(AdmissionEntry::ShellAssets) => shell(home, &reached, &path, &rest),
         Admission::Entry(AdmissionEntry::FrameAssets) => frame(home, &reached, &rest).await,
-        Admission::Entry(AdmissionEntry::SignIn) => sign_in(home, ingress, &reached, request).await,
+        Admission::Entry(AdmissionEntry::SignIn) => {
+            let client = site::client(ingress, peer, headers);
+            sign_in(home, (ingress, client), &reached, request).await
+        }
         Admission::Door(Door::Call) => {
             let caller = caller(home, ingress, &reached, headers).await?;
             call(home, &caller, &rest, request).await
@@ -325,7 +330,7 @@ struct Nothing {}
 
 async fn sign_in(
     home: &Home,
-    ingress: Ingress,
+    (ingress, client): (Ingress, Client),
     reached: &Reached,
     request: Request<Incoming>,
 ) -> Result<Answer, GateRejection> {
@@ -333,7 +338,7 @@ async fn sign_in(
     let origin = reached.origin(request.headers())?.ok_or(ANOTHER_ORIGIN)?;
     let body = body(request, MAX_SIGN_IN_BYTES).await?;
     let SignIn { signed } = object(&body)?;
-    let people = home.sanctum.people();
+    let people = home.sanctum.people().at(client);
     let Some(signed) = signed else {
         let challenge = people.challenge(&origin).await?;
         return Ok(said(&ToSign {
@@ -418,8 +423,9 @@ async fn call(
         confirmation,
         ..RawCall::new(args.into())
     };
-    let answer = home.sanctum.gate().dispatch(caller, name, call).await?;
-    Ok(json(StatusCode::OK, String::from(Box::<str>::from(answer))))
+    let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
+    let answer = Box::<str>::from(answered.answer);
+    Ok(json(StatusCode::OK, String::from(answer)))
 }
 
 /// Whether `key` is one a call may be made under: visible ASCII with no

@@ -21,6 +21,16 @@ pub(super) mod session {
             });
         table
             .operation::<
+                ::sanctum::ops::SessionList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::SessionLock,
             >({
                 let owner = owner.clone();
@@ -29,10 +39,22 @@ pub(super) mod session {
                     Box::pin(async move { owner.lock(call).await })
                 }
             });
+        table
+            .operation::<
+                ::sanctum::ops::SessionUnlock,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.unlock(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::SessionEnd>().await;
+        held.operation::<::sanctum::ops::SessionList>().await;
         held.operation::<::sanctum::ops::SessionLock>().await;
+        held.operation::<::sanctum::ops::SessionUnlock>().await;
     }
 }

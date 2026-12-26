@@ -415,13 +415,14 @@ async fn a_key_that_is_none_is_refused_before_the_home_reads_it() {
     assert!(house.thread.sent.lock().unwrap().is_empty());
     assert_eq!(sanctum::testing::decided(&house.sanctum).await, before);
 
-    // The longest key there is, by nobody: refused by the Gate, and kept.
+    // The longest key there is, by nobody: refused by the Gate, which keeps
+    // no key of a call it refused.
     let longest = "k".repeat(128);
     let reply = house.page(call().header("idempotency-key", &longest)).await;
     assert_eq!(reply.status, 401);
     let after = sanctum::testing::decided(&house.sanctum).await;
     assert_eq!(after.len(), before.len() + 1);
-    assert_eq!(after.last().unwrap().idem.as_deref(), Some(&*longest));
+    assert_eq!(after.last().unwrap().idem, None);
     // And by its person, done.
     let keyed = call()
         .header("cookie", &cookie)

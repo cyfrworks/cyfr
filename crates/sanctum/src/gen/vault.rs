@@ -241,11 +241,23 @@ pub mod vault {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct VaultPutArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub client: Option<Client>,
         pub destination: ::prima::dest::Destination,
         pub disclosable: bool,
         pub entry: ::prima::EntryId,
         pub kind: CredentialKind,
         pub name: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub provider: Option<String>,
         pub revision: u64,
         pub sealed: Sealed,
     }
@@ -257,9 +269,15 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for VaultPutArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.client {
+                ::prima::op::Bounded::check(value)?;
+            }
             ::prima::op::Bounded::check(&self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            if let Some(value) = &self.provider {
+                ::prima::op::check_text("provider", value, 1, 80)?;
+            }
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
@@ -304,10 +322,12 @@ pub mod vault {
                 kind: "vault_entry",
             }),
             labels: &[
+                ("client", "Client"),
                 ("destination", "Where it may be sent"),
                 ("disclosable", "Whether code may see it"),
                 ("kind", "Kind"),
                 ("name", "Name"),
+                ("provider", "Provider"),
             ],
             title: "Store this credential",
             sentence: Some(
@@ -474,6 +494,27 @@ pub mod vault {
             None
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Client {
+        pub exchange_url: String,
+        pub id: String,
+        pub sign_in_url: String,
+    }
+    ::prima::object_only!(Client);
+    impl ::std::fmt::Debug for Client {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Client")
+        }
+    }
+    impl ::prima::op::Bounded for Client {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("exchange_url", &self.exchange_url, 1, 512)?;
+            ::prima::op::check_text("id", &self.id, 1, 255)?;
+            ::prima::op::check_text("sign_in_url", &self.sign_in_url, 1, 512)?;
+            Ok(())
+        }
+    }
     #[derive(
         Clone,
         Copy,
@@ -487,10 +528,16 @@ pub mod vault {
     pub enum CredentialKind {
         #[serde(rename = "api_key")]
         ApiKey,
-        #[serde(rename = "chat")]
-        Chat,
+        #[serde(rename = "bundle")]
+        Bundle,
+        #[serde(rename = "oauth_client")]
+        OauthClient,
         #[serde(rename = "registry")]
         Registry,
+        #[serde(rename = "chat")]
+        Chat,
+        #[serde(rename = "signing")]
+        Signing,
     }
     ::prima::name_only!(CredentialKind);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -547,12 +594,18 @@ pub mod vault {
     pub enum EntryKind {
         #[serde(rename = "api_key")]
         ApiKey,
-        #[serde(rename = "chat")]
-        Chat,
-        #[serde(rename = "registry")]
-        Registry,
+        #[serde(rename = "bundle")]
+        Bundle,
         #[serde(rename = "oauth")]
         Oauth,
+        #[serde(rename = "oauth_client")]
+        OauthClient,
+        #[serde(rename = "registry")]
+        Registry,
+        #[serde(rename = "chat")]
+        Chat,
+        #[serde(rename = "signing")]
+        Signing,
     }
     ::prima::name_only!(EntryKind);
     #[derive(

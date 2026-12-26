@@ -10,6 +10,25 @@ pub(super) mod athanor {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::AthanorHandlers> = owners.sanctum.clone();
         table
+            .keyed::<
+                ::sanctum::ops::AthanorErase,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.erase(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.erase_repeat(call).await })
+                    }
+                },
+            );
+        table
             .operation::<
                 ::sanctum::ops::AthanorGet,
             >({
@@ -22,6 +41,7 @@ pub(super) mod athanor {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::AthanorErase>().await;
         held.operation::<::sanctum::ops::AthanorGet>().await;
     }
 }

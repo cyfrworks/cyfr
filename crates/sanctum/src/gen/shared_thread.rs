@@ -191,6 +191,77 @@ pub mod shared_thread {
         }
     }
     impl ::prima::op::Keyed for SharedThreadPair {}
+    /// Who sits in a shared thread you sit in.
+    pub struct SharedThreadPeople;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SharedThreadPeopleArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<::prima::PersonId>,
+        pub thread: ::prima::SharedThreadId,
+    }
+    ::prima::object_only!(SharedThreadPeopleArgs);
+    impl ::std::fmt::Debug for SharedThreadPeopleArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SharedThreadPeopleArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SharedThreadPeopleArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_written("after", value, 40, 40)?;
+            }
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SharedThreadPeopleAnswer {
+        #[serde(rename = "people")]
+        People { more: bool, people: Vec<::prima::PersonId> },
+    }
+    ::prima::object_only!(SharedThreadPeopleAnswer);
+    impl ::std::fmt::Debug for SharedThreadPeopleAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SharedThreadPeopleAnswer")
+        }
+    }
+    impl ::prima::Operation for SharedThreadPeople {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("shared_thread.people");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Any,
+            scope: ::prima::op::ScopeClass::Shared,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            cli: true,
+            mcp: true,
+            resource: Some(::prima::op::Resource {
+                arg: "thread",
+                kind: "shared_thread",
+            }),
+            labels: &[("thread", "Thread")],
+            title: "People here",
+            sentence: None,
+        };
+        type Args = SharedThreadPeopleArgs;
+        type Answer = SharedThreadPeopleAnswer;
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Shared(args.thread))
+        }
+    }
     /// Take a seat away in a shared thread, or leave it.
     pub struct SharedThreadRemove;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -391,6 +462,14 @@ pub mod shared_thread {
             '_,
             Result<SharedThreadPairAnswer, ::prima::Refusal>,
         >;
+        /// Who sits in a shared thread you sit in.
+        fn people(
+            &self,
+            call: ::sanctum::Admitted<SharedThreadPeople>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<SharedThreadPeopleAnswer, ::prima::Refusal>,
+        >;
         /// Take a seat away in a shared thread, or leave it.
         fn remove(
             &self,
@@ -414,6 +493,7 @@ pub mod shared_thread {
             .with::<SharedThreadAdd>()
             .with::<SharedThreadCreate>()
             .with::<SharedThreadPair>()
+            .with::<SharedThreadPeople>()
             .with::<SharedThreadRemove>()
             .with::<SharedThreadUpdate>()
     }
@@ -421,7 +501,8 @@ pub mod shared_thread {
 pub use shared_thread::{
     SharedThreadAdd, SharedThreadAddAnswer, SharedThreadAddArgs, SharedThreadCreate,
     SharedThreadCreateAnswer, SharedThreadCreateArgs, SharedThreadHandlers,
-    SharedThreadPair, SharedThreadPairAnswer, SharedThreadPairArgs, SharedThreadRemove,
+    SharedThreadPair, SharedThreadPairAnswer, SharedThreadPairArgs, SharedThreadPeople,
+    SharedThreadPeopleAnswer, SharedThreadPeopleArgs, SharedThreadRemove,
     SharedThreadRemoveAnswer, SharedThreadRemoveArgs, SharedThreadUpdate,
     SharedThreadUpdateAnswer, SharedThreadUpdateArgs,
 };

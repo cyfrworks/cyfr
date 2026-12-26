@@ -62,6 +62,12 @@ operations:
         revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
         name: { type: string, minLength: 1, maxLength: 80 }
         kind: { $ref: "#/$defs/CredentialKind" }
+        # Who it is a key or a client at.
+        provider: { $ref: "#/$defs/Provider" }
+        # What a client at a provider is beside its secret, and nothing else
+        # has. An administrator alone stores one: everyone's accounts at that
+        # provider are authorized with it.
+        client: { $ref: "#/$defs/Client" }
         destination: { $ref: "#/$defs/Destination" }
         disclosable: { type: boolean }
         sealed: { $ref: "#/$defs/Sealed" }
@@ -79,13 +85,15 @@ operations:
       labels:
         name: Name
         kind: Kind
+        provider: Provider
+        client: Client
         destination: Where it may be sent
         disclosable: Whether code may see it
 
   # An account at a provider that signs its person in itself. The answer is
   # the provider's page, and the entry is made when its person comes back
-  # from it: the teller trades what they bring for the tokens, and keeps
-  # them.
+  # from it: the teller trades what they bring for the tokens, and seals
+  # them. An account that is there already stays as it is until then.
   vault.authorize:
     summary: Connect an account that you sign in to at its provider.
     effect: write
@@ -267,11 +275,28 @@ $defs:
     x-rust: prima::EntryId
     examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
   KeyId: { type: string, minLength: 1, maxLength: 64 }
-  # What a credential is for: a request a run sends, a chat's bot, or a
-  # registry that releases are pulled from.
-  CredentialKind: { type: string, enum: [api_key, chat, registry] }
+  # What a credential is for. A run's request is sent with a key, or with one
+  # field of a bundle that holds several. The others go with no run's
+  # request: this CYFR's client at a provider, which accounts are authorized
+  # with, the login of a registry that releases are pulled from, a chat's bot,
+  # and the secret that signs what a webhook or a chat platform delivers.
+  CredentialKind:
+    { type: string, enum: [api_key, bundle, oauth_client, registry, chat, signing] }
   Provider: { type: string, minLength: 1, maxLength: 80 }
-  EntryKind: { type: string, enum: [api_key, chat, registry, oauth] }
+  # The name the provider knows this CYFR by, the page there that asks a
+  # person's leave, and the address that hands over what they allowed, which
+  # the client's destination covers.
+  Client:
+    type: object
+    additionalProperties: false
+    required: [id, sign_in_url, exchange_url]
+    properties:
+      id: { type: string, minLength: 1, maxLength: 255 }
+      sign_in_url: { type: string, minLength: 1, maxLength: 512 }
+      exchange_url: { type: string, minLength: 1, maxLength: 512 }
+  # The same, and an account its person signed in to at a provider.
+  EntryKind:
+    { type: string, enum: [api_key, bundle, oauth, oauth_client, registry, chat, signing] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
   # An entry in a list: where it goes by its hosts alone.

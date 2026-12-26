@@ -4,4 +4,4 @@ error: cannot construct `sanctum::Admitted<_>` with struct literal syntax due to
 9 |     sanctum::Admitted { args }
   |     ^^^^^^^^^^^^^^^^^   ---- private field
   |
-  = note: ...and other private fields `admission`, `working`, `footing` and `core` that were not provided
+  = note: ...and other private fields `admission`, `reach`, `working`, `footing` and `core` that were not provided

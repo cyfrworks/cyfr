@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Shares in a home: what one person lets others use.
+
+use arca::{Access, Tx as _};
+use prima::teller::CredentialKind;
+use prima::{ShareId, SharedThreadId};
+use sanctum::VaultEntry;
+use sanctum::ops::{
+    ShareAudience, ShareCreate, ShareCreateArgs, ShareHandlers, ShareList, ShareRevoke,
+};
+
+use super::*;
+
+const DAY_MS: u64 = 86_400_000;
+const EVERYONE: fn() -> Value = || json!({ "everyone": {} });
+
+/// A credential that may be shared.
+pub(super) fn lendable(name: &str, entry: &str, revision: u64) -> VaultEntry {
+    let mut destination = a_key(name, "api_key", entry, revision)["destination"].take();
+    destination["paths"] = json!(["/v1"]);
+    VaultEntry {
+        entry: EntryId::parse(entry).unwrap(),
+        revision,
+        name: name.to_owned(),
+        destination: serde_json::from_value(destination).unwrap(),
+        disclosable: false,
+        live: true,
+    }
+}
+
+/// Three people a home let in, none of whom signs in: one who shares, and two
+/// others.
+struct Three {
+    home: Home,
+    owner: PersonId,
+    bob: PersonId,
+    third: PersonId,
+}
+
+impl Three {
+    async fn new() -> Self {
+        let home = home();
+        let [owner, bob, third] = [1, 2, 3].map(|n| PersonId::mint(1, [n; 10]));
+        for person in [owner, bob, third] {
+            testing::resident(&home.sanctum, person).await;
+        }
+        Self {
+            home,
+            owner,
+            bob,
+            third,
+        }
+    }
+
+    /// The tincture, shared with `audience`.
+    async fn with(&self, audience: Value) -> ShareId {
+        self.home.lends(self.owner, TINCTURE, audience).await
+    }
+}
+
+/// Alice, signed in, and another person the home let in.
+async fn owned() -> (Home, Caller, PersonId) {
+    let home = home();
+    let (me, bob) = (home.alice().await, PersonId::mint(1, [2; 10]));
+    testing::resident(&home.sanctum, bob).await;
+    (home, me, bob)
+}
+
+impl Home {
+    /// Has the rows say that `owner` shares `subject` with `audience`.
+    pub(super) async fn lends(&self, owner: PersonId, subject: &str, audience: Value) -> ShareId {
+        self.lends_capped(owner, subject, audience, json!({})).await
+    }
+
+    async fn lends_capped(
+        &self,
+        owner: PersonId,
+        subject: &str,
+        audience: Value,
+        caps: Value,
+    ) -> ShareId {
+        let args = json!({ "subject": subject, "audience": audience, "caps": caps });
+        let args: ShareCreateArgs = serde_json::from_value(args).unwrap();
+        testing::lend(&self.sanctum, owner, args).await
+    }
+
+    async fn share_call(&self, caller: &Caller, call: RawCall) -> Outcome {
+        let (first, again) = (self.sanctum.clone(), self.sanctum.clone());
+        let gate = self.sanctum.gate();
+        gate.answer::<ShareCreate>(
+            caller,
+            call,
+            move |call| Box::pin(async move { ShareHandlers::create(&*first, call).await }),
+            move |call| Box::pin(async move { again.create_repeat(call).await }),
+        )
+        .await
+    }
+
+    async fn audience_call(&self, caller: &Caller, call: RawCall) -> Outcome {
+        let (first, again) = (self.sanctum.clone(), self.sanctum.clone());
+        let gate = self.sanctum.gate();
+        gate.answer::<ShareAudience>(
+            caller,
+            call,
+            move |call| Box::pin(async move { ShareHandlers::audience(&*first, call).await }),
+            move |call| Box::pin(async move { again.audience_repeat(call).await }),
+        )
+        .await
+    }
+
+    async fn unshare(&self, caller: &Caller, share: ShareId) -> Outcome {
+        let first = self.sanctum.clone();
+        let gate = self.sanctum.gate();
+        gate.answer::<ShareRevoke>(
+            caller,
+            raw(json!({ "share": share })),
+            move |call| Box::pin(async move { ShareHandlers::revoke(&*first, call).await }),
+            sanctum::unrepeatable,
+        )
+        .await
+    }
+
+    async fn share_list(&self, caller: &Caller, args: Value) -> Value {
+        let first = self.sanctum.clone();
+        let gate = self.sanctum.gate();
+        let listed = gate.answer::<ShareList>(
+            caller,
+            raw(args),
+            move |call| Box::pin(async move { ShareHandlers::list(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        answer(listed.await)
+    }
+
+    /// Enters by a share, and says whose athanor that opens, for whom and
+    /// under what right.
+    pub(super) async fn enters(
+        &self,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<(PersonId, PersonId, prima::ScopeId, Access), Refusal> {
+        let shares = self.sanctum.shares();
+        let entered = self.sanctum.store().read(move |tx| {
+            let used = shares.enter(tx, person, share)?;
+            assert_eq!(used.share(), share);
+            let opened = tx.read_athanor(used.grant()).scope();
+            Ok((used.owner(), used.user(), opened, used.grant().access()))
+        });
+        entered.await
+    }
+
+    /// Uses a share once, in the transaction that enters by it.
+    async fn uses(&self, person: PersonId, share: ShareId) -> Result<(), Refusal> {
+        let shares = self.sanctum.shares();
+        let used = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let used = shares.enter(tx, person, share)?;
+            shares.count(tx, &used)
+        });
+        used.await
+    }
+
+    /// Who used `share` today, and how often.
+    async fn used(&self, owner: &Caller, share: ShareId) -> Value {
+        let said = self.share_list(owner, json!({ "share": share })).await;
+        assert_eq!(said["uses"]["share"], json!(share));
+        said["uses"]["uses"].clone()
+    }
+
+    /// Leaves the home's storage no room.
+    pub(super) fn depletes(&self) {
+        self.clock.leave_free(0);
+        arca::testkit::look_at_disk(self.sanctum.store());
+        let reserve = self.sanctum.store().reserve();
+        assert_eq!(reserve, arca::ReserveState::Depleted);
+    }
+
+    /// How a share that never was is refused.
+    pub(super) async fn nothing(&self, person: PersonId) -> Refusal {
+        let never_was = ShareId::mint(1, [9; 10]);
+        let refused = self.enters(person, never_was).await.unwrap_err();
+        assert_eq!(refused.class, Class::NotFound);
+        refused
+    }
+}
+
+/// A share is made once, by whoever signed for it, and the same call again is
+/// told of the share its first made.
+#[tokio::test]
+async fn a_share_is_signed_for_and_made_once() {
+    let (home, me, bob) = owned().await;
+    let owner = person_of(&me);
+    let key = lendable("OpenAI", KEY, 1);
+    testing::store(&home.sanctum, owner, CredentialKind::ApiKey, key).await;
+    let args = json!({
+        "subject": KEY, "audience": { "person": bob },
+        "caps": { "each_person": 2, "everyone": 5 },
+    });
+    let card = asked(home.share_call(&me, raw(args.clone())).await);
+    // Nothing is shared while nobody signed, even by naming the card.
+    assert_eq!(
+        asked(home.share_call(&me, with(card, args.clone())).await),
+        card
+    );
+    let none = json!({ "shares": { "yours": [], "offered": [], "more": false } });
+    assert_eq!(home.share_list(&me, json!({})).await, none);
+    answer(home.signs(&me, &alice(), card).await);
+    // Another share stands beside it, which is not the one that is told of.
+    let beside = home.lends(owner, TINCTURE, EVERYONE()).await;
+    let signed = || RawCall {
+        idem: Some("share-1".to_owned()),
+        ..with(card, args.clone())
+    };
+    let shared = answer(home.share_call(&me, signed()).await);
+    home.clock.advance_ms(5);
+    assert_eq!(answer(home.share_call(&me, signed()).await), shared);
+    let share: ShareId = serde_json::from_value(shared["shared"]["share"].clone()).unwrap();
+    assert_ne!(share, beside);
+    // The signature is used up.
+    let reused = why(home.share_call(&me, with(card, args.clone())).await);
+    let used = at(Class::Conflict, "confirmation_used", Stage::Handler);
+    assert_eq!(reused, used);
+
+    let mine = |share, subject, audience, caps| {
+        json!({
+            "share": share, "subject": subject, "audience": audience, "caps": caps,
+            "state": "live", "used_today": 0,
+        })
+    };
+    let expected = json!({ "shares": {
+        "yours": [
+            mine(beside, TINCTURE, EVERYONE(), json!({})),
+            mine(share, KEY, args["audience"].clone(), args["caps"].clone()),
+        ],
+        "offered": [],
+        "more": false,
+    } });
+    assert_eq!(home.share_list(&me, json!({})).await, expected);
+    let athanor = home.enters(bob, share).await.unwrap().2;
+    let entered = Ok((owner, bob, athanor, Access::Share));
+    assert_eq!(home.enters(bob, share).await, entered);
+}
+
+/// Each audience has in it whom it names and nobody else, and its owner is in
+/// none: they are told what anyone is of a share that never was. What opens
+/// is the owner's athanor, whoever asks.
+#[tokio::test]
+async fn a_share_opens_its_owners_athanor_to_its_audience_alone() {
+    let three = Three::new().await;
+    let (home, owner, bob, third) = (&three.home, three.owner, three.bob, three.third);
+    let nothing = home.nothing(bob).await;
+    let person = three.with(json!({ "person": bob })).await;
+    let everyone = three.with(EVERYONE()).await;
+    let theirs = prima::ScopeId::Athanor(testing::athanor_of(owner));
+    let entered = |user| Ok((owner, user, theirs, Access::Share));
+    assert_eq!(home.enters(bob, person).await, entered(bob));
+    assert_eq!(home.enters(third, person).await, Err(nothing.clone()));
+    for user in [bob, third] {
+        assert_eq!(home.enters(user, everyone).await, entered(user));
+    }
+    let stranger = PersonId::mint(1, [8; 10]);
+    for nobody in [owner, stranger] {
+        assert_eq!(home.enters(nobody, everyone).await, Err(nothing.clone()));
+    }
+    // Someone the home lets in no more is of no audience.
+    testing::deny(&home.sanctum, bob).await;
+    for share in [person, everyone] {
+        assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    }
+    assert_eq!(home.enters(third, everyone).await, entered(third));
+}
+
+/// Whoever sits in the thread may use what is shared with it, from when they
+/// are seated until they are not.
+#[tokio::test]
+async fn a_threads_audience_is_whoever_sits_there_at_each_use() {
+    let three = Three::new().await;
+    let (home, bob) = (&three.home, three.bob);
+    let [thread, other] = [1, 2].map(|n| SharedThreadId::mint(1, [n; 10]));
+    testing::seat(&home.sanctum, thread, three.owner).await;
+    testing::seat(&home.sanctum, other, bob).await;
+    let share = three.with(json!({ "thread": thread })).await;
+    let nothing = home.nothing(bob).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    for _ in 0..2 {
+        testing::seat(&home.sanctum, thread, bob).await;
+        assert!(home.enters(bob, share).await.is_ok());
+        assert_eq!(home.enters(three.third, share).await, Err(nothing.clone()));
+        testing::unseat(&home.sanctum, thread, bob).await;
+        assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    }
+}
+
+/// One that was revoked, one of another audience, one of a credential that
+/// waits for its person, one whose owner stands no more and one that never
+/// was are refused with the very same refusal.
+#[tokio::test]
+async fn every_share_that_opens_nothing_is_refused_alike() {
+    let (home, me, bob) = owned().await;
+    let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
+    testing::resident(&home.sanctum, third).await;
+    let suspended = VaultEntry {
+        live: false,
+        ..lendable("OpenAI", KEY, 1)
+    };
+    testing::store(&home.sanctum, owner, CredentialKind::ApiKey, suspended).await;
+    let with_bob = || json!({ "person": bob });
+    let revoked = home.lends(owner, TINCTURE, with_bob()).await;
+    let of_another = home
+        .lends(owner, TINCTURE, json!({ "person": third }))
+        .await;
+    let waits = home.lends(owner, KEY, with_bob()).await;
+    let stands = home.lends(owner, TINCTURE, with_bob()).await;
+    answer(home.unshare(&me, revoked).await);
+    let nothing = home.nothing(bob).await;
+    for share in [revoked, of_another, waits] {
+        assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    }
+    assert!(home.enters(bob, stands).await.is_ok());
+    testing::deny(&home.sanctum, owner).await;
+    assert_eq!(home.enters(bob, stands).await, Err(nothing.clone()));
+    assert_eq!(home.enters(third, of_another).await, Err(nothing));
+}
+
+#[tokio::test]
+async fn a_share_ends_with_its_owners_athanor() {
+    let three = Three::new().await;
+    let share = three.with(EVERYONE()).await;
+    assert!(three.home.enters(three.bob, share).await.is_ok());
+    testing::archive(&three.home.sanctum, three.owner).await;
+    let nothing = three.home.nothing(three.bob).await;
+    assert_eq!(three.home.enters(three.bob, share).await, Err(nothing));
+}
+
+/// Changing whom a thing is shared with is signed for, and ending it is not:
+/// what it opens follows either at once, and one that ended stays so.
+#[tokio::test]
+async fn a_share_is_changed_and_ended_by_its_owner() {
+    let (home, me, bob) = owned().await;
+    let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
+    testing::resident(&home.sanctum, third).await;
+    let share = home.lends(owner, TINCTURE, json!({ "person": bob })).await;
+    let args = json!({ "share": share, "audience": { "person": third } });
+    let card = asked(home.audience_call(&me, raw(args.clone())).await);
+    assert!(home.enters(bob, share).await.is_ok());
+    answer(home.signs(&me, &alice(), card).await);
+    let changed = json!({ "shared": { "share": share } });
+    for _ in 0..2 {
+        let signed = RawCall {
+            idem: Some("audience-1".to_owned()),
+            ..with(card, args.clone())
+        };
+        assert_eq!(answer(home.audience_call(&me, signed).await), changed);
+    }
+    // The signature is used up.
+    let reused = why(home.audience_call(&me, with(card, args)).await);
+    let used = at(Class::Conflict, "confirmation_used", Stage::Handler);
+    assert_eq!(reused, used);
+    let nothing = home.nothing(bob).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    assert!(home.enters(third, share).await.is_ok());
+
+    let ended = json!({ "revoked": { "share": share } });
+    for _ in 0..2 {
+        assert_eq!(answer(home.unshare(&me, share).await), ended);
+    }
+    assert_eq!(home.enters(third, share).await, Err(nothing));
+}
+
+/// Ending a share takes authority away, which a home without room still does.
+#[tokio::test]
+async fn a_depleted_home_still_ends_a_share() {
+    let (home, me, bob) = owned().await;
+    let share = home.lends(person_of(&me), TINCTURE, EVERYONE()).await;
+    home.depletes();
+    answer(home.unshare(&me, share).await);
+    let nothing = home.nothing(bob).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing));
+}
+
+/// That a use was refused because its share is used up for the day.
+fn used_up(used: Result<(), Refusal>) {
+    let why = used.unwrap_err();
+    assert_eq!(why.class, Class::RateLimited);
+    assert_eq!(why.reason.as_str(), "share_used_up");
+}
+
+#[tokio::test]
+async fn a_share_is_capped_by_the_caps_it_has() {
+    let (home, me, bob) = owned().await;
+    let owner = person_of(&me);
+    // None is no cap.
+    let free = home.lends(owner, TINCTURE, EVERYONE()).await;
+    for _ in 0..20 {
+        assert_eq!(home.uses(bob, free).await, Ok(()));
+    }
+    let used = json!([{ "person": bob, "count": 20 }]);
+    assert_eq!(home.used(&me, free).await, used);
+    // Nothing is used under one of zero.
+    for caps in [json!({ "each_person": 0 }), json!({ "everyone": 0 })] {
+        let share = home.lends_capped(owner, TINCTURE, EVERYONE(), caps).await;
+        used_up(home.uses(bob, share).await);
+        assert_eq!(home.used(&me, share).await, json!([]));
+    }
+}
+
+/// One past a person's cap is refused and counted nowhere, leaves the others
+/// theirs, and the next day begins anew.
+#[tokio::test]
+async fn each_person_uses_a_share_as_often_a_day_as_its_cap() {
+    let (home, me, bob) = owned().await;
+    let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
+    testing::resident(&home.sanctum, third).await;
+    let caps = json!({ "each_person": 2 });
+    let share = home.lends_capped(owner, TINCTURE, EVERYONE(), caps).await;
+    for _ in 0..2 {
+        assert_eq!(home.uses(bob, share).await, Ok(()));
+    }
+    for _ in 0..2 {
+        used_up(home.uses(bob, share).await);
+    }
+    assert_eq!(home.uses(third, share).await, Ok(()));
+    let used = json!([{ "person": bob, "count": 2 }, { "person": third, "count": 1 }]);
+    assert_eq!(home.used(&me, share).await, used);
+
+    let left = DAY_MS - home.sanctum.store().now().0 % DAY_MS;
+    home.clock.advance_ms(left);
+    assert_eq!(home.used(&me, share).await, json!([]));
+    assert_eq!(home.uses(bob, share).await, Ok(()));
+    let used = json!([{ "person": bob, "count": 1 }]);
+    assert_eq!(home.used(&me, share).await, used);
+}
+
+/// The third has one of their own left, and there is none for anyone, to the
+/// last moment of the day.
+#[tokio::test]
+async fn everyone_together_uses_a_share_as_often_a_day_as_its_cap() {
+    let (home, me, bob) = owned().await;
+    let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
+    testing::resident(&home.sanctum, third).await;
+    let caps = json!({ "each_person": 2, "everyone": 3 });
+    let share = home.lends_capped(owner, TINCTURE, EVERYONE(), caps).await;
+    for person in [bob, third, bob] {
+        assert_eq!(home.uses(person, share).await, Ok(()));
+    }
+    used_up(home.uses(third, share).await);
+    let listed = home.share_list(&me, json!({})).await;
+    assert_eq!(listed["shares"]["yours"][0]["used_today"], 3);
+    let left = DAY_MS - home.sanctum.store().now().0 % DAY_MS;
+    home.clock.advance_ms(left - 1);
+    used_up(home.uses(third, share).await);
+    home.clock.advance_ms(1);
+    assert_eq!(home.uses(third, share).await, Ok(()));
+}
+
+/// A use whose transaction comes to nothing is not counted.
+#[tokio::test]
+async fn a_use_is_counted_by_the_commit_it_is_of() {
+    let three = Three::new().await;
+    let (home, bob) = (&three.home, three.bob);
+    let caps = json!({ "everyone": 1 });
+    let share = home.lends_capped(three.owner, TINCTURE, EVERYONE(), caps);
+    let (share, shares) = (share.await, home.sanctum.shares());
+    let failed = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let used = shares.enter(tx, bob, share)?;
+        shares.count(tx, &used)?;
+        Err::<(), _>(Refusal::from(arca::StoreError::Internal))
+    });
+    assert!(failed.await.is_err());
+    assert_eq!(home.uses(bob, share).await, Ok(()));
+    used_up(home.uses(bob, share).await);
+}
+
+/// What removes a thing ends what is shared of it: every version of an entry
+/// by its reference, and one version by its own. Another person's removal of
+/// the same is of theirs.
+#[tokio::test]
+async fn a_share_ends_with_what_it_is_of() {
+    let (home, me, bob) = owned().await;
+    let owner = person_of(&me);
+    let mut made = Vec::new();
+    for subject in [TINCTURE, "t:local.weather-lookup", REAGENT] {
+        made.push(home.lends(owner, subject, EVERYONE()).await);
+    }
+    let theirs = home.lends(bob, TINCTURE, EVERYONE()).await;
+    let live = async || {
+        let mut live = Vec::new();
+        for share in &made {
+            live.push(home.enters(bob, *share).await.is_ok());
+        }
+        live
+    };
+    let removes = async |subject: &'static str| {
+        let call = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+        let (call, shares) = (call.await.unwrap(), home.sanctum.shares());
+        let removed = home.sanctum.store().write(Lane::Control, move |tx| {
+            let grant = call.enter(tx)?;
+            shares.revoke_of(tx, &grant, subject)
+        });
+        removed.await
+    };
+    // Text that names nothing is refused, and is not taken for done.
+    assert!(removes("anything").await.is_err());
+    assert_eq!(live().await, [true, true, true]);
+    for (subject, left) in [
+        (TINCTURE, [false, true, true]),
+        ("t:local.weather-lookup", [false, false, true]),
+        ("r:local.http", [false, false, false]),
+    ] {
+        assert_eq!(removes(subject).await, Ok(()));
+        assert_eq!(live().await, left, "{subject}");
+    }
+    assert!(home.enters(owner, theirs).await.is_ok());
+}
+
+/// Whoever entered by a share holds a grant that ends none of its owner's
+/// and shows nothing of their vault.
+#[tokio::test]
+async fn a_share_opens_neither_its_owners_vault_nor_their_shares() {
+    let three = Three::new().await;
+    let (home, bob) = (&three.home, three.bob);
+    let key = lendable("OpenAI", KEY, 1);
+    testing::store(&home.sanctum, three.owner, CredentialKind::ApiKey, key).await;
+    let share = three.with(EVERYONE()).await;
+    let (shares, vault) = (home.sanctum.shares(), home.sanctum.vault());
+    let entry = EntryId::parse(KEY).unwrap();
+    let tried = home.sanctum.store().write(Lane::Control, move |tx| {
+        let used = shares.enter(tx, bob, share)?;
+        let grant = used.grant();
+        Ok::<_, Refusal>((
+            shares.revoke_of(tx, grant, TINCTURE).is_err(),
+            vault.revoke(tx, grant, entry).is_err(),
+            vault.entry(tx, grant, entry)?,
+            vault.entries(tx, grant)?,
+        ))
+    });
+    assert_eq!(tried.await, Ok((true, true, None, Vec::new())));
+    assert!(home.enters(bob, share).await.is_ok());
+}

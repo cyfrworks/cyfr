@@ -11,22 +11,25 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    AthanorId, CardId, Class, EntryId, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId,
-    Reason, Refusal, Revision, ShareId, SharedThreadId, Stage, StandingId, StreamDecl,
+    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
+    SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
-use crate::authority::{self, CallerKind, StandingKind};
-use crate::awaited::awaits;
-use crate::cards::{Allowed, Arguments, Checked, Confirmed, Line};
+use crate::authority::{self, CallerKind};
+use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
+use crate::devices::{self, Connection};
+use crate::frames::{self, names};
 use crate::gate::{
-    Admission, Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY,
-    NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
+    Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
-use crate::rows::{DecisionRow, StandingState};
-use crate::standings::Ceiling;
+use crate::rates::{Counting, Tried};
+use crate::rows::{AthanorRow, DecisionRow, StandingState};
+use crate::shared_threads::Seats;
+use crate::standings::{self, Ceiling};
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -49,7 +52,7 @@ const NO_FRAME: Refusal = Refusal::new(
     "There is no such frame.",
 )
 .at(Stage::May);
-const NOT_A_FRAMES: Refusal = Refusal::new(
+pub(crate) const NOT_A_FRAMES: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_a_frames_to_ask"),
     "A frame cannot do this.",
@@ -73,17 +76,25 @@ const UNDECLARED: Refusal = Refusal::new(
 #[derive(Default)]
 pub(crate) struct Rights(Mutex<Held>);
 
-type Held = BTreeMap<(PersonId, Option<StandingId>), (Canceller, Token)>;
+/// By whose right, by which of their standings, and in which shared thread.
+type Held = BTreeMap<(PersonId, Option<StandingId>, Option<SharedThreadId>), (Canceller, Token)>;
 
 impl Rights {
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What is cancelled when `person` may act no more, by `via` or at all.
-    pub(crate) fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
+    /// What is cancelled when `person` may act no more, by `via` or at all,
+    /// or sits in `thread` no more.
+    pub(crate) fn of(
+        &self,
+        person: PersonId,
+        via: Option<StandingId>,
+        thread: Option<SharedThreadId>,
+    ) -> Token {
         let mut held = self.held();
-        let (_, token) = held.entry((person, via)).or_insert_with(Token::new);
+        let entry = held.entry((person, via, thread));
+        let (_, token) = entry.or_insert_with(Token::new);
         token.clone()
     }
 
@@ -91,7 +102,9 @@ impl Rights {
     /// more. What is by it afterwards, if it ever acts again, is not ended
     /// by this.
     pub(crate) fn end_standing(self: &Arc<Self>, tx: &WriteTx<'_>, standing: StandingId) {
-        self.end(tx, move |_, via| via == Some(standing));
+        // A chat may be among what ended.
+        tx.home::<SanctumTables>().signal(CHANNELS);
+        self.end(tx, move |_, via, _| via == Some(standing));
     }
 
     /// Ends what `person` opened or started, themselves or by any standing
@@ -99,25 +112,40 @@ impl Rights {
     /// its own `tx`. What is theirs afterwards, if they are ever let in
     /// again, is not ended by this.
     pub(crate) fn end_person(self: &Arc<Self>, tx: &WriteTx<'_>, person: PersonId) {
-        self.end(tx, move |whose, _| whose == person);
+        tx.home::<SanctumTables>().signal(CHANNELS);
+        self.end(tx, move |whose, _, _| whose == person);
+    }
+
+    /// Ends what `person` opened in `thread`, themselves or by any standing
+    /// of theirs, once `tx` has taken their seat there away. What they open
+    /// after they are seated again is not ended by this.
+    pub(crate) fn end_seat(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        person: PersonId,
+        thread: SharedThreadId,
+    ) {
+        self.end(tx, move |whose, _, of| {
+            whose == person && of == Some(thread)
+        });
     }
 
     fn end(
         self: &Arc<Self>,
         tx: &WriteTx<'_>,
-        ends: impl Fn(PersonId, Option<StandingId>) -> bool + Send + 'static,
+        ends: impl Fn(PersonId, Option<StandingId>, Option<SharedThreadId>) -> bool + Send + 'static,
     ) {
-        // A chat may be among what ended.
-        tx.home::<SanctumTables>().signal(CHANNELS);
         let rights = self.clone();
         tx.after_commit(move || {
-            rights.held().retain(|(person, via), (canceller, _)| {
-                let ended = ends(*person, *via);
-                if ended {
-                    canceller.cancel();
-                }
-                !ended
-            });
+            rights
+                .held()
+                .retain(|(person, via, thread), (canceller, _)| {
+                    let ended = ends(*person, *via, *thread);
+                    if ended {
+                        canceller.cancel();
+                    }
+                    !ended
+                });
         });
     }
 }
@@ -133,7 +161,7 @@ pub(crate) fn whose(
     const NOT_LET_IN: Refusal = NOBODY.at(Stage::Whose);
     let known = rows.person(person)?.filter(|row| row.admitted);
     let known = known.ok_or(NOT_LET_IN)?;
-    let athanor = rows.athanor_of(person)?.filter(|row| row.live);
+    let athanor = rows.athanor_of(person)?.filter(AthanorRow::live);
     let athanor = athanor.ok_or(NOT_LET_IN)?;
     let mut revision = known.rev + athanor.rev;
     if let Some(via) = via {
@@ -150,6 +178,29 @@ pub(crate) fn whose(
     })
 }
 
+/// Whether what `person` calls by goes on, as the rows have it: the session
+/// was not ended, and the device is let in. Whoever holds either is told
+/// only after its row has committed, and others read meanwhile.
+fn goes_on(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    session: Option<&Session>,
+    device: Option<&Connection>,
+) -> Result<(), Refusal> {
+    if let Some(session) = session {
+        let row = rows.session(session.id())?;
+        if row.is_none_or(|row| row.ended) {
+            return Err(ENDED);
+        }
+    }
+    if let Some(device) = device
+        && !devices::stands(rows, device.kid, person)?
+    {
+        return Err(ENDED);
+    }
+    Ok(())
+}
+
 /// What a call or a subscription is of, as its catalog file declares it.
 #[derive(Clone, Copy)]
 enum Declared {
@@ -163,7 +214,6 @@ struct Asked {
     declared: Declared,
     class: CallerClass,
     scope: ScopeClass,
-    named: Named,
     reach: Option<Reach>,
     frame: Option<FrameId>,
     kernel_only: bool,
@@ -183,7 +233,6 @@ impl Asked {
             declared,
             class,
             scope,
-            named: met.named.clone(),
             reach: met.reach,
             frame: met.frame,
             kernel_only,
@@ -193,16 +242,23 @@ impl Asked {
     }
 
     /// The kind of caller this is, as `contracts/authority.json` names the
-    /// kinds. Every standing this home makes is a paired chat.
-    fn kind(&self) -> CallerKind {
-        match &self.caller {
+    /// kinds, and for a standing the most it does: both are its row's. One
+    /// of a kind that calls nothing by name is no caller at all.
+    fn calls_as(&self, rows: &Rows<'_, '_>) -> Result<(CallerKind, Option<Ceiling>), Refusal> {
+        let kind = match &self.caller {
             Caller::Anonymous(_) => CallerKind::Anonymous,
             Caller::Person(caller) if caller.session().is_some() => CallerKind::Session,
             Caller::Person(_) => CallerKind::Device,
-            Caller::Standing(_) => CallerKind::Channel,
+            Caller::Standing(caller) => {
+                let row = rows.standing(caller.standing)?;
+                let ceiling = standings::ceiling_of(&row.ok_or(NOBODY.at(Stage::Whose))?);
+                let kind = standings::caller_of(ceiling.kind).ok_or(NOT_THIS_CALLER)?;
+                return Ok((kind, Some(ceiling)));
+            }
             Caller::Run(_) => CallerKind::Run,
             Caller::Turn(_) => CallerKind::Turn,
-        }
+        };
+        Ok((kind, None))
     }
 
     /// Who, whose, where and may, on one snapshot.
@@ -212,7 +268,7 @@ impl Asked {
         // An attempt and a step act as their person, for as long as the
         // standing that started them does. That they are open is the Gate's
         // own to hold them to.
-        let (tables, kind) = (authority::tables(), self.kind());
+        let (tables, (kind, ceiling)) = (authority::tables(), self.calls_as(&rows)?);
         if !tables.admits(kind, self.class) {
             let nobody = matches!(self.caller, Caller::Anonymous(_));
             return Err(if nobody { NOBODY } else { NOT_THIS_CALLER });
@@ -220,10 +276,15 @@ impl Asked {
         let person = self.caller.person().ok_or(NOBODY)?;
         let via = self.caller.standing();
         let found = whose(&rows, person, via)?;
+        // Whoever calls by what is over is told that, and nothing of who
+        // sits where.
+        goes_on(&rows, person, self.caller.session(), self.caller.device())?;
         match self.reach {
-            // Nobody sits anywhere in a home that has no shared thread, and
-            // one that is not there is not found.
-            Some(Reach::Shared(_)) => return Err(NOWHERE),
+            // Whoever has no seat there, an administrator like anyone, is
+            // told what they are of a thread that is not there.
+            Some(Reach::Shared(thread)) => {
+                Live.seated(&rows, person, thread)?;
+            }
             Some(Reach::Unscoped) if self.scope == ScopeClass::Home => {
                 let administrator = rows.person(person)?.is_some_and(|row| row.administrator);
                 // Whoever does not administer the home is told what anyone
@@ -237,11 +298,10 @@ impl Asked {
         // May: what a standing asks for itself is under its ceiling. A step
         // it started calls on a plane of its own, and is held above to the
         // standing alone.
-        if let Some(standing) = tables.standing(kind) {
-            let held = tables.effects(standing);
+        if let Some(Ceiling { kind, effects }) = ceiling {
             let within = match self.declared {
-                Declared::Operation(decl) => tables.may_call(standing, &held, decl),
-                Declared::Stream(decl) => tables.may_read(standing, &held, decl),
+                Declared::Operation(decl) => tables.may_call(kind, &effects, decl),
+                Declared::Stream(decl) => tables.may_read(kind, &effects, decl),
             };
             if !within {
                 return Err(CEILING);
@@ -254,7 +314,7 @@ impl Asked {
         match (of_caller, self.frame) {
             (None, None) => {}
             (Some(one), Some(other)) if one != other => return Err(NO_FRAME),
-            (frame, said) => self.framed(core, tx, &rows, &found, frame.or(said))?,
+            (frame, said) => self.framed(core, tx, &found, frame.or(said))?,
         }
         Ok(found)
     }
@@ -265,40 +325,29 @@ impl Asked {
         &self,
         core: &Core,
         tx: &ReadTx<'_>,
-        rows: &Rows<'_, '_>,
         found: &Found,
         frame: Option<FrameId>,
     ) -> Result<(), Refusal> {
-        let session = self.caller.session();
-        let session = session.filter(|session| !session.is_over(tx.now()));
-        let session = session.ok_or(NO_FRAME)?;
-        let row = frame.map(|frame| rows.frame(frame)).transpose()?.flatten();
-        let row = row
-            .filter(|row| {
-                row.open
-                    && tx.now().0 < row.expires_at
-                    && row.session == session.id()
-                    && row.person == found.person
-            })
-            .ok_or(NO_FRAME)?;
+        let (Some(session), Some(frame)) = (self.caller.session(), frame) else {
+            return Err(NO_FRAME);
+        };
+        let entered = frames::own(core, tx, frame, Some(session));
+        let (row, grant) = entered.map_err(|why| why.at(Stage::May))?;
+        if row.person != found.person {
+            return Err(NO_FRAME);
+        }
         let asked = self.resource.as_deref().map(EntryRef::parse);
-        let (false, true, Some(Ok(asked))) = (self.kernel_only, self.invokes, asked) else {
+        // What a visit runs would run as the share's owner, and this caller
+        // is the visitor.
+        let asks = !self.kernel_only && self.invokes && row.share.is_none();
+        let (true, Some(Ok(asked))) = (asks, asked) else {
             return Err(NOT_A_FRAMES);
         };
-        let basis = Basis {
-            found: *found,
-            session: Some(session.clone()),
-            execution: None,
-        };
-        let grant = core.enter(tx, &basis)?;
         // A page that was replaced is another page: its frames are over.
         let facts = core.entries.frame(&tx.athanor(&grant), &row.entry)?;
         let facts = facts.filter(|facts| facts.manifest == row.manifest);
         let facts = facts.ok_or(NO_FRAME)?;
-        let declared = |entry: &EntryRef| {
-            *entry == asked || (asked.version().is_none() && entry.unversioned() == asked)
-        };
-        if facts.invokes.iter().any(declared) {
+        if facts.invokes.iter().any(|entry| names(&asked, entry)) {
             Ok(())
         } else {
             Err(UNDECLARED)
@@ -356,17 +405,29 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
     }
 }
 
-/// Once and recorded, in the one write.
+/// Whether a call that is `refused` or not came as far as to be counted:
+/// one that raised its card did.
+fn is_counted(refused: Option<&Refusal>) -> bool {
+    refused.is_none_or(|why| why.stage == Stage::Fresh)
+}
+
+/// Once and recorded, in the one write, which counts the call as `tried`.
 fn record(
     core: &Core,
     tx: &WriteTx<'_>,
     mut row: DecisionRow,
     refused: Option<Refusal>,
+    tried: Option<Tried>,
     (once, recorded): (bool, bool),
 ) -> Result<Result<Recorded, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.id = rows.last_decision()? + 1;
     row.at = now;
+    let counted = match tried.filter(|_| is_counted(refused.as_ref())) {
+        Some(tried) => Live.counts(&rows, &tried, tx.now()),
+        None => Ok(()),
+    };
+    let refused = refused.or(counted.err());
     let held = match (&refused, row.person, &row.idem) {
         (None, Some(person), Some(idem)) if once => rows.decision_of(person, idem)?,
         _ => None,
@@ -381,6 +442,10 @@ fn record(
     };
     match decided {
         Err(why) => {
+            // A call that was refused holds no key, and none is kept of it:
+            // whoever is nobody here writes nothing of their own choosing
+            // into the home.
+            row.idem = None;
             row.refusal = written(&why);
             row.ended_at = Some(now);
             rows.add_decision(&row)?;
@@ -406,10 +471,6 @@ fn record(
 }
 
 impl Judge for Live {
-    fn answers(&self, name: &OpName) -> bool {
-        !awaits(name)
-    }
-
     fn admit(
         &self,
         core: &Core,
@@ -438,6 +499,7 @@ impl Judge for Live {
             digest: met.digest,
             found: *found,
             session: met.caller.session().map(|session| session.id()),
+            device: met.caller.device().map(|device| device.home().clone()),
             confirmation: met.confirmation,
             drawn,
         });
@@ -473,9 +535,9 @@ impl Judge for Live {
         core: &Core,
         person: PersonId,
         via: Option<StandingId>,
-        _thread: Option<SharedThreadId>,
+        thread: Option<SharedThreadId>,
     ) -> Token {
-        core.rights.of(person, via)
+        core.rights.of(person, via, thread)
     }
 
     fn record<'a>(
@@ -485,10 +547,11 @@ impl Judge for Live {
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let refused = match decided {
-            Decided::Admitted(_) => None,
+            Decided::Admitted => None,
             Decided::Refused(why) => Some(why.refusal().clone()),
         };
-        let (held, row, flags) = (core.clone(), row(met), (met.once, met.recorded));
+        let (held, row, tried) = (core.clone(), row(met), met.tried);
+        let flags = (met.once, met.recorded);
         // A read that is not recorded and holds no key writes nothing, and
         // waits for no writer.
         let unwritten = refused.is_none() && !met.recorded && !met.once;
@@ -500,7 +563,7 @@ impl Judge for Live {
             let written = core
                 .store
                 .write(Lane::Audit, move |tx| {
-                    record(&held, tx, row, refused, flags)
+                    record(&held, tx, row, refused, tried, flags)
                 })
                 .await?;
             match (written, asked_again) {
@@ -546,77 +609,18 @@ impl Judge for Live {
 
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
         let found = &basis.found;
-        if let Some(session) = &basis.session {
-            // Whoever holds it is told only after this row has committed, and
-            // others read meanwhile.
-            let row = rows.session(session.id())?;
-            if row.is_none_or(|row| row.ended) {
-                return Err(ENDED);
-            }
-        }
+        goes_on(
+            rows,
+            found.person,
+            basis.session.as_ref(),
+            basis.device.as_ref(),
+        )?;
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
         } else {
             Err(ENDED)
         }
-    }
-
-    fn seated(
-        &self,
-        _rows: &Rows<'_, '_>,
-        _person: PersonId,
-        _thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal> {
-        Err(NOWHERE)
-    }
-
-    fn confirmed(
-        &self,
-        core: &Core,
-        tx: &WriteTx<'_>,
-        admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
-        deck::confirmed(core, tx, admission)
-    }
-
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-        deck::line(core, tx, line)
-    }
-
-    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
-        deck::leave(core, tx, card)
-    }
-
-    fn registry(
-        &self,
-        core: &Core,
-        rows: &Rows<'_, '_>,
-        athanor: AthanorId,
-        entry: EntryId,
-    ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
-    }
-
-    /// Every standing this home makes is a paired chat, and does what a
-    /// chat's ceiling lets it.
-    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
-        const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
-        let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
-        let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
-        let found = whose(rows, athanor.person, Some(id))?;
-        let kind = StandingKind::Channel;
-        let effects = authority::tables().effects(kind);
-        Ok((found, Ceiling { kind, effects }))
-    }
-
-    fn shared(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<Found, Refusal> {
-        todo!()
     }
 }
 
@@ -631,26 +635,31 @@ mod tests {
         let (store, rights) = (testkit::store(), Arc::new(Rights::default()));
         let [person, other] = [1, 2].map(|n| PersonId::mint(1, [n; 10]));
         let [chat, beside] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+        let [thread, elsewhere] = [1, 2].map(|n| SharedThreadId::mint(1, [n; 10]));
         let held = [
-            (person, None),
-            (person, Some(chat)),
-            (person, Some(beside)),
-            (other, None),
+            (person, None, None),
+            (person, None, Some(thread)),
+            (person, None, Some(elsewhere)),
+            (person, Some(chat), None),
+            (person, Some(beside), Some(thread)),
+            (other, None, Some(thread)),
         ];
-        let held = held.map(|(person, via)| rights.of(person, via));
+        let held = held.map(|(person, via, thread)| rights.of(person, via, thread));
         let cancelled = || held.each_ref().map(Token::is_cancelled);
-        type Ends = fn(&Arc<Rights>, &WriteTx<'_>, PersonId, StandingId);
-        let standing: Ends = |rights, tx, _, chat| rights.end_standing(tx, chat);
-        let whole: Ends = |rights, tx, person, _| rights.end_person(tx, person);
+        type Ends = fn(&Arc<Rights>, &WriteTx<'_>, PersonId, StandingId, SharedThreadId);
+        let standing: Ends = |rights, tx, _, chat, _| rights.end_standing(tx, chat);
+        let seat: Ends = |rights, tx, person, _, thread| rights.end_seat(tx, person, thread);
+        let whole: Ends = |rights, tx, person, _, _| rights.end_person(tx, person);
         for (ends, after) in [
-            (standing, [false, true, false, false]),
-            (whole, [true, true, true, false]),
+            (standing, [false, false, false, true, false, false]),
+            (seat, [false, true, false, true, true, false]),
+            (whole, [true, true, true, true, true, false]),
         ] {
             let before = cancelled();
             for stays in [false, true] {
                 let ending = rights.clone();
                 let ended = store.write(Lane::Control, move |tx| {
-                    ends(&ending, tx, person, chat);
+                    ends(&ending, tx, person, chat, thread);
                     if stays { Ok(()) } else { Err(ENDED) }
                 });
                 assert_eq!(ended.await.is_ok(), stays);
@@ -658,6 +667,8 @@ mod tests {
             }
         }
         // Whoever comes after an end is not ended by it.
-        assert!(!rights.of(person, Some(chat)).is_cancelled());
+        let after = [(Some(chat), None), (None, Some(thread))];
+        let after = after.map(|(via, thread)| rights.of(person, via, thread));
+        assert_eq!(after.map(|token| token.is_cancelled()), [false; 2]);
     }
 }

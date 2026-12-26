@@ -1,0 +1,837 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Accounts at a provider in a home: authorized, connected and renewed, each
+//! step by the home's own rows and with no secret among them.
+
+use std::net::SocketAddr;
+
+use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
+use sanctum::ops::VaultAuthorize;
+use sanctum::{Addresses, CameBack};
+
+use super::*;
+
+/// This CYFR's client at the provider, and an account there.
+const CLIENT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8701";
+const ACCOUNT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8702";
+const SECOND: &str = "ent_01a09fee-045b-770b-b745-a62792bb8703";
+
+const PAGE: &str = "https://id.example/authorize?access_type=offline";
+const EXCHANGE: &str = "https://id.example/token";
+/// What the provider hands a person to bring back.
+const CODE: &str = "4/0A-canary-code";
+const CHALLENGE: &str = "a-challenge";
+const GRANT_MS: u64 = 10 * MINUTE_MS;
+
+fn address() -> SocketAddr {
+    SocketAddr::from(([104, 18, 6, 192], 443))
+}
+
+/// The provider's host is at one address, once whoever asks has waited for
+/// it. Every asking is written down.
+#[derive(Clone, Default)]
+struct Pins(Arc<Mutex<Vec<(String, u16)>>>);
+
+impl Pins {
+    fn asked(&self) -> Vec<(String, u16)> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Addresses for Pins {
+    fn pin<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push((host.to_owned(), port));
+            tokio::task::yield_now().await;
+            Ok(address())
+        })
+    }
+}
+
+/// The provider's host is found only once a grant's whole time is up.
+struct Late(Clock);
+
+impl Addresses for Late {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        self.0.advance_ms(GRANT_MS);
+        Box::pin(async { Ok(address()) })
+    }
+}
+
+fn oauth() -> OauthBinding {
+    OauthBinding {
+        token_endpoint: EXCHANGE.to_owned(),
+        client_id: "client-1".to_owned(),
+    }
+}
+
+fn a_client(revision: u64) -> Value {
+    let mut args = a_key("Example app", "oauth_client", CLIENT, revision);
+    args["destination"]["hosts"] = json!(["id.example"]);
+    args["provider"] = json!("Example");
+    args["client"] = json!({ "id": "client-1", "sign_in_url": PAGE, "exchange_url": EXCHANGE });
+    args
+}
+
+fn an_account(entry: &str, revision: u64) -> Value {
+    json!({
+        "entry": entry, "revision": revision, "name": "Mail", "provider": "example",
+        "destination": a_key("It", "api_key", KEY, 1)["destination"],
+        "scopes": ["mail.read", "mail.send"],
+    })
+}
+
+/// The tokens the teller seals next, good until `expires_at`.
+fn tokens(envelope: &str, expires_at: Option<u64>, scopes: Option<&[&str]>) -> Answer {
+    Answer::Granted {
+        envelope: Envelope(envelope.to_owned()),
+        expires_at,
+        scopes: scopes.map(|it| it.iter().map(ToString::to_string).collect()),
+    }
+}
+
+/// A query's parameter, as it was written.
+fn said<'a>(url: &'a str, name: &str) -> &'a str {
+    let (_, query) = url.split_once('?').unwrap();
+    let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+    pairs.find(|(named, _)| *named == name).unwrap().1
+}
+
+impl Home {
+    fn tells(&self, answer: Answer) {
+        let _ = self.teller.clone().answers(Ok(answer));
+    }
+
+    fn now(&self) -> u64 {
+        self.sanctum.store().now().0
+    }
+
+    async fn authorize(&self, caller: &Caller, raw: RawCall) -> Outcome {
+        let first = self.sanctum.clone();
+        let gate = self.sanctum.gate();
+        gate.answer::<VaultAuthorize>(
+            caller,
+            raw,
+            move |call| Box::pin(async move { VaultHandlers::authorize(&*first, call).await }),
+            sanctum::unrepeatable,
+        )
+        .await
+    }
+
+    /// Asks for an account and signs for it. The answer is as it came.
+    async fn asks_for(&self, caller: &Caller, account: &Account, args: Value) -> Outcome {
+        let card = asked(self.authorize(caller, raw(args.clone())).await);
+        answer(self.signs(caller, account, card).await);
+        self.tells(Answer::Begun {
+            attempt: Envelope("an attempt".to_owned()),
+            challenge: CHALLENGE.to_owned(),
+        });
+        self.authorize(caller, with(card, args)).await
+    }
+
+    /// Alice sent to the provider's page for an account: what she is to
+    /// bring back.
+    async fn sent(&self, me: &Caller, args: Value) -> String {
+        let begun = answer(self.asks_for(me, &alice(), args).await);
+        let url = begun["authorizing"]["url"].as_str().unwrap();
+        said(url, "state").to_owned()
+    }
+
+    async fn back(&self, caller: &Caller, state: &str) -> Result<VaultEntry, Refusal> {
+        let came = CameBack {
+            state: state.to_owned(),
+            code: GrantCode(CODE.to_owned()),
+        };
+        let vault = self.sanctum.vault();
+        vault.connect(caller, came, &Pins::default()).await
+    }
+
+    /// Alice, with an account whose token ends at `expires_at`.
+    async fn connected(&self, expires_at: Option<u64>) -> Caller {
+        let me = self.alice().await;
+        self.stores(&me, a_client(1)).await;
+        let state = self.sent(&me, an_account(ACCOUNT, 1)).await;
+        self.tells(tokens("tokens 1", expires_at, None));
+        self.back(&me, &state).await.unwrap();
+        me
+    }
+
+    /// Leave for one request with Alice's account.
+    async fn attaches(&self, me: &Caller, number: u64) -> sanctum::cards::Allowed {
+        let line = || to_send(person_of(me), number);
+        let card = asked_card(self.checks(line()).await);
+        answer(self.says(me, card, "allow_once").await);
+        match self.checks(line()).await {
+            Checked::Allowed(allowed) => allowed,
+            Checked::Asked(_) | Checked::Refused(_) => panic!("it was allowed"),
+        }
+    }
+
+    /// What `allowed` is sent with: the teller's own words of it.
+    async fn sends(&self, allowed: sanctum::cards::Allowed) -> Held {
+        self.tells(Answer::Head {
+            status: 200,
+            headers: Vec::new(),
+        });
+        let custody = self.sanctum.custody();
+        sanctum::testing::custody::sends(custody, allowed, to_example())
+            .await
+            .unwrap();
+        match self.teller.asked().pop() {
+            Some((
+                Job::Send {
+                    binding, envelope, ..
+                },
+                _,
+            )) => Held { binding, envelope },
+            _ => panic!("a request was sent"),
+        }
+    }
+
+    /// Every step of a grant the teller was asked for.
+    fn grants(&self) -> Vec<(Held, Grant)> {
+        let asked = self.teller.asked().into_iter();
+        asked
+            .filter_map(|(job, _)| match job {
+                Job::Exchange { client, grant, .. } => Some((client, grant)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Alice's account at `revision`, as its envelope is bound. Her client is
+    /// of the same athanor.
+    fn bound(&self, revision: u64) -> Binding {
+        let (client, _) = self.grants().remove(0);
+        Binding {
+            home: self.sanctum.store().home(),
+            athanor: client.binding.athanor,
+            entry: EntryId::parse(ACCOUNT).unwrap(),
+            revision,
+            kind: CredentialKind::Oauth,
+            destination: serde_json::from_value(an_account(ACCOUNT, 1)["destination"].take())
+                .unwrap(),
+            disclosable: false,
+            oauth: Some(oauth()),
+        }
+    }
+}
+
+fn no_grant() -> Refusal {
+    Refusal::new(
+        Class::NotFound,
+        prima::Reason::new("grant_not_found"),
+        "This sign-in is no longer waited for. Connect the account again.",
+    )
+}
+
+/// The whole of it: a person signs for an account, is sent to the provider's
+/// page, comes back, and has the account, whose requests go out with its
+/// tokens. Nothing of the code, of what the page was asked with or of the
+/// client's own secret stays in the home's file.
+#[tokio::test]
+async fn an_account_is_authorized_connected_and_attached() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let begun = answer(home.asks_for(&me, &alice(), an_account(ACCOUNT, 1)).await);
+    let url = begun["authorizing"]["url"].as_str().unwrap().to_owned();
+    let state = said(&url, "state").to_owned();
+    let page = format!(
+        "{PAGE}&response_type=code&client_id=client-1\
+         &redirect_uri=https%3A%2F%2Fhome.example%2Fauth%2Foauth%2Fcallback&state={state}\
+         &code_challenge={CHALLENGE}&code_challenge_method=S256&scope=mail.read%20mail.send"
+    );
+    let expected = json!({ "authorizing": {
+        "entry": ACCOUNT, "url": page, "expires_at": home.now() + GRANT_MS,
+    } });
+    assert_eq!(begun, expected);
+    // 256 bits nobody guesses, and the home keeps only their hash.
+    assert_eq!(prima::b64::decode_url(&state).unwrap().len(), 32);
+    assert!(home.keeps(&Digest::of(state.as_bytes()).to_string()));
+    // It is not there until its person is back.
+    let missing = home.vault_list(&me, json!({ "entry": ACCOUNT })).await;
+    assert_eq!(why(missing).0, Class::NotFound);
+
+    let ends = home.now() + 60 * MINUTE_MS;
+    home.tells(tokens("tokens 1", Some(ends), Some(&["mail.read"])));
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let came = CameBack {
+        state: state.clone(),
+        code: GrantCode(CODE.to_owned()),
+    };
+    for hidden in [state.as_str(), CODE] {
+        assert!(!format!("{came:?}").contains(hidden));
+    }
+    let connected = vault.connect(&me, came, &pins).await.unwrap();
+    let bound = home.bound(1);
+    let entry = VaultEntry {
+        entry: EntryId::parse(ACCOUNT).unwrap(),
+        revision: 1,
+        name: "Mail".to_owned(),
+        destination: bound.destination.clone(),
+        disclosable: false,
+        live: true,
+    };
+    assert_eq!(connected, entry);
+    assert_eq!(pins.asked(), [("id.example".to_owned(), 443)]);
+    let whole = json!({
+        "entry": ACCOUNT, "revision": 1, "name": "Mail", "kind": "oauth", "provider": "Example",
+        "destination": an_account(ACCOUNT, 1)["destination"], "disclosable": false,
+        "default": false, "state": "live",
+    });
+    assert_eq!(home.whole(&me, ACCOUNT).await, whole);
+
+    let grants = home.grants();
+    let [(client, Grant::Begin), (same, traded)] = &grants[..] else {
+        panic!("{grants:?}")
+    };
+    assert_eq!(client, same);
+    assert_eq!(client.envelope.0, SEALED);
+    let of = &client.binding;
+    assert_eq!(
+        (of.entry.to_string().as_str(), of.kind, &of.oauth),
+        (CLIENT, CredentialKind::OauthClient, &Some(oauth()))
+    );
+    let asked = Grant::Code {
+        code: GrantCode(CODE.to_owned()),
+        attempt: Envelope("an attempt".to_owned()),
+        redirect_uri: format!("{ORIGIN}/auth/oauth/callback"),
+        account: Box::new(bound.clone()),
+        address: address(),
+    };
+    assert_eq!(*traded, asked);
+
+    // What it is attached as says what it is, so that it opens.
+    let allowed = home.attaches(&me, 1).await;
+    let allowed = vault.renewed(allowed, &pins).await.unwrap();
+    let held = Held {
+        binding: Box::new(bound),
+        envelope: Envelope("tokens 1".to_owned()),
+    };
+    assert_eq!(home.sends(allowed).await, held);
+    assert_eq!(home.grants().len(), 2);
+    for secret in [CODE, state.as_str(), CHALLENGE] {
+        assert!(!home.keeps(secret), "{secret}");
+    }
+}
+
+/// A grant is spent once, by its own person, in its time. Whoever else
+/// brings it, whoever brings it again or late, and whoever brings what never
+/// was is told the same, and changes nothing.
+#[tokio::test]
+async fn a_grant_is_spent_once_by_its_own_person_and_in_its_time() {
+    let home = home();
+    let me = home.alice().await;
+    testing::let_in(&home.sanctum, &bob()).await;
+    let other = home.signs_in(&bob()).await.unwrap().0;
+    home.stores(&me, a_client(1)).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    let refused = || Err(no_grant());
+
+    let run = Caller::Run(sanctum::RunClaim::new(
+        RunId::mint(1, [1; 10]),
+        Generation::FIRST,
+        person_of(&me),
+        None,
+    ));
+    for caller in [&other, &run, &Caller::Anonymous(Ingress::Loopback)] {
+        assert_eq!(home.back(caller, &state).await, refused());
+    }
+    // A frame of theirs is not themselves.
+    let (opened, session) = frame(&home, &me).await.unwrap();
+    let frames = home.sanctum.frames();
+    let framed = frames.caller(&session, opened).await.unwrap();
+    assert_eq!(home.back(&framed, &state).await, refused());
+    assert_eq!(home.back(&me, "another state").await, refused());
+    assert_eq!(home.back(&me, "").await, refused());
+    // It is still its person's to spend, in another session of theirs too.
+    home.clock.advance_ms(GRANT_MS - 1);
+    let again = home.alice().await;
+    home.tells(tokens("tokens 1", None, None));
+    assert_eq!(home.back(&again, &state).await.unwrap().revision, 1);
+    let connected = home.whole(&me, ACCOUNT).await;
+    assert_eq!(home.back(&me, &state).await, refused());
+    assert_eq!(home.whole(&me, ACCOUNT).await, connected);
+
+    // The very moment its time is up it is no more.
+    let mut late = an_account(SECOND, 1);
+    late["name"] = json!("Late");
+    let state = home.sent(&me, late).await;
+    home.clock.advance_ms(GRANT_MS);
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let brought = |state| CameBack {
+        state,
+        code: GrantCode(CODE.to_owned()),
+    };
+    let came = vault.connect(&me, brought(state), &pins).await;
+    assert_eq!(came, refused());
+    // Nobody even looks for the provider.
+    assert!(pins.asked().is_empty());
+    assert_eq!(home.known(&me, SECOND).await.1, None);
+    // Nor is one spent whose time is up by when the provider was found.
+    let mut slow = an_account(SECOND, 1);
+    slow["name"] = json!("Slow");
+    let state = home.sent(&me, slow).await;
+    let late = Late(home.clock.clone());
+    let came = vault.connect(&me, brought(state), &late).await;
+    assert_eq!(came, refused());
+    // The teller was asked to trade one code, and no other.
+    let traded = |(_, grant): &(Held, Grant)| matches!(grant, Grant::Code { .. });
+    assert_eq!(home.grants().iter().filter(|it| traded(it)).count(), 1);
+}
+
+/// Two that come back with one grant at once are one: the other finds
+/// nothing.
+#[tokio::test]
+async fn a_grant_that_is_brought_twice_at_once_is_traded_once() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    home.tells(tokens("tokens 1", None, None));
+    home.tells(tokens("tokens 2", None, None));
+    let (one, other) = tokio::join!(home.back(&me, &state), home.back(&me, &state));
+    let (connected, refused) = if one.is_ok() {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!(connected.unwrap().revision, 1);
+    assert_eq!(refused, Err(no_grant()));
+    assert_eq!(home.grants().len(), 2);
+}
+
+/// What the provider hands nothing over for is not there, and may be asked
+/// for again under the same id and name. The grant was spent all the same.
+#[tokio::test]
+async fn a_refused_grant_leaves_nothing_and_is_spent() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    home.tells(Answer::Refused {
+        why: TellerRefusal::GrantRefused,
+        sent: true,
+    });
+    let refused = home.back(&me, &state).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "grant_refused");
+    assert_eq!(home.back(&me, &state).await, Err(no_grant()));
+    assert_eq!(home.known(&me, ACCOUNT).await.1, None);
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    home.tells(tokens("tokens 1", None, None));
+    assert_eq!(home.back(&me, &state).await.unwrap().revision, 1);
+}
+
+/// A person who leaves the provider's page and begins again, from a form of
+/// another id, is not told that the name is taken by what they cannot see.
+#[tokio::test]
+async fn an_account_that_was_not_made_holds_no_name() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let first = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    let second = home.sent(&me, an_account(SECOND, 1)).await;
+    assert_eq!(home.back(&me, &first).await, Err(no_grant()));
+    // A key takes the name before they are back: they are told so, and may
+    // be back once it is free.
+    home.stores(&me, a_key("Mail", "api_key", KEY, 1)).await;
+    assert_eq!(home.back(&me, &second).await, Err(no_grant()));
+    let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
+    let asked = home.asks_for(&me, &alice(), an_account(ACCOUNT, 1)).await;
+    assert_eq!(why(asked), taken);
+}
+
+/// A name that another took while a person was at the page is said to be,
+/// before their grant is spent: it is good once the name is free.
+#[tokio::test]
+async fn a_name_that_was_taken_meanwhile_spends_no_grant() {
+    let home = home();
+    let me = home.connected(None).await;
+    let mut again = an_account(ACCOUNT, 2);
+    again["name"] = json!("Work mail");
+    let state = home.sent(&me, again).await;
+    home.stores(&me, a_key("Work mail", "api_key", KEY, 1))
+        .await;
+    let taken = home.back(&me, &state).await.unwrap_err();
+    assert_eq!(taken.reason.as_str(), "entry_taken");
+    answer(home.revoke(&me, KEY).await);
+    home.tells(tokens("tokens 2", None, None));
+    let connected = home.back(&me, &state).await.unwrap();
+    assert_eq!(
+        (connected.revision, connected.name.as_str()),
+        (2, "Work mail")
+    );
+}
+
+/// What it was sealed again for is not what its person is at the page for:
+/// an account that was narrowed meanwhile waits for nobody.
+#[tokio::test]
+async fn an_account_that_was_narrowed_waits_for_nobody() {
+    let home = home();
+    let me = home.connected(None).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 2)).await;
+    home.seals();
+    let mut to = an_account(ACCOUNT, 1)["destination"].take();
+    to["paths"] = json!(["/v1"]);
+    let change = json!({ "entry": ACCOUNT, "destination": to });
+    answer(home.update(&me, change).await);
+    let narrowed = home.whole(&me, ACCOUNT).await;
+    assert_eq!(home.back(&me, &state).await, Err(no_grant()));
+    assert_eq!(home.whole(&me, ACCOUNT).await, narrowed);
+    assert_eq!(narrowed["revision"], 2);
+}
+
+/// Words that are no scope, and more of them than an address holds, are
+/// refused before the change is made.
+#[tokio::test]
+async fn scopes_that_cannot_be_asked_for_are_refused() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let long = "s".repeat(255);
+    for (scopes, reason) in [
+        (vec!["mail read"], "scope_malformed"),
+        (vec!["mail\\"], "scope_malformed"),
+        (vec![long.as_str(); 20], "scopes_too_long"),
+    ] {
+        let mut args = an_account(ACCOUNT, 1);
+        args["scopes"] = json!(scopes);
+        let refused = why(home.asks_for(&me, &alice(), args).await);
+        let expected = at(Class::InvalidArgument, reason, Stage::Handler);
+        assert_eq!(refused, expected);
+    }
+}
+
+/// An account that is authorized again stays as it is until its person is
+/// back, whatever comes of it, and is then its next revision, bound as they
+/// signed for.
+#[tokio::test]
+async fn an_account_is_as_it_was_until_it_is_connected_again() {
+    let home = home();
+    let ends = home.now() + 2 * MINUTE_MS;
+    let me = home.connected(Some(ends)).await;
+    let before = home.whole(&me, ACCOUNT).await;
+    let mut wider = an_account(ACCOUNT, 2);
+    wider["name"] = json!("Work mail");
+    wider["destination"]["methods"] = json!(["GET", "POST"]);
+    let state = home.sent(&me, wider.clone()).await;
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+    home.tells(Answer::Refused {
+        why: TellerRefusal::GrantFailed,
+        sent: false,
+    });
+    let failed = home.back(&me, &state).await.unwrap_err();
+    assert_eq!(failed.reason.as_str(), "grant_failed");
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+    let held = home.sends(home.attaches(&me, 1).await).await;
+    assert_eq!(held.envelope.0, "tokens 1");
+
+    // It is renewed while its person is at the page: they are back for the
+    // revision after.
+    let state = home.sent(&me, wider.clone()).await;
+    home.clock.advance_ms(MINUTE_MS);
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let allowed = home.attaches(&me, 2).await;
+    home.tells(tokens("tokens 2", None, None));
+    let renewed = vault.renewed(allowed, &pins).await.unwrap();
+    assert_eq!(home.sends(renewed).await.envelope.0, "tokens 2");
+    home.tells(tokens("tokens 3", None, None));
+    assert_eq!(home.back(&me, &state).await.unwrap().revision, 3);
+    let mut expected = before;
+    expected["revision"] = json!(3);
+    expected["name"] = json!("Work mail");
+    expected["destination"] = wider["destination"].take();
+    assert_eq!(home.whole(&me, ACCOUNT).await, expected);
+
+    // Revoked while its person is at the page, there is nothing to be back
+    // for.
+    let state = home.sent(&me, an_account(ACCOUNT, 4)).await;
+    answer(home.revoke(&me, ACCOUNT).await);
+    assert_eq!(home.back(&me, &state).await, Err(no_grant()));
+    assert_eq!(home.known(&me, ACCOUNT).await.1, None);
+}
+
+/// What is there under an id is authorized again as what it is: an account
+/// at the same provider, at its next revision.
+#[tokio::test]
+async fn only_an_account_of_the_same_provider_is_authorized_again() {
+    let home = home();
+    let me = home.connected(None).await;
+    let mut elsewhere = a_client(1);
+    elsewhere["entry"] = json!(BOT);
+    elsewhere["name"] = json!("Other app");
+    elsewhere["provider"] = json!("Other");
+    home.stores(&me, elsewhere).await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let asks = async |entry: &str, revision: u64, provider: &str| {
+        let mut args = an_account(entry, revision);
+        args["name"] = json!("It");
+        args["provider"] = json!(provider);
+        why(home.asks_for(&me, &alice(), args).await)
+    };
+    let another = at(Class::Conflict, "another_credential", Stage::Handler);
+    assert_eq!(asks(ACCOUNT, 2, "Other").await, another);
+    assert_eq!(asks(KEY, 2, "Example").await, another);
+    let not_next = at(Class::Stale, "revision_not_next", Stage::Handler);
+    assert_eq!(asks(ACCOUNT, 1, "Example").await, not_next);
+    assert_eq!(asks(SECOND, 2, "Example").await, not_next);
+    let nowhere = at(
+        Class::SetupRequired,
+        "oauth_client_required",
+        Stage::Handler,
+    );
+    assert_eq!(asks(SECOND, 1, "Nobody").await, nowhere);
+}
+
+/// The client is the home's: an administrator stores it, everyone's accounts
+/// are authorized as it, and it is said whole or not at all.
+#[tokio::test]
+async fn an_administrators_client_serves_everyone_and_a_members_is_not_stored() {
+    let home = home();
+    let me = home.alice().await;
+    testing::let_in(&home.sanctum, &bob()).await;
+    let other = home.signs_in(&bob()).await.unwrap().0;
+    let card = asked(home.put(&other, raw(a_client(1))).await);
+    answer(home.signs(&other, &bob(), card).await);
+    let stored = home.put(&other, with(card, a_client(1))).await;
+    let refused = at(
+        Class::Forbidden,
+        "client_needs_administrator",
+        Stage::Handler,
+    );
+    assert_eq!(why(stored), refused);
+    assert!(home.teller.asked().is_empty());
+
+    home.stores(&me, a_client(1)).await;
+    let begun = answer(home.asks_for(&other, &bob(), an_account(ACCOUNT, 1)).await);
+    let state = said(begun["authorizing"]["url"].as_str().unwrap(), "state");
+    home.tells(tokens("tokens 1", None, None));
+    assert_eq!(home.back(&me, state).await, Err(no_grant()));
+    home.back(&other, state).await.unwrap();
+    // The client is of one athanor, and the account of another.
+    let grants = home.grants();
+    let (client, Grant::Code { account, .. }) = &grants[1] else {
+        panic!("{grants:?}")
+    };
+    assert_ne!(client.binding.athanor, account.athanor);
+    assert_eq!(home.known(&me, ACCOUNT).await.1, None);
+
+    // Every way a client can be said by halves is refused before anyone is
+    // asked to sign for it.
+    let mut halves = Vec::new();
+    for left_out in ["client", "provider"] {
+        let mut args = a_client(2);
+        args.as_object_mut().unwrap().remove(left_out);
+        halves.push((args, "client_incomplete"));
+    }
+    let mut key = a_client(2);
+    key["kind"] = json!("api_key");
+    halves.push((key, "client_incomplete"));
+    for (member, value) in [
+        ("sign_in_url", "http://id.example/authorize"),
+        ("sign_in_url", "https://id.example/authorize?state=mine"),
+        ("exchange_url", "https://else.example/token"),
+    ] {
+        let mut args = a_client(2);
+        args["client"][member] = json!(value);
+        halves.push((args, "client_addresses_refused"));
+    }
+    for (args, reason) in halves {
+        let refused = why(home.put(&me, raw(args)).await);
+        assert_eq!(refused, at(Class::InvalidArgument, reason, Stage::Fresh));
+    }
+    // Nor is one narrowed out of its use.
+    let mut elsewhere = a_client(2)["destination"].take();
+    elsewhere["paths"] = json!(["/elsewhere"]);
+    let change = json!({ "entry": CLIENT, "destination": elsewhere });
+    let refused = why(home.update(&me, change).await);
+    let unused = "client_addresses_refused";
+    assert_eq!(refused, at(Class::InvalidArgument, unused, Stage::Handler));
+}
+
+/// What a person signs of a client shows where its people are sent and
+/// where its secret goes.
+#[tokio::test]
+async fn a_client_is_shown_whole_before_it_is_signed_for() {
+    let home = home();
+    let me = home.alice().await;
+    let card = asked(home.put(&me, raw(a_client(1))).await);
+    let shown = home.card(&me, card).await;
+    let values: Vec<_> = shown.facts.iter().map(|fact| fact.value.as_str()).collect();
+    for said in ["Example", "client-1", PAGE, EXCHANGE, "id.example"] {
+        assert!(values.contains(&said), "{said} in {values:?}");
+    }
+}
+
+/// A client that changed while a person was at the page opens no attempt
+/// that was made as it was before: they are told, and nothing is asked.
+#[tokio::test]
+async fn an_attempt_is_of_the_client_it_was_begun_as() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    home.stores(&me, a_client(2)).await;
+    let changed = home.back(&me, &state).await.unwrap_err();
+    assert_eq!(changed.reason.as_str(), "oauth_client_changed");
+    assert_eq!(home.grants().len(), 1);
+}
+
+/// However many need an account whose token is about to run out, the
+/// provider is asked once, and all of them go on with what came of it.
+#[tokio::test]
+async fn an_account_is_renewed_once_however_many_ask() {
+    let home = home();
+    let ends = home.now() + 60 * MINUTE_MS;
+    let me = home.connected(Some(ends)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let [one, two, three] = [
+        home.attaches(&me, 1).await,
+        home.attaches(&me, 2).await,
+        home.attaches(&me, 3).await,
+    ];
+    // Long before its end nothing is asked.
+    home.clock.advance_ms(ends - home.now() - MINUTE_MS - 1);
+    let kept = vault.renewed(one, &pins).await.unwrap();
+    assert_eq!(home.sends(kept).await.envelope.0, "tokens 1");
+    assert_eq!(home.grants().len(), 2);
+
+    home.clock.advance_ms(1);
+    home.tells(tokens("tokens 2", Some(ends * 2), Some(&["b", "a", "b"])));
+    let (two, three) = tokio::join!(vault.renewed(two, &pins), vault.renewed(three, &pins));
+    let renewed = Held {
+        binding: Box::new(home.bound(2)),
+        envelope: Envelope("tokens 2".to_owned()),
+    };
+    for allowed in [two, three] {
+        assert_eq!(home.sends(allowed.unwrap()).await, renewed);
+    }
+    let grants = home.grants();
+    let [_, _, (client, asked)] = &grants[..] else {
+        panic!("{grants:?}")
+    };
+    assert_eq!(client.binding.entry.to_string(), CLIENT);
+    let account = Held {
+        binding: Box::new(home.bound(1)),
+        envelope: Envelope("tokens 1".to_owned()),
+    };
+    let address = address();
+    assert_eq!(*asked, Grant::Refresh { account, address });
+    assert_eq!(pins.asked().len(), 1);
+    // It is there for whoever attaches it next.
+    assert_eq!(home.whole(&me, ACCOUNT).await["revision"], 2);
+    assert_eq!(home.sends(home.attaches(&me, 4).await).await, renewed);
+}
+
+/// A provider that does not renew an account leaves it as it was, and so
+/// does a teller that says nothing. That is asked again with the very same
+/// envelope, since the teller remembers what it came to.
+#[tokio::test]
+async fn a_renewal_that_fails_changes_nothing_and_a_lost_one_is_asked_again() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let before = home.whole(&me, ACCOUNT).await;
+    home.tells(Answer::Refused {
+        why: TellerRefusal::GrantRefused,
+        sent: true,
+    });
+    let allowed = home.attaches(&me, 1).await;
+    let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+    assert_eq!(refused.reason.as_str(), "grant_refused");
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+
+    let lost = || {
+        let why = Refusal::new(Class::Uncertain, prima::Reason::new("lost"), "Lost.");
+        let _ = home.teller.clone().answers(Err(why));
+    };
+    lost();
+    lost();
+    let allowed = home.attaches(&me, 2).await;
+    let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+    // Nobody can say whether the provider took the token it was asked with:
+    // its person is told to connect the account again.
+    let reconnect = (Class::SetupRequired, "grant_unfinished");
+    assert_eq!((refused.class, refused.reason.as_str()), reconnect);
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+    // And so where the provider answered and granted nothing, which the
+    // teller says each time it is asked.
+    for _ in 0..2 {
+        home.tells(Answer::Refused {
+            why: TellerRefusal::GrantFailed,
+            sent: true,
+        });
+    }
+    let allowed = home.attaches(&me, 9).await;
+    let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+    assert_eq!((refused.class, refused.reason.as_str()), reconnect);
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+    lost();
+    home.tells(tokens("tokens 2", None, None));
+    let allowed = home.attaches(&me, 3).await;
+    let allowed = vault.renewed(allowed, &pins).await.unwrap();
+    assert_eq!(home.sends(allowed).await.envelope.0, "tokens 2");
+    let refreshes: Vec<_> = home.grants().split_off(2);
+    assert_eq!(refreshes.len(), 7);
+    assert!(refreshes.iter().all(|it| *it == refreshes[0]));
+}
+
+/// An account that ended while leave to use it was held is renewed for
+/// nobody, and leave for anything else comes back as it was.
+#[tokio::test]
+async fn an_account_that_ended_is_not_renewed() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let allowed = home.attaches(&me, 1).await;
+    answer(home.revoke(&me, ACCOUNT).await);
+    let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+    assert_eq!(refused.reason.as_str(), "credential_not_found");
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let allowed = home.attaches(&me, 2).await;
+    let allowed = vault.renewed(allowed, &pins).await.unwrap();
+    assert_eq!(home.sends(allowed).await.envelope.0, SEALED);
+    assert_eq!(home.grants().len(), 2);
+    assert!(pins.asked().is_empty());
+}
+
+/// An account whose client is gone is renewed by nobody, and says what is
+/// missing.
+#[tokio::test]
+async fn an_account_whose_client_ended_says_so() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    answer(home.revoke(&me, CLIENT).await);
+    let allowed = home.attaches(&me, 1).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+    assert_eq!(
+        (refused.class, refused.reason.as_str()),
+        (Class::SetupRequired, "oauth_client_required")
+    );
+    assert_eq!(home.grants().len(), 2);
+}
+
+/// A gate of a test's has nobody at a provider's page, and one that refuses
+/// refuses whoever comes back as it was told.
+#[tokio::test]
+async fn a_tests_gates_connect_nothing() {
+    let came = || CameBack {
+        state: "a state".to_owned(),
+        code: GrantCode(CODE.to_owned()),
+    };
+    let caller = testing::person(testing::people().administrator);
+    let allows = AllowGate::default().sanctum(Parts::default());
+    let (vault, pins) = (allows.vault(), Pins::default());
+    let connected = vault.connect(&caller, came(), &pins).await;
+    assert_eq!(connected, Err(no_grant()));
+    let told = Refusal::new(Class::Forbidden, prima::Reason::new("told_so"), "No.");
+    let refuses = testing::RefuseGate(told.clone()).sanctum(Parts::default());
+    let connected = refuses.vault().connect(&caller, came(), &pins).await;
+    assert_eq!(connected, Err(told));
+}

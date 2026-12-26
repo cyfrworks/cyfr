@@ -60,12 +60,68 @@ pub mod session {
             None
         }
     }
+    /// Where you are signed in, and your devices here.
+    pub struct SessionList;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SessionListArgs {}
+    ::prima::object_only!(SessionListArgs);
+    impl ::std::fmt::Debug for SessionListArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionListArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SessionListArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SessionListAnswer {
+        #[serde(rename = "listed")]
+        Listed { devices: Vec<Device>, sessions: Vec<Session> },
+    }
+    ::prima::object_only!(SessionListAnswer);
+    impl ::std::fmt::Debug for SessionListAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionListAnswer")
+        }
+    }
+    impl ::prima::Operation for SessionList {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("session.list");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            cli: false,
+            mcp: false,
+            resource: None,
+            labels: &[],
+            title: "Where you are signed in",
+            sentence: None,
+        };
+        type Args = SessionListArgs;
+        type Answer = SessionListAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Lock the session a device of yours unlocked.
     pub struct SessionLock;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct SessionLockArgs {
-        pub proof: String,
+        pub proof: ::prima::json::Document,
     }
     ::prima::object_only!(SessionLockArgs);
     impl ::std::fmt::Debug for SessionLockArgs {
@@ -75,7 +131,7 @@ pub mod session {
     }
     impl ::prima::op::Bounded for SessionLockArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("proof", &self.proof, 1, 4096)?;
+            ::prima::op::check_document("proof", &self.proof, 4096)?;
             Ok(())
         }
     }
@@ -119,6 +175,208 @@ pub mod session {
             None
         }
     }
+    /// Open a session in the browser beside a device of yours.
+    pub struct SessionUnlock;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SessionUnlockArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub proof: Option<::prima::json::Document>,
+    }
+    ::prima::object_only!(SessionUnlockArgs);
+    impl ::std::fmt::Debug for SessionUnlockArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionUnlockArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SessionUnlockArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.proof {
+                ::prima::op::check_document("proof", value, 4096)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SessionUnlockAnswer {
+        #[serde(rename = "challenge")]
+        Challenge(Challenge),
+        #[serde(rename = "ticketed")]
+        Ticketed { expires_at: u64, session_id: ::prima::SessionId, ticket: String },
+    }
+    ::prima::object_only!(SessionUnlockAnswer);
+    impl ::std::fmt::Debug for SessionUnlockAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionUnlockAnswer")
+        }
+    }
+    impl ::prima::Operation for SessionUnlock {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("session.unlock");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Never,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: None,
+            labels: &[],
+            title: "Unlock",
+            sentence: None,
+        };
+        type Args = SessionUnlockArgs;
+        type Answer = SessionUnlockAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum ChallengePurpose {
+        #[serde(rename = "unlock")]
+        Unlock,
+    }
+    ::prima::name_only!(ChallengePurpose);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Challenge {
+        pub athanor: String,
+        pub client_id: String,
+        pub device_key: String,
+        pub expires_at: u64,
+        pub home: String,
+        pub nonce: String,
+        pub protocol: String,
+        pub purpose: ChallengePurpose,
+        pub session_id: ::prima::SessionId,
+    }
+    ::prima::object_only!(Challenge);
+    impl ::std::fmt::Debug for Challenge {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Challenge")
+        }
+    }
+    impl ::prima::op::Bounded for Challenge {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("athanor", &self.athanor, 1, 128)?;
+            ::prima::op::check_text("client_id", &self.client_id, 1, 128)?;
+            ::prima::op::check_text("device_key", &self.device_key, 43, 43)?;
+            ::prima::op::check_integer(
+                "expires_at",
+                i128::from(self.expires_at),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_text("home", &self.home, 1, 300)?;
+            ::prima::op::check_text("nonce", &self.nonce, 43, 43)?;
+            ::prima::op::check_text("protocol", &self.protocol, 1, 32)?;
+            ::prima::op::check_written("session_id", &self.session_id, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum DeviceState {
+        #[serde(rename = "admitted")]
+        Admitted,
+        #[serde(rename = "removed")]
+        Removed,
+    }
+    ::prima::name_only!(DeviceState);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Device {
+        pub at: u64,
+        pub device: String,
+        pub name: String,
+        pub state: DeviceState,
+    }
+    ::prima::object_only!(Device);
+    impl ::std::fmt::Debug for Device {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Device")
+        }
+    }
+    impl ::prima::op::Bounded for Device {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_text("device", &self.device, 1, 71)?;
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Session {
+        pub address: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub device: Option<String>,
+        pub expires_at: u64,
+        pub here: bool,
+        pub opened_at: u64,
+        pub session: ::prima::SessionId,
+    }
+    ::prima::object_only!(Session);
+    impl ::std::fmt::Debug for Session {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Session")
+        }
+    }
+    impl ::prima::op::Bounded for Session {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("address", &self.address, 1, 300)?;
+            if let Some(value) = &self.device {
+                ::prima::op::check_text("device", value, 1, 71)?;
+            }
+            ::prima::op::check_integer(
+                "expires_at",
+                i128::from(self.expires_at),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_integer(
+                "opened_at",
+                i128::from(self.opened_at),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_written("session", &self.session, 40, 40)?;
+            Ok(())
+        }
+    }
     /// What answers for `session`. `cyfrd` binds each method to its name.
     pub trait SessionHandlers: Send + Sync + 'static {
         /// Sign out of this CYFR here.
@@ -126,18 +384,33 @@ pub mod session {
             &self,
             call: ::sanctum::Admitted<SessionEnd>,
         ) -> ::prima::task::BoxFuture<'_, Result<SessionEndAnswer, ::prima::Refusal>>;
+        /// Where you are signed in, and your devices here.
+        fn list(
+            &self,
+            call: ::sanctum::Admitted<SessionList>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SessionListAnswer, ::prima::Refusal>>;
         /// Lock the session a device of yours unlocked.
         fn lock(
             &self,
             call: ::sanctum::Admitted<SessionLock>,
         ) -> ::prima::task::BoxFuture<'_, Result<SessionLockAnswer, ::prima::Refusal>>;
+        /// Open a session in the browser beside a device of yours.
+        fn unlock(
+            &self,
+            call: ::sanctum::Admitted<SessionUnlock>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SessionUnlockAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `session`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<SessionEnd>().with::<SessionLock>()
+        catalog
+            .with::<SessionEnd>()
+            .with::<SessionList>()
+            .with::<SessionLock>()
+            .with::<SessionUnlock>()
     }
 }
 pub use session::{
-    SessionEnd, SessionEndAnswer, SessionEndArgs, SessionHandlers, SessionLock,
-    SessionLockAnswer, SessionLockArgs,
+    SessionEnd, SessionEndAnswer, SessionEndArgs, SessionHandlers, SessionList,
+    SessionListAnswer, SessionListArgs, SessionLock, SessionLockAnswer, SessionLockArgs,
+    SessionUnlock, SessionUnlockAnswer, SessionUnlockArgs,
 };

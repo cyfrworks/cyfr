@@ -103,7 +103,7 @@ impl Handlers for ScriptedRoster {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(asked);
-        Box::pin(async move { answer.map(|answer| raw(&answer)) })
+        Box::pin(async move { answer.map(|answer| raw(&answer).into()) })
     }
 
     fn subscribe(&self, subscribe: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {

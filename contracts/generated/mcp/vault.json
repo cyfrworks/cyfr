@@ -64,9 +64,12 @@
                         "kind": {
                           "enum": [
                             "api_key",
-                            "chat",
+                            "bundle",
+                            "oauth",
+                            "oauth_client",
                             "registry",
-                            "oauth"
+                            "chat",
+                            "signing"
                           ],
                           "type": "string"
                         },
@@ -211,9 +214,12 @@
                       "kind": {
                         "enum": [
                           "api_key",
-                          "chat",
+                          "bundle",
+                          "oauth",
+                          "oauth_client",
                           "registry",
-                          "oauth"
+                          "chat",
+                          "signing"
                         ],
                         "type": "string"
                       },

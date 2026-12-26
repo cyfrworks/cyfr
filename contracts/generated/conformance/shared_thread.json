@@ -346,6 +346,166 @@
         }
       ]
     },
+    "shared_thread.people": {
+      "answers": {
+        "people": {
+          "least": {
+            "people": {
+              "more": false,
+              "people": []
+            }
+          },
+          "most": {
+            "people": {
+              "more": true,
+              "people": {
+                "$repeat": [
+                  [
+                    "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                  ],
+                  100
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "after": "usr_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "usr_01a09fee-045b-770b-b745-a62792bb8798",
+            "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null,
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": "",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "usr_01a09fee-045b-770b-b745-a62792bb8798a",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "after its example drawn out past its most"
+        },
+        {
+          "args": {
+            "after": "x",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "after of another kind"
+        },
+        {
+          "args": {
+            "after": 1,
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "after a number"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "thread left out"
+        },
+        {
+          "args": {
+            "thread": null
+          },
+          "expect": "refused",
+          "why": "thread null"
+        },
+        {
+          "args": {
+            "thread": ""
+          },
+          "expect": "refused",
+          "why": "thread empty"
+        },
+        {
+          "args": {
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "thread": "x"
+          },
+          "expect": "refused",
+          "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
+        }
+      ]
+    },
     "shared_thread.remove": {
       "answers": {
         "unseated": {

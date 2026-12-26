@@ -112,7 +112,7 @@ impl Ret {
     /// The answer to call `id`.
     pub fn of(id: u64, outcome: Outcome) -> Self {
         let (ok, refusal) = match outcome {
-            Ok(answer) => (Some(answer), None),
+            Ok(answered) => (Some(answered.answer), None),
             Err(why) => (None, Some(why)),
         };
         Self { id, ok, refusal }
@@ -390,7 +390,7 @@ mod tests {
         let vectors = own_vectors("rejection");
         for case in vectors.cases("rets") {
             let outcome = match (case.get("ok"), case.get("refusal")) {
-                (Some(answer), None) => Ok(to_raw_value(answer).unwrap()),
+                (Some(answer), None) => Ok(to_raw_value(answer).unwrap().into()),
                 (None, Some(why)) => Err(serde_json::from_value(why.clone()).unwrap()),
                 _ => panic!("{case}"),
             };

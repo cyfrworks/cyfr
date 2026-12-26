@@ -12,8 +12,8 @@ use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN
 use hyper::{HeaderMap, Uri};
 use opus::EgressPolicy;
 use prima::secret::Secret;
-use prima::{Class, Ingress, Reason, Refusal, Stage};
-use sanctum::SessionToken;
+use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
+use sanctum::{Client, SessionToken};
 
 use crate::shell::ShellBundle;
 
@@ -44,6 +44,7 @@ pub(crate) const ANOTHER_ORIGIN: Refusal = Refusal::new(
 )
 .at(Stage::Surface);
 
+const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
 /// The one value of `name`, none where there is none, and an error where
@@ -55,6 +56,19 @@ pub(crate) fn only<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Result<Opti
         (Some(value), None) => value.to_str().map(Some).map_err(drop),
         (Some(_), Some(_)) => Err(()),
     }
+}
+
+/// Where whoever sent a request is, for their tries to be counted by: at the
+/// other end of the connection, or where the proxy or the hosting daemon
+/// there says. Each says the last address, and any before it was the
+/// sender's own to write.
+pub(crate) fn client(ingress: Ingress, peer: Peer, headers: &HeaderMap) -> Client {
+    let said = match ingress {
+        Ingress::Proxy | Ingress::HomeSocket => headers.get_all(&FORWARDED_FOR).iter().next_back(),
+        Ingress::Loopback | Ingress::Tunnel => None,
+    };
+    let last = said.and_then(|it| it.to_str().ok()?.rsplit(',').next()?.trim().parse().ok());
+    last.map_or(Client::from(peer), Client::Address)
 }
 
 /// The address one request was made to, as far as its listener believes its
@@ -232,6 +246,34 @@ mod tests {
 
     fn reached(ingress: Ingress, pairs: &[(&str, &str)]) -> Option<Reached> {
         site().reached(ingress, &Uri::from_static("/"), &headers(pairs))
+    }
+
+    #[test]
+    fn whoever_sent_a_request_is_where_its_listener_can_know() {
+        let near = Peer::Address("192.0.2.1:4711".parse().unwrap());
+        let at = |ip: &str| Client::Address(ip.parse().unwrap());
+        let of = |ingress, peer, said: &[&str]| {
+            let said: Vec<_> = said.iter().map(|it| ("x-forwarded-for", *it)).collect();
+            client(ingress, peer, &headers(&said))
+        };
+        for ingress in [Ingress::Proxy, Ingress::HomeSocket] {
+            // What the sender wrote before is not where they are.
+            for said in [
+                vec!["203.0.113.9"],
+                vec!["198.51.100.7, 203.0.113.9"],
+                vec!["198.51.100.7", "203.0.113.9"],
+            ] {
+                assert_eq!(of(ingress, near, &said), at("203.0.113.9"), "{said:?}");
+            }
+            for said in [vec![], vec!["203.0.113.9, unknown"], vec![""]] {
+                assert_eq!(of(ingress, near, &said), at("192.0.2.1"), "{said:?}");
+            }
+            assert_eq!(of(ingress, Peer::Process { uid: 7 }, &[]), Client::Here);
+        }
+        // Nobody stands between these and the home, whatever they say.
+        for ingress in [Ingress::Loopback, Ingress::Tunnel] {
+            assert_eq!(of(ingress, near, &["203.0.113.9"]), at("192.0.2.1"));
+        }
     }
 
     #[test]

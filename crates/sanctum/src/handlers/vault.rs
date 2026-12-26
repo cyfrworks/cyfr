@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The vault's operations: what is known of each credential, and the sealed
+//! bytes of it.
+
+use std::sync::Arc;
+
+use arca::Lane;
+use prima::confirm::Unconfirmable;
+use prima::dest::Destination;
+use prima::task::BoxFuture;
+use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
+use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
+
+use crate::cards::{Also, Arguments};
+use crate::custody::refusal;
+use crate::gate::Found;
+use crate::grants::{self, CLIENT_UNSAID};
+use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed};
+use crate::ops::{
+    VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
+    VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
+    VaultUpdate, VaultUpdateAnswer,
+};
+use crate::rows::{EntryRow, EntryState};
+use crate::tables::{Rows, RowsMut};
+use crate::vault::{self, NO_ENTRY, VAULT};
+use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
+
+/// How many credentials one page holds.
+const PAGE: usize = 32;
+
+const NOT_AN_ADMINISTRATORS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("client_needs_administrator"),
+    "A client serves everyone here. Only an administrator adds one.",
+);
+
+const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
+    match kind {
+        ops::vault::CredentialKind::ApiKey => CredentialKind::ApiKey,
+        ops::vault::CredentialKind::Bundle => CredentialKind::Bundle,
+        ops::vault::CredentialKind::OauthClient => CredentialKind::OauthClient,
+        ops::vault::CredentialKind::Registry => CredentialKind::Registry,
+        ops::vault::CredentialKind::Chat => CredentialKind::Chat,
+        ops::vault::CredentialKind::Signing => CredentialKind::Signing,
+    }
+}
+
+const fn kind_said(kind: CredentialKind) -> EntryKind {
+    match kind {
+        CredentialKind::ApiKey => EntryKind::ApiKey,
+        CredentialKind::Bundle => EntryKind::Bundle,
+        CredentialKind::Oauth => EntryKind::Oauth,
+        CredentialKind::OauthClient => EntryKind::OauthClient,
+        CredentialKind::Registry => EntryKind::Registry,
+        CredentialKind::Chat => EntryKind::Chat,
+        CredentialKind::Signing => EntryKind::Signing,
+    }
+}
+
+/// Where a credential stands, as its person is told, or none for one that
+/// is not made yet: its person is at the provider's page.
+const fn state_said(state: EntryState) -> Option<State> {
+    match state {
+        EntryState::Live => Some(State::Live),
+        EntryState::Suspended => Some(State::Suspended),
+        EntryState::Revoked => Some(State::Revoked),
+        EntryState::Authorizing => None,
+    }
+}
+
+/// A credential as a list says it, with its hosts alone of where it goes.
+fn listed(row: EntryRow) -> Option<Listed> {
+    let state = state_said(row.state)?;
+    let hosts = row.destination.hosts.iter();
+    Some(Listed {
+        entry: row.id,
+        revision: row.revision,
+        name: row.name,
+        kind: kind_said(row.kind),
+        provider: row.provider,
+        hosts: hosts.map(ToString::to_string).collect(),
+        disclosable: row.disclosable,
+        default: row.preferred,
+        state,
+    })
+}
+
+/// One page of the credentials in `held`, by their ids: whichever a page ends
+/// with is where the next begins, whatever they are renamed to between the
+/// two.
+fn page(held: Vec<EntryRow>, after: Option<EntryId>) -> VaultListAnswer {
+    let mut entries: Vec<_> = held.into_iter().filter_map(listed).collect();
+    entries.retain(|row| after.is_none_or(|after| row.entry > after));
+    entries.sort_by_key(|row| row.entry);
+    let more = entries.len() > PAGE;
+    entries.truncate(PAGE);
+    VaultListAnswer::Entries { entries, more }
+}
+
+/// All that is known of a credential.
+fn whole(row: EntryRow) -> Option<Entry> {
+    let state = state_said(row.state)?;
+    Some(Entry {
+        entry: row.id,
+        revision: row.revision,
+        name: row.name,
+        kind: kind_said(row.kind),
+        provider: row.provider,
+        destination: row.destination,
+        disclosable: row.disclosable,
+        default: row.preferred,
+        state,
+    })
+}
+
+/// What a secret of these arguments is bound to. The binding is what the
+/// call itself says: the teller opens the secret only if it was sealed for
+/// exactly that, and its person signs for its digest.
+fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Binding, Refusal> {
+    let kind = kind_of(args.kind);
+    let is_client = kind == CredentialKind::OauthClient;
+    let oauth = match &args.client {
+        Some(client) if is_client && args.provider.is_some() => {
+            grants::is_a_page(&client.sign_in_url)?;
+            grants::trades_at(&args.destination, &client.exchange_url)?;
+            Some(OauthBinding {
+                token_endpoint: client.exchange_url.clone(),
+                client_id: client.id.clone(),
+            })
+        }
+        None if !is_client => None,
+        Some(_) | None => return Err(CLIENT_UNSAID),
+    };
+    Ok(Binding {
+        home,
+        athanor,
+        entry: args.entry,
+        revision: args.revision,
+        kind,
+        destination: args.destination.clone(),
+        disclosable: args.disclosable,
+        oauth,
+    })
+}
+
+/// Whether both are of one provider, or neither says whose it is.
+fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
+    let provider = |row: &EntryRow| row.provider.as_ref().map(|it| it.to_ascii_lowercase());
+    provider(one) == provider(other)
+}
+
+/// The credential `entry`, if it is one of `athanor`'s that it has.
+fn own(rows: &Rows<'_, '_>, athanor: AthanorId, entry: EntryId) -> Result<EntryRow, Refusal> {
+    let there = |row: &EntryRow| {
+        row.athanor == athanor && matches!(row.state, EntryState::Live | EntryState::Suspended)
+    };
+    rows.entry(entry)?.filter(there).ok_or(NO_ENTRY)
+}
+
+/// The secret of `call`'s entry sealed again for `to` alone, as its next
+/// revision, or none where that is what it is bound to already. Anywhere it
+/// may not be sent now is refused: that is entering it again.
+async fn narrowed(
+    core: &Arc<Core>,
+    call: &Arc<Admitted<VaultUpdate>>,
+    to: Destination,
+) -> Result<Option<Held>, Refusal> {
+    let looked = core.store.read({
+        let (core, call, to) = (core.clone(), call.clone(), to.clone());
+        move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let rows = core.rows(tx);
+            let row = own(&rows, athanor, call.args().entry)?;
+            if !to.is_within(&row.destination) {
+                return Err(refusal(TellerRefusal::BindingWidened, false));
+            }
+            if row.destination.is_within(&to) {
+                return Ok(None);
+            }
+            // A client that may no longer be sent where it is of use is none.
+            if let (CredentialKind::OauthClient, Some(oauth)) = (row.kind, &row.oauth) {
+                grants::trades_at(&to, &oauth.token_endpoint)?;
+            }
+            let held = rows.envelope(row.id, row.revision)?;
+            held.map(Some).ok_or(NO_ENTRY)
+        }
+    });
+    let Some(held) = looked.await? else {
+        return Ok(None);
+    };
+    let mut binding = held.binding.clone();
+    (binding.revision, binding.destination) = (binding.revision + 1, to);
+    let rewrapped = core
+        .custody
+        .rewrap(core.store.generation(), held, (*binding).clone());
+    let envelope = rewrapped.await?;
+    Ok(Some(Held { binding, envelope }))
+}
+
+/// What a confirmation of `decl` shows beside the arguments it labels: for
+/// a credential, the digest of what its secret is bound to, so that what
+/// its person signs, what they saw and what is kept are one.
+pub(crate) fn shown_too(
+    core: &Core,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    if decl.name != VaultPut::NAME {
+        return Ok(Vec::new());
+    }
+    let unread = || crate::cards::unshowable(&Unconfirmable::PreviewMismatch);
+    let written = json::write(&json::Value::Object(asked.0.clone()));
+    let args: VaultPutArgs = serde_json::from_str(&written).map_err(|_| unread())?;
+    // Nobody is asked to sign for what is refused however it is signed.
+    let bound = binding(core.store.home(), found.athanor, &args);
+    let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
+    let digest = bound.digest().map_err(|_| unread())?;
+    Ok(vec![Also {
+        name: "binding",
+        label: "Bound as",
+        value: digest.to_string(),
+    }])
+}
+
+impl VaultHandlers for Sanctum {
+    fn authorize(
+        &self,
+        call: Admitted<VaultAuthorize>,
+    ) -> BoxFuture<'_, Result<VaultAuthorizeAnswer, Refusal>> {
+        Box::pin(grants::begin(self.core.clone(), call))
+    }
+
+    fn list(&self, call: Admitted<VaultList>) -> BoxFuture<'_, Result<VaultListAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let (rows, args) = (core.rows(tx), call.args());
+            if let Some(entry) = args.entry {
+                let held = rows.entry(entry)?.filter(|row| row.athanor == athanor);
+                let entry = held.and_then(whole).ok_or(NO_ENTRY)?;
+                return Ok(VaultListAnswer::Entry { entry });
+            }
+            Ok(page(rows.entries(athanor)?, args.after))
+        }))
+    }
+
+    fn revoke(
+        &self,
+        call: Admitted<VaultRevoke>,
+    ) -> BoxFuture<'_, Result<VaultRevokeAnswer, Refusal>> {
+        let vault = self.vault();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            let grant = call.enter(tx)?;
+            let entry = call.args().entry;
+            vault.revoke(tx, &grant, entry)?;
+            Ok(VaultRevokeAnswer::Revoked { entry })
+        }))
+    }
+
+    fn update(
+        &self,
+        call: Admitted<VaultUpdate>,
+    ) -> BoxFuture<'_, Result<VaultUpdateAnswer, Refusal>> {
+        Box::pin(async move {
+            let (core, call) = (self.core.clone(), Arc::new(call));
+            let args = call.args();
+            // An account is not renewed while its secret is sealed again.
+            let turn = core.renewals.of(args.entry);
+            let _turn = match &args.destination {
+                Some(_) => Some(turn.lock().await),
+                None => None,
+            };
+            let sealed = match &args.destination {
+                Some(to) => narrowed(&core, &call, to.clone()).await?,
+                None => None,
+            };
+            let updated = core.store.write(Lane::Normal, {
+                let (core, call) = (core.clone(), call.clone());
+                move |tx| {
+                    let athanor = call.enter(tx)?.athanor();
+                    let (rows, args) = (core.rows_mut(tx), call.args());
+                    let was = own(&rows, athanor, args.entry)?;
+                    let mut row = was.clone();
+                    if let Some(name) = &args.name {
+                        vault::free(&rows, athanor, row.id, name)?;
+                        vault::make_room(&rows, athanor, row.id, name, tx.now().0)?;
+                        row.name.clone_from(name);
+                    }
+                    if let Some(preferred) = args.default {
+                        row.preferred = preferred;
+                    }
+                    if row.preferred && !was.preferred {
+                        prefer(&rows, &row)?;
+                    }
+                    if let Some(sealed) = &sealed {
+                        vault::next(Some(&was), athanor, sealed.binding.revision)?;
+                        row.revision = sealed.binding.revision;
+                        row.destination.clone_from(&sealed.binding.destination);
+                        // Whoever is at its provider's page asked for what it
+                        // was bound to before.
+                        row.grant = None;
+                        rows.add_envelope(sealed)?;
+                    }
+                    if row != was {
+                        rows.set_entry(&row)?;
+                        shares::replaced(&rows, &was, &row)?;
+                        rows.signal(VAULT);
+                    }
+                    Ok(VaultUpdateAnswer::Updated {
+                        entry: row.id,
+                        revision: row.revision,
+                    })
+                }
+            });
+            updated.await
+        })
+    }
+
+    fn intake(
+        &self,
+        call: Admitted<VaultIntake>,
+    ) -> BoxFuture<'_, Result<VaultIntakeAnswer, Refusal>> {
+        Box::pin(async move {
+            let store = &self.core.store;
+            let entered = store.read(move |tx| Ok::<_, Refusal>(call.enter(tx)?.athanor()));
+            let athanor = entered.await?;
+            // Asked each time and never raised: the key it answers is the
+            // one the teller opens with now.
+            let floor = self.core.custody.hello(store.home(), None).await?;
+            Ok(VaultIntakeAnswer::Intake {
+                athanor,
+                home: store.home(),
+                kid: floor.intake.kid,
+                public_key: floor.intake.public_key,
+            })
+        })
+    }
+
+    fn put(&self, call: Admitted<VaultPut>) -> BoxFuture<'_, Result<VaultPutAnswer, Refusal>> {
+        Box::pin(async move {
+            let (core, store) = (self.core.clone(), &self.core.store);
+            let call = Arc::new(call);
+            // The teller is asked to open nothing for a caller whose right
+            // has ended, or for a change the rows refuse as they stand.
+            let athanor = store.read({
+                let (core, call) = (core.clone(), call.clone());
+                move |tx| {
+                    let athanor = call.enter(tx)?.athanor();
+                    let (rows, args) = (core.rows(tx), call.args());
+                    vault::next(rows.entry(args.entry)?.as_ref(), athanor, args.revision)?;
+                    let is_client = kind_of(args.kind) == CredentialKind::OauthClient;
+                    if is_client && !grants::administers(&rows, athanor)? {
+                        return Err(NOT_AN_ADMINISTRATORS);
+                    }
+                    Ok::<_, Refusal>(athanor)
+                }
+            });
+            let args = call.args();
+            // The binding is what the call itself says. The teller opens
+            // the secret only if it was sealed for exactly that.
+            let binding = binding(store.home(), athanor.await?, args)?;
+            let sealed = Sealed {
+                kid: args.sealed.kid.clone(),
+                enc: args.sealed.enc.clone(),
+                ciphertext: args.sealed.ciphertext.clone(),
+            };
+            let custody = &self.core.custody;
+            let envelope = custody.seal(store.generation(), binding.clone(), sealed);
+            let envelope = envelope.await?;
+            let stored = store.write(Lane::Normal, move |tx| {
+                let grant = call.enter(tx)?;
+                let rows = core.rows_mut(tx);
+                let args = call.args();
+                let held = rows.entry(args.entry)?;
+                vault::next(held.as_ref(), grant.athanor(), args.revision)?;
+                vault::free(&rows, grant.athanor(), args.entry, &args.name)?;
+                let is_client = binding.kind == CredentialKind::OauthClient;
+                if is_client && !grants::administers(&rows, grant.athanor())? {
+                    return Err(NOT_AN_ADMINISTRATORS);
+                }
+                // Everything that could refuse the change has. The signature
+                // is used up in the commit that makes it.
+                drop(call.consume_confirmation(tx)?);
+                let now = tx.now().0;
+                vault::make_room(&rows, grant.athanor(), args.entry, &args.name, now)?;
+                let mut row = EntryRow {
+                    id: args.entry,
+                    athanor: grant.athanor(),
+                    name: args.name.clone(),
+                    kind: binding.kind,
+                    provider: args.provider.clone(),
+                    destination: binding.destination.clone(),
+                    disclosable: binding.disclosable,
+                    preferred: false,
+                    state: EntryState::Live,
+                    revision: args.revision,
+                    oauth: binding.oauth.clone(),
+                    sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
+                    scopes: Vec::new(),
+                    expires_at: None,
+                    grant: None,
+                };
+                if let Some(held) = &held {
+                    // The default of one provider is not another's.
+                    row.preferred = held.preferred && is_beside(held, &row);
+                    rows.set_entry(&row)?;
+                    shares::replaced(&rows, held, &row)?;
+                } else {
+                    rows.add_entry(&row)?;
+                }
+                rows.add_envelope(&Held {
+                    binding: Box::new(binding),
+                    envelope,
+                })?;
+                rows.signal(VAULT);
+                Ok(VaultPutAnswer::Stored {
+                    entry: row.id,
+                    revision: row.revision,
+                })
+            });
+            stored.await
+        })
+    }
+
+    fn put_repeat(&self, call: Repeat<VaultPut>) -> BoxFuture<'_, Result<VaultPutAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            let athanor = call.read(tx).map(|rows| arca::ScopedRead::scope(&rows))?;
+            let (entry, revision) = (call.args().entry, call.args().revision);
+            let rows = core.rows(tx);
+            let kept = rows.entry(entry)?.filter(|row| {
+                prima::ScopeId::Athanor(row.athanor) == athanor && row.revision >= revision
+            });
+            let sealed = rows.envelope(entry, revision)?;
+            match kept.zip(sealed) {
+                Some(_) => Ok(VaultPutAnswer::Stored { entry, revision }),
+                None => Err(Repeat::<VaultPut>::unanswerable()),
+            }
+        }))
+    }
+}
+
+/// Has `row` be the one credential of its provider that is offered first.
+fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
+    let mut others = rows.entries(row.athanor)?;
+    others.retain(|it| it.id != row.id && it.preferred && is_beside(it, row));
+    for mut other in others {
+        other.preferred = false;
+        rows.set_entry(&other)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::dest::{HostPattern, Method, Scheme};
+
+    use super::*;
+
+    fn row(number: u8, state: EntryState) -> EntryRow {
+        EntryRow {
+            id: EntryId::mint(u64::from(number), [number; 10]),
+            athanor: AthanorId::mint(1, [1; 10]),
+            // Names go the other way from ids.
+            name: format!("Key {}", 200 - number),
+            kind: CredentialKind::ApiKey,
+            provider: None,
+            destination: prima::dest::Destination {
+                hosts: vec![HostPattern::parse("api.example.com").unwrap()],
+                scheme: Scheme::Https,
+                port: 443,
+                methods: vec![Method::Post],
+                paths: Vec::new(),
+            },
+            disclosable: false,
+            preferred: false,
+            state,
+            revision: 1,
+            oauth: None,
+            sign_in_url: None,
+            scopes: Vec::new(),
+            expires_at: None,
+            grant: None,
+        }
+    }
+
+    /// Every credential is on one page and no page is longer than it may be.
+    /// One that waits for its person's return is on none.
+    #[test]
+    fn a_list_goes_on_where_its_last_page_ended() {
+        let mut held: Vec<_> = (1..=65).rev().map(|n| row(n, EntryState::Live)).collect();
+        held.push(row(70, EntryState::Authorizing));
+        let (mut after, mut seen, mut pages) = (None, Vec::new(), Vec::new());
+        loop {
+            let VaultListAnswer::Entries { entries, more } = page(held.clone(), after) else {
+                panic!("a list was asked for");
+            };
+            pages.push(entries.len());
+            seen.extend(entries.iter().map(|row| row.entry));
+            after = seen.last().copied();
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(pages, [32, 32, 1]);
+        let all: Vec<_> = (1..=65).map(|n| row(n, EntryState::Live).id).collect();
+        assert_eq!(seen, all);
+    }
+}

@@ -327,6 +327,19 @@ impl Handlers for Roster {
     }
 }
 
+/// Whatever attempt or step a test's line names is at work.
+struct AtWork;
+
+impl sanctum::ExecutionFences for AtWork {
+    fn holds(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _execution: sanctum::Execution,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+}
+
 pub struct House {
     pub sanctum: Arc<Sanctum>,
     pub compendium: Arc<Compendium>,
@@ -361,6 +374,7 @@ impl House {
             entries: Arc::new(compendium::ports::Facts),
             directory: Arc::new(Directory::holding(&[&alice()])),
             custody: custody.custody(),
+            fences: Arc::new(AtWork),
             tasks: Arc::new(Spawned),
             ..Parts::default()
         };

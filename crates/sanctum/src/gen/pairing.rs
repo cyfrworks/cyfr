@@ -19,7 +19,7 @@ pub mod pairing {
     }
     impl ::prima::op::Bounded for PairingReadmitArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("device", &self.device, 1, 64)?;
+            ::prima::op::check_text("device", &self.device, 1, 71)?;
             Ok(())
         }
     }
@@ -84,7 +84,7 @@ pub mod pairing {
     }
     impl ::prima::op::Bounded for PairingRemoveArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("device", &self.device, 1, 64)?;
+            ::prima::op::check_text("device", &self.device, 1, 71)?;
             Ok(())
         }
     }
@@ -134,6 +134,166 @@ pub mod pairing {
         }
     }
     impl ::prima::op::Keyed for PairingRemove {}
+    /// Let a device that waits in, or refuse it.
+    pub struct PairingSettle;
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum PairingSettleArgsVerdict {
+        #[serde(rename = "admit")]
+        Admit,
+        #[serde(rename = "refuse")]
+        Refuse,
+    }
+    ::prima::name_only!(PairingSettleArgsVerdict);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct PairingSettleArgs {
+        pub device: String,
+        pub verdict: PairingSettleArgsVerdict,
+    }
+    ::prima::object_only!(PairingSettleArgs);
+    impl ::std::fmt::Debug for PairingSettleArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("PairingSettleArgs")
+        }
+    }
+    impl ::prima::op::Bounded for PairingSettleArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("device", &self.device, 1, 71)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum PairingSettleAnswer {
+        #[serde(rename = "admitted")]
+        Admitted { device: String },
+        #[serde(rename = "refused")]
+        Refused { device: String },
+    }
+    ::prima::object_only!(PairingSettleAnswer);
+    impl ::std::fmt::Debug for PairingSettleAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("PairingSettleAnswer")
+        }
+    }
+    impl ::prima::Operation for PairingSettle {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("pairing.settle");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Keyed,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: Some(::prima::op::Resource {
+                arg: "device",
+                kind: "device",
+            }),
+            labels: &[("device", "Device"), ("verdict", "Answer")],
+            title: "Answer a device that waits",
+            sentence: None,
+        };
+        type Args = PairingSettleArgs;
+        type Answer = PairingSettleAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    impl ::prima::op::Keyed for PairingSettle {}
+    /// Your devices that ask to be let in here.
+    pub struct PairingWaiting;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct PairingWaitingArgs {}
+    ::prima::object_only!(PairingWaitingArgs);
+    impl ::std::fmt::Debug for PairingWaitingArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("PairingWaitingArgs")
+        }
+    }
+    impl ::prima::op::Bounded for PairingWaitingArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum PairingWaitingAnswer {
+        #[serde(rename = "waiting")]
+        Waiting { devices: Vec<Waiting> },
+    }
+    ::prima::object_only!(PairingWaitingAnswer);
+    impl ::std::fmt::Debug for PairingWaitingAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("PairingWaitingAnswer")
+        }
+    }
+    impl ::prima::Operation for PairingWaiting {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("pairing.waiting");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            cli: false,
+            mcp: false,
+            resource: None,
+            labels: &[],
+            title: "Devices that wait",
+            sentence: None,
+        };
+        type Args = PairingWaitingArgs;
+        type Answer = PairingWaitingAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Waiting {
+        pub at: u64,
+        pub device: String,
+        pub name: String,
+    }
+    ::prima::object_only!(Waiting);
+    impl ::std::fmt::Debug for Waiting {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Waiting")
+        }
+    }
+    impl ::prima::op::Bounded for Waiting {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_text("device", &self.device, 1, 71)?;
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
+            Ok(())
+        }
+    }
     /// What answers for `pairing`. `cyfrd` binds each method to its name.
     pub trait PairingHandlers: Send + Sync + 'static {
         /// Let a device of yours back in.
@@ -162,13 +322,37 @@ pub mod pairing {
             &self,
             call: ::sanctum::Repeat<PairingRemove>,
         ) -> ::prima::task::BoxFuture<'_, Result<PairingRemoveAnswer, ::prima::Refusal>>;
+        /// Let a device that waits in, or refuse it.
+        fn settle(
+            &self,
+            call: ::sanctum::Admitted<PairingSettle>,
+        ) -> ::prima::task::BoxFuture<'_, Result<PairingSettleAnswer, ::prima::Refusal>>;
+        /// What `settle` answered the same call before, from the caller's own rows.
+        fn settle_repeat(
+            &self,
+            call: ::sanctum::Repeat<PairingSettle>,
+        ) -> ::prima::task::BoxFuture<'_, Result<PairingSettleAnswer, ::prima::Refusal>>;
+        /// Your devices that ask to be let in here.
+        fn waiting(
+            &self,
+            call: ::sanctum::Admitted<PairingWaiting>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<PairingWaitingAnswer, ::prima::Refusal>,
+        >;
     }
     /// Adds every operation and stream of `pairing`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<PairingReadmit>().with::<PairingRemove>()
+        catalog
+            .with::<PairingReadmit>()
+            .with::<PairingRemove>()
+            .with::<PairingSettle>()
+            .with::<PairingWaiting>()
     }
 }
 pub use pairing::{
     PairingHandlers, PairingReadmit, PairingReadmitAnswer, PairingReadmitArgs,
-    PairingRemove, PairingRemoveAnswer, PairingRemoveArgs,
+    PairingRemove, PairingRemoveAnswer, PairingRemoveArgs, PairingSettle,
+    PairingSettleAnswer, PairingSettleArgs, PairingWaiting, PairingWaitingAnswer,
+    PairingWaitingArgs,
 };

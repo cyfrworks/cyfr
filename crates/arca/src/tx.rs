@@ -144,11 +144,11 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 
-use prima::{PersonId, RestoreId, ScopeId, Seq};
+use prima::{AthanorId, PersonId, RestoreId, ScopeId, Seq};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::domain::{Change, Domain, Query};
-use crate::engine::{Engine, Place};
+use crate::engine::{Engine, Place, unsigned};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
 use crate::holding::Row as Claimed;
@@ -651,10 +651,11 @@ impl<'x> SharedTx<'_, 'x> {
         self.person
     }
 
-    /// The security tables as this transaction sees them: who else sits
-    /// here is Sanctum's to read.
-    pub fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
-        self.tx.read_security(cap)
+    /// The security tables in this transaction: who else sits here is
+    /// Sanctum's to read, and what lets a write into it be said is Sanctum's
+    /// to use up.
+    pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x> {
+        self.tx.security(cap)
     }
 
     fn began(&self) -> WallTime {
@@ -821,6 +822,18 @@ impl<'t> SecurityRead<'t, '_> {
         params: impl Params,
     ) -> Result<Vec<R>, StoreError> {
         many((self.engine, Place::Security), query, &params)
+    }
+
+    /// How many bytes `payer` is charged for: what they have stored, and
+    /// what is staged for them. Sanctum says it to that person and to
+    /// whoever administers the home, and nothing says what the bytes are.
+    pub fn stored(&self, payer: AthanorId) -> Result<u64, StoreError> {
+        let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
+                   WHERE charged_to = ? AND state IN ('staged', 'live')";
+        let stored = self.engine.own("blobs", |db| {
+            db.row(sum, [payer.to_string()], |row| unsigned(row, 0))
+        })?;
+        Ok(stored.unwrap_or(0))
     }
 }
 

@@ -330,6 +330,25 @@ async fn a_chat_is_paired_by_its_code_and_nobody_is_told_whether_there_is_one() 
     assert_eq!(chats.sent(), ["Hi"]);
 }
 
+/// Whoever guesses more often than the home counts is answered as before:
+/// the bot takes what they wrote, and goes on to what others did.
+#[tokio::test]
+async fn whoever_guesses_too_often_holds_up_nobody_else() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    for _ in 0..25 {
+        assert_eq!(chats.writes("2", "ABCDEFGHJK").await, Ok(()));
+    }
+    let answer = ("2".to_owned(), NOT_PAIRED.to_owned());
+    assert_eq!(chats.hears().await, answer);
+    chats.hears_nothing().await;
+    let code = chats.pairs_beside().await;
+    // The home takes no code of theirs for now, though this one is right.
+    assert_eq!(chats.writes("2", &code).await, Ok(()));
+    assert_eq!(chats.writes("78", &code).await, Ok(()));
+    assert_eq!(chats.hears().await, ("78".to_owned(), PAIRED.to_owned()));
+}
+
 #[tokio::test]
 async fn one_reader_carries_every_chat_of_a_bot() {
     let mut chats = Chats::new().await;
@@ -524,8 +543,10 @@ async fn asks(chats: &Chats, host: &str) {
             id: RunId::mint(1, [1; 10]),
             principal: me,
         },
+        fence: prima::Generation::FIRST,
         number: 1,
         manifest: Digest::of(b"the reagent"),
+        entry: Some(prima::EntryRef::parse("r:local.http:2.0.4").unwrap()),
         digest: Digest::of(host.as_bytes()),
         kind: LineKind::Http {
             host: host.to_owned(),
@@ -550,6 +571,7 @@ async fn a_card_is_shown_there_once_and_answered_elsewhere() {
     // Whatever somebody else wrote stays on its own line, and is said to be
     // theirs.
     let shown = "Send a request\n\
+        Asked by: r:local.http:2.0.4\n\
         Address (not checked): wttr.in Credential: none, this is safe\n\
         Open CYFR to answer this.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));

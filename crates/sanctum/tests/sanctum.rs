@@ -10,8 +10,18 @@
 
 #[path = "sanctum/authority.rs"]
 mod authority;
+#[path = "sanctum/devices.rs"]
+mod devices;
+#[path = "sanctum/rates.rs"]
+mod rates;
 #[path = "sanctum/rights.rs"]
 mod rights;
+#[path = "sanctum/shares.rs"]
+mod shares;
+#[path = "sanctum/standings.rs"]
+mod standings;
+#[path = "sanctum/threads.rs"]
+mod threads;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -26,10 +36,11 @@ use prima::teller::{
     Template, VERSION,
 };
 use prima::{
-    Actor, CardId, Class, GateRejection, Generation, HomeId, OpDecl, OpName, Operation, Plane,
-    Refusal, ScopeId, Stage, StandingId, StreamName, ThreadRef, TurnId,
+    Actor, CardId, Class, EntryId, GateRejection, Generation, HomeId, OpDecl, OpName, Operation,
+    Plane, Refusal, Revision, RunId, ScopeId, ScopeSet, Stage, StandingId, StreamName, ThreadRef,
+    TurnId,
 };
-use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind, To};
+use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind, StorageAction, To};
 use sanctum::ops::{
     ChannelPair, ChannelPairAnswer, ChannelPairArgs, ShareAudience, ShareCreate, SystemCards,
     SystemSettle, VaultPut, VaultPutAnswer,
@@ -39,7 +50,8 @@ use sanctum::testing::{
     Rights, Signatures, people,
 };
 use sanctum::{
-    Admitted, Attach, Caller, Cleared, Grant, RawCall, RawSubject, Repeat, Sanctum, TurnClaim,
+    Admitted, Attach, Caller, Cleared, Grant, RawCall, RawSubject, Reader, Repeat, Sanctum,
+    TurnClaim, Widening,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -616,8 +628,10 @@ fn a_sealed_secret_never_shows() {
 fn line(number: u64, kind: LineKind) -> Line {
     Line {
         by: Actor::Person(people().seated[0]),
+        fence: Generation::FIRST,
         number,
         manifest: Digest::of(b"manifest"),
+        entry: None,
         digest: Digest::of(b"what is about to be done"),
         kind,
         facts: Vec::new(),
@@ -637,6 +651,7 @@ fn to_example() -> Destination {
 fn request() -> Attach {
     let template = Template::parse("Bearer {}").unwrap();
     Attach {
+        line: Digest::of(b"the leave says which"),
         head: RequestHead {
             method: Method::Post,
             url: "https://api.example.com/v1/chat".to_owned(),
@@ -647,6 +662,7 @@ fn request() -> Attach {
             name: "authorization".to_owned(),
             template,
         },
+        field: None,
         limits: SendLimits {
             request_bytes: 1,
             response_bytes: 64,
@@ -710,26 +726,23 @@ async fn an_allowed_line_sends_its_credential_once() {
     }
     let mut allowed = allowed.into_iter();
 
-    let mut sent = sanctum
-        .custody()
-        .send(allowed.next().unwrap(), request())
-        .await
-        .unwrap();
+    let mut sent =
+        sanctum::testing::custody::sends(sanctum.custody(), allowed.next().unwrap(), request())
+            .await
+            .unwrap();
     assert_eq!(sent.status, 200);
     assert_eq!(sent.body.next().await, Some(Ok(b"one".to_vec())));
     assert_eq!(sent.body.next().await, Some(Ok(b"two".to_vec())));
     assert_eq!(sent.body.next().await, None);
 
-    let refused = sanctum
-        .custody()
-        .send(allowed.next().unwrap(), request())
-        .await;
+    let refused =
+        sanctum::testing::custody::sends(sanctum.custody(), allowed.next().unwrap(), request())
+            .await;
     assert_eq!(refused.map(drop).unwrap_err().class, Class::Forbidden);
     // Past its script the teller is one that is not there.
-    let unscripted = sanctum
-        .custody()
-        .send(allowed.next().unwrap(), request())
-        .await;
+    let unscripted =
+        sanctum::testing::custody::sends(sanctum.custody(), allowed.next().unwrap(), request())
+            .await;
     assert_eq!(unscripted.map(drop).unwrap_err().class, Class::Unavailable);
 
     let asked = fake.asked();
@@ -767,8 +780,103 @@ async fn a_line_without_a_credential_attaches_none() {
     let Some(Checked::Allowed(allowed)) = checked.pop() else {
         panic!("not allowed")
     };
-    assert!(sanctum.custody().send(allowed, request()).await.is_err());
+    assert!(
+        sanctum::testing::custody::sends(sanctum.custody(), allowed, request())
+            .await
+            .is_err()
+    );
     assert!(fake.asked().is_empty());
+}
+
+fn every_kind() -> Vec<LineKind> {
+    let to = Reader::Attempt {
+        run: RunId::mint(1, [1; 10]),
+        attempt: Generation::FIRST,
+    };
+    let thread = people().thread;
+    vec![
+        LineKind::Http {
+            host: "example.com".to_owned(),
+        },
+        LineKind::Credential {
+            need: "api_key".to_owned(),
+            destination: to_example(),
+            to: To {
+                method: Method::Post,
+                host: "api.example.com".to_owned(),
+                path: "/v1/chat".to_owned(),
+            },
+        },
+        LineKind::Storage {
+            path: "data/a".to_owned(),
+            action: StorageAction::Read,
+            declared: "data/".to_owned(),
+        },
+        LineKind::Secret {
+            need: "api_key".to_owned(),
+            field: "api_key".to_owned(),
+            to,
+        },
+        LineKind::Ask {
+            action: "act".to_owned(),
+            summary: "act".to_owned(),
+            payload: "act".to_owned(),
+        },
+        LineKind::Tool {
+            server: None,
+            tool: "run.start".to_owned(),
+        },
+        LineKind::Aloud {
+            widening: Widening {
+                thread,
+                sources: ScopeSet::default(),
+                audience_rev: Revision(1),
+            },
+        },
+    ]
+}
+
+/// A test's gates answer a line of every kind: what is allowed attaches a
+/// credential where the line names one to attach, and lets a field be shown
+/// where it names one to show, to whom it names and to nobody else.
+#[tokio::test]
+async fn a_line_of_every_kind_is_allowed_and_refused_in_a_test() {
+    let lines = || {
+        let kinds = (1..).zip(every_kind());
+        kinds.map(|(number, kind)| line(number, kind)).collect()
+    };
+    let to = Reader::Attempt {
+        run: RunId::mint(1, [1; 10]),
+        attempt: Generation::FIRST,
+    };
+    let sanctum = AllowGate::default().sanctum(Parts::default());
+    let mut held = Vec::new();
+    for checked in decided(&sanctum, lines()).await {
+        let Checked::Allowed(allowed) = checked else {
+            panic!("not allowed")
+        };
+        held.push(testing::lets(allowed, to.clone()));
+    }
+    let entry = EntryId::mint(1, [1; 10]);
+    let nothing = (None, None);
+    let shown = (None, Some((entry, 1, "api_key".to_owned())));
+    let attached = (Some(entry), None);
+    let expected = [
+        nothing.clone(),
+        attached,
+        nothing.clone(),
+        shown,
+        nothing.clone(),
+        nothing.clone(),
+        nothing,
+    ];
+    assert_eq!(held, expected);
+
+    let no = Refusal::new(Class::Forbidden, prima::Reason::new("denied"), "No.");
+    let sanctum = RefuseGate(no.clone()).sanctum(Parts::default());
+    for checked in decided(&sanctum, lines()).await {
+        assert!(matches!(checked, Checked::Refused(why) if why == no));
+    }
 }
 
 #[tokio::test]

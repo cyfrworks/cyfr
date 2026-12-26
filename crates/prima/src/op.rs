@@ -347,6 +347,23 @@ pub fn check_written(
     check_text(field, &value.to_string(), min, max)
 }
 
+/// Why the arguments of a call are none of its operation's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Misread {
+    /// They have another shape: a member is missing, unknown or of another
+    /// kind.
+    Malformed,
+    OutOfBounds(OutOfBounds),
+}
+
+/// The arguments `text` spells, as JSON, held to every bound of their
+/// schema.
+pub fn read<A: DeserializeOwned + Bounded>(text: &str) -> Result<A, Misread> {
+    let args: A = serde_json::from_str(text).map_err(|_| Misread::Malformed)?;
+    args.check().map_err(Misread::OutOfBounds)?;
+    Ok(args)
+}
+
 /// Characters, as JSON Schema counts a string's length.
 pub fn check_text(
     field: &'static str,
@@ -460,16 +477,27 @@ pub trait Stream: Send + Sync + 'static {
 /// and the declaration of one that is, is not found.
 #[derive(Default)]
 pub struct Catalog {
-    operations: BTreeMap<OpName, (TypeId, &'static OpDecl)>,
+    operations: BTreeMap<OpName, Held>,
     streams: BTreeMap<StreamName, (TypeId, &'static StreamDecl)>,
+}
+
+/// One operation as a catalog holds it.
+struct Held {
+    of: TypeId,
+    decl: &'static OpDecl,
+    /// Whether a text is arguments of it.
+    reads: fn(&str) -> Result<(), Misread>,
 }
 
 impl Catalog {
     /// Adds `O`, whose name nothing here has. For generated code.
     pub fn with<O: Operation>(mut self) -> Self {
-        let taken = self
-            .operations
-            .insert(O::NAME, (TypeId::of::<O>(), O::DECL));
+        let held = Held {
+            of: TypeId::of::<O>(),
+            decl: O::DECL,
+            reads: |args| read::<O::Args>(args).map(drop),
+        };
+        let taken = self.operations.insert(O::NAME, held);
         assert!(taken.is_none(), "{} is declared twice", O::NAME);
         self
     }
@@ -485,7 +513,11 @@ impl Catalog {
     /// nothing is admitted under it.
     #[cfg(feature = "testkit")]
     pub fn listing(mut self, decl: &'static OpDecl) -> Self {
-        let held = (TypeId::of::<()>(), decl);
+        let held = Held {
+            of: TypeId::of::<()>(),
+            decl,
+            reads: |_| Err(Misread::Malformed),
+        };
         self.operations.insert(decl.name.clone(), held);
         self
     }
@@ -501,7 +533,7 @@ impl Catalog {
     /// Whether `O` is the operation of its name.
     pub fn holds<O: Operation>(&self) -> bool {
         let held = self.operations.get(&O::NAME);
-        held.is_some_and(|(of, _)| *of == TypeId::of::<O>())
+        held.is_some_and(|held| held.of == TypeId::of::<O>())
     }
 
     /// Whether `S` is the stream of its name.
@@ -511,7 +543,14 @@ impl Catalog {
     }
 
     pub fn operation(&self, name: &OpName) -> Option<&'static OpDecl> {
-        self.operations.get(name).map(|(_, decl)| *decl)
+        self.operations.get(name).map(|held| held.decl)
+    }
+
+    /// Whether `args` are arguments of the operation of this name, for
+    /// whoever keeps a call to make it later. None for a name nothing here
+    /// has.
+    pub fn reads(&self, name: &OpName, args: &str) -> Option<Result<(), Misread>> {
+        self.operations.get(name).map(|held| (held.reads)(args))
     }
 
     pub fn stream(&self, name: &StreamName) -> Option<&'static StreamDecl> {
@@ -520,7 +559,7 @@ impl Catalog {
 
     /// Every operation, by the order of its name.
     pub fn operations(&self) -> impl Iterator<Item = &'static OpDecl> {
-        self.operations.values().map(|(_, decl)| *decl)
+        self.operations.values().map(|held| held.decl)
     }
 
     /// Every stream, by the order of its name.
@@ -596,11 +635,15 @@ mod tests {
     struct Posing;
 
     #[derive(serde::Deserialize)]
-    struct Anything {}
+    #[serde(deny_unknown_fields)]
+    struct Anything {
+        #[serde(default)]
+        note: String,
+    }
 
     impl Bounded for Anything {
         fn check(&self) -> Result<(), OutOfBounds> {
-            Ok(())
+            check_text("note", &self.note, 0, 2)
         }
     }
 
@@ -655,6 +698,22 @@ mod tests {
         assert!(catalog.operation(&OpName::declared("test.other")).is_none());
         assert_eq!(catalog.operations().count(), 1);
         assert_eq!(catalog.streams().count(), 0);
+    }
+
+    #[test]
+    fn a_catalog_says_whether_arguments_are_of_the_operation_of_a_name() {
+        let catalog = Catalog::default().with::<Real>();
+        let reads = |args| catalog.reads(&Real::NAME, args);
+        assert_eq!(reads(r#"{"note":"ab"}"#), Some(Ok(())));
+        for args in ["", "1", r#"{"other":1}"#, r#"{"note":1}"#] {
+            assert_eq!(reads(args), Some(Err(Misread::Malformed)), "{args}");
+        }
+        let too_long = Misread::OutOfBounds(OutOfBounds {
+            field: "note",
+            rule: Bound::TooLong,
+        });
+        assert_eq!(reads(r#"{"note":"abc"}"#), Some(Err(too_long)));
+        assert_eq!(catalog.reads(&OpName::declared("test.other"), "{}"), None);
     }
 
     #[test]

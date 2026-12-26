@@ -11,6 +11,26 @@ pub(super) mod door {
         let owner: Arc<dyn ::sanctum::ops::DoorHandlers> = owners.sanctum.clone();
         table
             .operation::<
+                ::sanctum::ops::DoorAllow,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.allow(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::sanctum::ops::DoorDemote,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.demote(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::DoorDeny,
             >({
                 let owner = owner.clone();
@@ -29,10 +49,32 @@ pub(super) mod door {
                     Box::pin(async move { owner.list(call).await })
                 }
             });
+        table
+            .keyed::<
+                ::sanctum::ops::DoorPromote,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.promote(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.promote_repeat(call).await })
+                    }
+                },
+            );
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::DoorAllow>().await;
+        held.operation::<::sanctum::ops::DoorDemote>().await;
         held.operation::<::sanctum::ops::DoorDeny>().await;
         held.operation::<::sanctum::ops::DoorList>().await;
+        held.operation::<::sanctum::ops::DoorPromote>().await;
     }
 }

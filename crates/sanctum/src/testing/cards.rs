@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! How a test's gates decide of cards.
+
+use prima::identity::State;
+use prima::json;
+
+use super::*;
+use crate::authority::StandingKind;
+use crate::cards::Asking;
+use crate::custody::Reader;
+use crate::people::Curves;
+use crate::rows::{AthanorRow, PersonRow, StandingRow};
+use crate::tables::RowsMut;
+
+impl Asking for Allow {
+    fn confirmed(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        admission: &Admission,
+    ) -> Result<Confirmed, Refusal> {
+        let (person, digest) = match &self.signatures {
+            // Where nobody signs, every change is one its caller confirmed.
+            None => (admission.basis.found.person, admission.digest),
+            Some(signatures) => signatures.spend(admission.confirmation).ok_or(NOT_SIGNED)?,
+        };
+        Ok(Confirmed { person, digest })
+    }
+
+    fn line(&self, core: &Core, _tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
+        let answer = match &self.lines {
+            None => LineAnswer::Allow,
+            Some(script) => lock(script)
+                .pop_front()
+                .unwrap_or(LineAnswer::Refuse(ABSENT)),
+        };
+        Ok(match answer {
+            LineAnswer::Allow => Checked::Allowed(allow(core, line)),
+            LineAnswer::Ask(card) => Checked::Asked(card),
+            LineAnswer::Refuse(why) => Checked::Refused(why),
+        })
+    }
+
+    fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry(
+        &self,
+        core: &Core,
+        _rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        let kind = CredentialKind::Registry;
+        let credential = attachable(core, athanor, entry, kind, None);
+        Ok(Allowed {
+            line: Digest::of(entry.to_string().as_bytes()),
+            credential: Some(Box::new(credential)),
+            disclosure: None,
+        })
+    }
+}
+
+impl Asking for Refuse {
+    fn confirmed(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _admission: &Admission,
+    ) -> Result<Confirmed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn line(&self, _core: &Core, _tx: &WriteTx<'_>, _line: Line) -> Result<Checked, Refusal> {
+        Ok(Checked::Refused(self.why.clone()))
+    }
+
+    fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+}
+
+/// Runs `change` on the rows of `sanctum`'s home, as whoever keeps them does.
+async fn kept<T: Send + 'static>(
+    sanctum: &Sanctum,
+    change: impl FnOnce(&RowsMut<'_, '_>, u64) -> crate::rows::Kept<T> + Send + 'static,
+) -> T {
+    let core = sanctum.core.clone();
+    let kept = sanctum.core.store.write(Lane::Normal, move |tx| {
+        change(&core.rows_mut(tx), tx.now().0)
+    });
+    kept.await.expect("a test's rows are written")
+}
+
+/// Has a live home let `account` in as it let in the first: a person who
+/// administers nothing, with an athanor of their own.
+pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
+    let log = account.log.iter().map(|it| json::read(it.as_bytes()));
+    let log = log.collect::<Result<Vec<_>, _>>().expect("a log reads");
+    let state = State::walk(&log, &Curves).expect("an account's log is good");
+    let log = json::write(&state.to_json());
+    let (account, drawn) = (account.identifier.clone(), numbered(1));
+    let person = kept(sanctum, move |rows, now| {
+        let person = PersonRow {
+            id: PersonId::mint(now, drawn),
+            account,
+            administrator: false,
+            admitted: true,
+            rev: 1,
+            log,
+            read_at: 0,
+        };
+        rows.add_person(&person)?;
+        rows.add_athanor(&AthanorRow {
+            id: AthanorId::mint(now, drawn),
+            person: person.id,
+            name: ATHANOR.to_owned(),
+            state: AthanorState::Live,
+            rev: 1,
+            archived_at: None,
+        })?;
+        Ok(person.id)
+    });
+    person.await
+}
+
+/// Has a stored credential be `kind`, at `provider`, and its person's
+/// default or not.
+pub async fn makes(
+    sanctum: &Sanctum,
+    entry: EntryId,
+    kind: CredentialKind,
+    provider: Option<&str>,
+    preferred: bool,
+) {
+    let provider = provider.map(str::to_owned);
+    let made = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        (row.kind, row.provider, row.preferred) = (kind, provider, preferred);
+        rows.set_entry(&row)
+    });
+    made.await;
+}
+
+/// Has a stored credential go to its next revision with nobody asked, as an
+/// account's does when its tokens are renewed.
+pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
+    let renewed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        let sealed = rows.envelope(entry, row.revision)?;
+        row.revision += 1;
+        rows.set_entry(&row)?;
+        let mut sealed = sealed.expect("its secret is sealed");
+        sealed.binding.revision = row.revision;
+        rows.add_envelope(&sealed)
+    });
+    renewed.await;
+}
+
+/// Ends a stored credential.
+pub async fn revokes(sanctum: &Sanctum, entry: EntryId) {
+    let revoked = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.state = crate::rows::EntryState::Revoked;
+        rows.set_entry(&row)
+    });
+    revoked.await;
+}
+
+/// Has the standing answer `id` say no, until `until` where that is given.
+pub async fn denies(sanctum: &Sanctum, id: &str, until: Option<u64>) {
+    let id = id.to_owned();
+    let denied = kept(sanctum, move |rows, _| {
+        let answer = rows.answer_named(&id)?.expect("the answer stands");
+        rows.put_answer(&crate::rows::AnswerRow {
+            allow: false,
+            until,
+            ..answer
+        })
+    });
+    denied.await;
+}
+
+/// Has the standing answer `id` end at `until`.
+pub async fn ends_at(sanctum: &Sanctum, id: &str, until: u64) {
+    let id = id.to_owned();
+    let ended = kept(sanctum, move |rows, _| {
+        let mut answer = rows.answer_named(&id)?.expect("the answer stands");
+        answer.until = Some(until);
+        rows.put_answer(&answer)
+    });
+    ended.await;
+}
+
+/// Gives `more` answers like the standing answer `id`, each to a line of its
+/// own, after it in the order they were given.
+pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
+    let id = id.to_owned();
+    let given = kept(sanctum, move |rows, _| {
+        let answer = rows.answer_named(&id)?.expect("the answer stands");
+        for nth in 1..=more {
+            rows.put_answer(&crate::rows::AnswerRow {
+                id: format!("{id}{nth:03}"),
+                line: format!("{}{nth:03}", answer.line),
+                about: format!("{}{nth:03}", answer.about),
+                ..answer.clone()
+            })?;
+        }
+        Ok(())
+    });
+    given.await;
+}
+
+/// How many standing answers the rows of `person`'s athanor hold, whether or
+/// not they still do.
+pub async fn answers_kept(sanctum: &Sanctum, person: PersonId) -> usize {
+    let held = kept(sanctum, move |rows, _| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor");
+        Ok(rows.answers_after(athanor.id, "", 0)?.len())
+    });
+    held.await
+}
+
+/// Has a paired chat allow once, or not.
+pub async fn allows_once(sanctum: &Sanctum, channel: StandingId, allows: bool) {
+    let enabled = kept(sanctum, move |rows, _| {
+        let mut row = rows.channel(channel)?.expect("the chat is paired");
+        row.allow_once = allows;
+        rows.set_channel(&row)
+    });
+    enabled.await;
+}
+
+/// A key of `person`'s that acts for them.
+pub async fn key_of(sanctum: &Sanctum, person: PersonId) -> StandingId {
+    let made = kept(sanctum, move |rows, now| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor");
+        let id = StandingId::mint(now, numbered(2));
+        rows.add_standing(&StandingRow {
+            id,
+            athanor: athanor.id,
+            kind: StandingKind::Key,
+            state: StandingState::Active,
+            effects: crate::authority::EFFECTS.to_vec(),
+            signing: None,
+            rev: 1,
+            made_at: now,
+        })?;
+        Ok(id)
+    });
+    made.await
+}
+
+/// One field of a credential, as it was disclosed: which, at which of its
+/// revisions, and which field.
+pub type Shown = (EntryId, u64, String);
+
+/// What the rows say was disclosed to `to`.
+pub async fn disclosed(sanctum: &Sanctum, to: Reader) -> Vec<Shown> {
+    let rows = kept(sanctum, move |rows, _| {
+        rows.disclosures_to(&crate::cards::recipient(&to))
+    });
+    let shown = rows.await.into_iter();
+    shown
+        .map(|row| (row.entry, row.revision, row.field))
+        .collect()
+}
+
+/// The credential `allowed` has attached, if any, and what it lets `to` be
+/// shown.
+pub fn lets(allowed: Allowed, to: Reader) -> (Option<EntryId>, Option<Shown>) {
+    let attached = allowed.credential.map(|held| held.binding.entry);
+    let shown = allowed.disclosure.and_then(|it| it.take(&to));
+    let shown = shown.map(|(held, field)| (held.binding.entry, held.binding.revision, field));
+    (attached, shown)
+}

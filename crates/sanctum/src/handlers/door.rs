@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Who may come into the home, and who is in it.
+
+use arca::Lane;
+use prima::Refusal;
+use prima::task::BoxFuture;
+
+use crate::door::{administers, administrator, administrator_again, allow, deny};
+use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
+use crate::ops::{
+    DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
+    DoorHandlers, DoorList, DoorListAnswer, DoorPromote, DoorPromoteAnswer,
+};
+use crate::rows::{AthanorState, Door};
+use crate::tables::Rows;
+use crate::{Admitted, Repeat, Sanctum};
+
+/// The most of anything one page of the door lists.
+const PAGE: usize = 100;
+
+/// One page of `listed`, which holds one more than a page when another
+/// follows, and whether one does.
+fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
+    let more = listed.len() > PAGE;
+    listed.truncate(PAGE);
+    (listed, more)
+}
+
+/// The people the home knows, after `after`: who each is, whether they
+/// administer it, how their athanor stands and how much it keeps. Nothing
+/// says what that is.
+fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
+    let (known, more) = page(rows.people_after(after)?);
+    let mut people = Vec::new();
+    for person in known {
+        // Someone whose athanor was erased keeps nothing here.
+        let athanor = rows.athanor_of(person.id)?;
+        let (state, bytes) = match &athanor {
+            None => (MemberState::Purging, 0),
+            Some(athanor) => {
+                let state = match athanor.state {
+                    AthanorState::Live => MemberState::Live,
+                    AthanorState::Archived => MemberState::Archived,
+                    AthanorState::Purging => MemberState::Purging,
+                };
+                (state, rows.stored(athanor.id)?)
+            }
+        };
+        people.push(Member {
+            account: person.account,
+            administrator: person.administrator,
+            bytes,
+            person: person.id,
+            state,
+        });
+    }
+    Ok(DoorListAnswer::People { more, people })
+}
+
+impl DoorHandlers for Sanctum {
+    fn list(&self, call: Admitted<DoorList>) -> BoxFuture<'_, Result<DoorListAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            administrator(&core, tx, &call)?;
+            let (rows, now) = (core.rows(tx), tx.now().0);
+            let after = call.args().after.as_deref().unwrap_or_default();
+            match call.args().show {
+                DoorListArgsShow::People => people(&rows, after),
+                DoorListArgsShow::Rules => {
+                    let (listed, more) = page(rows.door_rules_after(after)?);
+                    let rule = |row: crate::rows::DoorRow| Rule {
+                        rule: match row.door {
+                            Door::Deny => RuleRule::Deny,
+                            Door::Allow | Door::Invitation { .. } => RuleRule::Allow,
+                        },
+                        account: row.id,
+                    };
+                    let rules = listed.into_iter().map(rule).collect();
+                    Ok(DoorListAnswer::Rules { more, rules })
+                }
+                DoorListArgsShow::Invitations => {
+                    let (listed, more) = page(rows.door_invitations_after(after)?);
+                    // One whose time is up lets nobody in, and is not shown.
+                    let invitation = |row: crate::rows::DoorRow| match row.door {
+                        Door::Invitation {
+                            label, expires_at, ..
+                        } if now < expires_at => Some(Invitation {
+                            expires_at,
+                            invitation: row.id,
+                            label,
+                        }),
+                        Door::Invitation { .. } | Door::Allow | Door::Deny => None,
+                    };
+                    let invitations = listed.into_iter().filter_map(invitation).collect();
+                    Ok(DoorListAnswer::Invitations { invitations, more })
+                }
+            }
+        }))
+    }
+
+    fn allow(&self, call: Admitted<DoorAllow>) -> BoxFuture<'_, Result<DoorAllowAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let by = administrator(&core, tx, &call)?;
+            let (account, person) = allow(&core, tx, by.id, &call.args().account)?;
+            Ok(DoorAllowAnswer::Allowed { account, person })
+        }))
+    }
+
+    fn deny(&self, call: Admitted<DoorDeny>) -> BoxFuture<'_, Result<DoorDenyAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            let by = administrator(&core, tx, &call)?;
+            let (account, person) = deny(&core, tx, by.id, &call.args().account)?;
+            Ok(DoorDenyAnswer::Denied { account, person })
+        }))
+    }
+
+    fn promote(
+        &self,
+        call: Admitted<DoorPromote>,
+    ) -> BoxFuture<'_, Result<DoorPromoteAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            administrator(&core, tx, &call)?;
+            // Everything that could refuse the change has, once it is found
+            // whom it is for. The signature is used up in the commit that
+            // makes it.
+            let (account, person) = administers(&core, tx, &call.args().account, true)?;
+            drop(call.consume_confirmation(tx)?);
+            Ok(DoorPromoteAnswer::Promoted { account, person })
+        }))
+    }
+
+    fn promote_repeat(
+        &self,
+        call: Repeat<DoorPromote>,
+    ) -> BoxFuture<'_, Result<DoorPromoteAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            administrator_again(&core, tx, &call)?;
+            let rows = core.rows(tx);
+            let promoted = rows
+                .person_of(&call.args().account)?
+                .filter(|row| row.admitted && row.administrator);
+            match promoted {
+                Some(row) => Ok(DoorPromoteAnswer::Promoted {
+                    account: row.account,
+                    person: row.id,
+                }),
+                None => Err(Repeat::<DoorPromote>::unanswerable()),
+            }
+        }))
+    }
+
+    fn demote(
+        &self,
+        call: Admitted<DoorDemote>,
+    ) -> BoxFuture<'_, Result<DoorDemoteAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            administrator(&core, tx, &call)?;
+            let (account, person) = administers(&core, tx, &call.args().account, false)?;
+            Ok(DoorDemoteAnswer::Demoted { account, person })
+        }))
+    }
+}

@@ -63,6 +63,68 @@ pub mod invitation {
             None
         }
     }
+    /// Take back an invitation nobody has used.
+    pub struct InvitationRevoke;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct InvitationRevokeArgs {
+        pub invitation: String,
+    }
+    ::prima::object_only!(InvitationRevokeArgs);
+    impl ::std::fmt::Debug for InvitationRevokeArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("InvitationRevokeArgs")
+        }
+    }
+    impl ::prima::op::Bounded for InvitationRevokeArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("invitation", &self.invitation, 1, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum InvitationRevokeAnswer {
+        #[serde(rename = "revoked")]
+        Revoked { invitation: String },
+    }
+    ::prima::object_only!(InvitationRevokeAnswer);
+    impl ::std::fmt::Debug for InvitationRevokeAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("InvitationRevokeAnswer")
+        }
+    }
+    impl ::prima::Operation for InvitationRevoke {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("invitation.revoke");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Home,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::Yes,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: Some(::prima::op::Resource {
+                arg: "invitation",
+                kind: "invitation",
+            }),
+            labels: &[("invitation", "Invitation")],
+            title: "Take back this invitation",
+            sentence: None,
+        };
+        type Args = InvitationRevokeArgs;
+        type Answer = InvitationRevokeAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What answers for `invitation`. `cyfrd` binds each method to its name.
     pub trait InvitationHandlers: Send + Sync + 'static {
         /// Invite someone to this CYFR.
@@ -73,12 +135,21 @@ pub mod invitation {
             '_,
             Result<InvitationCreateAnswer, ::prima::Refusal>,
         >;
+        /// Take back an invitation nobody has used.
+        fn revoke(
+            &self,
+            call: ::sanctum::Admitted<InvitationRevoke>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<InvitationRevokeAnswer, ::prima::Refusal>,
+        >;
     }
     /// Adds every operation and stream of `invitation`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<InvitationCreate>()
+        catalog.with::<InvitationCreate>().with::<InvitationRevoke>()
     }
 }
 pub use invitation::{
     InvitationCreate, InvitationCreateAnswer, InvitationCreateArgs, InvitationHandlers,
+    InvitationRevoke, InvitationRevokeAnswer, InvitationRevokeArgs,
 };

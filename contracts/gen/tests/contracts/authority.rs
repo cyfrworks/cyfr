@@ -160,12 +160,8 @@ fn the_catalog_signs_for_what_the_table_names_and_nothing_else() {
         .filter(|name| !declared.contains_key(name))
         .collect();
     let expected = [
-        "athanor.erase",
-        "door.promote",
         "program.create",
         "program.update",
-        "system.broaden",
-        "system.reenable",
         "toolserver.create",
         "toolserver.update",
         "webhook.create",
@@ -208,15 +204,15 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
             held.insert(stream.name.clone());
         }
     }
-    // What the tables name outright is in the catalog, but for the two a
-    // device's own calls are to have: no other name is one of no family.
+    // What the tables name outright is in the catalog: no name is one of no
+    // family.
     let streams = words(&kernels["streams"]);
     let named = named.iter().chain(&streams);
     let awaited: Vec<&str> = named
         .filter(|name| !held.contains(**name))
         .copied()
         .collect();
-    assert_eq!(awaited, ["pairing.settle", "session.unlock"]);
+    assert!(awaited.is_empty(), "{awaited:?}");
     // Whatever lets someone in, or says a secret once, is of a family the
     // tables keep to the kernel by its verb.
     let families = &kernels["admitting"]["families"];
@@ -279,7 +275,7 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
     let administered = words(&tables["administered"]);
     assert_eq!(
         administered,
-        ["door", "invitation", "registry.defaults", "settings"]
+        ["athanor.erase", "door", "invitation", "registry.defaults", "settings"]
     );
     let scope = |scope: &str| row(&tables, "scopes", "scope", scope).clone();
     // Whoever lacks what a scope needs is told what anyone is of what is
@@ -319,10 +315,9 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
     for (family, op, _) in suite.operations() {
         let written = &suite.written[&family.name]["operations"][&op.name];
         let scope = written["scope"].as_str().unwrap();
-        let of_the_home = scope == "home";
-        let named = [family.name.as_str(), op.name.as_str()];
-        let is_administered = named.iter().any(|name| administered.contains(name));
-        assert_eq!(of_the_home, is_administered, "{}", op.name);
+        let of_the_home = administered.contains(&family.name.as_str())
+            || administered.contains(&op.name.as_str());
+        assert_eq!(scope == "home", of_the_home, "{}", op.name);
         homes += usize::from(of_the_home);
         // No standing reaches the home's scope, so nothing of it is offered
         // where a standing calls: the command line and an agent.
