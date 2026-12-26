@@ -111,8 +111,8 @@ impl Surface for OverSync {
     }
 }
 
-/// The surfaces of the home at `host` for a person, or for their chat, which
-/// has a token and no session.
+/// The surfaces of the home at `host` for a person, for their chat, which has
+/// a token and no session, or for nobody, whom no socket is kept open for.
 fn surfaces(home: &StubHome, host: SocketAddr, who: As) -> Vec<Box<dyn Surface + '_>> {
     let caller = match who {
         As::Person => Caller::Person,
@@ -123,7 +123,7 @@ fn surfaces(home: &StubHome, host: SocketAddr, who: As) -> Vec<Box<dyn Surface +
         Box::new(InProcess(home, caller)),
         Box::new(OverHttp(Http::connects(host), who)),
     ];
-    if who == As::Person {
+    if who != As::Nobody {
         let mut kernel = Kernel::connects(host, who);
         assert!(matches!(kernel.frame(), FromHome::Ready(_)));
         surfaces.push(Box::new(OverSync(kernel, 0)));
@@ -504,18 +504,21 @@ fn who_may_not_is_told_so_by_the_same_step() {
             }
         }
         home.heard();
-        for class in ["unauthenticated", "forbidden"] {
-            assert!(told.contains(&(class, "HTTP")), "{}: {class}", suite.name);
+        let doors = [
+            ("unauthenticated", "HTTP"),
+            ("forbidden", "HTTP"),
+            ("forbidden", "/sync"),
+        ];
+        for told_there in doors {
+            assert!(told.contains(&told_there), "{}: {told_there:?}", suite.name);
         }
-        // Over the socket, whoever has no session has none of it.
-        for who in [As::Nobody, As::Channel] {
-            let mut kernel = Kernel::connects(host, who);
-            let FromHome::Revoke(revoke) = kernel.frame() else {
-                panic!("there is no session")
-            };
-            assert_eq!(revoke.reason, "no_session");
-            assert_eq!(kernel.hears(), Incoming::Close(Some(1000)));
-        }
+        // Over the socket, nobody has none of it.
+        let mut kernel = Kernel::connects(host, As::Nobody);
+        let FromHome::Revoke(revoke) = kernel.frame() else {
+            panic!("there is nobody")
+        };
+        assert_eq!(revoke.reason, "no_session");
+        assert_eq!(kernel.hears(), Incoming::Close(Some(1000)));
     });
 }
 
