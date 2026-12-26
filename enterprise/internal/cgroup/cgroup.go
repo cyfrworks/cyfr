@@ -45,6 +45,8 @@ type Limits struct {
 
 // Tree is the groups of a node's homes.
 type Tree struct {
+	// Base is the group they are in, below the root of all groups.
+	Base string
 	path string
 	// bounds is whether the kernel bounds what is in them.
 	bounds bool
@@ -83,11 +85,22 @@ func Open(base string) (*Tree, error) {
 			return nil, err
 		}
 	}
-	t := &Tree{path: filepath.Join(at, homes), bounds: true}
+	t := &Tree{Base: base, path: filepath.Join(at, homes), bounds: true}
 	if err := errors.Join(write(at, "cgroup.subtree_control", controllers), mkdir(t.path), write(t.path, "cgroup.subtree_control", controllers)); err != nil {
 		return nil, fmt.Errorf("the group %s is not this process's to share out: %w", at, err)
 	}
 	return t, nil
+}
+
+// Find is the tree that a cyfr-hostd opened in the group base, for whoever is
+// in another group, or nil where there is none any more: then nothing is left
+// of what was in it.
+func Find(base string) *Tree {
+	t := &Tree{Base: base, path: filepath.Join(mount, base, homes), bounds: true}
+	if _, err := os.Stat(t.path); err != nil {
+		return nil
+	}
+	return t
 }
 
 // Unbounded is a tree in the folder of a group that this process may change

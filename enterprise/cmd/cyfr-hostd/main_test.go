@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
@@ -660,6 +662,112 @@ func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 		t.Errorf("a home is made without its Locus with %d: %s", exit, said)
 	}
 	d.ends(d.terminate)
+}
+
+// A command is done by a process that is in another group than the daemon
+// was, and finds what that left all the same.
+func TestACommandFindsWhatAKilledDaemonLeft(t *testing.T) {
+	t.Parallel()
+	groups := hosttest.Groups(t)
+	if groups == nil || groups.Base != "/" {
+		t.Skip("it takes root, and a container whose groups are all this test's")
+	}
+	root := daemons(t)
+	d := must(t, root)
+	id, _ := creates(t, root, "home.example")
+	d.ends(d.terminate)
+	// That daemon was in a group of its own, and left one that does not end.
+	base := filepath.Join(groups.Base, "another-daemon")
+	if err := os.Mkdir(filepath.Join("/sys/fs/cgroup", base), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	another, err := cgroup.Open(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := another.Group(id, "cyfrd").Make(homes.HomeLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+	left := exec.Command("/bin/sleep", "60")
+	left.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(folder.Fd())}
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = left.Wait()
+		close(ended)
+	}()
+	o, err := kept(root)
+	if err != nil || o.base != groups.Base {
+		t.Fatalf("the daemon's group is written down as %q, %v", o.base, err)
+	}
+	o.base = base
+	if err := o.keep(); err != nil {
+		t.Fatal(err)
+	}
+	if o, err = kept(root); err != nil {
+		t.Fatal(err)
+	}
+	o.host.DrainWithin = 300 * time.Millisecond
+	h, err := opens(t.Context(), &o, true, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	default:
+		t.Error("it is there still")
+		_ = left.Process.Kill()
+	}
+	if link, err := h.SetupLink(t.Context(), id); err != nil || link == "" {
+		t.Errorf("%q, %v", link, err)
+	}
+	if err := errors.Join(h.Stop(t.Context()), h.close()); err != nil {
+		t.Error(err)
+	}
+	// Where the group has gone with the daemon, nothing is left to be found.
+	if cgroup.Find("/none") != nil {
+		t.Error("there is a tree where there is no group")
+	}
+}
+
+// What a CA made for a home's name goes with the home, whoever removes it.
+func TestAHomesCertificateGoesWithIt(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	keep := func(host string) (gone func() bool) {
+		path := filepath.Join(root, "certs", host)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		return func() bool {
+			_, err := os.Lstat(path)
+			return os.IsNotExist(err)
+		}
+	}
+	before := keep("gone.example")
+	d := must(t, root, "--mode", "terminate", "--acme-directory", "http://127.0.0.1:1/directory")
+	if !before() {
+		t.Error("one is kept that no home has the name of")
+	}
+	var ids []string
+	var gones []func() bool
+	for _, host := range []string{"first.example", "second.example"} {
+		id, _ := creates(t, root, host)
+		ids, gones = append(ids, id), append(gones, keep(host))
+	}
+	does(t, root, "home", "remove", ids[0])
+	if !gones[0]() || gones[1]() {
+		t.Error("it was served, and its certificate is not gone alone")
+	}
+	d.ends(d.terminate)
+	does(t, root, "home", "remove", ids[1])
+	if !gones[1]() {
+		t.Error("it was not served, and its certificate is there still")
+	}
 }
 
 func eventually(t *testing.T, what string, is func() bool) {

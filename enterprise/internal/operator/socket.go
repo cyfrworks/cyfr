@@ -74,10 +74,6 @@ func (s *Service) Serve(listener net.Listener) {
 }
 
 func (s *Service) answer(conn net.Conn) {
-	if user, err := peer(conn); err != nil || user != os.Geteuid() {
-		_ = conn.Close()
-		return
-	}
 	var c Command
 	_ = conn.SetReadDeadline(time.Now().Add(askWithin))
 	from := json.NewDecoder(io.LimitReader(conn, mostAsked))
@@ -106,21 +102,6 @@ func (s *Service) answer(conn net.Conn) {
 	s.until = append(s.until, conn)
 	s.mu.Unlock()
 	s.Stopped()
-}
-
-// peer is the user at the other end.
-func peer(conn net.Conn) (uid int, err error) {
-	raw, err := conn.(*net.UnixConn).SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var is *unix.Ucred
-	var failed error
-	err = raw.Control(func(fd uintptr) { is, failed = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) })
-	if err := errors.Join(err, failed); err != nil {
-		return 0, err
-	}
-	return int(is.Uid), nil
 }
 
 // Ask has the cyfr-hostd at the socket do the command. It is ErrNobody where

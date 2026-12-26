@@ -48,6 +48,8 @@ type options struct {
 	// has one. profiles is the folder of what its containers are held by.
 	locus    locus.Config
 	profiles string
+	// base is the group that the homes' are in.
+	base string
 }
 
 // read is what serve is started with. What is wrong with it is said.
@@ -143,16 +145,17 @@ func addressOf(listen string) (netip.Addr, bool) {
 }
 
 // settings are what a command that no cyfr-hostd is there to do knows the
-// homes' programs by: what serve was started with last. There is no secret
-// among it.
+// homes' programs by: what serve was started with last, and the group that
+// what it left of them is in. There is no secret among it.
 type settings struct {
 	Serve []string `json:"serve"`
+	Group string   `json:"group,omitempty"`
 }
 
 func settingsOf(root string) string { return filepath.Join(root, "settings.json") }
 
 func (o options) keep() error {
-	text, err := json.Marshal(settings{o.args})
+	text, err := json.Marshal(settings{o.args, o.base})
 	if err != nil {
 		return err
 	}
@@ -181,6 +184,6 @@ func kept(root string) (options, error) {
 		return options{}, fmt.Errorf("%s: %w", settingsOf(root), err)
 	}
 	// It may have been moved, or be a copy.
-	o.root = root
+	o.root, o.base = root, had.Group
 	return o, nil
 }

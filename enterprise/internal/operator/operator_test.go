@@ -240,6 +240,15 @@ func TestALinkIsToldToWhoAskedAlone(t *testing.T) {
 	if _, err := Ask(t.Context(), path, Command{Do: "home list"}); !errors.Is(err, ErrNobody) {
 		t.Errorf("with nobody there: %v", err)
 	}
+	// One that was killed has left its socket.
+	if listener, err = Listen(path); err != nil {
+		t.Fatal(err)
+	}
+	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+	listener.Close()
+	if _, err := Ask(t.Context(), path, Command{Do: "home list"}); !errors.Is(err, ErrNobody) {
+		t.Errorf("with nobody there any more: %v", err)
+	}
 }
 
 // Whoever asks and is gone waits for nothing, and nor does the node.

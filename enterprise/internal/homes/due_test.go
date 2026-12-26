@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -109,6 +110,80 @@ func TestAHomeThatIsHeldIsNotWokenWhenItIsDue(t *testing.T) {
 		if err := b.node.Open(t.Context(), "ten"); err != nil {
 			t.Error(err)
 		}
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// What is due may come while a home backs off, and does not open it before
+// that is over. One that is to be tried again is, though more is due later.
+func TestAHomeThatIsDueKeepsItsBackOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(40 * time.Second))}}, ends(70))
+		// At 0, 1, 3, 7, 15 and 31 s, and not again before 63.
+		for _, wait := range []time.Duration{1, 2, 4, 8, 16, 0} {
+			b.refused()
+			time.Sleep(wait * time.Second)
+		}
+		time.Sleep(63*time.Second - 31*time.Second - time.Millisecond)
+		synctest.Wait()
+		if starts := len(b.machine.started); starts != 6 {
+			t.Errorf("it was started %d times", starts)
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if starts := len(b.machine.started); starts != 7 {
+			t.Errorf("it was started %d times once it was over", starts)
+		}
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+
+		b = with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(time.Hour))}}, ends(75), lives)
+		b.refused()
+		time.Sleep(time.Second)
+		b.is(store.Open)
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// Whoever has a home aside is done with it before it opens, for what is due
+// too, which was due meanwhile then.
+func TestAHomeThatIsDueWaitsForItsOperator(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(time.Minute))}}, lives)
+		b.machine.asks = func(store.Home) (string, error) {
+			time.Sleep(time.Hour)
+			return "", nil
+		}
+		if _, err := b.node.SetupLink(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		b.did("setup-link", "row waking", "start", "row open act")
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// An operator who opens it where there is no place is told of that alone,
+// and what is due opens it once there is one.
+func TestAHomeThatWasReleasedIsDueStill(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now())}}, ends(78), lives)
+		b.is(store.Closed)
+		b.node.places <- struct{}{}
+		b.node.places <- struct{}{}
+		if err := b.node.Open(t.Context(), "one"); err == nil || !strings.Contains(err.Error(), "room") || strings.Contains(err.Error(), "78") {
+			t.Errorf("its operator is told %v", err)
+		}
+		<-b.node.places
+		<-b.node.places
+		time.Sleep(longestBackOff + placeAgain)
+		b.is(store.Open)
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}

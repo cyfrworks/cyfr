@@ -55,7 +55,7 @@ type hosting struct {
 
 // opens is the homes under the root, once nothing is left running of them.
 // alone is an operator's command, and not a node that serves.
-func opens(ctx context.Context, o options, alone bool, says *slog.Logger) (h *hosting, err error) {
+func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (h *hosting, err error) {
 	h = &hosting{says: says}
 	if h.rows, err = store.New(databaseOf(o.root)); err != nil {
 		return nil, err
@@ -65,10 +65,17 @@ func opens(ctx context.Context, o options, alone bool, says *slog.Logger) (h *ho
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
-	if !o.host.OneUser {
+	switch {
+	case o.host.OneUser:
+	case alone:
+		// The group this process is in is its operator's, and nothing of a
+		// home's is there, nor is to be.
+		o.host.Groups = cgroup.Find(o.base)
+	default:
 		if o.host.Groups, err = cgroup.Open(""); err != nil {
 			return nil, fmt.Errorf("the homes' processes are to have groups of their own: %w", err)
 		}
+		o.base = o.host.Groups.Base
 	}
 	if o.locus.Image != "" {
 		o.locus.Log = says
@@ -136,7 +143,7 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 		}
 		certificates = files
 	}
-	h, err := opens(told, o, false, says)
+	h, err := opens(told, &o, false, says)
 	if err != nil {
 		return err
 	}
@@ -227,7 +234,7 @@ func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (
 		return operator.Answer{}, err
 	}
 	o.host.OneUser = oneUser
-	h, err := opens(ctx, o, true, slog.New(slog.DiscardHandler))
+	h, err := opens(ctx, &o, true, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return operator.Answer{}, err
 	}

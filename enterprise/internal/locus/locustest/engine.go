@@ -89,6 +89,15 @@ func (e *Engine) Unwell(times int) {
 	e.unwell = times
 }
 
+// Exit has every container end.
+func (e *Engine) Exit() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, one := range e.containers {
+		one.State = "exited"
+	}
+}
+
 // Did is what it has done since it was asked last, but for what it only
 // answered.
 func (e *Engine) Did() []string {
@@ -187,6 +196,15 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, one := range e.containers {
 			if one.Name == name {
 				refuses(http.StatusConflict, name+" is there already")
+				return
+			}
+		}
+		// Who joins another's network finds it healthy, or is started too soon.
+		var as struct{ HostConfig struct{ NetworkMode string } }
+		_ = json.Unmarshal(body, &as)
+		if id, joins := strings.CutPrefix(as.HostConfig.NetworkMode, "container:"); joins {
+			if one := e.containers[id]; one == nil || one.State != "running" || one.asked <= e.unwell {
+				refuses(http.StatusConflict, id+" is not healthy")
 				return
 			}
 		}

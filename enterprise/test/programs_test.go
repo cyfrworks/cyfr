@@ -5,6 +5,7 @@ package test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -131,10 +132,14 @@ func TestASetupLinkIsMadeByTheHomeAndToldOnce(t *testing.T) {
 		t.Errorf("it opened again as %+v", again)
 	}
 	for _, one := range []struct{ fault, says string }{
-		{"mumbles", "no link of its own"}, {"denies it has a person already", "it has a person already"},
+		{"says something-else", "no link of its own"}, {"says http://" + home.Host + "/something-else", "no link of its own"},
+		{"says https://other.example/something-else", "no link of its own"}, {"says", "no link of its own"},
+		{"says https://" + home.Host + "/setup\nCYFR_HOME_ID=something-else", "no link of its own"},
+		{"says https://" + home.Host + "/setup something-else", "no link of its own"},
+		{"denies it has a person already", "it has a person already"},
 	} {
 		n.plant(home, one.fault)
-		if link, err := n.SetupLink(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), one.says) || strings.Contains(err.Error(), "something else") {
+		if link, err := n.SetupLink(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), one.says) || strings.Contains(err.Error(), "something-else") {
 			t.Errorf("%s: %q, %v", one.fault, link, err)
 		}
 	}
@@ -153,7 +158,7 @@ func TestASetupLinkIsMadeByTheHomeAndToldOnce(t *testing.T) {
 				return
 			}
 		}
-	}), "/setup", "a person already", "something else") {
+	}), "/setup", "a person already", "something-else") {
 		if strings.Contains(n.Log.String(), secret) {
 			t.Errorf("%q is in\n%s", secret, n.Log)
 		}
@@ -199,7 +204,18 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	if _, err := n.Unbar(t.Context()); err == nil || !strings.Contains(err.Error(), "it is damaged") {
 		t.Errorf("the last was declared: %v", err)
 	}
-	n.refused(n.Homes[2])
+	// Nor by its saying that another was, or two.
+	third := n.Homes[2]
+	for _, says := range []string{
+		"CYFR_RESTORE_ID=" + n.Homes[0].ID + ":rst_1\nCYFR_RESTORE_DECLARED=1", "CYFR_RESTORE_DECLARED=0", "done",
+		"CYFR_RESTORE_ID=" + third.ID + ":rst_1\nCYFR_RESTORE_ID=" + n.Homes[0].ID + ":rst_1\nCYFR_RESTORE_DECLARED=2",
+	} {
+		n.plant(third, "says "+says)
+		if declared, err := n.Unbar(t.Context(), third.ID); err == nil {
+			t.Errorf("by %q it was declared: %v", says, declared)
+		}
+	}
+	n.refused(third)
 	n.ask(n.Homes[0].Host, "/")
 }
 
@@ -237,6 +253,8 @@ type islands struct {
 	mu   sync.Mutex
 	did  []string
 	none bool
+	// fails is a Locus that cannot be made.
+	fails error
 }
 
 const islandSecret = "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f"
@@ -248,7 +266,9 @@ func (i *islands) does(what string) error {
 	return nil
 }
 
-func (i *islands) Make(context.Context, store.Home) error   { return i.does("make") }
+func (i *islands) Make(context.Context, store.Home) error {
+	return errors.Join(i.does("make"), i.fails)
+}
 func (i *islands) Unmake(context.Context, store.Home) error { return i.does("unmake") }
 func (i *islands) Begin(store.Home)                         { _ = i.does("begin") }
 func (i *islands) End(store.Home)                           { _ = i.does("end") }
@@ -299,10 +319,32 @@ func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
 	if strings.Contains(n.Log.String(), islandSecret) {
 		t.Error("its secret is written down")
 	}
+	// One whose Locus cannot be made is not, and leaves nothing.
+	is.did, is.fails = nil, errors.New("there is no room")
+	if _, err := n.Create(t.Context(), "other.example"); err == nil {
+		t.Error("it was made without its Locus")
+	}
+	if left, err := os.ReadDir(filepath.Join(n.Root, "homes")); err != nil || len(left) != 1 || !slices.Equal(is.did, []string{"make", "unmake"}) {
+		t.Errorf("there is %v, %v, after %v", left, err, is.did)
+	}
 	for _, name := range []string{"hostd.db", "hostd.db-wal"} {
 		if text, err := os.ReadFile(filepath.Join(n.Root, name)); err != nil || strings.Contains(string(text), islandSecret) {
 			t.Errorf("its secret is in %s, %v", name, err)
 		}
+	}
+	// The next node ends what this one may have left, and one that is removed
+	// has none.
+	n.Halt()
+	is.did = nil
+	next := n.Again(func(c *homes.Config) { c.Alone = true })
+	if _, err := next.Unbar(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if err := next.Remove(t.Context(), home.ID); err != nil {
+		t.Error(err)
+	}
+	if !slices.Equal(is.did, []string{"end", "unmake"}) {
+		t.Errorf("the next one did %v", is.did)
 	}
 }
 

@@ -84,7 +84,6 @@ func (h *Home) put(ctx context.Context, from []store.State, do func() error) err
 		return fmt.Errorf("the home is %s", h.state)
 	}
 	h.aside = make(chan struct{})
-	h.arrange()
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()

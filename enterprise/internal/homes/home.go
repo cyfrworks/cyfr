@@ -309,7 +309,7 @@ func (h *Home) arrange() {
 		h.again.Stop()
 		h.again = nil
 	}
-	if h.state != store.Closed || h.reported || h.aside != nil || h.node.Alone || h.node.stops() {
+	if h.state != store.Closed || h.reported || h.aside != nil || h.node.shut() != nil {
 		return
 	}
 	var at time.Time

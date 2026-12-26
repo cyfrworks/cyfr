@@ -342,6 +342,13 @@ func TestACertificateIsMadeForAHomeAndForNoOtherName(t *testing.T) {
 	if orders := ca.ordered(); !slices.Equal(orders, []string{host, "home-02.example"}) {
 		t.Errorf("it was asked for %v", orders)
 	}
+	// One that is made after that has its own.
+	mu.Lock()
+	known["home-04.example"] = true
+	mu.Unlock()
+	if _, _, err := ca.asks(address, "home-04.example", "home-04.example"); err != nil {
+		t.Error(err)
+	}
 	if text := log.String(); strings.Contains(text, "path") || strings.Contains(text, "9.9.9.9") {
 		t.Errorf("it wrote down\n%s", text)
 	}

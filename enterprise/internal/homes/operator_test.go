@@ -148,6 +148,9 @@ func TestAHomeIsRemovedOnceItIsClosedAndItsRowGoesLast(t *testing.T) {
 		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
 			t.Errorf("its name leads to it: %v", err)
 		}
+		if b.node.Has(host) {
+			t.Error("its name is a home's still")
+		}
 		// Its users and its name are nobody's yet.
 		if _, err := b.node.Create(t.Context(), host); !errors.Is(err, store.ErrTaken) {
 			t.Errorf("another is at its name: %v", err)
@@ -192,6 +195,54 @@ func TestAHomeIsRemovedOnceItIsClosedAndItsRowGoesLast(t *testing.T) {
 	}
 }
 
+// Making a home takes a while, and one is made at a time: two would be given
+// the same users. A node that stops has made it by then, or taken it away.
+func TestHomesAreMadeOneAtATime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, nil, lives)
+		b.machine.slow = time.Second
+		made := make(chan error, 3)
+		for _, name := range []string{"one.example", "two.example", "two.example"} {
+			go func() {
+				_, err := b.node.Create(t.Context(), name)
+				made <- err
+			}()
+			synctest.Wait()
+		}
+		within, done := context.WithTimeout(t.Context(), time.Millisecond)
+		defer done()
+		if _, err := b.node.Create(within, "late.example"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("whoever gives up waiting is told %v", err)
+		}
+		for i, taken := range []bool{false, false, true} {
+			if err := <-made; errors.Is(err, store.ErrTaken) != taken || err != nil != taken {
+				t.Errorf("%d: %v", i, err)
+			}
+		}
+		b.did("make /srv/homes/ 20000 20001", "add one.example", "make /srv/homes/ 20002 20003", "add two.example")
+
+		b = with(t, nil, lives)
+		b.machine.slow = time.Second
+		go func() {
+			_, err := b.node.Create(t.Context(), "one.example")
+			made <- err
+		}()
+		synctest.Wait()
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if did := b.take(); !slices.Equal(did, []string{"make /srv/homes/ 20000 20001", "add one.example"}) {
+			t.Errorf("it had done %v as the node stopped", did)
+		}
+		if err := <-made; err != nil {
+			t.Error(err)
+		}
+		if _, err := b.node.Create(t.Context(), "late.example"); err == nil || !strings.Contains(err.Error(), "stopping") {
+			t.Errorf("a node that has stopped made a home: %v", err)
+		}
+	})
+}
+
 func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{
@@ -201,6 +252,13 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 		b.enter().Leave()
 		if parts, err := b.node.Parts(t.Context()); err == nil {
 			t.Errorf("there is a snapshot of a home that is open: %v", parts)
+		}
+		if err := b.node.Close(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		// Nor of one that the next request may open.
+		if parts, err := b.node.Parts(t.Context()); err == nil {
+			t.Errorf("there is a snapshot of a home that is closed: %v", parts)
 		}
 		for range 2 { // Barring what is barred is nothing.
 			if err := b.node.Bar(t.Context()); err != nil {

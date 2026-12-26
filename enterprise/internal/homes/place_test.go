@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -92,6 +93,7 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 		},
 	} {
 		h, home := here(t)
+		h.Cyfrd, h.CyfrTeller = "/bin/true", "/bin/true"
 		if err := h.Make(t.Context(), home); err != nil {
 			t.Fatal(err)
 		}
@@ -100,6 +102,12 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 		}
 		if p, err := h.Start(home); err == nil {
 			t.Errorf("%s: it started: %v", what, p)
+		}
+		if p, err := h.Teller(home); err == nil {
+			t.Errorf("%s: its teller started: %v", what, p)
+		}
+		if link, err := h.SetupLink(t.Context(), home); err == nil {
+			t.Errorf("%s: it made %s", what, link)
 		}
 	}
 	// And one that is another user's.
@@ -111,6 +119,32 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 	by.teller++
 	if err := place(home.Folder).check(by); err == nil || !strings.Contains(err.Error(), "is of user") {
 		t.Errorf("one that is another user's: %v", err)
+	}
+}
+
+// What is kept of it is a line that an operator reads, whatever a program
+// writes and however much.
+func TestTheLastAProgramSaidIsALine(t *testing.T) {
+	h, home := here(t)
+	for what, one := range map[string]struct{ script, said string }{
+		"nothing":              {`exit 1`, ""},
+		"the last of three":    {`printf 'first\nsecond\nthird\n\n' >&2`, "third"},
+		"what moves a cursor":  {`printf 'one \033[31mred\033[0m\007 \377two\r\n' >&2`, "one [31mred[0m two"},
+		"its output":           {`echo it; echo said >&2`, "said"},
+		"very much":            {`head -c 3000000 /dev/zero | tr '\0' 'a' >&2; echo b >&2`, strings.Repeat("a", mostSaid-1) + "b"},
+		"in another's letters": {`head -c 3001 /dev/zero | sed 's/\x00/é/g' >&2`, strings.Repeat("é", mostSaid/2)},
+	} {
+		p, err := h.start(home, os.Geteuid(), "", HomeLimits, "", exec.Command("/bin/sh", "-c", one.script))
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-p.Ended()
+		if said := p.Said(); said != one.said {
+			t.Errorf("%s: it said %q", what, said)
+		}
+		if len(p.said) > 2*mostSaid {
+			t.Errorf("%s: %d bytes are kept", what, len(p.said))
+		}
 	}
 }
 

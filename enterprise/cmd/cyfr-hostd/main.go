@@ -16,7 +16,9 @@
 //
 // It runs as root, since every home has two users of its own, whose numbers
 // are of the given range, and in a cgroup (v2) that is its own to share out
-// among them.
+// among them, where the next one finds what this one left. By systemd that
+// is Delegate=yes, DelegateSubgroup=daemon and KillMode=process: the homes
+// are to end by themselves, and not with it.
 //
 // serve exits 0 once told to stop (SIGTERM, SIGINT, `cyfr-hostd node stop`)
 // and every home has closed, 1 when it could not serve or a home did not

@@ -187,7 +187,7 @@ const (
 
 // Make makes the home's network, its volumes and its key.
 func (l *Loci) Make(ctx context.Context, home store.Home) error {
-	if _, err := l.secret(home, true); err != nil {
+	if _, err := l.secret(home); err != nil {
 		return err
 	}
 	if err := l.network(ctx, home); err != nil {
@@ -238,11 +238,11 @@ func (l *Loci) Unmake(ctx context.Context, home store.Home) error {
 }
 
 // secret is the home's own, that its Locus's key comes from. One that is not
-// there is made, where that is asked for.
-func (l *Loci) secret(home store.Home, makes bool) (string, error) {
+// there is made.
+func (l *Loci) secret(home store.Home) (string, error) {
 	path := filepath.Join(home.Folder, keysFile)
 	text, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) && makes {
+	if errors.Is(err, fs.ErrNotExist) {
 		var drawn [32]byte
 		_, _ = rand.Read(drawn[:]) // It never fails.
 		text = []byte(hex.EncodeToString(drawn[:]) + "\n")
@@ -272,7 +272,7 @@ func derived(secret, service string) string {
 // the machine does not have it could not listen, and would not open.
 func (l *Loci) Endpoint(home store.Home) (*control.Locus, error) {
 	_, machine, guard := l.addresses(home)
-	secret, err := l.secret(home, true)
+	secret, err := l.secret(home)
 	if err == nil && !l.has(machine) {
 		ctx, done := context.WithTimeout(l.ended, findWithin)
 		defer done()
@@ -448,7 +448,7 @@ func (l *Loci) start(ctx context.Context, home store.Home) error {
 	if err := l.stop(ctx, home); err != nil {
 		return err
 	}
-	secret, err := l.secret(home, false)
+	secret, err := l.secret(home)
 	if err != nil {
 		return err
 	}

@@ -138,9 +138,9 @@ type Node struct {
 
 	// stopped is closed as the node stops.
 	stopped chan struct{}
-	// making has one home be made at a time, which may take a while that
-	// nobody else waits for.
-	making sync.Mutex
+	// making is whoever makes a home, one at a time, which may take a while
+	// that nobody else waits for.
+	making chan struct{}
 
 	mu     sync.RWMutex
 	all    map[string]*Home // by id
@@ -157,7 +157,7 @@ func New(ctx context.Context, config Config) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{
-		Config: config, places: make(chan struct{}, config.MostOpen), stopped: make(chan struct{}),
+		Config: config, places: make(chan struct{}, config.MostOpen), stopped: make(chan struct{}), making: make(chan struct{}, 1),
 		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
 	}
 	rows, err := n.Rows.Homes()
@@ -170,9 +170,6 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	err = each(slices.Collect(maps.Values(n.all)), func(home *Home) error { return home.recover(ctx) })
 	if err != nil {
 		return nil, err
-	}
-	if config.Alone {
-		return n, nil
 	}
 	for _, home := range n.all {
 		home.mu.Lock()
@@ -218,8 +215,12 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if !IsName(host) {
 		return "", fmt.Errorf("%q is not the name of a host, in lower case and with no port", host)
 	}
-	n.making.Lock()
-	defer n.making.Unlock()
+	select {
+	case n.making <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-n.making }()
 	row, err := n.next(host)
 	if err != nil {
 		return "", err
@@ -337,8 +338,8 @@ func (n *Node) Stop(ctx context.Context) error {
 	}
 	n.mu.Unlock()
 	// One that is being made is made, or taken away again.
-	n.making.Lock()
-	defer n.making.Unlock()
+	n.making <- struct{}{}
+	defer func() { <-n.making }()
 	n.mu.RLock()
 	homes := make([]*Home, 0, len(n.all))
 	for _, home := range n.all {
@@ -363,14 +364,22 @@ func each(homes []*Home, do func(*Home) error) error {
 	return errors.Join(failed...)
 }
 
-// place takes a place for one more home that has a process, if the node
-// opens homes and has one left. The home gives it back.
-func (n *Node) place() *Refused {
+// shut is why the node opens no home, whoever asks.
+func (n *Node) shut() *Refused {
 	if n.Alone {
 		return &Refused{"no cyfr-hostd serves the homes now", later}
 	}
 	if n.stops() {
 		return &Refused{"the node is stopping", soon}
+	}
+	return nil
+}
+
+// place takes a place for one more home that has a process, if the node
+// opens homes and has one left. The home gives it back.
+func (n *Node) place() *Refused {
+	if refused := n.shut(); refused != nil {
+		return refused
 	}
 	select {
 	case n.places <- struct{}{}:

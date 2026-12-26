@@ -123,6 +123,7 @@ type machine struct {
 
 func (m *machine) Make(_ context.Context, home store.Home) error {
 	m.did("make %s %d %d", home.Folder[:len("/srv/homes/")], home.UIDCyfrd, home.UIDTeller)
+	time.Sleep(m.slow)
 	return m.fails
 }
 

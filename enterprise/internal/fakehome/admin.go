@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // admin does one thing that a home's operator asks of it while nobody has it
@@ -18,8 +19,8 @@ import (
 //	admin restore-declare  that the home was restored, and the restore's id
 //
 // It is told of the home as serve is, by the one descriptor. A file `fault`
-// in the home's folder has it misbehave: `mumbles` answers what is neither,
-// `denies WORDS` says so and refuses, and `stuck` never ends.
+// in the home's folder has it misbehave: `says WORDS` answers that, `denies
+// WORDS` says so and refuses, and `stuck` never ends.
 func (h *home) admin() (why string, err error) {
 	is := h.contract.Descriptors
 	if len(os.Args) != 5 || !slices.Equal(os.Args[3:], h.contract.Command[1:]) {
@@ -46,14 +47,14 @@ func (h *home) admin() (why string, err error) {
 		return "held", err
 	}
 	defer held.Close()
-	switch fault := planted(filepath.Join(h.told.Folder, "fault")); {
-	case fault == "mumbles":
-		fmt.Println("something else")
+	switch does, words, _ := strings.Cut(planted(filepath.Join(h.told.Folder, "fault")), " "); does {
+	case "says":
+		fmt.Println(words)
 		return "drained", nil
-	case fault == "stuck":
+	case "denies":
+		return "denied", errors.New(words)
+	case "stuck":
 		select {}
-	case len(fault) > len("denies ") && fault[:len("denies ")] == "denies ":
-		return "denied", errors.New(fault[len("denies "):])
 	}
 	made, err := counts(filepath.Join(h.told.Folder, os.Args[2]))
 	if err != nil {

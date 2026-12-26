@@ -97,14 +97,14 @@ func TestAHomesLocusIsItsOwn(t *testing.T) {
 	}
 	other := home
 	other.ID, other.Folder = "qrstuvwxyz234567", t.TempDir()
-	mine, err := l.secret(home, false)
+	mine, err := l.secret(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := l.secret(home, true); err != nil || again != mine {
+	if again, err := l.secret(home); err != nil || again != mine {
 		t.Errorf("its key is another when it is asked for again: %v", err)
 	}
-	if theirs, err := l.secret(other, true); err != nil || theirs == mine {
+	if theirs, err := l.secret(other); err != nil || theirs == mine {
 		t.Errorf("two homes have one key: %v", err)
 	}
 	if err := l.Unmake(t.Context(), home); err != nil {
@@ -180,7 +180,7 @@ func TestAHomeIsToldOfItsLocusWhereItHasOne(t *testing.T) {
 		t.Fatalf("%v, %v", at, err)
 	}
 	engine.Hang(false)
-	secret, _ := l.secret(home, false)
+	secret, _ := l.secret(home)
 	if at.HostBind != "10.212.13.73:4300" || at.HostAPI != "http://"+at.HostBind || at.Worker != "http://10.212.13.74:4200" || string(at.Secret) != secret || at.Service != "wrk_locus" {
 		t.Errorf("it is told %+v", at)
 	}
@@ -203,7 +203,25 @@ func TestAHomeIsToldOfItsLocusWhereItHasOne(t *testing.T) {
 			t.Errorf("it waited %s", took)
 		}
 	}
-	if text := wrote.String(); strings.Count(text, "a home opens without a Locus") != 2 || strings.Contains(text, secret) {
+	engine.Hang(false)
+	// A network that is made and leads nowhere is none, and nor is a key that
+	// is none.
+	other := home
+	other.ID, other.Folder = "qrstuvwxyz234567", t.TempDir()
+	if at, err := l.Endpoint(other); at != nil || err != nil {
+		t.Errorf("it is told of %v, %v", at, err)
+	}
+	did(t, engine, "make cyfr-"+other.ID+"-locus")
+	l.has = func(netip.Addr) bool { return true }
+	third := home
+	third.ID, third.Folder = "234567abcdefghij", t.TempDir()
+	if err := os.WriteFile(filepath.Join(third.Folder, "locus.keys"), []byte("half"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := l.Endpoint(third); at != nil || err != nil {
+		t.Errorf("it is told of %v, %v", at, err)
+	}
+	if text := wrote.String(); strings.Count(text, "a home opens without a Locus") != 4 || strings.Contains(text, secret) || strings.Contains(text, "half") {
 		t.Errorf("it wrote down\n%s", text)
 	}
 }
@@ -224,7 +242,7 @@ func TestALocusIsStartedInOrderAndEndedInTheOther(t *testing.T) {
 	if host["NetworkMode"] != "container:"+guard.As["ID"].(string) {
 		t.Errorf("the keeper is on %v, and not on its guard's", host["NetworkMode"])
 	}
-	secret, _ := l.secret(home, false)
+	secret, _ := l.secret(home)
 	key := derived(secret, "wrk_locus")
 	if !slices.Contains(keeper.As["Env"].([]any), any("LOCUS_RUNTIME_KEY="+key)) {
 		t.Error("the keeper has no key")
@@ -262,6 +280,15 @@ func TestWhatWasLeftOfALocusIsNotInTheWay(t *testing.T) {
 	l.settles(t)
 	did(t, engine, "stop cyfr-"+id+"-guard 5", "remove cyfr-"+id+"-guard",
 		"make cyfr-"+id+"-guard", "start cyfr-"+id+"-guard", "make cyfr-"+id+"-keeper", "start cyfr-"+id+"-keeper")
+	// Nor is one whose two containers have ended.
+	engine.Exit()
+	l.Begin(home)
+	l.settles(t)
+	for name, one := range engine.Containers() {
+		if one.State != "running" {
+			t.Errorf("%s is %s", name, one.State)
+		}
+	}
 	next, err := New(l.Config)
 	if err != nil {
 		t.Fatal(err)
@@ -306,6 +333,18 @@ func TestAHomeWaitsForNoLocus(t *testing.T) {
 	if all := engine.Containers(); len(all) != 2 {
 		t.Errorf("there is %v", all)
 	}
+	engine.Hang(true)
+	l.End(home)
+	l.Begin(home)
+	time.Sleep(20 * time.Millisecond)
+	l.End(home)
+	engine.Hang(false)
+	l.settles(t)
+	if all := engine.Containers(); len(all) != 0 {
+		t.Errorf("there is %v", all)
+	}
+	l.Begin(home)
+	l.settles(t)
 	// It is tried again until it is there.
 	l.End(home)
 	l.settles(t)
@@ -315,7 +354,19 @@ func TestAHomeWaitsForNoLocus(t *testing.T) {
 	if all := engine.Containers(); len(all) != 2 {
 		t.Errorf("there is %v", all)
 	}
-	secret, _ := l.secret(home, false)
+	// What is said meanwhile is not waited for as what failed is.
+	engine.Fail("GET /containers/json", 1)
+	l.Begin(home)
+	time.Sleep(50 * time.Millisecond)
+	began = time.Now()
+	l.End(home)
+	l.settles(t)
+	if took := time.Since(began); took > tryAgain/2 || len(engine.Containers()) != 0 {
+		t.Errorf("it took %s", took)
+	}
+	l.Begin(home)
+	l.settles(t)
+	secret, _ := l.secret(home)
 	if text := wrote.String(); !strings.Contains(text, "it does not work") || strings.Contains(text, secret) || strings.Contains(text, derived(secret, "wrk_locus")) {
 		t.Errorf("it wrote down\n%s", text)
 	}
@@ -344,8 +395,9 @@ func TestAHomeWaitsForNoLocus(t *testing.T) {
 	engine.Fail("GET /containers/json", 1)
 	next.End(home)
 	time.Sleep(50 * time.Millisecond)
-	if err := next.Settle(within(t, 10*time.Second)); err != nil || len(engine.Containers()) != 0 {
-		t.Errorf("it ended with %v", err)
+	began = time.Now()
+	if err := next.Settle(within(t, 10*time.Second)); err != nil || len(engine.Containers()) != 0 || time.Since(began) > tryAgain/2 {
+		t.Errorf("it ended with %v, after %s", err, time.Since(began))
 	}
 }
 

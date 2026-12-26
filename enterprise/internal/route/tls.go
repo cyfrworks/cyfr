@@ -68,14 +68,10 @@ var errUnknown = errors.New("no home has this name")
 // GetCertificate asks whether the name is a home's first, whoever connects:
 // a CA that is to see that the name leads here does as well.
 func (a *ACME) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-	if !a.knows(hello.ServerName) {
+	if !a.Known(strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))) {
 		return nil, errUnknown
 	}
 	return a.current().GetCertificate(hello)
-}
-
-func (a *ACME) knows(name string) bool {
-	return a.Known(strings.ToLower(strings.TrimSuffix(name, ".")))
 }
 
 func (a *ACME) current() *autocert.Manager {
@@ -92,12 +88,6 @@ func (a *ACME) current() *autocert.Manager {
 		a.manager = &autocert.Manager{
 			Prompt: autocert.AcceptTOS, Cache: autocert.DirCache(a.Folder), Email: a.Email,
 			Client: &acme.Client{DirectoryURL: a.Directory, HTTPClient: &client},
-			HostPolicy: func(_ context.Context, name string) error {
-				if !a.knows(name) {
-					return errUnknown
-				}
-				return nil
-			},
 		}
 	}
 	return a.manager
