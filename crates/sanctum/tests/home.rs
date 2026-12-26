@@ -57,6 +57,8 @@ use tokio::task::JoinHandle;
 mod authority;
 #[path = "home/cards.rs"]
 mod cards;
+#[path = "home/conformance.rs"]
+mod conformance;
 #[path = "home/consumers.rs"]
 mod consumers;
 #[path = "home/door.rs"]
