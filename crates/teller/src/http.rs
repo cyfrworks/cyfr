@@ -523,10 +523,7 @@ async fn dial(address: SocketAddr) -> io::Result<TcpStream> {
 
 /// Connects to where `ready` goes, and holds the other end to the name it
 /// is to be.
-async fn connect(
-    ready: &Ready,
-    tls: &Arc<ClientConfig>,
-) -> Result<(Wire, Ending), TellerRefusal> {
+async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<(Wire, Ending), TellerRefusal> {
     let stream = dial(ready.address)
         .await
         .map_err(|_| TellerRefusal::ConnectFailed)?;

@@ -77,7 +77,7 @@ pub(crate) fn admit(
     let free = match row {
         // Whoever makes the file holds the lock while they do.
         None => here.locked,
-        Some(row) => row.free(here),
+        Some(row) => row.is_free(here),
     };
     if !free {
         return Err(Denied::Held);
@@ -109,7 +109,7 @@ impl Lease {
     /// Whether another may take it. The lock is let go of when its process
     /// ends, so one who has it knows that a holder of this same start of
     /// the machine is no more. Anyone else waits for the time to run out.
-    fn free(&self, here: &Here) -> bool {
+    pub(crate) fn is_free(&self, here: &Here) -> bool {
         let same_boot = self.boot_id == here.boot_id;
         self.holder.is_none()
             || (same_boot && here.locked)

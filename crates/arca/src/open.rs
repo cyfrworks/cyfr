@@ -70,6 +70,9 @@ pub(crate) struct Terms<'d> {
     pub(crate) random: fn(Generation) -> [u8; 10],
     /// What is kept free on the disk.
     pub(crate) marks: Marks,
+    /// Whether the home is to be served. One that is not keeps its generation,
+    /// and is opened by nobody but whoever has its lock.
+    pub(crate) serves: bool,
 }
 
 impl Terms<'_> {
@@ -80,7 +83,7 @@ impl Terms<'_> {
     }
 
     /// Why SQLite did not do a step of the opening.
-    fn stopped(&self, step: &'static str) -> impl Fn(rusqlite::Error) -> OpenError {
+    pub(crate) fn stopped(&self, step: &'static str) -> impl Fn(rusqlite::Error) -> OpenError {
         let full = self.full();
         move |why| match why.sqlite_error_code() {
             Some(ErrorCode::DiskFull) => full.clone(),
@@ -93,7 +96,7 @@ impl Terms<'_> {
         }
     }
 
-    fn unwritable(&self, why: std::io::Error) -> OpenError {
+    pub(crate) fn unwritable(&self, why: std::io::Error) -> OpenError {
         match why.kind() {
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => self.full(),
             ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => OpenError::Denied,
@@ -161,15 +164,16 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     if !disk::is_there(place).map_err(unwritable)? {
         disk::folder(place).map_err(unwritable)?;
     }
-    let blobs = place.join("blobs");
-    let kept = disk::is_private(place)
-        .and_then(|kept| Ok(kept && disk::are_private(place, FILES)? && Objects::kept(&blobs)?));
-    if !kept.map_err(unwritable)? {
+    if !is_shut(place).map_err(unwritable)? {
         return Err(OpenError::Exposed.into());
     }
+    let blobs = place.join("blobs");
     let path = place.join("home.db");
     let mut lock = Lock::of(place).map_err(unwritable)?;
     let locked = lock.holds();
+    if !locked && !terms.serves {
+        return Err(OpenError::Held.into());
+    }
     let journal = place.join("home.db-wal");
     let names = Arc::new(Names::of(terms.domains));
     let look = if locked && !journal.exists() {
@@ -236,6 +240,13 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     )?)?)
 }
 
+/// Whether the folder `place` and all the home has in it is for its user
+/// alone.
+pub(crate) fn is_shut(place: &Path) -> std::io::Result<bool> {
+    let own = disk::is_private(place)? && disk::are_private(place, FILES)?;
+    Ok(own && Objects::kept(&place.join("blobs"))?)
+}
+
 /// The opening, unless the time to take the home for lost has come before
 /// anyone got it. It lets go of all it has as it goes.
 fn in_time(opening: Opening) -> Result<Opening, OpenError> {
@@ -250,7 +261,7 @@ fn in_time(opening: Opening) -> Result<Opening, OpenError> {
 /// did. It is for as long as this opening holds the lock that has the name:
 /// one that was too slow finds another's there, and that one has the home and
 /// what it keeps. Nobody takes the lock's place while it is let go of.
-fn eased(place: &Path, terms: &Terms<'_>, lock: &Lock) -> std::io::Result<bool> {
+pub(crate) fn eased(place: &Path, terms: &Terms<'_>, lock: &Lock) -> std::io::Result<bool> {
     let low = reserve::is_low(place, &*terms.machine, terms.marks);
     Ok(low && lock.while_held(|| reserve::free(place))?)
 }
@@ -394,7 +405,7 @@ fn fit(
     Ok(())
 }
 
-fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
+pub(crate) fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
     let strange = schema::strange(db, terms.domains).map_err(terms.stopped("migrations"))?;
     Err(match strange {
         None => return Ok(()),
@@ -408,15 +419,15 @@ fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
 }
 
 /// What a home's file says of itself.
-struct Found {
-    lease: Lease,
+pub(crate) struct Found {
+    pub(crate) lease: Lease,
     /// The restore it declares.
     marker: Option<RestoreId>,
 }
 
 /// What the file says. One with nothing in it says nothing, and one with
 /// other tables than a home's is none. Another home's is refused.
-fn found(db: &Db, terms: &Terms<'_>) -> Result<Option<Found>, OpenError> {
+pub(crate) fn found(db: &Db, terms: &Terms<'_>) -> Result<Option<Found>, OpenError> {
     let stopped = |step| terms.stopped(step);
     let tables = "SELECT count(*), total(name = 'leases') FROM sqlite_schema";
     let counted = db.row(tables, [], |row| {
@@ -484,7 +495,10 @@ fn take_open(
         Some(found) => (Some(&found.lease), found.marker),
         None => (None, None),
     };
-    let generation = lease::admit(row, terms.floor, marker.is_some(), &here)?;
+    let mut generation = lease::admit(row, terms.floor, marker.is_some(), &here)?;
+    if !terms.serves {
+        generation = row.map_or(Generation::FIRST, |row| row.generation);
+    }
     if let Some((place, lock)) = at {
         // What follows writes, though the disk be full: that is what the last
         // opening kept room for.
@@ -767,6 +781,7 @@ mod tests {
                 mark: 3,
                 reserve: 4,
             },
+            serves: true,
         };
         let full = OpenError::Full { needs_bytes: 7 };
         let corrupt = OpenError::Failed(StoreError::Corrupt { statement: "step" });
@@ -810,6 +825,7 @@ mod tests {
                 budget: None,
                 random: |_| [0; 10],
                 marks: Marks::HOME,
+                serves: true,
             };
             let before = read_lease(&engine.db).unwrap().unwrap();
             let done = held(&engine.db, &terms, engine.claim, |db| {
@@ -891,6 +907,7 @@ mod tests {
                 mark: 4_096,
                 reserve: 4_096,
             },
+            serves: true,
         }
     }
 
@@ -1096,6 +1113,7 @@ mod tests {
                 mark: 1,
                 reserve: 1,
             },
+            serves: true,
         };
         let first = folder(&place, &terms).unwrap();
         first.lease.release().await.unwrap();
@@ -1141,6 +1159,7 @@ mod tests {
             budget: None,
             random: |_| [0; 10],
             marks: Marks::HOME,
+            serves: true,
         };
         let opening = memory(&terms).unwrap();
         let row = opening.store.ask(Lane::Control, false, |engine: &Engine| {
