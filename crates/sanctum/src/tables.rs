@@ -115,6 +115,7 @@ arca::statements! { SanctumTables;
 
     API_KEY = query "SELECT standing_id, athanor_id, token_hash, label FROM sanctum_api_keys WHERE standing_id = :standing_id";
     API_KEY_BY = query "SELECT standing_id, athanor_id, token_hash, label FROM sanctum_api_keys WHERE token_hash = :token_hash";
+    API_KEYS_OF = query "SELECT standing_id, athanor_id, token_hash, label FROM sanctum_api_keys WHERE athanor_id = :athanor_id ORDER BY standing_id";
     ADD_API_KEY = insert sanctum_api_keys (standing_id, athanor_id, token_hash, label);
 
     CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE standing_id = :standing_id";
@@ -632,16 +633,15 @@ fn athanor(row: &AthanorRow) -> Binds {
 }
 
 fn standing(row: &StandingRow) -> Binds {
-    let (state, reason) = match &row.state {
-        StandingState::Active => ("active", None),
-        StandingState::Suspended(reason) => ("suspended", Some(reason)),
-        StandingState::Revoked => ("revoked", None),
+    let reason = match &row.state {
+        StandingState::Suspended(reason) => Some(reason),
+        StandingState::Active | StandingState::Revoked => None,
     };
     Binds(vec![
         ("standing_id", text(row.id)),
         ("athanor_id", text(row.athanor)),
         ("kind", text(standing_kind_word(row.kind))),
-        ("state", text(state)),
+        ("state", text(row.state.word())),
         ("reason", maybe(reason, text)),
         ("ceiling", text(ceiling_word(&row.effects))),
         ("signing_entry", maybe(row.signing, text)),
@@ -1445,6 +1445,11 @@ impl Rows<'_, '_> {
     /// The key whose token hashes to `token`.
     pub(crate) fn api_key_by(&self, token: &Digest) -> Kept<Option<ApiKeyRow>> {
         self.one(API_KEY_BY, Binds(vec![("token_hash", text(token))]))
+    }
+
+    /// Every key of `athanor`'s, in the order they were made.
+    pub(crate) fn api_keys_of(&self, athanor: AthanorId) -> Kept<Vec<ApiKeyRow>> {
+        self.many(API_KEYS_OF, Binds(vec![("athanor_id", text(athanor))]))
     }
 
     pub(crate) fn channel(&self, standing: StandingId) -> Kept<Option<ChannelRow>> {

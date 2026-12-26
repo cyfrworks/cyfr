@@ -48,7 +48,6 @@ use crate::ports::{
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
-use crate::standings::Ceiling;
 use crate::tables::Rows;
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
@@ -63,6 +62,8 @@ mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, request};
+pub use standings::{StandingFacts, keys, neighbour, standing, stores, suspend_all};
+
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -147,7 +148,11 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
 
 /// `person`, by a chat they paired.
 pub fn channel(standing: prima::StandingId, person: PersonId) -> Caller {
-    Caller::Standing(StandingCaller { standing, person })
+    Caller::Standing(StandingCaller {
+        standing,
+        person,
+        ingress: None,
+    })
 }
 
 /// What a guarded call is answered in a test.
@@ -175,8 +180,10 @@ struct Taken {
     unseated: BTreeSet<(PersonId, SharedThreadId)>,
     /// What is cancelled, and whose standing or seat it stands on.
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
-    /// The standings a test has act, each for its person under its ceiling.
-    standings: BTreeMap<StandingId, (PersonId, Ceiling)>,
+    /// The standings a test has act or has made, each its person's.
+    standings: BTreeMap<StandingId, standings::Stood>,
+    /// The keys a test tells of, each by the hash of its token.
+    keys: Vec<(Digest, StandingId)>,
     /// The shares a test made, each with its owner and whom it is shared
     /// with.
     shares: BTreeMap<ShareId, (PersonId, BTreeSet<PersonId>)>,
@@ -202,19 +209,6 @@ impl Rights {
     /// ended.
     pub fn seat_again(&self, person: PersonId, thread: SharedThreadId) {
         lock(&self.0).unseated.remove(&(person, thread));
-    }
-
-    /// Has `standing` act for `person` under `ceiling`: `Standings::hold`
-    /// finds it live for as long as the home lets them in, and until a
-    /// test ends it.
-    pub fn stand(&self, standing: StandingId, person: PersonId, ceiling: Ceiling) {
-        let mut taken = lock(&self.0);
-        taken.standings.insert(standing, (person, ceiling));
-    }
-
-    /// `standing` acts no more.
-    pub fn end_standing(&self, standing: StandingId) {
-        lock(&self.0).standings.remove(&standing);
     }
 
     /// Has `owner` share `share` with each of `with`: `Shares::enter` lets

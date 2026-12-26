@@ -367,7 +367,8 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
             .with::<Invoke>()
             .with::<Probe>()
             .with::<Start>()
-            .with::<Remove>(),
+            .with::<Remove>()
+            .with::<standings::Administer>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         custody: teller.custody(),
@@ -1095,10 +1096,12 @@ async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
         probe(unknown).await,
         at(Class::Unauthenticated, "not_signed_in", Stage::Whose)
     );
-    // A chat is no person who is there.
-    let chat = testing::channel(StandingId::mint(1, [1; 10]), person_of(&me));
+    // A key is no person who is there.
+    testing::keys(&home.sanctum, person_of(&me), 1, true).await;
+    let key = StandingId::mint(home.clock.now().0, testing::numbered(0));
+    let key = testing::channel(key, person_of(&me));
     assert_eq!(
-        why(home.put(&chat, raw(a_key("Key", "api_key", KEY, 1))).await),
+        why(home.put(&key, raw(a_key("Key", "api_key", KEY, 1))).await),
         at(Class::Forbidden, "caller_not_allowed", Stage::Who)
     );
     // An attempt nobody holds open is believed by nobody.
@@ -3019,15 +3022,12 @@ async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
 /// made, and what it is written down as is what an unknown name is.
 #[tokio::test]
 async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
-    use sanctum::ops::{KeyCreate, ShareCreate, VaultList};
+    use sanctum::ops::{ShareCreate, VaultList};
 
     let home = home();
     let me = home.alice().await;
     let gate = home.sanctum.gate();
     let not_here = at(Class::NotFound, "not_offered_here", Stage::Known);
-    let key = json!({ "label": "ci", "may": ["read"] });
-    let refused = gate.admit::<KeyCreate>(&me, raw(key)).await;
-    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
     let share = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
     let refused = gate.admit::<ShareCreate>(&me, raw(share)).await;
     assert_eq!(why(refused.map(|_| unreachable!())), not_here);

@@ -37,6 +37,7 @@ use crate::people::RETURN_PATH;
 use crate::rows::{
     AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, StandingState,
 };
+use crate::standings;
 use crate::tables::{Rows, RowsMut, SanctumTables};
 
 /// Rises with every change to any card: whoever shows cards looks again.
@@ -185,15 +186,18 @@ impl Surface {
         allows_once: false,
     };
 
-    /// The surface a caller found by these rows answers from. Every
-    /// standing this home makes is a paired chat.
-    pub(crate) fn of(rows: &Rows<'_, '_>, via: Option<StandingId>) -> Kept<Self> {
+    /// The surface a caller found by these rows answers from: a standing's
+    /// is its kind's. One that calls nothing by name answers from none.
+    pub(crate) fn of(rows: &Rows<'_, '_>, via: Option<StandingId>) -> Result<Self, Refusal> {
         let Some(standing) = via else {
             return Ok(Self::KERNEL);
         };
+        let row = rows.standing(standing)?.ok_or(NOT_HERE)?;
+        let caller = standings::caller_of(row.kind).ok_or(NOT_HERE)?;
+        let of = authority::tables().surface(caller).ok_or(NOT_HERE)?;
         let channel = rows.channel(standing)?;
         Ok(Self {
-            of: authority::Surface::Channel,
+            of,
             allows_once: channel.is_some_and(|channel| channel.allow_once),
         })
     }

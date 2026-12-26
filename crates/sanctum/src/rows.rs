@@ -184,6 +184,17 @@ pub(crate) enum StandingState {
     Revoked,
 }
 
+impl StandingState {
+    /// What `contracts/authority.json` calls it.
+    pub(crate) const fn word(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended(_) => "suspended",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
 /// What acts for a person who is not there: a key, a paired chat, a
 /// schedule, a webhook or a feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
