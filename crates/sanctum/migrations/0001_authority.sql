@@ -137,9 +137,11 @@ CREATE TABLE sanctum_channels (
 ) STRICT;
 
 -- An account at a provider names the provider, the client it is of and the
--- endpoint its tokens are traded at. While its person is at the provider's
--- page the grant waits here: the hash of what they come back with, the
--- attempt the teller sealed, and until when.
+-- endpoint its tokens are traded at. A client names the same, and the
+-- provider's page its people are sent to. While somebody is at that page
+-- their grant waits here: the hash of what they come back with, the attempt
+-- the teller sealed, what the account is to be, and until when. An account
+-- that is there already stays as it is meanwhile.
 CREATE TABLE sanctum_vault_entries (
     entry_id TEXT PRIMARY KEY,
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
@@ -152,18 +154,28 @@ CREATE TABLE sanctum_vault_entries (
     state TEXT NOT NULL CHECK (state IN ('live', 'suspended', 'revoked', 'authorizing')),
     revision INTEGER NOT NULL,
     oauth TEXT,
+    sign_in_url TEXT,
     scopes TEXT,
     expires_at INTEGER,
     grant_hash TEXT UNIQUE,
     grant_attempt TEXT,
-    grant_expires_at INTEGER,
-    UNIQUE (athanor_id, name)
+    grant_asked TEXT,
+    grant_expires_at INTEGER
 ) STRICT;
 
+-- One that ended gives its name back.
+CREATE UNIQUE INDEX sanctum_vault_entries_by_name ON sanctum_vault_entries (athanor_id, name)
+    WHERE state <> 'revoked';
+CREATE INDEX sanctum_vault_entries_clients ON sanctum_vault_entries (entry_id)
+    WHERE kind = 'oauth_client' AND state = 'live';
+
+-- An envelope opens under exactly what it was sealed for, which is kept with
+-- it: what its entry says may have changed since.
 CREATE TABLE sanctum_vault_envelopes (
     entry_id TEXT NOT NULL REFERENCES sanctum_vault_entries (entry_id),
     revision INTEGER NOT NULL,
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
+    binding TEXT NOT NULL,
     sealed TEXT NOT NULL,
     PRIMARY KEY (entry_id, revision)
 ) STRICT;

@@ -145,6 +145,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             }
             set(&mut row, "grant_hash", "NULL");
             set(&mut row, "grant_attempt", "NULL");
+            set(&mut row, "grant_asked", "NULL");
             set(&mut row, "grant_expires_at", "NULL");
         }
         "sanctum_shares" => {

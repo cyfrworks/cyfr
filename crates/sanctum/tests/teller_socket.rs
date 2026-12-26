@@ -883,7 +883,7 @@ async fn a_client_no_home_has_bound_its_rows_to_asks_nothing_of_them() {
     assert_eq!(named(&verified.await.unwrap_err()), unbound);
     let masked = custody.mask(reader(), pieces([])).await;
     assert_eq!(named(&masked.map(drop).unwrap_err()), unbound);
-    let begin = GrantStep::Begin { scopes: Vec::new() };
+    let begin = GrantStep::Begin;
     let begun = jobs::exchange(&custody, entry(), begin).await;
     assert_eq!(named(&begun.unwrap_err()), unbound);
 
@@ -916,8 +916,7 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
         attempt: Envelope("an attempt".to_owned()),
         challenge: "a challenge".to_owned(),
     };
-    let scopes = vec!["mail.read".to_owned()];
-    let (came_to, job) = step(GrantStep::Begin { scopes }, begun.clone()).await;
+    let (came_to, job) = step(GrantStep::Begin, begun.clone()).await;
     assert_eq!(came_to, Ok((begun, None)));
     let Job::Exchange { client, grant, .. } = job else {
         panic!("{job:?}")
@@ -1585,7 +1584,7 @@ async fn a_provider_that_may_have_been_asked_is_not_asked_again() {
         assert!(again.is_err(), "a grant was asked for again");
     });
     let (custody, _) = keeping(&path);
-    let begin = GrantStep::Begin { scopes: Vec::new() };
+    let begin = GrantStep::Begin;
     assert!(jobs::exchange(&custody, entry(), begin).await.is_ok());
     let address = "104.18.6.192:443".parse().unwrap();
     let lost = jobs::exchange(&custody, entry(), GrantStep::Refresh { address }).await;

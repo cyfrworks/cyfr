@@ -254,6 +254,7 @@ pub async fn stores(
             },
             revision: 1,
             oauth: None,
+            sign_in_url: None,
             scopes: Vec::new(),
             expires_at: None,
             grant: None,

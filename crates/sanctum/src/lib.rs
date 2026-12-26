@@ -38,6 +38,7 @@ mod flow;
 mod frame_requests;
 mod frames;
 mod gate;
+mod grants;
 mod handlers;
 mod live;
 #[path = "gen.rs"]
@@ -72,7 +73,7 @@ pub use consumers::{
     ProgramSessionEnded, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
 };
 pub use custody::{
-    Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, Granted, MacScheme, Masked,
+    Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,
     PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
@@ -88,6 +89,7 @@ pub use gate::{
     Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
     RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
+pub use grants::{Addresses, CameBack};
 pub use people::{ATHANOR_MADE, Challenge, NewSession, People, SessionToken, SignInAnswer};
 pub use ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
@@ -129,6 +131,8 @@ struct Core {
     tools: Arc<dyn ToolProxy>,
     directory: Arc<dyn DirectoryTransport>,
     custody: Custody,
+    /// The accounts whose tokens are being changed now.
+    renewals: grants::Renewals,
     at_work: gate::AtWork,
     /// The sign-ins that wait for their answer.
     waiting: people::Waiting,
@@ -211,6 +215,11 @@ pub struct Sanctum {
 
 impl Sanctum {
     fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
+        // What the teller is asked of is what the home's rows keep.
+        let (store, cap) = (base.store.clone(), base.cap.clone());
+        ports
+            .custody
+            .keeps(Arc::new(grants::KeptRows { store, cap }));
         let core = Arc::new(Core {
             sessions: Arc::new(people::Sessions::new(base.store.clone())),
             store: base.store,
@@ -222,6 +231,7 @@ impl Sanctum {
             tools: ports.tools,
             directory: ports.directory,
             custody: ports.custody,
+            renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
             waiting: people::Waiting::default(),
             rights: Arc::default(),

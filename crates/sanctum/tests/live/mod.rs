@@ -6,6 +6,7 @@
 //! What a teller does frame by frame when it breaks, falls silent or fills
 //! up is `teller_socket.rs`'s, which has one that does as it is told.
 
+mod account;
 mod teller;
 
 use std::net::{SocketAddr, SocketAddrV4};
@@ -582,7 +583,7 @@ async fn an_account_is_connected_and_renewed_at_its_provider() {
     };
     let step =
         async |kept: &FakeKept, step| jobs::exchange(&rig.keeping(kept.clone()), entry, step).await;
-    let begin = GrantStep::Begin { scopes: Vec::new() };
+    let begin = GrantStep::Begin;
     let Ok((Answer::Begun { attempt, challenge }, None)) = step(&kept, begin).await else {
         panic!("it is begun")
     };

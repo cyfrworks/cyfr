@@ -60,7 +60,7 @@ fn nobody() -> Why {
 
 impl Home {
     /// What `ask` comes to in `person`'s own athanor, in one transaction.
-    async fn own<T: Send + 'static>(
+    pub(super) async fn own<T: Send + 'static>(
         &self,
         person: PersonId,
         ask: impl for<'x> FnOnce(&WriteTx<'x>, &Standings, &AthanorGrant<'x>) -> Result<T, Refusal>
@@ -81,7 +81,7 @@ impl Home {
         asked.await.map_err(short)
     }
 
-    async fn mints(&self, person: PersonId, kind: StandingKind) -> StandingId {
+    pub(super) async fn mints(&self, person: PersonId, kind: StandingKind) -> StandingId {
         let effects = EFFECTS.to_vec();
         let made = self.own(person, move |tx, standings, me| {
             standings.mint(tx, me, Ceiling { kind, effects })
@@ -89,7 +89,7 @@ impl Home {
         made.await.unwrap()
     }
 
-    async fn suspends(&self, person: PersonId, id: StandingId) -> Result<(), Why> {
+    pub(super) async fn suspends(&self, person: PersonId, id: StandingId) -> Result<(), Why> {
         self.own(person, move |tx, standings, me| {
             standings.suspend(tx, me, id)
         })

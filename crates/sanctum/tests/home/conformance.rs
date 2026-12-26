@@ -712,9 +712,29 @@ impl Home {
         self.asks_between(caller, name, raw, nothing()).await
     }
 
+    /// The home has a client at the provider an account is authorized at,
+    /// which its administrator stores once.
+    async fn keeps_a_client(&self, admin: &Caller) {
+        const CLIENT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8701";
+        let one = raw(json!({ "entry": CLIENT }));
+        if self.asks(admin, "vault.list", one).await.is_ok() {
+            return;
+        }
+        let mut client = a_key("Example app", "oauth_client", CLIENT, 1);
+        client["destination"]["hosts"] = json!(["id.example"]);
+        client["provider"] = json!("example");
+        client["client"] = json!({
+            "id": "client-1",
+            "sign_in_url": "https://id.example/authorize",
+            "exchange_url": "https://id.example/token",
+        });
+        self.stores(admin, client).await;
+    }
+
     /// One of each thing for `caller`, whose call `admin` helps with where
     /// it takes an administrator.
     async fn things(&self, admin: &Caller, caller: &Caller, number: u64) -> Things {
+        self.keeps_a_client(admin).await;
         let (home, person) = (&self.sanctum, person_of(caller));
         let [entry, bot] = [1, 2].map(|ms| EntryId::mint(ms, numbered(number)));
         let kept =
@@ -1466,9 +1486,16 @@ impl Home {
     /// Has the teller answer the one job `name` hands it, where it hands it
     /// any.
     fn helps(&self, name: &str) {
+        // What an earlier call was refused before it asked the teller is
+        // no answer to this one.
+        self.teller.forgets();
         let answer = match name {
             "vault.put" => Answer::Sealed {
                 envelope: Envelope(SEALED.to_owned()),
+            },
+            "vault.authorize" => Answer::Begun {
+                attempt: Envelope("an attempt".to_owned()),
+                challenge: "c".repeat(43),
             },
             "vault.intake" => Answer::Hello {
                 v: VERSION.to_owned(),

@@ -9,11 +9,13 @@ use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
+use prima::digest::Digest;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal};
 
 use crate::Core;
+use crate::grants;
 use crate::live::Live;
-use crate::rows::{EntryRow, EntryState, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState, Subject};
 use crate::shares::Sharing;
 use crate::tables::{Rows, RowsMut};
 
@@ -26,6 +28,78 @@ pub(crate) const NO_ENTRY: Refusal = Refusal::new(
     Reason::new("credential_not_found"),
     "There is no such credential in your vault.",
 );
+
+pub(crate) const NOT_YOURS: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("entry_taken"),
+    "There is another credential of that name or id.",
+);
+const FOR_GOOD: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("credential_ended"),
+    "This credential was ended for good. Add another.",
+);
+pub(crate) const NOT_NEXT: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("revision_not_next"),
+    "This credential changed. Look at it again.",
+);
+
+/// Whether `revision` is the one after what `athanor` holds of an entry: 1
+/// for one it holds nothing of, as of one whose person is at its provider's
+/// page. An entry of anyone else is said to be taken, and nothing more of
+/// it. One that was ended holds nothing again.
+pub(crate) fn next(
+    held: Option<&EntryRow>,
+    athanor: AthanorId,
+    revision: u64,
+) -> Result<(), Refusal> {
+    let last = match held {
+        Some(row) if row.athanor != athanor => return Err(NOT_YOURS),
+        Some(row) => match row.state {
+            EntryState::Revoked => return Err(FOR_GOOD),
+            EntryState::Authorizing => 0,
+            EntryState::Live | EntryState::Suspended => row.revision,
+        },
+        None => 0,
+    };
+    (revision == last + 1).then_some(()).ok_or(NOT_NEXT)
+}
+
+/// Whether `entry` of `athanor` may be called `name`: no other that has not
+/// ended is. One that is not made yet holds no name.
+pub(crate) fn free(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    name: &str,
+) -> Result<(), Refusal> {
+    let holds = |row: &EntryRow| match row.state {
+        EntryState::Live | EntryState::Suspended => row.id != entry && row.name == name,
+        EntryState::Revoked | EntryState::Authorizing => false,
+    };
+    let taken = rows.entries(athanor)?.iter().any(holds);
+    (!taken).then_some(()).ok_or(NOT_YOURS)
+}
+
+/// Forgets the accounts of `athanor` that were never made and stand in the
+/// way of `entry` being called `name`, and those whose person did not come
+/// back in time.
+pub(crate) fn make_room(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    name: &str,
+    now: u64,
+) -> Result<(), Refusal> {
+    let over = |row: &EntryRow| {
+        let late = row.grant.as_ref().is_none_or(|it| now >= it.expires_at);
+        row.state == EntryState::Authorizing && row.id != entry && (row.name == name || late)
+    };
+    let all = rows.entries(athanor)?.into_iter();
+    all.filter(over)
+        .try_for_each(|row| Ok(rows.drop_entry(row.id)?))
+}
 
 /// What is known of one credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +117,7 @@ pub struct VaultEntry {
 }
 
 pub struct Vault {
-    core: Arc<Core>,
+    pub(crate) core: Arc<Core>,
 }
 
 impl Vault {
@@ -117,11 +191,22 @@ pub(crate) trait Keeping: Send + Sync {
         athanor: AthanorId,
         entry: EntryId,
     ) -> Result<(), Refusal>;
+
+    /// The account of `athanor` that waits at `now` for what hashes to
+    /// `brought`, and what its person asked for (`Vault::connect`).
+    /// Whatever waits for nobody, or for somebody else, is refused alike.
+    fn waiting(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        brought: &Digest,
+        now: u64,
+    ) -> Result<(EntryId, AskedGrant), Refusal>;
 }
 
 /// What is known of the credential of `row`, or none for one that is not
 /// there to use or to give back.
-fn known(row: EntryRow) -> Option<VaultEntry> {
+pub(crate) fn known(row: EntryRow) -> Option<VaultEntry> {
     let live = match row.state {
         EntryState::Live => true,
         EntryState::Suspended => false,
@@ -174,5 +259,15 @@ impl Keeping for Live {
         rows.drop_answers_by_entry(entry)?;
         rows.signal(VAULT);
         Ok(())
+    }
+
+    fn waiting(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        brought: &Digest,
+        now: u64,
+    ) -> Result<(EntryId, AskedGrant), Refusal> {
+        grants::waiting(rows, athanor, brought, now)
     }
 }

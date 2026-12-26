@@ -16,6 +16,7 @@ use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, ShareId,
     SharedThreadId, StandingId,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::authority::StandingKind;
 use crate::frames::FrameBinding;
@@ -269,7 +270,27 @@ pub(crate) struct PendingGrant {
     pub(crate) hash: Digest,
     /// What the teller sealed for this attempt.
     pub(crate) attempt: Envelope,
+    pub(crate) asked: AskedGrant,
     pub(crate) expires_at: u64,
+}
+
+/// What an account is to be once its person has allowed it, as they signed
+/// for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AskedGrant {
+    /// The client's credential whose binding the attempt is sealed under.
+    pub(crate) client: EntryId,
+    pub(crate) client_revision: u64,
+    /// Which revision of the account its tokens are.
+    pub(crate) revision: u64,
+    pub(crate) name: String,
+    pub(crate) provider: String,
+    pub(crate) destination: Destination,
+    pub(crate) oauth: OauthBinding,
+    pub(crate) scopes: Vec<String>,
+    /// Where the provider sends its person back to.
+    pub(crate) redirect_uri: String,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.
@@ -287,8 +308,11 @@ pub(crate) struct EntryRow {
     pub(crate) preferred: bool,
     pub(crate) state: EntryState,
     pub(crate) revision: u64,
-    /// For an account: the client it is of and where its tokens are traded.
+    /// For an account and a client: the client's own name at the provider,
+    /// and where tokens are traded.
     pub(crate) oauth: Option<OauthBinding>,
+    /// For a client: the page its provider asks a person's leave on.
+    pub(crate) sign_in_url: Option<String>,
     /// What it was granted, and until when its token is good.
     pub(crate) scopes: Vec<String>,
     pub(crate) expires_at: Option<u64>,

@@ -37,8 +37,8 @@ use crate::cards::{
     unshowable,
 };
 use crate::custody::{
-    Attempt, Body, Courier, Exchanged, GrantStep, Kept, NOT_ITS_ANSWER, Raw, Reader, Reply, Rest,
-    SOCKET_OVER, Said,
+    Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
+    Reader, Reply, Rest, SOCKET_OVER, Said,
 };
 use crate::frame_requests::FrameCalls;
 use crate::gate::{
@@ -1422,6 +1422,7 @@ impl Kept for FakeKept {
     fn attempt(&self, _of: EntryId, _state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
         Box::pin(async {
             Ok(Attempt {
+                client: self.client.clone(),
                 envelope: self.attempt.clone(),
                 redirect_uri: self.redirect_uri.clone(),
                 account: self.account.binding.clone(),
@@ -1504,14 +1505,14 @@ pub mod custody {
         step: GrantStep,
     ) -> Result<(Answer, Option<Binding>), Refusal> {
         Ok(match custody.exchange(entry, step).await? {
-            Exchanged::Begun {
-                attempt, challenge, ..
-            } => (Answer::Begun { attempt, challenge }, None),
-            Exchanged::Granted {
+            Exchanged::Begun(Begun { attempt, challenge }) => {
+                (Answer::Begun { attempt, challenge }, None)
+            }
+            Exchanged::Granted(Granted {
                 account,
                 expires_at,
                 scopes,
-            } => {
+            }) => {
                 let answer = Answer::Granted {
                     envelope: account.envelope,
                     expires_at,
@@ -1536,6 +1537,11 @@ impl FakeCustody {
     pub fn verifies(self, signed: Result<bool, Refusal>) -> Self {
         lock(&self.signed).push_back(signed);
         self
+    }
+
+    /// Forgets every answer it was told to give and no job has asked for.
+    pub fn forgets(&self) {
+        lock(&self.script).clear();
     }
 
     /// Answers the next job without an answer so.

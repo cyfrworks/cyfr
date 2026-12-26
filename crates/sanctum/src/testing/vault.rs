@@ -4,7 +4,8 @@
 //! How a test's gates decide of the vault.
 
 use super::*;
-use crate::rows::{EntryRow, EntryState, Subject};
+use crate::grants::NO_GRANT;
+use crate::rows::{AskedGrant, EntryRow, EntryState, Subject};
 use crate::shares::Sharing;
 use crate::tables::RowsMut;
 use crate::vault::{Keeping, NO_ENTRY};
@@ -53,6 +54,17 @@ impl Keeping for Allow {
         lock(&self.rights.0).vault.remove(&entry);
         self.end_of(rows, athanor, &Subject::Entry(entry))
     }
+
+    /// Nobody is at a provider's page.
+    fn waiting(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _brought: &Digest,
+        _now: u64,
+    ) -> Result<(EntryId, AskedGrant), Refusal> {
+        Err(NO_GRANT)
+    }
 }
 
 impl Keeping for Refuse {
@@ -81,6 +93,33 @@ impl Keeping for Refuse {
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
+
+    fn waiting(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _brought: &Digest,
+        _now: u64,
+    ) -> Result<(EntryId, AskedGrant), Refusal> {
+        Err(self.why.clone())
+    }
+}
+
+/// `row`'s secret as no teller sealed it, for exactly what the row says.
+pub(super) fn sealed(home: prima::HomeId, row: &EntryRow) -> Held {
+    Held {
+        binding: Box::new(Binding {
+            home,
+            athanor: row.athanor,
+            entry: row.id,
+            revision: row.revision,
+            kind: row.kind,
+            destination: row.destination.clone(),
+            disclosable: row.disclosable,
+            oauth: row.oauth.clone(),
+        }),
+        envelope: Envelope("test".to_owned()),
+    }
 }
 
 /// Has a home's own rows keep `entry` in `owner`'s vault, as a credential of
@@ -91,7 +130,7 @@ pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, ent
     let kept = sanctum.core.store.write(Lane::Normal, move |tx| {
         let rows = core.rows_mut(tx);
         let athanor = rows.athanor_of(owner)?.expect("the owner is of the home");
-        rows.add_entry(&EntryRow {
+        let row = EntryRow {
             id: entry.entry,
             athanor: athanor.id,
             name: entry.name,
@@ -107,12 +146,13 @@ pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, ent
             },
             revision: entry.revision,
             oauth: None,
+            sign_in_url: None,
             scopes: Vec::new(),
             expires_at: None,
             grant: None,
-        })?;
-        let envelope = Envelope("test".to_owned());
-        rows.add_envelope(athanor.id, entry.entry, entry.revision, &envelope)
+        };
+        rows.add_entry(&row)?;
+        rows.add_envelope(&sealed(core.store.home(), &row))
     });
     kept.await.expect("the credential's rows are written");
 }

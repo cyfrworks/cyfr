@@ -755,7 +755,6 @@ impl dyn Courier {
     pub(crate) async fn code(
         &self,
         generation: Generation,
-        client: Held,
         attempt: Attempt,
         code: GrantCode,
         address: SocketAddr,
@@ -767,7 +766,7 @@ impl dyn Courier {
             account: attempt.account,
             address,
         };
-        self.tokens(generation, client, grant).await
+        self.tokens(generation, attempt.client, grant).await
     }
 
     /// Trades `account`'s refresh token for new ones, sealed under its
@@ -916,11 +915,14 @@ pub(crate) trait Kept: Send + Sync {
     /// Every credential any field of which `to` was disclosed, each once.
     fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>>;
 
-    /// The client the account `of` is authorized as at its provider.
+    /// The client the account `of` is authorized as at its provider, or `of`
+    /// itself where it is a client: a grant is begun before its account is
+    /// there.
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
 
-    /// The attempt at authorizing `of` that was begun with `state`, and is
-    /// neither spent nor past its time.
+    /// Spends the attempt at authorizing `of` that was begun with `state`,
+    /// and answers it. One that was spent before, or is past its time, is
+    /// none.
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
 
     /// The tokens the account `of` has now.
@@ -929,6 +931,8 @@ pub(crate) trait Kept: Send + Sync {
 
 /// An attempt at an account's grant, as it was begun.
 pub(crate) struct Attempt {
+    /// The client it was begun as.
+    pub(crate) client: Held,
     /// As `Begun` answered it, under the client's binding.
     pub(crate) envelope: Envelope,
     /// The one its person was sent to the provider with.
@@ -940,20 +944,18 @@ pub(crate) struct Attempt {
 /// What a step of a grant came to, for whoever keeps it.
 pub(crate) enum Exchanged {
     /// The attempt is to be kept until its code comes, and its person sent
-    /// to the provider with the challenge, for `scopes`.
-    Begun {
-        attempt: Envelope,
-        challenge: String,
-        scopes: Vec<String>,
-    },
-    /// The account's tokens and what they are sealed for, to be kept before
-    /// anything is done with them.
-    Granted {
-        account: Held,
-        expires_at: Option<u64>,
-        /// What was granted, where the provider says: else what was asked.
-        scopes: Option<Vec<String>>,
-    },
+    /// to the provider with the challenge.
+    Begun(Begun),
+    /// The account's tokens, to be kept before anything is done with them.
+    Granted(Granted),
+}
+
+/// An account's new tokens and what they are sealed for.
+pub(crate) struct Granted {
+    pub(crate) account: Held,
+    pub(crate) expires_at: Option<u64>,
+    /// What was granted, where the provider says: else what was asked.
+    pub(crate) scopes: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -1089,8 +1091,8 @@ impl Verified {
 
 /// One step of an account's grant at its provider.
 pub enum GrantStep {
-    /// The page its person is sent to, for these scopes.
-    Begin { scopes: Vec<String> },
+    /// What its person is sent to the provider's page with.
+    Begin,
     /// What they came back with.
     Code {
         code: GrantCode,
@@ -1109,24 +1111,11 @@ pub enum GrantStep {
 impl std::fmt::Debug for GrantStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Begin { .. } => "begin",
+            Self::Begin => "begin",
             Self::Code { .. } => "code",
             Self::Refresh { .. } => "refresh",
         })
     }
-}
-
-/// What a step of a grant came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Granted {
-    /// Where its person goes to allow it.
-    Begun { url: String, expires_at: u64 },
-    /// The account is connected: its tokens are sealed and kept, good
-    /// until `expires_at` for these scopes.
-    Kept {
-        expires_at: Option<u64>,
-        scopes: Vec<String>,
-    },
 }
 
 /// A WebSocket to open, and the one message its token goes in.
@@ -1302,8 +1291,9 @@ impl Custody {
         }
     }
 
-    /// Takes one step of an account's grant at its provider: begins it,
-    /// trades the code its person came back with, or renews what it holds.
+    /// Takes one step of an account's grant at its provider: begins it as
+    /// the client `entry`, trades the code the person of the account `entry`
+    /// came back with, or renews what that account holds.
     /// The tokens stay with the teller, which answers their envelope, when
     /// they end and what they were granted. Nothing of it is kept here:
     /// whoever asks writes it down before it is used.
@@ -1313,15 +1303,12 @@ impl Custody {
         step: GrantStep,
     ) -> Result<Exchanged, Refusal> {
         let kept = self.kept()?;
-        let (client, generation) = (kept.client(entry).await?, kept.generation());
+        let generation = kept.generation();
         let (tokens, binding) = match step {
-            GrantStep::Begin { scopes } => {
-                let Begun { attempt, challenge } = self.courier.begin(generation, client).await?;
-                return Ok(Exchanged::Begun {
-                    attempt,
-                    challenge,
-                    scopes,
-                });
+            GrantStep::Begin => {
+                let client = kept.client(entry).await?;
+                let begun = self.courier.begin(generation, client).await?;
+                return Ok(Exchanged::Begun(begun));
             }
             GrantStep::Code {
                 code,
@@ -1330,12 +1317,11 @@ impl Custody {
             } => {
                 let attempt = kept.attempt(entry, state).await?;
                 let binding = attempt.account.clone();
-                let tokens = self
-                    .courier
-                    .code(generation, client, attempt, code, address);
+                let tokens = self.courier.code(generation, attempt, code, address);
                 (tokens.await?, binding)
             }
             GrantStep::Refresh { address } => {
+                let client = kept.client(entry).await?;
                 let account = kept.account(entry).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
@@ -1343,14 +1329,14 @@ impl Custody {
                 (tokens.await?, binding)
             }
         };
-        Ok(Exchanged::Granted {
+        Ok(Exchanged::Granted(Granted {
             account: Held {
                 binding,
                 envelope: tokens.envelope,
             },
             expires_at: tokens.expires_at,
             scopes: tokens.scopes,
-        })
+        }))
     }
 
     /// Opens a connection a chat platform keeps open, with the bot's token
@@ -1458,7 +1444,7 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 
 /// What the teller's refusal is to the call that met it. Each has a reason
 /// of its own.
-fn refusal(why: TellerRefusal) -> Refusal {
+pub(crate) fn refusal(why: TellerRefusal) -> Refusal {
     use TellerRefusal as Why;
     let (class, reason, message) = match why {
         // The home asked what this wire has no place for, or of another

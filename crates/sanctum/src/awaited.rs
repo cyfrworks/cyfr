@@ -99,10 +99,12 @@ mod tests {
                 "system.forget",
                 "system.reenable",
                 "system.settle",
+                "vault.authorize",
                 "vault.intake",
                 "vault.list",
                 "vault.put",
                 "vault.revoke",
+                "vault.update",
             ]
         );
     }
