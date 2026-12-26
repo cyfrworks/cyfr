@@ -9,6 +9,7 @@
 //! to be once, nothing of it runs and nothing is typed twice, and whatever
 //! its program kept is there for as long as the program is.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -90,8 +91,9 @@ fn came_to(folder: &Path) -> Came {
 }
 
 /// Goes on with the home as the process left it, on the service that went on
-/// meanwhile.
-async fn goes_on(folder: &Path, backends: FakeBackends, how: &str) -> Came {
+/// meanwhile. `waits` is what it waits for, for whoever reads that it never
+/// came.
+async fn goes_on(folder: &Path, backends: FakeBackends, how: &str, waits: &Cell<&str>) -> Came {
     let (told, came) = (said(folder), came_to(folder));
     let typed = |home: &Home| {
         let running = home.backends.running().into_iter();
@@ -103,9 +105,11 @@ async fn goes_on(folder: &Path, backends: FakeBackends, how: &str) -> Came {
     assert!(typed(&home) <= 1, "{how}: it was typed once");
     home.opus.settle().await.unwrap();
     let _speaks = home.speaks();
+    waits.set("the service to end what ran");
     home.backends.until_running(0).await;
     if came == Came::Deleted {
         assert!(home.lists().await.is_empty(), "{how}");
+        waits.set("the folder to be removed");
         home.until_folders(&[]).await;
     } else {
         assert_ne!(told, "deleted", "{how}");
@@ -114,6 +118,7 @@ async fn goes_on(folder: &Path, backends: FakeBackends, how: &str) -> Came {
         }
         // Asked for again under its key it is the one there was, or one that
         // is opened now, or nobody can say what came of it.
+        waits.set("the program to be opened again");
         let again = home.acts(keyed(KEY, &opening("shell"))).await;
         match again {
             Ok(_) => {}
@@ -124,8 +129,10 @@ async fn goes_on(folder: &Path, backends: FakeBackends, how: &str) -> Came {
         let opens = home.opens("shell").await;
         assert!(opens.is_ok(), "{how}: {opens:?}");
         let folder = home.backends.running().pop().unwrap().1.process.home_id;
+        waits.set("its folder alone to be kept");
         home.until_folders(&[&folder.unwrap()]).await;
     }
+    waits.set("the home to be let go");
     home.gives_up().await;
     // Each end is owed once to whoever waits for it.
     let ends = "SELECT source_id FROM outbox WHERE kind = 'opus.session.ended'";
@@ -164,11 +171,13 @@ fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
                         let (case, ended) = ended_at(&home.0, OPENS, &at, (*point, passes));
                         let killed = !ended.success();
                         let how = format!("after {point:?}, past {passes}");
+                        let waits = Cell::new("the home to open");
                         let how_far = runtime.block_on(async {
-                            let gone_on = goes_on(&case.0, backends, &how);
+                            let gone_on = goes_on(&case.0, backends, &how, &waits);
                             tokio::time::timeout(Duration::from_secs(20), gone_on).await
                         });
-                        let how_far = how_far.unwrap_or_else(|_| panic!("{how}: it hangs"));
+                        let how_far = how_far
+                            .unwrap_or_else(|_| panic!("{how}: it waits for {}", waits.get()));
                         came.lock().unwrap().push((how_far, *point));
                         if !killed {
                             assert_eq!(how_far, Came::Deleted, "{how}");
