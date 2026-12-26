@@ -920,6 +920,7 @@ mod tests {
             root: Root::new(Secret::new([7; 32])),
             builds: None,
             egress: EgressPolicy::default(),
+            backends: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
 
@@ -1110,6 +1111,7 @@ mod tests {
             root: Root::new(Secret::new([7; 32])),
             builds: None,
             egress: EgressPolicy::default(),
+            backends: None,
         };
         let opus = Hosts::default().opus(sanctum, Arc::new(compendium), endpoint);
         (opus, clock)

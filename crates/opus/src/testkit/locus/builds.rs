@@ -569,6 +569,7 @@ impl BuildsRole {
             root: Root::new(Secret::new(KEY)),
             builds: Some(self.endpoint()),
             egress: EgressPolicy::default(),
+            backends: None,
         };
         let locus = Arc::new(LocusClient::new(Some(endpoint)));
         Arc::new(BuildClient::new(locus, home))

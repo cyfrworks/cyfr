@@ -87,6 +87,7 @@ fn locus(builds: Option<BuildsEndpoint>) -> LocusEndpoint {
         host_api: "http://127.0.0.1:1".to_owned(),
         root: support::root(),
         builds,
+        backends: None,
         egress: support::listed(&[]),
     }
 }

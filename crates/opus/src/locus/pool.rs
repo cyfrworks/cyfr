@@ -259,8 +259,10 @@ impl LocusClient {
                 let held = super::builds::request_key(&builds.key).ok()?;
                 Some((&builds.url, role.key(&held)?))
             }
-            // This release speaks to none.
-            Role::Backends => None,
+            Role::Backends => {
+                let backends = endpoint.backends.as_ref()?;
+                Some((&backends.url, backends.key.pool().ok()?))
+            }
         }
     }
 }

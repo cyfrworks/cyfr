@@ -13,6 +13,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "opus/backends.rs"]
+mod backends;
 #[path = "opus/builds.rs"]
 mod builds;
 #[path = "opus/host.rs"]

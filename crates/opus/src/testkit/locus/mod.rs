@@ -5,5 +5,6 @@
 //! listener on the machine's loopback that holds a request to what the
 //! shipped role holds it to, and answers as the test said it would.
 
+pub mod backends;
 pub mod builds;
 pub mod pool;
