@@ -36,11 +36,7 @@ fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
     ));
     let mut consumers = DOMAINS.iter().flat_map(|domain| domain.consumers);
     let hears = consumers.find(|it| it.name == "sanctum.run").unwrap();
-    let ends = [
-        opus::RUN_ENDS,
-        opus::SESSION_ENDS,
-        sanctum::TURN_ENDED,
-    ];
+    let ends = [opus::RUN_ENDS, opus::SESSION_ENDS, sanctum::TURN_ENDED];
     assert_eq!(hears.subscribes, ends);
 }
 
