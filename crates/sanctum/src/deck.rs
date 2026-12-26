@@ -2295,6 +2295,9 @@ pub(crate) fn channel(
     // now.
     let person = rows.athanor(row.athanor)?.ok_or(ENDED)?.person;
     whose(rows, person, None).map_err(|_| ENDED)?;
+    // A chat waits with whatever else its person is reached by while their
+    // account cannot be read.
+    crate::people::unpaused(rows, person, Some(standing))?;
     let waits = channel
         .code
         .as_ref()

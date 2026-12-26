@@ -28,9 +28,9 @@ use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, ApiKeyRow, AthanorRow, AthanorState, Audience, CardEvent, CardKind, CardRow,
     CardState, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow,
-    EntryRow, EntryState, FrameRow, Kept, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow,
-    SessionRow, SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, StandingState,
-    Subject, ThreadKind, ThreadState,
+    EntryRow, EntryState, FrameRow, Kept, Paused, PendingCode, PendingGrant, PersonRow, RateRow,
+    SeatRow, SessionRow, SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
+    StandingState, Subject, ThreadKind, ThreadState,
 };
 
 /// Marks a statement as Sanctum's.
@@ -73,7 +73,7 @@ arca::statements! { SanctumTables;
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted'";
     PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused = 1 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active')) ORDER BY person_id";
+    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active')) ORDER BY person_id";
     ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused);
     SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused" where "person_id = :person_id";
 
@@ -611,7 +611,7 @@ impl Record for PersonRow {
             rev: read.number("security_rev")?,
             log: read.text("account_log")?.to_owned(),
             read_at: read.number("read_at")?,
-            paused: read.flag("paused")?,
+            paused: Paused::of(read.number("paused")?).ok_or(corrupt(read.table))?,
         })
     }
 }
@@ -626,7 +626,7 @@ fn person(row: &PersonRow) -> Binds {
         ("security_rev", number(row.rev)),
         ("account_log", text(&row.log)),
         ("read_at", number(row.read_at)),
-        ("paused", flag(row.paused)),
+        ("paused", number(row.paused.number())),
     ])
 }
 

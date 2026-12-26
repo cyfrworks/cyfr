@@ -454,7 +454,7 @@ pub async fn neighbour(sanctum: &Sanctum, number: u64) -> PersonId {
             rev: 1,
             log: "[]".to_owned(),
             read_at: tx.now().0,
-            paused: false,
+            paused: crate::rows::Paused::No,
         })?;
         rows.add_athanor(&AthanorRow {
             id: athanor_of(id),
