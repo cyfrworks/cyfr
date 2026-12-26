@@ -8,11 +8,19 @@ export interface UsageReadArgs {
   days?: number;
   until?: Day;
 }
-export type UsageReadAnswer = { usage: { others: Array<Total>; yours: Array<Used> } };
+export type UsageReadAnswer = { usage: { others: Array<Total>; people?: Array<Theirs>; yours: Array<Used> } };
 
 export type Amount = number;
 
 export type Day = number;
+
+export interface Theirs {
+  amount: Amount;
+  day: Day;
+  kind: "run" | "build" | "program" | "terminal" | "computer";
+  person: string;
+  program?: string;
+}
 
 export interface Total {
   amount: Amount;

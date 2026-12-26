@@ -24,6 +24,20 @@
                   31
                 ]
               },
+              "people": {
+                "$repeat": [
+                  [
+                    {
+                      "amount": 9007199254740991,
+                      "day": 9007199254740991,
+                      "kind": "computer",
+                      "person": "usr_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                      "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  500
+                ]
+              },
               "yours": {
                 "$repeat": [
                   [

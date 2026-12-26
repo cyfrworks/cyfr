@@ -40,6 +40,12 @@ operations:
             type: array
             maxItems: 31
             items: { $ref: "#/$defs/Total" }
+          # Everyone else here by who they are, for an administrator of the
+          # home and for nobody else.
+          people:
+            type: array
+            maxItems: 500
+            items: { $ref: "#/$defs/Theirs" }
     words:
       title: Memory used
       labels: { until: Until, days: Days }
@@ -56,6 +62,21 @@ $defs:
       day: { $ref: "#/$defs/Day" }
       kind: { type: string, enum: [run, build, program, terminal, computer] }
       # The program's name, for a program.
+      program: { type: string, minLength: 1, maxLength: 64 }
+      amount: { $ref: "#/$defs/Amount" }
+  Theirs:
+    type: object
+    additionalProperties: false
+    required: [person, day, kind, amount]
+    properties:
+      person:
+        type: string
+        minLength: 40
+        maxLength: 40
+        x-rust: prima::PersonId
+        examples: [usr_01a09fee-07cc-791f-a598-e7f90608c9e2]
+      day: { $ref: "#/$defs/Day" }
+      kind: { type: string, enum: [run, build, program, terminal, computer] }
       program: { type: string, minLength: 1, maxLength: 64 }
       amount: { $ref: "#/$defs/Amount" }
   Total:

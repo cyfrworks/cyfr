@@ -48,7 +48,16 @@ pub mod usage {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum UsageReadAnswer {
         #[serde(rename = "usage")]
-        Usage { others: Vec<Total>, yours: Vec<Used> },
+        Usage {
+            others: Vec<Total>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            people: Option<Vec<Theirs>>,
+            yours: Vec<Used>,
+        },
     }
     ::prima::object_only!(UsageReadAnswer);
     impl ::std::fmt::Debug for UsageReadAnswer {
@@ -82,6 +91,70 @@ pub mod usage {
         type Answer = UsageReadAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum TheirsKind {
+        #[serde(rename = "run")]
+        Run,
+        #[serde(rename = "build")]
+        Build,
+        #[serde(rename = "program")]
+        Program,
+        #[serde(rename = "terminal")]
+        Terminal,
+        #[serde(rename = "computer")]
+        Computer,
+    }
+    ::prima::name_only!(TheirsKind);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Theirs {
+        pub amount: u64,
+        pub day: u64,
+        pub kind: TheirsKind,
+        pub person: ::prima::PersonId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub program: Option<String>,
+    }
+    ::prima::object_only!(Theirs);
+    impl ::std::fmt::Debug for Theirs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Theirs")
+        }
+    }
+    impl ::prima::op::Bounded for Theirs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "amount",
+                i128::from(self.amount),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_integer(
+                "day",
+                i128::from(self.day),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_written("person", &self.person, 40, 40)?;
+            if let Some(value) = &self.program {
+                ::prima::op::check_text("program", value, 1, 64)?;
+            }
+            Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
