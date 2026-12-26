@@ -1043,11 +1043,15 @@ proptest! {
         for carried in [
             address.to_ipv6_mapped(),
             Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, high, low),
-            Ipv6Addr::new(0x64, 0xff9b, 1, filler[0], filler[1], filler[2], high, low),
             Ipv6Addr::new(0x2002, high, low, filler[0], filler[1], filler[2], filler[3], filler[4]),
         ] {
             prop_assert_eq!(net::judge(IpAddr::V6(carried), reach), plain, "{}", carried);
         }
+        // Behind a network's own NAT64 prefix nobody else can say where it
+        // is, so none is dialed there.
+        let local = Ipv6Addr::new(0x64, 0xff9b, 1, filler[0], filler[1], filler[2], high, low);
+        let judged = net::judge(IpAddr::V6(local), reach);
+        prop_assert_eq!(judged, Verdict::Refused(Blocked::Reserved), "{}", local);
     }
 
     #[test]
