@@ -20,10 +20,10 @@ use crate::rows::FrameRow;
 use crate::tables::Rows;
 
 /// Rises when a kernel closes a frame, and when a seat in a shared thread is
-/// taken away with the frames its person had there: whoever waits for something the frame
-/// asked, over whichever socket, looks again whether it is open. One that
-/// ends with its session needs no telling, since every socket of that session
-/// ends too.
+/// taken away with the frames its person had there: whoever waits for
+/// something the frame asked, over whichever socket, looks again whether it is
+/// open. One that ends with its session needs no telling, since every socket
+/// of that session ends too.
 pub const FRAMES: Head = Head::new("sanctum.frame.closed");
 
 /// How long a frame stays open without its kernel renewing it.
