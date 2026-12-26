@@ -9,13 +9,19 @@
 #![forbid(unsafe_code)]
 
 mod affected;
+mod apart;
 mod changes;
 mod graph;
 mod lane;
+mod links;
 mod manifest;
 mod posture;
 #[cfg(test)]
 mod scratch;
+mod size;
+mod source;
+mod stack;
+mod uses;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,8 +33,12 @@ const USAGE: &str = "\
 usage: workspace-check <check>
 
   deps
-      fail if a crate depends on what it may not, does not forbid unsafe
-      code, or lets a release build have its test doubles
+      fail if the workspace is not built as it has to be: a crate depends on
+      what it may not, does not forbid unsafe code or lets a release have its
+      test doubles; a file does what only others may; a program or a crate's
+      tests are more than they may be; something is of the hosting
+      application; a home's image or stack is not two users'; a document
+      links to nothing
   lane <change> [--contracts-gen <path>]
       print `fast` or `fortress`, the lane a change runs in, and on stderr
       why; fail if a generated file is not what the catalog says
@@ -38,7 +48,8 @@ usage: workspace-check <check>
       that the change needs
 
 A <change> is --base <git-ref>: every file that differs between the working
-tree and the commit the branch left <git-ref> at. Its paths are named instead
+tree and the commit the branch left <git-ref> at, which may be none once
+something is committed since. Its paths are named instead
 by --files <path>..., the last option, or by --files-from <file>, which holds
 each path ended by a NUL. Named without --base, whatever has to be compared
 counts as new.";
@@ -133,14 +144,19 @@ fn deps(root: &Path) -> Result<String, String> {
     let workspace = Workspace::read(root)?;
     let mut broken = graph::broken(&workspace);
     broken.extend(posture::broken(&workspace)?);
+    broken.extend(uses::broken(&workspace)?);
+    broken.extend(size::broken(&workspace)?);
+    broken.extend(apart::broken(&workspace)?);
+    broken.extend(stack::broken(root)?);
+    broken.extend(links::broken(root)?);
     if !broken.is_empty() {
         return Err(format!(
-            "the workspace is not what ARCHITECTURE §2.2 says\n  {}",
+            "the workspace is not what VERIFICATION §5 says\n  {}",
             broken.join("\n  ")
         ));
     }
     Ok(format!(
-        "{} crates depend on what they may\n",
+        "{} crates are what they have to be, and depend on what they may\n",
         workspace.members.len()
     ))
 }

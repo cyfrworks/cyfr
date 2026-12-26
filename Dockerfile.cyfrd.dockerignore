@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# All that Dockerfile.cyfrd is built from. BuildKit reads this file for it in
+# the place of .dockerignore, and what is not named here is not sent.
+*
+!Cargo.toml
+!Cargo.lock
+!contracts/
+!crates/
+!web/prism/
+!seed/
+!LICENSE
+!LICENSES/
+**/target/
+**/node_modules/
+web/prism/dist/
+**/*.tsbuildinfo

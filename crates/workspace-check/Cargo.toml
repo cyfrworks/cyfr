@@ -15,5 +15,5 @@ workspace = true
 
 [dependencies]
 serde_yaml_ng.workspace = true
-syn.workspace = true
+syn = { workspace = true, features = ["visit"] }
 toml.workspace = true

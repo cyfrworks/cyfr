@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# One home on V2: `cyfrd` and `cyfr-teller`, each in a container and under a
+# user of its own, and the carried services beside them.
+#
+#   deploy/v2/prepare.sh --image IMAGE         once: the home's folders and .env
+#   docker compose --project-directory deploy/v2 up -d
+#
+# What is carried is docker-compose.yml's own, by `extends`: Locus, its
+# guard, the link, Caddy and Tailscale are defined there once, and here is
+# only what is different for this home. So this file is used in a tree that
+# has that one at its root. `files`, beside this one, lists all it needs.
+#
+# The home's folders are three, beside each other (prepare.sh makes them),
+# and nobody owns two of them:
+#   data/home     cyfrd's, 0700    the description, the file and the blobs
+#   data/teller   the teller's, 0700    the keyring, its floor and its policy
+#   data/run      the machine's, 1770 and the home's group: each program makes
+#                 its own socket in it and takes no other's away
+# The home's group is the teller's own group too, only for that last folder.
+#
+# `cyfrd` is reached through the socket in the edge-socket volume, which the
+# two proxies and nobody else mount, and at its own loopback, which is its
+# container's. No port of it is published.
+name: cyfr-v2
+
+x-program: &program
+  image: ${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=../../apps/locus/keeper/seccomp/container.json
+  ipc: none
+  # At 1 the kernel writes no core, and gives none to a collector, which at 0
+  # it still does. Both programs set it first, and need it to be allowed.
+  ulimits:
+    core:
+      soft: 1
+      hard: 1
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  cyfrd:
+    <<: *program
+    user: "10001:10001"
+    volumes:
+      - ./data/home:/srv/cyfr/home
+      - ./data/run:/run/cyfr
+      - edge-socket:/run/cyfr-edge
+    # What its Locus calls back is bound to its address on their network
+    # (data/home/home.json), so that no other network has it.
+    networks:
+      default:
+        ipv4_address: ${CYFR_NET:-172.16.241}.130
+        gw_priority: 1
+      locus:
+        ipv4_address: ${CYFR_NET:-172.16.241}.2
+    # The home waits for its teller by itself, and says so when none comes.
+    depends_on:
+      - teller
+    restart: unless-stopped
+    # Its close takes 30 seconds at the most.
+    stop_grace_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  # Once it has read a key it ends when no job was under way for a minute,
+  # and what it held in memory with it. That is an end like any other, exit
+  # 0, and it is started again cold.
+  teller:
+    <<: *program
+    user: "10002:10001"
+    entrypoint: ["/usr/local/bin/cyfr-teller"]
+    command: ["--dir", "/srv/cyfr/teller", "--socket", "/run/cyfr/teller.sock", "--home-uid", "10001"]
+    volumes:
+      - ./data/teller:/srv/cyfr/teller
+      - ./data/run:/run/cyfr
+    networks:
+      - teller
+    restart: always
+    stop_grace_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # A home without a Locus opens, and runs nothing. One with it has `locus`
+  # among its profiles and its image, a release's own by its digest, in
+  # CYFR_LOCUS_IMAGE. Both are .env's, and nothing is built here.
+  locus-guard:
+    extends:
+      file: ../../docker-compose.yml
+      service: locus-guard
+    profiles: ["locus"]
+    image: &locus ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    build: !reset null
+    container_name: !reset null
+    security_opt: !override
+      - no-new-privileges:true
+      - seccomp=../../apps/locus/keeper/seccomp/container.json
+    environment:
+      - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.130
+      - CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300
+
+  locus:
+    extends:
+      file: ../../docker-compose.yml
+      service: locus
+    profiles: ["locus"]
+    image: *locus
+    build: !reset null
+    container_name: !reset null
+    security_opt: !override
+      - no-new-privileges:true
+      - writable-cgroups=true
+      - seccomp=../../apps/locus/keeper/seccomp/keeper.json
+      - apparmor=${CYFR_LOCUS_APPARMOR:-cyfr-locus-unset}
+      - systempaths=unconfined
+    env_file: !override
+      - path: .env.locus
+        required: false
+    environment:
+      - LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300
+
+  # The description prepare.sh writes has no tunnel in it, so the link reaches
+  # no home here, and is started by nobody who does not name its profile.
+  link:
+    extends:
+      file: ../../docker-compose.yml
+      service: link
+    container_name: !reset null
+    security_opt: !override
+      - no-new-privileges:true
+      - seccomp=../../apps/locus/keeper/seccomp/container.json
+
+  # The home answers at its socket to the machine's own user and to itself,
+  # so that both proxies are user 0, in the home's group and with no right a
+  # root has: what they may open is what that group may.
+  caddy:
+    extends:
+      file: ../../docker-compose.yml
+      service: caddy
+    user: "0:10001"
+    ports: !override
+      - "${CYFR_HTTP_PORT:-80}:80"
+      - "${CYFR_HTTPS_PORT:-443}:443"
+      - "${CYFR_HTTPS_PORT:-443}:443/udp"
+    volumes: !override
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-socket:/run/cyfr-edge
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: !override
+      - edge
+    depends_on: !override
+      - cyfrd
+    security_opt: !override
+      - no-new-privileges:true
+      - seccomp=../../apps/locus/keeper/seccomp/container.json
+
+  tailscale:
+    extends:
+      file: ../../docker-compose.yml
+      service: tailscale
+    user: "0:10001"
+    depends_on:
+      - cyfrd
+    ports: !reset []
+    volumes: !override
+      - tailscale_state:/var/lib/tailscale
+      - ./data/tailscale-serve:/serve:ro
+      - edge-socket:/run/cyfr-edge
+    networks: !override
+      - edge
+    security_opt: !override
+      - no-new-privileges:true
+      - seccomp=../../apps/locus/keeper/seccomp/container.json
+
+# The home's two addresses are fixed: its Locus calls it back at one, which
+# the guard lets the runtime reach, and is kept from the other. CYFR_NET is
+# the network both are of, unlike any of the other stack's, so that the two
+# run on one machine.
+networks:
+  # The home's own way out.
+  default:
+    ipam:
+      config:
+        - subnet: ${CYFR_NET:-172.16.241}.128/25
+          ip_range: ${CYFR_NET:-172.16.241}.192/26
+  # The home and its Locus.
+  locus:
+    ipam:
+      config:
+        - subnet: ${CYFR_NET:-172.16.241}.0/25
+          ip_range: ${CYFR_NET:-172.16.241}.64/26
+  # The teller's, which nobody else is on.
+  teller: {}
+  # Whoever is in front of the home, who reaches it by its socket alone.
+  edge: {}
+  link: {}
+
+volumes:
+  edge-socket:
+  link-socket:
+  link-state:
+  caddy_data:
+  caddy_config:
+  tailscale_state:
+  homes:
+  guard-control:
+  guest:

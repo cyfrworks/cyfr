@@ -52,6 +52,10 @@ thread=(contracts/catalog/thread.yaml contracts/generated/conformance/thread.jso
 [ "$(planned "${thread[@]//thread/message}" apps/codex/internal/ops/v2/message_gen.go)" = "format $every clippy tests prism cli-table" ] ||
   fail "message: $(cat "$S/out")"
 
+begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'
+[ "$(planned scripts/v2/measure/hosting/hostd/main.go)" = "$every vocabulary hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"
+[ "$(planned deploy/v2/files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
+
 begin 'the table holds no row that runs Elixir'
 if grep -v '^#' "$root/scripts/v2/stages.tsv" | grep -E "$elixir"; then fail 'it does'; fi
 # The control: the pattern finds what V1's table is full of.

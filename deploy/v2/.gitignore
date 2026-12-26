@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# A home's own: its folders, its settings and its Locus's.
+/data/
+/.env
+/.env.locus
