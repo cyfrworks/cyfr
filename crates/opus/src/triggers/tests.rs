@@ -913,7 +913,8 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_removed() {
 
     let call = home.admits::<compendium::ops::EntryRemove>(json!({ "entry": HTTP }));
     let entries = home.opus.compendium.entries();
-    entries.remove(call.await).await.unwrap();
+    let removed = entries.remove(call.await).await.unwrap();
+    assert!(matches!(removed, compendium::Acted::Done(_)));
     // Found due before anybody heard, it starts nothing and is paused.
     home.clock.advance_ms(MINUTE);
     let due = home.due().await;

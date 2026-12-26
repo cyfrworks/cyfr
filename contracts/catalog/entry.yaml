@@ -341,7 +341,7 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    resource: { arg: entry, kind: entry }
+    resource: { arg: into, kind: entry }
     args:
       type: object
       additionalProperties: false

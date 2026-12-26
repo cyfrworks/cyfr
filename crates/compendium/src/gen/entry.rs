@@ -136,7 +136,7 @@ pub mod entry {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: Some(::prima::op::Resource {
-                arg: "entry",
+                arg: "into",
                 kind: "entry",
             }),
             labels: &[("entry", "From"), ("into", "Yours")],
