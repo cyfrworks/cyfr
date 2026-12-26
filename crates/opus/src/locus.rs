@@ -5,6 +5,8 @@
 //! asks of its worker service, and how its runners' calls are read and
 //! answered.
 
+pub(crate) mod authority;
+pub(crate) mod calls;
 pub(crate) mod host;
 pub(crate) mod http;
 

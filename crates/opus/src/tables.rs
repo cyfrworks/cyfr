@@ -58,11 +58,12 @@ arca::statements! { OpusTables;
 
     // An open attempt, or one that ended of late, by its run's id alone.
     LIVE = query "SELECT l.athanor_id, l.person_id, l.standing_id, l.generation, l.opening, l.runner,
-        l.claim_until, l.lease_until, l.ended, l.closed_digest, l.closed_answer
+        l.claim_until, l.lease_until, l.deadline, l.ended, l.closed_digest, l.closed_answer
         FROM opus_live l WHERE l.run_id = :run_id";
     ADD_LIVE = insert opus_live (run_id, athanor_id, person_id, standing_id, generation, opening,
-        runner, claim_until, lease_until, settling, ended, refusal, written, closed_digest,
+        runner, claim_until, lease_until, deadline, settling, ended, refusal, written, closed_digest,
         closed_answer, kill_owed, kept_until);
+    GIVE_OUT = update opus_live set "deadline = :deadline" where "run_id = :run_id AND ended IS NULL";
     CLAIM = update opus_live set "runner = :runner, lease_until = :lease_until"
         where "run_id = :run_id AND ended IS NULL AND runner IS NULL";
     RENEW = update opus_live set "lease_until = :lease_until"
@@ -94,19 +95,20 @@ arca::statements! { OpusTables;
 
     // A run of this athanor, with how its attempt stands while it is open.
     RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
+        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
     RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
+        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before AND (:entry IS NULL OR r.entry = :entry OR r.entry LIKE :entry || ':%')
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
     ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
-        root_id, depth, call_key, read_scopes, started_at, ended, refusal, output, ended_at);
+        root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
+        output, ended_at);
     // The first end stands.
     END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, ended_at = :ended_at"
         where "run_id = :run_id AND ended IS NULL";
@@ -117,6 +119,8 @@ arca::statements! { OpusTables;
     OPEN_RUNS = query "SELECT r.run_id FROM own_opus_runs r WHERE r.ended IS NULL ORDER BY r.run_id";
     READS = update opus_runs set "read_scopes = :read_scopes" where "run_id = :run_id";
     BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key";
+    CALLED = query "SELECT r.run_id, r.call_digest, r.connection, r.ended
+        FROM own_opus_runs r WHERE r.call_key = :call_key";
     // Whether an attempt of a run of this athanor is open and still held at
     // the time given for both of its deadlines, or this very transaction
     // writes down its end.
@@ -153,13 +157,18 @@ arca::statements! { OpusTables;
     // The card a run waits at, if a call of it waits at one.
     PARKED = query "SELECT l.card_id FROM own_opus_lines l
         WHERE l.run_id = :run_id AND l.state = 'open' ORDER BY l.ask_no LIMIT 1";
+    // Those that go on: one that ended is told nothing more.
     WAITING_AT = query "SELECT DISTINCT l.run_id FROM own_opus_lines l
-        WHERE l.card_id = :card_id AND l.state = 'open' ORDER BY l.run_id";
+        JOIN own_opus_runs r ON r.run_id = l.run_id
+        WHERE l.card_id = :card_id AND l.state = 'open' AND r.ended IS NULL ORDER BY l.run_id";
+    // The last of the numbers the home itself gave a run's calls.
+    LAST_LINE = query "SELECT coalesce(max(l.ask_no), 0) AS n FROM own_opus_lines l
+        WHERE l.run_id = :run_id AND l.ask_no >= :first";
     SETTLE = update opus_lines set "state = :state" where "card_id = :card_id AND state = 'open'";
 
-    PIN = query "SELECT p.ask_no, p.url, p.address, p.expires_at FROM own_opus_pins p
+    PIN = query "SELECT p.ask_no, p.origin, p.address, p.expires_at FROM own_opus_pins p
         WHERE p.run_id = :run_id AND p.pin_id = :pin_id";
-    ADD_PIN = insert opus_pins (run_id, pin_id, ask_no, url, address, expires_at);
+    ADD_PIN = insert opus_pins (run_id, pin_id, ask_no, origin, address, expires_at);
 
     // What it said alone, and that with each state it went into.
     EVENTS = query "SELECT e.seq, e.event FROM own_opus_run_events e

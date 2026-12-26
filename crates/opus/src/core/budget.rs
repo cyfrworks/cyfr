@@ -26,8 +26,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 3] = [Self::Children, Self::ToolCalls, Self::Emits];
-
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Children => "children",

@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a run says where others read. Everything a run writes into a shared
+//! thread is written by the one function here: from its person's seat, in
+//! the transaction in which `Flow::clear` finds that nobody seated there is
+//! told what they could not have read, or that its person allowed these very
+//! words to these very people.
+
+use arca::{SharedTx, WriteTx};
+use prima::digest::Digest;
+use prima::{Actor, CardId, Class, Generation, Reason, Refusal, RunId, SharedThreadId};
+use sanctum::cards::{Fact, LineKind};
+use sanctum::{Clearance, Cleared, Execution, Said};
+
+use super::{Asker, Guarded, Verdict, asks};
+use crate::core::Asked;
+use crate::runs::{RUN_ENDED, RUN_EVENTS};
+use crate::tables::OpusTables;
+use crate::{Opus, Runs, rows};
+
+const OVER: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("attempt_over"),
+    "What was to be said was said by a run that has ended.",
+);
+const DENIED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("line_denied"),
+    "Its person did not allow this to be said there.",
+);
+
+const UNDECIDED: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("aloud_undecided"),
+    "Something went wrong.",
+);
+
+/// What a run is about to say in a shared thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aloud {
+    pub run: RunId,
+    pub attempt: Generation,
+    pub thread: SharedThreadId,
+    /// Of exactly what is written.
+    pub digest: Digest,
+    /// What its person is shown of it, where they are asked.
+    pub words: Vec<Fact>,
+}
+
+/// What came of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spoken<T> {
+    /// It is written, and this is what the write came to.
+    Said(T),
+    /// Nobody is there to allow it: its card is left for its person, and the
+    /// run has ended.
+    Left(CardId),
+}
+
+/// Where a write stands after one transaction.
+enum Stands<T> {
+    Said(T),
+    /// Its person is asked, under this number.
+    Asked(u64),
+    Left(CardId),
+}
+
+impl Runs<'_> {
+    /// Has `write` say `aloud` in its thread, once it may be said there. In
+    /// the transaction that commits it the attempt is still open, its person
+    /// still sits there, and the leave `write` is handed is that
+    /// transaction's own: whoever was seated or unseated since anyone was
+    /// asked is found there, and not remembered.
+    ///
+    /// What some of the people seated could not have read is asked about
+    /// first, under a number the home gives it. The write is tried again once
+    /// its person allowed it, and asked about anew where somebody was seated
+    /// meanwhile. It waits for as long as the run goes on; whoever calls it
+    /// bounds that as it likes, and nothing is written by one that was let go
+    /// of.
+    pub async fn say<T, W>(&self, aloud: Aloud, write: W) -> Result<Spoken<T>, Refusal>
+    where
+        T: Send + 'static,
+        W: for<'t, 'x> Fn(&SharedTx<'t, 'x>, Cleared<'x>) -> Result<T, Refusal>
+            + Clone
+            + Send
+            + 'static,
+    {
+        let store = self.opus.sanctum.store();
+        let (mut events, mut ended) = (store.signal(RUN_EVENTS), store.signal(RUN_ENDED));
+        let mut asked = None;
+        loop {
+            let (opus, aloud, write) = (self.opus.clone(), aloud.clone(), write.clone());
+            let stands = self
+                .opus
+                .write(move |tx| opus.speaks(tx, &aloud, asked, &write));
+            asked = match stands.await? {
+                Stands::Said(done) => return Ok(Spoken::Said(done)),
+                Stands::Left(card) => return Ok(Spoken::Left(card)),
+                Stands::Asked(number) => Some(number),
+            };
+            // Whatever is settled or ended since the last look wakes this.
+            let woken = tokio::select! {
+                changed = events.changed() => changed.is_ok(),
+                changed = ended.changed() => changed.is_ok(),
+            };
+            if !woken {
+                return Err(OVER);
+            }
+        }
+    }
+}
+
+impl Opus {
+    /// One try at saying `aloud`, whose question was asked under `asked`.
+    fn speaks<'x, T>(
+        &self,
+        tx: &WriteTx<'x>,
+        aloud: &Aloud,
+        asked: Option<u64>,
+        write: &impl Fn(&SharedTx<'_, 'x>, Cleared<'x>) -> Result<T, Refusal>,
+    ) -> Result<Stands<T>, Refusal> {
+        let (sanctum, id, fence) = (&self.sanctum, aloud.run, aloud.attempt);
+        let live = rows::live(&tx.home::<OpusTables>(), id)?;
+        let live = live.filter(|live| !live.ended && live.generation == fence);
+        let live = live.ok_or(OVER)?;
+        let (person, standing) = (live.person, live.standing);
+        let claim = Execution::Run {
+            run: id,
+            attempt: fence,
+        };
+        let own = sanctum.enter_execution(tx, person, claim, standing)?;
+        let rows = tx.athanor(&own);
+        let run = rows::run(&rows, id)?.ok_or(OVER)?;
+        let runnable = self.compendium.entries().runnable(&rows, &run.entry)?;
+        let seat = sanctum.seat_execution(tx, person, claim, standing, aloud.thread)?;
+        let shared = tx.shared(&seat);
+        let said = Said {
+            by: Actor::Run {
+                id,
+                principal: person,
+            },
+            manifest: runnable.manifest,
+            read_scopes: run.read_scopes.clone(),
+            digest: aloud.digest,
+        };
+        let widening = match sanctum.flow().clear(&shared, &said)? {
+            Clearance::Cleared(cleared) => return Ok(Stands::Said(write(&shared, cleared)?)),
+            Clearance::Wider(widening) => widening,
+        };
+        // Asked already, and to be waited for; or answered, for an audience
+        // that is not this one any more.
+        if let Some(number) = asked {
+            let line = rows::line(&rows, id, number)?;
+            match line.map(|line| line.state) {
+                Some(Asked::Open(_)) => return Ok(Stands::Asked(number)),
+                Some(Asked::Denied | Asked::Answered { allowed: false }) => return Err(DENIED),
+                Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)
+                | None => {}
+            }
+        }
+        let number = rows::own_line(&rows, id)?;
+        let guarded = Guarded {
+            ask_no: number,
+            digest: aloud.digest,
+            kind: LineKind::Aloud { widening },
+            facts: aloud.words.clone(),
+        };
+        let by = Asker {
+            sanctum,
+            rows: &rows,
+            run: &run,
+            person,
+            fence,
+            runnable: &runnable,
+        };
+        match asks(tx, &by, guarded)? {
+            Verdict::Refused(why) => Err(why),
+            Verdict::Asked(card) if !run.origin.is_watched() => Ok(Stands::Left(card)),
+            Verdict::Asked(_) => Ok(Stands::Asked(number)),
+            // The same answers decide a line and a clearance.
+            Verdict::Allowed(_) => Err(UNDECIDED),
+        }
+    }
+}

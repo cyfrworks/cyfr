@@ -100,14 +100,20 @@ impl Url {
         self.port == if self.scheme == "https" { 443 } else { 80 }
     }
 
-    /// The one spelling a request's number is bound to.
-    pub(crate) fn form(&self) -> String {
+    /// Its scheme, host and port, with nothing of what is asked there: a path
+    /// and a query can hold what must not be written down.
+    pub(crate) fn origin(&self) -> String {
         let port = if self.default_port() {
             String::new()
         } else {
             format!(":{}", self.port)
         };
-        format!("{}://{}{port}{}", self.scheme, self.host, self.target)
+        format!("{}://{}{port}", self.scheme, self.host)
+    }
+
+    /// The one spelling a request's number is bound to.
+    pub(crate) fn form(&self) -> String {
+        format!("{}{}", self.origin(), self.target)
     }
 
     /// Whether a request to `other` would carry this one's credentials to
@@ -171,6 +177,10 @@ mod tests {
         let v6 = url("http://[2001:db8::20]:8080/events");
         assert!(v6.same_origin(&url("http://[2001:0db8:0:0:0:0:0:20]:8080/events/next")));
         assert_eq!(v6.name(), "2001:db8::20");
+        // What is kept of one says where it goes and nothing it asks.
+        let asked = url("https://api.example.test:8443/v1?key=s3cr3t");
+        assert_eq!(asked.origin(), "https://api.example.test:8443");
+        assert!(asked.same_origin(&url(&asked.origin())));
         assert_eq!(first.path(), "/v1/items");
     }
 }

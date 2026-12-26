@@ -4,6 +4,8 @@
 //! Opus for another crate's tests: runs that end as a test says, with no
 //! Locus behind them.
 
+mod host;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,6 +21,8 @@ use crate::ops::RunStart;
 use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
 use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
+
+pub use host::{Papers, Tools, starts};
 
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]

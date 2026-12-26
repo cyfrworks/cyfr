@@ -8,6 +8,10 @@
 -- how it ended and what its function returned. `root_id` is the run its whole
 -- tree is counted against, itself for one nobody's run asked for.
 -- `read_scopes` is every scope whose rows it was shown, as a JSON list.
+-- `call_key` is what it was asked for under, and for one a run asked for
+-- `call_digest` is of all that was asked, so that a repeat is known from
+-- another call under the same key. `connection` is the credential its
+-- requests were said to use, by its person's name for it.
 CREATE TABLE opus_runs (
     athanor_id  TEXT    NOT NULL,
     run_id      TEXT    NOT NULL,
@@ -20,6 +24,8 @@ CREATE TABLE opus_runs (
     root_id     TEXT    NOT NULL,
     depth       INTEGER NOT NULL,
     call_key    TEXT,
+    call_digest TEXT,
+    connection  TEXT,
     read_scopes TEXT    NOT NULL,
     started_at  INTEGER NOT NULL,
     ended       TEXT CHECK (ended IN ('completed', 'failed', 'stopped', 'lapsed', 'uncertain')),
@@ -50,11 +56,17 @@ CREATE TABLE opus_attempts (
 -- answers for the run, who holds it and until when, and nothing a run was
 -- given, asked or returned.
 --
+-- `deadline` is when its runner stops it, by the clock its wire holds times
+-- to: none until it is given out, and never later for one a run asked for
+-- than that run's own.
+--
 -- `ended` is how one ended, and `written` whether its athanor's rows say so
 -- too: they cannot while its person is let in no more. `settling` is set
 -- within the transaction that writes an end down, and never outside one.
 -- `closed_digest` is of the outcome its runner closed it with and
--- `closed_answer` what that close was answered. A row stays until its end is
+-- `closed_answer` what that close was answered: as it was posted, that it was
+-- too large, that it could not be masked, or, for one that was masked, that
+-- the same close is not answered twice. A row stays until its end is
 -- written, its worker service was told and `kept_until` has passed, and goes
 -- with its athanor (`opus.purge`).
 CREATE TABLE opus_live (
@@ -67,12 +79,13 @@ CREATE TABLE opus_live (
     runner        TEXT,
     claim_until   INTEGER NOT NULL,
     lease_until   INTEGER NOT NULL,
+    deadline      INTEGER,
     settling      INTEGER NOT NULL CHECK (settling IN (0, 1)),
     ended         TEXT CHECK (ended IN ('completed', 'failed', 'stopped', 'lapsed', 'uncertain')),
     refusal       TEXT,
     written       INTEGER NOT NULL CHECK (written IN (0, 1)),
     closed_digest TEXT,
-    closed_answer TEXT CHECK (closed_answer IN ('posted', 'too_large')),
+    closed_answer TEXT CHECK (closed_answer IN ('posted', 'too_large', 'unmasked', 'masked')),
     kill_owed     INTEGER NOT NULL CHECK (kill_owed IN (0, 1)),
     kept_until    INTEGER NOT NULL
 ) STRICT;
@@ -93,7 +106,9 @@ CREATE TABLE opus_uncertain (
     PRIMARY KEY (athanor_id, run_id, op, post_key)
 ) STRICT;
 
--- One guarded call of a run, by its number.
+-- One guarded call of a run, by its number. The runner numbers its own from
+-- 1, and the home what the run is about to say where others read, past every
+-- number a runner can name.
 CREATE TABLE opus_lines (
     athanor_id TEXT    NOT NULL,
     run_id     TEXT    NOT NULL,
@@ -107,13 +122,15 @@ CREATE TABLE opus_lines (
 
 CREATE INDEX opus_lines_at_a_card ON opus_lines (athanor_id, card_id);
 
--- A pin a run was given: where it goes, and until when.
+-- A pin a run was given: where it goes, and until when. `origin` is a
+-- scheme, a host and a port: what is asked there can hold a credential the
+-- run was shown.
 CREATE TABLE opus_pins (
     athanor_id TEXT    NOT NULL,
     run_id     TEXT    NOT NULL,
     pin_id     TEXT    NOT NULL,
     ask_no     INTEGER NOT NULL,
-    url        TEXT    NOT NULL,
+    origin     TEXT    NOT NULL,
     address    TEXT    NOT NULL,
     expires_at INTEGER NOT NULL,
     PRIMARY KEY (athanor_id, run_id, pin_id)

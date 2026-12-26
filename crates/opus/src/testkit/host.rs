@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a run reaches, as a test has it: files in memory, and the operations
+//! a manifest is said to name.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use arca::{Lane, Store};
+use compendium::Runnable;
+use prima::json::object;
+use prima::task::BoxFuture;
+use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeSet};
+use tokio::sync::Semaphore;
+
+use crate::host::storage::{By, Found, Tree};
+use crate::host::tools::Declares;
+use crate::runs::NewRun;
+use crate::{Opus, Origin};
+
+#[derive(Clone)]
+struct Paper {
+    bytes: Vec<u8>,
+    drew_on: ScopeSet,
+}
+
+type Shelf = BTreeMap<(AthanorId, String), Paper>;
+
+/// The files of a test's people, kept in memory. Each act is performed in a
+/// transaction of the home's writer, which the attempt has to enter. Clones
+/// are the same files.
+#[derive(Clone)]
+pub struct Papers {
+    store: Store,
+    shelf: Arc<Mutex<Shelf>>,
+    /// What the next acts are refused with, in order: each after it was
+    /// allowed and before anything is done.
+    refuses: Arc<Mutex<VecDeque<Refusal>>>,
+    /// Given, each act waits to be let go before it is performed.
+    held: Option<Arc<Semaphore>>,
+    /// How many acts were asked for.
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Papers {
+    pub fn new(store: &Store) -> Self {
+        Self {
+            store: store.clone(),
+            shelf: Arc::default(),
+            refuses: Arc::default(),
+            held: None,
+            asked: Arc::default(),
+        }
+    }
+
+    /// Each act waits, once it was allowed, until `release` lets it go.
+    pub fn holding(mut self) -> Self {
+        self.held = Some(Arc::new(Semaphore::new(0)));
+        self
+    }
+
+    pub fn release(&self) {
+        if let Some(held) = &self.held {
+            held.add_permits(1);
+        }
+    }
+
+    /// The next act is refused so.
+    pub fn refuses(&self, why: Refusal) {
+        lock(&self.refuses).push_back(why);
+    }
+
+    /// `path` of `athanor` has these bytes, written from what `drew_on` names.
+    pub fn has(&self, athanor: AthanorId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
+        let bytes = bytes.to_vec();
+        lock(&self.shelf).insert((athanor, path.to_owned()), Paper { bytes, drew_on });
+    }
+
+    /// What `path` of `athanor` has now, and what that was written from.
+    pub fn at(&self, athanor: AthanorId, path: &str) -> Option<(Vec<u8>, ScopeSet)> {
+        let shelf = lock(&self.shelf);
+        let paper = shelf.get(&(athanor, path.to_owned()));
+        paper.map(|paper| (paper.bytes.clone(), paper.drew_on.clone()))
+    }
+
+    /// Every act that was allowed so far, by its name and its path.
+    pub fn asked(&self) -> Vec<String> {
+        lock(&self.asked).clone()
+    }
+
+    /// The same Opus, whose runs reach these files.
+    pub fn of(&self, opus: &Opus) -> Opus {
+        Opus {
+            tree: Arc::new(self.clone()),
+            ..opus.clone()
+        }
+    }
+
+    /// Performs `act` on the shelf, as the athanor the attempt enters.
+    fn perform<'a, T: Send + 'static>(
+        &'a self,
+        by: &'a By,
+        (name, path): (&'static str, &'a str),
+        act: impl FnOnce(&mut Shelf, (AthanorId, String)) -> T + Send + 'static,
+    ) -> BoxFuture<'a, Result<T, Refusal>> {
+        lock(&self.asked).push(format!("{name} {path}"));
+        let (by, path, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
+        Box::pin(async move {
+            if let Some(held) = &self.held
+                // Never closed: it is let go, or waits.
+                && let Ok(let_go) = held.acquire().await
+            {
+                let_go.forget();
+            }
+            if let Some(why) = lock(&self.refuses).pop_front() {
+                return Err(why);
+            }
+            let performed = self.store.write(Lane::Normal, move |tx| {
+                let athanor = by.enter(tx)?.athanor();
+                Ok(act(&mut lock(&shelf), (athanor, path)))
+            });
+            performed.await
+        })
+    }
+}
+
+impl Tree for Papers {
+    fn read<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        most: u64,
+    ) -> BoxFuture<'a, Result<Found, Refusal>> {
+        self.perform(by, ("read", path), move |shelf, at| match shelf.get(&at) {
+            None => Found::Nothing,
+            Some(paper) if paper.bytes.len() as u64 > most => {
+                Found::TooLarge(paper.bytes.len() as u64)
+            }
+            Some(paper) => Found::Contents {
+                bytes: paper.bytes.clone(),
+                drew_on: paper.drew_on.clone(),
+            },
+        })
+    }
+
+    fn write<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        bytes: Vec<u8>,
+        drew_on: &'a ScopeSet,
+    ) -> BoxFuture<'a, Result<(), Refusal>> {
+        let drew_on = drew_on.clone();
+        self.perform(by, ("write", path), move |shelf, at| {
+            shelf.insert(at, Paper { bytes, drew_on });
+        })
+    }
+
+    fn append<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        bytes: Vec<u8>,
+        drew_on: &'a ScopeSet,
+    ) -> BoxFuture<'a, Result<(), Refusal>> {
+        let drew_on = drew_on.clone();
+        self.perform(by, ("append", path), move |shelf, at| {
+            let nothing = || Paper {
+                bytes: Vec::new(),
+                drew_on: ScopeSet::new(),
+            };
+            let paper = shelf.entry(at).or_insert_with(nothing);
+            paper.bytes.extend(bytes);
+            paper.drew_on.absorb(&drew_on);
+        })
+    }
+
+    fn list<'a>(
+        &'a self,
+        by: &'a By,
+        folder: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<String>, Refusal>> {
+        self.perform(by, ("list", folder), |shelf, (athanor, folder)| {
+            let own = shelf.keys().filter(|(of, _)| *of == athanor);
+            let below = own.filter_map(|(_, path)| path.strip_prefix(folder.as_str()));
+            let mut names: Vec<String> = below
+                .map(|rest| match rest.split_once('/') {
+                    Some((name, _)) => format!("{name}/"),
+                    None => rest.to_owned(),
+                })
+                .collect();
+            names.dedup();
+            names
+        })
+    }
+
+    fn delete<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
+        self.perform(by, ("delete", path), |shelf, at| {
+            shelf.remove(&at).is_some()
+        })
+    }
+
+    fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
+        self.perform(by, ("exists", path), |shelf, (athanor, path)| {
+            let there = |(of, held): &(AthanorId, String)| {
+                *of == athanor && (*held == path || path.ends_with('/') && held.starts_with(&path))
+            };
+            shelf.keys().any(there)
+        })
+    }
+}
+
+/// The operations every manifest of a test's home is said to name.
+pub struct Tools(Vec<OpName>);
+
+impl Tools {
+    pub fn named(names: &[&str]) -> Self {
+        let named = names.iter().map(|name| OpName::parse(name));
+        Self(named.map(|name| name.expect("a name is one")).collect())
+    }
+
+    /// The same Opus, whose runs may call these.
+    pub fn of(self, opus: &Opus) -> Opus {
+        Opus {
+            declares: Arc::new(self),
+            ..opus.clone()
+        }
+    }
+}
+
+impl Declares for Tools {
+    fn tools(&self, _runnable: &Runnable) -> Vec<OpName> {
+        self.0.clone()
+    }
+}
+
+/// Starts a run of `entry` for `person` in their `athanor`, as what `origin`
+/// names does: in a transaction of its own, with nobody there.
+pub async fn starts(
+    opus: &Opus,
+    (person, athanor): (PersonId, AthanorId),
+    origin: Origin,
+    (entry, function): (&str, &'static str),
+) -> Result<RunId, Refusal> {
+    let of = opus.clone();
+    let entry = EntryRef::parse(entry).expect("a test names an entry");
+    let begun = opus.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let new = NewRun {
+            person,
+            standing: None,
+            origin,
+            entry: &entry,
+            function,
+            input: &object([]),
+            key: None,
+        };
+        of.begin(&tx.athanor(&grant), new)
+    });
+    let begun = begun.await?;
+    let id = begun.id;
+    opus.give_out(begun).await?;
+    Ok(id)
+}
