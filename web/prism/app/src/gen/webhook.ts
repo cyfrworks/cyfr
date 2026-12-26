@@ -16,13 +16,15 @@ export type WebhookCreateAnswer = { created: { path: string; webhook: StandingId
 export interface WebhookDeleteArgs {
   webhook: StandingId;
 }
-export type WebhookDeleteAnswer = { deleted: { webhook: StandingId } };
+export type WebhookDeleteAnswer = { asked: { card: CardId } } | { deleted: { webhook: StandingId } };
 
 /** What other services start for you by sending to an address. */
 export interface WebhookListArgs {
   after?: StandingId;
 }
 export type WebhookListAnswer = { webhooks: { next?: StandingId; webhooks: Array<Webhook> } };
+
+export type CardId = string;
 
 export type Entry = string;
 
@@ -114,3 +116,19 @@ export const operations = {
 } as const;
 
 export const streams = {} as const;
+
+/** What your Aqua may do of `webhook`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "webhook.delete": {
+    "approval": "once_only",
+    "effect": "destructive",
+    "summary": "End a webhook for good.",
+    "title": "End this webhook"
+  },
+  "webhook.list": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "What other services start for you by sending to an address.",
+    "title": "Webhooks"
+  }
+} as const;

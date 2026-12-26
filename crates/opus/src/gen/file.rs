@@ -46,7 +46,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
             requestable: false,
@@ -54,8 +55,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
                 kind: "offer",
@@ -110,7 +109,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
             requestable: false,
@@ -118,8 +118,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
                 kind: "offer",
@@ -170,6 +168,8 @@ pub mod file {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum FileDeleteAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "deleted")]
         Deleted { files: u64 },
     }
@@ -186,7 +186,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Destructive,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::OnceOnly),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -194,8 +195,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -265,7 +264,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -273,8 +273,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: None,
             labels: &[("after", "After"), ("folder", "Folder")],
             title: "Files",
@@ -310,6 +308,8 @@ pub mod file {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum FileMoveAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "moved")]
         Moved { files: u64, to: String },
     }
@@ -326,7 +326,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -334,8 +335,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -397,7 +396,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
             requestable: false,
@@ -405,8 +405,6 @@ pub mod file {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
             title: "Offer these files",
@@ -476,7 +474,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
             requestable: false,
@@ -484,8 +483,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
             title: "Offered files",
@@ -559,7 +556,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -567,8 +565,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -623,7 +619,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
             requestable: false,
@@ -631,8 +628,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
                 kind: "offer",
@@ -699,6 +694,8 @@ pub mod file {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum FileWriteAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "changed")]
         Changed { revision: u64, size: u64 },
         #[serde(rename = "written")]
@@ -717,7 +714,8 @@ pub mod file {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -725,8 +723,6 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",

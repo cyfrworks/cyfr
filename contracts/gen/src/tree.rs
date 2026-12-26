@@ -144,7 +144,7 @@ mod tests {
         }
     }
 
-    const PATH: &str = "contracts/generated/mcp/message.json";
+    const PATH: &str = "contracts/generated/conformance/message.json";
 
     #[test]
     fn write_and_drift_agree() {

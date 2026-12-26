@@ -8,7 +8,7 @@ export interface BuildCompileArgs {
   entry: Entry;
   libraries?: Array<Entry>;
 }
-export type BuildCompileAnswer = { build: Build };
+export type BuildCompileAnswer = { asked: { card: CardId } } | { build: Build };
 
 /** What this CYFR can build with. */
 export type BuildToolchainsArgs = Record<string, never>;
@@ -28,6 +28,8 @@ export interface Build {
 }
 
 export type BuildId = string;
+
+export type CardId = string;
 
 export type Entry = string;
 
@@ -78,3 +80,25 @@ export const operations = {
 } as const;
 
 export const streams = {} as const;
+
+/** What your Aqua may do of `build`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "build.compile": {
+    "approval": "scoped",
+    "effect": "execute",
+    "summary": "Build a version of an entry from its source.",
+    "title": "Build this"
+  },
+  "build.toolchains": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "What this CYFR can build with.",
+    "title": "Toolchains"
+  },
+  "build.validate": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "Whether an entry's source can be built.",
+    "title": "Check this source"
+  }
+} as const;

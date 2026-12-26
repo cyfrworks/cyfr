@@ -5,10 +5,9 @@
 //! started before still goes on.
 
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WallTime};
-use prima::op::Effect;
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
-use sanctum::{Admitted, Ceiling, Repeat};
+use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -214,11 +213,10 @@ impl Schedules<'_> {
                 }
                 None => {
                     triggers::has_room(&rows)?;
-                    let id = opus.sanctum.standings().mint(
-                        tx,
-                        &grant,
-                        ceiling(StandingKind::Schedule),
-                    )?;
+                    let id = opus
+                        .sanctum
+                        .standings()
+                        .mint(tx, &grant, StandingKind::Schedule)?;
                     let (named, key) = (id.to_string(), op.key().map(keyed));
                     let [title, due, starts, entry] = said;
                     let first = [
@@ -325,10 +323,4 @@ impl Schedules<'_> {
         });
         ended.await
     }
-}
-
-/// The most a trigger's standing does: it calls no operation by name.
-pub(crate) const fn ceiling(kind: StandingKind) -> Ceiling {
-    let effects = Vec::<Effect>::new();
-    Ceiling { kind, effects }
 }

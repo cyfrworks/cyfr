@@ -590,13 +590,9 @@ async fn kept(core: &Arc<Core>, person: PersonId, reading: Reading) -> Result<Re
 }
 
 /// What a person is reached by from outside, whatever address they are at
-/// themselves: a key, a chat and a webhook. A schedule and a feed act from
-/// the home itself.
-const FROM_OUTSIDE: [StandingKind; 3] = [
-    StandingKind::Key,
-    StandingKind::Channel,
-    StandingKind::Webhook,
-];
+/// themselves: a chat and a webhook. A schedule and a feed act from the home
+/// itself.
+const FROM_OUTSIDE: [StandingKind; 2] = [StandingKind::Channel, StandingKind::Webhook];
 
 /// Refuses what waits of `person`'s until their account is read again:
 /// all of it, or what acts by a standing `via` which they are reached from

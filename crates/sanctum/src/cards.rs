@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Lane, ReserveState, Tx, WriteTx};
+use arca::{Access, AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
@@ -26,7 +26,6 @@ use prima::{
     Operation, PersonId, Reason, Refusal, Stage, StandingId,
 };
 
-use crate::authority::StandingKind;
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
 use crate::gate::Admission;
@@ -72,6 +71,14 @@ pub enum LineKind {
         /// standing answer is for.
         declared: String,
     },
+    /// A file or a folder of a person's that a turn is about to have
+    /// somewhere else. Each of the two places is written by it.
+    Move {
+        path: String,
+        to: String,
+        /// The path that covers each, which is what a standing answer is for.
+        declared: [String; 2],
+    },
     /// A field of the credential of the manifest's `need`, shown to the
     /// code that asks: to this one attempt of its run.
     Secret {
@@ -87,15 +94,29 @@ pub enum LineKind {
         summary: String,
         payload: String,
     },
-    /// A tool a turn is about to use: one of an outside server's, or of the
-    /// home's own where it names none.
-    Tool {
-        server: Option<String>,
-        tool: String,
+    /// A tool of an outside server's.
+    Tool { server: String, tool: String },
+    /// What a turn is about to have one of the home's own operations do, one
+    /// whose catalog file has its person asked.
+    Operation {
+        operation: OpName,
+        /// What it is done to, in one spelling, which is what a standing
+        /// answer is for.
+        on: String,
+        registry: Option<Registry>,
     },
     /// What a run or a turn is about to say where others read, which drew
     /// on what some of them could not have read.
     Aloud { widening: Widening },
+}
+
+/// A registry something is asked of or given to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registry {
+    /// In one spelling.
+    pub address: String,
+    /// What its person keeps for it, which goes with every request.
+    pub credential: EntryId,
 }
 
 /// What is done to a path of storage.
@@ -543,6 +564,15 @@ impl Cards {
         Self { core }
     }
 
+    /// The same, for a transaction to take along.
+    pub(crate) fn again(&self) -> Self {
+        Self::new(self.core.clone())
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.core.store
+    }
+
     /// Decides a guarded call: by a standing answer, by what was already
     /// answered to this very question, or by raising a card in `tx`.
     pub fn check(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
@@ -658,16 +688,15 @@ impl Cards {
         self.core.judge.leave(&self.core, tx, card)
     }
 
-    /// What a person's own pull or push of a release allows: one request to
-    /// a registry with the credential they keep for it, if the right their
-    /// call was admitted by still stands in `tx`. Nobody is asked, since
-    /// they are the one who acts: the call is theirs, made by themselves in
-    /// a session or by a device, or by a key of their own, and the
-    /// credential is one of their own athanor. Whatever else acts for them
-    /// is refused here: a paired chat, which answers cards and is handed
-    /// no credential, and a run or a turn, which acts by itself and asks on
-    /// a line like any other. Nothing else is taken for the call, so nobody
-    /// who entered an athanor another way is allowed by this:
+    /// What a pull or a push of a release allows: one request to a registry
+    /// with the credential its person keeps for it, if the right the call was
+    /// admitted by still stands in `tx`. The call is their own, made by
+    /// themselves in a session or by a device, or a turn's that they let do
+    /// this with this very credential (`Cards::turn`). The credential is one
+    /// of their own athanor. Whatever else acts for them is refused here: a
+    /// chat, which answers cards and is handed no credential, and a run,
+    /// which asks on a line of its own. Nothing else is taken for the call,
+    /// so nobody who entered an athanor another way is allowed by this:
     ///
     /// ```compile_fail,E0308
     /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
@@ -696,12 +725,11 @@ impl Cards {
         let owner = call.enter(tx)?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
         let theirs = match call.actor() {
-            Actor::Person(_) => true,
-            // Of the standings, a key alone makes its person's own calls.
-            Actor::Standing { id, .. } => judge.hold(&rows, id)?.1.kind == StandingKind::Key,
-            Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => false,
+            Actor::Person(_) => call.execution().is_none(),
+            Actor::Turn { .. } => call.goes_with(entry),
+            Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
         };
-        if !theirs || call.execution().is_some() || owner.access() != Access::Own {
+        if !theirs || owner.access() != Access::Own {
             return Err(NOT_ITS_PERSON);
         }
         judge.registry(&self.core, &rows, owner.athanor(), entry)

@@ -13,7 +13,6 @@ use arca::{
 };
 use prima::chat::Platform;
 use prima::digest::Digest;
-use prima::op::Effect;
 use prima::teller::{Envelope, Held};
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, RestoreId, ScopeId,
@@ -26,10 +25,10 @@ use crate::authority::StandingKind;
 use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, ApiKeyRow, AthanorRow, AthanorState, Audience, CardEvent, CardKind, CardRow,
-    CardState, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow,
-    EntryRow, EntryState, FrameRow, Kept, Paused, PendingCode, PendingGrant, PersonRow, RateRow,
-    SeatRow, SessionRow, SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
+    AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
+    CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
+    DoorRow, EntryRow, EntryState, FrameRow, Kept, Paused, PendingCode, PendingGrant, PersonRow,
+    RateRow, SeatRow, SessionRow, SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
     StandingState, Subject, ThreadKind, ThreadState,
 };
 
@@ -48,7 +47,6 @@ arca::domain! {
         sanctum_sessions: Security,
         sanctum_devices: Security,
         sanctum_standings: Security,
-        sanctum_api_keys: Security,
         sanctum_channels: Security,
         sanctum_vault_entries: Security,
         sanctum_vault_envelopes: Security,
@@ -92,7 +90,6 @@ arca::statements! { SanctumTables;
     PURGE_SHARES = delete sanctum_shares where "athanor_id = :athanor_id";
     PURGE_ENVELOPES = delete sanctum_vault_envelopes where "athanor_id = :athanor_id";
     PURGE_ENTRIES = delete sanctum_vault_entries where "athanor_id = :athanor_id";
-    PURGE_API_KEYS = delete sanctum_api_keys where "athanor_id = :athanor_id";
     PURGE_CHANNELS = delete sanctum_channels where "athanor_id = :athanor_id";
     PURGE_STANDINGS = delete sanctum_standings where "athanor_id = :athanor_id";
     PURGE_FRAMES = delete sanctum_frames where "athanor_id = :athanor_id";
@@ -139,20 +136,18 @@ arca::statements! { SanctumTables;
     ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, certificate, signing_kid, state, at);
     SET_DEVICE = update sanctum_devices set "name = :name, certificate = :certificate, signing_kid = :signing_kid, state = :state, at = :at" where "device_kid = :device_kid";
 
-    STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, ceiling, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
-    STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, ceiling, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
-    ADD_STANDING = insert sanctum_standings (standing_id, athanor_id, kind, state, reason, ceiling, signing_entry, security_rev, made_at);
+    STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
+    STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
+    ADD_STANDING = insert sanctum_standings (standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at);
     SET_STANDING = update sanctum_standings set "state = :state, reason = :reason, signing_entry = :signing_entry, security_rev = :security_rev" where "standing_id = :standing_id";
 
-    API_KEY = query "SELECT standing_id, athanor_id, token_hash, label FROM sanctum_api_keys WHERE standing_id = :standing_id";
-    API_KEY_BY = query "SELECT standing_id, athanor_id, token_hash, label FROM sanctum_api_keys WHERE token_hash = :token_hash";
-    API_KEYS_OF = query "SELECT standing_id, athanor_id, token_hash, label FROM sanctum_api_keys WHERE athanor_id = :athanor_id ORDER BY standing_id";
-    ADD_API_KEY = insert sanctum_api_keys (standing_id, athanor_id, token_hash, label);
 
-    CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE standing_id = :standing_id";
-    CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels ORDER BY standing_id";
-    CHANNELS_AFTER = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE athanor_id = :athanor_id AND standing_id > :after ORDER BY standing_id LIMIT 101";
-    ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries);
+    CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE standing_id = :standing_id";
+    CHANNEL_BY = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE token_hash = :token_hash";
+    CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE platform IS NOT NULL ORDER BY standing_id";
+    CHANNELS_AFTER = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE athanor_id = :athanor_id AND standing_id > :after ORDER BY standing_id LIMIT 101";
+    CHANNELS_BY_TOKEN = query "SELECT count(*) AS count FROM sanctum_channels c JOIN sanctum_standings s ON s.standing_id = c.standing_id WHERE c.athanor_id = :athanor_id AND c.token_hash IS NOT NULL AND s.state <> 'revoked'";
+    ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
     ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
@@ -400,41 +395,8 @@ fn platform_of(text: &str) -> Result<Platform, ()> {
     }
 }
 
-const fn effect_word(effect: Effect) -> &'static str {
-    match effect {
-        Effect::Read => "read",
-        Effect::Write => "write",
-        Effect::Execute => "execute",
-        Effect::Destructive => "destructive",
-        Effect::External => "external",
-    }
-}
-
-fn effect_of(text: &str) -> Result<Effect, ()> {
-    let all = [
-        Effect::Read,
-        Effect::Write,
-        Effect::Execute,
-        Effect::Destructive,
-        Effect::External,
-    ];
-    let found = all.into_iter().find(|effect| effect_word(*effect) == text);
-    found.ok_or(())
-}
-
-/// The effects a standing may have, as its row keeps them.
-fn ceiling_word(effects: &[Effect]) -> String {
-    let words: Vec<&str> = effects.iter().map(|effect| effect_word(*effect)).collect();
-    words.join(" ")
-}
-
-fn ceiling_of(text: &str) -> Result<Vec<Effect>, ()> {
-    text.split_whitespace().map(effect_of).collect()
-}
-
 const fn standing_kind_word(kind: StandingKind) -> &'static str {
     match kind {
-        StandingKind::Key => "key",
         StandingKind::Channel => "channel",
         StandingKind::Schedule => "schedule",
         StandingKind::Webhook => "webhook",
@@ -687,7 +649,6 @@ impl Record for StandingRow {
             athanor: read.parsed("athanor_id", AthanorId::parse)?,
             kind: read.parsed("kind", from_word)?,
             state,
-            effects: read.parsed("ceiling", ceiling_of)?,
             signing: read.maybe_parsed("signing_entry", EntryId::parse)?,
             rev: read.number("security_rev")?,
             made_at: read.number("made_at")?,
@@ -717,7 +678,6 @@ fn standing(row: &StandingRow) -> Binds {
         ("kind", text(standing_kind_word(row.kind))),
         ("state", text(row.state.word())),
         ("reason", maybe(reason, text)),
-        ("ceiling", text(ceiling_word(&row.effects))),
         ("signing_entry", maybe(row.signing, text)),
         ("security_rev", number(row.rev)),
         ("made_at", number(row.made_at)),
@@ -730,38 +690,61 @@ impl Record for ChannelRow {
             row,
             table: "sanctum_channels",
         };
-        let hash = read.maybe_parsed("code_hash", Digest::parse)?;
-        let expires_at = read.maybe_number("code_expires_at")?;
-        let tries = u32::try_from(read.number("code_tries")?).map_err(|_| corrupt(read.table))?;
-        let code = hash.zip(expires_at).map(|(hash, expires_at)| PendingCode {
-            hash,
-            expires_at,
-            tries,
-        });
+        let label = read.maybe_text("label")?.map(str::to_owned);
+        let token = read.maybe_parsed("token_hash", Digest::parse)?;
+        let by = match label.zip(token) {
+            Some((label, hash)) => Carried::Token { label, hash },
+            None => Carried::Bridge(bridged(&read)?),
+        };
         Ok(Self {
             standing: read.parsed("standing_id", StandingId::parse)?,
             athanor: read.parsed("athanor_id", AthanorId::parse)?,
-            platform: read.parsed("platform", platform_of)?,
-            bot: read.parsed("bot", EntryId::parse)?,
-            chat: read.maybe_text("chat")?.map(str::to_owned),
-            user: read.maybe_text("external_user")?.map(str::to_owned),
-            paired_by: read.maybe_text("paired_by")?.map(str::to_owned),
             allow_once: read.flag("allow_once")?,
-            code,
+            by,
         })
     }
 }
 
+fn bridged(read: &Read<'_, '_>) -> Kept<Bridged> {
+    let hash = read.maybe_parsed("code_hash", Digest::parse)?;
+    let expires_at = read.maybe_number("code_expires_at")?;
+    let tries = u32::try_from(read.number("code_tries")?).map_err(|_| corrupt(read.table))?;
+    let code = hash.zip(expires_at).map(|(hash, expires_at)| PendingCode {
+        hash,
+        expires_at,
+        tries,
+    });
+    Ok(Bridged {
+        platform: read.parsed("platform", platform_of)?,
+        bot: read.parsed("bot", EntryId::parse)?,
+        chat: read.maybe_text("chat")?.map(str::to_owned),
+        user: read.maybe_text("external_user")?.map(str::to_owned),
+        paired_by: read.maybe_text("paired_by")?.map(str::to_owned),
+        code,
+    })
+}
+
 fn channel(row: &ChannelRow) -> Binds {
-    let code = row.code.as_ref();
+    let (bridged, token) = match &row.by {
+        Carried::Bridge(bridged) => (Some(bridged), None),
+        Carried::Token { label, hash } => (None, Some((label, hash))),
+    };
+    let code = bridged.and_then(|it| it.code.as_ref());
+    let said = |of: fn(&Bridged) -> &Option<String>| {
+        let said = bridged.and_then(|bridged| of(bridged).as_ref());
+        maybe(said, text)
+    };
     Binds(vec![
         ("standing_id", text(row.standing)),
         ("athanor_id", text(row.athanor)),
-        ("platform", text(platform_word(row.platform))),
-        ("bot", text(row.bot)),
-        ("chat", maybe(row.chat.as_ref(), text)),
-        ("external_user", maybe(row.user.as_ref(), text)),
-        ("paired_by", maybe(row.paired_by.as_ref(), text)),
+        (
+            "platform",
+            maybe(bridged.map(|it| platform_word(it.platform)), text),
+        ),
+        ("bot", maybe(bridged.map(|it| it.bot), text)),
+        ("chat", said(|it| &it.chat)),
+        ("external_user", said(|it| &it.user)),
+        ("paired_by", said(|it| &it.paired_by)),
         ("allow_once", flag(row.allow_once)),
         ("code_hash", maybe(code.map(|code| code.hash), text)),
         (
@@ -772,6 +755,8 @@ fn channel(row: &ChannelRow) -> Binds {
             "code_tries",
             number(code.map_or(0, |code| u64::from(code.tries))),
         ),
+        ("label", maybe(token.map(|(label, _)| label), text)),
+        ("token_hash", maybe(token.map(|(_, hash)| hash), text)),
     ])
 }
 
@@ -1246,21 +1231,6 @@ fn device(row: &DeviceRow) -> Binds {
     ])
 }
 
-impl Record for ApiKeyRow {
-    fn read(row: &Row<'_>) -> Kept<Self> {
-        let read = Read {
-            row,
-            table: "sanctum_api_keys",
-        };
-        Ok(Self {
-            standing: read.parsed("standing_id", StandingId::parse)?,
-            athanor: read.parsed("athanor_id", AthanorId::parse)?,
-            token: read.parsed("token_hash", Digest::parse)?,
-            label: read.text("label")?.to_owned(),
-        })
-    }
-}
-
 impl Record for ShareRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -1619,24 +1589,23 @@ impl Rows<'_, '_> {
         self.many(STANDINGS_OF, Binds(vec![("athanor_id", text(athanor))]))
     }
 
-    pub(crate) fn api_key(&self, standing: StandingId) -> Kept<Option<ApiKeyRow>> {
-        self.one(API_KEY, Binds(vec![("standing_id", text(standing))]))
-    }
-
-    /// The key whose token hashes to `token`.
-    pub(crate) fn api_key_by(&self, token: &Digest) -> Kept<Option<ApiKeyRow>> {
-        self.one(API_KEY_BY, Binds(vec![("token_hash", text(token))]))
-    }
-
-    /// Every key of `athanor`'s, in the order they were made.
-    pub(crate) fn api_keys_of(&self, athanor: AthanorId) -> Kept<Vec<ApiKeyRow>> {
-        self.many(API_KEYS_OF, Binds(vec![("athanor_id", text(athanor))]))
-    }
-
     pub(crate) fn channel(&self, standing: StandingId) -> Kept<Option<ChannelRow>> {
         self.one(CHANNEL, Binds(vec![("standing_id", text(standing))]))
     }
 
+    /// The chat whose token hashes to `token`.
+    pub(crate) fn channel_by(&self, token: &Digest) -> Kept<Option<ChannelRow>> {
+        self.one(CHANNEL_BY, Binds(vec![("token_hash", text(token))]))
+    }
+
+    /// How many chats of `athanor`'s call with a token and have not ended.
+    pub(crate) fn channels_by_token(&self, athanor: AthanorId) -> Kept<usize> {
+        let binds = Binds(vec![("athanor_id", text(athanor))]);
+        let held: Option<Counted<COUNT>> = self.one(CHANNELS_BY_TOKEN, binds)?;
+        Ok(held.map_or(0, |held| usize::try_from(held.0).unwrap_or(usize::MAX)))
+    }
+
+    /// Every chat a bridge of this home's carries or carried.
     pub(crate) fn channels(&self) -> Kept<Vec<ChannelRow>> {
         self.many(CHANNELS, Binds(Vec::new()))
     }
@@ -1959,7 +1928,6 @@ impl RowsMut<'_, '_> {
             PURGE_SHARES,
             PURGE_ENVELOPES,
             PURGE_ENTRIES,
-            PURGE_API_KEYS,
             PURGE_CHANNELS,
             PURGE_STANDINGS,
             PURGE_FRAMES,
@@ -2044,16 +2012,6 @@ impl RowsMut<'_, '_> {
             "at",
         ];
         self.run(SET_DEVICE, device(row).only(&names))
-    }
-
-    pub(crate) fn add_api_key(&self, row: &ApiKeyRow) -> Kept<()> {
-        let binds = Binds(vec![
-            ("standing_id", text(row.standing)),
-            ("athanor_id", text(row.athanor)),
-            ("token_hash", text(row.token)),
-            ("label", text(&row.label)),
-        ]);
-        self.run(ADD_API_KEY, binds)
     }
 
     pub(crate) fn add_share(&self, row: &ShareRow) -> Kept<()> {

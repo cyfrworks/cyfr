@@ -10,12 +10,12 @@ use prima::teller::OauthBinding;
 use prima::{FrameId, json};
 
 use super::*;
-use crate::authority::{self, StandingKind};
+use crate::authority::StandingKind;
 use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, ApiKeyRow, AskedGrant, AthanorRow, Audience, CardEvent, CardKind, CardRow,
-    CardState, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
+    AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
+    Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
     EntryState, FrameRow, Kept, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow, SessionRow,
     SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject, ThreadKind,
     ThreadState,
@@ -89,7 +89,6 @@ fn new_standing(
         athanor,
         kind,
         state,
-        effects: authority::tables().effects(kind),
         signing: None,
         rev: 2,
         made_at: 2,
@@ -329,9 +328,9 @@ fn things(
     let suspended = |why: &str| StandingState::Suspended(why.to_owned());
     let denied = AthanorId::mint(2, [3; 10]);
     for (at, athanor, kind, state) in [
-        (1, mine, StandingKind::Key, StandingState::Active),
-        (2, mine, StandingKind::Key, suspended("paused")),
-        (3, mine, StandingKind::Key, StandingState::Revoked),
+        (1, mine, StandingKind::Channel, StandingState::Active),
+        (2, mine, StandingKind::Channel, suspended("paused")),
+        (3, mine, StandingKind::Channel, StandingState::Revoked),
         (4, mine, StandingKind::Schedule, StandingState::Active),
         (5, mine, StandingKind::Webhook, StandingState::Active),
         (6, mine, StandingKind::Feed, StandingState::Active),
@@ -348,27 +347,33 @@ fn things(
         row.signing = (kind == StandingKind::Webhook).then_some(key.id);
         rows.add_standing(&row)?;
         match kind {
-            StandingKind::Key => rows.add_api_key(&ApiKeyRow {
+            // The first three call with a token of their own.
+            StandingKind::Channel if at <= 3 => rows.add_channel(&ChannelRow {
                 standing: row.id,
                 athanor,
-                token: digest(&format!("key {at}")),
-                label: format!("Key {at}"),
+                allow_once: true,
+                by: Carried::Token {
+                    label: format!("Chat app {at}"),
+                    hash: digest(&format!("token {at}")),
+                },
             })?,
             StandingKind::Channel => {
                 let paired = row.state == StandingState::Active;
                 rows.add_channel(&ChannelRow {
                     standing: row.id,
                     athanor,
-                    platform: Platform::Telegram,
-                    bot: chat.id,
-                    chat: paired.then(|| "chat-7".to_owned()),
-                    user: paired.then(|| "user-7".to_owned()),
-                    paired_by: paired.then(|| "message-7".to_owned()),
                     allow_once: paired,
-                    code: (!paired).then(|| PendingCode {
-                        hash: digest("a code"),
-                        expires_at: 1 << 50,
-                        tries: 2,
+                    by: Carried::Bridge(Bridged {
+                        platform: Platform::Telegram,
+                        bot: chat.id,
+                        chat: paired.then(|| "chat-7".to_owned()),
+                        user: paired.then(|| "user-7".to_owned()),
+                        paired_by: paired.then(|| "message-7".to_owned()),
+                        code: (!paired).then(|| PendingCode {
+                            hash: digest("a code"),
+                            expires_at: 1 << 50,
+                            tries: 2,
+                        }),
                     }),
                 })?;
             }

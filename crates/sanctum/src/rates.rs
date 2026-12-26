@@ -78,8 +78,8 @@ pub(crate) enum Kind {
     Account,
     /// Bringing an invitation.
     Invitation,
-    /// Presenting a key that is none.
-    Key,
+    /// Presenting a chat's token that is none.
+    Token,
     /// Sending a bot a pairing code that is none.
     Pairing,
     /// Calling an operation of this effect.
@@ -93,7 +93,7 @@ impl Kind {
             Self::SignIn => "sign_in",
             Self::Account => "account",
             Self::Invitation => "invitation",
-            Self::Key => "key",
+            Self::Token => "token",
             Self::Pairing => "pairing",
             Self::Call(Effect::Read) => "call_read",
             Self::Call(Effect::Write) => "call_write",
@@ -107,7 +107,7 @@ impl Kind {
     const fn most(self) -> u64 {
         match self {
             Self::Challenge | Self::SignIn => 30,
-            Self::Account | Self::Invitation | Self::Key | Self::Pairing => 20,
+            Self::Account | Self::Invitation | Self::Token | Self::Pairing => 20,
             Self::Call(_) => 120,
         }
     }

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use arca::{
     Access, AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime,
@@ -17,9 +17,10 @@ use prima::json;
 use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, SessionId,
-    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, FrameId, GateRejection, Generation, Ingress,
+    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq,
+    SessionId, SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef,
+    TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -43,7 +44,7 @@ pub enum Caller {
     Anonymous(Ingress),
     /// A session or a device, with its person present.
     Person(PersonCaller),
-    /// What acts for a person who is not there: a key or a paired chat.
+    /// A chat, which acts for a person who is not there.
     Standing(StandingCaller),
     /// An open attempt of a run.
     Run(RunClaim),
@@ -172,7 +173,7 @@ impl Session {
     }
 }
 
-/// A key or a paired chat, as `Standings::key` or `Channels` found it.
+/// A chat, as `Channels` found it.
 #[derive(Clone)]
 pub struct StandingCaller {
     pub(crate) standing: StandingId,
@@ -181,7 +182,7 @@ pub struct StandingCaller {
 }
 
 impl StandingCaller {
-    /// Where a key was presented. None for a chat, whose messages the home
+    /// Where its token was presented. None for a chat whose messages the home
     /// brings itself.
     pub fn ingress(&self) -> Option<Ingress> {
         self.ingress
@@ -310,8 +311,8 @@ impl Caller {
         }
     }
 
-    /// The standing the caller acts by: a key's or a chat's own, or the one that
-    /// started the attempt or the step. None for what a person does, or
+    /// The standing the caller acts by: a chat's own, or the one that started
+    /// the attempt or the step. None for what a person does, or
     /// started, themselves.
     pub fn standing(&self) -> Option<StandingId> {
         match self {
@@ -1136,6 +1137,7 @@ impl Gate {
                 },
                 working,
                 footing: Arc::default(),
+                allowed: Arc::default(),
                 core,
             }),
         })
@@ -1377,6 +1379,9 @@ pub struct Admitted<O: Operation> {
     /// Its row, until its ending is written.
     working: Option<Working>,
     footing: Arc<Footing>,
+    /// What its person let it do, for a turn's: with a credential of theirs,
+    /// if with any.
+    allowed: Arc<OnceLock<Option<EntryId>>>,
     core: Arc<Core>,
 }
 
@@ -1416,6 +1421,25 @@ impl<O: Operation> Admitted<O> {
     /// open in every transaction this enters.
     pub fn execution(&self) -> Option<Execution> {
         self.admission.basis.execution
+    }
+
+    /// Whether a step of a turn called, whose person may have to be asked.
+    pub(crate) fn is_by_a_turn(&self) -> bool {
+        matches!(self.execution(), Some(Execution::Turn { .. }))
+    }
+
+    /// Its person let it do what it asks, from `tx`'s commit on.
+    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<EntryId>) {
+        let allowed = self.allowed.clone();
+        tx.after_commit(move || {
+            // Asked twice in one call, it is one thing it was allowed.
+            let _ = allowed.set(credential);
+        });
+    }
+
+    /// Whether its person let this very call go out with `credential`.
+    pub(crate) fn goes_with(&self, credential: EntryId) -> bool {
+        self.allowed.get() == Some(&Some(credential))
     }
 
     /// The standing the call was made by (`Caller::standing`): a chat's own,
@@ -1466,9 +1490,8 @@ impl<O: Operation> Admitted<O> {
 
     /// Whether the caller administers the home, as `tx` has it, if the right
     /// still stands there: whether what is the home's own is theirs to ask
-    /// for. A key and a chat of an administrator's do not, whatever their
-    /// person may, and neither does a run or a turn that one of them
-    /// started. It says nothing of anyone else, and it is asked again in
+    /// for. A chat of an administrator's does not, whatever its person may,
+    /// and neither does a run or a turn that one started. It says nothing of anyone else, and it is asked again in
     /// each transaction that goes by it.
     pub fn administers<'x>(&self, tx: &impl Tx<'x>) -> Result<bool, Refusal> {
         drop(self.enter(tx)?);

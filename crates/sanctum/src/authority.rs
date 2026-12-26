@@ -11,7 +11,7 @@
 
 use std::sync::OnceLock;
 
-use prima::op::{CallerClass, Effect, Fresh, ScopeClass};
+use prima::op::{CallerClass, Effect, Fresh, ScopeClass, TurnApproval};
 use prima::{OpDecl, Plane, StreamDecl};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -30,19 +30,17 @@ pub enum CallerKind {
     Session,
     /// A person, by a device that signs for them.
     Device,
-    Key,
-    /// A paired chat.
+    /// A chat, by the bridge that carries it or by its token.
     Channel,
     Run,
     Turn,
 }
 
 impl CallerKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Anonymous,
         Self::Session,
         Self::Device,
-        Self::Key,
         Self::Channel,
         Self::Run,
         Self::Turn,
@@ -53,7 +51,6 @@ impl CallerKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StandingKind {
-    Key,
     Channel,
     Schedule,
     Webhook,
@@ -61,13 +58,7 @@ pub enum StandingKind {
 }
 
 impl StandingKind {
-    pub const ALL: [Self; 5] = [
-        Self::Key,
-        Self::Channel,
-        Self::Schedule,
-        Self::Webhook,
-        Self::Feed,
-    ];
+    pub const ALL: [Self; 4] = [Self::Channel, Self::Schedule, Self::Webhook, Self::Feed];
 }
 
 /// From where a card is answered.
@@ -76,22 +67,22 @@ impl StandingKind {
 pub enum Surface {
     /// Prism's kernel or the CYFR app, with the card's person there.
     Kernel,
-    /// A paired chat.
+    /// A chat.
     Channel,
-    /// A key, as the `cyfr` command line calls with one.
-    Key,
 }
 
 impl Surface {
-    pub const ALL: [Self; 3] = [Self::Kernel, Self::Channel, Self::Key];
+    pub const ALL: [Self; 2] = [Self::Kernel, Self::Channel];
 }
 
 /// A card, as it is answered: a line that discloses a secret is answered as
-/// no other line is.
+/// no other line is, and one that is asked about each time is never allowed
+/// for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Card {
     Line,
+    LineOnce,
     LineSecret,
     Ask,
     FrameRequest,
@@ -100,8 +91,9 @@ pub enum Card {
 }
 
 impl Card {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Line,
+        Self::LineOnce,
         Self::LineSecret,
         Self::Ask,
         Self::FrameRequest,
@@ -118,17 +110,19 @@ pub enum LineName {
     Ask,
     Credential,
     Http,
+    Operation,
     Secret,
     Storage,
     Tool,
 }
 
 impl LineName {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Aloud,
         Self::Ask,
         Self::Credential,
         Self::Http,
+        Self::Operation,
         Self::Secret,
         Self::Storage,
         Self::Tool,
@@ -172,36 +166,29 @@ struct CallerRow {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Whatever {
-    Any,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Names {
-    /// Whatever the standing's effects allow.
-    Any(Whatever),
-    These(Vec<String>),
-}
-
-impl Names {
-    fn hold(&self, name: &str) -> bool {
-        match self {
-            Self::Any(_) => true,
-            Self::These(names) => names.iter().any(|held| held == name),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CeilingRow {
     standing: StandingKind,
-    operations: Names,
-    streams: Names,
+    operations: Vec<String>,
+    streams: Vec<String>,
     effects: Vec<String>,
     home: bool,
+}
+
+/// What of a line is allowed once at a time and never for good.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum OnceOnly {
+    /// What is done, by its word.
+    These(Vec<String>),
+    Declared(Declared),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Declared {
+    /// Each operation's own declaration says it.
+    TurnApproval,
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,6 +196,7 @@ struct CeilingRow {
 struct LineRow {
     line: LineName,
     card: Card,
+    once_only: OnceOnly,
     #[serde(rename = "standing_answer")]
     _standing_answer: IgnoredAny,
     any_caller: Option<String>,
@@ -317,11 +305,15 @@ pub fn tables() -> &'static Tables {
     })
 }
 
+fn holds(names: &[String], name: &str) -> bool {
+    names.iter().any(|held| held == name)
+}
+
 const fn class_word(class: CallerClass) -> &'static str {
     match class {
         CallerClass::Anonymous => "anonymous",
         CallerClass::Person => "person",
-        CallerClass::Key => "key",
+        CallerClass::Channel => "channel",
         CallerClass::Any => "any",
     }
 }
@@ -343,15 +335,6 @@ const fn plane_word(plane: Plane) -> &'static str {
         Plane::Turn => "turn",
     }
 }
-
-/// Every effect an operation declares.
-pub const EFFECTS: [Effect; 5] = [
-    Effect::Read,
-    Effect::Write,
-    Effect::Execute,
-    Effect::Destructive,
-    Effect::External,
-];
 
 /// What is so when a card is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -398,29 +381,25 @@ impl Tables {
         self.caller(kind)?.surface
     }
 
-    /// May: whether a standing of `kind` that holds `effects` may call the
-    /// operation `decl`. A key holds the effects it was made with, and any
-    /// other standing those of its ceiling.
-    pub fn may_call(&self, kind: StandingKind, effects: &[Effect], decl: &OpDecl) -> bool {
+    /// May: whether a standing of `kind` may call the operation `decl`.
+    pub fn may_call(&self, kind: StandingKind, decl: &OpDecl) -> bool {
         let Some(ceiling) = self.ceiling(kind) else {
             return false;
         };
         let word = effect_word(decl.effect);
-        ceiling.operations.hold(decl.name.as_str())
-            && ceiling.effects.iter().any(|held| held == word)
-            && effects.contains(&decl.effect)
+        holds(&ceiling.operations, decl.name.as_str())
+            && holds(&ceiling.effects, word)
             && (ceiling.home || decl.scope != ScopeClass::Home)
     }
 
     /// The same of a stream, which reads.
-    pub fn may_read(&self, kind: StandingKind, effects: &[Effect], decl: &StreamDecl) -> bool {
+    pub fn may_read(&self, kind: StandingKind, decl: &StreamDecl) -> bool {
         let Some(ceiling) = self.ceiling(kind) else {
             return false;
         };
         let word = effect_word(Effect::Read);
-        ceiling.streams.hold(decl.name.as_str())
-            && ceiling.effects.iter().any(|held| held == word)
-            && effects.contains(&Effect::Read)
+        holds(&ceiling.streams, decl.name.as_str())
+            && holds(&ceiling.effects, word)
             && (ceiling.home || decl.scope != ScopeClass::Home)
     }
 
@@ -430,19 +409,23 @@ impl Tables {
         self.ceiling(kind).is_some_and(|ceiling| ceiling.home)
     }
 
-    /// The most effects a standing of `kind` may hold.
-    pub fn effects(&self, kind: StandingKind) -> Vec<Effect> {
-        let held = self.ceiling(kind).map(|row| &row.effects);
-        let holds = |effect: &Effect| {
-            held.is_some_and(|held| held.iter().any(|word| word == effect_word(*effect)))
-        };
-        EFFECTS.into_iter().filter(holds).collect()
-    }
-
-    /// The card a guarded call of `line` is asked on.
-    pub fn card_of(&self, line: LineName) -> Option<Card> {
+    /// The card a guarded call of `line` is asked on, where `what` of it is
+    /// done: an act of storage by its word. `approval` is what the operation
+    /// a line is about declares.
+    pub fn card_of(
+        &self,
+        line: LineName,
+        what: &str,
+        approval: Option<TurnApproval>,
+    ) -> Option<Card> {
         let mut rows = self.lines.iter();
-        rows.find(|row| row.line == line).map(|row| row.card)
+        let row = rows.find(|row| row.line == line)?;
+        let each_time = match &row.once_only {
+            OnceOnly::These(these) => holds(these, what),
+            // One that nobody declares is asked about as strictly as any.
+            OnceOnly::Declared(Declared::TurnApproval) => approval != Some(TurnApproval::Scoped),
+        };
+        Some(if each_time { Card::LineOnce } else { row.card })
     }
 
     /// The row a standing answer to `line` that covers any caller is signed

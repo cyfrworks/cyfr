@@ -329,9 +329,7 @@ impl Home {
         let placed = self.store().write(Lane::Normal, move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
             let rows = tx.athanor(&grant);
-            let id = sanctum
-                .standings()
-                .mint(tx, &grant, schedules::ceiling(kind))?;
+            let id = sanctum.standings().mint(tx, &grant, kind)?;
             let (named, starts) = (id.to_string(), starts.to_string());
             let (when, bound) = (every_minute().to_string(), bound().to_string());
             let entry = if starts.contains(HTTP) {

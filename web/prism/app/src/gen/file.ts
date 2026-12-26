@@ -23,7 +23,7 @@ export interface FileDeleteArgs {
   path: Path;
   seen?: Revision;
 }
-export type FileDeleteAnswer = { deleted: { files: Count } };
+export type FileDeleteAnswer = { asked: { card: CardId } } | { deleted: { files: Count } };
 
 /** What is in a folder of your files. */
 export interface FileListArgs {
@@ -37,7 +37,7 @@ export interface FileMoveArgs {
   path: Path;
   to: Path;
 }
-export type FileMoveAnswer = { moved: { files: Count; to: Path } };
+export type FileMoveAnswer = { asked: { card: CardId } } | { moved: { files: Count; to: Path } };
 
 /** Offer copies of files of yours to someone in a shared thread. */
 export interface FileOfferArgs {
@@ -75,7 +75,7 @@ export interface FileWriteArgs {
   path: Path;
   seen?: Revision;
 }
-export type FileWriteAnswer = { changed: { revision: Revision; size: Bytes } } | { written: { revision: Revision; size: Bytes } };
+export type FileWriteAnswer = { asked: { card: CardId } } | { changed: { revision: Revision; size: Bytes } } | { written: { revision: Revision; size: Bytes } };
 
 export type Bytes = number;
 
@@ -259,3 +259,55 @@ export const operations = {
 } as const;
 
 export const streams = {} as const;
+
+/** What your Aqua may do of `file`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "file.delete": {
+    "approval": "once_only",
+    "effect": "destructive",
+    "summary": "Delete a file or a folder of yours.",
+    "title": "Delete this"
+  },
+  "file.list": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "What is in a folder of your files.",
+    "title": "Files"
+  },
+  "file.move": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Move or rename a file or a folder of yours.",
+    "title": "Move this"
+  },
+  "file.offer": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Offer copies of files of yours to someone in a shared thread.",
+    "title": "Offer these files"
+  },
+  "file.offers": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "The files offered to you and by you in a shared thread.",
+    "title": "Offered files"
+  },
+  "file.read": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "A file of yours, a piece at a time.",
+    "title": "File"
+  },
+  "file.withdraw": {
+    "approval": "none",
+    "effect": "write",
+    "summary": "Take back files you offered.",
+    "title": "Take these back"
+  },
+  "file.write": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Write a file of yours.",
+    "title": "Write this file"
+  }
+} as const;

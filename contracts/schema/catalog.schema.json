@@ -54,7 +54,11 @@
       "uniqueItems": true,
       "items": { "enum": ["external", "run", "turn"] }
     },
-    "Caller": { "enum": ["anonymous", "person", "key", "any"] },
+    "Caller": { "enum": ["anonymous", "person", "channel", "any"] },
+    "TurnApproval": {
+      "description": "What a turn's person is asked before it does this for them: nothing, a card that may be allowed once or for good within what the card says, or a card that is allowed once at a time and never for good. It is said of every operation a turn may call, and of no other.",
+      "enum": ["none", "scoped", "once_only"]
+    },
     "Scope": { "enum": ["athanor", "shared", "thread", "home", "none"] },
     "Fresh": {
       "description": "The confirmation table: each change that needs its person's signature, by the word its record names it with. No home turns a row off.",
@@ -92,12 +96,22 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["summary", "effect", "planes", "caller", "scope", "replay", "args", "answers", "words"],
-      "if": { "properties": { "planes": { "contains": { "const": "external" } } } },
-      "then": { "required": ["kernel_only"] },
+      "allOf": [
+        {
+          "if": { "properties": { "planes": { "contains": { "const": "external" } } } },
+          "then": { "required": ["kernel_only"] }
+        },
+        {
+          "if": { "properties": { "planes": { "contains": { "const": "turn" } } } },
+          "then": { "required": ["turn_approval"] },
+          "else": { "properties": { "turn_approval": false } }
+        }
+      ],
       "properties": {
         "summary": { "$ref": "#/$defs/Text" },
         "effect": { "enum": ["read", "write", "execute", "destructive", "external"] },
         "planes": { "$ref": "#/$defs/Planes" },
+        "turn_approval": { "$ref": "#/$defs/TurnApproval" },
         "caller": { "$ref": "#/$defs/Caller" },
         "scope": { "$ref": "#/$defs/Scope" },
         "kernel_only": { "type": "boolean" },
@@ -106,8 +120,6 @@
         "replay": { "enum": ["safe", "keyed", "never"] },
         "reduces_authority": { "enum": [true, false, "by_card", "by_arguments"], "default": false },
         "recorded": { "type": "boolean", "default": true },
-        "cli": { "type": "boolean", "default": false },
-        "mcp": { "type": "boolean", "default": false },
         "resource": {
           "type": "object",
           "additionalProperties": false,
@@ -436,7 +448,7 @@
             "additionalProperties": false,
             "required": ["kind", "plane", "classes", "standing", "surface"],
             "properties": {
-              "kind": { "enum": ["anonymous", "session", "device", "key", "channel", "run", "turn"] },
+              "kind": { "enum": ["anonymous", "session", "device", "channel", "run", "turn"] },
               "plane": { "enum": ["external", "run", "turn"] },
               "classes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Caller" } },
               "standing": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/StandingKind" }] },
@@ -473,8 +485,8 @@
             "required": ["standing", "operations", "streams", "effects", "home"],
             "properties": {
               "standing": { "$ref": "#/$defs/StandingKind" },
-              "operations": { "$ref": "#/$defs/NamesOrAny" },
-              "streams": { "$ref": "#/$defs/NamesOrAny" },
+              "operations": { "$ref": "#/$defs/Names" },
+              "streams": { "$ref": "#/$defs/Names" },
               "effects": {
                 "type": "array",
                 "uniqueItems": true,
@@ -505,10 +517,16 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["line", "card", "standing_answer", "any_caller"],
+            "required": ["line", "card", "once_only", "standing_answer", "any_caller"],
             "properties": {
-              "line": { "enum": ["aloud", "ask", "credential", "http", "secret", "storage", "tool"] },
+              "line": { "enum": ["aloud", "ask", "credential", "http", "operation", "secret", "storage", "tool"] },
               "card": { "$ref": "#/$defs/Card" },
+              "once_only": {
+                "anyOf": [
+                  { "const": "turn_approval" },
+                  { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } }
+                ]
+              },
               "standing_answer": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
               "any_caller": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Fresh" }] }
             }
@@ -528,7 +546,7 @@
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
-                "items": { "enum": ["sanctum", "opus", "aqua", "emissary"] }
+                "items": { "enum": ["sanctum", "compendium", "opus", "aqua", "emissary"] }
               }
             }
           }
@@ -635,13 +653,11 @@
         }
       }
     },
-    "StandingKind": { "enum": ["key", "channel", "schedule", "webhook", "feed"] },
-    "Surface": { "enum": ["kernel", "channel", "key"] },
-    "Card": { "enum": ["line", "line_secret", "ask", "frame_request", "fresh_confirmation", "restore_checklist"] },
+    "StandingKind": { "enum": ["channel", "schedule", "webhook", "feed"] },
+    "Surface": { "enum": ["kernel", "channel"] },
+    "Card": { "enum": ["line", "line_once", "line_secret", "ask", "frame_request", "fresh_confirmation", "restore_checklist"] },
     "Verdict": { "enum": ["deny", "allow_once", "allow_always", "approve", "cancel", "sign", "dismiss"] },
-    "NamesOrAny": {
-      "anyOf": [{ "const": "any" }, { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } }]
-    },
+    "Names": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } },
     "States": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
     "Moves": {
       "type": "array",
@@ -672,8 +688,8 @@
         "$comment": { "type": "string" },
         "doors": {
           "type": "array",
-          "minItems": 3,
-          "maxItems": 3,
+          "minItems": 2,
+          "maxItems": 2,
           "items": {
             "type": "object",
             "additionalProperties": false,

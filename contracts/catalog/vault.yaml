@@ -17,8 +17,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: false
-    mcp: false
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       intake:
@@ -48,8 +46,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: entry, kind: vault_entry }
     args:
       type: object
@@ -106,8 +102,6 @@ operations:
     replay: never
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: entry, kind: vault_entry }
     args:
       type: object
@@ -158,8 +152,6 @@ operations:
     replay: safe
     reduces_authority: by_arguments
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: entry, kind: vault_entry }
     args:
       type: object
@@ -188,15 +180,13 @@ operations:
     summary: End a credential for good.
     effect: destructive
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: vault_entry }
     args:
       type: object
@@ -221,15 +211,13 @@ operations:
     summary: Your credentials, and where each may be sent.
     effect: read
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false

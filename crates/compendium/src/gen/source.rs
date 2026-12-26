@@ -45,6 +45,8 @@ pub mod source {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum SourceWriteAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "changed")]
         Changed { revision: u64 },
         #[serde(rename = "written")]
@@ -63,7 +65,8 @@ pub mod source {
             owner: "compendium",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -71,8 +74,6 @@ pub mod source {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",

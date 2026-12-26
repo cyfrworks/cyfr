@@ -7,7 +7,7 @@
 export interface ScheduleDeleteArgs {
   schedule: StandingId;
 }
-export type ScheduleDeleteAnswer = { deleted: { schedule: StandingId } };
+export type ScheduleDeleteAnswer = { asked: { card: CardId } } | { deleted: { schedule: StandingId } };
 
 /** What starts at a time for you. */
 export interface ScheduleListArgs {
@@ -24,6 +24,8 @@ export interface ScheduleSetArgs {
   when: When;
 }
 export type ScheduleSetAnswer = { set: { next?: Time; schedule: StandingId } };
+
+export type CardId = string;
 
 export interface Cron {
   expression: string;
@@ -120,3 +122,25 @@ export const operations = {
 } as const;
 
 export const streams = {} as const;
+
+/** What your Aqua may do of `schedule`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "schedule.delete": {
+    "approval": "once_only",
+    "effect": "destructive",
+    "summary": "End a schedule for good.",
+    "title": "End this schedule"
+  },
+  "schedule.list": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "What starts at a time for you.",
+    "title": "Schedules"
+  },
+  "schedule.set": {
+    "approval": "none",
+    "effect": "execute",
+    "summary": "Start something at a time, or change when and what.",
+    "title": "Schedule this"
+  }
+} as const;

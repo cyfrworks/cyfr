@@ -16,7 +16,7 @@ use prima::{
 };
 
 use crate::Core;
-use crate::authority::{self, CallerKind};
+use crate::authority::{self, CallerKind, StandingKind};
 use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
@@ -30,7 +30,7 @@ use crate::people;
 use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
-use crate::standings::{self, Acting, Ceiling};
+use crate::standings::{self, Acting};
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -249,18 +249,18 @@ impl Asked {
     }
 
     /// The kind of caller this is, as `contracts/authority.json` names the
-    /// kinds, and for a standing the most it does: both are its row's. One
-    /// of a kind that calls nothing by name is no caller at all.
-    fn calls_as(&self, rows: &Rows<'_, '_>) -> Result<(CallerKind, Option<Ceiling>), Refusal> {
+    /// kinds, and what standing it is where it is one: both are its row's.
+    /// One of a kind that calls nothing by name is no caller at all.
+    fn calls_as(&self, rows: &Rows<'_, '_>) -> Result<(CallerKind, Option<StandingKind>), Refusal> {
         let kind = match &self.caller {
             Caller::Anonymous(_) => CallerKind::Anonymous,
             Caller::Person(caller) if caller.session().is_some() => CallerKind::Session,
             Caller::Person(_) => CallerKind::Device,
             Caller::Standing(caller) => {
                 let row = rows.standing(caller.standing)?;
-                let ceiling = standings::ceiling_of(&row.ok_or(NOBODY.at(Stage::Whose))?);
-                let kind = standings::caller_of(ceiling.kind).ok_or(NOT_THIS_CALLER)?;
-                return Ok((kind, Some(ceiling)));
+                let standing = row.ok_or(NOBODY.at(Stage::Whose))?.kind;
+                let kind = standings::caller_of(standing).ok_or(NOT_THIS_CALLER)?;
+                return Ok((kind, Some(standing)));
             }
             Caller::Run(_) => CallerKind::Run,
             Caller::Turn(_) => CallerKind::Turn,
@@ -275,7 +275,7 @@ impl Asked {
         // An attempt and a step act as their person, for as long as the
         // standing that started them does. That they are open is the Gate's
         // own to hold them to.
-        let (tables, (kind, ceiling)) = (authority::tables(), self.calls_as(&rows)?);
+        let (tables, (kind, standing)) = (authority::tables(), self.calls_as(&rows)?);
         if !tables.admits(kind, self.class) {
             let nobody = matches!(self.caller, Caller::Anonymous(_));
             return Err(if nobody { NOBODY } else { NOT_THIS_CALLER });
@@ -309,10 +309,10 @@ impl Asked {
         // May: what a standing asks for itself is under its ceiling. A step
         // it started calls on a plane of its own, and is held above to the
         // standing alone.
-        if let Some(Ceiling { kind, effects }) = ceiling {
+        if let Some(kind) = standing {
             let within = match self.declared {
-                Declared::Operation(decl) => tables.may_call(kind, &effects, decl),
-                Declared::Stream(decl) => tables.may_read(kind, &effects, decl),
+                Declared::Operation(decl) => tables.may_call(kind, decl),
+                Declared::Stream(decl) => tables.may_read(kind, decl),
             };
             if !within {
                 return Err(CEILING);
@@ -633,8 +633,8 @@ impl Judge for Live {
         // Whatever a standing asks for is under its kind's ceiling: what it
         // calls itself, and what an attempt or a step it started calls.
         if let Some(standing) = found.via {
-            let (_, ceiling) = self.hold(rows, standing)?;
-            if !authority::tables().reaches_home(ceiling.kind) {
+            let (_, kind) = self.hold(rows, standing)?;
+            if !authority::tables().reaches_home(kind) {
                 return Ok(false);
             }
         }

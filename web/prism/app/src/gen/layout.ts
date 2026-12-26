@@ -44,3 +44,13 @@ export const streams = {
     "lane": "interactive"
   }
 } as const;
+
+/** What your Aqua may do of `layout`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "layout.put": {
+    "approval": "none",
+    "effect": "write",
+    "summary": "Arrange your screen.",
+    "title": "Arrange your screen"
+  }
+} as const;

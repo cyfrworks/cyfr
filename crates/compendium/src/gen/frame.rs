@@ -56,6 +56,7 @@ pub mod frame {
             owner: "compendium",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
@@ -64,8 +65,6 @@ pub mod frame {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -151,6 +150,7 @@ pub mod frame {
             owner: "compendium",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
@@ -159,8 +159,6 @@ pub mod frame {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "frame",
                 kind: "frame",

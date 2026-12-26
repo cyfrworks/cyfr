@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The operations of paired chats.
+//! The operations of chats.
 
 use arca::{Lane, StoreError};
 use prima::Refusal;
 use prima::chat::Platform;
+use prima::digest::Digest;
 use prima::task::BoxFuture;
 
-use crate::ops::channel::{Channel, ChannelReason, ChannelState};
+use crate::ops::channel::{Channel, ChannelPlatform, ChannelReason, ChannelState};
 use crate::ops::{
-    ChannelHandlers, ChannelList, ChannelListAnswer, ChannelPair, ChannelPairAnswer, ChannelRevoke,
-    ChannelRevokeAnswer, ChannelUpdate, ChannelUpdateAnswer,
+    ChannelCreate, ChannelCreateAnswer, ChannelHandlers, ChannelList, ChannelListAnswer,
+    ChannelPair, ChannelPairAnswer, ChannelRevoke, ChannelRevokeAnswer, ChannelUpdate,
+    ChannelUpdateAnswer,
 };
-use crate::rows::{ChannelRow, StandingRow, StandingState};
+use crate::rows::{Carried, ChannelRow, StandingRow, StandingState};
 use crate::standings::{ATHANOR_ARCHIVED, PAUSED, PERSON_DENIED, RESTORE, UNPAIRED};
 use crate::{Admitted, Sanctum, channels, deck, ops};
 
@@ -22,11 +24,11 @@ const PAGE: usize = 100;
 /// The most of a chat app's identifier for a chat that a listing says.
 const MAX_CHAT_CHARS: usize = 64;
 
-/// A chat as its person is told of it: where it stands, and the chat app's
-/// identifier for the chat that was paired. Where a chat is between one
-/// person and the bot, that identifies the person's account at the chat
-/// app. Nothing of the code it waits for is told, of that code's hash or of
-/// any secret.
+/// A chat as its person is told of it: where it stands, and what they call it
+/// or the chat app's identifier for the chat that was paired. Where a chat is
+/// between one person and the bot, that identifies the person's account at
+/// the chat app. Nothing is told of the code it waits for or of the token it
+/// calls with, of the hash of either or of any secret.
 fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusal> {
     let unread = StoreError::Corrupt {
         statement: "STANDING",
@@ -46,24 +48,59 @@ fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusa
             (ChannelState::Suspended, Some(reason))
         }
     };
-    // The chat app chose its identifier for the chat.
-    let chat = channel.chat.map(|chat| deck::inert(&chat));
-    let chat = chat.filter(|chat| !chat.is_empty());
+    let (platform, label, bot, chat) = match channel.by {
+        Carried::Token { label, .. } => (ChannelPlatform::External, Some(label), None, None),
+        Carried::Bridge(bridged) => {
+            // The chat app chose its identifier for the chat.
+            let chat = bridged.chat.map(|chat| deck::inert(&chat));
+            let chat = chat.filter(|chat| !chat.is_empty());
+            let platform = match bridged.platform {
+                Platform::Telegram => ChannelPlatform::Telegram,
+            };
+            (platform, None, Some(bridged.bot), chat)
+        }
+    };
     Ok(Channel {
         allow_once: channel.allow_once,
-        bot: channel.bot,
+        bot,
         channel: channel.standing,
         chat: chat.map(|chat| deck::shortened(&chat, MAX_CHAT_CHARS)),
+        label,
         made_at: standing.made_at,
-        platform: match channel.platform {
-            Platform::Telegram => ops::channel::Platform::Telegram,
-        },
+        platform,
         reason,
         state,
     })
 }
 
 impl ChannelHandlers for Sanctum {
+    fn create(
+        &self,
+        call: Admitted<ChannelCreate>,
+    ) -> BoxFuture<'_, Result<ChannelCreateAnswer, Refusal>> {
+        Box::pin(async move {
+            let token = channels::token()?;
+            // What is kept of the token. It is said in the answer, and
+            // nowhere else ever.
+            let hash = Digest::of(token.as_bytes());
+            let drawn = crate::entropy::bytes()?;
+            let core = self.core.clone();
+            let made = self.core.store.write(Lane::Normal, move |tx| {
+                let athanor = call.enter(tx)?.athanor();
+                let of = (call.args().label.clone(), hash);
+                let made = channels::create(&core, tx, athanor, of, drawn)?;
+                // Everything that could refuse it has. The signature is used
+                // up in the commit that makes it.
+                drop(call.consume_confirmation(tx)?);
+                Ok::<_, Refusal>(made)
+            });
+            Ok(ChannelCreateAnswer::Created {
+                channel: made.await?,
+                token,
+            })
+        })
+    }
+
     /// The caller's own chats after the one they name, a page of them in
     /// the order they were asked for, and whether there are more. None is
     /// left out, however it stands.

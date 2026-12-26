@@ -12,15 +12,13 @@ operations:
     summary: Which registries you use, and which namespaces come from each.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -52,8 +50,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false

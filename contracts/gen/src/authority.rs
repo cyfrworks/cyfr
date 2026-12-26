@@ -61,47 +61,31 @@ pub struct Scope {
     pub without: Option<String>,
 }
 
-/// Names, or whatever a standing's effects allow.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Names {
-    Any,
-    These(Vec<String>),
-}
-
-impl<'de> Deserialize<'de> for Names {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match Value::deserialize(deserializer)? {
-            Value::String(any) if any == "any" => Ok(Self::Any),
-            Value::Array(names) => {
-                let names = names.iter().map(|name| name.as_str().map(str::to_owned));
-                let names: Option<Vec<String>> = names.collect();
-                names
-                    .map(Self::These)
-                    .ok_or_else(|| serde::de::Error::custom("a name is text"))
-            }
-            _ => Err(serde::de::Error::custom("names, or any")),
-        }
-    }
-}
-
-impl Names {
-    pub fn hold(&self, name: &str) -> bool {
-        match self {
-            Self::Any => true,
-            Self::These(names) => names.iter().any(|held| held == name),
-        }
-    }
-}
-
 /// The most a kind of standing does, whatever its person may.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ceiling {
     pub standing: String,
-    pub operations: Names,
-    pub streams: Names,
+    pub operations: Vec<String>,
+    pub streams: Vec<String>,
     pub effects: Vec<String>,
     pub home: bool,
+}
+
+/// What of a line is allowed once at a time and never for good.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum OnceOnly {
+    /// What is done, by its word.
+    These(Vec<String>),
+    /// Each operation says it of itself.
+    Declared(Declared),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Declared {
+    TurnApproval,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -109,6 +93,7 @@ pub struct Ceiling {
 pub struct Line {
     pub line: String,
     pub card: String,
+    pub once_only: OnceOnly,
     pub standing_answer: Vec<String>,
     /// The row a standing answer for any caller is signed for under.
     pub any_caller: Option<String>,
@@ -261,6 +246,18 @@ impl Authority {
 
     pub fn ceiling(&self, standing: &str) -> Option<&Ceiling> {
         self.ceilings.iter().find(|it| it.standing == standing)
+    }
+
+    /// Whether some standing may call the operation of this name, or read the
+    /// stream of it.
+    pub fn is_standings(&self, name: &str) -> bool {
+        let mut ceilings = self.ceilings.iter();
+        ceilings.any(|it| {
+            it.operations
+                .iter()
+                .chain(&it.streams)
+                .any(|held| held == name)
+        })
     }
 
     pub fn caller(&self, kind: &str) -> Option<&Caller> {

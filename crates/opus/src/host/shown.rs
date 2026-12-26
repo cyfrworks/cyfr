@@ -109,7 +109,20 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             summary,
             payload,
         } => vec![action.clone(), summary.clone(), payload.clone()],
-        LineKind::Tool { server, tool } => server.iter().chain([tool]).cloned().collect(),
+        LineKind::Tool { server, tool } => vec![server.clone(), tool.clone()],
+        LineKind::Move {
+            path,
+            to,
+            declared: [from, into],
+        } => [path, to, from, into].into_iter().cloned().collect(),
+        LineKind::Operation {
+            operation: _,
+            on,
+            registry,
+        } => {
+            let registry = registry.iter().map(|it| it.address.clone());
+            std::iter::once(on.clone()).chain(registry).collect()
+        }
         // Who reads it is not its words, which are its facts.
         LineKind::Aloud { widening: _ } => Vec::new(),
     };

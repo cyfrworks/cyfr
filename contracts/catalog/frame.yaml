@@ -16,8 +16,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -68,8 +66,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: frame, kind: frame }
     args:
       type: object

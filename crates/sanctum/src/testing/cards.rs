@@ -14,7 +14,7 @@ use crate::authority::StandingKind;
 use crate::cards::{Asking, Defined, Definition, EntryField, Program, ToolServer};
 use crate::custody::Reader;
 use crate::people::Curves;
-use crate::rows::{AthanorRow, PersonRow, StandingRow};
+use crate::rows::{AthanorRow, Carried, ChannelRow, PersonRow, StandingRow};
 use crate::tables::RowsMut;
 
 impl Asking for Allow {
@@ -372,20 +372,28 @@ pub async fn allows_once(sanctum: &Sanctum, channel: StandingId, allows: bool) {
     enabled.await;
 }
 
-/// A key of `person`'s that acts for them.
-pub async fn key_of(sanctum: &Sanctum, person: PersonId) -> StandingId {
+/// A chat of `person`'s that acts for them, by a token nobody has.
+pub async fn chat_of(sanctum: &Sanctum, person: PersonId) -> StandingId {
     let made = kept(sanctum, move |rows, now| {
         let athanor = rows.athanor_of(person)?.expect("they have an athanor");
         let id = StandingId::mint(now, numbered(2));
         rows.add_standing(&StandingRow {
             id,
             athanor: athanor.id,
-            kind: StandingKind::Key,
+            kind: StandingKind::Channel,
             state: StandingState::Active,
-            effects: crate::authority::EFFECTS.to_vec(),
             signing: None,
             rev: 1,
             made_at: now,
+        })?;
+        rows.add_channel(&ChannelRow {
+            standing: id,
+            athanor: athanor.id,
+            allow_once: false,
+            by: Carried::Token {
+                label: "Another chat app".to_owned(),
+                hash: Digest::of(id.to_string().as_bytes()),
+            },
         })?;
         Ok(id)
     });

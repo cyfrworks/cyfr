@@ -10,15 +10,13 @@ operations:
     summary: Who you are here, and how your athanor stands.
     effect: read
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       athanor:
@@ -50,8 +48,6 @@ operations:
     replay: keyed
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: account, kind: account }
     args:
       type: object

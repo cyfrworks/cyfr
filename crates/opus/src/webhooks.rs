@@ -493,8 +493,7 @@ impl Webhooks<'_> {
             let entry = reagent.map(|(reagent, _)| reagent.entry.unversioned().to_string());
             triggers::has_room(&rows)?;
             let standings = opus.sanctum.standings();
-            let ceiling = crate::schedules::ceiling(StandingKind::Webhook);
-            let id = standings.mint(tx, &grant, ceiling)?;
+            let id = standings.mint(tx, &grant, StandingKind::Webhook)?;
             standings.sign_with(tx, &grant, id, args.signed_with)?;
             let (named, key) = (id.to_string(), op.key().map(keyed));
             let (sent, starts) = (triggers::written(&sent)?, triggers::written(&starts)?);

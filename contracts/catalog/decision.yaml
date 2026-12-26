@@ -11,15 +11,13 @@ operations:
     summary: What was asked of this CYFR as you, and what came of it.
     effect: read
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -50,7 +48,7 @@ $defs:
     properties:
       decision: { type: integer, minimum: 1, maximum: 9007199254740991 }
       operation: { type: string, minLength: 3, maxLength: 64 }
-      # Who acted: you, a key, a chat, a run or a turn.
+      # Who acted: you, a chat, a run or a turn.
       actor: { type: string, enum: [person, standing, run, turn] }
       admitted: { type: boolean }
       # Of the refusal, for one that was refused or ended in one.

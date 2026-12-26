@@ -16,8 +16,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: thread, kind: thread }
     args:
       type: object

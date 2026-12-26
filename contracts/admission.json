@@ -2,7 +2,6 @@
   "$comment": "How a request may be answered before the Gate, entry for entry: prima::AdmissionEntry names the same set, and a listener's routes are these or a door. `origin` is `browser` where a request must carry this home's exact Origin, `machine` where it may carry none, and null where no credential is read. `ingress` names the only listeners an entry answers on, or is null for every one.",
   "doors": [
     { "route": "POST /api/v2/call/<name>", "serves": "one operation" },
-    { "route": "POST /mcp", "serves": "one MCP message" },
     { "route": "GET /sync", "serves": "the one WebSocket" }
   ],
   "entries": [

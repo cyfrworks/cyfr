@@ -76,13 +76,13 @@ mod vault;
 
 pub use account::{Account, Directory, alice, bob, carol, request};
 pub use restore::{Filled, beneath, fill};
-pub use standings::{StandingFacts, keys, standing, stores, suspend_all};
+pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
     KeptThread, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour, unseated,
 };
 
 pub use cards::{
-    Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
+    Shown, allows_once, answers_kept, chat_of, denies, disclosed, ends_at, gives_more, lets,
     lets_in, makes, renews, revokes,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
@@ -212,8 +212,8 @@ struct Taken {
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
     /// The standings a test has act or has made, each its person's.
     standings: BTreeMap<StandingId, standings::Stood>,
-    /// The keys a test tells of, each by the hash of its token.
-    keys: Vec<(Digest, StandingId)>,
+    /// The chats a test tells of, each by the hash of its token.
+    tokens: Vec<(Digest, StandingId)>,
     /// The shares a test made.
     shares: BTreeMap<ShareId, shares::Lent>,
     /// The credentials a test keeps, each with its owner.
@@ -743,6 +743,8 @@ fn allow(core: &Core, line: Line) -> Allowed {
         }
         LineKind::Http { .. }
         | LineKind::Storage { .. }
+        | LineKind::Move { .. }
+        | LineKind::Operation { .. }
         | LineKind::Ask { .. }
         | LineKind::Tool { .. }
         | LineKind::Aloud { .. } => {}

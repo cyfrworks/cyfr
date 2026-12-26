@@ -21,8 +21,9 @@ const FIELDS: [&str; 5] = ["owner", "planes", "caller", "scope", "kernel_only"];
 
 /// Those an operation alone has: what it does, what it takes and what is
 /// kept of it. Each is with what a catalog that leaves it out means.
-fn operation_fields() -> [(&'static str, Value); 7] {
+fn operation_fields() -> [(&'static str, Value); 8] {
     [
+        ("turn_approval", Value::Null),
         ("requestable", json!(false)),
         ("fresh", Value::Null),
         ("reduces_authority", json!(false)),

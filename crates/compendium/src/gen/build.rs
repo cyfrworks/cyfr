@@ -38,6 +38,8 @@ pub mod build {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum BuildCompileAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "build")]
         Build(Build),
     }
@@ -54,7 +56,8 @@ pub mod build {
             owner: "compendium",
             effect: ::prima::op::Effect::Execute,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -62,8 +65,6 @@ pub mod build {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -116,7 +117,8 @@ pub mod build {
             owner: "compendium",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -124,8 +126,6 @@ pub mod build {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: None,
             labels: &[],
             title: "Toolchains",
@@ -177,7 +177,8 @@ pub mod build {
             owner: "compendium",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -185,8 +186,6 @@ pub mod build {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",

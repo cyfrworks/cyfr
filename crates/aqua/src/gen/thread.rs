@@ -44,6 +44,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
@@ -52,8 +53,6 @@ pub mod thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "thread",

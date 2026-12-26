@@ -249,7 +249,7 @@ fn ask(
     let mut row = match authority::tables().frame_request(decl.fresh.is_some()) {
         Card::FreshConfirmation => asked.confirmation(core, shown, now)?,
         Card::FrameRequest => asked.request(shown, now)?,
-        Card::Line | Card::LineSecret | Card::Ask | Card::RestoreChecklist => {
+        Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask | Card::RestoreChecklist => {
             return Err(StoreError::Internal.into());
         }
     };

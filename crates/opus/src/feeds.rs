@@ -304,8 +304,8 @@ impl Feeds<'_> {
                 }
                 None => {
                     triggers::has_room(&rows)?;
-                    let ceiling = crate::schedules::ceiling(StandingKind::Feed);
-                    let id = opus.sanctum.standings().mint(tx, &grant, ceiling)?;
+                    let standings = opus.sanctum.standings();
+                    let id = standings.mint(tx, &grant, StandingKind::Feed)?;
                     let named = id.to_string();
                     let [binding, entry, version] = said;
                     let first = [

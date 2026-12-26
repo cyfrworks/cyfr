@@ -10,12 +10,11 @@
 //! answered with the first of the operation's declared answers at its least,
 //! as `contracts/generated/conformance/` has it, or with what a test gave.
 //!
-//! What only a real home knows it does not play at: whoever presents any key
-//! or any session cookie is the one person it has, and naming a card has
+//! What only a real home knows it does not play at: whoever presents any token
+//! or any session cookie is the one person it has, or their chat, and naming a card has
 //! signed it.
 
 mod http;
-pub mod mcp;
 mod refusal;
 pub mod session;
 mod sha1;
@@ -41,16 +40,14 @@ use session::{LANES, MAX_SOCKETS, Over, fits};
 
 /// The files of examples, from the workspace's root.
 pub const EXAMPLES: &str = "contracts/generated/conformance";
-/// The files of an agent's tools.
-pub const TOOLS: &str = "contracts/generated/mcp";
 
 /// Who calls, by the one thing they present.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
     /// A person who is present: a session.
     Person,
-    /// An API key.
-    Key,
+    /// A chat, by the token that is its own.
+    Channel,
     Nobody,
     /// An open attempt of a run, and an open step of a turn. Each acts as the
     /// person who started it, and by no surface.
@@ -62,7 +59,7 @@ impl Caller {
     /// Where its calls come from.
     pub const fn plane(self) -> &'static str {
         match self {
-            Self::Person | Self::Key | Self::Nobody => "external",
+            Self::Person | Self::Channel | Self::Nobody => "external",
             Self::Run => "run",
             Self::Turn => "turn",
         }
@@ -178,8 +175,6 @@ impl Drop for Seat<'_> {
 
 pub struct StubHome {
     families: Vec<Family>,
-    /// An agent's tools, as `contracts/generated/mcp/` lists them.
-    tools: Vec<Value>,
     state: Mutex<State>,
     changed: Condvar,
     connections: Mutex<Connections>,
@@ -283,14 +278,14 @@ fn admits(class: &str, caller: Caller) -> Result<(), Rejection> {
         (Caller::Run | Caller::Turn, _)
         | (_, "anonymous")
         | (Caller::Person, "person" | "any")
-        | (Caller::Key, "key" | "any") => Ok(()),
+        | (Caller::Channel, "channel" | "any") => Ok(()),
         (Caller::Nobody, _) => Err(Rejection::new(
             "unauthenticated",
             "who",
             "not_signed_in",
             "Sign in first.",
         )),
-        (Caller::Person | Caller::Key, _) => Err(Rejection::new(
+        (Caller::Person | Caller::Channel, _) => Err(Rejection::new(
             "forbidden",
             "who",
             "caller_not_allowed",
@@ -314,7 +309,7 @@ fn card_of(digest: &str) -> String {
 }
 
 impl StubHome {
-    /// The home of the catalog, the examples and the tools under `root`.
+    /// The home of the catalog and the examples under `root`.
     pub fn read(root: &Path) -> Result<Self, String> {
         Self::of(load::catalog(root)?, |path| {
             let text = std::fs::read_to_string(root.join(path));
@@ -322,20 +317,19 @@ impl StubHome {
         })
     }
 
-    /// The home of `families`, whose examples and tools are the texts that
-    /// `file` has at the paths they are generated to.
+    /// The home of `families`, whose examples are the texts that `file` has at
+    /// the paths they are generated to.
     pub fn of(
         families: Vec<Family>,
         file: impl Fn(&str) -> Result<String, String>,
     ) -> Result<Self, String> {
-        let json = |folder: &str, family: &Family| -> Result<Value, String> {
-            let path = format!("{folder}/{}.json", family.name);
+        let json = |family: &Family| -> Result<Value, String> {
+            let path = format!("{EXAMPLES}/{}.json", family.name);
             serde_json::from_str(&file(&path)?).map_err(|why| format!("{path}: {why}"))
         };
         let (mut answers, mut streams) = (BTreeMap::new(), BTreeMap::new());
-        let mut tools = Vec::new();
         for family in &families {
-            let examples = json(EXAMPLES, family)?;
+            let examples = json(family)?;
             for op in &family.operations {
                 let mut first = None;
                 for (answer, kind) in &op.answers {
@@ -363,14 +357,9 @@ impl StubHome {
                 };
                 streams.insert(stream.name.clone(), Arc::new(held));
             }
-            if family.operations.iter().any(|op| op.mcp) {
-                let listed = json(TOOLS, family)?;
-                tools.extend(listed["tools"].as_array().into_iter().flatten().cloned());
-            }
         }
         Ok(Self {
             families,
-            tools,
             state: Mutex::new(State {
                 opening: Opening {
                     activation: "act_01a09fee-045b-770b-b745-a62792bb8800".to_owned(),

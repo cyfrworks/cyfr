@@ -18,8 +18,6 @@ operations:
     replay: keyed
     reduces_authority: by_card
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: card, kind: card }
     args:
       type: object
@@ -58,8 +56,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false
@@ -92,8 +88,6 @@ operations:
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: answer, kind: standing_answer }
     args:
       type: object
@@ -127,8 +121,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: answer, kind: standing_answer }
     args:
       type: object
@@ -163,8 +155,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false
@@ -241,7 +231,7 @@ $defs:
       # Where its person answers it, for a surface that may not.
       link: { type: string, minLength: 1, maxLength: 512 }
       # Which of the lines a line is: one of `secret` asks to disclose one.
-      line: { type: string, enum: [http, credential, storage, secret, ask, tool, aloud] }
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
       # The tincture whose app asks: on every frame request, and on a
       # confirmation one raised.
       app: { type: string, minLength: 1, maxLength: 200 }
@@ -262,7 +252,7 @@ $defs:
       untrusted: { type: boolean }
   AnswerId: { type: string, minLength: 1, maxLength: 64 }
   # One thing of the person's that is suspended, by its id: something that
-  # acts for them (an API key, a chat, a schedule, a webhook or a feed), or
+  # acts for them (a chat, a schedule, a webhook or a feed), or
   # a credential of their vault.
   Suspended: { type: string, minLength: 40, maxLength: 40 }
   Answer:
@@ -271,7 +261,7 @@ $defs:
     required: [answer, line, verdict, caller, about]
     properties:
       answer: { $ref: "#/$defs/AnswerId" }
-      line: { type: string, enum: [http, credential, storage, secret, ask, tool, aloud] }
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
       verdict: { type: string, enum: [allow, deny] }
       # Who asks: a reagent or a tincture by its reference, your Aqua, or
       # any reagent.

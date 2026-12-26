@@ -26,6 +26,8 @@ pub mod feed {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum FeedDeleteAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "deleted")]
         Deleted { name: String },
     }
@@ -42,7 +44,8 @@ pub mod feed {
             owner: "opus",
             effect: ::prima::op::Effect::Destructive,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::OnceOnly),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -50,8 +53,6 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",
@@ -119,7 +120,8 @@ pub mod feed {
             owner: "opus",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -127,8 +129,6 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: None,
             labels: &[("after", "After")],
             title: "Feeds",
@@ -195,7 +195,8 @@ pub mod feed {
             owner: "opus",
             effect: ::prima::op::Effect::Execute,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -203,8 +204,6 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",
@@ -264,7 +263,7 @@ pub mod feed {
             kind: ::prima::op::StreamKind::Journal,
             replay_items: 1,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
         };

@@ -17,8 +17,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: device, kind: device }
     args:
       type: object
@@ -50,8 +48,6 @@ operations:
     replay: keyed
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: device, kind: device }
     args:
       type: object
@@ -86,8 +82,6 @@ operations:
     replay: keyed
     reduces_authority: by_arguments
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: device, kind: device }
     args:
       type: object
@@ -124,8 +118,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: false
-    mcp: false
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       waiting:

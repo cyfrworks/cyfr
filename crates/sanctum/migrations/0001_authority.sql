@@ -3,7 +3,7 @@
 
 -- Who the home knows, whose each athanor is, where people sit together,
 -- and what stands on them: the door, sessions and devices, standings with
--- their keys and channels, credentials and shares, cards and their journal,
+-- their channels, credentials and shares, cards and their journal,
 -- frames, decisions, rates and the home's settings.
 -- Every table is Sanctum's alone.
 
@@ -17,7 +17,7 @@ CREATE TABLE sanctum_people (
     read_at INTEGER NOT NULL,
     -- How much of what they do waits until their account's log is read
     -- again: 0 for nothing, 1 for what they are reached by from outside (a
-    -- key, a chat, a webhook), 2 for all of it.
+    -- chat, a webhook), 2 for all of it.
     paused INTEGER NOT NULL CHECK (paused IN (0, 1, 2))
 ) STRICT;
 
@@ -106,11 +106,9 @@ CREATE INDEX sanctum_devices_by_person ON sanctum_devices (person_id);
 CREATE TABLE sanctum_standings (
     standing_id TEXT PRIMARY KEY,
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
-    kind TEXT NOT NULL CHECK (kind IN ('key', 'channel', 'schedule', 'webhook', 'feed')),
+    kind TEXT NOT NULL CHECK (kind IN ('channel', 'schedule', 'webhook', 'feed')),
     state TEXT NOT NULL CHECK (state IN ('active', 'suspended', 'revoked')),
     reason TEXT,
-    -- The effects it may have, as JSON.
-    ceiling TEXT NOT NULL,
     -- The credential whose secret signs what is sent to it.
     signing_entry TEXT,
     security_rev INTEGER NOT NULL,
@@ -119,25 +117,27 @@ CREATE TABLE sanctum_standings (
 
 CREATE INDEX sanctum_standings_by_athanor ON sanctum_standings (athanor_id);
 
-CREATE TABLE sanctum_api_keys (
-    standing_id TEXT PRIMARY KEY REFERENCES sanctum_standings (standing_id),
-    athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
-    token_hash TEXT NOT NULL UNIQUE,
-    label TEXT NOT NULL
-) STRICT;
-
+-- A chat is carried by a bridge of this home's, through a bot of its person's
+-- and paired by a code, or by whoever holds its token. What its person calls
+-- the second is its label, and of the token there is the hash alone.
 CREATE TABLE sanctum_channels (
     standing_id TEXT PRIMARY KEY REFERENCES sanctum_standings (standing_id),
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
-    platform TEXT NOT NULL,
-    bot TEXT NOT NULL,
+    platform TEXT,
+    bot TEXT,
     chat TEXT,
     external_user TEXT,
     paired_by TEXT,
     allow_once INTEGER NOT NULL CHECK (allow_once IN (0, 1)),
     code_hash TEXT,
     code_expires_at INTEGER,
-    code_tries INTEGER NOT NULL
+    code_tries INTEGER NOT NULL,
+    label TEXT,
+    token_hash TEXT UNIQUE,
+    CHECK ((platform IS NULL) = (bot IS NULL)),
+    CHECK ((label IS NULL) = (token_hash IS NULL)),
+    CHECK ((platform IS NULL) <> (token_hash IS NULL)),
+    CHECK (token_hash IS NULL OR (chat IS NULL AND code_hash IS NULL))
 ) STRICT;
 
 -- An account at a provider names the provider, the client it is of and the

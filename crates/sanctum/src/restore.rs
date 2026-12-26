@@ -20,8 +20,8 @@ use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::ENDED;
 use crate::rows::{
-    AthanorRow, AthanorState, CardKind, CardRow, CardState, EntryState, Kept, PersonRow,
-    StandingRow, StandingState,
+    AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, EntryState, Kept,
+    PersonRow, StandingRow, StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy, frame_requests};
@@ -143,7 +143,6 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
     let mut groups = vec![Group::of("Suspended credentials", entries)];
 
     let of_a_kind = |kind| match kind {
-        StandingKind::Key => Group::of("Suspended API keys", Vec::new()),
         StandingKind::Channel => Group {
             untrusted: true,
             ..Group::of("Suspended chats", Vec::new())
@@ -153,7 +152,6 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
         StandingKind::Feed => Group::of("Suspended feeds", Vec::new()),
     };
     let kinds = [
-        StandingKind::Key,
         StandingKind::Channel,
         StandingKind::Schedule,
         StandingKind::Webhook,
@@ -187,10 +185,11 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
 /// sent its code has none: there is nothing of it to give back.
 fn name(rows: &RowsMut<'_, '_>, standing: &StandingRow) -> Kept<Option<String>> {
     Ok(match standing.kind {
-        StandingKind::Key => rows.api_key(standing.id)?.map(|key| key.label),
-        StandingKind::Channel => rows.channel(standing.id)?.and_then(|channel| {
-            let chat = channel.chat?;
-            Some(format!("{} {chat}", channel.platform.name()))
+        StandingKind::Channel => rows.channel(standing.id)?.and_then(|row| match row.by {
+            Carried::Token { label, .. } => Some(label),
+            Carried::Bridge(Bridged { platform, chat, .. }) => {
+                Some(format!("{} {}", platform.name(), chat?))
+            }
         }),
         StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => {
             Some(standing.id.to_string())

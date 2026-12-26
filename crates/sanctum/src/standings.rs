@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What acts for a person who is not there: a schedule, a webhook, a feed, a
-//! key or a channel. Others keep its id and never a right.
+//! What acts for a person who is not there: a schedule, a webhook, a feed or
+//! a chat. Others keep its id and never a right.
 
 use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, WriteTx};
 use prima::digest::Digest;
-use prima::op::{Effect, Fresh};
-use prima::secret::{Secret, eq_ct};
+use prima::op::Fresh;
+use prima::secret::eq_ct;
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, EntryId, Ingress, PersonId, Reason, Refusal, Stage, StandingId};
+use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, Stage, StandingId};
 
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
 use crate::cards::Confirmed;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
-use crate::gate::{Caller, Found, NOBODY, StandingCaller};
+use crate::gate::{Found, NOBODY};
 use crate::live::{Live, whose};
-use crate::people::known_by;
-use crate::rates::{Client, Kind, Tried};
-use crate::rows::{StandingRow, StandingState};
+use crate::rows::{Carried, ChannelRow, StandingRow, StandingState};
 use crate::tables::Rows;
 
 /// Why a standing is suspended, by the words `contracts/authority.json`
@@ -78,20 +76,11 @@ const NO_SIGNING_SECRET: Refusal = Refusal::new(
     "There is no such signing secret in your vault.",
 );
 
-/// The most a standing does, whatever its person may: its kind's own
-/// ceiling, and of that what this one was made with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ceiling {
-    pub kind: StandingKind,
-    /// The effects it may have.
-    pub effects: Vec<Effect>,
-}
-
 /// A standing that is live in this transaction.
 #[must_use]
 pub struct StandingLive<'x> {
     person: PersonId,
-    ceiling: Ceiling,
+    kind: StandingKind,
     grant: AthanorGrant<'x>,
 }
 
@@ -100,10 +89,9 @@ impl<'x> StandingLive<'x> {
         self.person
     }
 
-    /// What it may do at most. What it does is that and what its person
-    /// may, and never more than either.
-    pub fn ceiling(&self) -> &Ceiling {
-        &self.ceiling
+    /// What it is, and by that the most it does whatever its person may.
+    pub fn kind(&self) -> StandingKind {
+        self.kind
     }
 
     /// Their athanor.
@@ -114,34 +102,25 @@ impl<'x> StandingLive<'x> {
 
 pub struct Standings {
     core: Arc<Core>,
-    client: Client,
 }
 
 impl Standings {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let client = Client::default();
-        Self { core, client }
+        Self { core }
     }
 
-    /// The same for whoever reaches the home from `client`: the keys they
-    /// present that are none are counted by it.
-    pub fn at(self, client: Client) -> Self {
-        Self { client, ..self }
-    }
-
-    /// Makes a standing of `owner`'s, under `ceiling`, which acts from this
-    /// commit on. Whoever keeps a schedule, a webhook or a feed keeps the
-    /// id it answers, and no right. It holds the ceiling's effects as far as
-    /// its kind may have them. A key and a chat are made by the operations
-    /// their person signs for, and not here.
+    /// Makes a standing of `kind` of `owner`'s, which acts from this commit
+    /// on. Whoever keeps a schedule, a webhook or a feed keeps the id it
+    /// answers, and no right. A chat is made by the operations its person
+    /// signs for, and not here.
     pub fn mint<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
-        ceiling: Ceiling,
+        kind: StandingKind,
     ) -> Result<StandingId, Refusal> {
         let core = &self.core;
-        core.judge.mint(core, tx, own(owner)?, ceiling)
+        core.judge.mint(core, tx, own(owner)?, kind)
     }
 
     /// Its person pauses it. Nothing acts by it until they give it back.
@@ -205,33 +184,6 @@ impl Standings {
         core.judge.sign_with(core, tx, own(owner)?, standing, entry)
     }
 
-    /// Whoever calls with the API key `token`, presented at `ingress`: its
-    /// person, by that key's standing, while it acts and the home lets them
-    /// in. A text that is no key, a key nobody has, and one that is
-    /// suspended or revoked are refused alike. Whoever presented too many of
-    /// those is refused before the next is looked at, whichever it is.
-    pub async fn key(&self, token: &Secret<String>, ingress: Ingress) -> Result<Caller, Refusal> {
-        let given = known_by(token);
-        let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Key));
-        let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            core.judge.may(&rows, &tried, tx.now())?;
-            core.judge.key(&rows, &given).map_err(alike)
-        });
-        let (standing, person) = match found.await {
-            Err(why) if why.class == Class::Unauthenticated => {
-                self.core.count(vec![tried]).await?;
-                return Err(why);
-            }
-            found => found?,
-        };
-        Ok(Caller::Standing(StandingCaller {
-            standing,
-            person,
-            ingress: Some(ingress),
-        }))
-    }
-
     /// Joins the caller's transaction: live now, or refused. Whoever claims
     /// a schedule's fire, a delivery or a feed's item does so in the
     /// transaction this is asked in, and so starts nothing for a standing
@@ -239,23 +191,13 @@ impl Standings {
     /// read here.
     pub fn hold<'x>(&self, tx: &WriteTx<'x>, id: StandingId) -> Result<StandingLive<'x>, Refusal> {
         let core = &self.core;
-        let (found, ceiling) = core.judge.hold(&core.rows(tx), id)?;
+        let (found, kind) = core.judge.hold(&core.rows(tx), id)?;
         let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
         Ok(StandingLive {
             person: found.person,
-            ceiling,
+            kind,
             grant,
         })
-    }
-}
-
-/// Everyone who is nobody by the key they present, said alike. Trouble of
-/// the home's own says nothing of the key.
-fn alike(why: Refusal) -> Refusal {
-    if why.class == Class::Unauthenticated {
-        NOBODY
-    } else {
-        why
     }
 }
 
@@ -275,30 +217,12 @@ pub(crate) fn caller_of(kind: StandingKind) -> Option<CallerKind> {
     CallerKind::ALL.into_iter().find(of)
 }
 
-/// `ceiling` with the effects its kind may have at most, each named once.
-fn narrowed(ceiling: &Ceiling) -> Ceiling {
-    let mut effects = authority::tables().effects(ceiling.kind);
-    effects.retain(|effect| ceiling.effects.contains(effect));
-    Ceiling {
-        kind: ceiling.kind,
-        effects,
-    }
-}
-
-/// The most the standing of `row` does.
-pub(crate) fn ceiling_of(row: &StandingRow) -> Ceiling {
-    narrowed(&Ceiling {
-        kind: row.kind,
-        effects: row.effects.clone(),
-    })
-}
-
-/// What a standing made under `ceiling` holds. One that calls by name has an
-/// operation of its own that makes it.
-pub(crate) fn made(ceiling: &Ceiling) -> Result<Ceiling, Refusal> {
-    match caller_of(ceiling.kind) {
+/// Refuses a kind of standing that calls by name: an operation of its own
+/// makes one.
+pub(crate) fn made(kind: StandingKind) -> Result<(), Refusal> {
+    match caller_of(kind) {
         Some(_) => Err(MADE_BY_ITS_OWN),
-        None => Ok(narrowed(ceiling)),
+        None => Ok(()),
     }
 }
 
@@ -393,7 +317,7 @@ pub(crate) fn change(
     // suspended for: only the code has it act.
     if matches!(turn, Turn::GiveBack(By::Person | By::Signed(_)))
         && row.kind == StandingKind::Channel
-        && rows.channel(row.id)?.is_none_or(|it| it.chat.is_none())
+        && rows.channel(row.id)?.is_none_or(|it| !it.is_known())
     {
         return Err(NOT_THEIRS_TO_GIVE);
     }
@@ -453,9 +377,10 @@ pub(crate) fn suspend_all(
     let turn = Turn::Suspend(reason);
     for row in rows.standings_of(athanor)? {
         if row.kind == StandingKind::Channel
-            && let Some(mut channel) = rows.channel(row.id)?.filter(|it| it.code.is_some())
+            && let Some(mut channel) = rows.channel(row.id)?
+            && let Carried::Bridge(bridged) = &mut channel.by
+            && bridged.code.take().is_some()
         {
-            channel.code = None;
             rows.set_channel(&channel)?;
         }
         if matches!(next(&row.state, turn, person), Ok(Some(_))) {
@@ -468,8 +393,8 @@ pub(crate) fn suspend_all(
 /// What is decided of what acts for a person who is not there.
 pub(crate) trait Acting: Send + Sync {
     /// The standing `id`, if it acts as `rows` have it: whose it is, as
-    /// found now, and the most it does (`Standings::hold`).
-    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal>;
+    /// found now, and what it is (`Standings::hold`).
+    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal>;
 
     /// Makes a standing of `owner`'s (`Standings::mint`).
     fn mint(
@@ -477,7 +402,7 @@ pub(crate) trait Acting: Send + Sync {
         core: &Core,
         tx: &WriteTx<'_>,
         owner: AthanorId,
-        ceiling: Ceiling,
+        kind: StandingKind,
     ) -> Result<StandingId, Refusal>;
 
     /// Pauses, gives back or revokes a standing of `owner`'s.
@@ -500,9 +425,10 @@ pub(crate) trait Acting: Send + Sync {
         entry: EntryId,
     ) -> Result<(), Refusal>;
 
-    /// The standing and the person of the API key whose token hashes to
-    /// `token`, if it acts (`Standings::key`).
-    fn key(&self, rows: &Rows<'_, '_>, token: &Digest) -> Result<(StandingId, PersonId), Refusal>;
+    /// The standing and the person of the chat whose token hashes to `token`,
+    /// if it acts (`Channels::token`).
+    fn token(&self, rows: &Rows<'_, '_>, token: &Digest)
+    -> Result<(StandingId, PersonId), Refusal>;
 }
 
 /// Whether what is sent to a standing of `kind` is signed: a webhook's
@@ -511,9 +437,7 @@ pub(crate) trait Acting: Send + Sync {
 pub(crate) const fn takes_signed(kind: StandingKind) -> Result<(), Refusal> {
     match kind {
         StandingKind::Webhook | StandingKind::Channel => Ok(()),
-        StandingKind::Key | StandingKind::Schedule | StandingKind::Feed => {
-            Err(TAKES_NOTHING_SIGNED)
-        }
+        StandingKind::Schedule | StandingKind::Feed => Err(TAKES_NOTHING_SIGNED),
     }
 }
 
@@ -525,13 +449,13 @@ fn theirs(rows: &Rows<'_, '_>, owner: AthanorId, id: StandingId) -> Result<Stand
 }
 
 impl Acting for Live {
-    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal> {
         const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
         let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
         let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
         let found = whose(rows, athanor.person, Some(id))?;
         crate::people::unpaused(rows, athanor.person, Some(id))?;
-        Ok((found, ceiling_of(&row)))
+        Ok((found, row.kind))
     }
 
     fn mint(
@@ -539,16 +463,15 @@ impl Acting for Live {
         core: &Core,
         tx: &WriteTx<'_>,
         owner: AthanorId,
-        ceiling: Ceiling,
+        kind: StandingKind,
     ) -> Result<StandingId, Refusal> {
-        let Ceiling { kind, effects } = made(&ceiling)?;
+        made(kind)?;
         let now = tx.now().0;
         let row = StandingRow {
             id: StandingId::mint(now, entropy::bytes()?),
             athanor: owner,
             kind,
             state: StandingState::Active,
-            effects,
             signing: None,
             rev: 1,
             made_at: now,
@@ -580,6 +503,11 @@ impl Acting for Live {
         let rows = core.rows_mut(tx);
         let mut row = theirs(&rows, owner, standing)?;
         takes_signed(row.kind)?;
+        // Whoever holds a chat's token presents that, and signs nothing.
+        let holds_token = |it: ChannelRow| matches!(it.by, Carried::Token { .. });
+        if rows.channel(row.id)?.is_some_and(holds_token) {
+            return Err(TAKES_NOTHING_SIGNED);
+        }
         if row.state == StandingState::Revoked {
             return Err(NOT_SO);
         }
@@ -591,15 +519,18 @@ impl Acting for Live {
         Ok(rows.set_standing(&row)?)
     }
 
-    fn key(&self, rows: &Rows<'_, '_>, token: &Digest) -> Result<(StandingId, PersonId), Refusal> {
-        let row = rows
-            .api_key_by(token)?
-            .filter(|row| eq_ct(row.token.as_bytes(), token.as_bytes()));
-        let (found, ceiling) = self.hold(rows, row.ok_or(NOBODY)?.standing)?;
-        match (ceiling.kind, found.via) {
-            (StandingKind::Key, Some(standing)) => Ok((standing, found.person)),
-            _ => Err(NOBODY),
-        }
+    fn token(
+        &self,
+        rows: &Rows<'_, '_>,
+        token: &Digest,
+    ) -> Result<(StandingId, PersonId), Refusal> {
+        let is_of = |row: &ChannelRow| match &row.by {
+            Carried::Token { hash, .. } => eq_ct(hash.as_bytes(), token.as_bytes()),
+            Carried::Bridge(_) => false,
+        };
+        let row = rows.channel_by(token)?.filter(is_of).ok_or(NOBODY)?;
+        let (found, _) = self.hold(rows, row.standing)?;
+        Ok((row.standing, found.person))
     }
 }
 
@@ -691,8 +622,8 @@ mod tests {
         }
     }
 
-    /// A key and a chat call by name, and answer cards each from a surface of
-    /// its own. Nothing else that acts for a person does either.
+    /// A chat calls by name, and answers cards from a surface of its own.
+    /// Nothing else that acts for a person does either.
     #[test]
     fn a_standing_calls_and_answers_as_its_kind_does() {
         use crate::authority::Surface;
@@ -703,7 +634,6 @@ mod tests {
             (kind, caller, surface)
         });
         let expected = [
-            (StandingKind::Key, Some(CallerKind::Key), Some(Surface::Key)),
             (
                 StandingKind::Channel,
                 Some(CallerKind::Channel),
@@ -717,28 +647,13 @@ mod tests {
     }
 
     #[test]
-    fn a_standing_is_made_with_no_more_than_its_kind_may() {
+    fn what_calls_by_name_is_made_by_an_operation_of_its_own() {
         for kind in StandingKind::ALL {
-            let ceiling = Ceiling {
-                kind,
-                effects: authority::EFFECTS.to_vec(),
-            };
             let expected = match kind {
-                StandingKind::Key | StandingKind::Channel => Err(MADE_BY_ITS_OWN),
-                StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => {
-                    Ok(Ceiling {
-                        kind,
-                        effects: authority::tables().effects(kind),
-                    })
-                }
+                StandingKind::Channel => Err(MADE_BY_ITS_OWN),
+                StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => Ok(()),
             };
-            assert_eq!(made(&ceiling), expected);
+            assert_eq!(made(kind), expected, "{kind:?}");
         }
-        // What was asked for twice is held once, and nothing else with it.
-        let twice = Ceiling {
-            kind: StandingKind::Key,
-            effects: vec![Effect::Write, Effect::Read, Effect::Write],
-        };
-        assert_eq!(narrowed(&twice).effects, [Effect::Read, Effect::Write]);
     }
 }

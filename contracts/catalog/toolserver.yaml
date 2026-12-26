@@ -17,8 +17,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: server, kind: toolserver }
     args:
       type: object
@@ -51,8 +49,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: server, kind: toolserver }
     args:
       type: object
@@ -75,15 +71,14 @@ operations:
     summary: The tool servers you connected, what one of them offers, or one of its tools.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -131,15 +126,13 @@ operations:
     summary: Disconnect a tool server.
     effect: destructive
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: server, kind: toolserver }
     args:
       type: object
@@ -168,15 +161,14 @@ operations:
     summary: Use a tool of a server you connected.
     effect: external
     planes: [external, run, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: server, kind: toolserver }
     args:
       type: object

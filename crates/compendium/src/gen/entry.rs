@@ -37,6 +37,8 @@ pub mod entry {
     pub enum EntryActivateAnswer {
         #[serde(rename = "activated")]
         Activated { entry: ::prima::EntryRef, revision: u64 },
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
     }
     ::prima::object_only!(EntryActivateAnswer);
     impl ::std::fmt::Debug for EntryActivateAnswer {
@@ -51,7 +53,8 @@ pub mod entry {
             owner: "compendium",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -59,8 +62,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -99,6 +100,8 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum EntryForkAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "forked")]
         Forked {
             entry: ::prima::EntryRef,
@@ -123,7 +126,8 @@ pub mod entry {
             owner: "compendium",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -131,8 +135,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -303,7 +305,8 @@ pub mod entry {
             owner: "compendium",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -311,8 +314,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -389,6 +390,8 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum EntryPublishAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "published")]
         Published { digest: String, entry: ::prima::EntryRef, registry: String },
         #[serde(rename = "unpublished")]
@@ -412,8 +415,9 @@ pub mod entry {
             name: Self::NAME,
             owner: "compendium",
             effect: ::prima::op::Effect::External,
-            planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::OnceOnly),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -421,8 +425,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -475,6 +477,8 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum EntryPullAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "pulled")]
         Pulled {
             digest: String,
@@ -495,8 +499,9 @@ pub mod entry {
             name: Self::NAME,
             owner: "compendium",
             effect: ::prima::op::Effect::External,
-            planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -504,8 +509,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -542,6 +545,8 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum EntryRemoveAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "removed")]
         Removed { entry: ::prima::EntryRef },
     }
@@ -558,7 +563,8 @@ pub mod entry {
             owner: "compendium",
             effect: ::prima::op::Effect::Destructive,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::OnceOnly),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -566,8 +572,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",
@@ -644,7 +648,8 @@ pub mod entry {
             owner: "compendium",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            caller: ::prima::op::CallerClass::Any,
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -652,8 +657,6 @@ pub mod entry {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: true,
-            mcp: true,
             resource: None,
             labels: &[],
             title: "Entries",

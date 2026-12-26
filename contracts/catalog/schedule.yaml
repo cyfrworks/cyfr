@@ -11,15 +11,14 @@ operations:
     # Whatever it starts runs: a reagent, or a turn of your Aqua.
     effect: execute
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -51,15 +50,14 @@ operations:
     summary: What starts at a time for you.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -86,15 +84,14 @@ operations:
     summary: End a schedule for good.
     effect: destructive
     planes: [external, turn]
-    caller: any
+    turn_approval: once_only
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: schedule, kind: schedule }
     args:
       type: object
@@ -109,12 +106,26 @@ operations:
         required: [schedule]
         properties:
           schedule: { $ref: "#/$defs/StandingId" }
+      # For a turn: nothing was done, and its person is asked, each time. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: End this schedule
       sentence: It starts nothing more, and what it started that still runs is stopped.
       labels: { schedule: Schedule }
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   StandingId:
     type: string
     minLength: 40

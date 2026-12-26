@@ -7,7 +7,7 @@
 export interface FeedDeleteArgs {
   name: Name;
 }
-export type FeedDeleteAnswer = { deleted: { name: Name } };
+export type FeedDeleteAnswer = { asked: { card: CardId } } | { deleted: { name: Name } };
 
 /** What is kept fresh for your pages. */
 export interface FeedListArgs {
@@ -31,6 +31,8 @@ export type FeedSetAnswer = { set: { feed: StandingId; name: Name } };
 export interface FeedValuesSubject {
   name?: Name;
 }
+
+export type CardId = string;
 
 export interface Feed {
   entry: string;
@@ -116,5 +118,27 @@ export const streams = {
   "feed.values": {
     "kind": "journal",
     "lane": "bulk"
+  }
+} as const;
+
+/** What your Aqua may do of `feed`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "feed.delete": {
+    "approval": "once_only",
+    "effect": "destructive",
+    "summary": "End a feed for good.",
+    "title": "End this feed"
+  },
+  "feed.list": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "What is kept fresh for your pages.",
+    "title": "Feeds"
+  },
+  "feed.set": {
+    "approval": "none",
+    "effect": "execute",
+    "summary": "Keep what a reagent's function returns fresh, for a page to read by name.",
+    "title": "Keep this fresh"
   }
 } as const;

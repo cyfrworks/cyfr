@@ -2,6 +2,11 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Pairing a chat with a person, and knowing them by it afterwards.
+//!
+//! A chat is carried by a bridge of this home's, which brings its messages
+//! here, or by whoever holds the token its person was given for it. The
+//! second calls as anyone does, by that token and nothing else, and is the
+//! same chat to the Gate: it reaches its person's Aqua and no more.
 
 use std::sync::Arc;
 
@@ -10,16 +15,17 @@ use prima::chat::Platform;
 use prima::digest::Digest;
 use prima::secret::{Secret, eq_ct};
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, EntryId, Reason, Refusal, StandingId};
+use prima::{AthanorId, Class, EntryId, Ingress, Reason, Refusal, StandingId, b64};
 
 use crate::Core;
 use crate::authority::StandingKind;
 use crate::entropy;
-use crate::gate::{Caller, StandingCaller};
+use crate::gate::{Caller, NOBODY, StandingCaller};
 use crate::live::whose;
 use crate::ops::channel::ChannelUpdateArgs;
-use crate::rates::Tried;
-use crate::rows::{ChannelRow, PendingCode, StandingRow, StandingState};
+use crate::people::known_by;
+use crate::rates::{Client, Kind, Tried};
+use crate::rows::{Bridged, Carried, ChannelRow, PendingCode, StandingRow, StandingState};
 use crate::standings::{self, By, PAUSED, Turn, UNPAIRED};
 use crate::tables::Rows;
 
@@ -68,17 +74,17 @@ pub struct Written {
 }
 
 impl Written {
-    /// Whether `row` is a channel of the bot this was written to.
-    fn is_to(&self, row: &ChannelRow) -> bool {
-        row.platform == self.platform && row.bot == self.bot
+    /// Whether `it` is a channel of the bot this was written to.
+    fn is_to(&self, it: &Bridged) -> bool {
+        it.platform == self.platform && it.bot == self.bot
     }
 
-    /// Whether `row` is that of the chat this was written in, by whom it
-    /// was paired there.
-    fn is_from(&self, row: &ChannelRow) -> bool {
-        self.is_to(row)
-            && row.chat.as_ref() == Some(&self.chat)
-            && row.user.as_ref() == Some(&self.user)
+    /// Whether `it` is that of the chat this was written in, by whom it was
+    /// paired there.
+    fn is_from(&self, it: &Bridged) -> bool {
+        self.is_to(it)
+            && it.chat.as_ref() == Some(&self.chat)
+            && it.user.as_ref() == Some(&self.user)
     }
 }
 
@@ -101,6 +107,17 @@ pub enum Writer {
     /// Someone who is paired with nobody.
     Stranger,
 }
+
+/// How many random bytes a chat's token is.
+const TOKEN_BYTES: usize = 32;
+/// The most chats of one person's that call with a token.
+const MAX_TOKENS: usize = 64;
+
+const TOO_MANY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("too_many_channels"),
+    "You have as many chat apps as you can connect so. End one first.",
+);
 
 /// A channel a bridge should be carrying.
 pub struct Channel {
@@ -135,7 +152,9 @@ pub(crate) fn hashed(code: &str) -> Digest {
 /// that has ended stays so.
 fn end(core: &Core, tx: &WriteTx<'_>, mut channel: ChannelRow) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
-    if channel.code.take().is_some() {
+    if let Carried::Bridge(bridged) = &mut channel.by
+        && bridged.code.take().is_some()
+    {
         rows.set_channel(&channel)?;
     }
     match rows.standing(channel.standing)? {
@@ -154,13 +173,15 @@ fn ended(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<bool, Refusal> {
 fn pending(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<bool, Refusal> {
     let unpaired = StandingState::Suspended(UNPAIRED.to_owned());
     let waits = rows.standing(channel.standing)?;
-    Ok(channel.code.is_some() && waits.is_some_and(|row| row.state == unpaired))
+    let has_code = channel.bridged().is_some_and(|it| it.code.is_some());
+    Ok(has_code && waits.is_some_and(|row| row.state == unpaired))
 }
 
 /// The chat `channel` is paired with, and whoever is spoken to there. None
 /// while it waits for its code, and once its standing acts no more.
 fn paired(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<Option<Paired>, Refusal> {
-    let (Some(chat), Some(athanor)) = (&channel.chat, rows.athanor(channel.athanor)?) else {
+    let chat = channel.bridged().and_then(|it| it.chat.as_ref());
+    let (Some(chat), Some(athanor)) = (chat, rows.athanor(channel.athanor)?) else {
         return Ok(None);
     };
     let (standing, person) = (channel.standing, athanor.person);
@@ -193,7 +214,8 @@ pub(crate) fn pair(
 ) -> Result<Unpaired, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     for earlier in rows.channels()? {
-        let same = earlier.athanor == athanor && earlier.platform == platform && earlier.bot == bot;
+        let of_bot = |it: &Bridged| (it.platform, it.bot) == (platform, bot);
+        let same = earlier.athanor == athanor && earlier.bridged().is_some_and(of_bot);
         if same && pending(&rows, &earlier)? {
             end(core, tx, earlier)?;
         }
@@ -203,7 +225,6 @@ pub(crate) fn pair(
         athanor,
         kind: StandingKind::Channel,
         state: StandingState::Suspended(UNPAIRED.to_owned()),
-        effects: crate::authority::tables().effects(StandingKind::Channel),
         signing: None,
         rev: 1,
         made_at: now,
@@ -213,16 +234,18 @@ pub(crate) fn pair(
     rows.add_channel(&ChannelRow {
         standing: standing.id,
         athanor,
-        platform,
-        bot,
-        chat: None,
-        user: None,
-        paired_by: None,
         allow_once: false,
-        code: Some(PendingCode {
-            hash: drawn.code,
-            expires_at,
-            tries: 0,
+        by: Carried::Bridge(Bridged {
+            platform,
+            bot,
+            chat: None,
+            user: None,
+            paired_by: None,
+            code: Some(PendingCode {
+                hash: drawn.code,
+                expires_at,
+                tries: 0,
+            }),
         }),
     })?;
     rows.signal(CHANNELS);
@@ -230,6 +253,46 @@ pub(crate) fn pair(
         channel: standing.id,
         expires_at,
     })
+}
+
+/// A new token for a chat, for its person alone to see.
+pub(crate) fn token() -> Result<String, Refusal> {
+    let mut drawn = entropy::bytes::<TOKEN_BYTES>()?;
+    let token = b64::encode_url(&drawn);
+    drawn.fill(0);
+    Ok(token)
+}
+
+/// Makes a chat that whoever holds its token carries, which acts from this
+/// commit on. Of the token it keeps `hash` alone.
+pub(crate) fn create(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    athanor: AthanorId,
+    (label, hash): (String, Digest),
+    drawn: [u8; 10],
+) -> Result<StandingId, Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    if rows.channels_by_token(athanor)? >= MAX_TOKENS {
+        return Err(TOO_MANY);
+    }
+    let standing = StandingRow {
+        id: StandingId::mint(now, drawn),
+        athanor,
+        kind: StandingKind::Channel,
+        state: StandingState::Active,
+        signing: None,
+        rev: 1,
+        made_at: now,
+    };
+    rows.add_standing(&standing)?;
+    rows.add_channel(&ChannelRow {
+        standing: standing.id,
+        athanor,
+        allow_once: false,
+        by: Carried::Token { label, hash },
+    })?;
+    Ok(standing.id)
 }
 
 /// The bot of `athanor` a chat is paired through: a chat platform's token
@@ -337,11 +400,46 @@ pub(crate) fn revoke(
 
 pub struct Channels {
     core: Arc<Core>,
+    client: Client,
 }
 
 impl Channels {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
+        let client = Client::default();
+        Self { core, client }
+    }
+
+    /// The same for whoever reaches the home from `client`: the tokens they
+    /// present that are none are counted by it.
+    pub fn at(self, client: Client) -> Self {
+        Self { client, ..self }
+    }
+
+    /// The chat whose token `token` is, presented at `ingress`: its person's,
+    /// while it acts and the home lets them in. A text that is no token, a
+    /// token nobody has, and that of a chat that is suspended or has ended
+    /// are refused alike. Whoever presented too many of those is refused
+    /// before the next is looked at, whichever it is.
+    pub async fn token(&self, token: &Secret<String>, ingress: Ingress) -> Result<Caller, Refusal> {
+        let given = known_by(token);
+        let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Token));
+        let found = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            core.judge.may(&rows, &tried, tx.now())?;
+            core.judge.token(&rows, &given).map_err(alike)
+        });
+        let (standing, person) = match found.await {
+            Err(why) if why.class == Class::Unauthenticated => {
+                self.core.count(vec![tried]).await?;
+                return Err(why);
+            }
+            found => found?,
+        };
+        Ok(Caller::Standing(StandingCaller {
+            standing,
+            person,
+            ingress: Some(ingress),
+        }))
     }
 
     /// Every channel a bridge should be carrying now, paired or waiting for
@@ -354,8 +452,11 @@ impl Channels {
             let mut live = Vec::new();
             for row in rows.channels()? {
                 let waits = pending(&rows, &row)?;
+                let Some(bridged) = row.bridged().cloned() else {
+                    continue;
+                };
                 let late = |code: &PendingCode| now >= code.expires_at;
-                if waits && row.code.as_ref().is_some_and(late) {
+                if waits && bridged.code.as_ref().is_some_and(late) {
                     end(&core, tx, row)?;
                     continue;
                 }
@@ -363,8 +464,8 @@ impl Channels {
                 if waits || paired.is_some() {
                     live.push(Channel {
                         channel: row.standing,
-                        platform: row.platform,
-                        bot: row.bot,
+                        platform: bridged.platform,
+                        bot: bridged.bot,
                         paired,
                     });
                 }
@@ -379,9 +480,12 @@ impl Channels {
         let (core, written) = (self.core.clone(), written.clone());
         let found = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
-            for row in rows.channels()?.iter().filter(|row| written.is_from(row)) {
+            for row in &rows.channels()? {
+                let Some(bridged) = row.bridged().filter(|it| written.is_from(it)) else {
+                    continue;
+                };
                 if let Some(paired) = paired(&rows, row)? {
-                    return Ok(if row.paired_by.as_ref() == Some(&written.message) {
+                    return Ok(if bridged.paired_by.as_ref() == Some(&written.message) {
                         Writer::TheirCode(paired)
                     } else {
                         Writer::Theirs(paired)
@@ -420,21 +524,24 @@ impl Channels {
                 Ok(Err(NOT_PAIRED))
             };
             let (mut waiting, mut theirs, mut known) = (None, Vec::new(), false);
-            for row in rows
-                .channels()?
-                .into_iter()
-                .filter(|row| written.is_to(row))
-            {
+            for row in rows.channels()? {
+                let Some(bridged) = row.bridged().filter(|it| written.is_to(it)) else {
+                    continue;
+                };
                 if pending(&rows, &row)? {
                     waiting = Some(row);
-                } else if written.is_from(&row) && !ended(&rows, &row)? {
+                } else if written.is_from(bridged) && !ended(&rows, &row)? {
                     known |= paired(&rows, &row)?.is_some();
                     theirs.push(row);
                 }
             }
             // One code of a bot is live at most.
-            let waiting = waiting.and_then(|row| row.code.clone().map(|code| (row, code)));
-            let Some((mut row, mut code)) = waiting else {
+            let waiting = waiting.and_then(|row| {
+                let bridged = row.bridged()?.clone();
+                let code = bridged.code.clone()?;
+                Some((row, bridged, code))
+            });
+            let Some((mut row, mut bridged, mut code)) = waiting else {
                 return pairs_nothing(known);
             };
             if now >= code.expires_at {
@@ -447,7 +554,8 @@ impl Channels {
                     if code.tries >= MAX_TRIES {
                         end(&core, tx, row)?;
                     } else {
-                        row.code = Some(code);
+                        bridged.code = Some(code);
+                        row.by = Carried::Bridge(bridged);
                         rows.set_channel(&row)?;
                     }
                 }
@@ -462,8 +570,13 @@ impl Channels {
                 message,
                 ..
             } = written;
-            (row.chat, row.user, row.code) = (Some(chat), Some(user), None);
-            row.paired_by = Some(message);
+            row.by = Carried::Bridge(Bridged {
+                chat: Some(chat),
+                user: Some(user),
+                paired_by: Some(message),
+                code: None,
+                ..bridged
+            });
             standings::change(&core, tx, standing, Turn::GiveBack(By::Chat))?;
             // Whoever asked for the code still stands in the home.
             let Some(paired) = paired(&rows, &row)? else {
@@ -477,6 +590,16 @@ impl Channels {
             Ok::<_, Refusal>(Ok(paired))
         });
         redeemed.await?
+    }
+}
+
+/// Everyone who is nobody by the token they present, said alike. Trouble of
+/// the home's own says nothing of the token.
+fn alike(why: Refusal) -> Refusal {
+    if why.class == Class::Unauthenticated {
+        NOBODY
+    } else {
+        why
     }
 }
 
