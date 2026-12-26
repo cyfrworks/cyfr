@@ -3,26 +3,148 @@
 
 //! Shared threads: who sits where.
 
-use crate::awaited::awaited;
-use crate::{Admitted, Repeat};
+use arca::Lane;
+use prima::Refusal;
+use prima::task::BoxFuture;
+
+use crate::ops::{
+    SharedThreadAdd, SharedThreadAddAnswer, SharedThreadCreate, SharedThreadCreateAnswer,
+    SharedThreadHandlers, SharedThreadPair, SharedThreadPairAnswer, SharedThreadPeople,
+    SharedThreadPeopleAnswer, SharedThreadRemove, SharedThreadRemoveAnswer, SharedThreadUpdate,
+    SharedThreadUpdateAnswer,
+};
+use crate::shared_threads::Manner;
+use crate::{Admitted, Repeat, Sanctum};
 
 /// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[
-    "shared_thread.add",
-    "shared_thread.create",
-    "shared_thread.pair",
-    "shared_thread.remove",
-    "shared_thread.update",
-];
+pub(super) const AWAITED: &[&str] = &[];
 
-awaited! {
-    SharedThreadHandlers {
-        add: Admitted<SharedThreadAdd>,
-        create: Admitted<SharedThreadCreate>,
-        create_repeat: Repeat<SharedThreadCreate>,
-        pair: Admitted<SharedThreadPair>,
-        pair_repeat: Repeat<SharedThreadPair>,
-        remove: Admitted<SharedThreadRemove>,
-        update: Admitted<SharedThreadUpdate>,
+/// How many people a page names.
+const PAGE: usize = 100;
+
+impl SharedThreadHandlers for Sanctum {
+    fn add(
+        &self,
+        call: Admitted<SharedThreadAdd>,
+    ) -> BoxFuture<'_, Result<SharedThreadAddAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let (thread, person) = (call.args().thread, call.args().person);
+            let seat = call.seat(tx, thread)?;
+            threads.add(tx, &seat, person)?;
+            Ok(SharedThreadAddAnswer::Seated { person, thread })
+        }))
+    }
+
+    fn create(
+        &self,
+        call: Admitted<SharedThreadCreate>,
+    ) -> BoxFuture<'_, Result<SharedThreadCreateAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let grant = call.enter(tx)?;
+            let thread = threads.make(tx, &grant, &call.args().title, call.key())?;
+            Ok(SharedThreadCreateAnswer::Created { thread })
+        }))
+    }
+
+    fn create_repeat(
+        &self,
+        call: Repeat<SharedThreadCreate>,
+    ) -> BoxFuture<'_, Result<SharedThreadCreateAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.read(move |tx| {
+            call.read(tx)?;
+            let made = threads.made_under(tx, call.key())?;
+            let thread = made.ok_or(Repeat::<SharedThreadCreate>::unanswerable())?;
+            Ok(SharedThreadCreateAnswer::Created { thread })
+        }))
+    }
+
+    fn pair(
+        &self,
+        call: Admitted<SharedThreadPair>,
+    ) -> BoxFuture<'_, Result<SharedThreadPairAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let grant = call.enter(tx)?;
+            let thread = threads.pair(tx, &grant, call.args().person)?;
+            Ok(SharedThreadPairAnswer::Paired { thread })
+        }))
+    }
+
+    /// Two people have one thread between them, so whichever call opened it,
+    /// it is the one the first was answered with.
+    fn pair_repeat(
+        &self,
+        call: Repeat<SharedThreadPair>,
+    ) -> BoxFuture<'_, Result<SharedThreadPairAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.read(move |tx| {
+            call.read(tx)?;
+            let between = threads.between(tx, call.person(), call.args().person)?;
+            let thread = between.ok_or(Repeat::<SharedThreadPair>::unanswerable())?;
+            Ok(SharedThreadPairAnswer::Paired { thread })
+        }))
+    }
+
+    fn people(
+        &self,
+        call: Admitted<SharedThreadPeople>,
+    ) -> BoxFuture<'_, Result<SharedThreadPeopleAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.read(move |tx| {
+            let seat = call.seat(tx, call.args().thread)?;
+            let mut people = threads.people(tx, &seat)?;
+            if let Some(after) = call.args().after {
+                people.retain(|person| *person > after);
+            }
+            let more = people.len() > PAGE;
+            people.truncate(PAGE);
+            Ok(SharedThreadPeopleAnswer::People { more, people })
+        }))
+    }
+
+    /// It only takes authority away, and a home whose storage is depleted
+    /// takes it all the same.
+    fn remove(
+        &self,
+        call: Admitted<SharedThreadRemove>,
+    ) -> BoxFuture<'_, Result<SharedThreadRemoveAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            let (thread, person) = (call.args().thread, call.args().person);
+            let seat = call.seat(tx, thread)?;
+            let open = threads.remove(tx, &seat, person)?.open;
+            Ok(SharedThreadRemoveAnswer::Unseated {
+                open,
+                person,
+                thread,
+            })
+        }))
+    }
+
+    fn update(
+        &self,
+        call: Admitted<SharedThreadUpdate>,
+    ) -> BoxFuture<'_, Result<SharedThreadUpdateAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let args = call.args();
+            let seat = call.seat(tx, args.thread)?;
+            if let Some(title) = &args.title {
+                threads.rename(tx, &seat, title)?;
+            }
+            let manner = Manner {
+                aqua_listens: args.aqua_listens,
+                archived: args.archived,
+            };
+            if manner != Manner::default() {
+                threads.arrange(tx, &seat, manner)?;
+            }
+            Ok(SharedThreadUpdateAnswer::Updated {
+                thread: args.thread,
+            })
+        }))
     }
 }

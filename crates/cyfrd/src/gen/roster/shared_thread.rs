@@ -61,6 +61,16 @@ pub(super) mod shared_thread {
             );
         table
             .operation::<
+                ::sanctum::ops::SharedThreadPeople,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.people(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::SharedThreadRemove,
             >({
                 let owner = owner.clone();
@@ -85,6 +95,7 @@ pub(super) mod shared_thread {
         held.operation::<::sanctum::ops::SharedThreadAdd>().await;
         held.operation::<::sanctum::ops::SharedThreadCreate>().await;
         held.operation::<::sanctum::ops::SharedThreadPair>().await;
+        held.operation::<::sanctum::ops::SharedThreadPeople>().await;
         held.operation::<::sanctum::ops::SharedThreadRemove>().await;
         held.operation::<::sanctum::ops::SharedThreadUpdate>().await;
     }

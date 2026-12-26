@@ -92,8 +92,11 @@ pub(crate) struct SharedThreadRow {
     pub(crate) state: ThreadState,
     /// Rises whenever someone is seated: another audience.
     pub(crate) audience_rev: u64,
+    /// Rises whenever who sits there changes.
     pub(crate) rev: u64,
     pub(crate) closed_at: Option<u64>,
+    /// The key of its creator's call that made it, if that had one.
+    pub(crate) made_under: Option<String>,
 }
 
 /// One person's seat in one shared thread.

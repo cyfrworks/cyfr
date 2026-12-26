@@ -27,9 +27,9 @@ use prima::teller::{
     MAX_FRAME_BYTES, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
-    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId, ShareId,
-    SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
+    Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
+    ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -63,6 +63,8 @@ mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, request};
+pub use threads::{KeptThread, by_device, cap, frame_in, kept_threads, neighbour, unseated};
+
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -88,11 +90,6 @@ pub fn people() -> People {
 }
 
 impl People {
-    fn sits(&self, person: PersonId, thread: SharedThreadId) -> bool {
-        let seats = if thread == self.thread { 3 } else { 2 };
-        (thread == self.thread || thread == self.pair) && self.seated[..seats].contains(&person)
-    }
-
     fn all(&self) -> impl Iterator<Item = PersonId> {
         [self.administrator].into_iter().chain(self.seated)
     }
@@ -172,7 +169,8 @@ pub struct Rights(Arc<Mutex<Taken>>);
 #[derive(Default)]
 struct Taken {
     denied: BTreeSet<PersonId>,
-    unseated: BTreeSet<(PersonId, SharedThreadId)>,
+    /// Who sits where.
+    threads: threads::Threads,
     /// What is cancelled, and whose standing or seat it stands on.
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
     /// The standings a test has act, each for its person under its ceiling.
@@ -194,14 +192,14 @@ impl Rights {
     /// `person` leaves `thread`. Every stream they have of it ends.
     pub fn unseat(&self, person: PersonId, thread: SharedThreadId) {
         let mut taken = lock(&self.0);
-        taken.unseated.insert((person, thread));
+        taken.threads.unseat(person, thread);
         taken.end(|whose, of| whose == person && of == Some(thread));
     }
 
     /// `person` is added to `thread` again. What ended with their seat stays
     /// ended.
     pub fn seat_again(&self, person: PersonId, thread: SharedThreadId) {
-        lock(&self.0).unseated.remove(&(person, thread));
+        lock(&self.0).threads.seat(person, thread);
     }
 
     /// Has `standing` act for `person` under `ceiling`: `Standings::hold`
@@ -519,8 +517,7 @@ struct Allow {
 
 impl Allow {
     fn sits(&self, person: PersonId, thread: SharedThreadId) -> bool {
-        self.people.sits(person, thread)
-            && !lock(&self.rights.0).unseated.contains(&(person, thread))
+        lock(&self.rights.0).threads.sits(person, thread)
     }
 
     /// The steps before a signature is asked for.
@@ -617,7 +614,7 @@ impl Judge for Allow {
         thread: Option<SharedThreadId>,
     ) -> Token {
         let taken = self.rights.opened(person, thread);
-        taken.or(&core.rights.of(person, via))
+        taken.or(&core.rights.of(person, via, thread))
     }
 
     fn record<'a>(

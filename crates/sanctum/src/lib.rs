@@ -81,7 +81,7 @@ pub use ports::{
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use reactions::{Entered, Reactions};
-pub use shared_threads::{SharedThreads, Unseated};
+pub use shared_threads::{SHARED_THREADS, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{Ceiling, StandingLive, Standings};

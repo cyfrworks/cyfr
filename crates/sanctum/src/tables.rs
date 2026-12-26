@@ -80,14 +80,17 @@ arca::statements! { SanctumTables;
     ADD_ATHANOR = insert sanctum_athanors (athanor_id, person_id, name, state, security_rev, archived_at);
     SET_ATHANOR = update sanctum_athanors set "state = :state, security_rev = :security_rev, archived_at = :archived_at" where "athanor_id = :athanor_id";
 
-    THREAD = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at FROM sanctum_shared_threads WHERE shared_thread_id = :shared_thread_id";
-    THREAD_OF_PAIR = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at FROM sanctum_shared_threads WHERE pair_of = :pair_of";
-    ADD_THREAD = insert sanctum_shared_threads (shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at);
+    THREAD = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE shared_thread_id = :shared_thread_id";
+    THREAD_OF_PAIR = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE pair_of = :pair_of";
+    THREAD_MADE_UNDER = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE creator = :creator AND made_under = :made_under";
+    THREADS_MADE = query "SELECT count(*) AS count FROM sanctum_shared_threads WHERE creator = :creator AND kind = 'group' AND state <> 'purging'";
+    ADD_THREAD = insert sanctum_shared_threads (shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under);
     SET_THREAD = update sanctum_shared_threads set "title = :title, state = :state, audience_rev = :audience_rev, security_rev = :security_rev, closed_at = :closed_at" where "shared_thread_id = :shared_thread_id";
 
     SEAT = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id AND person_id = :person_id";
     SEATS = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id ORDER BY person_id";
     SEATS_OF = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE person_id = :person_id ORDER BY shared_thread_id";
+    PAIRS_OF = query "SELECT count(*) AS count FROM sanctum_seats s JOIN sanctum_shared_threads t ON t.shared_thread_id = s.shared_thread_id WHERE s.person_id = :person_id AND t.kind = 'pair'";
     ADD_SEAT = insert sanctum_seats (shared_thread_id, person_id, aqua_listens, archived, seated_at);
     SET_SEAT = update sanctum_seats set "aqua_listens = :aqua_listens, archived = :archived" where "shared_thread_id = :shared_thread_id AND person_id = :person_id";
     DROP_SEAT = delete sanctum_seats where "shared_thread_id = :shared_thread_id AND person_id = :person_id";
@@ -162,6 +165,7 @@ arca::statements! { SanctumTables;
     ADD_FRAME = insert sanctum_frames (frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state);
     SET_FRAME = update sanctum_frames set "expires_at = :expires_at, state = :state" where "frame_id = :frame_id";
     END_FRAMES = update sanctum_frames set "state = 'ended'" where "session_id = :session_id";
+    END_FRAMES_IN = update sanctum_frames set "state = 'ended'" where "person_id = :person_id AND binding = :binding";
 
     DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
@@ -1001,6 +1005,7 @@ impl Record for SharedThreadRow {
             audience_rev: read.number("audience_rev")?,
             rev: read.number("security_rev")?,
             closed_at: read.maybe_number("closed_at")?,
+            made_under: read.maybe_text("made_under")?.map(str::to_owned),
         })
     }
 }
@@ -1020,6 +1025,7 @@ fn thread(row: &SharedThreadRow) -> Binds {
         ("audience_rev", number(row.audience_rev)),
         ("security_rev", number(row.rev)),
         ("closed_at", maybe(row.closed_at, number)),
+        ("made_under", maybe(row.made_under.as_ref(), text)),
     ])
 }
 
@@ -1379,6 +1385,30 @@ impl Rows<'_, '_> {
     ) -> Kept<Option<SharedThreadRow>> {
         let pair = pair_word(paired(one, other));
         self.one(THREAD_OF_PAIR, Binds(vec![("pair_of", text(pair))]))
+    }
+
+    /// The thread `creator` made by their call under `key`.
+    pub(crate) fn thread_made_under(
+        &self,
+        creator: PersonId,
+        key: &str,
+    ) -> Kept<Option<SharedThreadRow>> {
+        let binds = Binds(vec![("creator", text(creator)), ("made_under", text(key))]);
+        self.one(THREAD_MADE_UNDER, binds)
+    }
+
+    /// How many groups `creator` made that are not being erased.
+    pub(crate) fn threads_made(&self, creator: PersonId) -> Kept<u64> {
+        let binds = Binds(vec![("creator", text(creator))]);
+        let made: Option<Counted<COUNT>> = self.one(THREADS_MADE, binds)?;
+        Ok(made.map_or(0, |made| made.0))
+    }
+
+    /// How many pairs `person` sits in.
+    pub(crate) fn pairs_of(&self, person: PersonId) -> Kept<u64> {
+        let binds = Binds(vec![("person_id", text(person))]);
+        let pairs: Option<Counted<COUNT>> = self.one(PAIRS_OF, binds)?;
+        Ok(pairs.map_or(0, |pairs| pairs.0))
     }
 
     pub(crate) fn seat(&self, thread: SharedThreadId, person: PersonId) -> Kept<Option<SeatRow>> {
@@ -1908,6 +1938,15 @@ impl RowsMut<'_, '_> {
 
     pub(crate) fn end_frames(&self, session: SessionId) -> Kept<()> {
         self.run(END_FRAMES, Binds(vec![("session_id", text(session))]))
+    }
+
+    /// Ends every frame of `person`'s whose data is `thread`'s.
+    pub(crate) fn end_frames_in(&self, thread: SharedThreadId, person: PersonId) -> Kept<()> {
+        let binds = Binds(vec![
+            ("person_id", text(person)),
+            ("binding", text(binding_word(FrameBinding::Shared(thread)))),
+        ]);
+        self.run(END_FRAMES_IN, binds)
     }
 
     pub(crate) fn add_decision(&self, row: &DecisionRow) -> Kept<()> {

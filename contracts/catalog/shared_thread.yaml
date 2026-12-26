@@ -70,6 +70,45 @@ operations:
       title: Talk with someone
       labels: { person: Person }
 
+  # A page is in the order of the ids, and `more` says whether another
+  # follows.
+  shared_thread.people:
+    summary: Who sits in a shared thread you sit in.
+    effect: read
+    planes: [external]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        # The last person of the page before.
+        after: { $ref: "#/$defs/PersonId" }
+    answers:
+      people:
+        type: object
+        additionalProperties: false
+        required: [people, more]
+        properties:
+          people:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/PersonId" }
+          more: { type: boolean }
+    words:
+      title: People here
+      labels: { thread: Thread }
+
   # The title is everyone's. The other two are of the caller's own seat.
   shared_thread.update:
     summary: Rename a shared thread, or change how you sit in it.

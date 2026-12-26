@@ -26,6 +26,7 @@ use crate::gate::{
     Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
+use crate::shared_threads::Seats;
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -72,17 +73,25 @@ const UNDECLARED: Refusal = Refusal::new(
 #[derive(Default)]
 pub(crate) struct Rights(Mutex<Held>);
 
-type Held = BTreeMap<(PersonId, Option<StandingId>), (Canceller, Token)>;
+/// By whose right, by which of their standings, and in which shared thread.
+type Held = BTreeMap<(PersonId, Option<StandingId>, Option<SharedThreadId>), (Canceller, Token)>;
 
 impl Rights {
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What is cancelled when `person` may act no more, by `via` or at all.
-    pub(crate) fn of(&self, person: PersonId, via: Option<StandingId>) -> Token {
+    /// What is cancelled when `person` may act no more, by `via` or at all,
+    /// or sits in `thread` no more.
+    pub(crate) fn of(
+        &self,
+        person: PersonId,
+        via: Option<StandingId>,
+        thread: Option<SharedThreadId>,
+    ) -> Token {
         let mut held = self.held();
-        let (_, token) = held.entry((person, via)).or_insert_with(Token::new);
+        let entry = held.entry((person, via, thread));
+        let (_, token) = entry.or_insert_with(Token::new);
         token.clone()
     }
 
@@ -90,7 +99,9 @@ impl Rights {
     /// more. What is by it afterwards, if it ever acts again, is not ended
     /// by this.
     pub(crate) fn end_standing(self: &Arc<Self>, tx: &WriteTx<'_>, standing: StandingId) {
-        self.end(tx, move |_, via| via == Some(standing));
+        // A chat may be among what ended.
+        tx.home::<SanctumTables>().signal(CHANNELS);
+        self.end(tx, move |_, via, _| via == Some(standing));
     }
 
     /// Ends what `person` opened or started, themselves or by any standing
@@ -98,25 +109,40 @@ impl Rights {
     /// its own `tx`. What is theirs afterwards, if they are ever let in
     /// again, is not ended by this.
     pub(crate) fn end_person(self: &Arc<Self>, tx: &WriteTx<'_>, person: PersonId) {
-        self.end(tx, move |whose, _| whose == person);
+        tx.home::<SanctumTables>().signal(CHANNELS);
+        self.end(tx, move |whose, _, _| whose == person);
+    }
+
+    /// Ends what `person` opened in `thread`, themselves or by any standing
+    /// of theirs, once `tx` has taken their seat there away. What they open
+    /// after they are seated again is not ended by this.
+    pub(crate) fn end_seat(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        person: PersonId,
+        thread: SharedThreadId,
+    ) {
+        self.end(tx, move |whose, _, of| {
+            whose == person && of == Some(thread)
+        });
     }
 
     fn end(
         self: &Arc<Self>,
         tx: &WriteTx<'_>,
-        ends: impl Fn(PersonId, Option<StandingId>) -> bool + Send + 'static,
+        ends: impl Fn(PersonId, Option<StandingId>, Option<SharedThreadId>) -> bool + Send + 'static,
     ) {
-        // A chat may be among what ended.
-        tx.home::<SanctumTables>().signal(CHANNELS);
         let rights = self.clone();
         tx.after_commit(move || {
-            rights.held().retain(|(person, via), (canceller, _)| {
-                let ended = ends(*person, *via);
-                if ended {
-                    canceller.cancel();
-                }
-                !ended
-            });
+            rights
+                .held()
+                .retain(|(person, via, thread), (canceller, _)| {
+                    let ended = ends(*person, *via, *thread);
+                    if ended {
+                        canceller.cancel();
+                    }
+                    !ended
+                });
         });
     }
 }
@@ -220,9 +246,11 @@ impl Asked {
         let via = self.caller.standing();
         let found = whose(&rows, person, via)?;
         match self.reach {
-            // Nobody sits anywhere in a home that has no shared thread, and
-            // one that is not there is not found.
-            Some(Reach::Shared(_)) => return Err(NOWHERE),
+            // Whoever has no seat there, an administrator like anyone, is
+            // told what they are of a thread that is not there.
+            Some(Reach::Shared(thread)) => {
+                Live.seated(&rows, person, thread)?;
+            }
             Some(Reach::Unscoped) if self.scope == ScopeClass::Home => {
                 let administrator = rows.person(person)?.is_some_and(|row| row.administrator);
                 // Whoever does not administer the home is told what anyone
@@ -472,9 +500,9 @@ impl Judge for Live {
         core: &Core,
         person: PersonId,
         via: Option<StandingId>,
-        _thread: Option<SharedThreadId>,
+        thread: Option<SharedThreadId>,
     ) -> Token {
-        core.rights.of(person, via)
+        core.rights.of(person, via, thread)
     }
 
     fn record<'a>(
@@ -573,26 +601,31 @@ mod tests {
         let (store, rights) = (testkit::store(), Arc::new(Rights::default()));
         let [person, other] = [1, 2].map(|n| PersonId::mint(1, [n; 10]));
         let [chat, beside] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+        let [thread, elsewhere] = [1, 2].map(|n| SharedThreadId::mint(1, [n; 10]));
         let held = [
-            (person, None),
-            (person, Some(chat)),
-            (person, Some(beside)),
-            (other, None),
+            (person, None, None),
+            (person, None, Some(thread)),
+            (person, None, Some(elsewhere)),
+            (person, Some(chat), None),
+            (person, Some(beside), Some(thread)),
+            (other, None, Some(thread)),
         ];
-        let held = held.map(|(person, via)| rights.of(person, via));
+        let held = held.map(|(person, via, thread)| rights.of(person, via, thread));
         let cancelled = || held.each_ref().map(Token::is_cancelled);
-        type Ends = fn(&Arc<Rights>, &WriteTx<'_>, PersonId, StandingId);
-        let standing: Ends = |rights, tx, _, chat| rights.end_standing(tx, chat);
-        let whole: Ends = |rights, tx, person, _| rights.end_person(tx, person);
+        type Ends = fn(&Arc<Rights>, &WriteTx<'_>, PersonId, StandingId, SharedThreadId);
+        let standing: Ends = |rights, tx, _, chat, _| rights.end_standing(tx, chat);
+        let seat: Ends = |rights, tx, person, _, thread| rights.end_seat(tx, person, thread);
+        let whole: Ends = |rights, tx, person, _, _| rights.end_person(tx, person);
         for (ends, after) in [
-            (standing, [false, true, false, false]),
-            (whole, [true, true, true, false]),
+            (standing, [false, false, false, true, false, false]),
+            (seat, [false, true, false, true, true, false]),
+            (whole, [true, true, true, true, true, false]),
         ] {
             let before = cancelled();
             for stays in [false, true] {
                 let ending = rights.clone();
                 let ended = store.write(Lane::Control, move |tx| {
-                    ends(&ending, tx, person, chat);
+                    ends(&ending, tx, person, chat, thread);
                     if stays { Ok(()) } else { Err(ENDED) }
                 });
                 assert_eq!(ended.await.is_ok(), stays);
@@ -600,6 +633,8 @@ mod tests {
             }
         }
         // Whoever comes after an end is not ended by it.
-        assert!(!rights.of(person, Some(chat)).is_cancelled());
+        let after = [(Some(chat), None), (None, Some(thread))];
+        let after = after.map(|(via, thread)| rights.of(person, via, thread));
+        assert_eq!(after.map(|token| token.is_cancelled()), [false; 2]);
     }
 }
