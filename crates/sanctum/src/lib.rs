@@ -28,6 +28,7 @@ mod channels;
 mod custody;
 mod deck;
 pub mod device;
+mod door;
 mod entropy;
 mod events;
 mod flow;
@@ -39,6 +40,7 @@ mod live;
 pub mod ops;
 mod people;
 mod ports;
+mod purge;
 mod reactions;
 mod rows;
 mod settings;
@@ -90,8 +92,16 @@ pub use vault::{Vault, VaultEntry};
 /// Sanctum's tables, the records its commits owe and its own consumer of
 /// them, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>()
-    .emitting(&[ATHANOR_MADE, CARD_SETTLED])
-    .consuming(&[<deck::FrameCalls as arca::Consumer>::SPEC]);
+    .emitting(&[
+        ATHANOR_MADE,
+        CARD_SETTLED,
+        ATHANOR_PURGING,
+        SHARED_THREAD_PURGING,
+    ])
+    .consuming(&[
+        <deck::FrameCalls as arca::Consumer>::SPEC,
+        <purge::Purge as arca::Consumer>::SPEC,
+    ]);
 
 /// What every part of Sanctum reads and mints with.
 struct Core {
@@ -323,6 +333,9 @@ impl Sanctum {
     /// their time when they are next looked at.
     pub fn start(&self) {
         self.consumes(deck::FrameCalls);
+        self.consumes(purge::Purge {
+            core: self.core.clone(),
+        });
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

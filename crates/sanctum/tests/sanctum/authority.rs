@@ -350,19 +350,20 @@ fn a_scope_is_reached_by_what_its_row_needs() {
     assert_eq!(tables().refusal("anything"), None);
 
     // SECURITY.md §2.2: the door, invitations and the home's settings are
-    // its administrators', and every operation of them is of its scope.
+    // its administrators', and so is erasing what someone who was removed
+    // left behind. Every operation of them is of the home's scope, and no
+    // other is.
     assert_eq!(
         words(&written()["administered"]),
-        ["door", "invitation", "settings"]
+        ["athanor.erase", "door", "invitation", "settings"]
     );
     for decl in own_operations() {
         let name = decl.name.as_str();
         let homes = ["door.", "invitation.", "settings."];
-        let administered = homes.iter().any(|family| name.starts_with(family));
+        let administered =
+            name == "athanor.erase" || homes.iter().any(|family| name.starts_with(family));
         assert_eq!(tables().administers(name), administered, "{name}");
-        if administered {
-            assert_eq!(decl.scope, ScopeClass::Home, "{name}");
-        }
+        assert_eq!(decl.scope == ScopeClass::Home, administered, "{name}");
     }
 }
 
@@ -744,13 +745,21 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 32] = [
+    let roster: [(&str, &str); 38] = [
+        (
+            "athanor.erase",
+            "person home destructive external fresh reduces",
+        ),
         ("athanor.get", "any athanor read external"),
         ("channel.pair", "person athanor write external kernel fresh"),
         ("decision.list", "any athanor read external"),
+        ("door.allow", "person home write external"),
+        ("door.demote", "person home write external reduces"),
         ("door.deny", "person home write external reduces"),
         ("door.list", "person home read external"),
+        ("door.promote", "person home write external fresh"),
         ("invitation.create", "person home write external kernel"),
+        ("invitation.revoke", "person home write external reduces"),
         ("key.create", "person athanor write external kernel fresh"),
         ("key.list", "any athanor read external"),
         ("key.revoke", "any athanor destructive external reduces"),
@@ -771,6 +780,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "person athanor write external kernel reduces",
         ),
         ("settings.get", "person home read external"),
+        ("settings.update", "person home write external"),
         (
             "share.audience",
             "person athanor write external kernel fresh",

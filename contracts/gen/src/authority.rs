@@ -245,11 +245,12 @@ impl Authority {
             || held(&admitting.families, family) && held(&admitting.verbs, verb)
     }
 
-    /// Whether the operation or the stream of this name is of a family that
-    /// is the home's own to administer.
+    /// Whether the operation or the stream of this name is the home's own
+    /// to administer: its family is listed, or it is by its own name.
     pub fn administers(&self, name: &str) -> bool {
         let family = halves(name).0;
-        self.administered.iter().any(|held| held == family)
+        let listed = |held: &String| held == family || held == name;
+        self.administered.iter().any(listed)
     }
 
     /// Whether the kernel alone reads the stream of this name.

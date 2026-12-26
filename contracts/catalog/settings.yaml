@@ -30,6 +30,40 @@ operations:
     words:
       title: Settings
 
+  # The caps as they are to be from now on, whole: one that is left out is
+  # not capped. `revision` is the one the caller read, so that two people's
+  # changes are not laid over each other.
+  settings.update:
+    summary: Change the most this CYFR lets anyone have.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [revision, caps]
+      properties:
+        revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        caps: { $ref: "#/$defs/Caps" }
+    answers:
+      updated:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    words:
+      title: Change settings
+      labels: { caps: The most anyone may have }
+
 $defs:
   # The most of each a person may have. One that is left out is not capped.
   Caps:

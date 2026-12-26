@@ -19,9 +19,20 @@ pub(super) mod invitation {
                     Box::pin(async move { owner.create(call).await })
                 }
             });
+        table
+            .operation::<
+                ::sanctum::ops::InvitationRevoke,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.revoke(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::InvitationCreate>().await;
+        held.operation::<::sanctum::ops::InvitationRevoke>().await;
     }
 }

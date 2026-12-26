@@ -6,10 +6,11 @@
 use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, Delivered, PurgeCap, SeatCheck, WriteTx};
-use prima::{Class, Refusal, ScopeId};
+use prima::{Class, Reason, Refusal, ScopeId};
 
 use crate::Core;
 use crate::live::{Live, whose};
+use crate::rows::{AthanorState, ThreadState};
 
 /// Where the record's scope can be entered.
 pub enum Entered<'x> {
@@ -68,7 +69,26 @@ impl Reactions {
         tx: &WriteTx<'x>,
         record: &Delivered<'x>,
     ) -> Result<PurgeCap<'x>, Refusal> {
-        todo!()
+        const NOT_ERASING: Refusal = Refusal::new(
+            Class::Forbidden,
+            Reason::new("scope_not_purging"),
+            "Nothing is being erased there.",
+        );
+        let rows = self.core.rows(tx);
+        let scope = record.scope().ok_or(NOT_ERASING)?;
+        let erasing = match scope {
+            ScopeId::Athanor(id) => rows
+                .athanor(id)?
+                .is_some_and(|row| row.state == AthanorState::Purging),
+            ScopeId::Shared(id) => rows
+                .thread(id)?
+                .is_some_and(|row| row.state == ThreadState::Purging),
+        };
+        if erasing {
+            Ok(PurgeCap::mint(&self.core.cap, tx, scope))
+        } else {
+            Err(NOT_ERASING)
+        }
     }
 }
 

@@ -40,5 +40,36 @@ operations:
       sentence: Whoever opens the link first joins this CYFR.
       labels: { label: For }
 
+  invitation.revoke:
+    summary: Take back an invitation nobody has used.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: invitation, kind: invitation }
+    args:
+      type: object
+      additionalProperties: false
+      required: [invitation]
+      properties:
+        invitation: { $ref: "#/$defs/InvitationId" }
+    answers:
+      revoked:
+        type: object
+        additionalProperties: false
+        required: [invitation]
+        properties:
+          invitation: { $ref: "#/$defs/InvitationId" }
+    words:
+      title: Take back this invitation
+      labels: { invitation: Invitation }
+
 $defs:
   InvitationId: { type: string, minLength: 1, maxLength: 64 }

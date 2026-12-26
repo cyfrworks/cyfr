@@ -1007,6 +1007,15 @@ pub async fn react(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
     sanctum.core.store.deliver(&consumer).await
 }
 
+/// Hands the consumer that erases what is being erased the next record it
+/// is owed.
+pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
+    let consumer = Arc::new(crate::purge::Purge {
+        core: sanctum.core.clone(),
+    });
+    sanctum.core.store.deliver(&consumer).await
+}
+
 /// What a test's Sanctum is given. Each part does nothing until the test
 /// puts its own in its place.
 pub struct Parts {

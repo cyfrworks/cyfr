@@ -470,11 +470,13 @@ impl Tables {
         row.without
     }
 
-    /// Whether the operation or the stream of this name is of a family that
-    /// is the home's own to administer: each of them is of the home's scope.
+    /// Whether the operation or the stream of this name is the home's own
+    /// to administer: its family is listed, or it is by its own name. Each
+    /// of them is of the home's scope.
     pub fn administers(&self, name: &str) -> bool {
         let family = name.split_once('.').map_or(name, |(family, _)| family);
-        self.administered.iter().any(|held| held == family)
+        let listed = |held: &String| held == family || held == name;
+        self.administered.iter().any(listed)
     }
 
     /// May: whether a standing of `kind` that holds `effects` may call the

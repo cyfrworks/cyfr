@@ -71,6 +71,7 @@ arca::statements! { SanctumTables;
     PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at FROM sanctum_people WHERE person_id = :person_id";
     PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at FROM sanctum_people WHERE account = :account";
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
+    ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted'";
     PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
     ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at);
     SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at" where "person_id = :person_id";
@@ -80,10 +81,31 @@ arca::statements! { SanctumTables;
     ADD_ATHANOR = insert sanctum_athanors (athanor_id, person_id, name, state, security_rev, archived_at);
     SET_ATHANOR = update sanctum_athanors set "state = :state, security_rev = :security_rev, archived_at = :archived_at" where "athanor_id = :athanor_id";
 
+    // What is deleted of an athanor that is being erased, each table after
+    // those that refer to it, and the athanor last.
+    PURGE_CARD_EVENTS = delete sanctum_card_events where "athanor_id = :athanor_id";
+    PURGE_CARDS = delete sanctum_cards where "athanor_id = :athanor_id";
+    PURGE_ANSWERS = delete sanctum_answers where "athanor_id = :athanor_id";
+    PURGE_DISCLOSURES = delete sanctum_disclosures where "athanor_id = :athanor_id";
+    PURGE_SHARE_USES = delete sanctum_share_uses where "athanor_id = :athanor_id";
+    PURGE_SHARES = delete sanctum_shares where "athanor_id = :athanor_id";
+    PURGE_ENVELOPES = delete sanctum_vault_envelopes where "athanor_id = :athanor_id";
+    PURGE_ENTRIES = delete sanctum_vault_entries where "athanor_id = :athanor_id";
+    PURGE_API_KEYS = delete sanctum_api_keys where "athanor_id = :athanor_id";
+    PURGE_CHANNELS = delete sanctum_channels where "athanor_id = :athanor_id";
+    PURGE_STANDINGS = delete sanctum_standings where "athanor_id = :athanor_id";
+    PURGE_FRAMES = delete sanctum_frames where "athanor_id = :athanor_id";
+    PURGE_SESSIONS = delete sanctum_sessions where "person_id = :person_id";
+    PURGE_DEVICES = delete sanctum_devices where "person_id = :person_id";
+    DROP_ATHANOR = delete sanctum_athanors where "athanor_id = :athanor_id";
+
     THREAD = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at FROM sanctum_shared_threads WHERE shared_thread_id = :shared_thread_id";
     THREAD_OF_PAIR = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at FROM sanctum_shared_threads WHERE pair_of = :pair_of";
     ADD_THREAD = insert sanctum_shared_threads (shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at);
     SET_THREAD = update sanctum_shared_threads set "title = :title, state = :state, audience_rev = :audience_rev, security_rev = :security_rev, closed_at = :closed_at" where "shared_thread_id = :shared_thread_id";
+
+    PURGE_SEATS = delete sanctum_seats where "shared_thread_id = :shared_thread_id";
+    DROP_THREAD = delete sanctum_shared_threads where "shared_thread_id = :shared_thread_id";
 
     SEAT = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id AND person_id = :person_id";
     SEATS = query "SELECT shared_thread_id, person_id, aqua_listens, archived, seated_at FROM sanctum_seats WHERE shared_thread_id = :shared_thread_id ORDER BY person_id";
@@ -94,6 +116,8 @@ arca::statements! { SanctumTables;
 
     DOOR = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE door_id = :door_id";
     DOOR_BY = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE token_hash = :token_hash";
+    DOOR_RULES_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind IN ('allow', 'deny') AND door_id > :after ORDER BY door_id LIMIT 101";
+    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND door_id > :after ORDER BY door_id LIMIT 101";
     ADD_DOOR = insert sanctum_door (door_id, kind, token_hash, label, expires_at, by_person, at);
     DROP_DOOR = delete sanctum_door where "door_id = :door_id";
 
@@ -165,6 +189,7 @@ arca::statements! { SanctumTables;
 
     DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
     LAST_DECISION = query "SELECT coalesce(max(decision_id), 0) AS decision_id FROM sanctum_decisions";
     ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes);
     SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes" where "decision_id = :decision_id";
@@ -1352,6 +1377,16 @@ impl Rows<'_, '_> {
         self.counted::<COUNT>(PEOPLE)
     }
 
+    /// How many of those the home lets in administer it.
+    pub(crate) fn administrators(&self) -> Kept<u64> {
+        self.counted::<COUNT>(ADMINISTRATORS)
+    }
+
+    /// How many bytes `athanor` is charged for.
+    pub(crate) fn stored(&self, athanor: AthanorId) -> Kept<u64> {
+        self.0.stored(athanor)
+    }
+
     pub(crate) fn athanor_of(&self, person: PersonId) -> Kept<Option<AthanorRow>> {
         self.one(ATHANOR_OF, Binds(vec![("person_id", text(person))]))
     }
@@ -1402,6 +1437,18 @@ impl Rows<'_, '_> {
     /// The door's row for an account, or of an invitation, by its id.
     pub(crate) fn door(&self, id: &str) -> Kept<Option<DoorRow>> {
         self.one(DOOR, Binds(vec![("door_id", text(id))]))
+    }
+
+    /// A page of the door's rules, in the order of their accounts, after
+    /// `after`: one more than a page holds says another follows.
+    pub(crate) fn door_rules_after(&self, after: &str) -> Kept<Vec<DoorRow>> {
+        self.many(DOOR_RULES_AFTER, Binds(vec![("after", text(after))]))
+    }
+
+    /// The same of the invitations nobody has used, in the order of their
+    /// ids.
+    pub(crate) fn door_invitations_after(&self, after: &str) -> Kept<Vec<DoorRow>> {
+        self.many(DOOR_INVITATIONS_AFTER, Binds(vec![("after", text(after))]))
     }
 
     /// The invitation whose code hashes to `token`.
@@ -1584,6 +1631,26 @@ impl Rows<'_, '_> {
         self.one(DECISION_OF, binds)
     }
 
+    /// The decisions of `person`'s calls before `before`, the newest first
+    /// and `limit` at most: of the operation `named` where one is, and of
+    /// that outcome where one is.
+    pub(crate) fn decisions_before(
+        &self,
+        person: PersonId,
+        before: u64,
+        (named, admitted): (Option<&str>, Option<bool>),
+        limit: u64,
+    ) -> Kept<Vec<DecisionRow>> {
+        let binds = Binds(vec![
+            ("person_id", text(person)),
+            ("before", number(before)),
+            ("named", maybe(named, text)),
+            ("admitted", maybe(admitted, flag)),
+            ("limit", number(limit)),
+        ]);
+        self.many(DECISIONS_BEFORE, binds)
+    }
+
     pub(crate) fn decision(&self, id: u64) -> Kept<Option<DecisionRow>> {
         self.one(DECISION, Binds(vec![("decision_id", number(id))]))
     }
@@ -1624,6 +1691,42 @@ impl RowsMut<'_, '_> {
     pub(crate) fn set_athanor(&self, row: &AthanorRow) -> Kept<()> {
         let names = ["athanor_id", "state", "security_rev", "archived_at"];
         self.run(SET_ATHANOR, athanor(row).only(&names))
+    }
+
+    /// Deletes everything Sanctum keeps of `athanor`, which is its
+    /// `person`'s, and the athanor last. The person stays known to the door,
+    /// and what the Gate wrote of their calls stays written.
+    pub(crate) fn purge_athanor(&self, athanor: AthanorId, person: PersonId) -> Kept<()> {
+        let of_athanor = [
+            PURGE_CARD_EVENTS,
+            PURGE_CARDS,
+            PURGE_ANSWERS,
+            PURGE_DISCLOSURES,
+            PURGE_SHARE_USES,
+            PURGE_SHARES,
+            PURGE_ENVELOPES,
+            PURGE_ENTRIES,
+            PURGE_API_KEYS,
+            PURGE_CHANNELS,
+            PURGE_STANDINGS,
+            PURGE_FRAMES,
+        ];
+        for change in of_athanor {
+            self.run(change, Binds(vec![("athanor_id", text(athanor))]))?;
+        }
+        for change in [PURGE_SESSIONS, PURGE_DEVICES] {
+            self.run(change, Binds(vec![("person_id", text(person))]))?;
+        }
+        self.run(DROP_ATHANOR, Binds(vec![("athanor_id", text(athanor))]))
+    }
+
+    /// Deletes a shared thread nobody sits in, with what is left of its
+    /// seats.
+    pub(crate) fn purge_thread(&self, thread: SharedThreadId) -> Kept<()> {
+        for change in [PURGE_SEATS, DROP_THREAD] {
+            self.run(change, Binds(vec![("shared_thread_id", text(thread))]))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn add_thread(&self, row: &SharedThreadRow) -> Kept<()> {

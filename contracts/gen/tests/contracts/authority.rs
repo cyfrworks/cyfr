@@ -160,8 +160,6 @@ fn the_catalog_signs_for_what_the_table_names_and_nothing_else() {
         .filter(|name| !declared.contains_key(name))
         .collect();
     let expected = [
-        "athanor.erase",
-        "door.promote",
         "program.create",
         "program.update",
         "system.broaden",
@@ -277,7 +275,10 @@ fn each_standing_is_held_to_the_ceiling_the_rules_give_it() {
 fn every_operation_reaches_what_the_rules_say_it_reaches() {
     let (suite, tables) = (Suite::catalog(), tables());
     let administered = words(&tables["administered"]);
-    assert_eq!(administered, ["door", "invitation", "settings"]);
+    assert_eq!(
+        administered,
+        ["athanor.erase", "door", "invitation", "settings"]
+    );
     let scope = |scope: &str| row(&tables, "scopes", "scope", scope).clone();
     // Whoever lacks what a scope needs is told what anyone is of what is
     // not there.
@@ -316,7 +317,8 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
     for (family, op, _) in suite.operations() {
         let written = &suite.written[&family.name]["operations"][&op.name];
         let scope = written["scope"].as_str().unwrap();
-        let of_the_home = administered.contains(&family.name.as_str());
+        let of_the_home = administered.contains(&family.name.as_str())
+            || administered.contains(&op.name.as_str());
         assert_eq!(scope == "home", of_the_home, "{}", op.name);
         homes += usize::from(of_the_home);
         // No standing reaches the home's scope, so nothing of it is offered

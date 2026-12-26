@@ -100,6 +100,110 @@ operations:
       sentence: They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.
       labels: { account: Account }
 
+  # A rule of the door for an account: it comes in when it next signs in. One
+  # the home had removed is let in again, and its athanor opens as it was:
+  # nothing that ended when it left comes back.
+  door.allow:
+    summary: Let an account into this CYFR.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: account, kind: account }
+    args:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        account: { $ref: "#/$defs/Account" }
+    answers:
+      allowed:
+        type: object
+        additionalProperties: false
+        required: [account]
+        properties:
+          account: { $ref: "#/$defs/Account" }
+          # The person it is, if it had come in before.
+          person: { $ref: "#/$defs/PersonId" }
+    words:
+      title: Let into this CYFR
+      sentence: They can sign in here and have an athanor of their own.
+      labels: { account: Account }
+
+  door.promote:
+    summary: Make someone an administrator of this CYFR.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    fresh: platform_admin_marking
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: account, kind: account }
+    args:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        account: { $ref: "#/$defs/Account" }
+    answers:
+      promoted:
+        type: object
+        additionalProperties: false
+        required: [account, person]
+        properties:
+          account: { $ref: "#/$defs/Account" }
+          person: { $ref: "#/$defs/PersonId" }
+    words:
+      title: Make an administrator
+      sentence: They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.
+      labels: { account: Account }
+
+  # A home keeps one administrator at least.
+  door.demote:
+    summary: Make someone an administrator of this CYFR no more.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: account, kind: account }
+    args:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        account: { $ref: "#/$defs/Account" }
+    answers:
+      demoted:
+        type: object
+        additionalProperties: false
+        required: [account, person]
+        properties:
+          account: { $ref: "#/$defs/Account" }
+          person: { $ref: "#/$defs/PersonId" }
+    words:
+      title: Remove as administrator
+      labels: { account: Account }
+
 $defs:
   PersonId:
     type: string

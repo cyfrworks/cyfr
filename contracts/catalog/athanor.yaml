@@ -35,7 +35,45 @@ operations:
     words:
       title: Your athanor
 
+  # An administrator erases what someone who was removed left behind,
+  # without opening it. No call names an athanor: this one names the account
+  # it was of.
+  athanor.erase:
+    summary: Erase the athanor of someone who was removed from this CYFR.
+    effect: destructive
+    planes: [external]
+    caller: person
+    scope: home
+    fresh: disk_removal
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: account, kind: account }
+    args:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        account: { $ref: "#/$defs/Account" }
+    answers:
+      erasing:
+        type: object
+        additionalProperties: false
+        required: [account]
+        properties:
+          account: { $ref: "#/$defs/Account" }
+    words:
+      title: Erase this athanor
+      sentence: Everything they kept here is deleted for good, unread. What they said in shared threads stays.
+      labels: { account: Account }
+
 $defs:
+  # An account's identifier, as its directory names it.
+  Account: { type: string, minLength: 1, maxLength: 255 }
   PersonId:
     type: string
     minLength: 40

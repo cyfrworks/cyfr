@@ -60,6 +60,72 @@ pub mod settings {
             None
         }
     }
+    /// Change the most this CYFR lets anyone have.
+    pub struct SettingsUpdate;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SettingsUpdateArgs {
+        pub caps: Caps,
+        pub revision: u64,
+    }
+    ::prima::object_only!(SettingsUpdateArgs);
+    impl ::std::fmt::Debug for SettingsUpdateArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SettingsUpdateArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SettingsUpdateArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::Bounded::check(&self.caps)?;
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SettingsUpdateAnswer {
+        #[serde(rename = "updated")]
+        Updated { revision: u64 },
+    }
+    ::prima::object_only!(SettingsUpdateAnswer);
+    impl ::std::fmt::Debug for SettingsUpdateAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SettingsUpdateAnswer")
+        }
+    }
+    impl ::prima::Operation for SettingsUpdate {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("settings.update");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Home,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: None,
+            labels: &[("caps", "The most anyone may have")],
+            title: "Change settings",
+            sentence: None,
+        };
+        type Args = SettingsUpdateArgs;
+        type Answer = SettingsUpdateAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Caps {
@@ -138,10 +204,21 @@ pub mod settings {
             &self,
             call: ::sanctum::Admitted<SettingsGet>,
         ) -> ::prima::task::BoxFuture<'_, Result<SettingsGetAnswer, ::prima::Refusal>>;
+        /// Change the most this CYFR lets anyone have.
+        fn update(
+            &self,
+            call: ::sanctum::Admitted<SettingsUpdate>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<SettingsUpdateAnswer, ::prima::Refusal>,
+        >;
     }
     /// Adds every operation and stream of `settings`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<SettingsGet>()
+        catalog.with::<SettingsGet>().with::<SettingsUpdate>()
     }
 }
-pub use settings::{SettingsGet, SettingsGetAnswer, SettingsGetArgs, SettingsHandlers};
+pub use settings::{
+    SettingsGet, SettingsGetAnswer, SettingsGetArgs, SettingsHandlers, SettingsUpdate,
+    SettingsUpdateAnswer, SettingsUpdateArgs,
+};
