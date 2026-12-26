@@ -30,11 +30,11 @@ use crate::core::{Asked, Line, Url};
 use crate::runs::{EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
-    ATTEMPT, BY_KEY, CALLED, CLAIM, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, GIVE_OUT, HELD, HOLDS,
-    HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_LINE, LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER,
-    ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS,
-    SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF,
-    TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    ATTEMPT, BY_KEY, CALLED, CLAIM, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END, GIVE_OUT,
+    HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_LINE, LET_GO, LINE, LIVE, OPEN_RUNS,
+    OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW,
+    RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD,
+    TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -777,11 +777,26 @@ impl Record for Unwritten {
     }
 }
 
-/// The ends of this athanor's runs that its own rows do not say yet.
-pub(crate) fn unwritten(rows: &impl ScopedRead) -> Result<Vec<(RunId, RunEnd)>, StoreError> {
+/// The first `most` ends of this athanor's runs that its own rows do not say
+/// yet.
+pub(crate) fn unwritten(
+    rows: &impl ScopedRead,
+    most: usize,
+) -> Result<Vec<(RunId, RunEnd)>, StoreError> {
     let athanor = rows.scope().to_string();
-    let found: Vec<Unwritten> = rows.many(UNWRITTEN, [("athanor_id", Value::Text(&athanor))])?;
+    let which = [
+        ("athanor_id", Value::Text(&athanor)),
+        ("most", stored(most as u64)),
+    ];
+    let found: Vec<Unwritten> = rows.many(UNWRITTEN, which)?;
     Ok(found.into_iter().map(|it| (it.0, it.1)).collect())
+}
+
+/// How `run` ended, where only the home's own list says it.
+pub(crate) fn first_end(home: &impl HomeRows, run: RunId) -> Result<Option<RunEnd>, StoreError> {
+    let run = run.to_string();
+    let found: Option<Unwritten> = home.one(FIRST_END, [("run_id", Value::Text(&run))])?;
+    Ok(found.map(|it| it.1))
 }
 
 /// The athanor's rows say how `run` ended.

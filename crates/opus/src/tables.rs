@@ -97,7 +97,11 @@ arca::statements! { OpusTables;
     // run there was.
     UNWRITTEN = query "SELECT l.run_id, l.ended, l.refusal FROM opus_live l
         CROSS JOIN own_opus_runs r ON r.run_id = l.run_id
-        WHERE l.athanor_id = :athanor_id AND l.ended IS NOT NULL AND l.written = 0 ORDER BY l.run_id";
+        WHERE l.athanor_id = :athanor_id AND l.ended IS NOT NULL AND l.written = 0
+        ORDER BY l.run_id LIMIT :most";
+    // The end of one run, where only the home's list says it.
+    FIRST_END = query "SELECT l.run_id, l.ended, l.refusal FROM opus_live l
+        WHERE l.run_id = :run_id AND l.ended IS NOT NULL AND l.written = 0";
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open.

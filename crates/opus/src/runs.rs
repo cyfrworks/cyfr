@@ -52,6 +52,9 @@ pub(crate) const CLAIM_MS: u64 = 30_000;
 pub(crate) const LEASE_MS: u64 = 180_000;
 /// How often Opus looks for attempts nobody holds any more.
 const TEND_EVERY: Duration = Duration::from_secs(1);
+/// How many ends that only the home's own list says are written down in one
+/// commit.
+const WRITTEN_AT_ONCE: usize = 64;
 /// How long a close that is asked again is answered as it was.
 const KEPT_MS: u64 = 10 * 60 * 1_000;
 
@@ -517,20 +520,14 @@ impl Ending {
 }
 
 /// Ends `run` in its athanor's rows, with every run it asked for, and lets
-/// go of all they held. The first end stands, one that only the home's own
-/// list has among them: false when it had ended.
+/// go of all they held. The first end of each stands, one that only the
+/// home's own list has too: false when it had ended.
 pub(crate) fn settle(
     rows: &AthanorTx<'_, '_>,
     run: RunId,
     end: &RunEnd,
     how: Ending,
 ) -> Result<bool, Refusal> {
-    written_down(rows)?;
-    ends(rows, run, end, how)
-}
-
-/// `settle`, once the athanor's rows say every end there was.
-fn ends(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Ending) -> Result<bool, Refusal> {
     let Some(of) = rows::run(rows, run)? else {
         return Ok(false);
     };
@@ -544,15 +541,20 @@ fn ends(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Ending) -> Resu
         } else {
             (&RunEnd::Stopped, Closed::Lost)
         };
-        writes(rows, id, end, closed)?;
+        let first = rows::first_end(rows, id)?;
+        writes(rows, id, first.as_ref().unwrap_or(end), closed)?;
         let leaves = rows::Leaves {
             written: true,
             kill: how.kill && is_it,
             kept_until,
         };
-        rows::end_live(rows, id, end, &leaves)?;
+        if first.is_some() {
+            rows::written(rows, id)?;
+        } else {
+            rows::end_live(rows, id, end, &leaves)?;
+        }
         rows::let_go(rows, of.root, &id.to_string())?;
-        any |= is_it;
+        any |= is_it && first.is_none();
     }
     Ok(any)
 }
@@ -615,15 +617,16 @@ pub(crate) fn settle_anywhere(
     }
 }
 
-/// Writes down the ends of this athanor's runs that only the home's own list
-/// says, now that its person is let in again. What such a run asked for ends
-/// with it, as it does with any.
-pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
-    for (run, end) in rows::unwritten(rows)? {
-        ends(rows, run, &end, Ending::HERE)?;
-        rows::written(rows, run)?;
+/// Writes down some of the ends of this athanor's runs that only the home's
+/// own list says, now that its person is let in again. What such a run asked
+/// for ends with it, as it does with any. True where there are more: a
+/// transaction has its time, and there may be any number of them.
+pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
+    let ended = rows::unwritten(rows, WRITTEN_AT_ONCE + 1)?;
+    for (run, end) in ended.iter().take(WRITTEN_AT_ONCE) {
+        settle(rows, *run, end, Ending::HERE)?;
     }
-    Ok(())
+    Ok(ended.len() > WRITTEN_AT_ONCE)
 }
 
 /// Whether a refusal says the home could not decide, and not that it
@@ -675,8 +678,8 @@ impl Opus {
         new: NewRun<'_>,
     ) -> Result<Begun, Refusal> {
         self.locus.endpoint()?;
-        // Of someone who was let in no more for a while, what ended meanwhile
-        // is written down before anything new is.
+        // Of someone who was let in no more for a while, some of what ended
+        // meanwhile is written down with anything new.
         written_down(rows)?;
         if new.input.as_object().is_none() {
             return Err(NOT_ARGUMENTS);
@@ -1472,5 +1475,75 @@ mod tests {
         tend(&opus, &mut unreached).await;
         assert_eq!(killed(&service), [of(both[1]), of(both[0])]);
         assert_eq!((owed(&store).await, unreached), (vec![], None));
+    }
+
+    /// Someone is let in again of whom many runs ended meanwhile. Each start
+    /// writes down so many of those ends and no more, one that is ended again
+    /// has the end it had, and in the end each of them has.
+    #[tokio::test]
+    async fn what_ended_meanwhile_is_written_down_so_many_at_a_time() {
+        const MANY: usize = 150;
+        let home = crate::triggers::tests::Home::open().await;
+        let begins = async |many: usize| {
+            let opus = home.opus.clone();
+            let begun = home.among(move |rows| {
+                let (entry, input) = (EntryRef::parse("r:local.http").unwrap(), object([]));
+                let new = || NewRun {
+                    person: people().seated[0],
+                    standing: None,
+                    origin: Origin::Interactive,
+                    entry: &entry,
+                    function: "api#fetch",
+                    input: &input,
+                    key: None,
+                };
+                (0..many).map(|_| Ok(opus.begin(rows, new())?.id)).collect()
+            });
+            let begun: Vec<RunId> = begun.await;
+            begun
+        };
+        let mut runs = Vec::new();
+        for _ in 0..MANY / 25 {
+            runs.extend(begins(25).await);
+        }
+        let expired = || RunEnd::Failed(EXPIRED);
+        for some in runs.chunks(50).map(<[RunId]>::to_vec) {
+            let leaves = |rows: &AthanorTx<'_, '_>| rows::Leaves {
+                written: false,
+                kill: false,
+                kept_until: rows.now().0,
+            };
+            let ended = home.among(move |rows| {
+                for run in some {
+                    assert!(rows::end_live(rows, run, &expired(), &leaves(rows))?);
+                }
+                Ok(())
+            });
+            ended.await;
+        }
+        let unwritten = async || {
+            home.among(|rows| Ok(rows::unwritten(rows, usize::MAX >> 1)?.len()))
+                .await
+        };
+        assert_eq!(unwritten().await, MANY);
+        begins(1).await;
+        assert_eq!(unwritten().await, MANY - 64);
+        let last = runs[MANY - 1];
+        let ends = home.among(move |rows| settle(rows, last, &RunEnd::Stopped, Ending::HERE));
+        assert!(!ends.await, "it had ended");
+        assert_eq!(unwritten().await, MANY - 65);
+        assert!(home.among(|rows| written_down(rows)).await, "there is more");
+        assert!(!home.among(|rows| written_down(rows)).await);
+        assert_eq!(unwritten().await, 0);
+        for some in runs.chunks(50).map(<[RunId]>::to_vec) {
+            let read = |rows: &AthanorTx<'_, '_>, run: &RunId| rows::view(rows, *run);
+            let views = home.among(move |rows| {
+                let views = some.iter().map(|run| Ok(read(rows, run)?.unwrap().state));
+                views.collect::<Result<Vec<_>, Refusal>>()
+            });
+            for state in views.await {
+                assert_eq!(state, RunState::Ended(expired()));
+            }
+        }
     }
 }
