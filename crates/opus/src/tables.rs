@@ -41,9 +41,9 @@ arca::domain! {
         opus_file_offers: Shared,
         opus_file_receipts: Athanor,
         opus_file_sweeps: Home,
-        opus_usage: Athanor,
-        opus_usage_days: Home,
-        opus_usage_machines: Home,
+        opus_usage: Home,
+        opus_usage_athanors: Home,
+        opus_usage_reports: Home,
         opus_cursors: Home,
         opus_parked: Home,
     }
@@ -276,13 +276,48 @@ arca::statements! { OpusTables;
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
     FORGET_DELIVERIES = delete opus_deliveries where "standing_id = :standing_id AND received_at < :before";
 
+    // --- Usage ---
+
+    // A counter says all there was since its boot, and only ever more.
+    RAISE_USE = update opus_usage set "amount = max(amount, :amount)"
+        where "athanor_id = :athanor_id AND day = :day AND role = :role AND boot = :boot AND kind = :kind AND subject = :subject";
+    ADD_USE = insert opus_usage (athanor_id, day, role, boot, kind, subject, amount);
+    USES_OF_A_DAY = query "SELECT count(*) AS n FROM opus_usage u WHERE u.day = :day AND u.role = :role";
+    SWEEP_USE = delete opus_usage where "day < :day";
+
+    // Of one athanor, which the caller entered: a program's name is read from
+    // that athanor's own row of it, by what the backends service knows it by.
+    USE_OF_ONE = query "SELECT u.day, u.kind, p.name AS program, sum(u.amount) AS amount
+        FROM opus_usage u LEFT JOIN own_opus_programs p ON p.server_id = u.subject
+        WHERE u.athanor_id = :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day, u.kind, p.name
+        ORDER BY u.day DESC, sum(u.amount) DESC, u.kind, p.name LIMIT :most";
+    // Of everyone but one, each day in all, and how many of them there are in
+    // it: a total of one is that one's own use.
+    USE_OF_OTHERS = query "SELECT u.day, sum(u.amount) AS amount, count(DISTINCT u.athanor_id) AS people
+        FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day ORDER BY u.day DESC";
+    // The same by athanor and kind, for an administrator alone.
+    USE_OF_EACH = query "SELECT u.athanor_id, u.day, u.kind, sum(u.amount) AS amount
+        FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day, u.athanor_id, u.kind
+        ORDER BY u.day DESC, sum(u.amount) DESC, u.athanor_id, u.kind LIMIT :most";
+
+    HAS_ATHANOR = query "SELECT count(*) AS n FROM opus_usage_athanors a WHERE a.athanor_id = :athanor_id";
+    ADD_ATHANOR = insert opus_usage_athanors (athanor_id);
+
+    READ_TO = query "SELECT r.boot, r.seen FROM opus_usage_reports r WHERE r.role = :role";
+    ADD_REPORT = insert opus_usage_reports (role, boot, seen);
+    SET_REPORT = update opus_usage_reports set "boot = :boot, seen = :seen" where "role = :role";
+
     // --- What the home's own lists have of a scope that is erased ---
 
     DROP_LIVE_OF = delete opus_live where "athanor_id = :scope";
     DROP_DUE_OF = delete opus_due where "athanor_id = :scope";
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";
-    DROP_USAGE_DAYS_OF = delete opus_usage_days where "athanor_id = :scope";
+    DROP_USE_OF = delete opus_usage where "athanor_id = :scope";
+    DROP_COUNTED_OF = delete opus_usage_athanors where "athanor_id = :scope";
     DROP_SWEEPS_OF = delete opus_file_sweeps where "scope_id = :scope";
 }
 
@@ -291,6 +326,7 @@ mod tests {
     use super::OpusTables;
     use crate::purge::Purge;
     use crate::runs::Settled;
+    use crate::usage::Counted;
 
     #[test]
     fn no_statement_can_tell_whether_anyone_else_is_in_the_home() {
@@ -301,5 +337,6 @@ mod tests {
     fn each_consumer_keeps_its_place_in_the_homes_own_tables() {
         arca::testkit::check_consumer::<Settled>();
         arca::testkit::check_consumer::<Purge>();
+        arca::testkit::check_consumer::<Counted>();
     }
 }

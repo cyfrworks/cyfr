@@ -10,8 +10,8 @@ use prima::Refusal;
 use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING, Sanctum};
 
 use crate::tables::{
-    CURSORS, DROP_ATTACHED_OF, DROP_DUE_OF, DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF,
-    DROP_USAGE_DAYS_OF, GIVEN_UP, OpusTables,
+    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_LIVE_OF, DROP_SLUGS_OF,
+    DROP_SWEEPS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
 };
 
 /// How many rows go in one commit: nobody else writes while they do.
@@ -39,7 +39,11 @@ impl Consumer for Purge {
 /// Deletes up to `most` rows of the scope `gone` names. The record comes
 /// again until none is left. What the home's own lists have of it goes with
 /// the first of them.
-fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reaction, Refusal> {
+pub(crate) fn batch<'x>(
+    tx: &WriteTx<'x>,
+    gone: &PurgeCap<'x>,
+    most: u32,
+) -> Result<Reaction, Refusal> {
     let scope = gone.scope().to_string();
     let home = tx.home::<OpusTables>();
     for lists in [
@@ -47,7 +51,8 @@ fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reactio
         DROP_DUE_OF,
         DROP_SLUGS_OF,
         DROP_ATTACHED_OF,
-        DROP_USAGE_DAYS_OF,
+        DROP_USE_OF,
+        DROP_COUNTED_OF,
         DROP_SWEEPS_OF,
     ] {
         home.run(lists, [("scope", Value::Text(&scope))])?;
@@ -56,4 +61,126 @@ fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reactio
         Purged::More => Reaction::More,
         Purged::Done => Reaction::Done,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::path::{Path, PathBuf};
+
+    use arca::testkit::{by_hand, clock, opening_in, read_by_hand};
+    use arca::{Lane, TableScope};
+    use prima::ScopeId;
+    use sanctum::testing::{athanor_of, people};
+
+    use super::*;
+
+    /// The home's own lists that are of nobody: where each consumer stands,
+    /// what it gave up on, and how far each role's report was read.
+    const NOBODYS: [&str; 3] = ["opus_cursors", "opus_parked", "opus_usage_reports"];
+
+    /// A home's folder, which goes with the test however it ends.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let name = format!("opus-purge-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
+            made.unwrap();
+            Self(folder)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The one value each row of `sql` has.
+    fn asked(folder: &Path, sql: &str) -> Vec<String> {
+        let rows = read_by_hand(folder, sql).into_iter();
+        rows.map(|mut row| row.remove(0).1).collect()
+    }
+
+    /// Every list of the home's own that names whose a row is, with the
+    /// column that says so.
+    fn lists(folder: &Path) -> Vec<(&'static str, String)> {
+        let own = crate::DOMAIN.tables.iter();
+        let own = own.filter(|table| table.scope == TableScope::Home);
+        let named = own.filter_map(|table| {
+            let columns = format!(
+                "SELECT name FROM pragma_table_info('{}')
+                 WHERE name IN ('athanor_id', 'scope_id')",
+                table.name
+            );
+            let mut column = asked(folder, &columns);
+            if column.is_empty() {
+                assert!(NOBODYS.contains(&table.name), "{} is whose?", table.name);
+                return None;
+            }
+            Some((table.name, column.remove(0)))
+        });
+        named.collect()
+    }
+
+    /// Writes a row of `table` that is `scope`'s, whatever else it says.
+    fn write(folder: &Path, table: &str, column: &str, scope: &str) {
+        let of = format!("SELECT name, type FROM pragma_table_info('{table}')");
+        let (names, values): (Vec<_>, Vec<_>) = read_by_hand(folder, &of)
+            .into_iter()
+            .map(|mut row| {
+                let (kind, name) = (row.remove(1).1, row.remove(0).1);
+                let value = match (name == column, kind == "INTEGER") {
+                    (true, _) => format!("'{scope}'"),
+                    (_, true) => "1".to_owned(),
+                    // One row of each scope: no two are alike.
+                    _ => format!("'of {scope}'"),
+                };
+                (name, value)
+            })
+            .unzip();
+        let (names, values) = (names.join(", "), values.join(", "));
+        by_hand(
+            folder,
+            &format!(
+                "PRAGMA ignore_check_constraints = ON;
+                 INSERT INTO {table} ({names}) VALUES ({values})"
+            ),
+        );
+    }
+
+    /// What the home's own lists have of an erased scope goes with it, and
+    /// what they have of any other stays, in each of them there is.
+    #[tokio::test]
+    async fn no_list_of_the_homes_own_keeps_anything_of_an_erased_scope() {
+        let held = Folder::new();
+        let folder = held.0.as_path();
+        let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
+        let opening = opening_in(folder, None, &domains, &clock()).unwrap();
+        let [gone, stays] = [0, 1].map(|n| ScopeId::Athanor(athanor_of(people().seated[n])));
+        let lists = lists(folder);
+        assert!(lists.len() >= 6, "{lists:?}");
+        for (table, column) in &lists {
+            for scope in [gone, stays] {
+                write(folder, table, column, &scope.to_string());
+            }
+        }
+
+        let (store, cap) = (opening.store, opening.cap);
+        let went = store.write(Lane::Normal, move |tx| {
+            batch(tx, &PurgeCap::mint(&cap, tx, gone), BATCH)
+        });
+        assert_eq!(went.await.unwrap(), Reaction::Done);
+
+        let mut kept = BTreeSet::new();
+        for (table, column) in &lists {
+            let whose = asked(folder, &format!("SELECT {column} FROM {table}"));
+            assert_eq!(whose, [stays.to_string()], "{table}");
+            kept.insert(*table);
+        }
+        assert_eq!(kept.len(), lists.len());
+    }
 }

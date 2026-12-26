@@ -356,6 +356,7 @@ impl Home {
             service: SERVICE.to_owned(),
             host_api: host_api.to_owned(),
             root: root(),
+            builds: None,
             egress,
         };
         let opus = hosts

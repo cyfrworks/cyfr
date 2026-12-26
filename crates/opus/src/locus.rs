@@ -5,8 +5,10 @@
 //! asks of its worker service, and how its runners' calls are read and
 //! answered.
 
+pub(crate) mod builds;
 pub(crate) mod host;
 pub(crate) mod http;
+pub(crate) mod pool;
 
 use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
@@ -20,6 +22,8 @@ use prima::locus::worker::{
 };
 use prima::net::{self, Reach, Verdict};
 use prima::{Class, HomeId, Reason, Refusal, RunId, b64};
+
+pub use builds::BuildsEndpoint;
 
 /// What the operator says of where a run's requests may go.
 #[derive(Debug, Clone, Default)]
@@ -79,6 +83,8 @@ pub struct LocusEndpoint {
     /// The base URL its runners call this home back at.
     pub host_api: String,
     pub root: Root,
+    /// Where its builds role is. A home without it builds nothing.
+    pub builds: Option<BuildsEndpoint>,
     pub egress: EgressPolicy,
 }
 

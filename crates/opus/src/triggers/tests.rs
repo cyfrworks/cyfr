@@ -109,6 +109,7 @@ impl Home {
             host_api: "http://127.0.0.1:1".to_owned(),
             root: Root::new(Secret::new([7; 32])),
             egress: EgressPolicy::default(),
+            builds: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
         Self {

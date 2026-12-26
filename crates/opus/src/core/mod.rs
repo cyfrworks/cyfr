@@ -11,6 +11,7 @@ mod line;
 pub(crate) mod run;
 pub(crate) mod shape;
 mod url;
+pub(crate) mod usage;
 
 pub(crate) use line::{Asked, Line, Standing, standing};
 pub(crate) use url::Url;

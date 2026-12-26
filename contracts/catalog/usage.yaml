@@ -64,6 +64,8 @@ $defs:
       # The program's name, for a program.
       program: { type: string, minLength: 1, maxLength: 64 }
       amount: { $ref: "#/$defs/Amount" }
+  # What it was, and not which program: a program is called what its person
+  # called it.
   Theirs:
     type: object
     additionalProperties: false
@@ -77,7 +79,6 @@ $defs:
         examples: [usr_01a09fee-07cc-791f-a598-e7f90608c9e2]
       day: { $ref: "#/$defs/Day" }
       kind: { type: string, enum: [run, build, program, terminal, computer] }
-      program: { type: string, minLength: 1, maxLength: 64 }
       amount: { $ref: "#/$defs/Amount" }
   Total:
     type: object

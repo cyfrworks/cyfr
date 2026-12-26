@@ -191,7 +191,8 @@ async fn until(home: &Home, run: RunId, there: impl Fn(&RunState) -> bool) -> Ru
 
 /// What a completed run returned.
 async fn output(home: &Home, run: RunId, card: CardId) -> Value {
-    let parked = until(home, run, |state| !matches!(state, RunState::Running)).await;
+    let on_its_way = |state: &RunState| matches!(state, RunState::Admitted | RunState::Running);
+    let parked = until(home, run, |state| !on_its_way(state)).await;
     assert_eq!(parked, RunState::Parked(card), "it waits at its card");
     home.settle(card, true).await;
     match until(home, run, |state| matches!(state, RunState::Ended(_))).await {
