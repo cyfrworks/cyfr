@@ -113,7 +113,7 @@ const USED: Refusal = Refusal::new(
 );
 // A change is signed at the address its caller reached the home at: a
 // session's, or the one a device connected to. Whoever reached it at none,
-// as a key or a chat does, is asked to sign nothing and refused with this.
+// as a chat does, is asked to sign nothing and refused with this.
 pub(crate) const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
@@ -1328,7 +1328,10 @@ fn named(
                     })
                 }
             };
-            let said = serde_json::to_string(&(on, address)).map_err(|_| UNSHOWN)?;
+            // Another credential is another answer's, also one that is kept
+            // for the same registry.
+            let credential = registry.as_ref().map(|it| it.credential);
+            let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
             Ok(vec![Way {
                 line: format!("operation:{operation}:{}", Digest::of(said.as_bytes())),
@@ -2004,9 +2007,6 @@ pub(crate) fn waiting(
     let surface = Surface::of(rows, found.via)?;
     let so = circumstances(core, &row, surface);
     let (tables, card) = (authority::tables(), answered_as(&core.catalog, &row));
-    if card == authority::Card::LineOnce && settlement.verdict == Verdict::AllowAlways {
-        return Err(EACH_TIME);
-    }
     if !tables.settles(card, surface.of, settlement.verdict, so) {
         // What the surface may give and a depleted home does not take is
         // refused as anything is that would take more on.
@@ -2014,9 +2014,14 @@ pub(crate) fn waiting(
             depleted: false,
             ..so
         };
-        let taken = tables.settles(card, surface.of, settlement.verdict, room);
-        return Err(if taken {
+        let settles = |verdict| tables.settles(card, surface.of, verdict, room);
+        let for_good = card == authority::Card::LineOnce
+            && settlement.verdict == Verdict::AllowAlways
+            && settles(Verdict::AllowOnce);
+        return Err(if settles(settlement.verdict) {
             StoreError::Depleted.into()
+        } else if for_good {
+            EACH_TIME
         } else {
             NOT_HERE
         });

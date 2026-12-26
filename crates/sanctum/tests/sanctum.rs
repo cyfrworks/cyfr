@@ -823,8 +823,18 @@ fn every_kind() -> Vec<LineKind> {
             payload: "act".to_owned(),
         },
         LineKind::Tool {
-            server: None,
-            tool: "run.start".to_owned(),
+            server: "issues".to_owned(),
+            tool: "create_issue".to_owned(),
+        },
+        LineKind::Move {
+            path: "data/a".to_owned(),
+            to: "data/b".to_owned(),
+            declared: ["data/a".to_owned(), "data/b".to_owned()],
+        },
+        LineKind::Operation {
+            operation: prima::OpName::declared("entry.remove"),
+            on: "r:local.reporter".to_owned(),
+            registry: None,
         },
         LineKind::Aloud {
             widening: Widening {
@@ -866,6 +876,8 @@ async fn a_line_of_every_kind_is_allowed_and_refused_in_a_test() {
         attached,
         nothing.clone(),
         shown,
+        nothing.clone(),
+        nothing.clone(),
         nothing.clone(),
         nothing.clone(),
         nothing,
@@ -1047,11 +1059,10 @@ async fn a_share_says_who_it_is_with_on_its_card() {
     }
 }
 
-/// A pull is its person's own call: made by themselves or by a key of
-/// theirs, and by nothing else that acts for them.
+/// A pull is its person's own call: nothing that acts for them while they are
+/// away is handed what they keep for a registry.
 #[tokio::test]
-async fn a_registry_credential_is_allowed_its_person_and_a_key_of_theirs() {
-    use sanctum::Ceiling;
+async fn a_registry_credential_is_allowed_its_person_and_no_standing_of_theirs() {
     use sanctum::authority::StandingKind;
 
     let gate = AllowGate::default();
@@ -1064,12 +1075,11 @@ async fn a_registry_credential_is_allowed_its_person_and_a_key_of_theirs() {
     for (number, kind) in StandingKind::ALL.into_iter().enumerate() {
         let standing = StandingId::mint(1, [number as u8 + 1; 10]);
         let caller = testing::channel(standing, person);
-        asked.push((caller, Some((standing, kind)), kind == StandingKind::Key));
+        asked.push((caller, Some((standing, kind)), false));
     }
     for (caller, standing, allowed) in asked {
         if let Some((standing, kind)) = standing {
-            let effects = Vec::new();
-            rights.stand(standing, person, Ceiling { kind, effects });
+            rights.stand(standing, person, kind);
         }
         let call = sanctum
             .gate()
@@ -1085,21 +1095,6 @@ async fn a_registry_credential_is_allowed_its_person_and_a_key_of_theirs() {
         let kind = standing.map(|(_, kind)| kind);
         assert_eq!(pulled, if allowed { Ok(()) } else { refused }, "{kind:?}");
     }
-    // A standing nobody holds any more makes nobody's call.
-    let gone = StandingId::mint(1, [9; 10]);
-    let caller = testing::channel(gone, person);
-    let call = sanctum
-        .gate()
-        .admit::<ChannelPair>(&caller, raw(pair()))
-        .await;
-    let (call, cards) = (call.unwrap(), sanctum.cards());
-    let pulled = sanctum
-        .store()
-        .read(move |tx| cards.registry(tx, &call, entry));
-    assert_eq!(
-        pulled.await.map(drop).map_err(|why| why.class),
-        Err(Class::Unauthenticated)
-    );
 }
 
 /// A test's Gate holds the standings and the shares a test tells it of, and
@@ -1108,7 +1103,7 @@ async fn a_registry_credential_is_allowed_its_person_and_a_key_of_theirs() {
 #[tokio::test]
 async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     use sanctum::authority::StandingKind;
-    use sanctum::{Ceiling, MacScheme, PresentedMac};
+    use sanctum::{MacScheme, PresentedMac};
 
     let gate = AllowGate::default();
     let rights = gate.rights.clone();
@@ -1128,10 +1123,7 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     let (owner, other, outsider) = (people.seated[0], people.seated[1], people.administrator);
     let standing = StandingId::mint(1, [3; 10]);
     let share = prima::ShareId::mint(1, [4; 10]);
-    let ceiling = Ceiling {
-        kind: StandingKind::Webhook,
-        effects: Vec::new(),
-    };
+    let kind = StandingKind::Webhook;
 
     let held = || {
         let sanctum = sanctum.clone();
@@ -1140,7 +1132,7 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
             let held = sanctum.store().write(Lane::Normal, move |tx| {
                 let live = standings.hold(tx, standing)?;
                 let own = ScopedRead::scope(&arca::Tx::read_athanor(tx, live.grant()));
-                Ok::<_, Refusal>((live.person(), live.ceiling().clone(), own))
+                Ok::<_, Refusal>((live.person(), live.kind(), own))
             });
             held.await.map_err(|why| why.class)
         }
@@ -1162,8 +1154,8 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     // Nothing acts, and nothing is shared, until a test says so.
     assert_eq!(held().await, Err(Class::Unauthenticated));
     assert_eq!(entered(other).await, Err(Class::NotFound));
-    rights.stand(standing, owner, ceiling.clone());
-    assert_eq!(held().await, Ok((owner, ceiling.clone(), athanor)));
+    rights.stand(standing, owner, kind);
+    assert_eq!(held().await, Ok((owner, kind, athanor)));
     rights.share(share, owner, [other]);
     assert_eq!(entered(other).await, Ok((owner, other, share, athanor)));
     // Whoever it is not shared with finds nothing, an administrator too.
@@ -1177,7 +1169,7 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     rights.share(share, owner, [other]);
     rights.end_standing(standing);
     assert_eq!(held().await, Err(Class::Unauthenticated));
-    rights.stand(standing, owner, ceiling);
+    rights.stand(standing, owner, kind);
     rights.deny(owner);
     assert_eq!(held().await, Err(Class::Unauthenticated));
     assert_eq!(entered(other).await, Err(Class::NotFound));

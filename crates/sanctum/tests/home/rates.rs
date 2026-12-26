@@ -11,15 +11,14 @@ use prima::teller::CredentialKind;
 use prima::{EntryId, Reason, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
-    AthanorErase, AthanorGet, ChannelList, ChannelRevoke, ChannelUpdate, DecisionList, DoorAllow,
-    DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate, InvitationHandlers,
-    InvitationRevoke, KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingHandlers, PairingReadmit,
-    PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock,
-    SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate,
-    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList,
-    VaultRevoke, VaultUpdate,
+    AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
+    DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate,
+    InvitationHandlers, InvitationRevoke, PairingHandlers, PairingReadmit, PairingRemove,
+    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock,
+    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
+    SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -29,7 +28,7 @@ const CHALLENGES: usize = 30;
 const SIGN_INS: usize = 30;
 const OF_AN_ACCOUNT: usize = 20;
 const INVITATIONS: usize = 20;
-const KEYS: usize = 20;
+const TOKENS: usize = 20;
 const CODES: usize = 20;
 const CALLS: usize = 120;
 
@@ -233,6 +232,7 @@ async fn every_operation(
     asks! {
         AthanorErase: json!({ "account": "a" }),
         AthanorGet: json!({}),
+        ChannelCreate: json!({ "label": "a" }),
         ChannelPair: a_pairing(),
         ChannelList: json!({}),
         ChannelRevoke: json!({ "channel": standing }),
@@ -245,9 +245,6 @@ async fn every_operation(
         DoorPromote: json!({ "account": "a" }),
         InvitationCreate: json!({ "label": "a" }),
         InvitationRevoke: json!({ "invitation": "a" }),
-        KeyCreate: json!({ "label": "a", "may": ["read"] }),
-        KeyList: json!({}),
-        KeyRevoke: json!({ "key": standing }),
         PairingReadmit: json!({ "device": "a" }),
         PairingRemove: json!({ "device": "a" }),
         PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
@@ -500,30 +497,26 @@ async fn so_many_invitations_are_brought_from_one_place_in_a_minute() {
     assert_eq!(joins(from(2), code).await, Ok(()));
 }
 
-/// A key that is one is presented as often as its holder likes. Whoever
+/// A chat's token is presented as often as its holder likes. Whoever
 /// presented too many that are none is told the same of one that is.
 #[tokio::test]
-async fn so_many_keys_that_are_none_are_presented_from_one_place_in_a_minute() {
+async fn so_many_tokens_that_are_none_are_presented_from_one_place_in_a_minute() {
     let home = home();
     let me = home.alice().await;
-    let args = json!({ "label": "CI", "may": ["read"] });
-    let create = async |raw| call!(home, &me, KeyCreate, KeyHandlers::create, raw);
-    let card = asked(create(raw(args.clone())).await);
-    answer(home.signs(&me, &alice(), card).await);
-    let made = answer(create(with(card, args)).await);
-    let token = made["created"]["token"].as_str().unwrap();
+    let (_, token) = home.connects_chat(&me, "WeChat").await;
+    let token = token.as_str();
     let left = home.at_a_minute();
     let presents = async |client, token: &str| {
-        let standings = home.sanctum.standings().at(client);
+        let channels = home.sanctum.channels().at(client);
         let token = Secret::new(token.to_owned());
-        standings.key(&token, Ingress::Proxy).await.map(drop)
+        channels.token(&token, Ingress::Proxy).await.map(drop)
     };
-    for _ in 0..2 * KEYS {
+    for _ in 0..2 * TOKENS {
         presents(from(1), token).await.unwrap();
     }
     let nobody = not_so(Class::Unauthenticated, "not_signed_in", "Sign in first.");
-    for nth in 0..KEYS {
-        let refused = presents(from(1), &format!("key {nth}")).await;
+    for nth in 0..TOKENS {
+        let refused = presents(from(1), &format!("token {nth}")).await;
         assert_eq!(refused, Err(nobody.clone().at(Stage::Who)), "{nth}");
     }
     assert_eq!(presents(from(1), "another").await, Err(too_often(left)));
@@ -584,7 +577,7 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     let framed = home.sanctum.frames().caller(&session, frame_id).await;
     let framed = framed.unwrap();
     let person = person_of(&me);
-    let key = testing::key_of(&home.sanctum, person).await;
+    let chat = testing::chat_of(&home.sanctum, person).await;
     let other = testing::by_device(testing::neighbour(&home.sanctum, 1).await);
     let again = home.alice().await;
     let left = home.at_a_minute();
@@ -613,10 +606,12 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     let invoke = raw(json!({ "entry": REAGENT }));
     drop(gate.admit::<Invoke>(&me, invoke.clone()).await.unwrap());
     drop(gate.admit::<Invoke>(&framed, invoke).await.unwrap());
-    let holder = testing::channel(key, person);
-    for caller in [&other, &holder] {
-        answer(home.probe(caller, raw(json!({}))).await);
-    }
+    answer(home.probe(&other, raw(json!({}))).await);
+    let nowhere = CardId::mint(1, [3; 10]);
+    let settle = json!({ "card": nowhere, "revision": 0, "verdict": "deny" });
+    let holder = testing::channel(chat, person);
+    let said = home.settle(&holder, raw(settle)).await;
+    assert_eq!(refusal(said).class, Class::NotFound);
     // What only takes authority away is asked for as often as anyone likes.
     for _ in 0..CALLS + 1 {
         asked(done::<Remove>(gate, &me, raw(json!({}))).await);
@@ -628,7 +623,7 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     let mut counted = vec![
         write(person.to_string(), 120),
         write(person_of(&other).to_string(), 1),
-        write(key.to_string(), 1),
+        write(chat.to_string(), 1),
         execute(person.to_string(), 1),
         execute(frame_id.to_string(), 1),
     ];

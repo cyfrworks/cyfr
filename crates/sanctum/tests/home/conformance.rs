@@ -25,16 +25,15 @@ use sanctum::Greeted;
 use sanctum::authority::{self, StandingKind};
 use sanctum::cards::Withdrawal;
 use sanctum::ops::{
-    AthanorErase, AthanorGet, AthanorHandlers, ChannelList, ChannelRevoke, ChannelUpdate,
-    DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers, DoorList,
-    DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, KeyCreate, KeyHandlers,
-    KeyList, KeyRevoke, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle,
-    PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock,
-    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers,
-    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke,
-    VaultUpdate,
+    AthanorErase, AthanorGet, AthanorHandlers, ChannelCreate, ChannelList, ChannelRevoke,
+    ChannelUpdate, DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers,
+    DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, PairingHandlers,
+    PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionHandlers,
+    SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
+    ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
+    SharedThreadCreate, SharedThreadHandlers, SharedThreadPair, SharedThreadPeople,
+    SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden, SystemForget,
+    SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -167,8 +166,6 @@ struct Who {
     /// As the file names the kinds: none for a standing that calls nothing
     /// by name.
     kind: Option<&'static str>,
-    /// What it holds of the effects, for a standing.
-    effects: Vec<Effect>,
     /// Whether it is somebody the home lets in, by something that acts.
     stands: bool,
     administers: bool,
@@ -249,10 +246,8 @@ fn expected(rules: &Rules, decl: &Declared, of: Of, reads: bool, who: &Who) -> C
     if let Some(standing) = caller.and_then(|row| row["standing"].as_str()) {
         let ceiling = rules.row("ceilings", "standing", standing);
         let names = &ceiling[if decl.stream { "streams" } else { "operations" }];
-        let named = names == "any" || words(names).contains(&&*decl.name);
-        let may = named
+        let may = words(names).contains(&&*decl.name)
             && words(&ceiling["effects"]).contains(&&*decl.effect)
-            && who.effects.iter().any(|held| word_of(held) == decl.effect)
             && (ceiling["home"] == true || decl.scope != "home");
         if !may {
             return refused("may", "above_ceiling", Stage::May);
@@ -366,6 +361,7 @@ fn answered() -> Vec<Bound> {
         AthanorErase: AthanorHandlers::erase / erase_repeat;
         AthanorGet: AthanorHandlers::get;
         ChannelList: ChannelHandlers::list;
+        ChannelCreate: ChannelHandlers::create;
         ChannelPair: ChannelHandlers::pair;
         ChannelRevoke: ChannelHandlers::revoke;
         ChannelUpdate: ChannelHandlers::update;
@@ -377,9 +373,6 @@ fn answered() -> Vec<Bound> {
         DoorPromote: DoorHandlers::promote / promote_repeat;
         InvitationCreate: InvitationHandlers::create;
         InvitationRevoke: InvitationHandlers::revoke;
-        KeyCreate: KeyHandlers::create;
-        KeyList: KeyHandlers::list;
-        KeyRevoke: KeyHandlers::revoke;
         PairingReadmit: PairingHandlers::readmit / readmit_repeat;
         PairingRemove: PairingHandlers::remove / remove_repeat;
         PairingSettle: PairingHandlers::settle / settle_repeat;
@@ -422,8 +415,9 @@ struct Things {
     /// A credential that may be shared, and a chat's bot.
     entry: EntryId,
     bot: EntryId,
-    key: StandingId,
+    /// A chat of the bot's, and one that calls with a token.
     channel: StandingId,
+    connected: StandingId,
     /// A schedule that a restore suspended.
     suspended: StandingId,
     share: ShareId,
@@ -463,9 +457,10 @@ fn args(name: &str, of: &Things) -> Value {
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        "athanor.get" | "channel.list" | "key.list" | "pairing.waiting" | "session.end"
-        | "session.list" | "session.unlock" | "settings.get" | "share.list" | "system.answers"
-        | "vault.intake" | "vault.list" => json!({}),
+        "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
+        | "session.unlock" | "settings.get" | "share.list" | "system.answers" | "vault.intake"
+        | "vault.list" => json!({}),
+        "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
         "channel.update" => json!({ "channel": of.channel, "allow_once": true }),
@@ -476,8 +471,6 @@ fn args(name: &str, of: &Things) -> Value {
         "door.list" => json!({ "show": "people" }),
         "invitation.create" => json!({ "label": format!("Guest {number}") }),
         "invitation.revoke" => json!({ "invitation": of.invitation }),
-        "key.create" => json!({ "label": format!("Spare {number}"), "may": ["read"] }),
-        "key.revoke" => json!({ "key": of.key }),
         "pairing.readmit" | "pairing.remove" => json!({ "device": of.devices[name] }),
         "pairing.settle" => json!({ "device": of.devices[name], "verdict": "refuse" }),
         // One that no device signed: `Home::asker` has one that was.
@@ -545,7 +538,7 @@ macro_rules! elsewhere {
 elsewhere! {
     Send = "message.send", Write, Thread, Any, [External], None;
     Stop = "thread.stop", Write, Athanor, Any, [External], None;
-    Run = "run.start", Execute, Athanor, Any, [External, Turn], ENTRY;
+    Run = "run.start", Execute, Athanor, Person, [External, Turn], ENTRY;
     Show = "frame.open", Write, Thread, Person, [External], ENTRY;
 }
 
@@ -768,22 +761,12 @@ impl Home {
             |name: &str, id: EntryId| lendable(&format!("{name} {number}"), &id.to_string(), 1);
         testing::store(home, person, CredentialKind::ApiKey, kept("Key", entry)).await;
         testing::store(home, person, CredentialKind::Chat, kept("Bot", bot)).await;
-        let made = |kind, nth, effects: &[Effect]| Made {
-            number: 1_000_000 + 2 * number + nth,
-            kind,
-            effects: effects.to_vec(),
-            suspended: None,
-            revoked: false,
-        };
-        let key = made(StandingKind::Key, 0, &[Effect::Read]);
-        let key = stands(home, person, bot, key).await;
-        let channel = made(StandingKind::Channel, 1, &[Effect::Read, Effect::Write]);
+        let channel = made(1_000_000 + number, StandingKind::Channel, false, None);
         let channel = stands(home, person, bot, channel).await;
-        let suspended = Made {
-            number: 3_000_000 + number,
-            suspended: Some("restore"),
-            ..made(StandingKind::Schedule, 0, &[])
-        };
+        let connected = made(2_500_000 + number, StandingKind::Channel, true, None);
+        let connected = stands(home, person, bot, connected).await;
+        let schedule = StandingKind::Schedule;
+        let suspended = made(3_000_000 + number, schedule, false, Some("restore"));
         let suspended = stands(home, person, bot, suspended).await;
 
         let (mate, _) = lodger(home, 3 * number, false).await;
@@ -822,8 +805,8 @@ impl Home {
             number,
             entry,
             bot,
-            key,
             channel,
+            connected,
             suspended,
             share,
             card,
@@ -971,7 +954,6 @@ async fn bob_joins(home: &Home, admin: &Caller) -> Caller {
 /// Whoever sits in `thread` is told of, and `admin` does not, though they
 /// administer the home.
 async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
-    const EVERYTHING: [Effect; 5] = authority::EFFECTS;
     let sanctum = &home.sanctum;
     let (admin, token) = home.signs_in(&alice()).await.unwrap();
     let people = sanctum.people();
@@ -995,7 +977,6 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
         called,
         caller,
         kind: Some(kind),
-        effects: Vec::new(),
         stands: true,
         administers: false,
         sits: false,
@@ -1086,136 +1067,88 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
             });
         }
         if number == 1_002 {
-            let key = made(1, StandingKind::Key, &EVERYTHING, None);
-            let key = stands(sanctum, gone, EntryId::parse(BOT).unwrap(), key).await;
-            who(Who {
-                effects: EVERYTHING.to_vec(),
-                stands: false,
-                sits: true,
-                ..person("their key", testing::channel(key, gone), "key")
-            });
+            for (number, called, by_token) in [
+                (1, "their chat", false),
+                (2, "the token of their chat", true),
+            ] {
+                let chat = made(number, StandingKind::Channel, by_token, None);
+                let chat = stands(sanctum, gone, EntryId::parse(BOT).unwrap(), chat).await;
+                who(Who {
+                    stands: false,
+                    sits: true,
+                    ..person(called, testing::channel(chat, gone), "channel")
+                });
+            }
         }
     }
 
-    // What acts for someone who is not there.
+    // What acts for someone who is not there: a chat, by the bridge that
+    // carries it and by a token of its own.
     let bot = EntryId::parse(BOT).unwrap();
-    let mut number = 1;
-    let mut acts = async |of, kind, effects: &[Effect], suspended| {
+    let mut number = 2;
+    let mut acts = async |of, kind, by_token, suspended| {
         number += 1;
-        let made = made(number, kind, effects, suspended);
+        let made = made(number, kind, by_token, suspended);
         testing::channel(stands(sanctum, of, bot, made).await, of)
     };
-    let everything = EVERYTHING.as_slice();
-    let chats = [Effect::Read, Effect::Write];
+    let chat = StandingKind::Channel;
     who(Who {
-        effects: everything.to_vec(),
         administers: true,
         ..person(
-            "the administrator's key",
-            acts(a, StandingKind::Key, everything, None).await,
-            "key",
-        )
-    });
-    for (called, effects) in [
-        ("a member's key", everything),
-        ("a key that reads", &[Effect::Read]),
-        ("a key that writes", &[Effect::Write]),
-        ("a key that runs", &[Effect::Execute]),
-        ("a key that deletes", &[Effect::Destructive]),
-        ("a key that reaches out", &[Effect::External]),
-    ] {
-        who(Who {
-            effects: effects.to_vec(),
-            sits: true,
-            ..person(
-                called,
-                acts(b, StandingKind::Key, effects, None).await,
-                "key",
-            )
-        });
-    }
-    who(Who {
-        effects: chats.to_vec(),
-        sits: true,
-        ..person(
-            "a chat",
-            acts(b, StandingKind::Channel, &chats, None).await,
+            "the administrator's chat",
+            acts(a, chat, true, None).await,
             "channel",
         )
     });
-    for (called, kind, effects, reason) in [
-        ("a paused key", StandingKind::Key, everything, "paused"),
-        (
-            "a key of before a restore",
-            StandingKind::Key,
-            everything,
-            "restore",
-        ),
-        (
-            "a denied person's key",
-            StandingKind::Key,
-            everything,
-            "person_denied",
-        ),
-        (
-            "a key of an archive",
-            StandingKind::Key,
-            everything,
-            "athanor_archived",
-        ),
-        (
-            "a chat that sent no code",
-            StandingKind::Channel,
-            &chats,
-            "unpaired",
-        ),
-        ("a paused chat", StandingKind::Channel, &chats, "paused"),
-        (
-            "a chat of before a restore",
-            StandingKind::Channel,
-            &chats,
-            "restore",
-        ),
-    ] {
-        let kinds = word_of(kind);
-        let kinds = ["key", "channel"].into_iter().find(|it| *it == kinds);
+    for (called, by_token) in [("a chat", false), ("a chat with a token", true)] {
         who(Who {
-            effects: effects.to_vec(),
+            sits: true,
+            ..person(called, acts(b, chat, by_token, None).await, "channel")
+        });
+    }
+    for (called, by_token, reason) in [
+        ("a chat that sent no code", false, "unpaired"),
+        ("a paused chat", false, "paused"),
+        ("a paused chat with a token", true, "paused"),
+        ("a chat of before a restore", false, "restore"),
+        ("a chat with a token of before a restore", true, "restore"),
+        ("a denied person's chat", true, "person_denied"),
+        ("a chat of an archive", true, "athanor_archived"),
+    ] {
+        who(Who {
             stands: false,
             sits: true,
             ..person(
                 called,
-                acts(b, kind, effects, Some(reason)).await,
-                kinds.unwrap(),
+                acts(b, chat, by_token, Some(reason)).await,
+                "channel",
             )
         });
     }
-    let mut ended = async |called, kind, word| {
-        let caller = acts(b, kind, everything, None).await;
+    let mut ended = async |called, kind, by_token| {
+        let caller = acts(b, kind, by_token, None).await;
         testing::stop(sanctum, caller.standing().unwrap(), true).await;
         Who {
-            effects: everything.to_vec(),
             stands: false,
             sits: true,
-            ..person(called, caller, word)
+            ..person(called, caller, "channel")
         }
     };
-    who(ended("a key that was ended", StandingKind::Key, "key").await);
-    who(ended("a chat that was ended", StandingKind::Channel, "channel").await);
-    let revoked = ended("a schedule that was ended", StandingKind::Schedule, "key").await;
+    who(ended("a chat that was ended", chat, false).await);
+    who(ended("a chat with a token that was ended", chat, true).await);
+    let revoked = ended("a schedule that was ended", StandingKind::Schedule, false).await;
     let revoked = revoked.caller.standing().unwrap();
-    // They call nothing by name, whatever they were made with.
+    // They call nothing by name.
     for (called, kind) in [
         ("a schedule", StandingKind::Schedule),
         ("a webhook", StandingKind::Webhook),
         ("a feed", StandingKind::Feed),
     ] {
-        let caller = acts(b, kind, everything, None).await;
+        let caller = acts(b, kind, false, None).await;
         who(Who {
             kind: None,
-            effects: everything.to_vec(),
             sits: true,
-            ..person(called, caller, "key")
+            ..person(called, caller, "channel")
         });
     }
 
@@ -1223,9 +1156,7 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
     // more or acts still.
     let (gone, _) = lodger(sanctum, 1_005, false).await;
     testing::deny(sanctum, gone).await;
-    let acting = acts(b, StandingKind::Channel, &chats, None)
-        .await
-        .standing();
+    let acting = acts(b, chat, false, None).await.standing();
     for (nth, called, of, fence, via, stands, open) in [
         (1, "that is open", b, 1, None, true, true),
         (1, "that was taken over", b, 2, None, true, false),
@@ -1302,16 +1233,11 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
     all
 }
 
-fn made(
-    number: u64,
-    kind: StandingKind,
-    effects: &[Effect],
-    suspended: Option<&'static str>,
-) -> Made {
+fn made(number: u64, kind: StandingKind, by_token: bool, suspended: Option<&'static str>) -> Made {
     Made {
         number,
         kind,
-        effects: effects.to_vec(),
+        by_token,
         suspended,
         revoked: false,
     }
@@ -1427,7 +1353,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
             for who in &everyone {
                 // What does not read is refused before anything is asked of
                 // whoever sent it: one of each plane shows it.
-                let few = ["anonymous", "session", "key", "turn"];
+                let few = ["anonymous", "session", "channel", "turn"];
                 let one = who.kind.is_some_and(|kind| few.contains(&kind));
                 if !reads && !(one && who.stands && who.open) {
                     continue;
@@ -1819,7 +1745,7 @@ enum Way {
     /// They administer the home no more.
     Demoted,
     /// The key it was made by was ended.
-    KeyEnded,
+    ChatEnded,
     /// The seat it was let in by was taken away.
     Unseated,
 }
@@ -1846,13 +1772,11 @@ impl Home {
             Way::SignedOut => (caller, things, ("sign_out", me.clone(), json!({}))),
             Way::Removed => (caller, things, ("door.deny", me.clone(), account)),
             Way::Demoted => (caller, things, ("door.demote", me.clone(), account)),
-            Way::KeyEnded => {
-                let number = 2_000_000 + number;
-                let key = made(number, StandingKind::Key, &authority::EFFECTS, None);
-                let key = stands(sanctum, person, things.bot, key).await;
-                let ends = json!({ "key": key });
-                let by_key = testing::channel(key, person);
-                (by_key, things, ("key.revoke", caller, ends))
+            Way::ChatEnded => {
+                let chat = things.connected;
+                let ends = json!({ "channel": chat });
+                let by_chat = testing::channel(chat, person);
+                (by_chat, things, ("channel.revoke", caller, ends))
             }
             Way::Unseated => {
                 let mate = self.session_of(things.mate).await;
@@ -1882,12 +1806,12 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
         // Only the home's administrator signs here, so what is signed for is
         // asked in a session of theirs.
         let signed = decl.fresh.is_some();
-        let by_key = matches!(decl.caller, CallerClass::Any | CallerClass::Key);
+        let by_chat = matches!(decl.caller, CallerClass::Any | CallerClass::Channel);
         let ways = [
             (Way::SignedOut, true),
             (Way::Removed, !of_the_home && !signed),
             (Way::Demoted, of_the_home && !signed),
-            (Way::KeyEnded, by_key),
+            (Way::ChatEnded, by_chat),
             (Way::Unseated, decl.scope == ScopeClass::Shared),
         ];
         for (way, _) in ways.into_iter().filter(|(_, applies)| *applies) {
@@ -1969,7 +1893,11 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
     assert_eq!(seats().await, Err(nowhere));
 
     assert_eq!(cells.len(), 5, "{cells:?}");
-    assert!(cells.values().all(|count| *count >= 4), "{cells:?}");
+    // A chat is let ask one of Sanctum's own.
+    for (way, count) in &cells {
+        let least = if *way == Way::ChatEnded { 1 } else { 4 };
+        assert!(*count >= least, "{cells:?}");
+    }
 }
 
 /// A call that was let in, up to where its owner begins it, and what its
@@ -2211,8 +2139,8 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
     let nowhere = Things {
         entry: EntryId::mint(9, numbered(1)),
         bot: EntryId::mint(9, numbered(2)),
-        key: StandingId::mint(9, numbered(1)),
-        channel: StandingId::mint(9, numbered(2)),
+        channel: StandingId::mint(9, numbered(1)),
+        connected: StandingId::mint(9, numbered(2)),
         suspended: StandingId::mint(9, numbered(3)),
         share: ShareId::mint(9, numbered(1)),
         card: CardId::mint(9, numbered(1)),
@@ -2221,14 +2149,13 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         devices: OF_A_DEVICE.map(nobodys).into(),
         ..theirs.clone()
     };
-    let key = made(9, StandingKind::Key, &authority::EFFECTS, None);
-    let key = stands(sanctum, person_of(&me), theirs.bot, key).await;
-    let by_key = testing::channel(key, person_of(&me));
+    let chat = made(9, StandingKind::Channel, true, None);
+    let chat = stands(sanctum, person_of(&me), theirs.bot, chat).await;
+    let by_chat = testing::channel(chat, person_of(&me));
     let has = async || {
         let mut has = Vec::new();
         for name in [
             "vault.list",
-            "key.list",
             "channel.list",
             "share.list",
             "system.answers",
@@ -2273,7 +2200,7 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
             .catalog()
             .operation(&OpName::parse(name).unwrap());
         let callers = match decl.unwrap().caller {
-            CallerClass::Any => vec![&me, &by_key],
+            CallerClass::Any => vec![&me, &by_chat],
             _ => vec![&me],
         };
         for caller in callers {
@@ -2307,7 +2234,6 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         "channel.pair",
         "channel.revoke",
         "channel.update",
-        "key.revoke",
         "pairing.readmit",
         "pairing.remove",
         "pairing.settle",
@@ -2393,7 +2319,6 @@ impl Home {
             (StandingKind::Channel, Turn::Revoke) => {
                 Some(("channel.revoke", json!({ "channel": id })))
             }
-            (StandingKind::Key, Turn::Revoke) => Some(("key.revoke", json!({ "key": id }))),
             _ => None,
         };
         if let Some((name, args)) = by_name {
@@ -2476,7 +2401,7 @@ async fn a_standing_moves_as_its_machine_says_and_no_other_way() {
             Made {
                 suspended: reason,
                 revoked: state == "revoked",
-                ..made(number, kind, &authority::tables().effects(kind), None)
+                ..made(number, kind, false, None)
             },
             EntryId::mint(1, numbered(number)),
         );
@@ -2617,7 +2542,7 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
 /// A card of the test's: what asked it, and how it is asked again.
 struct Waits {
     card: CardId,
-    /// The number of its line's own run, or of the key it asks to make.
+    /// The number of its line's own run, or of the chat it asks to connect.
     number: u64,
     line: bool,
 }
@@ -2636,13 +2561,13 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
         let run = RunId::mint(3, numbered(number));
         http(run, person, 1, &format!("card {number}"))
     };
-    let key_of = |number: u64| json!({ "label": format!("Card {number}"), "may": ["read"] });
+    let chat_of = |number: u64| json!({ "label": format!("Card {number}") });
     // A card in `state`, as what happens to one brought it there.
     let raises = async |line: bool, state: &str, number: u64| {
         let card = if line {
             asked_card(home.checks(line_of(number)).await)
         } else {
-            asked(home.asks(&me, "key.create", raw(key_of(number))).await)
+            asked(home.asks(&me, "channel.create", raw(chat_of(number))).await)
         };
         let it = Waits { card, number, line };
         let steps: &[&str] = match state {
@@ -2681,8 +2606,8 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
                 matches!(checked, Checked::Allowed(_))
             }
             ("use", false) => {
-                let call = with(it.card, key_of(it.number));
-                home.asks(&me, "key.create", call).await.is_ok()
+                let call = with(it.card, chat_of(it.number));
+                home.asks(&me, "channel.create", call).await.is_ok()
             }
             ("leave" | "withdraw", _) => {
                 let (cards, card, on) = (sanctum.cards(), it.card, on.to_owned());
@@ -2771,7 +2696,7 @@ async fn whoever_is_removed_leaves_nothing_behind_that_acts() {
     let (person, account) = lodger(sanctum, 1_000, false).await;
     let caller = home.session_of(person).await;
     let things = home.things(&me, &caller, 1).await;
-    let schedule = made(9, StandingKind::Schedule, &[], None);
+    let schedule = made(9, StandingKind::Schedule, false, None);
     let schedule = stands(sanctum, person, things.bot, schedule).await;
     let with_me = raw(json!({ "person": person_of(&me) }));
     let pair = answer(home.asks(&caller, "shared_thread.pair", with_me).await);
@@ -2787,8 +2712,8 @@ async fn whoever_is_removed_leaves_nothing_behind_that_acts() {
     answer(home.asks(&me, "door.deny", named()).await);
     let mut left = Vec::new();
     for (what, id) in [
-        ("key", things.key),
         ("chat", things.channel),
+        ("chat with a token", things.connected),
         ("schedule", schedule),
     ] {
         let should = ("suspended".to_owned(), Some("person_denied".to_owned()));
@@ -2815,9 +2740,14 @@ async fn whoever_is_removed_leaves_nothing_behind_that_acts() {
 
     // Let in again, nothing they had acts.
     answer(home.asks(&me, "door.allow", named()).await);
-    let key = testing::channel(things.key, person);
-    if home.asks(&key, "athanor.get", raw(json!({}))).await.is_ok() {
-        left.push("the key they had calls again".to_owned());
+    let settle = args("system.settle", &things);
+    for chat in [things.channel, things.connected] {
+        let caller = testing::channel(chat, person);
+        let came = home.asks(&caller, "system.settle", raw(settle.clone()));
+        let nobody = at(Class::Unauthenticated, "not_signed_in", Stage::Whose);
+        if why(came.await) != nobody {
+            left.push("a chat they had calls again".to_owned());
+        }
     }
     if offered().await {
         left.push("what they shared is shared again".to_owned());
@@ -2837,8 +2767,7 @@ async fn what_ended_with_a_persons_place_is_theirs_to_give_back() {
         for reason in ["person_denied", "athanor_archived"] {
             number += 1;
             let bot = EntryId::mint(1, numbered(number));
-            let effects = authority::tables().effects(kind);
-            let made = made(number, kind, &effects, Some(reason));
+            let made = made(number, kind, false, Some(reason));
             let id = stands(&home.sanctum, person_of(&me), bot, made).await;
             let refused = home.turns(&me, (kind, id, bot), Turn::GiveBack, None).await;
             let should = turned(rules, ("suspended", Some(reason)), Turn::GiveBack);
@@ -2872,7 +2801,7 @@ async fn a_device_is_asked_to_sign_as_a_session_is() {
     }
     // One their session raised, signed by the device's own key.
     let card = asked(
-        home.asks(&me, "key.create", raw(args("key.create", &things)))
+        home.asks(&me, "channel.create", raw(args("channel.create", &things)))
             .await,
     );
     let signing = home.card(&me, card).await.signing.unwrap();

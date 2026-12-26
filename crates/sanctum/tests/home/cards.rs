@@ -10,7 +10,7 @@ use sanctum::cards::{StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemForget};
 use sanctum::testing::{
-    allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets, lets_in,
+    allows_once, answers_kept, chat_of, denies, disclosed, ends_at, gives_more, lets, lets_in,
     makes, renews, revokes,
 };
 
@@ -108,10 +108,19 @@ fn drops() -> LineKind {
     ask("drop_table", "drop the table users", "DROP TABLE users;")
 }
 
-fn tool(server: Option<&str>, tool: &str) -> LineKind {
+fn tool(server: &str, tool: &str) -> LineKind {
     LineKind::Tool {
-        server: server.map(str::to_owned),
+        server: server.to_owned(),
         tool: tool.to_owned(),
+    }
+}
+
+/// One of the home's own operations, on `entry`.
+fn fetches(entry: &str) -> LineKind {
+    LineKind::Operation {
+        operation: OpName::declared("test.fetch"),
+        on: entry.to_owned(),
+        registry: None,
     }
 }
 
@@ -281,19 +290,19 @@ fn kinds() -> Vec<Kind> {
             about: "drop_table",
         },
         Kind {
-            made: tool(None, "run.start"),
+            made: fetches("r:local.http"),
             of_turn: true,
-            card: line(CardLine::Tool, "Use a tool"),
+            card: line(CardLine::Operation, "Get this"),
             shown: vec![
                 ("Asked by", "Your Aqua", false),
-                ("Tool", "run.start", false),
+                ("Entry", "r:local.http", true),
             ],
-            line: "tool",
+            line: "operation",
             caller: "Your Aqua",
-            about: "Use run.start",
+            about: "Get this: r:local.http",
         },
         Kind {
-            made: tool(Some("Mail"), "send"),
+            made: tool("Mail", "send"),
             of_turn: true,
             card: line(CardLine::Tool, "Use a tool"),
             shown: vec![
@@ -306,7 +315,7 @@ fn kinds() -> Vec<Kind> {
             about: "Use send of Mail",
         },
         Kind {
-            made: tool(Some("Mail"), "send"),
+            made: tool("Mail", "send"),
             of_turn: false,
             card: line(CardLine::Tool, "Use a tool"),
             shown: vec![
@@ -532,7 +541,8 @@ async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
 }
 
 /// A secret is shown to the attempt that asks and to no other, a reagent
-/// asks only as it runs, and the home's own operations are a turn's tools.
+/// asks only as it runs, and the home's own operations are asked about for a
+/// turn.
 #[tokio::test]
 async fn a_line_is_asked_by_what_may_ask_it() {
     let (home, me) = home_that_asks().await;
@@ -548,7 +558,7 @@ async fn a_line_is_asked_by_what_may_ask_it() {
     of_nothing.entry = None;
     for line in [
         asks(&me, 1, "code", another),
-        asks(&me, 2, "code", tool(None, "run.start")),
+        asks(&me, 2, "code", fetches("r:local.http")),
         step(asks(&me, 1, "code", secret("OpenAI", "api_key"))),
         step(asks(&me, 2, "code", drops())),
         of_nothing,
@@ -560,8 +570,8 @@ async fn a_line_is_asked_by_what_may_ask_it() {
     assert!(home.waiting(&me).await.is_empty());
 }
 
-/// Whoever is paired, or holds a key, is shown what they may answer and
-/// where the rest is answered.
+/// Whoever is paired is shown what they may answer and where the rest is
+/// answered.
 #[tokio::test]
 async fn a_card_that_is_answered_elsewhere_says_where() {
     let (home, me) = home_that_asks().await;
@@ -1040,42 +1050,34 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
     assert_eq!(card.facts.len(), 32);
 }
 
-/// A tool is one that is there: of a server as it declares it, and of the
-/// home's own one a turn may call.
+/// A tool is one that is there, of a server as it declares it.
 #[tokio::test]
 async fn a_tool_is_one_that_is_there_as_it_is_declared() {
     let (home, me) = home_that_asks().await;
     let uses = |number, kind| step(asks(&me, number, "aqua", kind));
-    for (number, kind) in (1..).zip([
-        tool(Some("Mail"), "read"),
-        tool(Some("Other"), "send"),
-        tool(None, "nothing.here"),
-        // Not from a turn's plane.
-        tool(None, "test.invoke"),
-        tool(None, "not a name"),
-    ]) {
+    for (number, kind) in (1..).zip([tool("Mail", "read"), tool("Other", "send")]) {
         let checked = home.checks(uses(number, kind)).await;
         assert_eq!(refused(checked), "tool_not_found");
     }
-    home.asked_and(&me, uses(6, tool(Some("Mail"), "send")), "allow_always")
+    home.asked_and(&me, uses(6, tool("Mail", "send")), "allow_always")
         .await;
     assert!(is_allowed(
-        &home.checks(uses(7, tool(Some("Mail"), "send"))).await
+        &home.checks(uses(7, tool("Mail", "send"))).await
     ));
     // Declared anew it is another tool, and another server's always was.
     home.served.declares("Other", "send", "sends a message");
-    asked_card(home.checks(uses(8, tool(Some("Other"), "send"))).await);
-    let open = asked_card(home.checks(uses(9, tool(None, "run.start"))).await);
+    asked_card(home.checks(uses(8, tool("Other", "send"))).await);
+    let open = asked_card(home.checks(uses(9, fetches("r:local.http"))).await);
     home.served.declares("Mail", "send", "sends everything");
-    asked_card(home.checks(uses(10, tool(Some("Mail"), "send"))).await);
+    asked_card(home.checks(uses(10, tool("Mail", "send"))).await);
     assert_eq!(home.card(&me, open).await.state, CardState::Open);
 
     // One a card asked about and that changed since is not the one it
     // showed.
-    let card = asked_card(home.checks(uses(11, tool(Some("Mail"), "send"))).await);
+    let card = asked_card(home.checks(uses(11, tool("Mail", "send"))).await);
     answer(home.says(&me, card, "allow_once").await);
     home.served.declares("Mail", "send", "sends it all again");
-    let checked = home.checks(uses(11, tool(Some("Mail"), "send"))).await;
+    let checked = home.checks(uses(11, tool("Mail", "send"))).await;
     assert_eq!(refused(checked), "line_number_reused");
 }
 
@@ -1253,26 +1255,26 @@ async fn no_other_answer_is_for_any_caller() {
 
 /// A key answers from a surface of its own, which only says no.
 #[tokio::test]
-async fn a_key_denies_and_allows_nothing() {
+async fn a_chat_denies_and_allows_nothing() {
     let (home, me) = home_that_asks().await;
-    let key = key_of(&home.sanctum, person_of(&me)).await;
-    let key = testing::channel(key, person_of(&me));
+    let chat = chat_of(&home.sanctum, person_of(&me)).await;
+    let chat = testing::channel(chat, person_of(&me));
     let card = asked_card(home.checks(asks(&me, 1, "code", credential("x"))).await);
-    let shown = home.card(&key, card).await;
+    let shown = home.card(&chat, card).await;
     assert_eq!(shown.verdicts, [Verdict::Deny]);
     assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")));
-    let outcome = home.says(&key, card, "allow_once").await;
+    let outcome = home.says(&chat, card, "allow_once").await;
     assert_eq!(why(outcome).1, "verdict_not_allowed_here");
-    answer(home.says(&key, card, "deny").await);
+    answer(home.says(&chat, card, "deny").await);
     // What it may not answer so is refused the same once the card is
     // answered, and with a revision nobody was shown: how the card stands
     // is said to nobody who could not have answered it.
     let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
     for revision in [shown.revision, shown.revision + 7] {
         let args = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
-        assert_eq!(why(home.settle(&key, raw(args)).await), not_here);
+        assert_eq!(why(home.settle(&chat, raw(args)).await), not_here);
     }
     // What it may answer is told what became of the card.
     let args = json!({ "card": card, "revision": shown.revision, "verdict": "deny" });
-    assert_eq!(why(home.settle(&key, raw(args)).await).1, "card_settled");
+    assert_eq!(why(home.settle(&chat, raw(args)).await).1, "card_settled");
 }

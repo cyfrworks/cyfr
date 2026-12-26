@@ -59,8 +59,8 @@ pub fn number(
 /// What a turn is about to do, as its person is asked about it.
 #[derive(Clone)]
 pub struct About {
-    /// Of exactly what is about to be done, to what is there now: with
-    /// anything else in it, it is another question.
+    /// Of exactly what is about to be done beside what `what` says, and to
+    /// what is there now: with anything else in it, it is another question.
     pub digest: Digest,
     pub what: Doing,
     /// What is shown of it beside what `what` says itself.
@@ -182,19 +182,15 @@ impl Cards {
         let Some(Execution::Turn { fence, .. }) = call.execution() else {
             return Ok(Leave::Given);
         };
-        // Its declaration has its person asked, and this is how.
-        if !matches!(
-            O::DECL.turn_approval,
-            Some(TurnApproval::Scoped | TurnApproval::OnceOnly)
-        ) {
-            return Err(NOT_ASKED_ABOUT);
-        }
         let About {
             digest,
             what,
             facts,
         } = about;
-        let digest = Digest::of(format!("{}\n{digest}", O::NAME).as_bytes());
+        if !is_asked_so(O::DECL.turn_approval, &what) {
+            return Err(NOT_ASKED_ABOUT);
+        }
+        let digest = question(&O::NAME, &what, digest);
         let (kind, credential) = asked(O::NAME, what);
         let by = call.actor();
         let line = Line {
@@ -216,6 +212,46 @@ impl Cards {
             Checked::Refused(why) => Err(why),
         }
     }
+}
+
+/// Whether an operation of this declaration has its person asked, and `what`
+/// is a way to ask that: what is asked each time is not asked about as
+/// something that could be allowed for good.
+fn is_asked_so(approval: Option<TurnApproval>, what: &Doing) -> bool {
+    match (approval, what) {
+        (None | Some(TurnApproval::None), _) => false,
+        (Some(TurnApproval::Scoped), _) | (_, Doing::Operation { .. }) => true,
+        (Some(TurnApproval::OnceOnly), Doing::Storage { action, .. }) => {
+            *action == StorageAction::Delete
+        }
+        (Some(TurnApproval::OnceOnly), Doing::Move { .. }) => false,
+    }
+}
+
+/// Of all that a call of `operation` is about to do: `exactly` it, to `what`.
+fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
+    let what: Vec<String> = match what {
+        Doing::Storage {
+            path,
+            action,
+            folder: _,
+        } => vec![format!("{action:?}"), path.clone()],
+        Doing::Move {
+            path,
+            to,
+            folders: _,
+        } => vec![path.clone(), to.clone()],
+        Doing::Operation { on, registry } => {
+            let registry = registry.iter();
+            let of = registry.flat_map(|it| [it.address.clone(), it.credential.to_string()]);
+            std::iter::once(on.clone()).chain(of).collect()
+        }
+    };
+    // Written as a list of texts, no two of these are written alike.
+    let what: prima::json::Value =
+        prima::json::Value::List(what.iter().map(|it| it.as_str().into()).collect());
+    let what = prima::json::write(&what);
+    Digest::of(format!("{operation}\n{what}\n{exactly}").as_bytes())
 }
 
 /// The line `what` is asked about by, for a call of `operation`, and the

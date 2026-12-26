@@ -53,6 +53,8 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+#[path = "home/approvals.rs"]
+mod approvals;
 #[path = "home/authority.rs"]
 mod authority;
 #[path = "home/cards.rs"]
@@ -144,6 +146,7 @@ const fn declared(
         owner: "test",
         effect,
         planes,
+        turn_approval: None,
         caller: CallerClass::Any,
         scope: ScopeClass::Athanor,
         kernel_only: false,
@@ -152,8 +155,6 @@ const fn declared(
         replay: Replay::Keyed,
         reduces_authority: Reduces::No,
         recorded: true,
-        cli: false,
-        mcp: false,
         resource,
         labels: &[],
         title: "Act",
@@ -409,6 +410,9 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
             .with::<Probe>()
             .with::<Start>()
             .with::<Remove>()
+            .with::<approvals::Fetch>()
+            .with::<approvals::Discard>()
+            .with::<approvals::Look>()
             .with_stream::<threads::Said>()
             .with::<standings::Administer>()
             .with::<grants_of::Connect>()
@@ -1325,12 +1329,11 @@ async fn each_step_refuses_what_it_must_and_every_decision_of_somebody_is_writte
         probe(unknown).await,
         at(Class::Unauthenticated, "not_signed_in", Stage::Whose)
     );
-    // A key is no person who is there.
-    testing::keys(&home.sanctum, person_of(&me), 1, true).await;
-    let key = StandingId::mint(home.clock.now().0, testing::numbered(0));
-    let key = testing::channel(key, person_of(&me));
+    // A chat is no person who is there.
+    let chat = testing::chat_of(&home.sanctum, person_of(&me)).await;
+    let chat = testing::channel(chat, person_of(&me));
     assert_eq!(
-        why(home.put(&key, raw(a_key("Key", "api_key", KEY, 1))).await),
+        why(home.put(&chat, raw(a_key("Key", "api_key", KEY, 1))).await),
         at(Class::Forbidden, "caller_not_allowed", Stage::Who)
     );
     // An attempt nobody holds open is believed by nobody.
@@ -3406,7 +3409,7 @@ async fn a_standing_is_held_only_while_it_acts() {
                 let live = standings.hold(tx, channel)?;
                 // What it is handed opens its person's own rows.
                 let own = ScopedRead::scope(&arca::Tx::read_athanor(tx, live.grant()));
-                Ok::<_, Refusal>((live.person(), live.ceiling().clone(), own))
+                Ok::<_, Refusal>((live.person(), live.kind(), own))
             });
             held.await.map_err(|why| why.class)
         }
@@ -3414,11 +3417,10 @@ async fn a_standing_is_held_only_while_it_acts() {
     // One whose chat has not sent its code acts for nobody yet.
     assert_eq!(held(&home).await, Err(Class::Unauthenticated));
     home.redeems(&code).await.unwrap();
-    let (person, ceiling, own) = held(&home).await.unwrap();
+    let (person, kind, own) = held(&home).await.unwrap();
     assert_eq!(person, person_of(&me));
     assert!(matches!(own, prima::ScopeId::Athanor(_)), "{own:?}");
-    assert_eq!(ceiling.kind, sanctum::authority::StandingKind::Channel);
-    assert_eq!(ceiling.effects, [Effect::Read, Effect::Write]);
+    assert_eq!(kind, sanctum::authority::StandingKind::Channel);
 
     testing::stop(&home.sanctum, channel, false).await;
     assert_eq!(held(&home).await, Err(Class::Unauthenticated));
