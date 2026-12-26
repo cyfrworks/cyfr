@@ -160,11 +160,29 @@ pub(crate) fn encoded(bytes: &[u8]) -> Value {
     b64::encode_url(bytes).as_str().into()
 }
 
-/// Text of 1 to `max` bytes with no control character.
+/// Whether a person who is shown `text` sees what it says: it is not empty,
+/// and holds no control character and none of Unicode's bidirectional
+/// controls (UAX #9 §2), which have what is around them read in another
+/// order than it is written.
+pub(crate) fn is_shown(text: &str) -> bool {
+    let hides = |c: char| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{61c}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}'
+            )
+    };
+    !text.is_empty() && !text.contains(hides)
+}
+
+/// Text of 1 to `max` bytes that a person is shown.
 pub(crate) fn text(value: &Value, max: usize) -> Option<String> {
     let text = value.as_text()?;
-    let shown = !text.chars().any(|c| c.is_ascii_control());
-    ((1..=max).contains(&text.len()) && shown).then(|| text.to_owned())
+    (text.len() <= max && is_shown(text)).then(|| text.to_owned())
 }
 
 /// A lowercase host name: labels of 1 to 63 of `a-z0-9-` that neither begin
@@ -313,6 +331,33 @@ mod tests {
         ] {
             assert_eq!(Home::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_text_is_shown_as_it_is_written() {
+        for text in [
+            "Household",
+            "Büro 2",
+            "البيت",
+            "בית",
+            "👩\u{200d}🚀",
+            "a\u{a0}b",
+        ] {
+            assert!(is_shown(text), "{text:?}");
+        }
+        let of = |codes: std::ops::RangeInclusive<u32>| codes.filter_map(char::from_u32);
+        let hidden = of(0..=0x1f)
+            .chain(of(0x7f..=0x9f))
+            .chain(['\u{61c}', '\u{200e}', '\u{200f}'])
+            .chain(of(0x202a..=0x202e))
+            .chain(of(0x2066..=0x2069));
+        for hidden in hidden {
+            let text = format!("pay{hidden}alice");
+            assert!(!is_shown(&text), "{text:?}");
+            assert_eq!(super::text(&text.as_str().into(), 64), None, "{text:?}");
+        }
+        assert!(!is_shown(""));
+        assert_eq!(text(&"abc".into(), 2), None);
     }
 
     #[test]
