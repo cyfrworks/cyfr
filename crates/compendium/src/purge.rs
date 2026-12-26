@@ -34,6 +34,9 @@ impl Consumer for Purge {
         cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
     };
+    /// It deletes what is being erased, which gives back what the disk has too
+    /// little of.
+    const REDUCES_AUTHORITY: bool = true;
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         batch(tx, &self.0.reactions().purge(tx, record)?, BATCH)
