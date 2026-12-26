@@ -898,6 +898,65 @@ async fn a_call_that_takes_nothing_away_is_counted_whatever_it_says() {
     assert_eq!(refusal(both.refuses(&my_device).await), late);
 }
 
+/// A chat that is paused already and may allow once has that taken back by a
+/// call that pauses it too: on a home with no room, by a caller who called
+/// as often as they may. Made again, the call would leave the chat as it
+/// is, and is held to the home's room and counted.
+#[tokio::test]
+async fn a_paused_chat_has_what_it_may_allow_taken_back_by_a_call_that_pauses_it_too() {
+    let both = both().await;
+    let (home, me, [mine, _]) = (&both.home, &both.me, both.chats);
+    let updated = |allow_once: bool| json!({ "updated": { "channel": mine, "allow_once": allow_once, "paused": true } });
+    let pauses = json!({ "channel": mine, "paused": true });
+    assert_eq!(answer(both.updates(pauses).await), updated(true));
+    let left = home.at_a_minute();
+    for _ in 0..CALLS {
+        answer(home.probe(me, raw(json!({}))).await);
+    }
+    home.has_room(false);
+    let takes = json!({ "channel": mine, "allow_once": false, "paused": true });
+    assert_eq!(answer(both.updates(takes.clone()).await), updated(false));
+    let no_room = Refusal::from(arca::StoreError::Depleted).at(Stage::Room);
+    assert_eq!(refusal(both.updates(takes.clone()).await), no_room);
+    home.has_room(true);
+    assert_eq!(refusal(both.updates(takes).await), too_often(left));
+}
+
+/// A chat that a restore suspended is not paused by its person, so a call
+/// that asks for that beside taking back what the chat may allow is refused
+/// whole: it takes nothing away, and is counted. The pause leaves the chat
+/// suspended for what it was. Taking back alone is done, however often its
+/// person called.
+#[tokio::test]
+async fn a_call_that_would_pause_a_chat_a_restore_suspended_takes_nothing_away() {
+    let both = both().await;
+    let (home, me, [mine, _]) = (&both.home, &both.me, both.chats);
+    testing::suspend_all(&home.sanctum, person_of(me), "restore").await;
+    let stands = async || {
+        let listed = answer(home.chats(me).await)["channels"]["channels"][0].take();
+        [&listed["state"], &listed["reason"], &listed["allow_once"]].map(Value::clone)
+    };
+    let suspended = |allow_once: bool| [json!("suspended"), json!("restore"), json!(allow_once)];
+    assert_eq!(stands().await, suspended(true));
+    let both_said = json!({ "channel": mine, "allow_once": false, "paused": true });
+    let refused = refusal(both.updates(both_said.clone()).await);
+    assert_eq!(
+        (refused.class, refused.reason.as_str(), refused.stage),
+        (Class::Conflict, "standing_not_moved", Stage::Handler)
+    );
+    assert_eq!(stands().await, suspended(true));
+
+    let left = home.at_a_minute();
+    for _ in 0..CALLS {
+        answer(home.probe(me, raw(json!({}))).await);
+    }
+    assert_eq!(refusal(both.updates(both_said).await), too_often(left));
+    let takes_back = json!({ "channel": mine, "allow_once": false });
+    let updated = json!({ "updated": { "channel": mine, "allow_once": false, "paused": false } });
+    assert_eq!(answer(both.updates(takes_back).await), updated);
+    assert_eq!(stands().await, suspended(false));
+}
+
 /// What is another's is refused as what never was, however the home stands:
 /// with room, with none, and while the caller's account cannot be read.
 /// Nobody learns from a call that takes away whether there is such a chat,

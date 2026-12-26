@@ -260,7 +260,10 @@ pub(crate) struct Kept {
 /// it stands: it has nothing go on and lets nothing be allowed once, and it
 /// pauses a chat of `athanor`'s that acts, or takes back that one of theirs
 /// which has not ended may allow once. Of anyone else's chat, of one that
-/// never was and of one it would leave as it is, it takes nothing away.
+/// never was and of one it would leave as it is, it takes nothing away. Nor
+/// does it where it asks beside for a pause the chat does not take, one
+/// that is suspended for anything else: all of that call is refused
+/// (`update`).
 pub(crate) fn only_takes_away(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
@@ -276,13 +279,14 @@ pub(crate) fn only_takes_away(
     if channel.athanor != athanor {
         return Ok(false);
     }
-    Ok(match said.paused {
-        Some(_) => standing.state == StandingState::Active,
-        None => {
-            let allows = said.allow_once == Some(false) && channel.allow_once;
-            allows && standing.state != StandingState::Revoked
-        }
-    })
+    let acts = standing.state == StandingState::Active;
+    let is_paused = standing.state == StandingState::Suspended(PAUSED.to_owned());
+    let pauses = said.paused == Some(true) && acts;
+    let takes_back = said.allow_once == Some(false)
+        && channel.allow_once
+        && standing.state != StandingState::Revoked;
+    let pause_is_taken = said.paused.is_none() || acts || is_paused;
+    Ok((pauses || takes_back) && pause_is_taken)
 }
 
 /// Has the chat `id` allow once or not, and pauses it or has it go on. What
