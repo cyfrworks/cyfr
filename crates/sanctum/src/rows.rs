@@ -465,8 +465,8 @@ pub(crate) struct CardRow {
     pub(crate) id: CardId,
     pub(crate) athanor: AthanorId,
     pub(crate) kind: CardKind,
-    /// Who asked: a run or a turn for a line, the operation for a
-    /// confirmation.
+    /// Who asked: an attempt of a run or a turn for a line
+    /// (`deck::asker`), the operation for a confirmation.
     pub(crate) asker: String,
     /// The asker's own number for the call. None for a confirmation.
     pub(crate) number: Option<u64>,

@@ -162,13 +162,13 @@ impl Home {
     }
 
     /// `caller`'s standing answers, as they are listed.
-    async fn stands(&self, caller: &Caller) -> Vec<Value> {
+    pub(super) async fn stands(&self, caller: &Caller) -> Vec<Value> {
         let listed = answer(self.answers(caller, json!({})).await);
         assert_eq!(listed["answers"]["more"], false);
         listed["answers"]["answers"].as_array().unwrap().clone()
     }
 
-    async fn forget(&self, caller: &Caller, id: &str) -> Outcome {
+    pub(super) async fn forget(&self, caller: &Caller, id: &str) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<SystemForget>(
@@ -391,6 +391,80 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!(refused(home.checks(line(8, "code")).await), "line_denied");
         answer(home.says(&me, left, "allow_once").await);
         assert!(is_allowed(&home.checks(line(7, "code")).await), "{on}");
+    }
+}
+
+/// What is allowed once of any kind of line is allowed the attempt or the
+/// turn that asked, for the code it was asked for, within the time a
+/// signature has.
+#[tokio::test]
+async fn what_is_allowed_once_of_any_kind_is_its_askers_and_lapses() {
+    let (home, me) = home_that_asks().await;
+    for (nth, kind) in (0_u64..).zip(kinds()) {
+        let on = kind.line;
+        let line = |number: u64, by: &str| {
+            let line = asks(&me, 100 * nth + number, by, kind.made.clone());
+            if kind.of_turn { step(line) } else { line }
+        };
+        let person = person_of(&me);
+        let mut others = line(1, "code");
+        if kind.of_turn {
+            let id = TurnId::mint(1, [3; 10]);
+            others.by = Actor::Turn { id, person };
+        } else {
+            others.fence = Generation::new(2).unwrap();
+        }
+
+        let card = home.asked_and(&me, line(1, "code"), "allow_once").await;
+        let of_other_code = home.checks(line(1, "other code")).await;
+        assert_eq!(refused(of_other_code), "line_number_reused", "{on}");
+        assert_ne!(asked_card(home.checks(others).await), card, "{on}");
+        home.clock.advance_ms(2 * MINUTE_MS - 1);
+        assert!(is_allowed(&home.checks(line(1, "code")).await), "{on}");
+        assert_eq!(refused(home.checks(line(1, "code")).await), "line_denied");
+
+        home.asked_and(&me, line(2, "code"), "allow_once").await;
+        home.clock.advance_ms(2 * MINUTE_MS);
+        assert_eq!(refused(home.checks(line(2, "code")).await), "line_denied");
+    }
+}
+
+/// An answer that is taken back allows nothing from that commit on: neither
+/// the call it was given for, if that was not made yet, nor what was allowed
+/// once of the same.
+#[tokio::test]
+async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
+    let (home, me) = home_that_asks().await;
+    for (nth, kind) in (0_u64..).zip(kinds()) {
+        let on = kind.line;
+        let line = |number: u64, by: &str| {
+            let line = asks(&me, 100 * nth + number, by, kind.made.clone());
+            if kind.of_turn { step(line) } else { line }
+        };
+        for (number, by, verdict) in [
+            (1, "code", "allow_once"),
+            (2, "other code", "allow_once"),
+            (3, "code", "allow_always"),
+        ] {
+            home.asked_and(&me, line(number, by), verdict).await;
+        }
+        let stands = home.stands(&me).await;
+        answer(home.forget(&me, id_of(&stands[0])).await);
+        for number in [3, 1] {
+            let checked = home.checks(line(number, "code")).await;
+            assert_eq!(refused(checked), "line_denied", "{on} {number}");
+        }
+        let others = home.checks(line(2, "other code")).await;
+        assert!(is_allowed(&others), "{on}");
+        asked_card(home.checks(line(4, "code")).await);
+
+        // Taking back one that says no takes nothing that was allowed.
+        home.asked_and(&me, line(5, "code"), "allow_once").await;
+        home.asked_and(&me, line(6, "code"), "allow_always").await;
+        let stands = home.stands(&me).await;
+        denies(&home.sanctum, id_of(&stands[0]), None).await;
+        answer(home.forget(&me, id_of(&stands[0])).await);
+        assert!(is_allowed(&home.checks(line(5, "code")).await), "{on}");
     }
 }
 
@@ -618,7 +692,7 @@ async fn a_secret_is_written_down_as_disclosed_before_it_is_allowed() {
 
     // Another field is another question, and so is a secret that was
     // replaced: what was shown of the one before stays written.
-    let other = asks(&me, 5, "code", secret("openai", "org_id"));
+    let other = asks(&me, 5, "code", secret("openai", "region"));
     asked_card(home.checks(other).await);
     home.stores(&me, visible("OpenAI", KEY, 2)).await;
     home.asked_and(&me, get(6), "allow_once").await;
@@ -1007,6 +1081,9 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
     let answered = id_of(&home.stands(&me).await[0]).to_owned();
     // Other code asks for itself, and was asked about before.
     let waits = asked_card(home.checks(asks(&me, 2, "other code", drops())).await);
+    // And was allowed once.
+    let once = asks(&me, 20, "new code", drops());
+    home.asked_and(&me, once.clone(), "allow_once").await;
 
     let args = json!({ "answer": answered });
     let card = asked(home.broaden(&me, raw(args.clone())).await);
@@ -1060,6 +1137,7 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
     answer(home.forget(&me, &answered).await);
     asked_card(home.checks(asks(&me, 8, "code", drops())).await);
     asked_card(home.checks(asks(&me, 9, "new code", drops())).await);
+    assert_eq!(refused(home.checks(once).await), "line_denied");
     assert!(is_allowed(
         &home.checks(asks(&me, 10, "other code", drops())).await
     ));

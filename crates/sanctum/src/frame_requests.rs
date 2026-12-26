@@ -510,7 +510,7 @@ impl FrameCalls {
         });
         // One that is not written is taken up at the next start, and the
         // Gate answers it as it was answered here.
-        let _: Result<(), Refusal> = written.await;
+        let _: Result<(), StoreError> = written.await;
     }
 }
 
@@ -580,7 +580,11 @@ fn whose(
 }
 
 /// Writes down what the call of `card` came to, and uses the card up.
-fn came_to(rows: &RowsMut<'_, '_>, card: CardId, refused: Option<&Refusal>) -> Result<(), Refusal> {
+pub(crate) fn came_to(
+    rows: &RowsMut<'_, '_>,
+    card: CardId,
+    refused: Option<&Refusal>,
+) -> Result<(), StoreError> {
     let came_to = serde_json::to_string(&refused).map_err(|_| StoreError::Internal)?;
     rows.set_card_came_to(card, &came_to)?;
     if let Some(mut row) = rows.card(card)?.filter(|it| it.state == CardState::Settled) {

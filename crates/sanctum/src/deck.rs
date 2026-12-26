@@ -15,8 +15,8 @@ use prima::json;
 use prima::op::Reduces;
 use prima::teller::CredentialKind;
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, OpName, Operation,
-    PersonId, Plane, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, OpDecl, OpName,
+    Operation, PersonId, Plane, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,8 @@ pub struct CardSettled {
 
 /// How long a confirmation waits for its signature.
 pub(crate) const SIGN_MS: u64 = LIFETIME_MS;
-/// How long a signature waits for the change it was given for.
+/// How long a signature waits for the change it was given for, and what was
+/// allowed once for the call that asked.
 const USE_MS: u64 = 120_000;
 
 /// The most characters of what a surface is handed to have signed.
@@ -305,10 +306,36 @@ pub(crate) fn waits(row: &CardRow) -> bool {
     matches!(row.state, CardState::Open | CardState::Left)
 }
 
-/// Whether `row`'s time is up: a card's to be answered in, and a
-/// signature's to be used in.
+/// Whether `row`'s time is up: a card's to be answered in, and that of a
+/// signature, or of what was allowed once, to be used in.
 fn lapsed(row: &CardRow, now: u64) -> bool {
     row.deadline.is_some_and(|deadline| now >= deadline)
+}
+
+/// Whether `row` still lets on, once, what it asked about. A card that was
+/// allowed for good lets nothing on by itself: the standing answer it left
+/// does, for as long as that stands.
+pub(crate) fn allows_once(row: &CardRow, now: u64) -> bool {
+    row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce) && !lapsed(row, now)
+}
+
+/// Ends the time in which what was allowed on `row` may be used, however the
+/// clock is set from here on.
+pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+    row.deadline = Some(0);
+    keep(rows, row)
+}
+
+/// How the card of a line names who asked it: one attempt of a run, which is
+/// its fence, or a turn. A turn's fence rises with each of its steps, and it
+/// takes a step to be told the answer: what it was allowed is the turn's.
+/// None for whoever asks no line.
+pub(crate) fn asker(by: Actor, fence: Generation) -> Option<String> {
+    match by {
+        Actor::Run { id, .. } => Some(format!("run:{id}:{}", fence.get())),
+        Actor::Turn { id, .. } => Some(format!("turn:{id}")),
+        Actor::Person(_) | Actor::Standing { .. } | Actor::Home => None,
+    }
 }
 
 /// Whether an open card has waited past its time. One that was left for its
@@ -1286,7 +1313,9 @@ pub(crate) fn answers(
     Ok((page?, more))
 }
 
-/// Takes back the standing answer `id`: the next such call asks again.
+/// Takes back the standing answer `id`: the next such call asks again. What
+/// was allowed once of the same and is not used yet goes with an answer that
+/// allowed it.
 pub(crate) fn forget(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
@@ -1294,7 +1323,23 @@ pub(crate) fn forget(
     now: u64,
 ) -> Result<(), Refusal> {
     let answer = own_answer(rows, athanor, id, now)?;
-    Ok(rows.drop_answer(&answer)?)
+    rows.drop_answer(&answer)?;
+    if !answer.allow {
+        return Ok(());
+    }
+    let same = |row: &CardRow| {
+        let line = match answer.thread {
+            // The same words may have been shown there as drawn from more.
+            Some(thread) => row.thread == Some(thread),
+            None => row.line.as_ref() == Some(&answer.line),
+        };
+        line && (answer.caller.is_none() || row.manifest == answer.caller)
+    };
+    let given = rows.cards_allowed(athanor)?.into_iter();
+    for mut row in given.filter(|row| allows_once(row, now) && same(row)) {
+        lapse(rows, &mut row)?;
+    }
+    Ok(())
 }
 
 /// Who a standing answer for any caller is for, as its person reads it.
@@ -1598,15 +1643,16 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
 fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let line = &flow::told(&rows, line)?;
-    let (asker, claim) = match line.by {
-        Actor::Run { id, .. } => {
-            let attempt = line.fence;
-            (format!("run:{id}"), Execution::Run { run: id, attempt })
-        }
-        Actor::Turn { id, .. } => {
-            let fence = line.fence;
-            (format!("turn:{id}"), Execution::Turn { turn: id, fence })
-        }
+    let asker = asker(line.by, line.fence).ok_or(NOT_A_LINE)?;
+    let claim = match line.by {
+        Actor::Run { id: run, .. } => Execution::Run {
+            run,
+            attempt: line.fence,
+        },
+        Actor::Turn { id: turn, .. } => Execution::Turn {
+            turn,
+            fence: line.fence,
+        },
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Err(NOT_A_LINE.into()),
     };
     if !may_ask(line.by, &line.kind) {
@@ -1620,7 +1666,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
     drop(core.enter(tx, &basis)?);
     let found = basis.found;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
-    if asked.as_ref().is_some_and(|row| row.digest != line.digest) {
+    let another = |row: &CardRow| row.digest != line.digest || row.manifest != Some(line.manifest);
+    if asked.as_ref().is_some_and(another) {
         return Err(ANOTHER.into());
     }
     let mut ways = named(core, tx, &rows, &found, line)?;
@@ -1640,16 +1687,12 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         }
         .into());
     }
-    let answered = |row: &CardRow| {
-        row.state == CardState::Settled
-            && matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::AllowAlways))
-    };
     let ways = match standing(&rows, found.athanor, line, ways, now)? {
         Standing::Denied => return Err(DENIED.into()),
         Standing::Allowed(way) => {
             let allowed = allow(core, &rows, line, &way, now)?;
             // What a card of this very call allowed is done with it.
-            if let Some(mut row) = asked.filter(answered) {
+            if let Some(mut row) = asked.filter(|row| allows_once(row, now)) {
                 row.state = CardState::Spent;
                 keep(&rows, &mut row)?;
             }
@@ -1662,7 +1705,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         if waits(&row) {
             return Ok(Checked::Asked(row.id));
         }
-        let (true, Some(way)) = (answered(&row), ways.first()) else {
+        let (true, Some(way)) = (allows_once(&row, now), ways.first()) else {
             return Err(DENIED.into());
         };
         let allowed = allow(core, &rows, line, way, now)?;
@@ -1807,18 +1850,14 @@ pub(crate) fn settle(
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     match settlement.verdict {
-        Verdict::Sign => row.deadline = Some(now + USE_MS),
+        Verdict::Sign | Verdict::AllowOnce => row.deadline = Some(now + USE_MS),
         Verdict::AllowAlways => {
             let Some(answer) = standing_answer(&row, now)? else {
                 return Ok(Err(NOT_HERE));
             };
             rows.put_answer(&answer)?;
         }
-        Verdict::Deny
-        | Verdict::AllowOnce
-        | Verdict::Approve
-        | Verdict::Cancel
-        | Verdict::Dismiss => {}
+        Verdict::Deny | Verdict::Approve | Verdict::Cancel | Verdict::Dismiss => {}
     }
     close(&rows, &mut row)?;
     Ok(Ok(row.revision))
@@ -1880,15 +1919,17 @@ pub(crate) fn withdraw(
     let Some(athanor) = rows.athanor_of(person)? else {
         return Ok(());
     };
+    // Every attempt of a run is the run's.
+    let its = |row: &CardRow| {
+        let rest = row.asker.strip_prefix(&name);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    };
     let ends = |row: &CardRow| match why {
         Withdrawal::AskerEnded => row.state == CardState::Open,
         Withdrawal::Superseded => true,
     };
     let raised = rows.cards_waiting(athanor.id)?;
-    for mut row in raised
-        .into_iter()
-        .filter(|row| row.asker == name && ends(row))
-    {
+    for mut row in raised.into_iter().filter(|row| its(row) && ends(row)) {
         row.state = CardState::Withdrawn;
         close(&rows, &mut row)?;
     }
