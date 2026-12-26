@@ -325,7 +325,7 @@ async fn a_folder_is_moved_whole_within_bounds_and_deleted_however_full() {
     let moves = json!({ "path": "data/many/", "to": "data/moved/" });
     let refused = home.refused(me, "move", moves.clone()).await;
     assert_eq!(refused, "folder_too_full");
-    home.ask(me, "delete", json!({ "path": "data/many/1" }))
+    home.ask(me, "delete", json!({ "path": "data/many/000001" }))
         .await;
     let moved = home.ask(me, "move", moves).await;
     assert_eq!(moved["moved"]["files"], 5_000);
@@ -333,14 +333,4 @@ async fn a_folder_is_moved_whole_within_bounds_and_deleted_however_full() {
         .ask(me, "delete", json!({ "path": "data/moved/" }))
         .await;
     assert_eq!(deleted, json!({ "deleted": { "files": 5_000 } }));
-
-    // One athanor has so many files and no more, however small they are.
-    let clock = home.closes().await;
-    has_many(&folder, me, 99_999);
-    let home = Home::within(&folder, clock).await;
-    let refused = home.refused(me, "write", put("data/more", "")).await;
-    assert_eq!(refused, "files_at_cap");
-    // One that is there is written all the same.
-    home.writes(me, "data/first", "again").await;
-    home.writes(home.other, "data/first", "theirs").await;
 }

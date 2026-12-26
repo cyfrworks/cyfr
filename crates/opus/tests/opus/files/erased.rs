@@ -15,7 +15,7 @@ use sanctum::testing::{closes, erase, sweep};
 
 use super::crash::{Came, left_at};
 use super::*;
-use crate::ending::{Case, runtime};
+use crate::ending::{Case, each_of, runtime};
 use crate::support::signs;
 
 /// How long the home keeps what nobody reads any more.
@@ -184,16 +184,13 @@ async fn a_thread_nobody_sits_in_leaves_no_offer_no_copy_and_no_charge() {
 /// publish".
 #[test]
 fn an_erased_athanor_takes_what_was_its_own_and_nothing_of_the_other_s() {
-    let states = [Came::Nowhere, Came::Received, Came::Landed];
-    std::thread::scope(|scope| {
-        for came in states {
-            scope.spawn(move || {
-                for by_sender in [true, false] {
-                    let (case, offer) = left_at(came);
-                    runtime().block_on(erases_one_of(&case, &offer, came, by_sender));
-                }
-            });
-        }
+    let states = [Came::Nowhere, Came::Received, Came::Landed].into_iter();
+    let all: Vec<_> = states
+        .flat_map(|came| [(came, true), (came, false)])
+        .collect();
+    each_of(&all, |(came, by_sender)| {
+        let (case, offer) = left_at(*came);
+        runtime().block_on(erases_one_of(&case, &offer, *came, *by_sender));
     });
 }
 

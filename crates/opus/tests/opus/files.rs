@@ -338,7 +338,7 @@ fn has_many(folder: &Path, who: PersonId, files: u64) {
     let many = format!(
         "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {files}) \
          INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, \
-         written_at, read_scopes) SELECT '{athanor}', 'data/many/' || i, 'data/many/', \
+         written_at, read_scopes) SELECT '{athanor}', format('data/many/%06d', i), 'data/many/', \
          '{digest}', 'none:' || i, 0, i, 0, '[]' FROM n"
     );
     testkit::by_hand(folder, &many);
