@@ -5,7 +5,9 @@
 //! erased, however far the files offered in it had come, and that nobody
 //! else lacks anything for it.
 
-use arca::Delivery;
+use std::time::Duration;
+
+use arca::{Delivery, ReserveState};
 use prima::CardId;
 use prima::task::Canceller;
 use sanctum::ops::{AthanorErase, AthanorHandlers, DoorDeny, DoorHandlers};
@@ -13,7 +15,7 @@ use sanctum::testing::{closes, erase, sweep};
 
 use super::crash::{Came, left_at};
 use super::*;
-use crate::ending::Case;
+use crate::ending::{Case, runtime};
 use crate::support::signs;
 
 /// How long the home keeps what nobody reads any more.
@@ -96,6 +98,12 @@ impl Home {
 
     /// Erases what whoever was let in no more left behind.
     async fn erased(&self) {
+        self.asks_to_erase().await;
+        self.erases().await;
+    }
+
+    /// The administrator signs that it is erased.
+    async fn asks_to_erase(&self) {
         self.clock.advance_ms(KEPT_MS);
         let admin = signed_in(&self.sanctum).await.0;
         let args = json!({ "account": account() });
@@ -120,7 +128,6 @@ impl Home {
         let card = card.card().unwrap();
         signs(&self.sanctum, &admin, card).await;
         answer(asks(Some(card)).await);
-        self.erases().await;
     }
 }
 
@@ -177,10 +184,6 @@ async fn a_thread_nobody_sits_in_leaves_no_offer_no_copy_and_no_charge() {
 /// publish".
 #[test]
 fn an_erased_athanor_takes_what_was_its_own_and_nothing_of_the_other_s() {
-    let runtime = || {
-        let runtime = tokio::runtime::Builder::new_current_thread();
-        { runtime }.enable_all().build().unwrap()
-    };
     let states = [Came::Nowhere, Came::Received, Came::Landed];
     std::thread::scope(|scope| {
         for came in states {
@@ -235,4 +238,28 @@ async fn erases_one_of(case: &Case, offer: &str, came: Came, by_sender: bool) {
     assert!(gone.is_empty(), "{how}: {gone:?}");
     let sweeps = testkit::read_by_hand(&case.0, "SELECT 1 FROM opus_file_sweeps");
     assert!(sweeps.is_empty(), "{how}");
+}
+
+/// Erasing gives back what the disk has too little of: it goes on where
+/// nothing else is taken on any more, in every domain that kept something.
+#[test]
+fn an_athanor_is_erased_though_the_disk_is_nearly_full() {
+    let (case, _) = left_at(Came::Landed);
+    runtime().block_on(async {
+        let goes = PersonId::mint(1, numbered(1));
+        is_known(&case.0, goes);
+        let home = Home::within(&case.0, testkit::clock()).await;
+        home.denies().await;
+        home.asks_to_erase().await;
+        let store = home.sanctum.store().clone();
+        home.clock.leave_free(0);
+        testkit::look_at_disk(&store);
+        assert_eq!(store.reserve(), ReserveState::Depleted);
+        let erases = tokio::time::timeout(Duration::from_secs(10), home.erases());
+        erases.await.expect("nothing waits for room");
+        assert_eq!(store.reserve(), ReserveState::Depleted);
+        home.closes().await;
+        let gone = left(&case.0, &athanor_of(goes).to_string());
+        assert!(gone.is_empty(), "{gone:?}");
+    });
 }

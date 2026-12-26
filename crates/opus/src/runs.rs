@@ -1167,6 +1167,15 @@ mod tests {
             }
         }
 
+        /// Whether it was asked `op` since the test last looked.
+        fn was_asked(&self, op: &str) -> bool {
+            self.asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|asked| asked[0] == op)
+        }
+
         /// What it was asked since the test last looked.
         fn asked(&self) -> Vec<[String; 3]> {
             std::mem::take(&mut *self.asked.lock().unwrap())
@@ -1428,7 +1437,17 @@ mod tests {
         let of = |run: RunId| execution_id(store.home(), run);
         service.sticks_at(&of(both[0]), Kill::Stalls);
         let mut unreached = None;
-        tend(&opus, &mut unreached).await;
+        // Once the service has the kill, nothing more comes over the wire:
+        // its time may pass at once.
+        let has_it = async {
+            while !service.was_asked("kill") {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(5)).await;
+            tokio::time::resume();
+        };
+        tokio::join!(tend(&opus, &mut unreached), has_it);
         assert_eq!(killed(&service), [of(both[0])]);
         assert_eq!(
             (owed(&store).await, unreached),

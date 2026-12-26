@@ -37,3 +37,5 @@ mod toolservers;
 mod triggers;
 #[path = "opus/usage.rs"]
 mod usage;
+#[path = "opus/whole.rs"]
+mod whole;

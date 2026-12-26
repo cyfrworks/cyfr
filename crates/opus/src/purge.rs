@@ -30,6 +30,9 @@ impl Consumer for Purge {
         cursors: CURSORS,
         parked: GIVEN_UP,
     };
+    /// It deletes what is being erased, which gives back what the disk has too
+    /// little of.
+    const REDUCES_AUTHORITY: bool = true;
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(opus) = self;
