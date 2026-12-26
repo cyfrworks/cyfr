@@ -410,7 +410,10 @@ async fn call(
     let idem = beside(&IDEMPOTENCY_KEY).map_err(|()| KEY_UNREADABLE)?;
     // What is no key is refused here, before anything of the home has read
     // it or written it down.
-    if idem.as_deref().is_some_and(|key| IdempotencyKey::parse(key).is_none()) {
+    if idem
+        .as_deref()
+        .is_some_and(|key| IdempotencyKey::parse(key).is_none())
+    {
         return Err(KEY_UNREADABLE.into());
     }
     let confirmation = beside(&CONFIRMATION).map_err(|()| NOT_JSON)?;

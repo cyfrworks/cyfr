@@ -83,8 +83,8 @@ pub use cards::{
     Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
     lets_in, makes, renews, revokes,
 };
-pub use conformance::{CODE, Decision, Made, card_state, decisions, lodger, stands};
-pub use devices::connected;
+pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
+pub use devices::{connected, has_device};
 
 pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
 pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};

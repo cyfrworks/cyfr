@@ -25,20 +25,24 @@ use crate::DirectoryTransport;
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
 
-/// The vectors' keys and their log entries. Every account is made of them,
-/// and the file is long, so it is read once.
-fn wire() -> &'static (&'static serde_json::Value, &'static serde_json::Value) {
-    type Read = (&'static serde_json::Value, &'static serde_json::Value);
-    static READ: OnceLock<Read> = OnceLock::new();
+/// The keys and the entries of the vectors the accounts are of, read once:
+/// reading them is most of what making an account costs.
+struct Wire {
+    keys: &'static serde_json::Value,
+    entries: &'static serde_json::Value,
+}
+
+fn wire() -> &'static Wire {
+    static READ: OnceLock<Wire> = OnceLock::new();
     READ.get_or_init(|| {
         let wire = vectors("directory_wire");
-        (wire.section("keys"), wire.section("entries"))
+        let (keys, entries) = (wire.section("keys"), wire.section("entries"));
+        Wire { keys, entries }
     })
 }
 
 pub(super) fn seed(key: &str) -> [u8; 32] {
-    let keys = wire().0;
-    let seed = b64::decode_url(text(&keys[key]["seed"])).unwrap();
+    let seed = b64::decode_url(text(&wire().keys[key]["seed"])).unwrap();
     seed.try_into().unwrap()
 }
 
@@ -54,7 +58,7 @@ pub struct Account {
 }
 
 fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
-    let key = &wire().0["alice-passkey"];
+    let key = &wire().keys["alice-passkey"];
     let bytes = |member: &str| b64::decode_url(text(&key[member])).unwrap();
     let signing = p256::ecdsa::SigningKey::from_slice(&bytes("private")).unwrap();
     let point = bytes("public").try_into().unwrap();
@@ -62,7 +66,7 @@ fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
 }
 
 fn entry(name: &str) -> String {
-    text(&wire().1[name]).to_owned()
+    text(&wire().entries[name]).to_owned()
 }
 
 pub(super) fn hash_of(entry: &str) -> Digest {
@@ -268,6 +272,11 @@ impl Directory {
     /// Whose log was asked for since this was last called, page by page.
     pub fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
+    }
+
+    /// The whole log of `account` as it is served.
+    pub fn log_of(&self, account: &str) -> Vec<String> {
+        self.logs.lock().unwrap()[account].clone()
     }
 
     /// Whether it answers at all.
