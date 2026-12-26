@@ -26,6 +26,25 @@ fn every_record_has_a_consumer_and_every_consumer_a_record() {
     assert_eq!(arca::unheard(DOMAINS), apart);
 }
 
+/// Each statement and each consumer of every domain is judged against the
+/// file as it opens. What Sanctum hears of work that ended goes by the names
+/// that whoever does the work gives its records.
+#[test]
+fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
+    drop(arca::testkit::opening_with_domains(
+        &arca::testkit::clock(),
+        DOMAINS,
+    ));
+    let mut consumers = DOMAINS.iter().flat_map(|domain| domain.consumers);
+    let hears = consumers.find(|it| it.name == "sanctum.run").unwrap();
+    let ends = [
+        opus::RUN_ENDS,
+        sanctum::PROGRAM_SESSION_ENDED,
+        sanctum::TURN_ENDED,
+    ];
+    assert_eq!(hears.subscribes, ends);
+}
+
 #[test]
 fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
     let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
