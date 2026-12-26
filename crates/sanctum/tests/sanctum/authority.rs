@@ -593,6 +593,7 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "session.end",
         "session.lock",
         "system.answers",
+        "system.broaden",
         "system.forget",
         "system.settle",
         "vault.intake",
@@ -745,7 +746,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 41] = [
+    let roster: [(&str, &str); 42] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -797,6 +798,10 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("shared_thread.remove", "any shared write external reduces"),
         ("shared_thread.update", "any shared write external"),
         ("system.answers", "person athanor read external kernel"),
+        (
+            "system.broaden",
+            "person athanor write external kernel fresh",
+        ),
         (
             "system.forget",
             "person athanor write external kernel reduces",

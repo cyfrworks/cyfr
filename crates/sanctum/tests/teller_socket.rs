@@ -34,7 +34,7 @@ use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
 use sanctum::testing::{AllowGate, FakeCustody, FakeKept, Parts, custody as jobs, people};
 use sanctum::{
     Attach, Custody, Floor, GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient,
-    Relayed, Sanctum, Source, ToDisclose, Upgrade,
+    Relayed, Sanctum, Source, Upgrade,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -204,6 +204,7 @@ fn line(number: u64, kind: LineKind) -> Line {
         by: Actor::Person(people().seated[0]),
         number,
         manifest: Digest::of(b"manifest"),
+        entry: None,
         digest: Digest::of(b"what is about to be done"),
         kind,
         facts: Vec::new(),
@@ -774,12 +775,10 @@ async fn values_are_disclosed_together_to_the_one_that_reads_them() {
     let (path, served) = answering(Answer::Disclosed {
         sealed: "for the reader".to_owned(),
     });
-    let value = |field: &str| ToDisclose {
-        allowed: jobs::allowed(Generation::FIRST, held),
-        field: field.to_owned(),
-    };
+    let value = |field: &str| jobs::disclosing(Generation::FIRST, held, field, &reader());
     let values = vec![value("id"), value("key")];
-    let disclosed = Custody::new(&path).disclose(values, to.clone()).await;
+    let custody = Custody::new(&path);
+    let disclosed = custody.disclose(values, reader(), to.clone()).await;
     assert_eq!(disclosed.unwrap().sealed, "for the reader");
     let Job::Disclose {
         generation,
@@ -796,8 +795,19 @@ async fn values_are_disclosed_together_to_the_one_that_reads_them() {
 
     // Of nothing, nobody is asked.
     let nobody = Custody::new(Path::new("/nowhere"));
-    let nothing = nobody.disclose(Vec::new(), to).await.unwrap_err();
-    assert_eq!(named(&nothing).1, "no_credential_allowed");
+    let nothing = nobody.disclose(Vec::new(), reader(), to.clone());
+    assert_eq!(
+        named(&nothing.await.unwrap_err()).1,
+        "no_disclosure_allowed"
+    );
+    // Nor of a leave to attach, or of one to show another reader.
+    let attach = vec![jobs::allowed(Generation::FIRST, held)];
+    let attach = nobody.disclose(attach, reader(), to.clone()).await;
+    assert_eq!(named(&attach.unwrap_err()).1, "no_disclosure_allowed");
+    let another = Reader::Session(owner());
+    let theirs = vec![jobs::disclosing(Generation::FIRST, held, "id", &another)];
+    let theirs = nobody.disclose(theirs, reader(), to).await;
+    assert_eq!(named(&theirs.unwrap_err()).1, "no_disclosure_allowed");
 }
 
 fn owner() -> SessionOwner {

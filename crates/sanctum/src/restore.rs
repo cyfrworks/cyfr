@@ -232,10 +232,7 @@ fn facts(groups: &[Group]) -> Vec<ShownFact> {
 }
 
 fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow> {
-    let shown = Shown {
-        title: TITLE.to_owned(),
-        facts: facts(groups),
-    };
+    let shown = Shown::of(TITLE.to_owned(), facts(groups));
     let shown = serde_json::to_string(&shown).map_err(|_| StoreError::Internal)?;
     Ok(CardRow {
         id,

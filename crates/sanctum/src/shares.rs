@@ -568,6 +568,7 @@ mod tests {
             share: Some(share),
             thread: None,
             audience_rev: None,
+            bound: None,
             named: "a run".to_owned(),
             about: "a request".to_owned(),
             until: None,

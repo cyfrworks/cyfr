@@ -65,7 +65,7 @@ use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
 pub use custody::{
     Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, Granted, MacScheme, Masked,
-    PresentedMac, Raw, Reader, Recipient, Relayed, ToDisclose, Upgrade, Verified,
+    PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use events::{
@@ -115,6 +115,7 @@ struct Core {
     judge: Box<dyn gate::Judge>,
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
+    tools: Arc<dyn ToolProxy>,
     directory: Arc<dyn DirectoryTransport>,
     custody: Custody,
     at_work: gate::AtWork,
@@ -193,7 +194,6 @@ impl Foundation {
 pub struct Sanctum {
     core: Arc<Core>,
     gate: Gate,
-    tools: Arc<dyn ToolProxy>,
     tasks: Arc<dyn Tasks>,
 }
 
@@ -207,6 +207,7 @@ impl Sanctum {
             judge,
             fences: ports.fences,
             entries: ports.entries,
+            tools: ports.tools,
             directory: ports.directory,
             custody: ports.custody,
             at_work: gate::AtWork::default(),
@@ -217,7 +218,6 @@ impl Sanctum {
         Self {
             core,
             gate,
-            tools: ports.tools,
             tasks: ports.tasks,
         }
     }

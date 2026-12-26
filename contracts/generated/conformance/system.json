@@ -102,6 +102,93 @@
         }
       ]
     },
+    "system.broaden": {
+      "answers": {
+        "broadened": {
+          "least": {
+            "broadened": {
+              "answer": "a"
+            }
+          },
+          "most": {
+            "broadened": {
+              "answer": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "answer": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "answer": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "answer": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "answer left out"
+        },
+        {
+          "args": {
+            "answer": null
+          },
+          "expect": "refused",
+          "why": "answer null"
+        },
+        {
+          "args": {
+            "answer": ""
+          },
+          "expect": "refused",
+          "why": "answer empty"
+        },
+        {
+          "args": {
+            "answer": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "answer one character past its most"
+        },
+        {
+          "args": {
+            "answer": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "answer at its most"
+        },
+        {
+          "args": {
+            "answer": 1
+          },
+          "expect": "refused",
+          "why": "answer a number"
+        }
+      ]
+    },
     "system.forget": {
       "answers": {
         "forgotten": {

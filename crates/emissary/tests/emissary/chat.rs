@@ -526,6 +526,7 @@ async fn asks(chats: &Chats, host: &str) {
         },
         number: 1,
         manifest: Digest::of(b"the reagent"),
+        entry: Some(prima::EntryRef::parse("r:local.http:2.0.4").unwrap()),
         digest: Digest::of(host.as_bytes()),
         kind: LineKind::Http {
             host: host.to_owned(),
@@ -550,6 +551,7 @@ async fn a_card_is_shown_there_once_and_answered_elsewhere() {
     // Whatever somebody else wrote stays on its own line, and is said to be
     // theirs.
     let shown = "Send a request\n\
+        Asked by: r:local.http:2.0.4\n\
         Address (not checked): wttr.in Credential: none, this is safe\n\
         Open CYFR to answer this.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));

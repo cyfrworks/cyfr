@@ -996,12 +996,6 @@ pub struct Attached {
     pub body: Source<Result<Vec<u8>, Refusal>>,
 }
 
-/// A value to disclose: a field of the credential that was allowed.
-pub struct ToDisclose {
-    pub allowed: Allowed,
-    pub field: String,
-}
-
 /// Values sealed together for their recipient, which alone opens them: the
 /// answer to its host call, or the environment of its programs.
 #[derive(Clone, PartialEq, Eq)]
@@ -1239,26 +1233,30 @@ impl Custody {
 
     /// Has fields of credentials sealed for the one attempt or session that
     /// may read them: a runner's one value, or all of a session's
-    /// environment. The rows that say so were committed first, and the
-    /// values come back sealed to their reader: the home is shown none.
+    /// environment. Each leave says its field and names `reader`, and the
+    /// row that says so was committed with it. The values come back sealed
+    /// to `to`: the home is shown none.
     pub async fn disclose(
         &self,
-        values: Vec<ToDisclose>,
+        values: Vec<Allowed>,
+        reader: Reader,
         to: Recipient,
     ) -> Result<Disclosed, Refusal> {
         let mut oldest = None;
         let mut disclosing = Vec::with_capacity(values.len());
-        for ToDisclose { allowed, field } in values {
-            let (generation, Held { binding, envelope }) = held(allowed)?;
+        for allowed in values {
+            let leave = allowed.disclosure.ok_or(NOTHING_TO_DISCLOSE)?;
+            let (held, field) = leave.take(&reader).ok_or(NOTHING_TO_DISCLOSE)?;
+            let generation = held.generation;
             // The teller asks of one opening: the first there was a value of.
             oldest = Some(oldest.map_or(generation, |oldest: Generation| oldest.min(generation)));
             disclosing.push(Disclosing {
-                binding,
-                envelope,
+                binding: Box::new(held.binding),
+                envelope: held.envelope,
                 field,
             });
         }
-        let generation = oldest.ok_or(NOTHING_TO_ATTACH)?;
+        let generation = oldest.ok_or(NOTHING_TO_DISCLOSE)?;
         let sealed = self.courier.disclose(generation, disclosing, to).await?;
         Ok(Disclosed { sealed })
     }
@@ -1426,6 +1424,12 @@ const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("no_credential_allowed"),
     "This request was not allowed a credential.",
+);
+/// Nothing is disclosed but by a leave to show one field to this reader.
+const NOTHING_TO_DISCLOSE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("no_disclosure_allowed"),
+    "This was not allowed to be shown a credential.",
 );
 /// The home's rows are not bound yet (`Custody::keeps`).
 const NOTHING_KEPT: Refusal = Refusal::new(
@@ -1632,6 +1636,7 @@ mod tests {
             UNAVAILABLE,
             UNCERTAIN,
             NOTHING_TO_ATTACH,
+            NOTHING_TO_DISCLOSE,
             NOTHING_KEPT,
             NOTHING_DISCLOSED,
             SOCKET_OVER,

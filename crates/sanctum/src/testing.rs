@@ -33,7 +33,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Line, LineKind, preview, unshowable,
+    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Disclosure, Line, LineKind, preview,
+    unshowable,
 };
 use crate::custody::{
     Attempt, Body, Courier, Exchanged, GrantStep, Kept, NOT_ITS_ANSWER, Raw, Reader, Reply, Rest,
@@ -72,6 +73,10 @@ pub use threads::{
     KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
 };
 
+pub use cards::{
+    Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
+    lets_in, makes, renews, revokes,
+};
 pub use shares::{lend, let_in, resident, seat, unseat};
 pub use vault::store;
 const REV: StandingRev = StandingRev(Revision(1));
@@ -163,7 +168,8 @@ pub fn channel(standing: prima::StandingId, person: PersonId) -> Caller {
 /// What a guarded call is answered in a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineAnswer {
-    /// Allowed, with a credential when the line names one.
+    /// Allowed, with a credential when the line names one: to attach, or to
+    /// disclose a field of.
     Allow,
     /// A card is raised, of this id.
     Ask(CardId),
@@ -687,27 +693,35 @@ fn attachable(
     }
 }
 
-/// Permission for `line`. A credential it names is one no teller sealed.
+/// Permission for `line`. A credential it names is one no teller sealed, and
+/// a secret's is one its person lets code see.
 fn allow(core: &Core, line: Line) -> Allowed {
     let person = line.by.person().unwrap_or_else(|| people().administrator);
-    let credential = match line.kind {
+    let held = |destination| {
+        let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
+        attachable(core, athanor, entry, CredentialKind::ApiKey, destination)
+    };
+    let mut allowed = Allowed {
+        line: line.digest,
+        credential: None,
+        disclosure: None,
+    };
+    match line.kind {
         LineKind::Credential { destination, .. } => {
-            let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
-            let kind = CredentialKind::ApiKey;
-            let held = attachable(core, athanor, entry, kind, Some(destination));
-            Some(Box::new(held))
+            allowed.credential = Some(Box::new(held(Some(destination))));
+        }
+        LineKind::Secret { field, to, .. } => {
+            let mut held = held(None);
+            held.binding.disclosable = true;
+            allowed.disclosure = Some(Box::new(Disclosure::unrecorded(held, field, to)));
         }
         LineKind::Http { .. }
         | LineKind::Storage { .. }
-        | LineKind::Secret { .. }
         | LineKind::Ask { .. }
         | LineKind::Tool { .. }
-        | LineKind::Aloud { .. } => None,
-    };
-    Allowed {
-        line: line.digest,
-        credential,
+        | LineKind::Aloud { .. } => {}
     }
+    allowed
 }
 
 /// Refuses everything, always so.
@@ -1395,6 +1409,28 @@ pub mod custody {
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
+            disclosure: None,
+        }
+    }
+
+    /// Leave to show `reader` one `field` of `held`, as a card would give
+    /// it.
+    pub fn disclosing(
+        generation: Generation,
+        held: &Held,
+        field: &str,
+        reader: &Reader,
+    ) -> Allowed {
+        let shown = Attachable {
+            generation,
+            binding: (*held.binding).clone(),
+            envelope: held.envelope.clone(),
+        };
+        let leave = Disclosure::unrecorded(shown, field.to_owned(), reader.clone());
+        Allowed {
+            line: Digest::of(held.binding.entry.to_string().as_bytes()),
+            credential: None,
+            disclosure: Some(Box::new(leave)),
         }
     }
 

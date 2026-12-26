@@ -401,6 +401,7 @@ fn things(rows: &RowsMut<'_, '_>, own: &AthanorRow, filled: Filled) -> Kept<()> 
             share: None,
             thread: None,
             audience_rev: None,
+            bound: None,
             named: "run".to_owned(),
             about: "Send a request".to_owned(),
             until: None,

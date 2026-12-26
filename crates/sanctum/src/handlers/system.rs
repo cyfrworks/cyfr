@@ -12,19 +12,18 @@ use prima::{AthanorId, Class, Reason, Refusal, Seq};
 use tokio::sync::watch;
 use tokio::time::{Duration, timeout};
 
-use crate::awaited::unanswered;
 use crate::deck::{self, Surface};
 use crate::ops::system::Card;
 use crate::ops::{
-    SystemAnswers, SystemAnswersAnswer, SystemCards, SystemForget, SystemForgetAnswer,
-    SystemHandlers, SystemSettle, SystemSettleAnswer,
+    SystemAnswers, SystemAnswersAnswer, SystemBroaden, SystemBroadenAnswer, SystemCards,
+    SystemForget, SystemForgetAnswer, SystemHandlers, SystemSettle, SystemSettleAnswer,
 };
 use crate::rows::{CardEvent, CardState};
 use crate::source::Items;
 use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 
 /// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &["system.answers", "system.forget"];
+pub(super) const AWAITED: &[&str] = &[];
 
 /// The cards of one person, as one surface reads them: those that wait,
 /// and every change to any after, each in its order.
@@ -83,7 +82,7 @@ impl Deck {
                 };
                 return Ok(Look::Shown(Some(Box::new(Event {
                     seq: Seq(change.seq),
-                    data: deck::item(&core, &card, &change, surface)?,
+                    data: deck::item(&core, &rows, now, &card, &change, surface)?,
                 }))));
             }
             let last = rows.last_card_seq()?;
@@ -195,16 +194,65 @@ impl Items<Event<Card>> for Deck {
 impl SystemHandlers for Sanctum {
     fn answers(
         &self,
-        _call: Admitted<SystemAnswers>,
+        call: Admitted<SystemAnswers>,
     ) -> BoxFuture<'_, Result<SystemAnswersAnswer, Refusal>> {
-        unanswered()
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let after = call.args().after.as_deref().unwrap_or_default();
+            let (answers, more) = deck::answers(&core.rows(tx), athanor, after, tx.now().0)?;
+            Ok(SystemAnswersAnswer::Answers { answers, more })
+        }))
+    }
+
+    fn broaden(
+        &self,
+        call: Admitted<SystemBroaden>,
+    ) -> BoxFuture<'_, Result<SystemBroadenAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let answer = call.args().answer.clone();
+            deck::broaden(&core.rows_mut(tx), athanor, &answer, tx.now().0)?;
+            // Everything that could refuse the change has. The signature is
+            // used up in the commit that makes it.
+            drop(call.consume_confirmation(tx)?);
+            Ok(SystemBroadenAnswer::Broadened { answer })
+        }))
+    }
+
+    fn broaden_repeat(
+        &self,
+        call: Repeat<SystemBroaden>,
+    ) -> BoxFuture<'_, Result<SystemBroadenAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            let scope = call.read(tx).map(|rows| arca::ScopedRead::scope(&rows))?;
+            let answer = call.args().answer.clone();
+            match scope {
+                prima::ScopeId::Athanor(athanor)
+                    if deck::is_broad(&core.rows(tx), athanor, &answer)? =>
+                {
+                    Ok(SystemBroadenAnswer::Broadened { answer })
+                }
+                _ => Err(Repeat::<SystemBroaden>::unanswerable()),
+            }
+        }))
     }
 
     fn forget(
         &self,
-        _call: Admitted<SystemForget>,
+        call: Admitted<SystemForget>,
     ) -> BoxFuture<'_, Result<SystemForgetAnswer, Refusal>> {
-        unanswered()
+        let core = self.core.clone();
+        // It takes away what was allowed: a home whose storage is depleted
+        // still takes it.
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let answer = call.args().answer.clone();
+            deck::forget(&core.rows_mut(tx), athanor, &answer, tx.now().0)?;
+            Ok(SystemForgetAnswer::Forgotten { answer })
+        }))
     }
 
     fn settle(

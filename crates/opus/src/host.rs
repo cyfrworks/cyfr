@@ -660,7 +660,7 @@ impl Opus {
         tx: &WriteTx<'_>,
         of: &Of,
         live: &Live<'_, '_>,
-        manifest: Digest,
+        runnable: &Runnable,
         ask_no: u64,
         digest: Digest,
         kind: LineKind,
@@ -680,7 +680,8 @@ impl Opus {
                 principal: live.attempt.person,
             },
             number: ask_no,
-            manifest,
+            manifest: runnable.manifest,
+            entry: Some(runnable.entry.clone()),
             digest,
             kind,
             facts,
@@ -759,8 +760,7 @@ impl Opus {
                 value: asked.host.clone(),
                 untrusted: true,
             }];
-            let manifest = runnable.manifest;
-            Self::decide(tx, &at, &live, manifest, ask_no, digest, kind, facts)
+            Self::decide(tx, &at, &live, &runnable, ask_no, digest, kind, facts)
         });
         let held = match decided.await {
             // The permission of a request that carries nothing is used here.
@@ -923,8 +923,7 @@ impl Opus {
                 fact("Credential", &need.name, false),
                 fact("Address", &asked.host, true),
             ];
-            let manifest = runnable.manifest;
-            let decided = Self::decide(tx, &at, &live, manifest, ask_no, digest, kind, facts)?;
+            let decided = Self::decide(tx, &at, &live, &runnable, ask_no, digest, kind, facts)?;
             // A permission is not kept from one call to the next.
             let (Some(allowed), _) = decided else {
                 return answered(by_number("spent", ask_no));

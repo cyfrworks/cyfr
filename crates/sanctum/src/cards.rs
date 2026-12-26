@@ -20,11 +20,12 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, Generation, OpDecl, OpName, Operation, PersonId,
-    Reason, Refusal, Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, OpDecl, OpName, Operation,
+    PersonId, Reason, Refusal, Stage, StandingId,
 };
 
 use crate::authority::StandingKind;
+use crate::custody::Reader;
 use crate::deck::{self, Settlement};
 use crate::frames::FrameContext;
 use crate::gate::{Admission, RawCall};
@@ -32,8 +33,8 @@ use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
 use crate::people::signed_by;
-use crate::rows::CardKind;
-use crate::tables::Rows;
+use crate::rows::{CardKind, DisclosureRow, Kept};
+use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
@@ -62,10 +63,21 @@ pub enum LineKind {
         to: To,
     },
     /// A file or a folder of the athanor's storage, and what is done to it.
-    Storage { path: String, action: StorageAction },
+    /// A folder's path ends in `/`.
+    Storage {
+        path: String,
+        action: StorageAction,
+        /// The path of the manifest's that covers it, which is what a
+        /// standing answer is for.
+        declared: String,
+    },
     /// A field of the credential of the manifest's `need`, shown to the
-    /// code that asks.
-    Secret { need: String, field: String },
+    /// code that asks: to this one attempt of its run.
+    Secret {
+        need: String,
+        field: String,
+        to: Reader,
+    },
     /// What a reagent asks leave for itself: an action its manifest
     /// declares, in the reagent's own line, with exactly what it would do.
     /// An outsider wrote the last two.
@@ -113,8 +125,12 @@ pub struct Line {
     pub by: Actor,
     /// Its own number for the call, from 1.
     pub number: u64,
-    /// The code that asks: another manifest is another asker.
+    /// The code that asks: another manifest is another asker. A turn names
+    /// its person's Aqua so.
     pub manifest: Digest,
+    /// The entry at its version whose code asks, as its person reads it.
+    /// None for a turn, which is their Aqua.
+    pub entry: Option<EntryRef>,
     /// Of exactly what is about to be done.
     pub digest: Digest,
     pub kind: LineKind,
@@ -159,6 +175,9 @@ pub struct Allowed {
     /// The credential to attach and the opening that asks, for a line that
     /// names one.
     pub(crate) credential: Option<Box<Attachable>>,
+    /// The field to disclose, for a secret's line. It is attached to
+    /// nothing, and what is attached is disclosed to nobody.
+    pub(crate) disclosure: Option<Box<Disclosure>>,
 }
 
 /// A credential as it is handed to the teller, which alone opens it.
@@ -166,6 +185,73 @@ pub(crate) struct Attachable {
     pub(crate) generation: Generation,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
+}
+
+/// One field of a credential that one recipient may be shown. Whoever holds
+/// it holds the proof that its row is written in the transaction that
+/// allowed it: `recorded` alone makes one of a home's own.
+pub(crate) struct Disclosure {
+    held: Attachable,
+    field: String,
+    to: Reader,
+}
+
+/// Who a disclosure is to, as its row names them and as whoever masks what
+/// they write finds it by.
+pub(crate) fn recipient(to: &Reader) -> String {
+    match to {
+        Reader::Attempt { run, attempt } => format!("run:{run}:{}", attempt.get()),
+        Reader::Session(owner) => {
+            let (athanor, server) = (owner.athanor, &owner.server);
+            let (generation, epoch, boot) = (owner.generation, owner.epoch, &owner.boot);
+            format!("session:{athanor}:{generation}:{epoch}:{boot}:{server}")
+        }
+    }
+}
+
+impl Disclosure {
+    /// Writes down that `to` is shown `field` of the credential `held`, and
+    /// answers the leave to do it. One recipient shown the same twice has
+    /// one row of it.
+    pub(crate) fn recorded(
+        rows: &RowsMut<'_, '_>,
+        held: Attachable,
+        field: String,
+        to: Reader,
+        at: u64,
+    ) -> Kept<Self> {
+        let row = DisclosureRow {
+            athanor: held.binding.athanor,
+            recipient: recipient(&to),
+            entry: held.binding.entry,
+            revision: held.binding.revision,
+            field,
+            at,
+        };
+        let written = rows.disclosures_to(&row.recipient)?;
+        let same = |it: &DisclosureRow| {
+            (it.entry, it.revision, &it.field) == (row.entry, row.revision, &row.field)
+        };
+        if !written.iter().any(same) {
+            rows.add_disclosure(&row)?;
+        }
+        Ok(Self {
+            held,
+            field: row.field,
+            to,
+        })
+    }
+
+    /// One a test's Gate allows, whose home keeps no rows.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn unrecorded(held: Attachable, field: String, to: Reader) -> Self {
+        Self { held, field, to }
+    }
+
+    /// The credential and the field `to` was allowed. None for anyone else.
+    pub(crate) fn take(self, to: &Reader) -> Option<(Attachable, String)> {
+        (self.to == *to).then_some((self.held, self.field))
+    }
 }
 
 /// A person signed for this change, and the signature is used up.
