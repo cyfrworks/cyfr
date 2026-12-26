@@ -201,18 +201,26 @@ type Declared struct{ Home, Restore string }
 // and has it be opened again. Without an id it is every one there is, and
 // where there are homes and none is barred that is an error: whoever restored
 // them would take it that all is declared. Those that were declared before one
-// failed are answered too.
-func (n *Node) Unbar(ctx context.Context, ids ...string) ([]Declared, error) {
-	all, err := n.chosen(ids, store.Closed, store.Waking, store.Open, store.Draining, store.Moving, store.Removed)
+// failed are answered too, and with every one there is also skipped: the ids of
+// the homes that were not barred.
+func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, skipped []string, err error) {
+	all, err := n.chosen(ids, store.Removed)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(all) == 0 {
-		if there, err := n.chosen(nil, store.Removed); err != nil || len(there) > 0 {
-			return nil, errors.Join(errors.New("no home is held for a restore, and none was declared: `cyfr-hostd node bar` holds them"), err)
+	if len(ids) == 0 {
+		there := len(all)
+		all = slices.DeleteFunc(all, func(home *Home) bool {
+			held := home.listed().State == store.Barred
+			if !held {
+				skipped = append(skipped, home.row.ID)
+			}
+			return !held
+		})
+		if there > 0 && len(all) == 0 {
+			return nil, nil, errors.New("no home is held for a restore, and none was declared: `cyfr-hostd node bar` holds them")
 		}
 	}
-	var declared []Declared
 	for _, home := range all {
 		err := home.put(ctx, []store.State{store.Barred}, func(ctx context.Context) error {
 			restore, err := n.Machine.Declare(ctx, home.row)
@@ -226,10 +234,10 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) ([]Declared, error) {
 			return nil
 		})
 		if err != nil {
-			return declared, fmt.Errorf("%s: %w", home.row.ID, err)
+			return declared, skipped, fmt.Errorf("%s: %w", home.row.ID, err)
 		}
 	}
-	return declared, nil
+	return declared, skipped, nil
 }
 
 // chosen are the homes of these ids, or without any all but those in one of

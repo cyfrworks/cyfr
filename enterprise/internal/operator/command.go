@@ -152,6 +152,9 @@ func (c Command) check() error {
 			return fmt.Errorf("%q is no home's id", id)
 		}
 	}
+	if c.JSON && !follows.asked {
+		return fmt.Errorf("`%s` has no answer for a program", c.Do)
+	}
 	if follows.address != (c.Host != "") {
 		return fmt.Errorf("`%s` is of a new home's name, or of none", c.Do)
 	}

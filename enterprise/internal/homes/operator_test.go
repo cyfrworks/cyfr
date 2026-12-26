@@ -5,6 +5,7 @@ package homes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -431,12 +432,112 @@ func TestAHomeIsNotRemovedWhileALeaseMayStand(t *testing.T) {
 		if err := b.node.Remove(t.Context(), "one"); err == nil {
 			t.Error("one that ran was removed at once")
 		}
+		if until := time.Now().Add(leaseFor).UnixMilli(); b.rows.lease() != until {
+			t.Errorf("it is written down until %d, and not until %d", b.rows.lease(), until)
+		}
 		if err := b.node.Remove(t.Context(), "two"); err != nil {
 			t.Error(err)
 		}
 		time.Sleep(leaseFor)
 		if err := b.node.Remove(t.Context(), "one"); err != nil {
 			t.Error(err)
+		}
+	})
+}
+
+// A lease that may stand is one for as long, whatever becomes of the home or
+// its node meanwhile: only a home that had it itself gives it back.
+func TestALeaseThatMayStandIsNotForgotten(t *testing.T) {
+	refused := func(b bench, what string) {
+		b.Helper()
+		if err := b.node.Remove(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "lease") {
+			b.Errorf("%s: it was removed: %v", what, err)
+		}
+	}
+	for what, next := range map[string]func(*fake){"it refused": ends(78), "it was told to end first": silent} {
+		on(t, func(b bench) {
+			b.refused() // Another has its lease.
+			until := time.Now().Add(leaseFor)
+			if b.rows.lease() != until.UnixMilli() {
+				b.Errorf("%s: it is written down until %d", what, b.rows.lease())
+			}
+			time.Sleep(5 * time.Second)
+			go func() { _ = b.node.Open(b.Context(), "one") }()
+			synctest.Wait()
+			_ = b.node.Close(b.Context(), "one")
+			refused(b, what)
+			if b.rows.lease() != until.UnixMilli() {
+				b.Errorf("%s: it is written down until %d then", what, b.rows.lease())
+			}
+			// The next node reads that.
+			row := b.home.row
+			row.State, row.Leased = store.Closed, b.rows.lease()
+			next := with(b.T, []store.Home{row}, lives)
+			refused(next, what+", by the next node")
+			time.Sleep(time.Until(until))
+			if err := next.node.Remove(b.Context(), "one"); err != nil {
+				b.Error(err)
+			}
+		}, ends(75), next)
+	}
+	on(t, func(b bench) {
+		b.refused()
+		time.Sleep(time.Second)
+		b.enter().Leave()
+		if err := b.node.Close(b.Context(), "one"); err != nil || b.rows.lease() != 0 {
+			b.Errorf("it gave its lease back, and is written down until %d: %v", b.rows.lease(), err)
+		}
+	}, ends(75), lives)
+	// A clock that was set back does not have it stand for a year.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Leased: time.Now().Add(8_000 * time.Hour).UnixMilli()}}, lives)
+		refused(b, "after a while")
+		time.Sleep(leaseFor)
+		if err := b.node.Remove(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// Each home has an island that no other has, from before there is anything of
+// it until all of it is gone, and those that were made without get theirs.
+func TestEachHomeHasAnIslandOfItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		has := func(b bench, id string) sql.Null[int64] { return b.node.all[id].row.Island }
+		one := store.Home{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 50_002, Island: sql.Null[int64]{V: 1, Valid: true}}
+		two := store.Home{ID: "two", Host: "two.example", State: store.Closed, UIDCyfrd: 50_066}
+		six := store.Home{ID: "six", Host: "six.example", State: store.Removed, UIDCyfrd: 50_130}
+		old := store.Home{ID: "old", Host: "old.example", State: store.Closed}
+		b := changed(t, []store.Home{one, two, old, six}, func(c *Config, _ bench) { c.Islands = 4 }, lives)
+		b.did("row two on island 0", "row old on island 2")
+		if has(b, "one").V != 1 || has(b, "two") != (sql.Null[int64]{V: 0, Valid: true}) || has(b, "six").Valid {
+			t.Errorf("they are on %v, %v and %v", has(b, "one"), has(b, "two"), has(b, "six"))
+		}
+		id, err := b.node.Create(t.Context(), "new.example")
+		if err != nil || has(b, id) != (sql.Null[int64]{V: 3, Valid: true}) {
+			t.Errorf("a new one is on %v, %v", has(b, id), err)
+		}
+		b.take()
+		if _, err := b.node.Create(t.Context(), "more.example"); err == nil || !strings.Contains(err.Error(), "none is left") {
+			t.Errorf("one more than there is room for: %v", err)
+		}
+		b.did()
+		if err := b.node.Remove(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		if id, err = b.node.Create(t.Context(), "more.example"); err != nil || has(b, id).V != 1 {
+			t.Errorf("the next is on %v, %v", has(b, id), err)
+		}
+		// A node that gives none leaves them theirs, and one with too little room
+		// opens its homes without.
+		if b = with(t, []store.Home{one, two}, lives); !has(b, "one").Valid || has(b, "two").Valid {
+			t.Errorf("they are on %v and %v", has(b, "one"), has(b, "two"))
+		}
+		two.Island = sql.Null[int64]{V: 0, Valid: true}
+		third := store.Home{ID: "ten", Host: "ten.example", State: store.Closed}
+		b = changed(t, []store.Home{one, two, third}, func(c *Config, _ bench) { c.Islands = 2 }, lives)
+		if has(b, "ten").Valid || !strings.Contains(b.log.String(), "home=ten") {
+			t.Errorf("it is on %v, and it wrote down %s", has(b, "ten"), b.log)
 		}
 	})
 }
@@ -469,9 +570,9 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 			}
 			return "rst_" + home.ID, nil
 		}
-		declared, err := b.node.Unbar(t.Context())
-		if err == nil || !slices.Equal(declared, []Declared{{"one", "rst_one"}}) {
-			t.Errorf("%v, %v", declared, err)
+		declared, skipped, err := b.node.Unbar(t.Context())
+		if err == nil || !slices.Equal(declared, []Declared{{"one", "rst_one"}}) || !slices.Equal(skipped, []string{"six"}) {
+			t.Errorf("%v, and not %v, %v", declared, skipped, err)
 		}
 		b.is(store.Open) // It was due meanwhile.
 		if state := b.node.all["two"].now(); state != store.Barred {
@@ -479,7 +580,7 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 		}
 		// One that is not barred is not declared, and one that is moving is not
 		// barred.
-		if _, err := b.node.Unbar(t.Context(), "one"); err == nil {
+		if _, _, err := b.node.Unbar(t.Context(), "one"); err == nil {
 			t.Error("a home that is open was declared")
 		}
 		if err := b.node.Bar(t.Context(), "six"); err == nil {
@@ -500,13 +601,13 @@ func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, state := range []store.State{store.Closed, store.Open, store.Moving} {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
-			if declared, err := b.node.Unbar(t.Context()); err == nil {
+			if declared, _, err := b.node.Unbar(t.Context()); err == nil {
 				t.Errorf("of one that is %s it is said that %v were declared", state, declared)
 			}
 		}
 		for _, homes := range [][]store.Home{nil, {{ID: "one", Host: host, State: store.Removed}}} {
 			b := with(t, homes, lives)
-			if declared, err := b.node.Unbar(t.Context()); err != nil || len(declared) != 0 {
+			if declared, _, err := b.node.Unbar(t.Context()); err != nil || len(declared) != 0 {
 				t.Errorf("of a machine with no home: %v, %v", declared, err)
 			}
 		}

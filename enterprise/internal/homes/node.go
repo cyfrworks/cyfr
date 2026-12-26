@@ -31,6 +31,7 @@ type Rows interface {
 	LastUser() (int, error)
 	Add(store.Home) error
 	Due(id string, at sql.Null[int64]) error
+	Settle(id string, island int64) error
 	Move(id string, to store.State) error
 	Opened(id, activation string) error
 	Closed(id string, said store.Said) error
@@ -98,6 +99,9 @@ type Config struct {
 	// whether the machine has another use for one.
 	Users Users
 	Known func(id int) bool
+	// Islands is how many homes may have a Locus, each on an island of its own,
+	// which is the number of one of so many. None has one where it is 0.
+	Islands int
 	// MostOpen is how many homes may have a process at once.
 	MostOpen int
 	// WakeWithin is how long a home has from its start until it is open, and
@@ -176,6 +180,9 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	if n.last, err = n.Rows.LastUser(); err != nil {
 		return nil, err
 	}
+	if err := n.settles(rows); err != nil {
+		return nil, err
+	}
 	for _, row := range rows {
 		n.add(row)
 	}
@@ -191,6 +198,40 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	return n, nil
 }
 
+// settles has every home there is have an island, where the node gives its
+// homes a Locus and has one left: those that were made by one that did not.
+func (n *Node) settles(rows []store.Home) error {
+	taken := map[int64]bool{}
+	for _, row := range rows {
+		taken[row.Island.V] = taken[row.Island.V] || row.Island.Valid
+	}
+	for i := range rows {
+		if n.Islands == 0 || rows[i].Island.Valid || rows[i].State == store.Removed {
+			continue
+		}
+		island, err := n.island(taken)
+		if err != nil {
+			n.Log.Error("a home has no Locus", "home", rows[i].ID, "why", err)
+			continue
+		}
+		if err := n.Rows.Settle(rows[i].ID, island); err != nil {
+			return err
+		}
+		rows[i].Island, taken[island] = sql.Null[int64]{V: island, Valid: true}, true
+	}
+	return nil
+}
+
+// island is the lowest that no home has.
+func (n *Node) island(taken map[int64]bool) (int64, error) {
+	for island := range int64(n.Islands) {
+		if !taken[island] {
+			return island, nil
+		}
+	}
+	return 0, fmt.Errorf("there is room for the Loci of %d homes, and none is left", n.Islands)
+}
+
 // recover has the home be what a node may begin with.
 func (h *Home) recover(ctx context.Context) error {
 	h.mu.Lock()
@@ -199,11 +240,12 @@ func (h *Home) recover(ctx context.Context) error {
 		return err
 	}
 	if state := Restarted(h.state); state != h.state {
-		if err := h.node.Rows.Closed(h.row.ID, store.Said{Reported: h.reported}); err != nil {
+		// Whatever ended it may have left its lease.
+		leased := time.Now().Add(leaseFor)
+		if err := h.node.Rows.Closed(h.row.ID, store.Said{Reported: h.reported, Leased: leased.UnixMilli()}); err != nil {
 			return err
 		}
-		// Whatever ended it may have left its lease.
-		h.state, h.leased = state, time.Now().Add(leaseFor)
+		h.state, h.leased = state, leased
 	}
 	if h.node.Barred && h.state == store.Closed {
 		return h.to(RestoreBegun, h.written)
@@ -213,6 +255,10 @@ func (h *Home) recover(ctx context.Context) error {
 
 func (n *Node) add(row store.Home) *Home {
 	home := &Home{node: n, row: row, state: row.State, reported: row.Reported, due: row.NextWake}
+	if row.Leased != 0 {
+		// No lease stands for longer from now on, whatever the clock was then.
+		home.leased = time.Now().Add(min(time.Until(time.UnixMilli(row.Leased)), leaseFor))
+	}
 	n.all[row.ID] = home
 	n.given[row.UIDCyfrd], n.given[row.UIDTeller] = true, true
 	// A home that was removed keeps its users for as long as it has a row, and
@@ -321,37 +367,45 @@ func (n *Node) leftAt(host string) string {
 // begins is a new home at host that there is nothing of but its row, and that
 // whoever makes it has aside.
 func (n *Node) begins(host string) (*Home, error) {
-	cyfrd, teller, err := n.gives(host)
+	row, err := n.gives(host)
 	if err != nil {
 		return nil, err
-	}
-	id := newID()
-	row := store.Home{
-		ID: id, Host: host, State: store.Removed, UIDCyfrd: cyfrd, UIDTeller: teller,
-		Folder: filepath.Join(n.Root, "homes", id),
 	}
 	if err := n.Rows.Add(row); err != nil {
 		return nil, err
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.last = cyfrd
+	n.last = row.UIDCyfrd
 	home := n.add(row)
 	home.aside = make(chan struct{})
 	return home, nil
 }
 
-// gives is the two users of a new home at host, which no other has. They are
-// its own for as long as nobody else makes one.
-func (n *Node) gives(host string) (cyfrd, teller int, err error) {
+// gives is the row of a new home at host, whose users and whose island no
+// other has. They are its own for as long as nobody else makes one.
+func (n *Node) gives(host string) (row store.Home, err error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
+	taken := map[int64]bool{}
 	for _, home := range n.all {
 		if home.row.Host == host {
-			return 0, 0, fmt.Errorf("%s: %w", host, store.ErrTaken)
+			return row, fmt.Errorf("%s: %w", host, store.ErrTaken)
+		}
+		if home.row.Island.Valid {
+			taken[home.row.Island.V] = true
 		}
 	}
-	return n.Users.next(n.last, n.given, n.Known)
+	id := newID()
+	row = store.Home{ID: id, Host: host, State: store.Removed, Folder: filepath.Join(n.Root, "homes", id)}
+	if row.UIDCyfrd, row.UIDTeller, err = n.Users.next(n.last, n.given, n.Known); err != nil {
+		return row, err
+	}
+	if n.Islands > 0 {
+		row.Island.Valid = true
+		row.Island.V, err = n.island(taken)
+	}
+	return row, err
 }
 
 // discard takes away all there is of a home that is removed, and its row

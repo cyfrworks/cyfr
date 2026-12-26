@@ -48,7 +48,8 @@ func socketOf(root string) string   { return filepath.Join(root, "hostd.sock") }
 type hosting struct {
 	*homes.Node
 	rows *store.Store
-	// made are the certificates that a CA made, or nil.
+	// made are the certificates that a CA makes, or made while this node's
+	// homes had them by it.
 	made *route.ACME
 	// loci are the homes' Loci, which end once, with the node.
 	loci  *locus.Loci
@@ -79,14 +80,12 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		return nil, err
 	}
 	o.host.Islands = h.loci
-	if o.mode == terminate && o.certificate == "" {
-		h.made = &route.ACME{Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email, Names: h, Log: says}
-	}
+	h.made = &route.ACME{Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email, Names: h, Log: says}
 	if err := o.finds(alone); err != nil {
 		return nil, err
 	}
 	h.Node, err = homes.New(ctx, homes.Config{
-		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, MostOpen: o.open,
+		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, Islands: h.loci.Islands(), MostOpen: o.open,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: o.quiet,
 		Barred: os.Getenv(homes.RestoreBar) != "", Alone: alone, Log: says,
 	})
@@ -151,10 +150,7 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 	if err := h.Node.Remove(ctx, id); err != nil {
 		return err
 	}
-	if h.made != nil {
-		return h.made.Forget()
-	}
-	return nil
+	return h.made.Forget()
 }
 
 // settleWithin is how long the homes' Loci have to end once every home has:
@@ -195,11 +191,11 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 		return err
 	}
 	defer func() { err = errors.Join(err, h.close()) }()
-	if h.made != nil {
-		// Homes may have been removed while nobody served them.
-		if err := h.made.Forget(); err != nil {
-			return errors.Join(err, h.Stop(context.Background()))
-		}
+	// Homes may have been removed while nobody served them.
+	if err := h.made.Forget(); err != nil {
+		return errors.Join(err, h.Stop(context.Background()))
+	}
+	if o.mode == terminate && certificates == nil {
 		certificates = h.made
 	}
 	commands, err := operator.Listen(socketOf(o.root))

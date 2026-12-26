@@ -173,17 +173,35 @@ func (l *Loci) of(home store.Home) *island {
 	return one
 }
 
+// Islands is how many homes may have a Locus: as many as there are islands in
+// the network, or none where there is no image.
+func (l *Loci) Islands() int {
+	if l.Image == "" {
+		return 0
+	}
+	return 1 << (islandSize - l.Net.Bits())
+}
+
 // addresses are the home's island, the machine's own address on it, which
 // the home is called back at, and the guard's.
 func (l *Loci) addresses(home store.Home) (island netip.Prefix, machine, guard netip.Addr) {
-	// Its users are two numbers that no other home has, and so is the half of
-	// them, up to as many homes as there are islands.
-	islands := uint32(1) << (islandSize - l.Net.Bits())
 	first := l.Net.Addr().As4()
 	number := uint32(first[0])<<24 | uint32(first[1])<<16 | uint32(first[2])<<8 | uint32(first[3])
-	number += uint32(home.UIDCyfrd/2) % islands << (32 - islandSize)
+	number += uint32(home.Island.V) << (32 - islandSize)
 	at := netip.AddrFrom4([4]byte{byte(number >> 24), byte(number >> 16), byte(number >> 8), byte(number)})
 	return netip.PrefixFrom(at, islandSize), at.Next(), at.Next().Next()
+}
+
+// fits fails unless the home has an island, and that is one of the network's:
+// it may have been another network that it was given in.
+func (l *Loci) fits(home store.Home) error {
+	if !home.Island.Valid {
+		return errors.New("the home has no island")
+	}
+	if home.Island.V >= int64(l.Islands()) {
+		return fmt.Errorf("the home's island is number %d, and %s has %d", home.Island.V, l.Net, l.Islands())
+	}
+	return nil
 }
 
 func name(home store.Home, what string) string { return "cyfr-" + home.ID + "-" + what }
@@ -196,18 +214,13 @@ const (
 	guest  = "guest"
 )
 
-// had is whether there is, or was, anything of a Locus of the home's. Its key
-// is there before all else of it, and goes with the home's folder, after all
-// else.
-func had(home store.Home) bool {
-	_, err := os.Lstat(filepath.Join(home.Folder, keysFile))
-	return !errors.Is(err, fs.ErrNotExist)
-}
-
 // Make makes the home's network, its volumes and its key.
 func (l *Loci) Make(ctx context.Context, home store.Home) error {
 	if l.Image == "" {
 		return nil
+	}
+	if err := l.fits(home); err != nil {
+		return err
 	}
 	if _, err := l.secret(home); err != nil {
 		return err
@@ -240,7 +253,7 @@ func (l *Loci) network(ctx context.Context, home store.Home) error {
 // Unmake takes all of it away, what the home's programs kept with it. The
 // key goes with the home's folder.
 func (l *Loci) Unmake(ctx context.Context, home store.Home) error {
-	if !had(home) {
+	if !home.Island.Valid {
 		return nil
 	}
 	one := l.of(home)
@@ -296,16 +309,19 @@ func derived(secret, service string) string {
 	return hex.EncodeToString(by.Sum(nil))
 }
 
-// Endpoint is what the home is told of its Locus. A home that could not
-// listen for it is told of none, and opens all the same: its network may not be
-// there, or another have its port. The engine is not asked meanwhile, but has
-// its network be there for the next time.
+// Endpoint is what the home is told of its Locus. One that has no island is
+// told of none, and nor is one that could not listen for it, and both open all
+// the same: its network may not be there, or another have its port. The engine
+// is not asked meanwhile, but has its network be there for the next time.
 func (l *Loci) Endpoint(home store.Home) *control.Locus {
 	if l.Image == "" {
 		return nil
 	}
 	_, machine, guard := l.addresses(home)
-	secret, err := l.secret(home)
+	secret, err := "", l.fits(home)
+	if err == nil {
+		secret, err = l.secret(home)
+	}
 	if err == nil {
 		if err = l.listens(netip.AddrPortFrom(machine, homePort)); err != nil {
 			l.End(home)
@@ -334,7 +350,7 @@ func listens(at netip.AddrPort) error {
 func (l *Loci) Begin(home store.Home) { l.turn(home, true) }
 
 func (l *Loci) End(home store.Home) {
-	if had(home) {
+	if home.Island.Valid {
 		l.turn(home, false)
 	}
 }
@@ -422,7 +438,7 @@ func (l *Loci) be(one *island, there bool) error {
 	// taken away, is there again before the home is told of it. A node that
 	// ends has no use for it.
 	_, machine, _ := l.addresses(one.Home)
-	if l.Image != "" && !l.isLast() && errors.Is(l.listens(netip.AddrPortFrom(machine, homePort)), syscall.EADDRNOTAVAIL) {
+	if l.Image != "" && !l.isLast() && l.fits(one.Home) == nil && errors.Is(l.listens(netip.AddrPortFrom(machine, homePort)), syscall.EADDRNOTAVAIL) {
 		// One that is there and has not that address is not mended by asking.
 		if err := l.network(l.ended, one.Home); !isStatus(err, http.StatusConflict) {
 			return err
@@ -451,7 +467,7 @@ func (l *Loci) Settle(ctx context.Context) error {
 // Locus of its ever had one. Nothing of its Locus is there any more that
 // could change it.
 func (l *Loci) Kept(ctx context.Context, home store.Home) (string, error) {
-	if !had(home) {
+	if !home.Island.Valid {
 		return "", nil
 	}
 	done, err := l.of(home).takes(ctx)

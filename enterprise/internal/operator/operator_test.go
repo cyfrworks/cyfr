@@ -85,12 +85,12 @@ func (n *node) Bar(_ context.Context, ids ...string) error {
 	return n.do("bar", strings.Join(ids, " "))
 }
 
-func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, error) {
+func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, []string, error) {
 	declared := []homes.Declared{{Home: one, Restore: "rst_one"}}
 	if len(ids) == 0 {
-		return declared, errDamaged
+		return declared, []string{two}, nil
 	}
-	return declared, n.do("unbar", ids[0])
+	return declared, nil, n.do("unbar", ids[len(ids)-1])
 }
 
 func (n *node) Parts(context.Context) ([]homes.Part, error) {
@@ -269,6 +269,7 @@ func TestWhatIsNoCommandIsRefused(t *testing.T) {
 		{}, {Do: "home"}, {Do: "home open"}, {Do: "home close", Homes: []string{one, two}}, {Do: "home remove", Homes: []string{"../.."}},
 		{Do: "home setup-link", Homes: []string{""}}, {Do: "home create"}, {Do: "node stop", Homes: []string{one}},
 		{Do: "node bar", Homes: []string{one, "x"}}, {Do: "home list", Host: "home.example"},
+		{Do: "node stop", JSON: true}, {Do: "home open", Homes: []string{one}, JSON: true}, {Do: "home create", Host: "home.example", JSON: true},
 	} {
 		if answer, err := Ask(t.Context(), path, c); err != nil || answer.Exit != NotDone || !strings.HasPrefix(answer.Err, "cyfr-hostd: ") || answer.Out != "" {
 			t.Errorf("%+v is answered %+v, %v", c, answer, err)

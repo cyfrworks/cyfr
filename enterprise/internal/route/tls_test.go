@@ -436,6 +436,79 @@ func TestNoCertificateIsMadeForAHomeThatIsHeld(t *testing.T) {
 	}
 }
 
+// had puts a certificate for the name where the last ones are kept, which has
+// so long yet.
+func (a *authority) had(certificates *ACME, name string, left time.Duration) {
+	a.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		a.Fatal(err)
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		a.Fatal(err)
+	}
+	a.left = left
+	defer func() { a.left = 0 }()
+	text := append(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.leaf(key.Public(), name).Raw})...)
+	if err := errors.Join(os.MkdirAll(certificates.Folder, 0o700), os.WriteFile(filepath.Join(certificates.Folder, name), text, 0o600)); err != nil {
+		a.Fatal(err)
+	}
+}
+
+// Of a home that is held one that is good is shown, and one that has ended is
+// not, and is not made anew: neither as somebody connects nor by the clock.
+func TestTheCAIsAskedForNothingWhileAHomeIsHeld(t *testing.T) {
+	ca := newAuthority(t)
+	known := &names{all: map[string]store.State{host: store.Barred}}
+	certificates := ca.certifies(known)
+	address, _ := ends(t, certificates, tells)
+	ca.asksAt = address
+	for _, state := range []store.State{store.Barred, store.Moving} {
+		known.is(host, state)
+		for left, shown := range map[time.Duration]bool{-time.Hour: false, time.Hour: true, 200 * 24 * time.Hour: false} {
+			ca.had(certificates, host, left) // The last is of a time to come.
+			if _, err := certificates.GetCertificate(&tls.ClientHelloInfo{ServerName: host}); (err == nil) != shown {
+				t.Errorf("one that is %s and has one for %s: %v", state, left, err)
+			}
+			if conn, err := ca.connects(address, host); (err == nil) != shown {
+				t.Errorf("one that is %s and has one for %s is shown it: %v", state, left, err)
+			} else if err == nil {
+				conn.Close()
+			}
+		}
+		if err := os.WriteFile(filepath.Join(certificates.Folder, host), []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ca.connects(address, host); err == nil {
+			t.Error("half of one is shown")
+		}
+	}
+	if orders := ca.ordered(); len(orders) != 0 {
+		t.Errorf("it was asked for %v", orders)
+	}
+	// The manager asks by itself, for one that ends soon, and is stopped on the
+	// way.
+	known.is(host, store.Closed)
+	ca.had(certificates, host, -time.Hour)
+	ca.left, ca.making = 5*24*time.Hour, func() { known.is(host, store.Barred) }
+	if conn, err := ca.connects(address, host); err == nil {
+		conn.Close()
+	}
+	client := certificates.current().Client
+	for name, may := range map[string]bool{host: false, "none.example": false, "home-02.example": true} {
+		known.is("home-02.example", store.Closed)
+		if _, err := client.AuthorizeOrder(t.Context(), acme.DomainIDs(name)); (err == nil) != may {
+			t.Errorf("an order for %s: %v", name, err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // In which it is made anew, if it is.
+	if orders := ca.ordered(); !slices.Equal(orders, []string{host, "home-02.example"}) {
+		t.Errorf("it was asked for %v", orders)
+	}
+}
+
 // One that a home has is made anew by itself, and not while it is held.
 func TestNoCertificateIsMadeAnewForAHomeThatIsHeld(t *testing.T) {
 	ca := newAuthority(t)

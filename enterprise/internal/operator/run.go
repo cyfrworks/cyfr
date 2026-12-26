@@ -24,7 +24,7 @@ type Node interface {
 	List() ([]homes.Listed, error)
 	Stop(ctx context.Context) error
 	Bar(ctx context.Context, ids ...string) error
-	Unbar(ctx context.Context, ids ...string) ([]homes.Declared, error)
+	Unbar(ctx context.Context, ids ...string) (declared []homes.Declared, skipped []string, err error)
 	Parts(ctx context.Context) ([]homes.Part, error)
 }
 
@@ -83,13 +83,16 @@ func Run(ctx context.Context, node Node, database string, c Command) Answer {
 	case "node unbar":
 		// Those that were declared are said, and with how many only where that
 		// is all: whoever reads it takes nothing else for a restore.
-		declared, err := node.Unbar(ctx, c.Homes...)
+		declared, skipped, err := node.Unbar(ctx, c.Homes...)
+		answer := Answer{Out: homes.WriteDeclared(declared)}
 		if err != nil {
-			answer := Refusal(err)
+			answer = Refusal(err)
 			answer.Out = homes.WriteDeclaredSoFar(declared)
-			return answer
 		}
-		return Answer{Out: homes.WriteDeclared(declared)}
+		if len(skipped) > 0 {
+			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(skipped, " ") + "\n"
+		}
+		return answer
 	case "node parts":
 		all, err := node.Parts(ctx)
 		if err != nil {

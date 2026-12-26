@@ -360,10 +360,19 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 		_ = tell.Close()
 	}()
 	_ = theirs.Close()
-	read := make(chan []byte, 1)
+	type heard struct {
+		said []byte
+		err  error
+	}
+	read := make(chan heard, 1)
 	go func() {
-		said, _ := io.ReadAll(io.LimitReader(answer, mostAnswer))
-		read <- said
+		said, err := io.ReadAll(io.LimitReader(answer, mostAnswer+1))
+		if err == nil && len(said) > mostAnswer {
+			// It may say all it has to, and end, and is not listened to.
+			_, err = io.Copy(io.Discard, answer)
+			err = errors.Join(fmt.Errorf("`cyfrd admin %s` answered with more than %d bytes", what, mostAnswer), err)
+		}
+		read <- heard{said, err}
 	}()
 	ctx, done := context.WithTimeout(ctx, adminWithin)
 	defer done()
@@ -382,11 +391,12 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	}
 	_ = tell.SetWriteDeadline(time.Now())
 	_ = answer.SetReadDeadline(time.Now().Add(lastSaidWithin))
-	said := <-read
+	answered := <-read
 	if exit := program.Exit(); exit != (control.Exit{}) {
 		return nil, fmt.Errorf("`cyfrd admin %s` ended %s%s", what, exit, quoted(program.Said()))
 	}
-	return said, nil
+	// Half of an answer may read as another.
+	return answered.said, answered.err
 }
 
 // SetupLink is what the home itself makes. What it answered is not repeated

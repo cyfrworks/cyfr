@@ -52,6 +52,13 @@ type Home struct {
 	// Reported is a home that ended in a way its operator has to see to, and
 	// that nobody else opens.
 	Reported bool
+	// Leased is how long, in Unix milliseconds, a lease of the home's may
+	// stand that it did not give back, or 0.
+	Leased int64
+	// Island is the number of the network that the home's Locus is on, which no
+	// other home's is, if it has one or ever had: what there is of a Locus is
+	// found by that.
+	Island sql.Null[int64]
 }
 
 // layout is the version of the schema, which the file carries.
@@ -70,6 +77,8 @@ CREATE TABLE homes (
 	next_wake INTEGER,
 	activation TEXT NOT NULL DEFAULT '',
 	reported INTEGER NOT NULL DEFAULT 0 CHECK (reported IN (0, 1)),
+	leased INTEGER NOT NULL DEFAULT 0,
+	island INTEGER UNIQUE,
 	node_id TEXT,
 	witness_generation INTEGER NOT NULL DEFAULT 0,
 	witness_authority_rev INTEGER NOT NULL DEFAULT 0
@@ -82,7 +91,7 @@ INSERT INTO users VALUES (1, 0);
 PRAGMA user_version = 2;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
-var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
+var ErrTaken = errors.New("another home has its id, its name, its folder, one of its users or its island")
 
 // ErrLocked is of a file that another process has open.
 var ErrLocked = errors.New("another cyfr-hostd has it open, or a command of one: it is locked")
@@ -185,7 +194,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -194,7 +203,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -214,7 +223,7 @@ func (s *Store) Add(h Home) error {
 		var taken bool
 		// The users too, whichever of another home's one of them is.
 		err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?1 OR host = ?2 OR folder = ?3
-			OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5))`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller).Scan(&taken)
+			OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5) OR island = ?6)`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller, h.Island).Scan(&taken)
 		if err != nil {
 			return err
 		}
@@ -224,8 +233,8 @@ func (s *Store) Add(h Home) error {
 		if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported)
+		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island)
 		return err
 	})
 }
@@ -252,6 +261,11 @@ func (s *Store) Move(id string, to State) error {
 // Due writes down when something of a home's own is due, if anything is.
 func (s *Store) Due(id string, at sql.Null[int64]) error {
 	return s.change(id, "next_wake = ?", at)
+}
+
+// Settle writes down which island a home that had none has from now on.
+func (s *Store) Settle(id string, island int64) error {
+	return s.change(id, "island = ?", island)
 }
 
 // Opened writes down that a home is open, and the id of the opening.
@@ -285,17 +299,19 @@ type Said struct {
 	// NextWake is when something of its own is due, if anything is, and nil
 	// when it said nothing of that.
 	NextWake *sql.Null[int64]
-	// Reported is whether its operator has to see to it now.
+	// Reported is whether its operator has to see to it now, and Leased how
+	// long a lease of its may stand, as the row has them.
 	Reported bool
+	Leased   int64
 }
 
 // Closed writes down that a home is closed, and what it said last. Of the
 // generations the row keeps the highest of all, and of when the home is due
 // what it has where nothing was said.
 func (s *Store) Closed(id string, said Said) error {
-	const set = "state = ?, reported = ?, witness_generation = max(witness_generation, ?)"
+	const set = "state = ?, reported = ?, leased = ?, witness_generation = max(witness_generation, ?)"
 	if said.NextWake == nil {
-		return s.change(id, set, Closed, said.Reported, said.Generation)
+		return s.change(id, set, Closed, said.Reported, said.Leased, said.Generation)
 	}
-	return s.change(id, set+", next_wake = ?", Closed, said.Reported, said.Generation, *said.NextWake)
+	return s.change(id, set+", next_wake = ?", Closed, said.Reported, said.Leased, said.Generation, *said.NextWake)
 }

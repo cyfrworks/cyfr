@@ -189,14 +189,26 @@
       "stderr": ""
     },
     {
-      "why": "of every one, of which one is not",
+      "why": "of two, of which one is not",
       "args": [
         "node",
-        "unbar"
+        "unbar",
+        "abcdefghijklmnop",
+        "qrstuvwxyz234567"
       ],
       "exit": 1,
       "stdout": "CYFR_RESTORE_ID=abcdefghijklmnop:rst_one\n",
       "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
+    },
+    {
+      "why": "of every one that is held, and another is not held",
+      "args": [
+        "node",
+        "unbar"
+      ],
+      "exit": 0,
+      "stdout": "CYFR_RESTORE_ID=abcdefghijklmnop:rst_one\nCYFR_RESTORE_DECLARED=1\n",
+      "stderr": "cyfr-hostd: not held, and not declared: qrstuvwxyz234567\n"
     },
     {
       "why": "what a snapshot is made of",
@@ -356,6 +368,17 @@
       "exit": 64,
       "stdout": "",
       "stderr": "cyfr-hostd: `home list` is of no home\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+    },
+    {
+      "why": "an answer for a program, of a command that has none",
+      "args": [
+        "node",
+        "stop",
+        "--json"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: flag provided but not defined: -json\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
     },
     {
       "why": "a flag it does not have",

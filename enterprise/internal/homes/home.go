@@ -38,9 +38,12 @@ const (
 	// leaseFor is how long a home's lease stands that nobody gave back or
 	// renews any more, as crates/arca has it.
 	leaseFor = 15 * time.Second
-	// saveWithin is how long after a home said when it is due that is written
-	// down: every home's row is in one file, which none is to keep busy.
-	saveWithin = time.Second
+	// savesAhead is how often at once a home that says anew when it is due has
+	// that written down as it says so, and saveEach how often it has once it did
+	// so many times: every home's row is in one file, which none is to keep
+	// busy.
+	savesAhead = 10
+	saveEach   = time.Second
 	// lookAtClock is the longest a home that is due waits without a look at
 	// the clock, and placeAgain how long after there was no place for it.
 	lookAtClock = time.Hour
@@ -524,14 +527,23 @@ func (h *Home) live(now *life) {
 // it, and is heeded here, or after it, and undoes what is done here.
 func (h *Home) ended(now *life) error {
 	end := now.end
+	// One that had its lease and gave it back has none, and one that did not
+	// come so far says nothing of whose there was before it.
+	leased := h.leased
+	switch {
+	case end.leased:
+		leased = time.Now().Add(leaseFor)
+	case end.returned:
+		leased = time.Time{}
+	}
+	if end.said.Leased = 0; !leased.IsZero() {
+		end.said.Leased = leased.UnixMilli()
+	}
 	err := h.to(Ended, func(store.State) error { return h.node.Rows.Closed(h.row.ID, end.said) })
 	if err != nil {
 		return err
 	}
-	h.life, h.last, h.why, h.leased = nil, time.Now(), end.why, time.Time{}
-	if end.leased {
-		h.leased = h.last.Add(leaseFor)
-	}
+	h.life, h.last, h.why, h.leased = nil, time.Now(), end.why, leased
 	defer h.arrange()
 	switch end.then {
 	case control.Wait:
@@ -638,8 +650,9 @@ type ending struct {
 	said store.Said
 	// stood is how long it was open.
 	stood time.Duration
-	// leased is whether it may have left its lease, or found another's.
-	leased bool
+	// leased is whether it may have left its lease, or found another's, and
+	// returned whether it had one and gave it back.
+	leased, returned bool
 }
 
 // loses has the end be that of a home that lost its teller. What its teller
@@ -704,7 +717,15 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 		silent     <-chan time.Time
 		drained    <-chan time.Time
 		saves      <-chan time.Time
+		// saved is when the home has had as many written down as a second each
+		// would be.
+		saved time.Time
 	)
+	save := func(due sql.Null[int64]) {
+		if saves = nil; !h.saves(due) {
+			saves = time.After(longestBackOff)
+		}
+	}
 	defer awake.Stop()
 	defer quiet.Stop()
 	breaks := func(why error) {
@@ -733,14 +754,25 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 				activation = line.Activation
 				go func() { answered <- process.Answers(ctx) }()
 			default:
-				if h.hears(now, line, &end.said) && saves == nil {
-					saves = time.After(saveWithin)
+				due, changed := h.hears(now, line, &end.said)
+				if !changed {
+					break
 				}
+				if now := time.Now(); saved.Before(now) {
+					saved = now
+				}
+				if saved = saved.Add(saveEach); time.Until(saved) <= savesAhead*saveEach {
+					save(due)
+				} else if saved = saved.Add(-saveEach); saves == nil {
+					saves = time.After(saveEach)
+				}
+				h.isDue(due)
 			}
 		case <-saves:
-			if saves = nil; !h.saves() {
-				saves = time.After(longestBackOff)
-			}
+			h.mu.Lock()
+			due := h.due
+			h.mu.Unlock()
+			save(due)
 		case err := <-answered:
 			var opens bool
 			if err == nil {
@@ -782,7 +814,9 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 	// What it said last is in the pipe still.
 	if lines != nil {
 		for line := range lines {
-			h.hears(now, line, &end.said)
+			if due, changed := h.hears(now, line, &end.said); changed {
+				h.isDue(due) // It is written down with its end.
+			}
 		}
 		if broken == nil {
 			broken = process.Unheard()
@@ -803,6 +837,7 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 	}
 	end.then = exit.Then()
 	end.leased = end.then == control.BackOff || end.then == control.Retry
+	end.returned = end.then == control.Wait && !opened.IsZero()
 	switch {
 	case broken != nil:
 		end.why = fmt.Errorf("%w, and ended %s", broken, exit)
@@ -854,37 +889,40 @@ func (h *Home) expires(now *life) {
 	now.late = true
 }
 
-// hears takes what the home says of its work, and is whether it is due at
-// another time than it was. What it said last is written down once it is
-// closed, whatever was before.
-func (h *Home) hears(now *life, line control.Line, said *store.Said) (changed bool) {
+// hears takes what the home says of its work. It answers when the home is due
+// by that, and whether that is another time than it was. What it said last is
+// written down once it is closed, whatever was before.
+func (h *Home) hears(now *life, line control.Line, said *store.Said) (due sql.Null[int64], changed bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now.rests, now.since = line.Kind == control.Idle, time.Now()
-	if line.Kind == control.Busy {
-		return false
+	// No other line says when it is due, or that it is not.
+	if line.Kind != control.Idle && line.Kind != control.Exited {
+		return h.due, false
 	}
-	was := h.due
-	h.due = sql.Null[int64]{}
 	if line.NextWake != nil {
-		h.due = sql.Null[int64]{V: *line.NextWake, Valid: true}
+		due = sql.Null[int64]{V: *line.NextWake, Valid: true}
 	}
-	due := h.due
 	said.Generation, said.NextWake = line.Generation, &due
-	return h.due != was
+	return due, due != h.due
 }
 
 // saves writes down when the home is due, which it is by the next node if
 // this one ends before it closes.
-func (h *Home) saves() bool {
-	h.mu.Lock()
-	due := h.due
-	h.mu.Unlock()
+func (h *Home) saves(due sql.Null[int64]) bool {
 	if err := h.node.Rows.Due(h.row.ID, due); err != nil {
 		h.node.Log.Error("when a home is due is not written down", "home", h.row.ID, "why", err)
 		return false
 	}
 	return true
+}
+
+// isDue has everybody know when the home is due, which is written down first
+// where it can be.
+func (h *Home) isDue(due sql.Null[int64]) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.due = due
 }
 
 // quiet is whether the home is quiet, and how long it has to be yet before

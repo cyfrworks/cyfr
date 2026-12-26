@@ -161,10 +161,23 @@ func (o options) keep() error {
 		return err
 	}
 	path := settingsOf(o.root)
-	if err := os.WriteFile(path+".new", append(text, '\n'), 0o600); err != nil {
+	file, err := os.OpenFile(path+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(path+".new", path)
+	// It is whole on the disk before it is in the place of the last.
+	_, err = file.Write(append(text, '\n'))
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		return err
+	}
+	folder, err := os.Open(o.root)
+	if err != nil {
+		return err
+	}
+	return errors.Join(folder.Sync(), folder.Close())
 }
 
 // last are the settings at the root, of which there are none before the

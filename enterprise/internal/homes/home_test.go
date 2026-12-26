@@ -57,8 +57,10 @@ type rows struct {
 	// done, once, while it is.
 	fails  []string
 	during map[string]func()
-	// last is the first of the two users that were given last.
-	last int
+	// last is the first of the two users that were given last, and leased what
+	// the home that closed last has of a lease.
+	last   int
+	leased int64
 }
 
 // breaks has nothing be written that begins as one of these does.
@@ -70,6 +72,16 @@ func (r *rows) breaks(what ...string) {
 
 func (r *rows) Homes() ([]store.Home, error) { return r.homes, nil }
 func (r *rows) LastUser() (int, error)       { return r.last, nil }
+
+func (r *rows) lease() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.leased
+}
+
+func (r *rows) Settle(id string, island int64) error {
+	return r.write(fmt.Sprintf("row %s on island %d", id, island))
+}
 
 func (r *rows) Due(_ string, at sql.Null[int64]) error {
 	if !at.Valid {
@@ -109,6 +121,9 @@ func (r *rows) Closed(_ string, said store.Said) error {
 	if said.Reported {
 		what += ", reported"
 	}
+	r.mu.Lock()
+	r.leased = said.Leased
+	r.mu.Unlock()
 	return r.write(what)
 }
 
@@ -438,6 +453,20 @@ func (b bench) did(want ...string) {
 	b.Helper()
 	synctest.Wait()
 	if did := b.take(); !slices.Equal(did, want) {
+		b.Errorf("it did\n\t%s\nand not\n\t%s", strings.Join(did, "\n\t"), strings.Join(want, "\n\t"))
+	}
+}
+
+// opened is did, of a home that opens and says when it is due: which of the
+// two is written down first is anybody's guess.
+func (b bench) opened(before []string, due string) {
+	b.Helper()
+	synctest.Wait()
+	did := b.take()
+	slices.Sort(did[min(len(did), len(before)):])
+	want := append(slices.Clone(before), due, "row open act")
+	slices.Sort(want[len(before):])
+	if !slices.Equal(did, want) {
 		b.Errorf("it did\n\t%s\nand not\n\t%s", strings.Join(did, "\n\t"), strings.Join(want, "\n\t"))
 	}
 }
@@ -919,12 +948,16 @@ func TestWhatAHomeSaidLastIsHeardAfterItsEnd(t *testing.T) {
 		p.lines <- control.Line{Kind: control.Exited, NextWake: due, Generation: 9}
 		close(p.lines)
 		b.is(store.Closed)
-		b.did(fmt.Sprintf("row closed 9, due %d", *due))
+		// As it was heard, too, where that was before its end was seen.
+		synctest.Wait()
+		if did := b.take(); did[len(did)-1] != fmt.Sprintf("row closed 9, due %d", *due) || len(did) == 2 && did[0] != fmt.Sprintf("row due %d", *due) || len(did) > 2 {
+			b.Errorf("it did %v", did)
+		}
 	}, (*fake).opens, lives)
 }
 
-// It may say so as often as it likes, and is written down once in a while,
-// and as it closes.
+// It may say so as often as it likes, and is written down as it says so, but
+// for one that does so all the time.
 func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 	const never = -1
 	due := func(hours int) *int64 {
@@ -942,7 +975,7 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 	}{
 		{"nothing is", []int{never}, never, 0},
 		{"it is", []int{5, never, 6}, 6, 6},
-		{"what it says last is what is so", []int{5}, never, 5},
+		{"what it says last is what is so", []int{5}, 6, 5},
 	} {
 		t.Run(one.why, func(t *testing.T) {
 			on(t, func(b bench) {
@@ -966,16 +999,31 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 						p.lines <- control.Line{Kind: control.Idle, NextWake: due(hours)}
 					}
 				}
-				b.did()
+				// The first few times at once, and what it said last after a while.
+				synctest.Wait()
+				did := b.take()
+				if one.open == 0 && len(did) != 0 || len(did) > savesAhead {
+					b.Errorf("it did %v", did)
+				}
 				said := []string{"row draining", "terminate", want}
 				if one.open != 0 {
 					at := *inHours(one.open)
-					time.Sleep(saveWithin)
-					b.did(fmt.Sprintf("row due %d", at))
+					if len(did) == 0 || did[0] != fmt.Sprintf("row due %d", *inHours(one.says[0])) {
+						b.Errorf("it did %v as it was said", did)
+					}
+					time.Sleep(saveEach)
+					synctest.Wait()
+					if did = append(did, b.take()...); did[len(did)-1] != fmt.Sprintf("row due %d", at) || len(did) > savesAhead+1 {
+						b.Errorf("it did %v in all", did)
+					}
 					// Its operator is told while it is open.
 					if listed, err := b.node.List(); err != nil || listed[0].State != store.Open || listed[0].NextWake == nil || *listed[0].NextWake != at {
 						b.Errorf("it is listed as %+v, %v", listed, err)
 					}
+				}
+				if one.exit != one.open && one.open != 0 {
+					// As it is said, too, though it closes in a moment.
+					said = slices.Insert(said, 2, strings.Replace(strings.TrimPrefix(want, "row closed 7, "), "due", "row due", 1))
 				}
 				time.Sleep(Quiet)
 				b.did(said...)
@@ -988,7 +1036,9 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 		b.enter().Leave()
 		at := *inHours(5)
 		time.Sleep(time.Second)
-		b.did("row waking", "start", "row open act", fmt.Sprintf("row closed 0, due %d", at))
+		if did := b.take(); len(did) != 5 || !slices.Contains(did, fmt.Sprintf("row due %d", at)) || did[4] != fmt.Sprintf("row closed 0, due %d", at) {
+			b.Errorf("it did %v", did)
+		}
 		b.refused()
 		time.Sleep(time.Second)
 		b.refused()
@@ -996,9 +1046,32 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 	}, func(p *fake) {
 		p.opens()
 		p.lines <- control.Line{Kind: control.Idle, NextWake: inHours(5)}
-		time.Sleep(saveWithin / 2)
+		time.Sleep(time.Second / 2)
 		p.ends(70)
 	}, ends(70))
+}
+
+// That a home is ready says nothing of when it is due, though it ends at that
+// moment.
+func TestAHomeThatEndsAsItIsReadyIsDueAsItWas(t *testing.T) {
+	for range 40 { // Which is seen first then is anybody's guess.
+		synctest.Test(t, func(t *testing.T) {
+			b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, NextWake: due(time.Now().Add(time.Hour))}}, func(p *fake) {
+				p.exit = control.Exit{Code: 70}
+				close(p.ended)
+				p.lines <- control.Line{Kind: control.Ready, Activation: "act"}
+				close(p.lines)
+			})
+			b.refused()
+			b.did("row waking", "start", "row closed 0")
+			if listed := b.home.listed(); listed.NextWake == nil {
+				t.Error("it is not due any more")
+			}
+			if err := b.node.Stop(t.Context()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 }
 
 func TestANodeOpensSoManyHomesAtOnceAndNoMore(t *testing.T) {

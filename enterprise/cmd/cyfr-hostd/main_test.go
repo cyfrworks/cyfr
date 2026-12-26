@@ -592,6 +592,105 @@ func TestASnapshotIsWhole(t *testing.T) {
 	d.ends(d.terminate)
 }
 
+// A snapshot has no key of a home's Locus, and the node that it is put back on
+// may give none: what its programs keep is a part of the next snapshot all the
+// same, and goes with the home.
+func TestWhatAHomeHadOfALocusIsKnownAfterARestore(t *testing.T) {
+	root, engine := daemons(t), locustest.New(t)
+	with := []string{"--engine", engine.Socket, "--locus", "cyfr-locus", "--locus-profiles", locustest.Profiles(t)}
+	d := must(t, root, with...)
+	id, _ := creates(t, root, "home.example")
+	d.ends(d.terminate)
+	// All that no path of `node parts` is of.
+	for _, name := range []string{filepath.Join("homes", id, "locus.keys"), filepath.Join("homes", id, "run"), "settings.json"} {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
+	d = must(t, root, with[:2]...)
+	d.ends(d.terminate)
+	parts := func() {
+		t.Helper()
+		if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "programs  /var/lib/volumes/cyfr-"+id+"-homes") {
+			t.Errorf("a snapshot is of\n%s", parts)
+		}
+	}
+	parts()
+	does(t, root, "node", "unbar")
+	t.Setenv("CYFR_RESTORE_INCOMPLETE", "")
+	parts()
+	d = must(t, root, with[:2]...)
+	creates(t, root, "never.example")
+	does(t, root, "home", "remove", id)
+	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
+		t.Errorf("there are %d networks and %d volumes", networks, volumes)
+	}
+	d.ends(d.terminate)
+}
+
+// A lease that another opening may have is not forgotten by a node that ends,
+// nor by what the home ends with next.
+func TestALeaseThatMayStandOutlivesTheDaemon(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	id, _ := creates(t, root, "home.example")
+	row := store.Home{Folder: filepath.Join(root, "homes", id), UIDCyfrd: homes.DefaultUsers.First}
+	plant(t, row, "end held")
+	if _, status := d.ask("home.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("it answered %d", status)
+	}
+	refuses(t, root, "lease", "home", "remove", id)
+	d.ends(d.terminate)
+	refuses(t, root, "lease", "home", "remove", id)
+	d = must(t, root)
+	refuses(t, root, "lease", "home", "remove", id)
+	plant(t, row, "end rolled_back")
+	refuses(t, root, "78", "home", "open", id)
+	refuses(t, root, "lease", "home", "remove", id)
+	d.ends(d.terminate)
+}
+
+// What a home says of when it is due is there though its daemon is killed as
+// it says so.
+func TestWhenAHomeIsDueOutlivesTheDaemon(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	creates(t, root, "home.example")
+	at := time.Now().Add(time.Hour).UnixMilli()
+	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/rest?next_wake=%d", d.address, at), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host, request.Close = "home.example", true
+	got, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Body.Close()
+	listed := func() int64 {
+		var all []struct {
+			NextWake int64 `json:"next_wake"`
+		}
+		if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &all); err != nil || len(all) != 1 {
+			t.Fatalf("%+v, %v", all, err)
+		}
+		return all[0].NextWake
+	}
+	eventually(t, "it is listed", func() bool { return listed() == at })
+	d.kill()
+	if is := rows(t, root)["home.example"]; is.State != store.Open || is.NextWake.V != at {
+		t.Errorf("it is left as %+v", is)
+	}
+	d = must(t, root)
+	if due := listed(); due != at {
+		t.Errorf("it is due at %d, and not at %d", due, at)
+	}
+	d.ends(d.terminate)
+}
+
 // What a daemon cannot begin with is said, and is the end of it.
 func TestADaemonThatCannotBeginSaysWhy(t *testing.T) {
 	t.Parallel()
@@ -1020,6 +1119,21 @@ func TestAHomesCertificateGoesWithIt(t *testing.T) {
 	if !gones[1]() {
 		t.Error("it was not served, and its certificate is there still")
 	}
+	// Nor is it kept by a node that has a proxy end TLS now.
+	d = must(t, root)
+	third, _ := creates(t, root, "third.example")
+	left := keep("third.example")
+	does(t, root, "home", "remove", third)
+	if !left() {
+		t.Error("it was served behind a proxy, and its certificate is there still")
+	}
+	left = keep("gone.example")
+	d.ends(d.terminate)
+	d = must(t, root)
+	if !left() {
+		t.Error("one is kept behind a proxy that no home has the name of")
+	}
+	d.ends(d.terminate)
 }
 
 func eventually(t *testing.T, what string, is func() bool) {

@@ -35,8 +35,9 @@ func TestALocusOfTheRealImageAnswersItsHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Of a user that no home has here, so that no two of these meet.
-	home := store.Home{ID: "smoke22222222222", Folder: t.TempDir(), UIDCyfrd: 60_000 + 2*(os.Getpid()%2_000)}
+	// Far from the first, which is a hosting node's, and so that no two of these
+	// meet.
+	home := store.Home{ID: "smoke22222222222", Folder: t.TempDir(), Island: on(4_000 + int64(os.Getpid()%4_000))}
 	defer func() {
 		if err := l.Unmake(within(t, time.Minute), home); err != nil {
 			t.Error(err)

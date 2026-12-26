@@ -36,6 +36,8 @@ func next(after time.Duration) func(*fake) {
 func TestAHomeThatIsClosedWakesWhenItIsDue(t *testing.T) {
 	on(t, func(b bench) {
 		b.enter().Leave()
+		// It is written down as it is said, whatever becomes of this node.
+		b.opened([]string{"row waking", "start"}, fmt.Sprintf("row due %d", time.Now().Add(1000*time.Hour).UnixMilli()))
 		time.Sleep(Quiet)
 		b.is(store.Closed)
 		b.take()
@@ -43,10 +45,10 @@ func TestAHomeThatIsClosedWakesWhenItIsDue(t *testing.T) {
 		time.Sleep(1000*time.Hour - Quiet - time.Millisecond)
 		b.did()
 		time.Sleep(time.Millisecond)
-		b.did("row waking", "start", "row open act")
 		// Its work is done, and nothing is due any more.
+		b.opened([]string{"row waking", "start"}, "row not due")
 		time.Sleep(Quiet)
-		b.did("row not due", "row draining", "terminate", "row closed 7, not due")
+		b.did("row draining", "terminate", "row closed 7, not due")
 		time.Sleep(1000 * time.Hour)
 		b.did()
 	}, next(1000*time.Hour), lives)
@@ -122,10 +124,8 @@ func TestWhenAHomeIsDueIsWrittenDownOnceItCanBe(t *testing.T) {
 	on(t, func(b bench) {
 		b.rows.breaks("row due")
 		visit := b.enter()
-		b.take()
 		at := fmt.Sprintf("row due %d", time.Now().Add(time.Hour).UnixMilli())
-		time.Sleep(saveWithin)
-		b.did(at)
+		b.opened([]string{"row waking", "start"}, at)
 		b.rows.breaks()
 		time.Sleep(longestBackOff)
 		b.did(at)
@@ -181,7 +181,7 @@ func TestAHomeThatIsDueWaitsForItsOperator(t *testing.T) {
 		if _, err := b.node.SetupLink(t.Context(), "one"); err != nil {
 			t.Error(err)
 		}
-		b.did("setup-link", "row waking", "start", "row open act")
+		b.opened([]string{"setup-link", "row waking", "start"}, "row not due")
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}

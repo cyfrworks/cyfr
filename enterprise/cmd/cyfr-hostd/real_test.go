@@ -184,7 +184,7 @@ func TestARealHomeHasARealLocus(t *testing.T) {
 		t.Fatalf("it does not open; the daemon wrote down\n%s", d.ends(d.terminate))
 	}
 	t.Logf("the home answers %s after it was asked for", time.Since(began).Round(time.Millisecond))
-	// The first home's users are the first there are, and so is its island.
+	// The first home has the first island.
 	asks := http.Client{Timeout: time.Second}
 	answers := func(at string) func() bool {
 		return func() bool {
@@ -196,7 +196,7 @@ func TestARealHomeHasARealLocus(t *testing.T) {
 			return true
 		}
 	}
-	const home, locus = "10.212.13.65:4300", "10.212.13.66:4200"
+	const home, locus = "10.212.0.1:4300", "10.212.0.2:4200"
 	eventually(t, "the home answers its Locus", answers(home))
 	eventually(t, "its Locus answers", answers(locus))
 	t.Logf("its Locus answers %s after it was asked for", time.Since(began).Round(time.Millisecond))

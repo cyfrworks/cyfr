@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,9 +77,9 @@ type ACME struct {
 
 var (
 	// errUnknown is of a name that is no home's, and errHeld of one whose home
-	// is held and has no certificate yet.
+	// is held and has no certificate, or had: none is made for it meanwhile.
 	errUnknown = errors.New("no home has this name")
-	errHeld    = errors.New("the home is held, and none is made for it")
+	errHeld    = errors.New("the home is held, and has none that is good")
 )
 
 // GetCertificate asks whether the name is a home's first, whoever connects:
@@ -89,16 +90,9 @@ func (a *ACME) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 	if !is {
 		return nil, errUnknown
 	}
-	if state == store.Barred || state == store.Moving {
-		// What there is for it is shown, by which whoever asks is told to come
-		// back, and that is the one kind there is no other to be made beside.
-		if _, err := os.Stat(filepath.Join(a.Folder, name)); err != nil || slices.Equal(hello.SupportedProtos, []string{acme.ALPNProto}) {
-			return nil, errHeld
-		}
-		hello = &tls.ClientHelloInfo{
-			ServerName: name, SupportedProtos: hello.SupportedProtos, SupportedCurves: []tls.CurveID{tls.CurveP256},
-			SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256}, CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-		}
+	if held(state) {
+		// The CA is asked for nothing by that, and is proved nothing.
+		return a.had(name)
 	}
 	certificate, err := a.current().GetCertificate(hello)
 	switch {
@@ -109,6 +103,39 @@ func (a *ACME) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 		a.says(id, fmt.Errorf("it ends on %s, and is not made anew", certificate.Leaf.NotAfter.UTC().Format(time.DateOnly)))
 	}
 	return certificate, err
+}
+
+// held is whether nobody opens a home in the state, for as long as it takes.
+func held(state store.State) bool { return state == store.Barred || state == store.Moving }
+
+// had is the certificate that a home which is held has from before, by which
+// whoever asks for it is told to come back.
+func (a *ACME) had(name string) (*tls.Certificate, error) {
+	// The key is first in it, and then the certificate and those above it.
+	text, err := os.ReadFile(filepath.Join(a.Folder, name))
+	if err != nil {
+		return nil, errHeld
+	}
+	had, err := tls.X509KeyPair(text, text)
+	if err != nil {
+		return nil, err
+	}
+	if now := time.Now(); now.Before(had.Leaf.NotBefore) || now.After(had.Leaf.NotAfter) {
+		return nil, errHeld
+	}
+	return &had, nil
+}
+
+// orders fails unless a certificate may be asked for of the CA for the name.
+func (a *ACME) orders(name string) error {
+	_, state, is := a.Names.Named(name)
+	switch {
+	case !is:
+		return errUnknown
+	case held(state):
+		return errHeld
+	}
+	return nil
 }
 
 // endsSoon is whether the certificate has a tenth of its time left, or less.
@@ -142,10 +169,11 @@ func (a *ACME) current() *autocert.Manager {
 			client = *a.Client
 		}
 		asks, retire := context.WithCancel(context.Background())
-		client.Transport, a.retire = until{asks, client.Transport}, retire
+		client.Transport, a.retire = way{asks, a, client.Transport}, retire
 		a.manager = &autocert.Manager{
 			Prompt: autocert.AcceptTOS, Cache: kept{autocert.DirCache(a.Folder), a}, Email: a.Email,
-			Client: &acme.Client{DirectoryURL: a.Directory, HTTPClient: &client},
+			Client:     &acme.Client{DirectoryURL: a.Directory, HTTPClient: &client},
+			HostPolicy: func(_ context.Context, name string) error { return a.orders(name) },
 		}
 	}
 	return a.manager
@@ -176,21 +204,60 @@ func (a *ACME) keeps(key string) bool {
 	return is || name == "acme_account"
 }
 
-// until is a way to the CA until its context ends.
-type until struct {
+// way is the way to the CA until its context ends. By it no order goes for a
+// name that none is to be made for, whoever asks: a certificate that is made
+// anew is asked for by a clock, and by no connection.
+type way struct {
 	context.Context
+	of *ACME
 	by http.RoundTripper
 }
 
-func (u until) RoundTrip(request *http.Request) (*http.Response, error) {
-	if err := u.Err(); err != nil {
+func (w way) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := w.Err(); err != nil {
 		return nil, err
 	}
-	by := u.by
+	if err := w.of.asks(request); err != nil {
+		return nil, err
+	}
+	by := w.by
 	if by == nil {
 		by = http.DefaultTransport
 	}
 	return by.RoundTrip(request)
+}
+
+// asks fails where the request is for a certificate that is not to be made.
+// Every request to a CA is signed, and what it says is the payload (RFC 8555,
+// 6.2): of all there are an order alone has identifiers (7.4).
+func (a *ACME) asks(request *http.Request) error {
+	if request.Body == nil {
+		return nil
+	}
+	if request.GetBody == nil {
+		return errors.New("a request to the CA is not to be read")
+	}
+	body, err := request.GetBody()
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	var signed struct{ Payload string }
+	if err := json.NewDecoder(body).Decode(&signed); err != nil {
+		return fmt.Errorf("a request to the CA does not read: %w", err)
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(signed.Payload)
+	if err != nil {
+		return fmt.Errorf("a request to the CA does not read: %w", err)
+	}
+	var said struct{ Identifiers []struct{ Value string } }
+	_ = json.Unmarshal(payload, &said) // It may be none, or empty.
+	for _, one := range said.Identifiers {
+		if err := a.orders(one.Value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Forget takes away what is kept for names that are no home's any more, and

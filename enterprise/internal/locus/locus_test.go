@@ -6,6 +6,7 @@ package locus
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,9 +59,12 @@ func loci(t *testing.T) (*Loci, *locustest.Engine, store.Home, *log) {
 		t.Fatal(err)
 	}
 	l.listens = func(netip.AddrPort) error { return nil }
-	home := store.Home{ID: id, Folder: t.TempDir(), UIDCyfrd: 50_002}
+	home := store.Home{ID: id, Folder: t.TempDir(), Island: on(425)}
 	return l, engine, home, wrote
 }
+
+// on is the island of that number.
+func on(island int64) sql.Null[int64] { return sql.Null[int64]{V: island, Valid: true} }
 
 func within(t *testing.T, d time.Duration) context.Context {
 	ctx, done := context.WithTimeout(t.Context(), d)
@@ -137,20 +141,62 @@ func errorsOf(all ...error) error {
 	return nil
 }
 
-func TestNoTwoHomesAreOnOneIsland(t *testing.T) {
+func TestNoTwoIslandsHaveAnAddressInCommon(t *testing.T) {
 	l, _, _, _ := loci(t)
-	seen := map[netip.Prefix]bool{}
-	for uid := 50_000; uid < 60_000; uid += 2 {
-		at, machine, guard := l.addresses(store.Home{UIDCyfrd: uid})
-		if seen[at] || at != at.Masked() || !l.Net.Overlaps(at) || !at.Contains(machine) || !at.Contains(guard) || machine == guard || machine == at.Addr() {
-			t.Fatalf("user %d is at %s, with %s and %s", uid, at, machine, guard)
+	for net, islands := range map[string]int{"10.212.0.0/16": 8_192, "10.212.7.0/24": 32} {
+		if l.Net = netip.MustParsePrefix(net); l.Islands() != islands {
+			t.Errorf("%s has %d islands", net, l.Islands())
 		}
-		seen[at] = true
+		seen := map[netip.Prefix]bool{}
+		for island := range int64(islands) {
+			home := store.Home{Island: on(island)}
+			at, machine, guard := l.addresses(home)
+			if seen[at] || at != at.Masked() || at.Bits() != islandSize || !l.Net.Contains(at.Addr()) || !at.Contains(machine) || !at.Contains(guard) || machine == guard || machine == at.Addr() || l.fits(home) != nil {
+				t.Fatalf("island %d of %s is %s, with %s and %s", island, net, at, machine, guard)
+			}
+			seen[at] = true
+		}
+		for _, none := range []sql.Null[int64]{on(int64(islands)), {}} {
+			if l.fits(store.Home{Island: none}) == nil {
+				t.Errorf("%s has an island %v", net, none)
+			}
+		}
 	}
 	for _, net := range []string{"10.212.0.1/16", "10.212.0.0/25", "8.8.0.0/16", "fd00::/16"} {
 		if _, err := New(Config{Net: netip.MustParsePrefix(net)}); err == nil {
 			t.Errorf("they may be in %s", net)
 		}
+	}
+}
+
+// One whose island is of another network than there is now has no Locus, and
+// opens. What it had is found by its id all the same.
+func TestAHomeWhoseIslandIsNotThereOpensWithout(t *testing.T) {
+	l, engine, home, wrote := loci(t)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	engine.Did()
+	l.Net = netip.MustParsePrefix("10.212.7.0/24")
+	if at := l.Endpoint(home); at != nil || !strings.Contains(wrote.String(), "number 425") {
+		t.Errorf("it is told of %v, and it wrote down\n%s", at, wrote)
+	}
+	l.End(home)
+	l.settles(t)
+	did(t, engine)
+	other := home
+	other.ID = "qrstuvwxyz234567"
+	if err := l.Make(t.Context(), other); err == nil {
+		t.Error("another was made where there is no island for it")
+	}
+	if at, err := l.Kept(t.Context(), home); err != nil || at == "" {
+		t.Errorf("%q, %v", at, err)
+	}
+	if err := l.Unmake(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
+		t.Errorf("%d networks and %d volumes are left", networks, volumes)
 	}
 }
 
@@ -271,11 +317,18 @@ func TestWhatAHomeHadOfALocusIsFoundWithoutAnImage(t *testing.T) {
 	l.Begin(home)
 	l.settles(t)
 	engine.Did()
+	// By its row, which a snapshot has, and not by its key, which that has not.
+	if err := os.Remove(filepath.Join(home.Folder, "locus.keys")); err != nil {
+		t.Fatal(err)
+	}
 	config := l.Config
 	config.Image = ""
 	without, err := New(config)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if islands := without.Islands(); islands != 0 {
+		t.Errorf("there is room for %d homes", islands)
 	}
 	without.listens = func(netip.AddrPort) error { return nil }
 	if at := without.Endpoint(home); at != nil {
@@ -298,7 +351,7 @@ func TestWhatAHomeHadOfALocusIsFoundWithoutAnImage(t *testing.T) {
 	// One that never had any is in nobody's way, whether the engine answers.
 	engine.Hang(true)
 	never := home
-	never.ID, never.Folder = "qrstuvwxyz234567", t.TempDir()
+	never.ID, never.Folder, never.Island = "qrstuvwxyz234567", t.TempDir(), sql.Null[int64]{}
 	at, err := without.Kept(t.Context(), never)
 	if err := errorsOf(err, without.Make(t.Context(), never), without.Unmake(t.Context(), never)); err != nil || at != "" {
 		t.Errorf("%q, %v", at, err)
@@ -307,11 +360,9 @@ func TestWhatAHomeHadOfALocusIsFoundWithoutAnImage(t *testing.T) {
 	if err := without.Settle(within(t, time.Second)); err != nil {
 		t.Error(err)
 	}
-	// One that has a key and no volume keeps nothing, and that is no error.
+	// One that has an island and no volume keeps nothing, and that is no error.
 	engine.Hang(false)
-	if _, err := l.secret(never); err != nil {
-		t.Fatal(err)
-	}
+	never.Island = on(7)
 	if at, err := l.Kept(t.Context(), never); err != nil || at != "" {
 		t.Errorf("what its programs keep is at %q, %v", at, err)
 	}
