@@ -95,6 +95,10 @@ pub struct Worker {
 }
 
 impl Worker {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test starts work of its own, under no home's scope"
+    )]
     pub async fn serve() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -254,6 +258,10 @@ pub struct Runner {
 }
 
 /// A connection `opus` serves, as the island's network would bring it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
 pub fn connection(opus: &Arc<Opus>) -> BufReader<tokio::io::DuplexStream> {
     let (here, there) = tokio::io::duplex(1 << 20);
     let serving = opus.clone();
