@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a program is asked once, with no turn: which models it has, how it
+//! stands, to update itself, and to forget a session of its own. Each is a
+//! process of its own beside whatever else runs of it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use prima::{Class, Generation, Operation, PersonId, Reason, Refusal, StandingId};
+use sanctum::Admitted;
+use tokio::time::{Instant, sleep_until};
+
+use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
+use crate::core::session::{Act, Over};
+use crate::locus::backends::client::Undone;
+use crate::locus::brain::command::{Command, Forget};
+use crate::locus::brain::event::Event;
+use crate::locus::brain::session::{Exchange, Told};
+use crate::locus::brain::value::Id;
+use crate::ops::program::Way;
+use crate::programs::held::Holds;
+use crate::programs::output::{Line, Written};
+use crate::programs::rows::Session as Row;
+use crate::programs::sessions::{Enter, Wants, entering, over};
+use crate::programs::{NOT_KNOWN, Programs};
+
+/// How long a program may take to start and to answer, beyond what its
+/// driver gives it.
+const BEYOND_MS: u64 = 60_000;
+
+const SILENT: Refusal = Refusal::new(
+    Class::Timeout,
+    Reason::new("brain_silent"),
+    "The program did not answer in time.",
+);
+
+/// Who asks, and what of theirs they ask by.
+struct Asker {
+    enter: Enter,
+    person: PersonId,
+    standing: Option<StandingId>,
+}
+
+impl Asker {
+    fn of<O>(op: &Arc<Admitted<O>>) -> Self
+    where
+        O: Operation<Args: Sync>,
+    {
+        let (person, standing) = (op.person(), op.standing());
+        let op = op.clone();
+        Self {
+            enter: entering(move |tx| op.enter(tx)),
+            person,
+            standing,
+        }
+    }
+}
+
+/// The answer of an event, or the program's own refusal.
+fn answer<T>(
+    event: Event,
+    read: impl FnOnce(Event) -> Option<T>,
+) -> Result<BrainAnswer<T>, Refusal> {
+    match event {
+        Event::Refused(refused) => Ok(BrainAnswer::Refused((&refused).into())),
+        event => read(event).map(BrainAnswer::Answered).ok_or(BROKEN),
+    }
+}
+
+impl Programs<'_> {
+    /// The models and the access choices the program `name` of whoever makes
+    /// the call has.
+    pub async fn models<O: Operation<Args: Sync>>(
+        &self,
+        op: &Arc<Admitted<O>>,
+        name: &str,
+    ) -> Result<BrainAnswer<BrainModels>, Refusal> {
+        let event = self.asks(Asker::of(op), name, Command::Models).await?;
+        answer(event, |event| match event {
+            Event::Models(listing) => Some(listing.into()),
+            _ => None,
+        })
+    }
+
+    /// How the program `name` stands: whether it is there, its version, and
+    /// whether it is signed in.
+    pub async fn status<O: Operation<Args: Sync>>(
+        &self,
+        op: &Arc<Admitted<O>>,
+        name: &str,
+    ) -> Result<BrainAnswer<BrainStatus>, Refusal> {
+        let event = self.asks(Asker::of(op), name, Command::Status).await?;
+        answer(event, |event| match event {
+            Event::Status(status) => Some(status.into()),
+            _ => None,
+        })
+    }
+
+    /// Runs the program's own updater, or its vendor's installer where it is
+    /// missing. Those of it that rest are ended, so that the next turn has
+    /// what is there now. One of class `uncertain` may have been done.
+    pub async fn updates<O: Operation<Args: Sync>>(
+        &self,
+        op: &Arc<Admitted<O>>,
+        name: &str,
+    ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
+        let asker = Asker::of(op);
+        let server = self.opus.thinks(name, &asker.enter).await?.server;
+        let event = self.asks(asker, name, Command::Update).await;
+        self.opus.held.rests.clears(self.opus, &server).await;
+        answer(event?, |event| match event {
+            Event::Updated { did, .. } => Some(did.into()),
+            _ => None,
+        })
+    }
+
+    /// Has the program remove `session`, one of its own, by its own
+    /// documented way. One of class `uncertain` may have been done.
+    pub async fn forgets<O: Operation<Args: Sync>>(
+        &self,
+        op: &Arc<Admitted<O>>,
+        name: &str,
+        session: &str,
+    ) -> Result<BrainAnswer<()>, Refusal> {
+        let session = words::id(session).ok_or(UNFIT)?;
+        let forget = |id| Command::Forget(Forget { id, session });
+        let event = self.asks(Asker::of(op), name, forget).await?;
+        answer(event, |event| {
+            matches!(event, Event::Forgot(_)).then_some(())
+        })
+    }
+
+    /// Asks the program `name` one thing in a process of its own, and
+    /// answers what it said to it.
+    async fn asks(
+        &self,
+        asker: Asker,
+        name: &str,
+        command: impl FnOnce(Id) -> Command,
+    ) -> Result<Event, Refusal> {
+        let command = command(words::id("c").ok_or(BROKEN)?);
+        let changes = matches!(command, Command::Update(_) | Command::Forget(_));
+        let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
+        let until = Instant::now() + Duration::from_millis(within);
+        let mut exchange = Exchange::of(command).map_err(|_| UNFIT)?;
+        self.opus.thinks(name, &asker.enter).await?;
+        let wants = Wants {
+            program: name.to_owned(),
+            way: Way::Brain,
+            key: None,
+            argv: Vec::new(),
+            size: None,
+            call_key: None,
+            person: asker.person,
+            standing: asker.standing,
+        };
+        let live = self.opus.opens(wants, asker.enter.clone()).await?;
+        let live = Holds::new(live, &self.opus.held);
+        let mut written = Written::of(self.opus, &live);
+        let mut was_told = false;
+        let (ended, why) = loop {
+            let line = tokio::select! {
+                biased;
+                line = written.line() => line,
+                () = sleep_until(until) => break (Over::SILENT, SILENT),
+            };
+            let line = match line {
+                Line::Said(line) => line,
+                Line::Over(ended) => {
+                    let why = over(Some(&ended));
+                    break (ended, why);
+                }
+            };
+            match exchange.read(&line) {
+                Ok(Some(Told::Write(line))) => {
+                    was_told = true;
+                    if let Err(why) = self.tells(&live, line, &asker.enter).await {
+                        break (Over::CLOSED, why);
+                    }
+                }
+                Ok(Some(Told::Answer(event))) => {
+                    self.opus.ends(&live, Over::CLOSED).await;
+                    return Ok(event);
+                }
+                Ok(None) => {}
+                Err(end) => {
+                    let ended = Over::driver(end.word());
+                    let why = over(Some(&ended));
+                    break (ended, why);
+                }
+            }
+        };
+        self.opus.ends(&live, ended).await;
+        // What changes something may have been done by one that never said.
+        Err(if was_told && changes { NOT_KNOWN } else { why })
+    }
+
+    async fn tells(&self, live: &Holds, line: String, enter: &Enter) -> Result<(), Refusal> {
+        let is_brain = |_: &_, session: &Row| session.way == Way::Brain;
+        let (id, by) = (live.id, Some(Generation::FIRST));
+        let opus = self.opus;
+        opus.admits(id, Act::Speak, by, enter.clone(), is_brain)
+            .await?;
+        let (named, of) = opus.runs_as(live).await?;
+        let given = opus.locus.backends()?;
+        match given.send(&of, &named, vec![line], false).await {
+            // It may have ended by what it read, and have answered first.
+            Ok(_) => Ok(()),
+            Err(Undone::Lost) => Err(NOT_KNOWN),
+            Err(undone) => Err(opus.meets(live, undone).await),
+        }
+    }
+}

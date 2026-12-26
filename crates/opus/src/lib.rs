@@ -54,7 +54,14 @@ pub use locus::{
     BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint,
 };
 pub use ports::{PackMount, PackSource};
-pub use programs::{Acted, PROGRAMS_CHANGED, Programs, SESSION_ENDED, SESSION_ENDS, SessionEnded};
+pub use programs::{
+    Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
+    BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
+    BrainModels, BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram,
+    BrainQuestion, BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
+    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
+    BrainWoke, PROGRAMS_CHANGED, Programs, SESSION_ENDED, SESSION_ENDS, SessionEnded,
+};
 pub use runs::{
     Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,
     RunView, Runs, Stopped, UncertainPost,

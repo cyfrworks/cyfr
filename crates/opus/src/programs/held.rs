@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use prima::task::{Canceller, Token};
 use prima::teller::SessionOwner;
-use prima::{AthanorId, RunId};
+use prima::{AthanorId, Generation, RunId};
 use tokio::sync::{Notify, OnceCell};
 
+use super::brain::Rests;
 use super::output::{Tail, Written};
 use super::server::{Talk, Talks};
 use crate::core::session::Over;
@@ -29,9 +30,6 @@ pub(super) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A program at one version, as the service runs it for this opening.
 pub(crate) struct Owner {
     pub(crate) of: SessionOwner,
-    /// Whether its environment holds a credential, so that all it writes is
-    /// masked.
-    pub(crate) is_shown: bool,
     /// Set once the service said that it runs it. Whoever comes first asks,
     /// and the others wait for that answer.
     pub(super) synced: OnceCell<()>,
@@ -120,7 +118,7 @@ impl Live {
             size: new.size,
             asked: Mutex::new(None),
             named: OnceCell::new(),
-            generation: AtomicU64::new(prima::Generation::FIRST.get()),
+            generation: AtomicU64::new(Generation::FIRST.get()),
             used_at: AtomicU64::new(new.now),
             over: OnceLock::new(),
             ends,
@@ -151,8 +149,39 @@ impl Live {
         self.used_at.fetch_max(now, Ordering::Relaxed);
     }
 
-    pub(super) fn is_held_at(&self, generation: prima::Generation) -> bool {
-        self.generation.load(Ordering::Relaxed) == generation.get()
+    pub(super) fn is_held_by(&self, generation: Generation) {
+        self.generation.store(generation.get(), Ordering::Relaxed);
+    }
+}
+
+/// A session somebody holds. It ends when they let go of it, however they
+/// do.
+pub(super) struct Holds {
+    live: Arc<Live>,
+    held: Arc<Held>,
+}
+
+impl Holds {
+    pub(super) fn new(live: Arc<Live>, held: &Arc<Held>) -> Self {
+        let held = held.clone();
+        Self { live, held }
+    }
+}
+
+impl std::ops::Deref for Holds {
+    type Target = Arc<Live>;
+
+    fn deref(&self) -> &Arc<Live> {
+        &self.live
+    }
+}
+
+impl Drop for Holds {
+    fn drop(&mut self) {
+        if self.live.over().is_none() {
+            self.live.finds(Over::CLOSED);
+            self.held.owes.notify_one();
+        }
     }
 }
 
@@ -180,6 +209,8 @@ pub(crate) struct Held {
     /// and whenever a folder's is.
     pub(super) folders: Notify,
     talks: Talks,
+    /// The brains that wait for their next turn.
+    pub(super) rests: Rests,
 }
 
 impl Default for Held {
@@ -198,6 +229,7 @@ impl Default for Held {
             owes: Notify::new(),
             folders: Notify::new(),
             talks: Talks::default(),
+            rests: Rests::default(),
         }
     }
 }
@@ -246,7 +278,7 @@ impl Held {
 
     /// The program `of` names, at that version and no other. One at an
     /// earlier version, or at another start of the service, is let go of.
-    pub(super) fn owner(&self, of: SessionOwner, is_shown: bool) -> Arc<Owner> {
+    pub(super) fn owner(&self, of: SessionOwner) -> Arc<Owner> {
         let mut known = self.known();
         if let Some(owner) = known.owners.get(&of.server)
             && owner.of == of
@@ -255,7 +287,6 @@ impl Held {
         }
         let owner = Arc::new(Owner {
             of,
-            is_shown,
             synced: OnceCell::new(),
         });
         known.owners.insert(owner.of.server.clone(), owner.clone());

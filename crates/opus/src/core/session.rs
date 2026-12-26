@@ -28,14 +28,6 @@ pub(crate) enum State {
     Ended,
 }
 
-/// What happens to a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Event {
-    /// The service said that its process runs.
-    Runs,
-    Ends,
-}
-
 impl State {
     pub(crate) const ALL: [Self; 3] = [Self::Opening, Self::Open, Self::Ended];
 
@@ -49,16 +41,6 @@ impl State {
 
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|state| state.name() == name)
-    }
-
-    /// Where it is after `event`, or none where that changes nothing: the
-    /// first end stands, and nothing opens what has ended.
-    pub(crate) const fn step(self, event: Event) -> Option<Self> {
-        match (self, event) {
-            (Self::Opening, Event::Runs) => Some(Self::Open),
-            (Self::Opening | Self::Open, Event::Ends) => Some(Self::Ended),
-            (Self::Open, Event::Runs) | (Self::Ended, _) => None,
-        }
     }
 }
 
@@ -80,7 +62,6 @@ pub(crate) enum Act {
     Speak,
     /// Its next holder goes on with it.
     TakeOver,
-    Close,
 }
 
 /// Why it is not done.
@@ -94,12 +75,11 @@ pub(crate) enum No {
 impl Stands {
     /// Whether `act` may be done now by whoever holds it at `by`. One whose
     /// program was changed since is over, whether or not anything has ended
-    /// it yet. Its end is asked for by its person, whoever holds it.
+    /// it yet.
     pub(crate) fn admits(&self, act: Act, by: Generation) -> Result<(), No> {
         let is_over = self.state == State::Ended || self.epoch != self.program_epoch;
         match act {
             _ if is_over => Err(No::Ended),
-            Act::Close => Ok(()),
             Act::Speak | Act::TakeOver if by == self.generation => Ok(()),
             Act::Speak | Act::TakeOver => Err(No::Older),
         }
@@ -202,6 +182,16 @@ impl Over {
                 "What runs your programs is of another release than this CYFR."
             }
             "driver:outdated" => "The program is older than what can be used here. Update it.",
+            "driver:unsupported" => "The program, as it is installed, cannot be used here.",
+            "driver:unrunnable" => "The program could not be started.",
+            "driver:unfit" => {
+                "The program does not take the model, the effort or the access it was given."
+            }
+            "driver:too_many_tools" => "The program does not take this many tools.",
+            "driver:uncertain" => {
+                "The program did not say whether it still has what was said so far."
+            }
+            "driver:asked" => "The program asked something that cannot be asked here.",
             word if word.starts_with("refused:") => "It could not be started.",
             word if word.starts_with("driver:") => "The program stopped before it was done.",
             _ => "It ended.",
@@ -215,15 +205,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_session_goes_only_forward_and_ends_once() {
-        use State::{Ended, Open, Opening};
-        for (state, runs, ends) in [
-            (Opening, Some(Open), Some(Ended)),
-            (Open, None, Some(Ended)),
-            (Ended, None, None),
-        ] {
-            assert_eq!(state.step(Event::Runs), runs, "{state:?}");
-            assert_eq!(state.step(Event::Ends), ends, "{state:?}");
+    fn a_state_is_read_by_its_name() {
+        for state in State::ALL {
             assert_eq!(State::from_name(state.name()), Some(state));
         }
         assert_eq!(State::from_name("running"), None);
@@ -244,14 +227,12 @@ mod tests {
                 assert_eq!(held.admits(act, second), Ok(()), "{state:?}");
                 assert_eq!(held.admits(act, first), Err(No::Older), "{state:?}");
             }
-            // Its person ends it, whoever holds it.
-            assert_eq!(held.admits(Act::Close, first), Ok(()));
             // Its program moved on.
-            for act in [Act::Speak, Act::TakeOver, Act::Close] {
+            for act in [Act::Speak, Act::TakeOver] {
                 assert_eq!(stands(state, 4).admits(act, second), Err(No::Ended));
             }
         }
-        for act in [Act::Speak, Act::TakeOver, Act::Close] {
+        for act in [Act::Speak, Act::TakeOver] {
             assert_eq!(stands(State::Ended, 3).admits(act, second), Err(No::Ended));
         }
     }

@@ -52,7 +52,7 @@ const OTHER_WAY: Refusal = Refusal::new(
     Reason::new("program_other_way"),
     "The program is not used so. Its terminal is the one way every program has.",
 );
-const TOO_MANY: Refusal = Refusal::new(
+pub(super) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_sessions_limit"),
     "The program has as many sessions open as it may. Close one first.",
@@ -489,23 +489,56 @@ impl Opus {
         of: impl Fn(&Program, &Session) -> bool + Send + 'static,
     ) -> Result<Arc<Live>, Refusal> {
         let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&enter(tx)?);
-            let session = rows::session(&rows, id)?.ok_or(NO_SESSION)?;
-            let program = rows::program_of(&rows, &session.server)?.ok_or(NO_SESSION)?;
-            if !of(&program, &session) {
-                return Err(NO_SESSION);
-            }
-            let by = by.unwrap_or(session.generation);
-            match session.stands(&program).admits(act, by) {
-                Ok(()) => Ok(tx.now().0),
-                Err(No::Older) => Err(SUPERSEDED),
-                Err(No::Ended) => Err(over(session.reason.as_ref())),
-            }
+            stands(&tx.athanor(&enter(tx)?), id, act, by, of)?;
+            Ok::<_, Refusal>(tx.now().0)
         });
         let now = admitted.await?;
         let live = self.held.live(id).ok_or(SESSION_OVER)?;
         live.uses(now);
         Ok(live)
+    }
+
+    /// Has whoever `enter`s its athanor's rows go on with `live`, which was
+    /// held at `by`. From then on nothing is done for whoever had it.
+    pub(super) async fn takes_over(
+        &self,
+        live: &Arc<Live>,
+        by: Generation,
+        enter: Enter,
+    ) -> Result<Generation, Refusal> {
+        let taken = live.clone();
+        let next = by.next().ok_or(SESSION_OVER)?;
+        let taking = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&enter(tx)?);
+            stands(&rows, taken.id, Act::TakeOver, Some(by), |_, _| true)?;
+            rows::takes(&rows, taken.id, next)?;
+            tx.after_commit(move || taken.is_held_by(next));
+            Ok::<_, Refusal>(next)
+        });
+        taking.await
+    }
+}
+
+/// Refuses `act` on the session `id` of `rows` where it may not be done now,
+/// by whoever holds it at `by`, or by any of its person's where that is
+/// none.
+fn stands(
+    rows: &AthanorTx<'_, '_>,
+    id: RunId,
+    act: Act,
+    by: Option<Generation>,
+    of: impl Fn(&Program, &Session) -> bool,
+) -> Result<(), Refusal> {
+    let session = rows::session(rows, id)?.ok_or(NO_SESSION)?;
+    let program = rows::program_of(rows, &session.server)?.ok_or(NO_SESSION)?;
+    if !of(&program, &session) {
+        return Err(NO_SESSION);
+    }
+    let by = by.unwrap_or(session.generation);
+    match session.stands(&program).admits(act, by) {
+        Ok(()) => Ok(()),
+        Err(No::Older) => Err(SUPERSEDED),
+        Err(No::Ended) => Err(over(session.reason.as_ref())),
     }
 }
 

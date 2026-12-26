@@ -68,7 +68,7 @@ impl Opus {
             epoch: live.epoch,
             boot: boot.to_owned(),
         };
-        let owner = self.held.owner(of, live.is_shown);
+        let owner = self.held.owner(of);
         let synced = owner.synced.get_or_try_init(|| self.syncs(live, &owner));
         match synced.await {
             Ok(()) => Ok(Some(owner.clone())),

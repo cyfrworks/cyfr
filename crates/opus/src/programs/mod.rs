@@ -15,6 +15,7 @@
 //! stays owed until it says that it is done: a process that is to end is a
 //! row, and a folder that is to go is one the service has and no row keeps.
 
+mod brain;
 mod controller;
 mod definitions;
 mod environment;
@@ -31,6 +32,13 @@ use prima::{Class, Reason, Refusal};
 use crate::Opus;
 use crate::locus::backends::Code;
 
+pub use brain::{
+    Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall, BrainChoice,
+    BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel, BrainModels,
+    BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
+    BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus,
+    BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, BrainWoke,
+};
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS, SessionEnded};
 pub(crate) use sessions::{ends_under, entering, holds, written_down};

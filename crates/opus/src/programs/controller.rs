@@ -155,7 +155,8 @@ impl Opus {
                     tokio::join!(
                         opus.renews(),
                         opus.ends_what_is_over(),
-                        opus.clears_folders()
+                        opus.clears_folders(),
+                        opus.held.rests.listens(&opus)
                     );
                 };
                 tokio::select! {
