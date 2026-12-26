@@ -44,8 +44,45 @@ operations:
       sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
       labels: { platform: Chat app, bot: Bot }
 
+  channel.list:
+    summary: The chats that reach your Aqua.
+    effect: read
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last chat of the page before.
+        after: { $ref: "#/$defs/StandingId" }
+    answers:
+      # In the order they were asked for, none left out.
+      channels:
+        type: object
+        additionalProperties: false
+        required: [channels, more]
+        properties:
+          channels:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Channel" }
+          more: { type: boolean }
+    words:
+      title: Chats
+
   # What a chat may allow is widened by its person alone, in the kernel's own
-  # page: SECURITY.md §10 has them enable it for each chat.
+  # page: SECURITY.md §10 has them enable it for each chat. A call that only
+  # pauses it, or only takes back that it may allow once, takes authority
+  # away; one that has it go on or lets it allow once gives some, and one
+  # that says neither, or would leave the chat as it is, takes nothing away.
   channel.update:
     summary: Set whether a chat may allow something once, and pause it or have it go on.
     effect: write
@@ -55,7 +92,7 @@ operations:
     kernel_only: true
     requestable: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: by_arguments
     recorded: true
     cli: false
     mcp: false
@@ -129,3 +166,24 @@ $defs:
     maxLength: 40
     x-rust: prima::StandingId
     examples: [std_01a09fee-045b-770b-b745-a62792bb8798]
+  Channel:
+    type: object
+    additionalProperties: false
+    required: [channel, platform, bot, state, allow_once, made_at]
+    properties:
+      channel: { $ref: "#/$defs/StandingId" }
+      platform: { $ref: "#/$defs/Platform" }
+      # The vault entry that holds the bot's token.
+      bot: { $ref: "#/$defs/EntryId" }
+      # The chat app's identifier for the chat that was paired, once the code
+      # was sent there. Where a chat is between one person and the bot, as on
+      # Telegram, it identifies that person's account at the chat app. An
+      # outsider's text.
+      chat: { type: string, minLength: 1, maxLength: 64 }
+      state: { type: string, enum: [active, suspended, revoked] }
+      # Why it is suspended: it waits for its code, its person paused it, or
+      # a restore did.
+      reason: { type: string, enum: [unpaired, paused, restore, person_denied, athanor_archived] }
+      # Whether something may be allowed once from the chat.
+      allow_once: { type: boolean }
+      made_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

@@ -449,6 +449,12 @@ fn of_operations() -> Vec<Planted> {
             "reduces_authority: by_card is system.settle's alone",
         ),
         (
+            "by_arguments elsewhere",
+            vec![op("reduces_authority", json!("by_arguments"))],
+            "reduces_authority: by_arguments is for an operation that is listed as one whose \
+             arguments say which way it goes",
+        ),
+        (
             "a fresh read",
             vec![op("effect", json!("read")), op("fresh", fresh.clone())],
             "a read needs no confirmation",

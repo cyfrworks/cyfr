@@ -133,7 +133,7 @@ impl Frames {
         let decl = core.catalog.operation(&name);
         let lane = match decl.map(|decl| decl.reduces_authority) {
             Some(Reduces::Yes) => Lane::Control,
-            Some(Reduces::No | Reduces::ByCard) | None => Lane::Normal,
+            Some(Reduces::No | Reduces::ByCard | Reduces::ByArguments) | None => Lane::Normal,
         };
         let asked = self.core.store.write(lane, move |tx| {
             ask(&core, tx, (&session, frame), &name, &args, drawn)

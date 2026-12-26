@@ -471,7 +471,7 @@ pub mod vault {
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
-            reduces_authority: ::prima::op::Reduces::No,
+            reduces_authority: ::prima::op::Reduces::ByArguments,
             recorded: true,
             cli: false,
             mcp: false,

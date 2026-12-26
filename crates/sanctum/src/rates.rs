@@ -177,7 +177,9 @@ impl Tried {
 
     /// A call of `decl` that is written down, as `caller` makes it or as the
     /// frame it is made in. What only takes authority away is not counted:
-    /// whoever has someone else's session cannot keep them from ending it. A
+    /// whoever has someone else's session cannot keep them from ending it.
+    /// Nor is a call whose arguments say that it only takes away, which the
+    /// Gate leaves out once it has read them (`room::only_takes_away`). A
     /// run's calls and a turn's are what their own budgets are for.
     pub(crate) fn call(caller: &Caller, frame: Option<FrameId>, decl: &OpDecl) -> Option<Self> {
         if decl.reduces_authority == Reduces::Yes || caller.plane() != Plane::External {

@@ -227,7 +227,7 @@ impl Home {
         me
     }
 
-    fn has_room(&self, room: bool) {
+    pub(super) fn has_room(&self, room: bool) {
         let store = self.sanctum.store();
         self.clock
             .leave_free(if room { 4 * arca::testkit::MARK } else { 0 });
@@ -951,16 +951,21 @@ async fn a_paused_chat_does_nothing_until_its_person_has_it_go_on() {
     carried.borrow_and_update();
     let started = home.sanctum.watch_execution(person, Some(channel));
 
-    // An update may give as well as take, and a home with no room left takes
-    // none.
+    // An update gives or takes by what it says. A home with no room left
+    // takes what only takes away, a pause and no more allowing once, and
+    // nothing that gives, whatever it takes besides.
     home.has_room(false);
     let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
     let widens = json!({ "channel": channel, "allow_once": true });
-    for args in [paused(true), paused(false), widens] {
+    let both = json!({ "channel": channel, "allow_once": true, "paused": true });
+    let nothing = json!({ "channel": channel });
+    for args in [paused(false), widens, both, nothing] {
         assert_eq!(why(home.updates(&me, args).await), no_room);
     }
+    assert_eq!(home.facts(channel).await.state, "active");
+    let takes = json!({ "channel": channel, "allow_once": false, "paused": true });
+    assert_eq!(answer(home.updates(&me, takes).await), updated(true));
     home.has_room(true);
-    assert_eq!(answer(home.updates(&me, paused(true)).await), updated(true));
     assert_eq!(answer(home.updates(&me, paused(true)).await), updated(true));
 
     assert!(started.is_cancelled());
@@ -1527,4 +1532,147 @@ async fn on_a_home_nobody_else_reaches_only_what_is_reached_from_outside_waits()
         assert_eq!(held(&home, acts).await, Ok(person));
     }
     assert_eq!(carries(&home, channel).await, Ok(()));
+}
+
+/// A person finds each chat of theirs by its id, as it stands: one that
+/// waits for its code, one that is paired, paused, and ended. A key of
+/// theirs that reads is told the same, and nobody is told of another's. A
+/// paired one is said with the chat app's identifier for the chat. Nothing
+/// of the code is said, of its hash or of any secret.
+#[tokio::test]
+async fn a_person_finds_each_chat_of_theirs_as_it_stands_and_nobody_elses() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let made_at = home.clock.now().0;
+    let (channel, code) = home.pairs(&me).await;
+    let listed =
+        async |caller: &Caller| answer(home.chats(caller).await)["channels"]["channels"].clone();
+    let a_chat = |state: &str, reason: Option<&str>, allow_once: bool| {
+        let mut listed = json!({
+            "channel": channel, "platform": "telegram", "bot": BOT, "state": state,
+            "allow_once": allow_once, "made_at": made_at,
+        });
+        if let Some(reason) = reason {
+            listed["reason"] = json!(reason);
+        }
+        listed
+    };
+    let with_its_chat = |mut listed: Value| {
+        listed["chat"] = json!("chat-1");
+        listed
+    };
+    let waits = a_chat("suspended", Some("unpaired"), false);
+    assert_eq!(listed(&me).await, json!([waits]));
+    let chat = home.redeems(&code).await.unwrap();
+    let active = with_its_chat(a_chat("active", None, false));
+    assert_eq!(listed(&me).await, json!([active]));
+    // The chat itself is told nothing of it.
+    let above = at(Class::Forbidden, "above_ceiling", Stage::May);
+    assert_eq!(why(home.chats(&chat).await), above);
+    answer(
+        home.updates(&me, json!({ "channel": channel, "allow_once": true }))
+            .await,
+    );
+    answer(
+        home.updates(&me, json!({ "channel": channel, "paused": true }))
+            .await,
+    );
+    let paused = with_its_chat(a_chat("suspended", Some("paused"), true));
+    assert_eq!(listed(&me).await, json!([paused]));
+
+    // A key of hers that reads is told the same.
+    let (_, token) = home.makes_key(&me, "ci", &["read"]).await;
+    let key = home.by_key(&token).await.unwrap();
+    assert_eq!(listed(&key).await, json!([paused]));
+
+    // Somebody else has none of hers, and she none of theirs.
+    testing::lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    assert_eq!(listed(&him).await, json!([]));
+    let (bot, kind) = (EntryId::parse(KEY).unwrap(), CredentialKind::Chat);
+    testing::stores(&home.sanctum, person_of(&him), bot, kind, true).await;
+    let theirs = home.mints(person_of(&him), StandingKind::Schedule).await;
+    assert_eq!(listed(&him).await, json!([]));
+    assert_eq!(listed(&me).await, json!([paused]));
+    let not_found = at(Class::NotFound, "channel_not_found", Stage::Handler);
+    assert_eq!(why(home.lets_go(&him, channel).await), not_found);
+    assert_eq!(why(home.lets_go(&me, theirs).await), not_found);
+
+    // One that ended is listed as that.
+    answer(home.lets_go(&me, channel).await);
+    let ended = with_its_chat(a_chat("revoked", None, true));
+    assert_eq!(listed(&me).await, json!([ended]));
+    let whole = answer(home.chats(&me).await);
+    assert_eq!(whole["channels"]["more"], json!(false));
+    // No member of it says a code, a hash of one or who wrote in the chat.
+    let said = whole["channels"]["channels"][0].as_object().unwrap();
+    let mut members: Vec<_> = said.keys().map(String::as_str).collect();
+    members.sort_unstable();
+    let told = [
+        "allow_once",
+        "bot",
+        "channel",
+        "chat",
+        "made_at",
+        "platform",
+        "state",
+    ];
+    assert_eq!(members, told);
+}
+
+/// A person with more chats than one page holds is told of every one of
+/// them, page after page in one order, however each stands: none is left
+/// out and none is said twice.
+#[tokio::test]
+async fn a_person_with_many_chats_is_told_of_every_one_page_after_page() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    // The first is paired, and stays so. Each code after it ends the one
+    // before: all of those have ended but the last, which waits.
+    let (paired, code) = home.pairs(&me).await;
+    home.redeems(&code).await.unwrap();
+    let mut asked_for = vec![paired];
+    for number in 0..260 {
+        // As many as a person asks for in a minute, and then the next.
+        if number % 30 == 0 {
+            home.clock.advance_ms(MINUTE_MS);
+        }
+        asked_for.push(home.pairs(&me).await.0);
+    }
+    let (mut listed, mut after, mut pages) = (Vec::new(), None, Vec::new());
+    loop {
+        let page = answer(home.chats_after(&me, after.as_ref()).await)["channels"].take();
+        let chats = page["channels"].as_array().unwrap().clone();
+        pages.push(chats.len());
+        after = chats.last().map(|last| last["channel"].clone());
+        listed.extend(chats);
+        if page["more"] == json!(false) {
+            break;
+        }
+    }
+    assert_eq!(pages, [100, 100, 61]);
+    let ids = |listed: &[Value]| -> Vec<String> {
+        let id = |chat: &Value| chat["channel"].as_str().unwrap().to_owned();
+        listed.iter().map(id).collect()
+    };
+    let mut every: Vec<_> = asked_for.iter().map(ToString::to_string).collect();
+    every.sort_unstable();
+    assert_eq!(ids(&listed), every);
+    let standing = |state: &str| {
+        let stands = |chat: &&Value| chat["state"] == json!(state);
+        ids(&listed.iter().filter(stands).cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(standing("active"), [paired.to_string()]);
+    assert_eq!(standing("suspended"), [asked_for[260].to_string()]);
+    assert_eq!(standing("revoked").len(), 259);
+    // Past the last of them there is nothing more.
+    let past = answer(home.chats_after(&me, after.as_ref()).await);
+    assert_eq!(
+        past,
+        json!({ "channels": { "channels": [], "more": false } })
+    );
 }

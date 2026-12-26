@@ -86,7 +86,7 @@ pub(super) fn bob_and_device() -> Account {
 }
 
 /// A home whose directory has Alice, and Bob with his device.
-fn home_of_both() -> Home {
+pub(super) fn home_of_both() -> Home {
     let directory = Directory::holding(&[&alice(), &bob_and_device()]);
     home_with(None, directory, &[])
 }
@@ -315,7 +315,7 @@ impl Home {
     }
 
     /// Bob, whom `admin` invited, signed in.
-    async fn bob_comes(&self, admin: &Caller) -> Caller {
+    pub(super) async fn bob_comes(&self, admin: &Caller) -> Caller {
         let code = self.invites_bob(admin).await;
         let people = self.sanctum.people();
         let asked = people.challenge(ORIGIN).await.unwrap();
@@ -1344,12 +1344,14 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     let client = certificate_of(&let_in).terms().client_id.clone();
     assert!(home.renews(&alice, ORIGIN, &client).await.is_ok());
 
-    // What is declared to take a device on waits for room, though this
-    // answer would refuse one: the device waits, and has nothing here
-    // while it does.
-    let refusing = home.settles(&bob_here, &bob, "refuse").await;
-    assert_eq!(why(refusing), no_room);
+    // A device that waits is refused there: that only takes away.
     assert!(matches!(devices.settled(&waits).await, Ok(None)));
+    let refused = answer(home.settles(&bob_here, &bob, "refuse").await);
+    assert_eq!(
+        refused,
+        json!({ "refused": { "device": bob.device_kid() } })
+    );
+    not_let_in(&why_not(devices.settled(&waits).await));
     answer(home.lock(&device, &unlocked.lock).await);
     assert!(!home.acts(&unlocked.caller).await);
     home.removes_device(&me, &alice).await;
@@ -1357,6 +1359,45 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     let args = raw(json!({}));
     answer(call!(home, &me, SessionEnd, SessionHandlers::end, args));
     assert!(!home.acts(&me).await);
+}
+
+/// A call that a home with no room left refuses holds no key of its
+/// caller's. Made again as it was once there is room, under the same key, it
+/// is done: the device that was not let in then is let in now.
+#[tokio::test]
+async fn a_device_refused_for_want_of_room_is_let_in_by_the_same_call_once_there_is_room() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    let bob = bob_and_device();
+    let bob_here = home.bob_comes(&me).await;
+    let waits = home.waits(&bob).await;
+    let since = testing::decided(&home.sanctum).await.len();
+    let admits = async || {
+        let args = json!({ "device": bob.device_kid(), "verdict": "admit" });
+        call!(
+            home,
+            &bob_here,
+            PairingSettle,
+            PairingHandlers::settle / settle_repeat,
+            keyed("k1", args)
+        )
+    };
+    home.has_room(false);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    assert_eq!(why(admits().await), no_room);
+    let devices = home.sanctum.devices();
+    assert!(matches!(devices.settled(&waits).await, Ok(None)));
+    // It was never let through, and nothing of its key is kept.
+    let written = testing::decided(&home.sanctum).await.split_off(since);
+    let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
+    assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
+
+    home.has_room(true);
+    let admitted = json!({ "admitted": { "device": bob.device_kid() } });
+    assert_eq!(answer(admits().await), admitted);
+    assert!(devices.settled(&waits).await.unwrap().is_some());
+    // Now the key is that call's, and it is answered as it was.
+    assert_eq!(answer(admits().await), admitted);
 }
 
 #[tokio::test]

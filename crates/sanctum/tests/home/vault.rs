@@ -445,27 +445,110 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     assert_eq!(refused(sent), "no_credential_fits");
 }
 
-/// A home without room changes no credential: what an operation may do
-/// there is its declaration's to say, and a change of a credential is
-/// declared as one that may take more on. Ending one is taken there.
+/// A home without room narrows where a credential may be sent, which only
+/// takes away, and ends one. It gives none a new name and offers none
+/// first, whatever the same call narrows.
 #[tokio::test]
-async fn a_depleted_home_changes_no_credential_and_ends_one() {
+async fn a_depleted_home_narrows_a_credential_and_ends_one_and_changes_nothing_else() {
     let home = home();
     let me = home.alice().await;
     home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
+    let asked = home.teller.asked().len();
     home.depletes();
     let to = || to_paths(&["/v1/chat"]);
     let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    // Nor does it take a call that names where it may be sent and narrows
+    // nothing: as wide as it was, wider, another's, and nothing at all.
+    let wider = json!({ "entry": KEY, "destination": to_paths(&["/v1", "/v2"]) });
     for change in [
         json!({ "entry": KEY, "name": "Work", "destination": to() }),
+        json!({ "entry": KEY, "default": true, "destination": to() }),
         json!({ "entry": KEY, "name": "Work" }),
-        json!({ "entry": KEY, "destination": to() }),
+        json!({ "entry": KEY, "default": true }),
+        json!({ "entry": KEY, "destination": to_paths(&["/v1"]) }),
+        json!({ "entry": KEY, "destination": to_paths(&[]) }),
+        json!({ "entry": BOT, "destination": to() }),
+        json!({ "entry": KEY }),
+        wider.clone(),
     ] {
         assert_eq!(why(home.update(&me, change).await), no_room);
     }
     let known = home.known(&me, KEY).await.1.unwrap();
     assert_eq!((known.revision, known.name.as_str()), (1, "OpenAI"));
+    // One that would widen it holds no key for having been refused there:
+    // made again where there is room, it is refused for what it asks.
+    let since = testing::decided(&home.sanctum).await.len();
+    let widens = async || {
+        let first = home.sanctum.clone();
+        let gate = home.sanctum.gate();
+        gate.answer::<VaultUpdate>(
+            &me,
+            keyed("k1", wider.clone()),
+            move |call| Box::pin(async move { VaultHandlers::update(&*first, call).await }),
+            sanctum::unrepeatable,
+        )
+        .await
+    };
+    assert_eq!(why(widens().await), no_room);
+    let written = testing::decided(&home.sanctum).await.split_off(since);
+    let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
+    assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
+    home.has_room(true);
+    let widened = at(Class::Forbidden, "binding_widened", Stage::Handler);
+    assert_eq!(why(widens().await), widened);
+    home.depletes();
+    // Nothing was asked of the teller for what was refused.
+    assert_eq!(home.teller.asked().len(), asked);
+    home.seals();
+    let narrowed = json!({ "entry": KEY, "destination": to() });
+    let updated = json!({ "updated": { "entry": KEY, "revision": 2 } });
+    assert_eq!(answer(home.update(&me, narrowed).await), updated);
+    let known = home.known(&me, KEY).await.1.unwrap();
+    assert_eq!((known.revision, known.name.as_str()), (2, "OpenAI"));
     answer(home.revoke(&me, KEY).await);
+}
+
+/// A credential that a restore suspended is narrowed on a depleted home as
+/// one that is live is, and waits for its person all the same. One that
+/// ended is not, and nothing else is changed of either.
+#[tokio::test]
+async fn a_depleted_home_narrows_a_suspended_credential_and_none_that_ended() {
+    let home = home();
+    let me = home.alice().await;
+    let suspended = VaultEntry {
+        live: false,
+        ..lendable("Work", BOT, 3)
+    };
+    home.keeps_key(&me, suspended).await;
+    home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
+    answer(home.revoke(&me, KEY).await);
+    let asked = home.teller.asked().len();
+    home.depletes();
+    let to = || to_paths(&["/v1/chat"]);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    for change in [
+        json!({ "entry": BOT, "destination": to_paths(&["/v1"]) }),
+        json!({ "entry": BOT, "destination": to_paths(&["/v1", "/v2"]) }),
+        json!({ "entry": BOT, "name": "Mine", "destination": to() }),
+        json!({ "entry": BOT, "default": true, "destination": to() }),
+        json!({ "entry": KEY, "destination": to() }),
+    ] {
+        assert_eq!(why(home.update(&me, change).await), no_room);
+    }
+    assert_eq!(home.teller.asked().len(), asked);
+    home.seals();
+    let narrowed = json!({ "entry": BOT, "destination": to() });
+    let updated = json!({ "updated": { "entry": BOT, "revision": 4 } });
+    assert_eq!(answer(home.update(&me, narrowed).await), updated);
+    let now = home.whole(&me, BOT).await;
+    let said = [
+        &now["state"],
+        &now["revision"],
+        &now["name"],
+        &now["destination"],
+    ];
+    let expected = [json!("suspended"), json!(4), json!("Work"), to()];
+    assert_eq!(said.map(Value::clone), expected);
 }
 
 /// A credential that ended gives its name back, to a new one and to one that

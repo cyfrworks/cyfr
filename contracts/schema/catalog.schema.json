@@ -104,7 +104,7 @@
         "requestable": { "type": "boolean", "default": false },
         "fresh": { "$ref": "#/$defs/Fresh" },
         "replay": { "enum": ["safe", "keyed", "never"] },
-        "reduces_authority": { "enum": [true, false, "by_card"], "default": false },
+        "reduces_authority": { "enum": [true, false, "by_card", "by_arguments"], "default": false },
         "recorded": { "type": "boolean", "default": true },
         "cli": { "type": "boolean", "default": false },
         "mcp": { "type": "boolean", "default": false },
