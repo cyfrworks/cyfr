@@ -552,6 +552,9 @@ arca::statements! { OpusTables;
     UNWRITTEN_ENDS = query "SELECT s.session_id, a.ended FROM own_opus_sessions s
         JOIN opus_attached a ON a.session_id = s.session_id
         WHERE a.ended IS NOT NULL AND a.written = 0 ORDER BY s.session_id";
+    // The end of one session, where only the home's list says it.
+    FIRST_SESSION_END = query "SELECT a.session_id, a.ended FROM opus_attached a
+        WHERE a.session_id = :session_id AND a.ended IS NOT NULL AND a.written = 0";
     WRITTEN_END = update opus_attached set "written = 1" where "session_id = :session_id";
 
     ADD_FOLDER = insert opus_folders (folder_id, athanor_id);

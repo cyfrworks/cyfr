@@ -161,8 +161,8 @@ pub(crate) fn holds(
 }
 
 /// Ends the session `id` in its athanor's rows, and owes its end to whoever
-/// waits for it and its process's to the service. The first end stands:
-/// false when it had ended.
+/// waits for it and its process's to the service. The first end stands, one
+/// that only the home's own list has too: false when it had ended.
 pub(super) fn settle(
     held: &Arc<Held>,
     tx: &WriteTx<'_>,
@@ -170,13 +170,19 @@ pub(super) fn settle(
     id: RunId,
     over: &Over,
 ) -> Result<bool, Refusal> {
+    let first = rows::first_end(rows, id)?;
+    let over = first.as_ref().unwrap_or(over);
     if !rows::end(rows, id, over)? {
         return Ok(false);
     }
-    rows::end_attached(rows, id, over, true)?;
+    if first.is_some() {
+        rows::written_end(rows, id)?;
+    } else {
+        rows::end_attached(rows, id, over, true)?;
+    }
     ended(rows, id)?;
     goes(held, tx, id, over);
-    Ok(true)
+    Ok(first.is_none())
 }
 
 /// Owes the end of `id` to whoever waits for it. The last session of its
@@ -622,4 +628,71 @@ fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, way: Way) -> Result<(),
         rows::drop_session(rows, old.id)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sanctum::testing::people;
+
+    use super::*;
+    use crate::triggers::tests::Home;
+
+    /// Its person was let in no more as it ended, so only the home's own list
+    /// says how. Whoever ends it once they are back writes that end down, and
+    /// it is owed once.
+    #[tokio::test]
+    async fn a_session_has_the_end_it_came_to_first() {
+        let home = Home::open().await;
+        let (id, athanor) = (RunId::mint(1, [1; 10]), home.athanor());
+        let held = Arc::<Held>::default();
+        let definition =
+            json!({ "command": "shell", "environment": [], "folder": { "scratch": {} } });
+        let program = Program {
+            name: "shell".to_owned(),
+            server: "prg_1".to_owned(),
+            way: Way::Brain,
+            definition: serde_json::from_value(definition).unwrap(),
+            revision: 1,
+            epoch: 1,
+            folder: None,
+            shown: None,
+            faults: Faults::default(),
+        };
+        let ends = home.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            rows::add_program(&rows, &program, &None)?;
+            let new = Opens {
+                id,
+                person: people().seated[0],
+                standing: None,
+                program: &program,
+                way: program.way,
+                call_key: None,
+                opening: 1,
+                process_key: "one",
+            };
+            rows::add_session(&rows, &new)?;
+            assert!(rows::end_attached(
+                &rows,
+                id,
+                &Over::exited(Some(3)),
+                false
+            )?);
+            for _ in 0..2 {
+                assert!(
+                    !settle(&held, tx, &rows, id, &Over::CLOSED)?,
+                    "it had ended"
+                );
+            }
+            assert!(
+                rows::attached(&rows, id)?.is_none(),
+                "nothing is owed for it"
+            );
+            let ended = rows::session(&rows, id)?.unwrap().reason;
+            let program = rows::program_of(&rows, &program.server)?.unwrap();
+            Ok::<_, Refusal>((ended, program.faults.count))
+        });
+        let as_it_was = (Some(Over::exited(Some(3))), 1);
+        assert_eq!(ends.await.unwrap(), as_it_was);
+    }
 }
