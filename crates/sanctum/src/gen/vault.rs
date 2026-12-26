@@ -487,10 +487,16 @@ pub mod vault {
     pub enum CredentialKind {
         #[serde(rename = "api_key")]
         ApiKey,
-        #[serde(rename = "chat")]
-        Chat,
+        #[serde(rename = "bundle")]
+        Bundle,
+        #[serde(rename = "oauth_client")]
+        OauthClient,
         #[serde(rename = "registry")]
         Registry,
+        #[serde(rename = "chat")]
+        Chat,
+        #[serde(rename = "signing")]
+        Signing,
     }
     ::prima::name_only!(CredentialKind);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -547,12 +553,18 @@ pub mod vault {
     pub enum EntryKind {
         #[serde(rename = "api_key")]
         ApiKey,
-        #[serde(rename = "chat")]
-        Chat,
-        #[serde(rename = "registry")]
-        Registry,
+        #[serde(rename = "bundle")]
+        Bundle,
         #[serde(rename = "oauth")]
         Oauth,
+        #[serde(rename = "oauth_client")]
+        OauthClient,
+        #[serde(rename = "registry")]
+        Registry,
+        #[serde(rename = "chat")]
+        Chat,
+        #[serde(rename = "signing")]
+        Signing,
     }
     ::prima::name_only!(EntryKind);
     #[derive(

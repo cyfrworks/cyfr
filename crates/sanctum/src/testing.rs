@@ -53,7 +53,7 @@ use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::tables::Rows;
 
-use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
+use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
 
 mod account;
 mod cards;
@@ -72,6 +72,8 @@ pub use threads::{
     KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
 };
 
+pub use shares::{lend, let_in, resident, seat, unseat};
+pub use vault::store;
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -188,9 +190,10 @@ struct Taken {
     standings: BTreeMap<StandingId, standings::Stood>,
     /// The keys a test tells of, each by the hash of its token.
     keys: Vec<(Digest, StandingId)>,
-    /// The shares a test made, each with its owner and whom it is shared
-    /// with.
-    shares: BTreeMap<ShareId, (PersonId, BTreeSet<PersonId>)>,
+    /// The shares a test made.
+    shares: BTreeMap<ShareId, shares::Lent>,
+    /// The credentials a test keeps, each with its owner.
+    vault: BTreeMap<EntryId, (PersonId, VaultEntry)>,
 }
 
 impl Rights {
@@ -213,20 +216,6 @@ impl Rights {
     /// ended.
     pub fn seat_again(&self, person: PersonId, thread: SharedThreadId) {
         lock(&self.0).threads.seat(person, thread);
-    }
-
-    /// Has `owner` share `share` with each of `with`: `Shares::enter` lets
-    /// them into the owner's athanor by it, and nobody else.
-    pub fn share(&self, share: ShareId, owner: PersonId, with: impl IntoIterator<Item = PersonId>) {
-        let mut taken = lock(&self.0);
-        taken
-            .shares
-            .insert(share, (owner, with.into_iter().collect()));
-    }
-
-    /// `share` is revoked.
-    pub fn end_share(&self, share: ShareId) {
-        lock(&self.0).shares.remove(&share);
     }
 
     fn opened(&self, person: PersonId, thread: Option<SharedThreadId>) -> Token {

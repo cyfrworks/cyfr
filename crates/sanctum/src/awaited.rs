@@ -84,6 +84,10 @@ mod tests {
                 "key.revoke",
                 "settings.get",
                 "settings.update",
+                "share.audience",
+                "share.create",
+                "share.list",
+                "share.revoke",
                 "shared_thread.add",
                 "shared_thread.create",
                 "shared_thread.pair",
@@ -92,7 +96,9 @@ mod tests {
                 "shared_thread.update",
                 "system.settle",
                 "vault.intake",
-                "vault.put"
+                "vault.list",
+                "vault.put",
+                "vault.revoke",
             ]
         );
     }
