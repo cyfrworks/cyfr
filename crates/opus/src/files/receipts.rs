@@ -48,8 +48,8 @@ const PATH_TOO_LONG: Refusal = Refusal::new(
     Reason::new("file_path_too_long"),
     "One of these files would have too long a path there. Take them into another folder.",
 );
-/// Nobody has a claim that has run out, and somebody else may have one: they
-/// are putting the file in its place, or have.
+/// Whoever says it has no claim, or one that has run out. Someone else may be
+/// putting the file in its place, or has.
 pub(super) const NOT_YOURS: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("receipt_claimed"),
