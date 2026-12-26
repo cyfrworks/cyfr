@@ -7,14 +7,16 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, Store};
+use arca::{Lane, Quota, Store};
 use compendium::Runnable;
 use prima::json::object;
 use prima::task::BoxFuture;
 use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeSet};
 use tokio::sync::Semaphore;
 
-use crate::host::storage::{By, Found, Tree};
+use crate::core::storage::Act;
+use crate::files::run::Kept;
+use crate::host::storage::{By, Found, Room, Tree};
 use crate::host::tools::Declares;
 use crate::runs::NewRun;
 use crate::{Opus, Origin};
@@ -148,12 +150,24 @@ impl Tree for Papers {
         })
     }
 
+    /// Nobody pays for a test's files.
+    fn room<'a>(
+        &'a self,
+        _by: &'a By,
+        _path: &'a str,
+        _act: Act,
+        _bytes: u64,
+    ) -> BoxFuture<'a, Result<Room, Refusal>> {
+        Box::pin(async { Ok(Room::default()) })
+    }
+
     fn write<'a>(
         &'a self,
         by: &'a By,
         path: &'a str,
         bytes: Vec<u8>,
         drew_on: &'a ScopeSet,
+        _room: Room,
     ) -> BoxFuture<'a, Result<(), Refusal>> {
         let drew_on = drew_on.clone();
         self.perform(by, ("write", path), move |shelf, at| {
@@ -167,6 +181,7 @@ impl Tree for Papers {
         path: &'a str,
         bytes: Vec<u8>,
         drew_on: &'a ScopeSet,
+        _room: Room,
     ) -> BoxFuture<'a, Result<(), Refusal>> {
         let drew_on = drew_on.clone();
         self.perform(by, ("append", path), move |shelf, at| {
@@ -212,6 +227,21 @@ impl Tree for Papers {
             };
             shelf.keys().any(there)
         })
+    }
+}
+
+/// The same Opus, whose people store as much as `quota` says, also what their
+/// runs do.
+pub fn held_to(opus: &Opus, quota: Arc<dyn Quota>) -> Opus {
+    let blobs = opus.sanctum.store().blobs(quota);
+    let tree = Kept {
+        sanctum: opus.sanctum.clone(),
+        blobs: blobs.clone(),
+    };
+    Opus {
+        blobs,
+        tree: Arc::new(tree),
+        ..opus.clone()
     }
 }
 

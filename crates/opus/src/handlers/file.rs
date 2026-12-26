@@ -7,6 +7,7 @@ use sanctum::{Admitted, Repeat};
 
 use crate::Opus;
 use crate::core::files::OfferState;
+use crate::files::asks::Came;
 use crate::files::offers::{Made, Offer, Offering};
 use crate::files::receipts::Landed;
 use crate::files::tree::{Entry, Held, Stands, Wrote};
@@ -173,8 +174,10 @@ impl FileHandlers for Opus {
         call: Admitted<FileDelete>,
     ) -> BoxFuture<'_, Result<FileDeleteAnswer, Refusal>> {
         Box::pin(async move {
-            let files = self.files().delete(call).await?;
-            Ok(FileDeleteAnswer::Deleted { files })
+            Ok(match self.files().delete(call).await? {
+                Came::Done(files) => FileDeleteAnswer::Deleted { files },
+                Came::Asked(card) => FileDeleteAnswer::Asked { card },
+            })
         })
     }
 
@@ -193,8 +196,10 @@ impl FileHandlers for Opus {
     fn r#move(&self, call: Admitted<FileMove>) -> BoxFuture<'_, Result<FileMoveAnswer, Refusal>> {
         Box::pin(async move {
             let to = call.args().to.clone();
-            let files = self.files().r#move(call).await?;
-            Ok(FileMoveAnswer::Moved { to, files })
+            Ok(match self.files().r#move(call).await? {
+                Came::Done(files) => FileMoveAnswer::Moved { to, files },
+                Came::Asked(card) => FileMoveAnswer::Asked { card },
+            })
         })
     }
 
@@ -255,7 +260,10 @@ impl FileHandlers for Opus {
                 Content::Text(text) => text.clone().into_bytes(),
                 Content::Base64(text) => b64::decode(text).ok_or(NOT_BASE64)?,
             };
-            Ok(self.files().write(call, given).await?.into())
+            Ok(match self.files().write(call, given).await? {
+                Came::Done(wrote) => wrote.into(),
+                Came::Asked(card) => FileWriteAnswer::Asked { card },
+            })
         })
     }
 }

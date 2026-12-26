@@ -3,11 +3,27 @@
 
 //! The files a run reaches, and those it does not.
 
-use prima::{Reason, Refusal, ScopeId, ScopeSet, SharedThreadId, b64};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use arca::Quota;
+use arca::testkit::{by_hand, read_by_hand};
+use opus::Origin;
+use opus::ops::{FileHandlers, FileWrite};
+use opus::testkit::starts;
+use prima::limits::CapacityCeiling;
+use prima::task::BoxFuture;
+use prima::{AthanorId, Reason, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, b64};
+use sanctum::ops::{SystemHandlers, SystemSettle};
+use sanctum::testing::card_state;
+use sanctum::{Caller, RawCall};
+use serde_json::value::to_raw_value;
 
 use super::children::guest;
+use super::questions::left;
 use super::*;
-use crate::support::Served;
+use crate::support::{Folder, Served};
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -15,11 +31,15 @@ const KEEPER: &str = "r:local.keeper";
 /// under `data/notes/` and to one file beside it.
 async fn keeper(lines: Vec<LineAnswer>, actions: &[&str]) -> (Home, Worker) {
     let (home, worker) = home(lines, FakeCustody::default()).await;
+    holds_keeper(&home, actions).await;
+    (home, worker)
+}
+
+async fn holds_keeper(home: &Home, actions: &[&str]) {
     let storage = json!({ "paths": ["data/notes/", "data/one.txt"], "actions": actions });
     let limits = json!({ "max_request_size": 64, "max_response_size": 128 });
     let declares = json!({ "caps": { "limits": limits, "storage": storage } });
     home.holds_reagent("keeper", declares).await;
-    (home, worker)
 }
 
 const ALL: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
@@ -382,4 +402,308 @@ async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() 
         let expected = ScopeSet::from_iter([own, studio]);
         assert_eq!(read().await, expected, "{action} {path}");
     }
+}
+
+/// A home in `folder` that decides by its own rows, and whose person holds
+/// the same reagent, which reaches the files the home keeps.
+async fn live_keeper(folder: &Path) -> (Home, Worker, Caller) {
+    let worker = Worker::serve().await;
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let (home, browser) = Home::within(folder, &worker.url, hosts, custody).await;
+    let is_new = read_by_hand(folder, "SELECT 1 FROM opus_runs").is_empty();
+    if is_new {
+        holds_keeper(&home, &ALL).await;
+    }
+    (home.on_its_own_files(), worker, browser)
+}
+
+/// A run of it that its person began, attached.
+async fn begins(home: &Home, worker: &mut Worker, browser: &Caller) -> (RunId, Runner) {
+    let run = home.start_as(browser, None, KEEPER, "api#go", json!({}));
+    let run = run.await.unwrap();
+    (run, attaches(home, worker).await)
+}
+
+/// The runner of the run that was just begun.
+async fn attaches(home: &Home, worker: &mut Worker) -> Runner {
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+    runner
+}
+
+/// `browser` answers a card that waits, or is told why not.
+async fn says(home: &Home, browser: &Caller, card: CardId, verdict: &str) -> Result<(), String> {
+    let args = json!({ "card": card, "revision": 0, "verdict": verdict });
+    let sanctum = home.sanctum.clone();
+    let settled = home.sanctum.gate().answer::<SystemSettle>(
+        browser,
+        RawCall::new(to_raw_value(&args).unwrap().into()),
+        |call| Box::pin(async move { SystemHandlers::settle(&*sanctum, call).await }),
+        sanctum::unrepeatable,
+    );
+    let refused = settled.await.map(drop);
+    refused.map_err(|why| why.refusal().reason.as_str().to_owned())
+}
+
+/// The card that `run` waits at once `args` were asked for.
+async fn asks(home: &Home, run: RunId, runner: &mut Runner, args: &str) -> CardId {
+    let asked = runner.call(Callback::Storage, args).await;
+    assert_eq!(asked.refused().0, "asked", "{args}");
+    match home.run(run).await.unwrap().state {
+        RunState::Parked(card) => card,
+        state => panic!("{state:?}: nobody was asked"),
+    }
+}
+
+/// It says yes to `card`, and Opus hears of it.
+async fn allows(home: &Home, browser: &Caller, card: CardId, verdict: &str) {
+    says(home, browser, card, verdict).await.unwrap();
+    home.settle(card, true).await;
+}
+
+/// What a reagent deletes is gone, so its person is asked each time, also
+/// where they allowed it everything else there. An answer that lets it
+/// delete for good, however one came to stand, lets nothing on.
+#[tokio::test]
+async fn a_delete_is_asked_about_each_time_whatever_stands() {
+    let folder = Folder::new();
+    let path = "data/notes/a.md";
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let card = asks(&home, run, &mut runner, &brings(1, "write", path, b"one")).await;
+    allows(&home, &browser, card, "allow_always").await;
+    for write in [
+        brings(1, "write", path, b"one"),
+        brings(2, "append", path, b"!"),
+    ] {
+        runner.call(Callback::Storage, &write).await.ok();
+    }
+    let card = asks(&home, run, &mut runner, &act(3, "delete", path)).await;
+    let for_good = says(&home, &browser, card, "allow_always").await;
+    assert_eq!(for_good, Err("asked_each_time".to_owned()));
+    allows(&home, &browser, card, "allow_once").await;
+    let deleted = json!({ "deleted": true, "path": path });
+    let done = runner
+        .call(Callback::Storage, &act(3, "delete", path))
+        .await;
+    assert_eq!(done.ok(), json_of(deleted.clone()));
+    let again = brings(4, "write", path, b"two");
+    runner.call(Callback::Storage, &again).await.ok();
+    let card = asks(&home, run, &mut runner, &act(5, "delete", path)).await;
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    let denied = runner
+        .call(Callback::Storage, &act(5, "delete", path))
+        .await;
+    assert_eq!(denied.refused().0, "line_denied");
+
+    home.closes().await;
+    by_hand(
+        &folder,
+        "INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, named, about)
+         SELECT answer_id || 'd', athanor_id, caller, replace(line, ':write:', ':delete:'), kind,
+             verdict, named, about FROM sanctum_answers",
+    );
+    let stand = "SELECT line FROM sanctum_answers ORDER BY line";
+    let stand = || -> Vec<String> {
+        let lines = read_by_hand(&folder, stand).into_iter().flatten();
+        lines.map(|(_, line)| line).collect()
+    };
+    let written = "storage:write:data/notes/";
+    assert_eq!(stand(), ["storage:delete:data/notes/", written]);
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let write = brings(1, "write", "data/notes/b.md", b"b");
+    runner.call(Callback::Storage, &write).await.ok();
+    let card = asks(&home, run, &mut runner, &act(2, "delete", path)).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let done = runner
+        .call(Callback::Storage, &act(2, "delete", path))
+        .await;
+    assert_eq!(done.ok(), json_of(deleted));
+    home.closes().await;
+    assert_eq!(stand(), [written]);
+}
+
+/// A delete that nobody is there to answer for is left for its person, and
+/// ends the run that asked. What they say of it later deletes nothing.
+#[tokio::test]
+async fn a_delete_of_a_run_nobody_watches_is_left_and_ends_it() {
+    let folder = Folder::new();
+    let path = "data/notes/a.md";
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    puts(&home, &browser, path, "kept").await;
+    let run = starts(
+        &home.opus,
+        (home.me, home.athanor),
+        Origin::Schedule,
+        (KEEPER, "api#go"),
+    );
+    let run = run.await.unwrap();
+    let mut runner = attaches(&home, &mut worker).await;
+    let delete = act(1, "delete", path);
+    let asked = runner.call(Callback::Storage, &delete).await;
+    assert_eq!(asked.refused().0, "asked");
+    let lapsed = RunState::Ended(RunEnd::Lapsed);
+    assert_eq!(home.run(run).await.unwrap().state, lapsed);
+    let card = left(&home, &browser).await;
+    assert_eq!(card_state(&home.sanctum, card.card).await, "left");
+    answers(&home, &browser, (card.card, card.revision), "allow_once").await;
+    assert_eq!(
+        runner.call(Callback::Storage, &delete).await.refused().0,
+        "ended"
+    );
+    // It is there still, and the next run asks for itself.
+    let (run, mut next) = begins(&home, &mut worker, &browser).await;
+    let another = asks(&home, run, &mut next, &delete).await;
+    assert_ne!(another, card.card);
+    assert!(!read_by_hand(&folder, "SELECT 1 FROM opus_files").is_empty());
+}
+
+/// How much there is room for beside what a home's person stores as it is
+/// made, and how often it was asked for.
+#[derive(Default)]
+struct Room {
+    has: AtomicU64,
+    more: AtomicU64,
+    asked: AtomicU32,
+}
+
+impl Room {
+    /// None is left in `home`.
+    async fn of(home: &Home) -> Arc<Self> {
+        const ALL: u64 = 1 << 40;
+        let room = Arc::new(Self::default());
+        room.is(ALL);
+        let (mut fits, mut over) = (0, ALL + 1);
+        while over - fits > 1 {
+            let tried = (fits + over) / 2;
+            match room.fits(home, tried).await {
+                true => fits = tried,
+                false => over = tried,
+            }
+        }
+        room.has.store(ALL - fits, Ordering::Relaxed);
+        room.is(0);
+        room
+    }
+
+    fn is(&self, more: u64) {
+        self.more.store(more, Ordering::Relaxed);
+    }
+
+    async fn fits(self: &Arc<Self>, home: &Home, bytes: u64) -> bool {
+        let blobs = home.sanctum.store().blobs(self.clone());
+        blobs.charge(home.athanor, bytes).await.is_ok()
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
+impl Quota for Room {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let most = self.has.load(Ordering::Relaxed) + self.more.load(Ordering::Relaxed);
+        Box::pin(async move { Ok(CapacityCeiling::At(most)) })
+    }
+}
+
+/// Its person writes a file of theirs.
+async fn puts(home: &Home, browser: &Caller, path: &str, text: &str) {
+    let args = json!({ "path": path, "content": { "text": text } });
+    let opus = home.opus.clone();
+    let wrote = home.sanctum.gate().answer::<FileWrite>(
+        browser,
+        RawCall::new(to_raw_value(&args).unwrap().into()),
+        |call| Box::pin(async move { FileHandlers::write(&*opus, call).await }),
+        sanctum::unrepeatable,
+    );
+    assert!(wrote.await.unwrap().get().contains("written"));
+}
+
+/// Nobody is asked about what there is no room for, so that nobody says yes
+/// to it. The guest is told so, and its number is nobody's still: with less
+/// it is another question, and with room it is the same.
+#[tokio::test]
+async fn what_there_is_no_room_for_is_asked_of_nobody_and_uses_no_yes_up() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let room = Room::of(&home).await;
+    let home = home.held_to(room.clone());
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let path = "data/one.txt";
+    let full = async |runner: &mut Runner, more: u64, args: &str| {
+        room.is(more);
+        let refused = runner.call(Callback::Storage, args).await;
+        assert_eq!(guest(refused), "storage_quota_exceeded", "{args}");
+        assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    };
+    // While a card waits all there is room for is anyone's.
+    let is_free = async |bytes: u64| {
+        assert!(room.fits(&home, bytes).await && !room.fits(&home, bytes + 1).await);
+    };
+    let writes = brings(1, "write", path, &[7; 64]);
+    full(&mut runner, 63, &writes).await;
+    full(&mut runner, 9, &brings(1, "write", path, &[7; 10])).await;
+    full(&mut runner, 9, &brings(1, "append", path, &[7; 10])).await;
+    let cards = || read_by_hand(&folder, "SELECT 1 FROM sanctum_cards").len();
+    assert_eq!(cards(), 0);
+
+    room.is(64);
+    let card = asks(&home, run, &mut runner, &writes).await;
+    is_free(64).await;
+    // Its card waits, whatever room there is by now.
+    room.is(63);
+    let waits = runner.call(Callback::Storage, &writes).await;
+    assert_eq!(waits.refused().0, "asked");
+    allows(&home, &browser, card, "allow_once").await;
+    for _ in 0..2 {
+        full(&mut runner, 63, &writes).await;
+    }
+    room.is(64);
+    let before = room.asked();
+    runner.call(Callback::Storage, &writes).await.ok();
+    assert_eq!(room.asked(), before + 1, "it is written in the room it had");
+    room.is(0);
+    let spent = runner.call(Callback::Storage, &writes).await;
+    assert_eq!(spent.refused().0, "spent");
+
+    // What goes behind a file is charged for with what the file has.
+    let appends = brings(2, "append", path, &[8; 6]);
+    full(&mut runner, 64 + 69, &appends).await;
+    room.is(64 + 70);
+    let card = asks(&home, run, &mut runner, &appends).await;
+    is_free(70).await;
+    allows(&home, &browser, card, "allow_once").await;
+    runner.call(Callback::Storage, &appends).await.ok();
+    assert_eq!(cards(), 2);
+}
+
+/// What could not be written wherever anyone allowed it is told as that, and
+/// nobody is asked.
+#[tokio::test]
+async fn what_cannot_be_written_is_asked_of_nobody() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    puts(&home, &browser, "data/one.txt/in", "a folder").await;
+    puts(&home, &browser, "data/notes/a.md", "a file").await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let long = format!("data/notes/{}", "n".repeat(300));
+    for (path, kind) in [
+        ("data/one.txt", "storage_conflict"),
+        ("data/notes/a.md/b.md", "storage_conflict"),
+        (long.as_str(), "invalid_request"),
+    ] {
+        for act in ["write", "append"] {
+            let refused = runner
+                .call(Callback::Storage, &brings(1, act, path, b"x"))
+                .await;
+            assert_eq!(guest(refused), kind, "{path}");
+        }
+    }
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    assert!(read_by_hand(&folder, "SELECT 1 FROM sanctum_cards").is_empty());
 }
