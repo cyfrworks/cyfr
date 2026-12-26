@@ -21,7 +21,7 @@ use super::rows::{self, Program, Session};
 use super::sessions::{Enter, Wants, entering, over, settle};
 use super::{NO_SESSION, Programs};
 use crate::Opus;
-use crate::core::session::{Act, Over, State};
+use crate::core::session::{Over, State};
 use crate::locus::backends::MAX_CHUNK_BYTES;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Asked as Answer;
@@ -146,7 +146,7 @@ impl Programs<'_> {
     ) -> Result<Arc<Live>, Refusal> {
         let id = RunId::parse(session).map_err(|_| NO_SESSION)?;
         let of = terminal_of(program);
-        self.opus.admits(id, Act::Speak, None, enter, of).await
+        self.opus.admits(id, None, enter, of).await
     }
 
     /// Ends the terminal `id` of `program`. One that ended is closed.

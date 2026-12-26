@@ -62,12 +62,13 @@ arca::statements! { OpusTables;
     // --- Runs ---
 
     // An open attempt, or one that ended of late, by its run's id alone.
-    LIVE = query "SELECT l.athanor_id, l.person_id, l.standing_id, l.generation, l.opening, l.runner,
-        l.claim_until, l.lease_until, l.ended, l.closed_digest, l.closed_answer
+    LIVE = query "SELECT l.person_id, l.standing_id, l.generation, l.opening, l.runner,
+        l.claim_until, l.lease_until, l.deadline, l.ended, l.closed_digest, l.closed_answer
         FROM opus_live l WHERE l.run_id = :run_id";
     ADD_LIVE = insert opus_live (run_id, athanor_id, person_id, standing_id, generation, opening,
-        runner, claim_until, lease_until, settling, ended, refusal, written, closed_digest,
+        runner, claim_until, lease_until, deadline, settling, ended, refusal, written, closed_digest,
         closed_answer, kill_owed, kept_until);
+    GIVE_OUT = update opus_live set "deadline = :deadline" where "run_id = :run_id AND ended IS NULL";
     CLAIM = update opus_live set "runner = :runner, lease_until = :lease_until"
         where "run_id = :run_id AND ended IS NULL AND runner IS NULL";
     RENEW = update opus_live set "lease_until = :lease_until"
@@ -99,19 +100,20 @@ arca::statements! { OpusTables;
 
     // A run of this athanor, with how its attempt stands while it is open.
     RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
+        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
     RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
+        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before AND (:entry IS NULL OR r.entry = :entry OR r.entry LIKE :entry || ':%')
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
     ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
-        root_id, depth, call_key, read_scopes, started_at, ended, refusal, output, ended_at);
+        root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
+        output, ended_at);
     // The first end stands.
     END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, ended_at = :ended_at"
         where "run_id = :run_id AND ended IS NULL";
@@ -122,6 +124,8 @@ arca::statements! { OpusTables;
     OPEN_RUNS = query "SELECT r.run_id FROM own_opus_runs r WHERE r.ended IS NULL ORDER BY r.run_id";
     READS = update opus_runs set "read_scopes = :read_scopes" where "run_id = :run_id";
     BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key";
+    CALLED = query "SELECT r.run_id, r.call_digest, r.connection, r.ended
+        FROM own_opus_runs r WHERE r.call_key = :call_key";
     // Whether an attempt of a run of this athanor is open and still held at
     // the time given for both of its deadlines, or this very transaction
     // writes down its end.
@@ -158,13 +162,18 @@ arca::statements! { OpusTables;
     // The card a run waits at, if a call of it waits at one.
     PARKED = query "SELECT l.card_id FROM own_opus_lines l
         WHERE l.run_id = :run_id AND l.state = 'open' ORDER BY l.ask_no LIMIT 1";
+    // Those that go on: one that ended is told nothing more.
     WAITING_AT = query "SELECT DISTINCT l.run_id FROM own_opus_lines l
-        WHERE l.card_id = :card_id AND l.state = 'open' ORDER BY l.run_id";
+        JOIN own_opus_runs r ON r.run_id = l.run_id
+        WHERE l.card_id = :card_id AND l.state = 'open' AND r.ended IS NULL ORDER BY l.run_id";
+    // The last of the numbers the home itself gave a run's calls.
+    LAST_LINE = query "SELECT coalesce(max(l.ask_no), 0) AS n FROM own_opus_lines l
+        WHERE l.run_id = :run_id AND l.ask_no >= :first";
     SETTLE = update opus_lines set "state = :state" where "card_id = :card_id AND state = 'open'";
 
-    PIN = query "SELECT p.ask_no, p.url, p.address, p.expires_at FROM own_opus_pins p
+    PIN = query "SELECT p.ask_no, p.origin, p.address, p.expires_at FROM own_opus_pins p
         WHERE p.run_id = :run_id AND p.pin_id = :pin_id";
-    ADD_PIN = insert opus_pins (run_id, pin_id, ask_no, url, address, expires_at);
+    ADD_PIN = insert opus_pins (run_id, pin_id, ask_no, origin, address, expires_at);
 
     // What it said alone, and that with each state it went into.
     EVENTS = query "SELECT e.seq, e.event FROM own_opus_run_events e
@@ -301,14 +310,15 @@ arca::statements! { OpusTables;
     USE_OF_OTHERS = query "SELECT u.day, sum(u.amount) AS amount, count(DISTINCT u.athanor_id) AS people
         FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
         GROUP BY u.day ORDER BY u.day DESC";
-    // The same by athanor and kind, for an administrator alone.
-    USE_OF_EACH = query "SELECT u.athanor_id, u.day, u.kind, sum(u.amount) AS amount
-        FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
-        GROUP BY u.day, u.athanor_id, u.kind
-        ORDER BY u.day DESC, sum(u.amount) DESC, u.athanor_id, u.kind LIMIT :most";
+    // The same by person and kind, for an administrator alone.
+    USE_OF_EACH = query "SELECT a.person_id, u.day, u.kind, sum(u.amount) AS amount
+        FROM opus_usage u JOIN opus_usage_athanors a ON a.athanor_id = u.athanor_id
+        WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day, a.person_id, u.kind
+        ORDER BY u.day DESC, sum(u.amount) DESC, a.person_id, u.kind LIMIT :most";
 
     HAS_ATHANOR = query "SELECT count(*) AS n FROM opus_usage_athanors a WHERE a.athanor_id = :athanor_id";
-    ADD_ATHANOR = insert opus_usage_athanors (athanor_id);
+    ADD_ATHANOR = insert opus_usage_athanors (athanor_id, person_id);
 
     READ_TO = query "SELECT r.boot, r.seen FROM opus_usage_reports r WHERE r.role = :role";
     ADD_REPORT = insert opus_usage_reports (role, boot, seen);
@@ -320,7 +330,7 @@ arca::statements! { OpusTables;
     ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
     REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
 
-    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.read_scopes
         FROM own_opus_files f WHERE f.path = :path";
     FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
         WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
@@ -330,9 +340,11 @@ arca::statements! { OpusTables;
     FILES_UNDER = query "SELECT f.path, f.holder FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
     FILES_HELD = query "SELECT count(*) AS n FROM own_opus_files f";
-    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at);
-    SET_FILE = update opus_files set "digest = :digest, size = :size, revision = :revision, written_at = :written_at"
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at, read_scopes);
+    SET_FILE = update opus_files
+        set "digest = :digest, size = :size, revision = :revision, written_at = :written_at, read_scopes = :read_scopes"
         where "path = :path";
+    SET_READ_FOR = update opus_files set "read_scopes = :read_scopes" where "path = :path";
     MOVE_FILE = update opus_files set "path = :to, folder = :folder" where "path = :path";
     // Everything in the folder `:from`, which ends at `:end`.
     MOVE_FOLDER = update opus_files

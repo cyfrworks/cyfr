@@ -118,7 +118,7 @@ impl Programs<'_> {
             let home = tx.home::<OpusTables>();
             // Its athanor is one of the home's from the first of its folders
             // on: what the service has of any other is nobody's.
-            crate::usage::counts(&home, owner.athanor())?;
+            crate::usage::counts(&home, owner.athanor(), op.person())?;
             if let Some(folder) = &program.folder {
                 rows::add_folder(&home, folder, owner.athanor())?;
             }

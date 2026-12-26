@@ -6,6 +6,7 @@
 /** Use a tool of a server you connected. */
 export interface ToolserverCallArgs {
   arguments: Record<string, unknown>;
+  declared?: Digest;
   server: Name;
   tool: ToolName;
 }
@@ -31,7 +32,7 @@ export interface ToolserverListArgs {
   server?: Name;
   tool?: ToolName;
 }
-export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { next?: ToolName; tools: Array<Offered> } };
+export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { declared: Digest; description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { next?: ToolName; tools: Array<Offered> } };
 
 /** Change how a tool server of yours is reached, or what it may offer. */
 export interface ToolserverUpdateArgs {
@@ -54,6 +55,8 @@ export interface Attached {
   header: string;
   template?: string;
 }
+
+export type Digest = string;
 
 export type EntryId = string;
 
@@ -101,6 +104,7 @@ export const operations = {
     "words": {
       "labels": {
         "arguments": "With",
+        "declared": "Declared",
         "server": "Server",
         "tool": "Tool"
       },

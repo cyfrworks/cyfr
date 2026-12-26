@@ -14,7 +14,8 @@ use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{
-    AthanorId, Catalog, Class, OfferId, PersonId, Reason, Refusal, ScopeId, SharedThreadId,
+    AthanorId, Catalog, Class, OfferId, PersonId, Reason, Refusal, ScopeId, ScopeSet,
+    SharedThreadId,
 };
 use sanctum::testing::{self, AllowGate, LiveGate, Parts, Rights, athanor_of, by_device, people};
 use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum};
@@ -219,7 +220,7 @@ impl Home {
         }
         let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
         let call = self.offering(&by_device(self.sender), &names).await;
-        self.files().offer(call).await.unwrap().id
+        self.files().offer(call).await.unwrap().made().id
     }
 
     /// `f` in the rows of `who`.
@@ -236,9 +237,22 @@ impl Home {
     }
 
     pub(super) async fn puts(&self, who: PersonId, path: &str, bytes: &[u8]) {
-        let staged = self.files().stage(athanor_of(who), bytes.to_vec()).await;
+        self.puts_from(who, path, bytes, ScopeSet::new()).await;
+    }
+
+    /// Writes a file as a run of theirs does that had read `drew_on`.
+    pub(super) async fn puts_from(
+        &self,
+        who: PersonId,
+        path: &str,
+        bytes: &[u8],
+        drew_on: ScopeSet,
+    ) {
+        let staged = tree::stage(&self.opus.blobs, athanor_of(who), bytes.to_vec()).await;
         let (path, staged) = (file(path), staged.unwrap());
-        let wrote = self.rows(who, move |rows| tree::write(rows, &path, None, staged));
+        let wrote = self.rows(who, move |rows| {
+            tree::write(rows, &path, None, staged, &drew_on)
+        });
         assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
     }
 
@@ -261,7 +275,7 @@ impl Home {
                 }
                 let at = file(&path);
                 let held = self.rows(who, move |rows| tree::find(rows, &at)).await;
-                let bytes = self.files().bytes(&held.unwrap().unwrap()).await;
+                let bytes = tree::bytes(&self.opus.blobs, &held.unwrap().unwrap()).await;
                 found.insert(path, bytes.unwrap());
             }
         }

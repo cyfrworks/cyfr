@@ -15,8 +15,7 @@ mod offers;
 mod tree;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::{self, Clock};
@@ -39,6 +38,7 @@ use sanctum::{Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum}
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
+use crate::ending::Folder;
 use crate::support::signed_in;
 
 /// What Opus says of an execution, as a home asks it. No turn is open.
@@ -68,34 +68,6 @@ impl Quota for Rooms {
         let most = self.0.lock().unwrap().get(&payer).copied();
         let ceiling = most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At);
         Box::pin(async move { Ok(ceiling) })
-    }
-}
-
-/// A folder for one home, which is gone with this. No test takes the machine
-/// away from under one, so it need not be on a disk.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Self {
-        static MADE: AtomicU64 = AtomicU64::new(0);
-        let number = MADE.fetch_add(1, Ordering::Relaxed);
-        let name = format!("cyfr-opus-files-{}-{number}", std::process::id());
-        Self(std::env::temp_dir().join(name))
-    }
-}
-
-impl std::ops::Deref for Folder {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        // One that nothing was opened in is not there.
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

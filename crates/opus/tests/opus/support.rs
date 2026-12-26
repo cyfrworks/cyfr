@@ -7,15 +7,17 @@
 
 #![allow(dead_code, reason = "each test file plays the parts it needs")]
 
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use arca::Lane;
+use arca::testkit::opening_in;
+use arca::{FileStanding, Lane, LeaseKeeper};
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
-use opus::ops::{RunHandlers, RunStart, RunStartAnswer};
-use opus::testkit::Hosts;
+use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
+use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::digest::Digest;
 use prima::json::{self, Members, Value};
@@ -24,13 +26,17 @@ use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
 use prima::locus::worker::{
     Assignment, Attempt, AttemptKeys, Dispatch, DispatchKind, Root, Token, open_attempt_keys,
 };
-use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, Secret, Seq};
+use prima::task::BoxFuture;
+use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Secret, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{
-    Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept, athanor_of,
-    person,
+    Account, Directory, FakeCustody, HEARING, LineAnswer, LiveGate, NoQuota, Parts, alice,
+    athanor_kept, athanor_of, bob, person,
 };
-use sanctum::{Caller, RawCall, RawSubject, Sanctum, SignInAnswer};
+use sanctum::{
+    Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer,
+    Subscribe, Subscription,
+};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -214,17 +220,94 @@ impl sanctum::ExecutionFences for RunFences {
     }
 }
 
+/// What a test's tool server does of the next call.
+pub enum Served {
+    /// Answers this, having read these scopes.
+    Returns(&'static str, Vec<ScopeId>),
+    Refuses(Refusal),
+    /// Is asked, and never answers.
+    Stalls,
+}
+
+/// Whoever answers `toolserver.call` in a test's home. The Gate admits each
+/// call first, as it does in any home. Clones are the same servers.
+#[derive(Clone, Default)]
+pub struct Servers(Arc<Serving>);
+
+#[derive(Default)]
+struct Serving {
+    sanctum: OnceLock<Weak<Sanctum>>,
+    script: Mutex<VecDeque<Served>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Servers {
+    pub fn then(&self, served: Served) {
+        self.0.script.lock().unwrap().push_back(served);
+    }
+
+    /// The tool of every call that was admitted, in order.
+    pub fn asked(&self) -> Vec<String> {
+        self.0.asked.lock().unwrap().clone()
+    }
+}
+
+impl Handlers for Servers {
+    fn call(&self, call: sanctum::Dispatch) -> BoxFuture<'_, Outcome> {
+        Box::pin(async move {
+            let sanctum = self.0.sanctum.get().and_then(Weak::upgrade).unwrap();
+            let serving = self.0.clone();
+            let answered = sanctum.gate().answer::<ToolserverCall>(
+                &call.caller,
+                call.raw,
+                |call| {
+                    Box::pin(async move {
+                        serving.asked.lock().unwrap().push(call.args().tool.clone());
+                        let next = serving.script.lock().unwrap().pop_front();
+                        match next.expect("the test says what its server does") {
+                            Served::Returns(content, read) => {
+                                read.into_iter().for_each(|scope| call.drew_on(scope));
+                                Ok(ToolserverCallAnswer::Returned {
+                                    content: content.to_owned(),
+                                    cut: false,
+                                    failed: false,
+                                })
+                            }
+                            Served::Refuses(why) => Err(why),
+                            Served::Stalls => std::future::pending().await,
+                        }
+                    })
+                },
+                sanctum::unrepeatable,
+            );
+            answered.await
+        })
+    }
+
+    fn subscribe(&self, _: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
+        unreachable!("a run opens no stream")
+    }
+}
+
 /// Where a test's browser is.
 const ORIGIN: &str = "https://home.example";
 
 /// The first account that ever was, signed in to a home whose Gate decides by
-/// its own rows: the caller its browser is, who it is there, and their
-/// athanor. They administer it.
+/// its own rows (`signs_in`). They administer it.
 pub async fn signed_in(sanctum: &Sanctum) -> (Caller, PersonId, prima::AthanorId) {
+    signs_in(sanctum, &alice()).await
+}
+
+/// `account`, which the home lets in, signed in: the caller its browser is,
+/// who it is there, and their athanor.
+pub async fn signs_in(
+    sanctum: &Sanctum,
+    account: &Account,
+) -> (Caller, PersonId, prima::AthanorId) {
     let people = sanctum.people();
     let asked = people.challenge(ORIGIN).await.unwrap();
     let answer = SignInAnswer {
-        signed: alice().passkey_signs(&asked.request),
+        signed: account.passkey_signs(&asked.request),
         origin: ORIGIN.to_owned(),
         ingress: Ingress::Loopback,
     };
@@ -233,6 +316,16 @@ pub async fn signed_in(sanctum: &Sanctum) -> (Caller, PersonId, prima::AthanorId
     let browser = browser.await.unwrap();
     let me = browser.person();
     (browser.into(), me, athanor_kept(sanctum, me).await)
+}
+
+/// How a test's home decides, and where its rows are.
+enum Gate<'f> {
+    /// As these say, in turn.
+    Says(Vec<LineAnswer>),
+    /// By its own rows, as a home does.
+    Live,
+    /// The same, in this folder.
+    Within(&'f Path),
 }
 
 /// A home whose first person holds the shipped entries.
@@ -245,6 +338,12 @@ pub struct Home {
     pub hosts: Hosts,
     /// Who the Gate of this opening lets in.
     pub rights: sanctum::testing::Rights,
+    /// The files its people have, which its runs reach.
+    pub papers: Papers,
+    /// Opus as a home opens it, whose runs reach the files it keeps itself.
+    bare: Opus,
+    /// The servers whose tools its runs call.
+    pub servers: Servers,
     /// The store's clock, which a test moves by hand.
     pub clock: arca::testkit::Clock,
     /// The work the home's parts started, which a test runs.
@@ -252,6 +351,8 @@ pub struct Home {
     pub me: PersonId,
     /// The athanor of `me`.
     pub athanor: prima::AthanorId,
+    /// What holds the folder of one that is in one.
+    lease: Option<LeaseKeeper>,
 }
 
 impl Home {
@@ -268,7 +369,8 @@ impl Home {
         custody: FakeCustody,
     ) -> Self {
         let places = (worker, host_api, hosts, egress);
-        Self::of(Some(lines), places, custody).await.0
+        let teller = custody.custody();
+        Self::of(Gate::Says(lines), places, custody, teller).await.0
     }
 
     /// The same home with the Gate a home has, which decides by its own
@@ -280,39 +382,89 @@ impl Home {
         hosts: Hosts,
         egress: EgressPolicy,
     ) -> (Self, sanctum::Caller) {
+        let custody = FakeCustody::default();
+        let teller = custody.unkept();
+        Self::open_with(worker, host_api, hosts, egress, custody, teller).await
+    }
+
+    /// The same, with the teller that `teller` asks.
+    pub async fn open_with(
+        worker: &str,
+        host_api: &str,
+        hosts: Hosts,
+        egress: EgressPolicy,
+        custody: FakeCustody,
+        teller: Custody,
+    ) -> (Self, sanctum::Caller) {
         let places = (worker, host_api, hosts, egress);
-        let (home, browser) = Self::of(None, places, FakeCustody::default()).await;
+        let (home, browser) = Self::of(Gate::Live, places, custody, teller).await;
         (home, browser.expect("its person signed in"))
     }
 
+    /// The home in `folder`, made there if there is none.
+    pub async fn within(
+        folder: &Path,
+        worker: &str,
+        hosts: Hosts,
+        custody: FakeCustody,
+    ) -> (Self, sanctum::Caller) {
+        let places = (worker, "http://127.0.0.1:1", hosts, listed(&[]));
+        let teller = custody.unkept();
+        let (home, browser) = Self::of(Gate::Within(folder), places, custody, teller).await;
+        (home, browser.expect("its person signed in"))
+    }
+
+    /// Lets the home go, for whoever opens it next.
+    pub async fn closes(self) {
+        let lease = self.lease.expect("the home is in a folder");
+        lease.release().await.unwrap();
+    }
+
     async fn of(
-        lines: Option<Vec<LineAnswer>>,
+        gate: Gate<'_>,
         (worker, host_api, hosts, egress): (&str, &str, Hosts, EgressPolicy),
         custody: FakeCustody,
+        teller: Custody,
     ) -> (Self, Option<sanctum::Caller>) {
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
+        let servers = Servers::default();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
-            custody: custody.custody(),
+            custody: teller,
+            handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(RunFences),
-            directory: Arc::new(Directory::holding(&[&alice()])),
+            directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
+            // Opus owes the records of the work that ended.
+            own: HEARING,
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
-        let live = lines.is_none();
-        let (sanctum, rights) = match lines {
-            Some(lines) => {
+        let live = !matches!(gate, Gate::Says(_));
+        let mut fresh = true;
+        let mut lease = None;
+        let (sanctum, rights) = match gate {
+            Gate::Says(lines) => {
                 let gate = sanctum::testing::lines(lines);
                 let rights = gate.rights.clone();
                 (gate.sanctum(parts), rights)
             }
-            None => (LiveGate.sanctum(parts), Default::default()),
+            Gate::Live => (LiveGate.sanctum(parts), Default::default()),
+            Gate::Within(folder) => {
+                let opening = opening_in(folder, None, &parts.domains(), &clock).unwrap();
+                fresh = opening.standing == FileStanding::Fresh;
+                lease = Some(opening.lease);
+                let base = Foundation::new(opening.store, opening.cap);
+                (base.open(parts.ports()), Default::default())
+            }
         };
         let sanctum = Arc::new(sanctum);
+        let kept = servers.0.sanctum.set(Arc::downgrade(&sanctum));
+        assert!(kept.is_ok());
+        let papers = Papers::new(sanctum.store());
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
         let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()));
@@ -323,9 +475,11 @@ impl Home {
             let me = sanctum::testing::people().seated[0];
             (None, me, athanor_of(me))
         };
-        let shipped = Shipped::all(&seed()).unwrap();
-        let filled = compendium::testkit::fill(&compendium, athanor, &shipped);
-        filled.await.unwrap();
+        if fresh {
+            let shipped = Shipped::all(&seed()).unwrap();
+            let filled = compendium::testkit::fill(&compendium, athanor, &shipped);
+            filled.await.unwrap();
+        }
         let endpoint = LocusEndpoint {
             worker: worker.to_owned(),
             service: SERVICE.to_owned(),
@@ -338,6 +492,8 @@ impl Home {
         let opus = hosts
             .clone()
             .opus(sanctum.clone(), compendium.clone(), endpoint);
+        let bare = opus;
+        let opus = Tools::named(&["toolserver.call"]).of(&papers.of(&bare));
         let opus = Arc::new(opus);
         let home = Self {
             sanctum,
@@ -346,12 +502,22 @@ impl Home {
             custody,
             hosts,
             rights,
+            papers,
+            bare,
+            servers,
             clock,
             tasks,
             me,
             athanor,
+            lease,
         };
         (home, browser)
+    }
+
+    /// The same home, whose runs reach its people's files as it keeps them.
+    pub fn on_its_own_files(self) -> Self {
+        let opus = Arc::new(self.bare.clone());
+        Self { opus, ..self }
     }
 
     /// `run.start` by the home's first person, through the Gate.
@@ -477,18 +643,33 @@ impl Home {
     /// Stores a reagent of this opening's own, `r:local.<name>:1.0.0`, in
     /// its first person's athanor.
     pub async fn holds_also(&self, name: &str) {
-        let root = std::env::temp_dir().join(format!("cyfr-opus-{}-{name}", std::process::id()));
-        let version = root.join("entries/local/r").join(name).join("1.0.0");
+        self.holds_reagent(name, json!({})).await;
+    }
+
+    /// The same, whose manifest says `declares` beside its name.
+    pub async fn holds_reagent(&self, name: &str, declares: serde_json::Value) {
+        self.holds_version(name, "1.0.0", declares).await;
+    }
+
+    /// The same at the version named.
+    pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = format!("cyfr-opus-{}-{made}-{name}", std::process::id());
+        let root = std::env::temp_dir().join(root);
+        let version = root.join("entries/local/r").join(name).join(number);
         std::fs::create_dir_all(&version).unwrap();
-        let manifest = format!(r#"{{"name":"{name}","publisher":"local","version":"1.0.0"}}"#);
-        std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
+        let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
+        let said = declares.as_object().unwrap().clone();
+        manifest.as_object_mut().unwrap().extend(said);
+        std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
         // It is a component that does nothing, and its WIT says so.
         std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
         std::fs::create_dir_all(version.join("wit")).unwrap();
         let wit = "package local:empty;\nworld empty {}\n";
         std::fs::write(version.join("wit/world.wit"), wit).unwrap();
-        let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
+        let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
         let shipped = [Shipped::read(&root, &entry).unwrap()];
+        std::fs::remove_dir_all(&root).unwrap();
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
     }
@@ -516,6 +697,8 @@ impl Home {
 /// What a call was answered.
 #[derive(PartialEq)]
 pub enum Reply {
+    /// Nothing at all: the connection ended without an answer.
+    Nothing,
     /// Refused before its body was opened, in the clear.
     Plain(u16, String),
     Ok(Value),
@@ -528,6 +711,7 @@ pub enum Reply {
 impl std::fmt::Debug for Reply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Nothing => f.write_str("nothing"),
             Self::Plain(status, _) => write!(f, "a refusal in the clear at status {status}"),
             Self::Ok(_) => f.write_str("ok"),
             Self::Refused(error, _) => write!(f, "refused {error}"),
@@ -540,6 +724,7 @@ impl Reply {
     /// Which answer it is, and nothing of what it carries.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Nothing => "nothing",
             Self::Plain(..) => "a refusal in the clear",
             Self::Ok(_) => "ok",
             Self::Refused(..) => "a refusal",
@@ -613,7 +798,31 @@ impl Runner {
         }
     }
 
-    fn fields(&mut self) -> CallFields {
+    /// The runner of the child that `answer`, to an `admit_child` of this
+    /// one's, hands over: its attempt's keys open under this one's alone.
+    pub fn child(&self, answer: &Value) -> (Assignment, Self) {
+        let text = |name: &str| answer.get(name).unwrap().as_text().unwrap().to_owned();
+        let assignment = Assignment::read(&Token::from_wire(text("assignment"))).unwrap();
+        let sealed = text("attempt_keys");
+        let (attempt, keys) = open_attempt_keys(&self.keys.seal, &sealed)
+            .expect("the keys are sealed for the attempt that asked");
+        assert_eq!(attempt, assignment.attempt);
+        let input = text("input");
+        assert_eq!(assignment.input_digest, Digest::of(input.as_bytes()));
+        let child = Self {
+            attempt,
+            boot: assignment.boot.clone(),
+            runner: self.runner.clone(),
+            member: assignment.member.clone(),
+            keys,
+            opus: self.opus.clone(),
+            id: MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            calls: 0,
+        };
+        (assignment, child)
+    }
+
+    pub fn fields(&mut self) -> CallFields {
         self.calls += 1;
         CallFields {
             attempt: self.attempt.clone(),
@@ -662,7 +871,9 @@ impl Runner {
         let mut stream = connection(&self.opus);
         let posted = stream.get_mut().write_all(request.as_bytes());
         posted.await.unwrap();
-        let (first, headers, body) = message(&mut stream).await.expect("an answer");
+        let Some((first, headers, body)) = message(&mut stream).await else {
+            return Reply::Nothing;
+        };
         // The home ends the connection with its one answer.
         assert!(message(&mut stream).await.is_none());
         let status: u16 = first.split(' ').nth(1).unwrap().parse().unwrap();
@@ -702,6 +913,12 @@ impl Runner {
 
 /// A report of a worker service, signed as one signs it, posted to `opus`.
 pub async fn report(opus: &Arc<Opus>, callback: Callback, args: &str) -> (u16, String) {
+    let (header, body) = signed_report(callback, args);
+    posts_report(opus, callback, &header, &body).await
+}
+
+/// The header and the body of a report.
+pub fn signed_report(callback: Callback, args: &str) -> (String, String) {
     let body = envelope::write_request(callback.name(), value(args).as_object().unwrap());
     let dispatch = Dispatch {
         service: SERVICE.to_owned(),
@@ -717,6 +934,16 @@ pub async fn report(opus: &Arc<Opus>, callback: Callback, args: &str) -> (u16, S
         .sign(DispatchKind::Report, &key, body.as_bytes())
         .ok()
         .unwrap();
+    (header, body)
+}
+
+/// Posts a signed report where `callback` is answered.
+pub async fn posts_report(
+    opus: &Arc<Opus>,
+    callback: Callback,
+    header: &str,
+    body: &str,
+) -> (u16, String) {
     let request = format!(
         "POST {} HTTP/1.1\r\n{AUTH_HEADER}: {header}\r\ncontent-length: {}\r\n\r\n{body}",
         callback.route(),

@@ -13,7 +13,7 @@ use sanctum::Admitted;
 use tokio::time::{Instant, sleep_until};
 
 use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
-use crate::core::session::{Act, Over};
+use crate::core::session::Over;
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Forget};
 use crate::locus::brain::event::Event;
@@ -201,8 +201,7 @@ impl Programs<'_> {
         let is_brain = |_: &_, session: &Row| session.way == Way::Brain;
         let (id, by) = (live.id, Some(Generation::FIRST));
         let opus = self.opus;
-        opus.admits(id, Act::Speak, by, enter.clone(), is_brain)
-            .await?;
+        opus.admits(id, by, enter.clone(), is_brain).await?;
         let (named, of) = opus.runs_as(live).await?;
         let given = opus.locus.backends()?;
         match given.send(&of, &named, vec![line], false).await {

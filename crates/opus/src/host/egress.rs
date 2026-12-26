@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Where a run sends requests: the address each is pinned to, and the ones
+//! the home sends for it with a credential attached.
+
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+use arca::WriteTx;
+use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
+use prima::digest::Digest;
+use prima::json::Value;
+use prima::locus::host_api::{
+    AttachedRequest, Callback, Pin, PinPurpose, PinRequest, read_attached_fetch, read_egress_pin,
+    read_take_rate,
+};
+use prima::net::{self, Blocked, Verdict};
+use prima::task::{BoxFuture, Token};
+use prima::teller::{RequestHead, SendLimits};
+use prima::{Class, Reason, Refusal, b64};
+use sanctum::Attach;
+use sanctum::cards::{Allowed, Fact, LineKind, To};
+
+use super::{
+    CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
+    standing_answer, unread,
+};
+use crate::core::{self, Asked, Standing, Url};
+use crate::locus::host::{Answer, Call, NotSent};
+use crate::locus::{chosen, now_ms, random};
+use crate::rows::Known;
+use crate::runs::UncertainPost;
+use crate::{Opus, rows};
+
+/// How long a pin is good for.
+const PIN_MS: u64 = 30_000;
+
+/// What the teller answered a request it was handed, or none when nobody
+/// can say whether the request was sent: the teller said so itself, or said
+/// nothing within `within` or before whoever asked was `gone`. The request is
+/// let go of either way.
+async fn handed_over(
+    send: impl Future<Output = Result<sanctum::Attached, Refusal>>,
+    within: Duration,
+    gone: &Token,
+) -> Option<Result<sanctum::Attached, NotSent>> {
+    let sent = tokio::select! {
+        sent = tokio::time::timeout(within, send) => sent,
+        () = gone.cancelled() => return None,
+    };
+    match sent {
+        Ok(Ok(response)) => Some(Ok(response)),
+        Err(_) => None,
+        // Any other class is of a request that surely did not go out, that
+        // of one the teller ran out of time for too.
+        Ok(Err(why)) if why.class == Class::Uncertain => None,
+        Ok(Err(why)) => Some(Err(NotSent {
+            kind: "request_failed",
+            message: why.message.into_owned(),
+        })),
+    }
+}
+
+/// What an attached request is admitted with.
+struct Admitted {
+    allowed: Allowed,
+    placement: prima::teller::Placement,
+    limits: prima::locus::authority::Limits,
+}
+
+/// What an address is refused as, to the runner that asked for its pin.
+fn blocked(addresses: &[(IpAddr, Verdict)]) -> &'static str {
+    let metadata =
+        |(_, verdict): &(IpAddr, Verdict)| matches!(verdict, Verdict::Refused(Blocked::Metadata));
+    if addresses.is_empty() {
+        "resolution"
+    } else if addresses.iter().any(metadata) {
+        "metadata"
+    } else {
+        "denied"
+    }
+}
+
+fn method_of(name: &str) -> Option<Method> {
+    Some(match name.to_ascii_uppercase().as_str() {
+        "GET" => Method::Get,
+        "HEAD" => Method::Head,
+        "POST" => Method::Post,
+        "PUT" => Method::Put,
+        "PATCH" => Method::Patch,
+        "DELETE" => Method::Delete,
+        "OPTIONS" => Method::Options,
+        _ => return None,
+    })
+}
+
+fn method_name(method: Method) -> &'static str {
+    match method {
+        Method::Get => "GET",
+        Method::Head => "HEAD",
+        Method::Post => "POST",
+        Method::Put => "PUT",
+        Method::Patch => "PATCH",
+        Method::Delete => "DELETE",
+        Method::Options => "OPTIONS",
+    }
+}
+
+/// What a run is told that was started to use one credential of its person's,
+/// by name. A line cannot say which it is to be, and no other is used in its
+/// place.
+pub(super) const NAMED: &str =
+    "A credential that is named for a child is not used here. Leave the child's connection out.";
+
+/// What a guest is told of an account whose token could not be renewed.
+pub(super) fn unrenewed(why: &Refusal) -> Answer {
+    if why.class == Class::SetupRequired {
+        super::unconnected(&why.message)
+    } else {
+        Answer::guest("request_failed", &why.message)
+    }
+}
+
+/// A fact of a card, as the home itself knows it or as its guest wrote it.
+pub(super) fn fact(label: &str, value: &str, untrusted: bool) -> Fact {
+    Fact {
+        label: label.to_owned(),
+        value: value.to_owned(),
+        untrusted,
+    }
+}
+
+/// Where an account's provider is dialed as its tokens are renewed: where a
+/// run's own request to it would be.
+struct Dialed<'a>(&'a Opus);
+
+impl sanctum::Addresses for Dialed<'_> {
+    fn pin<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        const NOWHERE: Refusal = Refusal::new(
+            Class::Unavailable,
+            Reason::new("provider_unreached"),
+            "The account's provider could not be reached.",
+        );
+        Box::pin(async move {
+            let judged = self.0.judged(host, host.parse().ok()).await;
+            let address = chosen(&judged).ok_or(NOWHERE)?;
+            Ok(SocketAddr::new(address, port))
+        })
+    }
+}
+
+impl Opus {
+    /// Answers a call that reaches out, or is counted as one that does.
+    pub(super) async fn sends(&self, of: Of, call: Call) -> Answer {
+        let args = &call.args;
+        match call.callback {
+            Callback::TakeRate => match read_take_rate(args) {
+                Some(bucket) => {
+                    self.answered(move |tx| Self::take_rate(tx, &of, &bucket))
+                        .await
+                }
+                None => unread(),
+            },
+            Callback::EgressPin => match read_egress_pin(args) {
+                Some(request) => self.egress_pin(of, request).await,
+                None => unread(),
+            },
+            _ => match read_attached_fetch(args) {
+                Some(request) => self.attached_fetch(of, request, &call.gone).await,
+                None => unread(),
+            },
+        }
+    }
+
+    /// `allowed` with an account's token good for a while, where it is of an
+    /// account: whatever uses a credential takes its permission through here
+    /// first.
+    pub(super) async fn renewed(&self, allowed: Allowed) -> Result<Allowed, Refusal> {
+        self.sanctum.vault().renewed(allowed, &Dialed(self)).await
+    }
+
+    /// One use of a bucket of the run's rate.
+    fn take_rate(tx: &WriteTx<'_>, of: &Of, bucket: &str) -> Step<Answer> {
+        let live = of.live(tx, false)?;
+        let limits = live.runnable(of)?.limits;
+        Ok(
+            if rows::take(&live.rows, of.run, bucket, &limits, now_ms())? {
+                Answer::Ok(Value::Bool(true))
+            } else {
+                Answer::guest("rate_limited", &format!("The rate for {bucket} is spent."))
+            },
+        )
+    }
+
+    /// The addresses `host` is at, or the one it is itself, each as the one
+    /// rule judges it.
+    async fn judged(&self, host: &str, literal: Option<IpAddr>) -> Vec<(IpAddr, Verdict)> {
+        let Ok(endpoint) = self.locus.endpoint() else {
+            return Vec::new();
+        };
+        let addresses = match literal {
+            Some(address) => vec![address],
+            None => self.names.lookup(host).await,
+        };
+        endpoint.egress.judge(host, addresses)
+    }
+
+    /// May this URL be requested, and at which address?
+    async fn egress_pin(&self, of: Of, request: PinRequest) -> Answer {
+        let Some(url) = Url::parse(&request.url) else {
+            return Answer::refused("malformed");
+        };
+        let (purpose, from) = match &request.purpose {
+            PinPurpose::Fetch => ("fetch", None),
+            PinPurpose::Stream => ("stream", None),
+            PinPurpose::Redirect { from } => ("redirect", Some(from.clone())),
+        };
+        let ask_no = request.ask_no;
+        let bound = format!(
+            "{purpose}\n{}\n{}",
+            from.clone().unwrap_or_default(),
+            url.form()
+        );
+        let digest = Digest::of(bound.as_bytes());
+        if request.recheck {
+            return self.recheck_pin(of, ask_no, digest).await;
+        }
+        let (at, asked) = (of.clone(), url.clone());
+        let decided = self.step(move |tx| {
+            let live = at.live(tx, false)?;
+            let runnable = live.runnable(&at)?;
+            let from = match from {
+                None => None,
+                Some(from) => match rows::pinned(&live.rows, at.run, &from)? {
+                    Some(first) => Some(first),
+                    // It was answered with no request of this run's.
+                    None => return answered(Answer::refused("malformed")),
+                },
+            };
+            if let Err(why) = core::egress::reaches(&runnable.egress, &asked, from.as_ref()) {
+                if from.is_none() {
+                    denied(&live, "domain_blocked")?;
+                }
+                return answered(Answer::refused(why));
+            }
+            let guarded = Guarded {
+                ask_no,
+                digest,
+                kind: LineKind::Http {
+                    host: asked.name().to_owned(),
+                },
+                facts: vec![fact("Address", &asked.host, true)],
+            };
+            decide(tx, &at, &live, &runnable, guarded)
+        });
+        let held = match decided.await {
+            // The permission of a request that carries nothing is used here.
+            Ok((_, held)) => held,
+            Err(answer) => return answer,
+        };
+        // A retry after a lost answer is answered the pin it was given.
+        if let Some(pin) = held.filter(|pin| pin.expires_at > now_ms()) {
+            return Answer::Ok(pin.to_json());
+        }
+        let judged = self.judged(url.name(), url.literal()).await;
+        let Some(address) = chosen(&judged) else {
+            return Answer::refused(blocked(&judged));
+        };
+        let Ok(id) = random::<9>() else {
+            return Answer::refused("unavailable");
+        };
+        let pin = Pin {
+            id: format!("pin_{}", b64::encode_url(&id)),
+            ask_no,
+            scheme: url.scheme.to_owned(),
+            host: url.host.clone(),
+            address: SocketAddr::new(address, url.port),
+            expires_at: now_ms() + PIN_MS,
+        };
+        self.answered(move |tx| {
+            let now = now_ms();
+            let live = of.live(tx, false)?;
+            // Spent or settled otherwise while the host was looked up.
+            let spent = || Ok(by_number("spent", ask_no));
+            let Some(line) = rows::line(&live.rows, of.run, ask_no)? else {
+                return spent();
+            };
+            // The first address a number was pinned to is its pin: a call
+            // that looked the host up beside it is answered that.
+            let pin = match line.state {
+                Asked::Allowed(Some(first)) if first.expires_at > now => first,
+                Asked::Allowed(_) => {
+                    rows::pin_to(&live.rows, of.run, &pin, &url)?;
+                    let state = Asked::Allowed(Some(pin.clone()));
+                    let digest = line.digest;
+                    rows::decide(&live.rows, of.run, ask_no, &core::Line { digest, state })?;
+                    pin
+                }
+                _ => return spent(),
+            };
+            Ok(Answer::Ok(pin.to_json()))
+        })
+        .await
+    }
+
+    /// The keeper asks again about a pin as it connects. Nothing is looked
+    /// up: in one transaction the number is found allowed and holding a pin
+    /// for this very request, and is spent. It is answered that pin, once.
+    async fn recheck_pin(&self, of: Of, ask_no: u64, digest: Digest) -> Answer {
+        self.answered(move |tx| {
+            let now = now_ms();
+            let live = of.live(tx, false)?;
+            let line = rows::line(&live.rows, of.run, ask_no)?;
+            let standing = core::standing(line.as_ref(), digest);
+            // No pin was approved for it, or the one that was has run out:
+            // there is nothing to connect to.
+            let nothing = Answer::refused("denied");
+            let pin = match standing {
+                Standing::Allowed(Some(pin)) if pin.expires_at > now => pin,
+                Standing::Allowed(Some(_)) => return Ok(nothing),
+                other => return Ok(standing_answer(&other, ask_no).unwrap_or(nothing)),
+            };
+            let state = Asked::Spent;
+            rows::decide(&live.rows, of.run, ask_no, &core::Line { digest, state })?;
+            Ok(Answer::Ok(pin.to_json()))
+        })
+        .await
+    }
+
+    /// A request whose credential the home attaches: decided, and then
+    /// sent by the teller with the key in the place its manifest names.
+    /// Nothing is looked up before its person has allowed it, and nothing is
+    /// sent for a runner that is `gone`.
+    async fn attached_fetch(&self, of: Of, request: AttachedRequest, gone: &Token) -> Answer {
+        let call_id = request.call_id.clone();
+        let named = |answer: Answer| answer.with("call_id", call_id.as_str().into());
+        for (name, _) in &request.headers {
+            if net::is_credential(name) {
+                let message = "A request that names a connection carries no credential header.";
+                return named(Answer::guest("credential_header_refused", message));
+            }
+            if net::is_framing_or_override(name) {
+                let message = format!("A request may not set the header {name}.");
+                return named(Answer::guest("invalid_request", &message));
+            }
+        }
+        let Some(url) = Url::parse(&request.url) else {
+            return named(Answer::refused("malformed"));
+        };
+        let method = method_name(request.method);
+        let ask_no = request.ask_no;
+        let mut bound = format!(
+            "attached\n{}\n{method}\n{}\n{}\n",
+            request.connection,
+            url.form(),
+            if request.stream { "stream" } else { "fetch" },
+        );
+        for (name, value) in &request.headers {
+            bound.push_str(&format!("{name}: {value}\n"));
+        }
+        bound.push_str(&Digest::of(&request.body).to_string());
+        let digest = Digest::of(bound.as_bytes());
+        let (at, asked) = (of.clone(), url.clone());
+        let (connection, verb) = (request.connection.clone(), request.method);
+        let decided = self.step(move |tx| {
+            let live = at.live(tx, false)?;
+            let runnable = live.runnable(&at)?;
+            let need = runnable.needs.iter().find(|need| need.name == connection);
+            let attached = need.and_then(|need| Some((need.attach.clone()?, need)));
+            let Some((placement, need)) = attached else {
+                let message = "No credential is declared under that name.";
+                return answered(Answer::guest("connection_not_granted", message));
+            };
+            if live.run.connection.is_some() {
+                return answered(Answer::guest("connection_not_granted", NAMED));
+            }
+            // Where the key may go is what its manifest names and nothing
+            // more.
+            let hosts = need.hosts.iter();
+            let methods = runnable.egress.methods.iter();
+            let destination = Destination {
+                hosts: hosts
+                    .filter_map(|host| HostPattern::parse(host).ok())
+                    .collect(),
+                scheme: Scheme::Https,
+                port: 443,
+                methods: methods.filter_map(|name| method_of(name)).collect(),
+                paths: Vec::new(),
+            };
+            let target = Target {
+                scheme: Scheme::Https,
+                host: asked.name(),
+                port: asked.port,
+                method: verb,
+                path: asked.path(),
+            };
+            let reached = runnable.egress.allows(asked.scheme, asked.name(), method);
+            if !reached || asked.scheme != "https" || !destination.covers(&target) {
+                denied(&live, "domain_blocked")?;
+                let message = "The credential is not sent there.";
+                return answered(Answer::guest("domain_blocked", message));
+            }
+            let guarded = Guarded {
+                ask_no,
+                digest,
+                kind: LineKind::Credential {
+                    need: provider(need).to_owned(),
+                    destination,
+                    to: To {
+                        method: verb,
+                        host: asked.name().to_owned(),
+                        path: asked.path().to_owned(),
+                    },
+                },
+                facts: vec![
+                    fact("Credential", &need.name, false),
+                    fact("Address", &asked.host, true),
+                ],
+            };
+            // The permission is used by the request it was given for, and the
+            // request is one of the run's rate, which the keeper leaves to
+            // the home to count.
+            let allowed = once(tx, &at, &live, &runnable, guarded)?;
+            let bucket = format!("http:{}", runnable.entry);
+            if !rows::take(&live.rows, at.run, &bucket, &runnable.limits, now_ms())? {
+                let message = format!("The rate for {bucket} is spent.");
+                return answered(Answer::guest("rate_limited", &message));
+            }
+            Ok(Admitted {
+                allowed,
+                placement,
+                limits: runnable.limits,
+            })
+        });
+        let post = UncertainPost {
+            op: "fetch".to_owned(),
+            key: call_id.clone(),
+        };
+        // Everything before the teller is asked is bounded as any call is,
+        // and a call given up here has sent nothing.
+        let ready = async {
+            let Admitted {
+                allowed,
+                placement,
+                limits,
+            } = decided.await?;
+            // An account's token that is about to end is renewed first, which
+            // sends nothing of the run's.
+            let renewed = self.renewed(allowed).await;
+            let allowed = renewed.map_err(|why| unrenewed(&why))?;
+            // Allowed, and only now looked up. The teller dials what the home
+            // pins: a public address, or a private one of a host the operator
+            // listed.
+            let judged = self.judged(url.name(), url.literal()).await;
+            let Some(address) = chosen(&judged) else {
+                let kind = match blocked(&judged) {
+                    "resolution" => "dns_error",
+                    _ => "private_ip_blocked",
+                };
+                return Err(Answer::guest(
+                    kind,
+                    "That address is not one CYFR sends to.",
+                ));
+            };
+            let timeout = prima::locus::authority::parse_duration(&limits.timeout);
+            let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
+            let timeout_ms = timeout.unwrap_or(30_000);
+            let attach = Attach {
+                line: digest,
+                head: RequestHead {
+                    method: request.method,
+                    url: url.form(),
+                    headers: request.headers,
+                },
+                address: SocketAddr::new(address, url.port),
+                placement,
+                field: None,
+                limits: SendLimits {
+                    request_bytes: limits.max_request_size,
+                    response_bytes: limits.max_response_size,
+                    timeout_ms,
+                },
+                body: request.body,
+            };
+            // The lookup took its time, and in it the run may have ended, or
+            // whoever it answers to may have lost the right to it: the
+            // credential is handed over only for an attempt that a
+            // transaction of the writer finds live now, and that commits.
+            // That transaction is the one that holds the home's lease.
+            // It is written down there as sent, since it is from here on that
+            // nobody can take it back: a home that goes away meanwhile finds
+            // it so.
+            let (at, post) = (of.clone(), post.clone());
+            let still = self.step(move |tx| {
+                let live = at.live(tx, false)?;
+                Ok(rows::posted(&live.rows, at.run, &post, Known::Sent)?)
+            });
+            still.await?;
+            Ok((allowed, attach, timeout_ms))
+        };
+        let ready = tokio::time::timeout(CALL_WITHIN, ready).await;
+        let (allowed, attach, timeout_ms) = match ready {
+            Ok(Ok(ready)) => ready,
+            Ok(Err(answer)) => return named(answer),
+            Err(_) => return named(Answer::refused("unavailable")),
+        };
+        if gone.is_cancelled() {
+            self.came(&of, post, Known::Answered).await;
+            return named(Answer::refused(LOST));
+        }
+        // From here the request may be on its way. It is waited for as long
+        // as it may take, and its body is read no longer than that.
+        let within = Duration::from_millis(timeout_ms);
+        let until = tokio::time::Instant::now() + within;
+        let send = self.sanctum.custody().send(allowed, attach);
+        match handed_over(send, within, gone).await {
+            Some(sent) => {
+                self.came(&of, post, Known::Answered).await;
+                Answer::Frames {
+                    call_id,
+                    sent,
+                    until,
+                }
+            }
+            // Nobody can say whether it was sent: the run keeps that, however
+            // it ends, and the runner is told so, and never that it was not.
+            None => {
+                self.came(&of, post, Known::Unknown).await;
+                named(Answer::refused(LOST))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response() -> sanctum::Attached {
+        sanctum::Attached {
+            status: 200,
+            headers: Vec::new(),
+            body: sanctum::Source::new(sanctum::testing::Listed(Default::default())),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_the_teller_was_handed_and_never_answered_is_of_unknown_fate() {
+        let within = Duration::from_secs(180);
+        let began = tokio::time::Instant::now();
+        // The teller has the request, and its head never comes.
+        let stalled = std::future::pending::<Result<sanctum::Attached, Refusal>>;
+        let (leaves, there) = Token::new();
+        assert!(handed_over(stalled(), within, &there).await.is_none());
+        assert_eq!(began.elapsed(), within);
+        // Or whoever asked is gone first, and it is waited for no longer.
+        let (began, later) = (tokio::time::Instant::now(), Duration::from_secs(7));
+        let gone = async {
+            tokio::time::sleep(later).await;
+            leaves.cancel();
+        };
+        let (nothing, ()) = tokio::join!(handed_over(stalled(), within, &there), gone);
+        assert!(nothing.is_none());
+        assert_eq!(began.elapsed(), later);
+        let (_leaves, there) = Token::new();
+
+        // It says itself that it cannot tell.
+        let unsure = Refusal::new(Class::Uncertain, Reason::new("send_uncertain"), "Perhaps.");
+        assert!(
+            handed_over(async { Err(unsure) }, within, &there)
+                .await
+                .is_none()
+        );
+        // What it did not send is said to be not sent, where it ran out of
+        // time before it could too, and what it answered is its answer.
+        for (class, reason) in [
+            (Class::Unavailable, "connect_failed"),
+            (Class::Timeout, "send_timeout"),
+        ] {
+            let refused = Refusal::new(class, Reason::new(reason), "No.");
+            let not_sent = handed_over(async { Err(refused) }, within, &there).await;
+            assert!(matches!(
+                not_sent,
+                Some(Err(NotSent {
+                    kind: "request_failed",
+                    ..
+                }))
+            ));
+        }
+        let answered = handed_over(async { Ok(response()) }, within, &there).await;
+        assert!(matches!(
+            answered,
+            Some(Ok(sanctum::Attached { status: 200, .. }))
+        ));
+    }
+
+    #[test]
+    fn a_request_is_pinned_to_an_ipv4_address_it_may_reach_before_any_other() {
+        let address = |text: &str| text.parse::<IpAddr>().unwrap();
+        let (four, six) = (address("93.184.215.14"), address("2606:4700::1111"));
+        let refused = Verdict::Refused(Blocked::Loopback);
+        assert_eq!(chosen(&[]), None);
+        assert_eq!(chosen(&[(address("127.0.0.1"), refused)]), None);
+        assert_eq!(
+            chosen(&[(six, Verdict::Public), (four, Verdict::Public)]),
+            Some(four)
+        );
+        assert_eq!(
+            chosen(&[(four, Verdict::Private), (six, Verdict::Public)]),
+            Some(four)
+        );
+        assert_eq!(chosen(&[(six, Verdict::Public)]), Some(six));
+        assert_eq!(
+            chosen(&[(four, refused), (six, Verdict::Public)]),
+            Some(six)
+        );
+    }
+}

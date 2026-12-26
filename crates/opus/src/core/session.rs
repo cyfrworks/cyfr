@@ -55,15 +55,6 @@ pub(crate) struct Stands {
     pub(crate) program_epoch: u64,
 }
 
-/// What is asked of a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Act {
-    /// Something is said to its process, or done to its terminal.
-    Speak,
-    /// Its next holder goes on with it.
-    TakeOver,
-}
-
 /// Why it is not done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum No {
@@ -73,15 +64,16 @@ pub(crate) enum No {
 }
 
 impl Stands {
-    /// Whether `act` may be done now by whoever holds it at `by`. One whose
-    /// program was changed since is over, whether or not anything has ended
-    /// it yet.
-    pub(crate) fn admits(&self, act: Act, by: Generation) -> Result<(), No> {
-        let is_over = self.state == State::Ended || self.epoch != self.program_epoch;
-        match act {
-            _ if is_over => Err(No::Ended),
-            Act::Speak | Act::TakeOver if by == self.generation => Ok(()),
-            Act::Speak | Act::TakeOver => Err(No::Older),
+    /// Whether whoever holds it at `by` may do something with it now. One
+    /// whose program was changed since is over, whether or not anything has
+    /// ended it yet.
+    pub(crate) fn admits(&self, by: Generation) -> Result<(), No> {
+        if self.state == State::Ended || self.epoch != self.program_epoch {
+            Err(No::Ended)
+        } else if by == self.generation {
+            Ok(())
+        } else {
+            Err(No::Older)
         }
     }
 }
@@ -222,19 +214,13 @@ mod tests {
             program_epoch: epoch,
         };
         for state in [State::Opening, State::Open] {
-            let held = stands(state, 3);
-            for act in [Act::Speak, Act::TakeOver] {
-                assert_eq!(held.admits(act, second), Ok(()), "{state:?}");
-                assert_eq!(held.admits(act, first), Err(No::Older), "{state:?}");
-            }
+            assert_eq!(stands(state, 3).admits(second), Ok(()), "{state:?}");
+            let older = stands(state, 3).admits(first);
+            assert_eq!(older, Err(No::Older), "{state:?}");
             // Its program moved on.
-            for act in [Act::Speak, Act::TakeOver] {
-                assert_eq!(stands(state, 4).admits(act, second), Err(No::Ended));
-            }
+            assert_eq!(stands(state, 4).admits(second), Err(No::Ended));
         }
-        for act in [Act::Speak, Act::TakeOver] {
-            assert_eq!(stands(State::Ended, 3).admits(act, second), Err(No::Ended));
-        }
+        assert_eq!(stands(State::Ended, 3).admits(second), Err(No::Ended));
     }
 
     #[test]

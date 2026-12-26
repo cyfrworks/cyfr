@@ -134,7 +134,8 @@ impl Teller {
             })
             .collect();
         let documents = self.disclosable(generation, &held)?;
-        if !held.iter().all(|held| to.is_of(held.binding.athanor)) {
+        let own = |held: &Held| to.is_of(held.binding.home, held.binding.athanor);
+        if !held.iter().all(own) {
             return Err(TellerRefusal::RecipientRefused);
         }
         let texts = documents

@@ -181,6 +181,7 @@ pub(crate) fn own<'x>(
         session: Some(session),
         device: None,
         execution: None,
+        reduces: false,
     };
     if let FrameBinding::Shared(thread) = row.binding {
         drop(core.seat(tx, &basis, thread).map_err(gone)?);

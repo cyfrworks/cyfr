@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/repeat_starts_nothing.rs:11:24
+   |
+11 |     let _ = runs.start(call);
+   |                  ----- ^^^^ expected `Admitted<RunStart>`, found `Repeat<RunStart>`
+   |                  |
+   |                  arguments to this method are incorrect
+   |
+   = note: expected struct `sanctum::Admitted<RunStart>`
+              found struct `sanctum::Repeat<RunStart>`
+note: method defined here
+  --> src/runs.rs
+   |
+   |     pub async fn start(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
+   |                  ^^^^^

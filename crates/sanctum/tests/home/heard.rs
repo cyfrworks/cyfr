@@ -11,7 +11,7 @@ use arca::{
 };
 use prima::{AthanorId, Revision, ScopeId, SharedThreadId};
 use sanctum::testing::{archive, deny, stop};
-use sanctum::{ATHANOR_MADE, CARD_SETTLED, CHANNELS, CardSettled, Entered};
+use sanctum::{ATHANOR_MADE, AthanorMade, CARD_SETTLED, CHANNELS, CardSettled, Entered};
 
 use super::*;
 
@@ -45,10 +45,17 @@ impl Statements for Heard {
     const ALL: &'static [Statement] = &[];
 }
 
+/// What a record said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Word {
+    Made(AthanorMade),
+    Settled(CardSettled),
+}
+
 /// Writes down where each record let it work, and what it said.
 struct Ear {
     sanctum: Arc<Sanctum>,
-    heard: Mutex<Vec<(AthanorId, Option<CardSettled>)>>,
+    heard: Mutex<Vec<(AthanorId, Word)>>,
 }
 
 impl Consumer for Ear {
@@ -62,8 +69,12 @@ impl Consumer for Ear {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         if let Entered::Athanor(grant) = self.sanctum.reactions().enter(tx, record)? {
-            let settled = record.is(CARD_SETTLED).then(|| record.read()).transpose()?;
-            self.heard.lock().unwrap().push((grant.athanor(), settled));
+            let word = if record.is(CARD_SETTLED) {
+                Word::Settled(record.read()?)
+            } else {
+                Word::Made(record.read()?)
+            };
+            self.heard.lock().unwrap().push((grant.athanor(), word));
         }
         Ok(Reaction::Done)
     }
@@ -105,7 +116,7 @@ impl Home {
 }
 
 /// A home and an ear in it, with everything said to it so far.
-async fn hears(home: &Home, ear: &Arc<Ear>) -> Vec<(AthanorId, Option<CardSettled>)> {
+async fn hears(home: &Home, ear: &Arc<Ear>) -> Vec<(AthanorId, Word)> {
     while home.sanctum.store().deliver(ear).await != Ok(Delivery::Idle) {}
     std::mem::take(&mut *ear.heard.lock().unwrap())
 }
@@ -122,14 +133,16 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
     // An athanor is made once, by its person's first sign-in alone.
     let me = home.alice().await;
     let made = hears(&home, &ear).await;
-    let [(athanor, None)] = made[..] else {
+    let person = person_of(&me);
+    let [(athanor, Word::Made(AthanorMade { person: whose }))] = made[..] else {
         panic!("{made:?}")
     };
+    assert_eq!(whose, person);
     home.alice().await;
     assert_eq!(hears(&home, &ear).await, []);
 
     // Whether a card's asker may go on is what its person said.
-    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let run = RunId::mint(1, [1; 10]);
     for (number, verdict, allowed) in [
         (1, "allow_once", true),
         (2, "deny", false),
@@ -140,7 +153,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
         let card = asked_card(home.checks(line).await);
         assert_eq!(hears(&home, &ear).await, []);
         answer(home.says(&me, card, verdict).await);
-        let settled = Some(CardSettled { card, allowed });
+        let settled = Word::Settled(CardSettled { card, allowed });
         assert_eq!(hears(&home, &ear).await, [(athanor, settled)], "{verdict}");
     }
     let withdrawn = asked_card(home.checks(http(run, person, 4, "gone")).await);
@@ -159,7 +172,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
     assert!(home.waiting(&me).await.is_empty());
     let ended = [withdrawn, expired].map(|card| {
         let allowed = false;
-        (athanor, Some(CardSettled { card, allowed }))
+        (athanor, Word::Settled(CardSettled { card, allowed }))
     });
     assert_eq!(hears(&home, &ear).await, ended);
 }

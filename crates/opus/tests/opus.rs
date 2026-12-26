@@ -17,6 +17,8 @@
 mod backends;
 #[path = "opus/builds.rs"]
 mod builds;
+#[path = "opus/ending.rs"]
+mod ending;
 #[path = "opus/files.rs"]
 mod files;
 #[path = "opus/host.rs"]
@@ -27,6 +29,8 @@ mod programs;
 mod scripted;
 #[path = "opus/support.rs"]
 mod support;
+#[path = "opus/teller.rs"]
+mod teller;
 #[path = "opus/toolservers.rs"]
 mod toolservers;
 #[path = "opus/triggers.rs"]

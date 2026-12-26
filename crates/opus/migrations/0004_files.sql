@@ -15,16 +15,18 @@ CREATE TABLE opus_file_trees (
     PRIMARY KEY (athanor_id, run_id)
 ) STRICT;
 
--- `folder` is everything before the name, and ends in `/`.
+-- `folder` is everything before the name, and ends in `/`. `read_scopes` is
+-- what the runs that wrote it had read, as JSON: so has whoever reads it.
 CREATE TABLE opus_files (
-    athanor_id TEXT    NOT NULL,
-    path       TEXT    NOT NULL,
-    folder     TEXT    NOT NULL,
-    digest     TEXT    NOT NULL,
-    holder     TEXT    NOT NULL,
-    size       INTEGER NOT NULL,
-    revision   INTEGER NOT NULL,
-    written_at INTEGER NOT NULL,
+    athanor_id  TEXT    NOT NULL,
+    path        TEXT    NOT NULL,
+    folder      TEXT    NOT NULL,
+    digest      TEXT    NOT NULL,
+    holder      TEXT    NOT NULL,
+    size        INTEGER NOT NULL,
+    revision    INTEGER NOT NULL,
+    written_at  INTEGER NOT NULL,
+    read_scopes TEXT    NOT NULL,
     PRIMARY KEY (athanor_id, path)
 ) STRICT;
 

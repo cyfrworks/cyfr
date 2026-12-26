@@ -17,7 +17,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use super::words::{BrainBegan, BrainOver, BrainPosted, BrainSaid, BrainStart, id};
 use crate::Opus;
-use crate::core::session::{Act, Over};
+use crate::core::session::Over;
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Post};
 use crate::locus::brain::event::Event;
@@ -352,8 +352,7 @@ impl Mind {
         }
         let is_brain = |_: &_, session: &Row| session.way == Way::Brain;
         let (id, by) = (self.live.id, Some(self.generation));
-        opus.admits(id, Act::Speak, by, enter.clone(), is_brain)
-            .await?;
+        opus.admits(id, by, enter.clone(), is_brain).await?;
         let (named, of) = opus.runs_as(&self.live).await?;
         let backends = opus.locus.backends()?;
         let now = self.now();

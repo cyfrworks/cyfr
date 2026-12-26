@@ -314,10 +314,10 @@ async fn a_folder_is_listed_a_page_at_a_time_without_what_is_deeper() {
 }
 
 /// Rows of files as nothing writes them, whose bytes nobody asks for.
-const MANY: &str = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 
-    COUNT) INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, 
-    written_at) SELECT athanor_id, 'data/many/' || i, 'data/many/', digest, 'none:' || i, 0, i, 0 
-    FROM n, (SELECT athanor_id, digest FROM opus_files LIMIT 1)";
+const MANY: &str = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \
+    COUNT) INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, \
+    written_at, read_scopes) SELECT athanor_id, 'data/many/' || i, 'data/many/', digest, \
+    'none:' || i, 0, i, 0, '[]' FROM n, (SELECT athanor_id, digest FROM opus_files LIMIT 1)";
 
 #[tokio::test]
 async fn a_folder_is_moved_whole_within_bounds_and_deleted_however_full() {

@@ -149,7 +149,7 @@ fn recipient(binding: &Binding) -> Recipient {
         key: RecipientKey::new(&Secret::new(key)),
         call: Box::new(CallFields {
             attempt: Attempt {
-                athanor_id: binding.athanor.to_string(),
+                athanor_id: format!("{}/{}", binding.home, binding.athanor),
                 execution_id: text("e"),
                 attempt: text("a"),
                 fence: 1,

@@ -15,14 +15,18 @@ use arca::{
     ScopedTx, SeatCheck, SharedTx, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
+use prima::flow::Widening;
 use prima::json::object;
-use prima::{Class, OfferId, PersonId, Reason, Refusal, ScopeId, ScopeSet, SharedThreadId};
+use prima::{
+    CardId, Class, OfferId, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId,
+};
+use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{
     Admitted, Clearance, Entered, Execution, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged,
 };
 
 use super::sweep::{self, Kind};
-use super::tree::{self, Held, NO_FILE, Staged};
+use super::tree::{self, NO_FILE, Staged};
 use super::{CORRUPT, Files, OFFER_CHANGED, PATH_INVALID, Transfers, id, natural, own, stored};
 use crate::core::files::{FilePath, OfferState};
 use crate::locus::random;
@@ -54,11 +58,6 @@ const NAMED_ALIKE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("offer_names_alike"),
     "Two of these files have the same name. Offer them one after the other.",
-);
-const WIDER: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("offer_widens"),
-    "Not everyone in this thread could have read these files. Offer them yourself.",
 );
 
 /// Why an offer does not go where it was asked to: it ended before, so.
@@ -197,16 +196,55 @@ fn said(thread: SharedThreadId, to: PersonId, files: &[Offered]) -> Result<Diges
     Ok(Digest::of_json(&offer).map_err(|_| CORRUPT)?)
 }
 
+/// What an offer is asked about under: the same files for the same readers
+/// are the same question. Whoever runs the turn counts its own questions from
+/// 1, and never as far as this.
+fn question(offer: Digest, readers: Revision) -> u64 {
+    let asked = Digest::of(format!("{offer} {}", readers.0).as_bytes());
+    let drawn = asked.as_bytes().iter().take(8);
+    drawn.fold(0, |number, byte| number << 8 | u64::from(*byte)) >> 2 | 1 << 62
+}
+
+/// What a card shows of an offer beside where it goes and who reads there:
+/// whom it is to, and every file, as many to a line as one holds.
+fn shown(to: PersonId, files: &[Offered]) -> Vec<Fact> {
+    const MOST: usize = 512;
+    let mut lines: Vec<String> = Vec::new();
+    for Offered { name, .. } in files {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 2 + name.chars().count() <= MOST => {
+                line.push_str(", ");
+                line.push_str(name);
+            }
+            _ => lines.push(name.clone()),
+        }
+    }
+    let to = Fact {
+        label: "To".to_owned(),
+        value: to.to_string(),
+        untrusted: false,
+    };
+    let files = lines.into_iter().map(|value| Fact {
+        label: "Files".to_owned(),
+        value,
+        untrusted: true,
+    });
+    std::iter::once(to).chain(files).collect()
+}
+
 /// Whether what a turn offers may be said to everyone who sits in the
 /// thread, decided in the transaction that offers it. It draws on its
-/// person's athanor, whose files these are.
-fn cleared(
-    sanctum: &Sanctum,
-    rows: &SharedTx<'_, '_>,
+/// person's athanor, whose files these are, and on what these files do. Where that is wider than who
+/// sits there, it is offered to nobody yet, and this is the card its person
+/// is asked on.
+fn cleared<'x>(
+    (sanctum, tx): (&Sanctum, &WriteTx<'x>),
+    rows: &SharedTx<'_, 'x>,
     (call, execution): (&Admitted<FileOffer>, Execution),
-    own: ScopeId,
+    (own, mut drew_on): (ScopeId, ScopeSet),
     files: &[Offered],
-) -> Result<(), Refusal> {
+) -> Result<Option<CardId>, Refusal> {
+    drew_on.insert(own);
     let args = call.args();
     let (Execution::Run { attempt: fence, .. } | Execution::Turn { fence, .. }) = execution;
     let said = Said {
@@ -214,18 +252,42 @@ fn cleared(
         fence,
         // A turn is its person's Aqua, and each athanor has the one.
         manifest: Digest::of(own.to_string().as_bytes()),
-        read_scopes: ScopeSet::from_iter([own]),
+        read_scopes: drew_on,
         digest: said(args.thread, args.to, files)?,
     };
-    match sanctum.flow().clear(rows, &said)? {
+    let widening: Widening = match sanctum.flow().clear(rows, &said)? {
         Clearance::Cleared(clear)
             if clear.thread() == args.thread && clear.digest() == said.digest =>
         {
-            Ok(())
+            return Ok(None);
         }
-        Clearance::Cleared(_) => Err(CORRUPT.into()),
-        Clearance::Wider(_) => Err(WIDER),
+        Clearance::Cleared(_) => return Err(CORRUPT.into()),
+        Clearance::Wider(widening) => widening,
+    };
+    let line = Line {
+        by: said.by,
+        fence,
+        number: question(said.digest, widening.audience_rev),
+        manifest: said.manifest,
+        entry: None,
+        digest: said.digest,
+        kind: LineKind::Aloud { widening },
+        facts: shown(args.to, files),
+    };
+    match sanctum.cards().check(tx, line)? {
+        Checked::Asked(card) => Ok(Some(card)),
+        Checked::Refused(why) => Err(why),
+        // Whatever is allowed was cleared above.
+        Checked::Allowed(_) => Err(CORRUPT.into()),
     }
+}
+
+/// What came of offering files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Offering {
+    Made(Made),
+    /// Nothing is offered until its person says yes to this card.
+    Asked(CardId),
 }
 
 /// An offer that was made, and until when it waits.
@@ -271,7 +333,7 @@ impl Files<'_> {
     /// Offers a copy of each file the call names, as it is now, to one
     /// person who sits in its thread. What becomes of the files after it
     /// changes nothing of the offer.
-    pub(crate) async fn offer(&self, call: Admitted<FileOffer>) -> Result<Made, Refusal> {
+    pub(crate) async fn offer(&self, call: Admitted<FileOffer>) -> Result<Offering, Refusal> {
         let paths = call.args().files.iter().map(|path| FilePath::parse(path));
         let paths: Option<Vec<_>> = paths.collect();
         let paths = paths.ok_or(PATH_INVALID)?;
@@ -284,6 +346,7 @@ impl Files<'_> {
         let (call, sanctum) = (Arc::new(call), self.opus.sanctum.clone());
         let thread = call.args().thread;
         let mut copies = Vec::with_capacity(paths.len());
+        let mut drew_on = ScopeSet::new();
         for path in &paths {
             let (at, sanctum, named) = (call.clone(), sanctum.clone(), path.clone());
             let read = self.read_as(move |tx| {
@@ -291,7 +354,9 @@ impl Files<'_> {
                 let rows = tx.athanor(&at.enter(tx)?);
                 tree::find(&rows, &named)?.ok_or(NO_FILE)
             });
-            let (Held { blob, .. }, bytes) = read.await?;
+            let (held, bytes) = read.await?;
+            let blob = held.blob;
+            drew_on.absorb(&held.drew_on);
             let ScopeId::Athanor(sender) = blob.scope else {
                 return Err(CORRUPT.into());
             };
@@ -314,7 +379,11 @@ impl Files<'_> {
             let (theirs, rows) = (tx.athanor(&call.enter(tx)?), tx.shared(&seat));
             let (files, copies): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
             if let Some(execution) = call.execution() {
-                cleared(&sanctum, &rows, (&call, execution), theirs.scope(), &files)?;
+                let (by, on) = ((&*call, execution), (theirs.scope(), drew_on));
+                let asked = cleared((&sanctum, tx), &rows, by, on, &files)?;
+                if let Some(card) = asked {
+                    return Ok(Offering::Asked(card));
+                }
             }
             let now = tx.now().0;
             let made = Made {
@@ -349,7 +418,7 @@ impl Files<'_> {
             let of = (Kind::Offer, made.id);
             sweep::awaits(&home, of, rows.scope(), &as_sender, made.expires_at)?;
             rows.signal(OFFER_CHANGED);
-            Ok(made)
+            Ok(Offering::Made(made))
         });
         made.await
     }

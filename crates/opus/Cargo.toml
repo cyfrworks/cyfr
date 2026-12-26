@@ -35,5 +35,6 @@ prima = { workspace = true, features = ["testkit"] }
 proptest.workspace = true
 static_assertions.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "test-util"] }
+trybuild.workspace = true
 wit-component = { workspace = true, features = ["dummy-module"] }
 wit-parser.workspace = true

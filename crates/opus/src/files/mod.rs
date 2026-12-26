@@ -12,6 +12,7 @@
 mod home;
 pub(crate) mod offers;
 pub(crate) mod receipts;
+pub(crate) mod run;
 mod sweep;
 pub(crate) mod tree;
 
@@ -22,7 +23,7 @@ use arca::{
     Value,
 };
 use prima::digest::Digest;
-use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
+use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
 use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
@@ -190,8 +191,10 @@ fn athanor(rows: &impl ScopedRead) -> Result<AthanorId, StoreError> {
 /// What a write comes to, before anything is stored for it.
 enum Comes {
     /// The file is to have all this, in the place of the revision that was
-    /// seen or of whatever is there.
-    To(Vec<u8>, Option<u64>),
+    /// seen or of whatever is there. What it draws on is what stays of the
+    /// file did: whatever its person, or a turn of theirs, brings to it is
+    /// theirs to read already.
+    To(Vec<u8>, Option<u64>, ScopeSet),
     /// Nothing is to be written.
     Already(Wrote),
 }
@@ -209,7 +212,7 @@ impl Files<'_> {
     ) -> Result<(Held, Vec<u8>), Refusal> {
         for _ in 0..TRIES {
             let held = self.opus.sanctum.store().read(look.clone()).await?;
-            match self.bytes(&held).await {
+            match tree::bytes(&self.opus.blobs, &held).await {
                 Err(why) if why.class == Class::NotFound => {}
                 bytes => return Ok((held, bytes?)),
             }
@@ -261,19 +264,20 @@ impl Files<'_> {
                 Ok::<_, Refusal>((athanor(&rows)?, tree::find(&rows, &named)?))
             });
             let (own, there) = found.await?;
-            let (whole, seen) = match self.comes_to(there.as_ref(), &given, call.args()).await {
-                // It was written again while it was read.
-                Err(why) if why.class == Class::NotFound => continue,
-                comes_to => match comes_to? {
-                    Comes::To(whole, seen) => (whole, seen),
-                    Comes::Already(wrote) => return Ok(wrote),
-                },
-            };
-            let staged = self.stage(own, whole).await?;
+            let (whole, seen, drew_on) =
+                match self.comes_to(there.as_ref(), &given, call.args()).await {
+                    // It was written again while it was read.
+                    Err(why) if why.class == Class::NotFound => continue,
+                    comes_to => match comes_to? {
+                        Comes::To(whole, seen, drew_on) => (whole, seen, drew_on),
+                        Comes::Already(wrote) => return Ok(wrote),
+                    },
+                };
+            let staged = tree::stage(&self.opus.blobs, own, whole).await?;
             let (at, named) = (call.clone(), path.clone());
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
-                tree::write(&rows, &named, seen, staged)
+                tree::write(&rows, &named, seen, staged, &drew_on)
             });
             let wrote = wrote.await?;
             // What someone faster left there may be this very write.
@@ -296,7 +300,7 @@ impl Files<'_> {
         let Some(after) = args.behind else {
             let same = there.is_some_and(|file| file.blob.digest == Digest::of(given));
             return Ok(match met(stands.revision, same, args.seen) {
-                Met::Writes => Comes::To(given.to_vec(), args.seen),
+                Met::Writes => Comes::To(given.to_vec(), args.seen, ScopeSet::new()),
                 Met::Repeats => Comes::Already(Wrote::Written(stands)),
                 Met::Changed => Comes::Already(Wrote::Changed(stands)),
             });
@@ -305,12 +309,16 @@ impl Files<'_> {
         let written = match behind(size, after, given.len() as u64) {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
-                    let whole = self.with(there, given).await?;
-                    return Ok(Comes::To(whole, Some(stands.revision)));
+                    let whole = tree::with(&self.opus.blobs, there, given).await?;
+                    let drew_on = there.map(|file| file.drew_on.clone());
+                    let seen = Some(stands.revision);
+                    return Ok(Comes::To(whole, seen, drew_on.unwrap_or_default()));
                 }
                 false
             }
-            Behind::There => self.with(there, &[]).await?.ends_with(given),
+            Behind::There => tree::with(&self.opus.blobs, there, &[])
+                .await?
+                .ends_with(given),
             Behind::Changed => false,
         };
         Ok(Comes::Already(if written {

@@ -27,11 +27,12 @@ CREATE TABLE opus_usage (
 
 CREATE INDEX opus_usage_of_a_day ON opus_usage (day, role);
 
--- The athanors this home has, by their id alone: a counter of any other is
--- not kept. One is here from when it is made (`opus.usage`) until it is erased
+-- The athanors this home has and whose each is: a counter of any other is not
+-- kept. One is here from when it is made (`opus.usage`) until it is erased
 -- (`opus.purge`).
 CREATE TABLE opus_usage_athanors (
-    athanor_id TEXT NOT NULL PRIMARY KEY
+    athanor_id TEXT NOT NULL PRIMARY KEY,
+    person_id  TEXT NOT NULL
 ) STRICT;
 
 -- How far the report of each role was read, and of which start of what counts

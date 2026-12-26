@@ -39,6 +39,7 @@
         {
           "args": {
             "arguments": {},
+            "declared": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tool": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
@@ -58,6 +59,7 @@
         {
           "args": [
             {},
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
@@ -114,6 +116,65 @@
           },
           "expect": "refused",
           "why": "arguments a member given its most"
+        },
+        {
+          "args": {
+            "arguments": {},
+            "server": "a",
+            "tool": "a"
+          },
+          "expect": "accepted",
+          "why": "declared left out"
+        },
+        {
+          "args": {
+            "arguments": {},
+            "declared": null,
+            "server": "a",
+            "tool": "a"
+          },
+          "expect": "refused",
+          "why": "declared null"
+        },
+        {
+          "args": {
+            "arguments": {},
+            "declared": "",
+            "server": "a",
+            "tool": "a"
+          },
+          "expect": "refused",
+          "why": "declared empty"
+        },
+        {
+          "args": {
+            "arguments": {},
+            "declared": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "server": "a",
+            "tool": "a"
+          },
+          "expect": "refused",
+          "why": "declared one character past its most"
+        },
+        {
+          "args": {
+            "arguments": {},
+            "declared": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "server": "a",
+            "tool": "a"
+          },
+          "expect": "accepted",
+          "why": "declared at its most"
+        },
+        {
+          "args": {
+            "arguments": {},
+            "declared": 1,
+            "server": "a",
+            "tool": "a"
+          },
+          "expect": "refused",
+          "why": "declared a number"
         },
         {
           "args": {
@@ -1237,12 +1298,14 @@
         "tool": {
           "least": {
             "tool": {
+              "declared": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "input_schema": {},
               "tool": "a"
             }
           },
           "most": {
             "tool": {
+              "declared": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "description": {
                 "$repeat": [
                   "a",

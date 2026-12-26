@@ -88,7 +88,9 @@ pub use gate::{
     unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
-pub use people::{ATHANOR_MADE, Challenge, NewSession, People, SessionToken, SignInAnswer};
+pub use people::{
+    ATHANOR_MADE, AthanorMade, Challenge, NewSession, People, SessionToken, SignInAnswer,
+};
 pub use ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,

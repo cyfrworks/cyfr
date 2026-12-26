@@ -4,6 +4,25 @@
 //! A run of each shipped reagent as its two ends of a Locus see it: the
 //! worker service the home starts it on, and the runner that calls back.
 
+#[path = "host/aloud.rs"]
+mod aloud;
+#[path = "host/children.rs"]
+mod children;
+#[path = "host/crash.rs"]
+mod crash;
+#[path = "host/events.rs"]
+mod events;
+#[path = "host/questions.rs"]
+mod questions;
+#[path = "host/secrets.rs"]
+mod secrets;
+#[path = "host/storage.rs"]
+mod storage;
+#[path = "host/tools.rs"]
+mod tools;
+#[path = "host/vectors.rs"]
+mod vectors;
+
 use std::net::IpAddr;
 
 use opus::testkit::Hosts;
@@ -386,15 +405,13 @@ async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
     assert_eq!(unread.await.refused().0, "malformed");
 }
 
+/// However the Gate would decide of it by then: a no is its number's for good.
 #[tokio::test]
 async fn a_request_its_person_denies_is_not_pinned() {
     let lines = vec![
         LineAnswer::Ask(card()),
-        LineAnswer::Refuse(prima::Refusal::new(
-            Class::Forbidden,
-            prima::Reason::new("line_denied"),
-            "No.",
-        )),
+        LineAnswer::Allow,
+        LineAnswer::Allow,
     ];
     let (home, mut worker) = home(lines, FakeCustody::default()).await;
     let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
@@ -724,7 +741,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
     // A report for another opening is refused.
     let elsewhere = exited.replace(&runner.member, "another-opening");
     let answered = report(&home.opus, Callback::RunnerExited, &elsewhere).await;
-    assert_eq!(answered.1, r#"{"v":4,"error":"member_mismatch"}"#);
+    assert_eq!(answered.1, r#"{"v":4,"error":"lost"}"#);
 }
 
 #[tokio::test]
@@ -1678,10 +1695,16 @@ async fn an_attempt_past_its_time_opens_nothing_in_any_transaction_before_anythi
     assert!(expired(&home, run).await);
 }
 
-/// `browser` answers `card` as a home's own screen does.
-async fn answers(home: &Home, browser: &sanctum::Caller, card: CardId, verdict: &str) {
+/// `browser` answers a card, as it stood at its revision, as a home's own
+/// screen does.
+async fn answers(
+    home: &Home,
+    browser: &sanctum::Caller,
+    (card, revision): (CardId, u64),
+    verdict: &str,
+) {
     use sanctum::ops::{SystemHandlers, SystemSettle};
-    let args = json!({ "card": card, "revision": 0, "verdict": verdict });
+    let args = json!({ "card": card, "revision": revision, "verdict": verdict });
     let call = sanctum::RawCall::new(serde_json::value::to_raw_value(&args).unwrap().into());
     let sanctum = home.sanctum.clone();
     let settled = home.sanctum.gate().answer::<SystemSettle>(
@@ -1725,7 +1748,7 @@ async fn an_answer_to_a_card_wakes_the_run_that_waits_there_and_no_other() {
         let long = r#"{"ask_no":1,"max_wait_ms":20000}"#;
         let (waited, ()) = tokio::join!(
             runner.call(Callback::QuestionWait, long),
-            answers(&home, &browser, card, verdict)
+            answers(&home, &browser, (card, 0), verdict)
         );
         let answer = if allowed { "allowed" } else { "denied" };
         assert_eq!(waited.ok(), value(&json!({ "answer": answer }).to_string()));

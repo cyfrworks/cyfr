@@ -25,7 +25,7 @@ use super::held::{Live, lock};
 use super::output::{Line, Written};
 use super::sessions::{Enter, Wants, over_by};
 use crate::Opus;
-use crate::core::session::{Act, Over};
+use crate::core::session::Over;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Undone;
 use crate::mcp::message::{self, Fault, METHOD_NOT_FOUND, Message};
@@ -205,9 +205,7 @@ impl AsServer {
         let of = move |program: &super::rows::Program, _: &super::rows::Session| {
             program.name == name && program.way == Way::Mcp
         };
-        let admitted = self
-            .opus
-            .admits(live.id, Act::Speak, first, self.enter.clone(), of);
+        let admitted = self.opus.admits(live.id, first, self.enter.clone(), of);
         admitted.await.map_err(|why| match live.over() {
             Some(_) => Unanswered::Forgotten,
             None => Unanswered::Refused(why),

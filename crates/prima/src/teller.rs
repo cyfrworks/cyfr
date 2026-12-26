@@ -49,6 +49,7 @@ use crate::dest::{Destination, Method};
 use crate::digest::Digest;
 use crate::id::{Activation, AthanorId, EntryId, Generation, HomeId};
 use crate::locus::host_api::{CallFields, Half};
+use crate::locus::instance;
 use crate::mac::{Field, InvalidField, Key};
 use crate::seal::{self, IV_BYTES};
 use crate::secret::{Secret, eq_ct};
@@ -344,10 +345,15 @@ impl From<InvalidField> for Unsealed {
 }
 
 impl Recipient {
-    /// Whether it is a runner or a session of this athanor's.
-    pub fn is_of(&self, athanor: AthanorId) -> bool {
+    /// Whether it is a runner or a session of this athanor's. A runner says
+    /// its athanor as Locus is told it, by the home that it is of: one of the
+    /// same name in another home is another's.
+    pub fn is_of(&self, home: HomeId, athanor: AthanorId) -> bool {
         match self {
-            Self::Runner { call, .. } => call.attempt.athanor_id == athanor.to_string(),
+            Self::Runner { call, .. } => {
+                let named = instance::decode(&call.attempt.athanor_id);
+                named.is_ok_and(|(at, local)| at == home && local == athanor.to_string())
+            }
             Self::Session { owner, .. } => owner.athanor == athanor,
         }
     }
@@ -1653,7 +1659,6 @@ mod tests {
                 Ok(text(&call["answer_sealed"])),
                 "{name}"
             );
-            assert!(to.is_of(binding().athanor));
         }
 
         let backends = vectors("locus_backends");
@@ -1713,5 +1718,56 @@ mod tests {
             FrameKind::read([0xff, 0xff, 0xff, 0xff, b'd']),
             Err(WireRefusal::TooLarge)
         );
+    }
+
+    /// Locus is told of an athanor by the home that it is of, and no other
+    /// name is one: two homes may each have an athanor of the same id.
+    #[test]
+    fn a_runner_is_of_the_athanor_and_the_home_it_names() {
+        let (home, athanor) = (binding().home, binding().athanor);
+        let other = HomeId::mint([9; 10]);
+        let runner = |athanor_id: String| Recipient::Runner {
+            key: RecipientKey::new(&Secret::new([7; 32])),
+            call: Box::new(CallFields {
+                attempt: Attempt {
+                    athanor_id,
+                    execution_id: "e".to_owned(),
+                    attempt: "a".to_owned(),
+                    fence: 1,
+                    generation: 1,
+                    service: "s".to_owned(),
+                },
+                boot: "b".to_owned(),
+                runner: "r".to_owned(),
+                member: "m".to_owned(),
+                ts: 1,
+                nonce: "n".to_owned(),
+            }),
+        };
+        assert!(runner(format!("{home}/{athanor}")).is_of(home, athanor));
+        for not in [
+            athanor.to_string(),
+            format!("{other}/{athanor}"),
+            format!("{home}/{}", AthanorId::mint(1, [9; 10])),
+            format!("{home}/{athanor}/{athanor}"),
+            format!("/{athanor}"),
+            String::new(),
+        ] {
+            assert!(!runner(not.clone()).is_of(home, athanor), "{not}");
+        }
+        let owner = SessionOwner {
+            athanor,
+            server: "mcp_1".to_owned(),
+            generation: 1,
+            epoch: 1,
+            boot: "b".to_owned(),
+        };
+        let session = Recipient::Session {
+            key: RecipientKey::new(&Secret::new([7; 32])),
+            owner,
+            programs: BTreeMap::new(),
+        };
+        assert!(session.is_of(home, athanor));
+        assert!(!session.is_of(home, AthanorId::mint(1, [9; 10])));
     }
 }

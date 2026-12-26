@@ -11,7 +11,7 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Actor, Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
+    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
     SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
@@ -629,21 +629,16 @@ impl Judge for Live {
         whose(rows, person, via).map_err(|_| ENDED)
     }
 
-    fn administers(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        actor: Actor,
-    ) -> Result<bool, Refusal> {
-        // What a standing asks for itself is under its kind's ceiling. An
-        // attempt and a step are under none, as in `Asked::found`.
-        if let Actor::Standing { id, .. } = actor {
-            let (_, ceiling) = self.hold(rows, id)?;
+    fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {
+        // Whatever a standing asks for is under its kind's ceiling: what it
+        // calls itself, and what an attempt or a step it started calls.
+        if let Some(standing) = found.via {
+            let (_, ceiling) = self.hold(rows, standing)?;
             if !authority::tables().reaches_home(ceiling.kind) {
                 return Ok(false);
             }
         }
-        administrator(rows, person)
+        administrator(rows, found.person)
     }
 
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
@@ -655,7 +650,9 @@ impl Judge for Live {
             basis.device.as_ref(),
         )?;
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
-        people::unpaused(rows, found.person)?;
+        if !basis.reduces {
+            people::unpaused(rows, found.person)?;
+        }
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
         } else {

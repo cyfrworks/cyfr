@@ -852,7 +852,7 @@ fn to_runner(execution: &str, fence: u64) -> Recipient {
         key: RecipientKey::new(&Secret::new([7; 32])),
         call: Box::new(CallFields {
             attempt: Attempt {
-                athanor_id: owner().athanor.to_string(),
+                athanor_id: format!("{}/{}", home(), owner().athanor),
                 execution_id: execution.to_owned(),
                 attempt: "att_1".to_owned(),
                 fence,
@@ -868,9 +868,14 @@ fn to_runner(execution: &str, fence: u64) -> Recipient {
     }
 }
 
-/// The run of `reader`.
+/// The home whose credentials a test's are.
+fn home() -> HomeId {
+    FakeKept::default().disclosed[0].binding.home
+}
+
+/// The run of `reader`, as Locus is told it.
 fn execution() -> String {
-    RunId::mint(1, [1; 10]).to_string()
+    format!("{}/{}", home(), RunId::mint(1, [1; 10]))
 }
 
 #[tokio::test]
@@ -911,7 +916,10 @@ async fn nothing_is_sealed_to_another_than_its_reader() {
     let kept = FakeKept::default();
     let held = &kept.disclosed[0];
     let nobody = Custody::new(Path::new("/nowhere"));
-    let another_run = RunId::mint(1, [2; 10]).to_string();
+    let another_run = format!("{}/{}", home(), RunId::mint(1, [2; 10]));
+    let (another_home, itself) = (HomeId::mint([9; 10]), RunId::mint(1, [1; 10]));
+    let elsewhere = format!("{another_home}/{itself}");
+    let homeless = itself.to_string();
     let restarted = SessionOwner {
         boot: "bb_2".to_owned(),
         ..owner()
@@ -941,7 +949,21 @@ async fn nothing_is_sealed_to_another_than_its_reader() {
             vec![shows(&reader())],
             to_runner(&execution(), 0),
         ),
-        ("no run", vec![shows(&reader())], to_runner("exec_1", 1)),
+        (
+            "no run",
+            vec![shows(&reader())],
+            to_runner(&format!("{}/exec_1", home()), 1),
+        ),
+        (
+            "a run of the same name in another home",
+            vec![shows(&reader())],
+            to_runner(&elsewhere, 1),
+        ),
+        (
+            "a run of no home",
+            vec![shows(&reader())],
+            to_runner(&homeless, 1),
+        ),
         ("a session", vec![shows(&reader())], to_session(owner())),
         ("a run", vec![shows(&session)], to_runner(&execution(), 1)),
         (

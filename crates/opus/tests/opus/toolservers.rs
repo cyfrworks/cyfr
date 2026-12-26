@@ -20,7 +20,6 @@ use opus::ops::{
 use opus::testkit::Hosts;
 use opus::{EgressPolicy, LocusEndpoint, Opus};
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
-use prima::digest::Digest;
 use prima::teller::{Answer, CredentialKind, Job, Placement};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId,
@@ -296,24 +295,11 @@ impl Home {
     }
 
     async fn call(&self, who: &Caller, raw: RawCall) -> Result<Value, GateRejection> {
-        self.call_held(who, raw, None).await
-    }
-
-    /// A call of a tool whose card was for the declaration `held`.
-    async fn call_held(
-        &self,
-        who: &Caller,
-        raw: RawCall,
-        held: Option<Digest>,
-    ) -> Result<Value, GateRejection> {
         let (first, again) = (self.opus.clone(), self.opus.clone());
         let answered = self.sanctum.gate().answer::<ToolserverCall>(
             who,
             raw,
-            |call| match held {
-                None => Box::pin(async move { ToolserverHandlers::call(&*first, call).await }),
-                held => Box::pin(async move { first.tool_servers().call(call, held).await }),
-            },
+            |call| Box::pin(async move { ToolserverHandlers::call(&*first, call).await }),
             |call| Box::pin(async move { again.call_repeat(call).await }),
         );
         Ok(serde_json::from_str(answered.await?.get()).unwrap())
@@ -1252,28 +1238,24 @@ async fn a_server_that_never_ends_its_answer_is_waited_for_no_longer_than_it_may
 }
 
 #[tokio::test]
-async fn a_tool_that_changed_since_its_card_is_not_used() {
+async fn a_tool_that_changed_since_its_caller_read_it_is_not_used() {
     let home = Home::with(json!([tool("get")])).await;
     let who = person(home.me);
-    let card = home
-        .declared(home.me, "github", "get")
-        .await
-        .unwrap()
-        .digest;
+    let one = json!({ "server": "github", "tool": "get" });
+    let read = home.list(home.me, one).await.unwrap()["tool"]["declared"].take();
+    let asks = || {
+        let args = json!({ "server": "github", "tool": "get", "arguments": {}, "declared": read });
+        home.call(&who, raw(None, &args))
+    };
     home.answers(json!({ "content": [] }));
-    home.call_held(&who, uses(None, "get", json!({})), Some(card))
-        .await
-        .unwrap();
+    asks().await.unwrap();
     let mut changed = tool("get");
     changed["inputSchema"]["properties"]["token"] = json!({ "type": "string" });
     home.clock.advance_ms(30 * 60 * 1_000);
     home.offers(json!([changed]));
     home.round().await;
     let before = home.sent().len();
-    let refused = home
-        .call_held(&who, uses(None, "get", json!({})), Some(card))
-        .await;
-    assert_eq!(why(refused), (Class::Stale, "tool_changed".to_owned()));
+    assert_eq!(why(asks().await), (Class::Stale, "tool_changed".to_owned()));
     assert_eq!(home.sent().len(), before);
 }
 

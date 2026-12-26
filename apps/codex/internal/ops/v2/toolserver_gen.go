@@ -20,6 +20,7 @@ func init() {
 	add(
 		ToolserverCall, "Use this tool", "Use a tool of a server you connected.", "keyed", "",
 		argument("arguments", "json", true, "With"),
+		argument("declared", "text", false, "Declared"),
 		argument("server", "text", true, "Server"),
 		argument("tool", "text", true, "Tool"),
 	)

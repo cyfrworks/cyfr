@@ -11,8 +11,9 @@ use prima::task::Canceller;
 use sanctum::ops::{AthanorErase, AthanorHandlers, DoorDeny, DoorHandlers};
 use sanctum::testing::{closes, erase, sweep};
 
-use super::crash::{Came, Case, left_at};
+use super::crash::{Came, left_at};
 use super::*;
+use crate::ending::Case;
 use crate::support::signs;
 
 /// How long the home keeps what nobody reads any more.

@@ -22,7 +22,7 @@ use arca::{
     Value, WriteTx,
 };
 use prima::digest::Digest;
-use prima::{AthanorId, Class, OfferId, Reason, Refusal, ScopeId, b64};
+use prima::{AthanorId, Class, OfferId, Reason, Refusal, ScopeId, ScopeSet, b64};
 use sanctum::Admitted;
 
 use super::offers::{self, NO_OFFER, Offer, ends, over, sitting};
@@ -224,7 +224,7 @@ fn publish(
     {
         return Err(NOT_YOURS);
     }
-    tree::add(rows, &receipt.at(offer, place)?, staged)?;
+    tree::add(rows, &receipt.at(offer, place)?, staged, &ScopeSet::new())?;
     rows.signal(OFFER_CHANGED);
     Ok(())
 }

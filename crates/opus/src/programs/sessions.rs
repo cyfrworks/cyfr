@@ -24,7 +24,7 @@ use super::rows::{self, Opens, Program, Session};
 use super::{NO_PROGRAM, NO_SESSION, NOT_KNOWN, UNANSWERED, not_done};
 use crate::Opus;
 use crate::core::program::PROGRAM;
-use crate::core::session::{Act, No, Over, State};
+use crate::core::session::{No, Over, State};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::{Open, Process, Size};
 use crate::locus::backends::{Code, Lifetime};
@@ -477,19 +477,18 @@ impl Opus {
         over(live.over())
     }
 
-    /// The session `id`, if whoever `enter`s its athanor's rows may do `act`
-    /// on it there now. `by` is the generation it is held at, for one who
+    /// The session `id`, if whoever `enter`s its athanor's rows may do
+    /// something with it there now. `by` is the generation it is held at, for one who
     /// holds it. `of` says which it has to be.
     pub(super) async fn admits(
         &self,
         id: RunId,
-        act: Act,
         by: Option<Generation>,
         enter: Enter,
         of: impl Fn(&Program, &Session) -> bool + Send + 'static,
     ) -> Result<Arc<Live>, Refusal> {
         let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
-            stands(&tx.athanor(&enter(tx)?), id, act, by, of)?;
+            stands(&tx.athanor(&enter(tx)?), id, by, of)?;
             Ok::<_, Refusal>(tx.now().0)
         });
         let now = admitted.await?;
@@ -510,7 +509,7 @@ impl Opus {
         let next = by.next().ok_or(SESSION_OVER)?;
         let taking = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&enter(tx)?);
-            stands(&rows, taken.id, Act::TakeOver, Some(by), |_, _| true)?;
+            stands(&rows, taken.id, Some(by), |_, _| true)?;
             rows::takes(&rows, taken.id, next)?;
             tx.after_commit(move || taken.is_held_by(next));
             Ok::<_, Refusal>(next)
@@ -519,13 +518,11 @@ impl Opus {
     }
 }
 
-/// Refuses `act` on the session `id` of `rows` where it may not be done now,
-/// by whoever holds it at `by`, or by any of its person's where that is
-/// none.
+/// Refuses the session `id` of `rows` to whoever holds it at `by`, where
+/// they may do nothing with it now. None is any of its person's.
 fn stands(
     rows: &AthanorTx<'_, '_>,
     id: RunId,
-    act: Act,
     by: Option<Generation>,
     of: impl Fn(&Program, &Session) -> bool,
 ) -> Result<(), Refusal> {
@@ -535,7 +532,7 @@ fn stands(
         return Err(NO_SESSION);
     }
     let by = by.unwrap_or(session.generation);
-    match session.stands(&program).admits(act, by) {
+    match session.stands(&program).admits(by) {
         Ok(()) => Ok(()),
         Err(No::Older) => Err(SUPERSEDED),
         Err(No::Ended) => Err(over(session.reason.as_ref())),

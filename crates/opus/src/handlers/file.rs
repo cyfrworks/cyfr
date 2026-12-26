@@ -7,7 +7,7 @@ use sanctum::{Admitted, Repeat};
 
 use crate::Opus;
 use crate::core::files::OfferState;
-use crate::files::offers::{Made, Offer};
+use crate::files::offers::{Made, Offer, Offering};
 use crate::files::receipts::Landed;
 use crate::files::tree::{Entry, Held, Stands, Wrote};
 use crate::ops::file::{self, Content};
@@ -122,6 +122,15 @@ impl From<Made> for FileOfferAnswer {
         Self::Offered {
             offer: id,
             expires_at,
+        }
+    }
+}
+
+impl From<Offering> for FileOfferAnswer {
+    fn from(offering: Offering) -> Self {
+        match offering {
+            Offering::Made(made) => made.into(),
+            Offering::Asked(card) => Self::Asked { card },
         }
     }
 }
