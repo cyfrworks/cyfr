@@ -1,0 +1,31 @@
+error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+ --> tests/ui/witness_without_the_capability.rs:9:13
+  |
+9 |     let _ = AthanorGrant::mint(tx, athanor, Access::Own, rev);
+  |             ^^^^^^^^^^^^^^^^^^ -- argument #1 of type `&SecurityCap` is missing
+  |
+note: associated function defined here
+ --> src/witness.rs
+  |
+  |     pub fn mint(
+  |            ^^^^
+help: provide the argument
+  |
+9 |     let _ = AthanorGrant::mint(/* &SecurityCap */, tx, athanor, Access::Own, rev);
+  |                                +++++++++++++++++++
+
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+  --> tests/ui/witness_without_the_capability.rs:10:8
+   |
+10 |     tx.security();
+   |        ^^^^^^^^-- argument #1 of type `&SecurityCap` is missing
+   |
+note: method defined here
+  --> src/tx.rs
+   |
+   |     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x> {
+   |            ^^^^^^^^
+help: provide the argument
+   |
+10 |     tx.security(/* &SecurityCap */);
+   |                 ++++++++++++++++++

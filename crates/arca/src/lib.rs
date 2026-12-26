@@ -46,8 +46,8 @@ pub use domain::{
 };
 pub use error::StoreError;
 pub use event::{
-    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Reaction,
-    RecordKind, unheard,
+    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
+    RECORDS_KEPT, Reaction, RecordKind, unheard,
 };
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, WallTime,

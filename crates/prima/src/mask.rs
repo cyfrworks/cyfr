@@ -36,6 +36,9 @@
 //! Masking keeps an accident from being shown. It is no boundary: code that
 //! means to pass a secret on encodes it some other way.
 
+use std::collections::BTreeMap;
+use std::ops::Range;
+
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::b64;
@@ -321,6 +324,10 @@ impl Forms {
         self.0.expose_secret()
     }
 
+    fn begin_with(&self, byte: u8) -> bool {
+        self.forms().iter().any(|form| form.first() == Some(&byte))
+    }
+
     /// `bytes` with every form masked, one form after another: each is
     /// masked everywhere it is found before the next is looked for.
     pub fn whole(&self, bytes: &[u8]) -> Vec<u8> {
@@ -350,7 +357,11 @@ impl Forms {
     pub fn stream(&self) -> Stream<'_> {
         Stream {
             forms: self,
-            held: Zeroizing::new(Vec::new()),
+            begun: self.forms().iter().map(|_| Begun::default()).collect(),
+            came: 0,
+            settled: 0,
+            held: &[],
+            whole: BTreeMap::new(),
             found: false,
         }
     }
@@ -358,11 +369,67 @@ impl Forms {
     /// Whether a header's name holds a form, whatever case either is in. A
     /// name cannot be masked: its header is dropped.
     pub fn is_in_name(&self, name: &str) -> bool {
-        self.forms().iter().any(|form| {
-            name.as_bytes()
-                .windows(form.len())
-                .any(|part| part.eq_ignore_ascii_case(form))
+        self.spelled_in(name).next().is_some()
+    }
+
+    /// Every place in `text` where a form is, whatever case either is in.
+    pub fn spelled_in<'t>(&'t self, text: &'t str) -> impl Iterator<Item = Range<usize>> + 't {
+        self.forms().iter().flat_map(move |form| {
+            let parts = text.as_bytes().windows(form.len()).enumerate();
+            let spelled = parts.filter(|(_, part)| part.eq_ignore_ascii_case(form));
+            spelled.map(|(at, part)| at..at + part.len())
         })
+    }
+}
+
+/// How much of one form the text ends in, and what of the form that takes to
+/// follow (Knuth, Morris and Pratt).
+#[derive(Default)]
+struct Begun {
+    /// How many of the form's first bytes the text ends in, at the most.
+    bytes: usize,
+    /// For each beginning of the form the text ever ended in, by its length
+    /// less one: the longest shorter beginning that it ends in itself.
+    shorter: Vec<usize>,
+}
+
+impl Begun {
+    /// Takes the text's next byte, and answers whether it ends in the whole
+    /// `form` now.
+    fn take(&mut self, form: &[u8], byte: u8) -> bool {
+        while self.bytes > 0 && form[self.bytes] != byte {
+            self.bytes = self.shorter[self.bytes - 1];
+        }
+        if form[self.bytes] != byte {
+            return false;
+        }
+        if self.shorter.len() == self.bytes {
+            self.look_ahead(form);
+        }
+        self.bytes += 1;
+        let is_whole = self.bytes == form.len();
+        if is_whole {
+            self.bytes = self.shorter[self.bytes - 1];
+        }
+        is_whole
+    }
+
+    /// Learns the next of `shorter`: the one before it, a byte longer.
+    fn look_ahead(&mut self, form: &[u8]) {
+        let at = self.shorter.len();
+        let mut bytes = self.shorter.last().copied().unwrap_or(0);
+        while bytes > 0 && form[bytes] != form[at] {
+            bytes = self.shorter[bytes - 1];
+        }
+        let is_longer = at > 0 && form[bytes] == form[at];
+        self.shorter.push(bytes + usize::from(is_longer));
+    }
+
+    /// Lets go of what began before the text's last `most` bytes.
+    fn keep(&mut self, most: usize) {
+        while self.bytes > most {
+            self.bytes = self.shorter[self.bytes - 1];
+        }
     }
 }
 
@@ -370,22 +437,53 @@ impl Forms {
 /// begins there. What it lets out does not depend on where the pieces were
 /// cut: bytes that could still begin a form are held until the next piece,
 /// or the end, says what they are.
+///
+/// Each byte is looked at once for each form, however long a form is and
+/// however often the text begins one: what is held is the beginning of a
+/// form, and is not gone through again.
 pub struct Stream<'a> {
     forms: &'a Forms,
-    held: Zeroizing<Vec<u8>>,
+    /// Of each form, in their order.
+    begun: Vec<Begun>,
+    /// How many bytes came, and how many of them were let out or masked.
+    came: usize,
+    settled: usize,
+    /// The bytes between the two, as the form they begin spells them.
+    held: &'a [u8],
+    /// Where among them a form came whole, and the longest that did there.
+    whole: BTreeMap<usize, usize>,
     found: bool,
 }
 
-impl Stream<'_> {
+impl<'a> Stream<'a> {
     /// The next piece, masked. It may let out nothing.
     pub fn push(&mut self, piece: &[u8]) -> Vec<u8> {
-        self.scan(piece, false)
+        let mut out = Vec::with_capacity(self.held.len() + piece.len());
+        for byte in piece {
+            self.came += 1;
+            // Most bytes are nobody's: none is held, and this begins none.
+            if self.held.is_empty() && !self.forms.begin_with(*byte) {
+                self.settled += 1;
+                out.push(*byte);
+                continue;
+            }
+            for (form, begun) in self.forms.forms().iter().zip(&mut self.begun) {
+                if begun.take(form, *byte) {
+                    let longest = self.whole.entry(self.came - form.len()).or_default();
+                    *longest = form.len().max(*longest);
+                }
+            }
+            self.settle(Some(byte), &mut out);
+        }
+        out
     }
 
     /// What is held once the text is over: it began a form and is none, so
     /// it is let out as it is.
     pub fn finish(mut self) -> Vec<u8> {
-        self.scan(&[], true)
+        let mut out = Vec::with_capacity(self.held.len());
+        self.settle(None, &mut out);
+        out
     }
 
     /// What is held once the text stopped short, as a program's output does
@@ -405,41 +503,48 @@ impl Stream<'_> {
         self.found
     }
 
-    fn scan(&mut self, piece: &[u8], is_over: bool) -> Vec<u8> {
-        let bytes = Zeroizing::new([self.held.as_slice(), piece].concat());
-        let forms = self.forms.forms();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut at = 0;
-        while at < bytes.len() {
-            let rest = &bytes[at..];
-            let begins = |form: &&Vec<u8>| form.first() == rest.first();
-            let could_be = |form: &Vec<u8>| form.len() > rest.len() && form.starts_with(rest);
-            if !is_over && forms.iter().filter(begins).any(could_be) {
-                break;
-            }
-            match forms
-                .iter()
-                .filter(begins)
-                .find(|form| rest.starts_with(form))
-            {
-                Some(form) => {
-                    out.extend(MASK.as_bytes());
-                    self.found = true;
-                    at += form.len();
-                }
-                None => {
-                    out.push(rest[0]);
-                    at += 1;
-                }
-            }
+    /// The longest beginning of a form that the text ends in.
+    fn beginning(&self) -> &'a [u8] {
+        let begun = self.forms.forms().iter().zip(&self.begun);
+        let longest = begun.max_by_key(|(_, begun)| begun.bytes);
+        longest.map_or(&[], |(form, begun)| &form[..begun.bytes])
+    }
+
+    /// Lets out or masks what is held, and the byte that came behind it, as
+    /// far as no form can begin there any more. Behind the last byte there
+    /// is none, and that is all of it.
+    fn settle(&mut self, last: Option<&u8>, out: &mut Vec<u8>) {
+        let (from, held) = (self.settled, self.held);
+        let text = |begins: usize, ends: usize| {
+            let text = held.iter().chain(last);
+            text.skip(begins - from).take(ends - begins)
+        };
+        loop {
+            self.held = last.map_or(&[], |_| self.beginning());
+            let open = self.came - self.held.len();
+            let first = self.whole.first_key_value().map(|(at, form)| (*at, *form));
+            let Some((at, form)) = first.filter(|(at, _)| *at < open) else {
+                out.extend(text(self.settled, open));
+                self.settled = open;
+                return;
+            };
+            out.extend(text(self.settled, at));
+            out.extend(MASK.as_bytes());
+            self.found = true;
+            self.settled = at + form;
+            // What was masked begins nothing.
+            self.whole = self.whole.split_off(&self.settled);
+            let left = self.came - self.settled;
+            self.begun.iter_mut().for_each(|begun| begun.keep(left));
         }
-        self.held = Zeroizing::new(bytes[at..].to_vec());
-        out
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
     use super::*;
     use crate::json::{self, Value};
     use crate::testkit::{text, vectors};
@@ -629,6 +734,56 @@ mod tests {
                 out.extend(stream.finish());
                 assert_eq!(out, in_one, "{credential} cut at {cut}");
             }
+        }
+    }
+
+    /// What the rule says is let out of `text`, worked out from its first
+    /// byte: at each the longest form that begins there is masked, and
+    /// while the text goes on nothing is that could still begin one.
+    fn by_the_rule(forms: &[Vec<u8>], text: &[u8], is_over: bool) -> Vec<u8> {
+        let (mut out, mut rest) = (Vec::new(), text);
+        while let [first, after @ ..] = rest {
+            let could_be = |form: &Vec<u8>| form.len() > rest.len() && form.starts_with(rest);
+            if !is_over && forms.iter().any(could_be) {
+                break;
+            }
+            let begins = forms.iter().filter(|form| rest.starts_with(form));
+            if let Some(form) = begins.max_by_key(|form| form.len()) {
+                out.extend(MASK.as_bytes());
+                rest = &rest[form.len()..];
+            } else {
+                out.push(*first);
+                rest = after;
+            }
+        }
+        out
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4_000))]
+
+        /// Of forms that begin, hold and overlap one another and
+        /// themselves, whatever the pieces: each lets out what the rule says
+        /// of the text so far, and no less.
+        #[test]
+        fn each_piece_lets_out_what_the_rule_says_of_the_text_so_far(
+            credentials in vec("[ab]{1,3}|[ab]{4,12}", 0..5),
+            pieces in vec("[ab6172 ]{0,2}|[ab]{0,9}", 0..12),
+        ) {
+            let credentials: Vec<_> = credentials.iter().map(String::as_str).collect();
+            let forms = Forms::of_credentials(&credentials);
+            let rule = |text: &str, is_over| by_the_rule(forms.forms(), text.as_bytes(), is_over);
+            let (mut stream, mut text, mut out) = (forms.stream(), String::new(), Vec::new());
+            for piece in &pieces {
+                text.push_str(piece);
+                out.extend(stream.push(piece.as_bytes()));
+                prop_assert_eq!(&out, &rule(&text, false), "after {:?}", text);
+                prop_assert_eq!(stream.has_found(), !text.as_bytes().starts_with(&out));
+            }
+            let whole = rule(&text, true);
+            prop_assert!(whole.starts_with(&out));
+            out.extend(stream.finish());
+            prop_assert_eq!(out, whole);
         }
     }
 

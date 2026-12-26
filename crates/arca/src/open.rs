@@ -303,6 +303,7 @@ impl Parts {
             failures: RefCell::default(),
             wrote: Cell::default(),
             folding: Cell::default(),
+            prunes_at: Cell::default(),
             broken: RefCell::default(),
             until: Cell::default(),
             ended,
@@ -667,6 +668,9 @@ fn serve(jobs: &Queue<Job>, engine: &Engine) {
             // past it. A queue that is closed is folded as its file closes.
             let _ = jobs.push(Lane::Normal, Box::new(Engine::fold));
         }
+        if engine.owes_a_prune() {
+            let _ = jobs.push(Lane::Normal, Box::new(Engine::prune));
+        }
     }
 }
 
@@ -684,6 +688,7 @@ fn given(
         opening: parts.opening,
         claim: taken.claim,
         machine: terms.machine.clone(),
+        plans: parts.plans.clone(),
         heads: parts.heads.clone(),
         depot: parts.depot.clone(),
         reserve: parts.reserve.clone(),

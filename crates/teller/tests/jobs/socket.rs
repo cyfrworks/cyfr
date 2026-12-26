@@ -190,7 +190,10 @@ fn a_platform_that_sends_the_token_back_is_hung_up_on() {
             .await;
             let rig = Rig::new(Some(server.address), &authority);
             let mut client = opened(&rig).await;
-            assert_eq!(client.hear_refusal().await, TellerRefusal::CredentialEchoed);
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::CredentialEchoed, true)
+            );
             // Not so much as its beginning came through.
             let heard = client.heard.windows(4);
             let beginning = &said.as_bytes()[..4];
@@ -237,7 +240,7 @@ fn a_message_is_asked_for_within_30_seconds() {
             tokio::time::resume();
             client.say(Flow::Inject).await;
             if !is_sent {
-                assert_eq!(client.hear_refusal().await, TellerRefusal::Timeout);
+                assert_eq!(client.hear_refusal().await, (TellerRefusal::Timeout, true));
             }
             assert_eq!(
                 server.did.await.unwrap().1,
@@ -262,8 +265,46 @@ fn a_message_of_an_opening_that_ended_is_not_sent() {
         let mut client = opened(&rig).await;
         rig.open(2).await;
         client.say(Flow::Inject).await;
-        assert_eq!(client.hear_refusal().await, TellerRefusal::StaleGeneration);
+        assert_eq!(
+            client.hear_refusal().await,
+            (TellerRefusal::StaleGeneration, true)
+        );
         assert!(server.did.await.unwrap().1, "not a byte of it was sent");
+    });
+}
+
+/// Nothing more passes over a socket of an opening before the last one,
+/// though neither end says a word.
+#[test]
+fn a_socket_ends_with_the_opening_that_asked_for_it() {
+    run(async {
+        let authority = Authority::new();
+        let server = platform(&authority, |mut stream| async move {
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let mut client = opened(&rig).await;
+        // The same opening, greeting again.
+        rig.open(1).await;
+        client.say(Frame::Data(vec![0])).await;
+        assert!(!server.did.await.unwrap().1, "it is still passed on");
+
+        let server = platform(&authority, |mut stream| async move {
+            stream.read_u8().await.is_err()
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let mut client = opened(&rig).await;
+        rig.open(2).await;
+        assert_eq!(
+            client.hear_refusal().await,
+            (TellerRefusal::StaleGeneration, true)
+        );
+        assert!(
+            server.did.await.unwrap().1,
+            "and the platform is hung up on"
+        );
     });
 }
 
@@ -310,7 +351,7 @@ fn a_socket_with_an_extension_is_none() {
             client.say(job(&rig).await).await;
             assert_eq!(
                 client.hear_refusal().await,
-                TellerRefusal::Unmaskable,
+                (TellerRefusal::Unmaskable, true),
                 "{more}"
             );
         }

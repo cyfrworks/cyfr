@@ -94,6 +94,7 @@ arca::statements! { NoteTables;
     BUMP = update note_items
         set "body = (SELECT max(b.body) FROM own_note_items b), answers = NULL"
         where "seq = :seq AND EXISTS (SELECT 1 FROM own_note_tags t WHERE t.seq = note_items.seq)";
+    ANSWER = update note_items set "answers = :answers" where "seq = :seq";
     DROP = delete note_items where "seq = :seq";
     DROP_UNTAGGED = delete note_items where "seq NOT IN (SELECT t.seq FROM own_note_tags t)";
     TAG = insert note_tags (seq, tag);
@@ -303,7 +304,7 @@ fn a_domain_declares_its_tables_and_statements() {
         .iter()
         .map(|statement| statement.name)
         .collect();
-    assert_eq!((names.len(), names[0], names[4]), (24, "PAGE", "ADD"));
+    assert_eq!((names.len(), names[0], names[4]), (25, "PAGE", "ADD"));
     assert_eq!(
         ADD.statement().shape,
         Shape::Insert {
@@ -312,7 +313,7 @@ fn a_domain_declares_its_tables_and_statements() {
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(NOTES.statements.len(), 24);
+    assert_eq!(NOTES.statements.len(), 25);
 }
 
 #[tokio::test]

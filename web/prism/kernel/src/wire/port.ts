@@ -5,7 +5,7 @@
 // what they are told. A message that is none of these is dropped unread:
 // the kernel takes shapes, never markup and never a name it does not know.
 
-import type { Rejection } from "./rejection.ts";
+import { type Rejection, uuidv7 } from "./rejection.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -53,7 +53,7 @@ export const count = (value: unknown): value is number => Number.isSafeInteger(v
 const text = (value: unknown, most: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= most;
 const only = (held: Held, ...names: string[]) => Object.keys(held).every((name) => names.includes(name));
-const frameId = /^frm_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const frameId = new RegExp(`^frm_${uuidv7}$`);
 const reagent = /^r:[a-z0-9][a-z0-9._-]*:[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
 export const isFrameId = (value: unknown): value is string => typeof value === "string" && frameId.test(value);

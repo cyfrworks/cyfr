@@ -28,3 +28,4 @@ tokio = { workspace = true, features = ["sync"] }
 arca = { workspace = true, features = ["testkit"] }
 static_assertions.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+trybuild.workspace = true

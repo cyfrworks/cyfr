@@ -26,8 +26,15 @@ use serde_json::value::RawValue;
 /// The most characters an integer is written in, its sign among them.
 pub const MAX_INTEGER_CHARS: usize = 1_024;
 
-/// The most lists and objects nested in one another.
-pub const MAX_DEPTH: usize = 4_096;
+/// The most lists and objects nested in one another that are read. Letting
+/// a value go, copying it, comparing it and writing it each take a call a
+/// level, so the bound is what keeps a document from taking more stack than
+/// the thread it is on has. What puts a document read into one of its own
+/// adds the few levels it is written with.
+///
+/// It is this reader's own: the carried wires' other readers take a document
+/// 4,096 deep, and what one of them writes past this bound is refused here.
+pub const MAX_DEPTH: usize = 128;
 
 /// The greatest integer every reader holds exactly: 2^53 − 1.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -1300,6 +1307,45 @@ mod tests {
         let nested = |depth: usize| [vec![b'['; depth], vec![b']'; depth]].concat();
         assert!(read(&nested(MAX_DEPTH)).is_ok());
         assert_eq!(read(&nested(MAX_DEPTH + 1)), Err(Unreadable::TooDeep));
+    }
+
+    /// The stack of a runtime's worker thread, where none is asked for.
+    const WORKER_STACK_BYTES: usize = 2 * 1024 * 1024;
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test starts the thread whose stack a document has to fit, and waits for it"
+    )]
+    fn whatever_is_read_fits_a_worker_threads_stack() {
+        let on_a_worker = || {
+            // The deepest document either reader takes, of lists and of
+            // objects.
+            for (open, close) in [("[", "]"), (r#"{"a":"#, "}")] {
+                let nested =
+                    |depth: usize| [&open.repeat(depth), "0", &close.repeat(depth)].concat();
+                let mut depth = 1;
+                while read(nested(2 * depth).as_bytes()).is_ok() {
+                    depth *= 2;
+                }
+                let text = nested(depth);
+                for value in [read(text.as_bytes()), read_carried(text.as_bytes())] {
+                    let value = value.unwrap();
+                    let copy = value.clone();
+                    assert!(copy == value);
+                    assert_eq!(write(&value), text);
+                    assert_eq!(crate::jcs::canonical(&copy), Ok(text.clone()));
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn_scoped(scope, on_a_worker)
+                .expect("a test may start a thread")
+                .join()
+                .expect("the thread ends");
+        });
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]

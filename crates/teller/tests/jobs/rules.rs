@@ -27,7 +27,9 @@ fn every_job_is_refused_by_the_one_rule_it_breaks() {
             client.say(job).await;
             // The first word and the last: nothing was begun.
             let said = match client.hear_word().await {
-                Control::Answer(Answer::Refused { why }) => serde_json::to_value(why).unwrap(),
+                Control::Answer(Answer::Refused { why, sent: false }) => {
+                    serde_json::to_value(why).unwrap()
+                }
                 other => panic!("{}: {other:?}", case["why"]),
             };
             assert_eq!(said, case["refused"], "{}", case["why"]);
