@@ -10,6 +10,9 @@ use arca::{Access, AthanorGrant, Tx, WriteTx};
 use prima::{PersonId, Refusal, ShareId};
 
 use crate::Core;
+use crate::gate::Found;
+use crate::live::Live;
+use crate::tables::Rows;
 
 /// A share that `person` may use in this transaction: the owner's athanor,
 /// taken from the share's own row and from nothing a caller said.
@@ -86,6 +89,29 @@ impl Shares {
         owner: &AthanorGrant<'x>,
         subject: &str,
     ) -> Result<(), Refusal> {
+        todo!()
+    }
+}
+
+/// What is decided of shares.
+pub(crate) trait Sharing: Send + Sync {
+    /// The owner of `share`, as found now, if `person` is of its audience
+    /// as `rows` have it and its owner still stands (`Shares::enter`).
+    fn shared(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<Found, Refusal>;
+}
+
+impl Sharing for Live {
+    fn shared(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<Found, Refusal> {
         todo!()
     }
 }

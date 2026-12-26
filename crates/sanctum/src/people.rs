@@ -27,7 +27,7 @@ use crate::entropy;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::live::whose;
 use crate::ports::DirectoryTransport;
-use crate::rows::{AthanorRow, PersonRow, SessionRow};
+use crate::rows::{AthanorRow, AthanorState, PersonRow, SessionRow};
 
 /// How long a session lasts.
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
@@ -441,8 +441,9 @@ impl Admission {
                     id: AthanorId::mint(now, athanor),
                     person: row.id,
                     name: ATHANOR.to_owned(),
-                    live: true,
+                    state: AthanorState::Live,
                     rev: 1,
+                    archived_at: None,
                 };
                 rows.add_athanor(&made)?;
                 let record = OutboxRecord {
@@ -462,6 +463,8 @@ impl Admission {
             address: self.address,
             signer: self.signer,
             ingress: self.ingress,
+            device: None,
+            opened_at: now,
             expires_at: now + SESSION_MS,
             ended: false,
         };

@@ -46,7 +46,7 @@ use crate::ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
 };
-use crate::rows::StandingState;
+use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::standings::Ceiling;
 use crate::tables::Rows;
@@ -54,6 +54,13 @@ use crate::tables::Rows;
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
 
 mod account;
+mod cards;
+mod flow;
+mod reactions;
+mod shares;
+mod standings;
+mod threads;
+mod vault;
 
 pub use account::{Account, Directory, alice, bob, request};
 const REV: StandingRev = StandingRev(Revision(1));
@@ -659,101 +666,6 @@ impl Judge for Allow {
             Ok(found.standing)
         }
     }
-
-    fn seated(
-        &self,
-        _rows: &Rows<'_, '_>,
-        person: PersonId,
-        thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal> {
-        if self.sits(person, thread) {
-            Ok(REV)
-        } else {
-            Err(NOT_SEATED)
-        }
-    }
-
-    fn confirmed(
-        &self,
-        _core: &Core,
-        _tx: &WriteTx<'_>,
-        admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
-        let (person, digest) = match &self.signatures {
-            // Where nobody signs, every change is one its caller confirmed.
-            None => (admission.basis.found.person, admission.digest),
-            Some(signatures) => signatures.spend(admission.confirmation).ok_or(NOT_SIGNED)?,
-        };
-        Ok(Confirmed { person, digest })
-    }
-
-    fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
-        Ok(())
-    }
-
-    fn registry(
-        &self,
-        core: &Core,
-        _rows: &Rows<'_, '_>,
-        athanor: AthanorId,
-        entry: EntryId,
-    ) -> Result<Allowed, Refusal> {
-        let kind = CredentialKind::Registry;
-        let credential = attachable(core, athanor, entry, kind, None);
-        Ok(Allowed {
-            line: Digest::of(entry.to_string().as_bytes()),
-            credential: Some(Box::new(credential)),
-        })
-    }
-
-    fn hold(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
-        let taken = lock(&self.rights.0);
-        let held = taken.standings.get(&id);
-        let held = held.filter(|(person, _)| !taken.denied.contains(person));
-        let (person, ceiling) = held.ok_or(NOBODY.at(Stage::Whose))?;
-        let found = Found {
-            person: *person,
-            athanor: athanor_of(*person),
-            via: Some(id),
-            standing: REV,
-        };
-        Ok((found, ceiling.clone()))
-    }
-
-    fn shared(
-        &self,
-        _rows: &Rows<'_, '_>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<Found, Refusal> {
-        let taken = lock(&self.rights.0);
-        let held = taken.shares.get(&share).filter(|(owner, with)| {
-            with.contains(&person)
-                && !taken.denied.contains(owner)
-                && !taken.denied.contains(&person)
-        });
-        let (owner, _) = held.ok_or(NOT_SEATED)?;
-        Ok(Found {
-            person: *owner,
-            athanor: athanor_of(*owner),
-            via: None,
-            standing: REV,
-        })
-    }
-
-    fn line(&self, core: &Core, _tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-        let answer = match &self.lines {
-            None => LineAnswer::Allow,
-            Some(script) => lock(script)
-                .pop_front()
-                .unwrap_or(LineAnswer::Refuse(ABSENT)),
-        };
-        Ok(match answer {
-            LineAnswer::Allow => Checked::Allowed(allow(core, line)),
-            LineAnswer::Ask(card) => Checked::Asked(card),
-            LineAnswer::Refuse(why) => Checked::Refused(why),
-        })
-    }
 }
 
 /// A credential no teller sealed, as one is handed to the teller: of
@@ -895,55 +807,6 @@ impl Judge for Refuse {
     }
 
     fn stands(&self, _rows: &Rows<'_, '_>, _basis: &Basis) -> Result<StandingRev, Refusal> {
-        Err(self.why.clone())
-    }
-
-    fn seated(
-        &self,
-        _rows: &Rows<'_, '_>,
-        _person: PersonId,
-        _thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal> {
-        Err(self.why.clone())
-    }
-
-    fn confirmed(
-        &self,
-        _core: &Core,
-        _tx: &WriteTx<'_>,
-        _admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
-        Err(self.why.clone())
-    }
-
-    fn line(&self, _core: &Core, _tx: &WriteTx<'_>, _line: Line) -> Result<Checked, Refusal> {
-        Ok(Checked::Refused(self.why.clone()))
-    }
-
-    fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
-        Err(self.why.clone())
-    }
-
-    fn registry(
-        &self,
-        _core: &Core,
-        _rows: &Rows<'_, '_>,
-        _athanor: AthanorId,
-        _entry: EntryId,
-    ) -> Result<Allowed, Refusal> {
-        Err(self.why.clone())
-    }
-
-    fn hold(&self, _rows: &Rows<'_, '_>, _id: StandingId) -> Result<(Found, Ceiling), Refusal> {
-        Err(self.why.clone())
-    }
-
-    fn shared(
-        &self,
-        _rows: &Rows<'_, '_>,
-        _person: PersonId,
-        _share: ShareId,
-    ) -> Result<Found, Refusal> {
         Err(self.why.clone())
     }
 }
@@ -1106,7 +969,8 @@ pub async fn archive(sanctum: &Sanctum, person: PersonId) {
     let archived = sanctum.core.store.write(Lane::Control, move |tx| {
         let rows = core.rows_mut(tx);
         if let Some(mut row) = rows.athanor_of(person)? {
-            row.live = false;
+            row.state = AthanorState::Archived;
+            row.archived_at = Some(tx.now().0);
             row.rev += 1;
             rows.set_athanor(&row)?;
         }

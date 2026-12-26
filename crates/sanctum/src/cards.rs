@@ -20,18 +20,20 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
 use prima::{
-    Actor, CardId, Class, EntryId, Generation, OpDecl, OpName, Operation, PersonId, Reason,
-    Refusal, Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, Generation, OpDecl, OpName, Operation, PersonId,
+    Reason, Refusal, Stage, StandingId,
 };
 
 use crate::authority::StandingKind;
 use crate::deck::{self, Settlement};
 use crate::frames::FrameContext;
-use crate::gate::RawCall;
+use crate::gate::{Admission, RawCall};
+use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
 use crate::people::signed_by;
 use crate::rows::CardKind;
+use crate::tables::Rows;
 use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
@@ -501,5 +503,62 @@ impl Cards {
             deck::channel(&core, &rows, channel, tx.now().0)
         });
         allowed.await
+    }
+}
+
+/// What is decided of cards: a guarded call, a card nobody watches, a
+/// credential its person uses themselves, and a signature that is used up.
+pub(crate) trait Asking: Send + Sync {
+    /// Uses up the signature `admission` was repeated with.
+    fn confirmed(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        admission: &Admission,
+    ) -> Result<Confirmed, Refusal>;
+
+    /// Decides a guarded call (`Cards::check`).
+    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
+
+    /// Leaves a card nobody watches for its person (`Cards::leave`).
+    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
+
+    /// What a person's own pull or push of a release allows
+    /// (`Cards::registry`).
+    fn registry(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal>;
+}
+
+impl Asking for Live {
+    fn confirmed(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        admission: &Admission,
+    ) -> Result<Confirmed, Refusal> {
+        deck::confirmed(core, tx, admission)
+    }
+
+    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
+        deck::line(core, tx, line)
+    }
+
+    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
+        deck::leave(core, tx, card)
+    }
+
+    fn registry(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        deck::registry(core, rows, athanor, entry)
     }
 }

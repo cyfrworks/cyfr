@@ -40,6 +40,7 @@ mod people;
 mod ports;
 mod reactions;
 mod rows;
+mod settings;
 mod shared_threads;
 mod shares;
 mod source;

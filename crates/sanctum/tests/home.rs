@@ -55,8 +55,30 @@ use tokio::task::JoinHandle;
 
 #[path = "home/authority.rs"]
 mod authority;
+#[path = "home/cards.rs"]
+mod cards;
+#[path = "home/consumers.rs"]
+mod consumers;
+#[path = "home/door.rs"]
+mod door;
+#[path = "home/flow.rs"]
+mod flow;
+#[path = "home/frames.rs"]
+mod frames;
 #[path = "home/heard.rs"]
 mod heard;
+#[path = "home/restore.rs"]
+mod restore;
+#[path = "home/sessions.rs"]
+mod sessions;
+#[path = "home/shares.rs"]
+mod shares;
+#[path = "home/standings.rs"]
+mod standings;
+#[path = "home/threads.rs"]
+mod threads;
+#[path = "home/vault.rs"]
+mod vault;
 
 /// Where the test's home is reached.
 const ORIGIN: &str = "https://home.example";
@@ -3099,7 +3121,14 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
         .into_iter()
         .find_map(|(job, _)| match job {
             Job::Seal { binding, .. } => Some(binding.digest().unwrap().to_string()),
-            Job::Hello { .. } | Job::Send { .. } => None,
+            Job::Hello { .. }
+            | Job::Send { .. }
+            | Job::Rewrap { .. }
+            | Job::Exchange { .. }
+            | Job::Disclose { .. }
+            | Job::Mask { .. }
+            | Job::Verify { .. }
+            | Job::Socket { .. } => None,
         });
     assert_eq!(sealed, Some(shown.clone()));
 
@@ -3394,7 +3423,14 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
         .into_iter()
         .find_map(|(job, _)| match job {
             Job::Send { binding, .. } => Some((binding.entry.to_string(), binding.kind)),
-            Job::Hello { .. } | Job::Seal { .. } => None,
+            Job::Hello { .. }
+            | Job::Seal { .. }
+            | Job::Rewrap { .. }
+            | Job::Exchange { .. }
+            | Job::Disclose { .. }
+            | Job::Mask { .. }
+            | Job::Verify { .. }
+            | Job::Socket { .. } => None,
         });
     let registry = prima::teller::CredentialKind::Registry;
     assert_eq!(attached, Some((KEY.to_owned(), registry)));

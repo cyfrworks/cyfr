@@ -16,19 +16,18 @@ use prima::json;
 use prima::op::{Bounded, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, FrameId, GateRejection, Generation, Ingress,
-    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, ShareId,
-    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
+    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, SharedThreadId,
+    Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 
 use crate::Core;
-use crate::cards::{Allowed, Arguments, Checked, Confirmed, Line};
+use crate::cards::{Arguments, Confirmed};
 use crate::ports::{Dispatch, Handlers, Subscribe};
 use crate::source::{Event, Source, as_json};
-use crate::standings::Ceiling;
 use crate::tables::Rows;
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
@@ -643,7 +642,17 @@ impl CallKey {
 /// Whatever is decided, and by whom, is written by the one `record`: a call
 /// that names nothing, one that does not read, one refused by a row, one
 /// admitted and one repeated alike.
-pub(crate) trait Judge: Send + Sync {
+use crate::cards::Asking;
+use crate::flow::Speaking;
+use crate::reactions::Reacting;
+use crate::shared_threads::Seats;
+use crate::shares::Sharing;
+use crate::standings::Acting;
+use crate::vault::Keeping;
+
+pub(crate) trait Judge:
+    Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Send + Sync
+{
     /// Known: whether the home answers the operation of this name, which
     /// its catalog has. One it keeps no rows for is not offered, and nobody
     /// is asked to sign for it.
@@ -741,51 +750,6 @@ pub(crate) trait Judge: Send + Sync {
     /// rows it was found by, and its session's own. That its owner holds an
     /// attempt or a step open is the Gate's to ask.
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal>;
-
-    /// Whether `person` sits in `thread`, as `rows` have it.
-    fn seated(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal>;
-
-    /// Uses up the signature `admission` was repeated with.
-    fn confirmed(
-        &self,
-        core: &Core,
-        tx: &WriteTx<'_>,
-        admission: &Admission,
-    ) -> Result<Confirmed, Refusal>;
-
-    /// Decides a guarded call (`Cards::check`).
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
-
-    /// Leaves a card nobody watches for its person (`Cards::leave`).
-    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
-
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
-    fn registry(
-        &self,
-        core: &Core,
-        rows: &Rows<'_, '_>,
-        athanor: AthanorId,
-        entry: EntryId,
-    ) -> Result<Allowed, Refusal>;
-
-    /// The standing `id`, if it acts as `rows` have it: whose it is, as
-    /// found now, and the most it does (`Standings::hold`).
-    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal>;
-
-    /// The owner of `share`, as found now, if `person` is of its audience
-    /// as `rows` have it and its owner still stands (`Shares::enter`).
-    fn shared(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<Found, Refusal>;
 }
 
 impl Core {

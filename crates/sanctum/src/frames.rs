@@ -195,6 +195,7 @@ impl Frames {
             entry: frame.entry,
             manifest: frame.manifest,
             binding: frame.binding,
+            share: None,
             expires_at: held.expires_at.min(now + FRAME_MS),
             open: true,
         };

@@ -11,22 +11,21 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    AthanorId, CardId, Class, EntryId, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId,
-    Reason, Refusal, Revision, ShareId, SharedThreadId, Stage, StandingId, StreamDecl,
+    Class, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId, Reason, Refusal, Revision,
+    SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
-use crate::authority::{self, CallerKind, StandingKind};
+use crate::authority::{self, CallerKind};
 use crate::awaited::awaits;
-use crate::cards::{Allowed, Arguments, Checked, Confirmed, Line};
+use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
 use crate::gate::{
-    Admission, Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY,
-    NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
+    Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
-use crate::rows::{DecisionRow, StandingState};
-use crate::standings::Ceiling;
+use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -133,7 +132,7 @@ pub(crate) fn whose(
     const NOT_LET_IN: Refusal = NOBODY.at(Stage::Whose);
     let known = rows.person(person)?.filter(|row| row.admitted);
     let known = known.ok_or(NOT_LET_IN)?;
-    let athanor = rows.athanor_of(person)?.filter(|row| row.live);
+    let athanor = rows.athanor_of(person)?.filter(AthanorRow::live);
     let athanor = athanor.ok_or(NOT_LET_IN)?;
     let mut revision = known.rev + athanor.rev;
     if let Some(via) = via {
@@ -560,63 +559,6 @@ impl Judge for Live {
         } else {
             Err(ENDED)
         }
-    }
-
-    fn seated(
-        &self,
-        _rows: &Rows<'_, '_>,
-        _person: PersonId,
-        _thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal> {
-        Err(NOWHERE)
-    }
-
-    fn confirmed(
-        &self,
-        core: &Core,
-        tx: &WriteTx<'_>,
-        admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
-        deck::confirmed(core, tx, admission)
-    }
-
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-        deck::line(core, tx, line)
-    }
-
-    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
-        deck::leave(core, tx, card)
-    }
-
-    fn registry(
-        &self,
-        core: &Core,
-        rows: &Rows<'_, '_>,
-        athanor: AthanorId,
-        entry: EntryId,
-    ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
-    }
-
-    /// Every standing this home makes is a paired chat, and does what a
-    /// chat's ceiling lets it.
-    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
-        const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
-        let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
-        let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
-        let found = whose(rows, athanor.person, Some(id))?;
-        let kind = StandingKind::Channel;
-        let effects = authority::tables().effects(kind);
-        Ok((found, Ceiling { kind, effects }))
-    }
-
-    fn shared(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<Found, Refusal> {
-        todo!()
     }
 }
 

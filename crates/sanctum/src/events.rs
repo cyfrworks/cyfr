@@ -8,9 +8,11 @@
 //! `DOMAIN` with the commit that owes it. Everything else Sanctum changes
 //! rises as a signal: nobody owes a reaction to it.
 
-use arca::RecordKind;
+use arca::{Head, RecordKind};
 use prima::{PersonId, SharedThreadId, StandingId};
 use serde::{Deserialize, Serialize};
+
+use crate::tables::RowsMut;
 
 /// Owed when an archived athanor is to be erased, in its own scope. Every
 /// domain deletes what it keeps there, and Sanctum the athanor last.
@@ -53,4 +55,20 @@ pub struct SeatChanged {
     pub person: PersonId,
     /// Whether they sit there now.
     pub seated: bool,
+}
+
+/// Says that a right to act changed, in the commit that changes it: whoever
+/// watches the head of `STANDING_CHANGED` looks again. The record itself is
+/// owed from the commit that gives it a consumer.
+pub(crate) fn standing_changed(rows: &RowsMut<'_, '_>, changed: StandingChanged) {
+    let _ = changed;
+    rows.signal(Head::of(STANDING_CHANGED));
+}
+
+/// Says that a seat was given or taken away, in the commit that does it:
+/// whoever watches the head of `SEAT_CHANGED` looks again. The record itself
+/// is owed from the commit that gives it a consumer.
+pub(crate) fn seat_changed(rows: &RowsMut<'_, '_>, changed: SeatChanged) {
+    let _ = changed;
+    rows.signal(Head::of(SEAT_CHANGED));
 }

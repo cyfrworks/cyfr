@@ -13,6 +13,7 @@ use prima::flow::Widening;
 use prima::{Actor, Refusal, ScopeSet, SharedThreadId};
 
 use crate::Core;
+use crate::live::Live;
 
 /// What a run or a turn is about to write into a shared thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,3 +67,8 @@ impl Flow {
         todo!()
     }
 }
+
+/// What is decided of what is said where others read.
+pub(crate) trait Speaking: Send + Sync {}
+
+impl Speaking for Live {}

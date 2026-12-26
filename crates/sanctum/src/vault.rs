@@ -12,6 +12,7 @@ use prima::dest::Destination;
 use prima::{EntryId, Refusal};
 
 use crate::Core;
+use crate::live::Live;
 
 /// What is known of one credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,3 +68,8 @@ impl Vault {
         todo!()
     }
 }
+
+/// What is decided of the vault.
+pub(crate) trait Keeping: Send + Sync {}
+
+impl Keeping for Live {}

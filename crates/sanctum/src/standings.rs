@@ -8,11 +8,14 @@ use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, WriteTx};
 use prima::op::Effect;
-use prima::{PersonId, Refusal, StandingId};
+use prima::{PersonId, Refusal, Stage, StandingId};
 
 use crate::Core;
-use crate::authority::StandingKind;
+use crate::authority::{self, StandingKind};
 use crate::cards::Confirmed;
+use crate::gate::{Found, NOBODY};
+use crate::live::{Live, whose};
+use crate::tables::Rows;
 
 /// The most a standing does, whatever its person may: its kind's own
 /// ceiling, and of that what this one was made with.
@@ -115,5 +118,26 @@ impl Standings {
             ceiling,
             grant,
         })
+    }
+}
+
+/// What is decided of what acts for a person who is not there.
+pub(crate) trait Acting: Send + Sync {
+    /// The standing `id`, if it acts as `rows` have it: whose it is, as
+    /// found now, and the most it does (`Standings::hold`).
+    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal>;
+}
+
+impl Acting for Live {
+    /// Every standing this home makes is a paired chat, and does what a
+    /// chat's ceiling lets it.
+    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+        const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
+        let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
+        let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
+        let found = whose(rows, athanor.person, Some(id))?;
+        let kind = StandingKind::Channel;
+        let effects = authority::tables().effects(kind);
+        Ok((found, Ceiling { kind, effects }))
     }
 }

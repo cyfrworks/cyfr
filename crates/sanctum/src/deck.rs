@@ -204,7 +204,10 @@ impl Surface {
 const fn answered_as(kind: CardKind) -> authority::Card {
     match kind {
         CardKind::Line => authority::Card::Line,
+        CardKind::Ask => authority::Card::Ask,
+        CardKind::FrameRequest => authority::Card::FrameRequest,
         CardKind::Fresh => authority::Card::FreshConfirmation,
+        CardKind::RestoreChecklist => authority::Card::RestoreChecklist,
     }
 }
 
@@ -459,7 +462,8 @@ pub(crate) fn item(
     };
     let catalog = &core.catalog;
     let (kind, title, sentence, facts, signing) = match row.kind {
-        CardKind::Line => {
+        // Each keeps its words and its facts in the same shape.
+        CardKind::Line | CardKind::Ask | CardKind::FrameRequest | CardKind::RestoreChecklist => {
             let unread = |_| Refusal::from(arca::StoreError::Corrupt { statement: "CARD" });
             let shown: Shown = serde_json::from_str(&row.shown).map_err(unread)?;
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
@@ -467,13 +471,13 @@ pub(crate) fn item(
                 untrusted: fact.untrusted,
                 value: fact.value,
             });
-            (
-                system::CardKind::Line,
-                shown.title,
-                None,
-                facts.collect(),
-                None,
-            )
+            let kind = match row.kind {
+                CardKind::Ask => system::CardKind::Ask,
+                CardKind::FrameRequest => system::CardKind::FrameRequest,
+                CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
+                CardKind::Line | CardKind::Fresh => system::CardKind::Line,
+            };
+            (kind, shown.title, None, facts.collect(), None)
         }
         CardKind::Fresh => {
             let (request, record) = signing(row)?;
@@ -631,6 +635,10 @@ pub(crate) fn fresh(
         line: None,
         entry: None,
         shown: json::write(&request),
+        stored_call: None,
+        frame: None,
+        thread: None,
+        audience_rev: None,
         revision: 0,
         state: CardState::Open,
         verdict: None,
@@ -677,6 +685,34 @@ pub(crate) fn confirmed(
     })
 }
 
+/// The standing answer that allowing `row` for good leaves: to the line it
+/// kept, asked by `caller`, named for its person by what the card said.
+fn standing_answer(row: &CardRow, caller: Digest, line: String) -> AnswerRow {
+    let key = format!("{}\n{caller}\n{line}", row.athanor);
+    let id = Digest::of(key.as_bytes()).to_string();
+    let id = id.rsplit(':').next().unwrap_or_default();
+    let kind = line.split(':').next().unwrap_or_default().to_owned();
+    let title = json::read(row.shown.as_bytes()).ok();
+    let title = title
+        .as_ref()
+        .and_then(|shown| shown.get("title")?.as_text());
+    AnswerRow {
+        id: format!("ans_{}", &id[..id.len().min(32)]),
+        athanor: row.athanor,
+        caller: Some(caller),
+        kind,
+        allow: true,
+        entry: row.entry,
+        share: None,
+        thread: row.thread,
+        audience_rev: row.audience_rev,
+        named: row.asker.clone(),
+        about: title.unwrap_or(&line).to_owned(),
+        line,
+        until: None,
+    }
+}
+
 /// What a standing answer to `kind` names, with the credential it would
 /// attach: `shown`, where a card has asked about it already, and no other.
 fn named(
@@ -709,7 +745,7 @@ fn named(
                 path: &to.path,
             };
             let fits = |entry: &EntryRow| {
-                entry.live
+                entry.live()
                     && entry.kind == CredentialKind::ApiKey
                     && shown.is_none_or(|shown| entry.id == shown)
                     && entry.destination.covers(&target)
@@ -824,7 +860,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         Ok(named) => named,
         Err(why) => return Ok(Checked::Refused(why)),
     };
-    let standing = rows.answer(found.athanor, &line.manifest, &named)?;
+    let standing = rows.answer(found.athanor, Some(&line.manifest), &named)?;
     let stands = |answer: &AnswerRow| {
         answer.until.is_none_or(|until| now < until)
             && answer.entry == entry.as_ref().map(|entry| entry.id)
@@ -868,6 +904,10 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         line: Some(named),
         entry: entry.map(|entry| entry.id),
         shown,
+        stored_call: None,
+        frame: None,
+        thread: None,
+        audience_rev: None,
         revision: 0,
         state: CardState::Open,
         verdict: None,
@@ -983,14 +1023,7 @@ pub(crate) fn settle(
             let (Some(caller), Some(line)) = (row.manifest, row.line.clone()) else {
                 return Ok(Err(NOT_HERE));
             };
-            rows.put_answer(&AnswerRow {
-                athanor: row.athanor,
-                caller,
-                line,
-                allow: true,
-                entry: row.entry,
-                until: None,
-            })?;
+            rows.put_answer(&standing_answer(&row, caller, line))?;
         }
         Verdict::Deny
         | Verdict::AllowOnce
@@ -1010,8 +1043,8 @@ pub(crate) fn leave(core: &Core, tx: &WriteTx<'_>, id: CardId) -> Result<(), Ref
     let rows = core.rows_mut(tx);
     let left = |row: &CardRow| {
         let asked = match row.kind {
-            CardKind::Line => true,
-            CardKind::Fresh => false,
+            CardKind::Line | CardKind::Ask => true,
+            CardKind::FrameRequest | CardKind::Fresh | CardKind::RestoreChecklist => false,
         };
         asked && row.state == CardState::Open
     };
@@ -1033,7 +1066,7 @@ pub(crate) fn registry(
 ) -> Result<Allowed, Refusal> {
     let kept = rows
         .entry(entry)?
-        .filter(|row| row.live && row.athanor == athanor && row.kind == CredentialKind::Registry);
+        .filter(|row| row.live() && row.athanor == athanor && row.kind == CredentialKind::Registry);
     let kept = kept.ok_or(NO_CREDENTIAL)?;
     allow(
         core,
@@ -1102,7 +1135,7 @@ pub(crate) fn channel(
         StandingState::Revoked => false,
     };
     let bot = rows.entry(channel.bot)?.filter(|entry| {
-        entry.live && entry.athanor == row.athanor && entry.kind == CredentialKind::Chat
+        entry.live() && entry.athanor == row.athanor && entry.kind == CredentialKind::Chat
     });
     let (true, Some(bot)) = (carried, bot) else {
         return Err(ENDED);

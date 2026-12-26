@@ -9,7 +9,7 @@ use arca::{Access, AthanorGrant, Delivered, PurgeCap, SeatCheck, WriteTx};
 use prima::{Class, Refusal, ScopeId};
 
 use crate::Core;
-use crate::live::whose;
+use crate::live::{Live, whose};
 
 /// Where the record's scope can be entered.
 pub enum Entered<'x> {
@@ -71,3 +71,8 @@ impl Reactions {
         todo!()
     }
 }
+
+/// What is decided for whoever reacts to a record.
+pub(crate) trait Reacting: Send + Sync {}
+
+impl Reacting for Live {}

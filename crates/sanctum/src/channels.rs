@@ -13,6 +13,7 @@ use prima::teller::CredentialKind;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal, StandingId};
 
 use crate::Core;
+use crate::authority::StandingKind;
 use crate::entropy;
 use crate::gate::{Caller, StandingCaller};
 use crate::live::whose;
@@ -181,8 +182,12 @@ pub(crate) fn pair(
     let standing = StandingRow {
         id: StandingId::mint(now, drawn.standing),
         athanor,
+        kind: StandingKind::Channel,
         state: StandingState::Suspended(UNPAIRED.to_owned()),
+        effects: crate::authority::tables().effects(StandingKind::Channel),
+        signing: None,
         rev: 1,
+        made_at: now,
     };
     rows.add_standing(&standing)?;
     let expires_at = now + CODE_MS;
@@ -212,7 +217,7 @@ pub(crate) fn pair(
 /// in that person's own vault.
 pub(crate) fn bot(rows: &Rows<'_, '_>, athanor: AthanorId, bot: EntryId) -> Result<(), Refusal> {
     let entry = rows.entry(bot)?.filter(|entry| {
-        entry.athanor == athanor && entry.live && entry.kind == CredentialKind::Chat
+        entry.athanor == athanor && entry.live() && entry.kind == CredentialKind::Chat
     });
     entry.map(drop).ok_or(NO_BOT)
 }

@@ -10,10 +10,13 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, SeatCheck, Tx, WriteTx};
+use arca::{AthanorGrant, SeatCheck, StandingRev, Tx, WriteTx};
 use prima::{PersonId, Refusal, SharedThreadId};
 
 use crate::Core;
+use crate::gate::NOWHERE;
+use crate::live::Live;
+use crate::tables::Rows;
 
 /// What taking a seat away left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,5 +100,28 @@ impl SharedThreads {
         seat: &SeatCheck<'x>,
     ) -> Result<Vec<PersonId>, Refusal> {
         todo!()
+    }
+}
+
+/// What is decided of seats: the judge that ships reads the home's rows, and a
+/// test's answers what the test told it.
+pub(crate) trait Seats: Send + Sync {
+    /// Whether `person` sits in `thread`, as `rows` have it.
+    fn seated(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        thread: SharedThreadId,
+    ) -> Result<StandingRev, Refusal>;
+}
+
+impl Seats for Live {
+    fn seated(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _thread: SharedThreadId,
+    ) -> Result<StandingRev, Refusal> {
+        Err(NOWHERE)
     }
 }
