@@ -519,9 +519,13 @@ async fn of_an_acceptance_and_a_withdrawal_the_first_to_commit_stands() {
         panic!("it is open");
     };
     let mut charge = home.opus.blobs.charge(own, 20).await.unwrap();
-    let copies = files.copies(&call, own, &open, &mut charge).await.unwrap();
+    let into = (ScopeId::Shared(home.thread), ScopeId::Athanor(own));
+    let copied = copies(&home.opus.blobs, &open.files, into, &mut charge).await;
     home.withdraw(offer).await.unwrap();
-    let refused = files.received(&call, &inbox, copies).await.unwrap_err();
+    let refused = files
+        .received(&call, &inbox, copied.unwrap())
+        .await
+        .unwrap_err();
     assert_eq!(refused.reason.as_str(), "offer_withdrawn");
     drop(charge);
     assert!(home.receipts(offer).await.is_empty());
@@ -566,9 +570,13 @@ async fn two_acceptances_of_one_offer_are_one() {
         panic!("it is open");
     };
     let mut charge = home.opus.blobs.charge(own, 14).await.unwrap();
-    let copies = files.copies(&call, own, &open, &mut charge).await.unwrap();
+    let into = (ScopeId::Shared(home.thread), ScopeId::Athanor(own));
+    let copied = copies(&home.opus.blobs, &open.files, into, &mut charge).await;
     home.accept(offer).await.unwrap();
-    files.received(&call, &inbox, copies).await.unwrap();
+    files
+        .received(&call, &inbox, copied.unwrap())
+        .await
+        .unwrap();
     drop(charge);
     assert_eq!(home.receipts(offer).await.len(), 1);
     assert_eq!(home.everything(home.recipient).await.len(), 2);

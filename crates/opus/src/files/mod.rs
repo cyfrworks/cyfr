@@ -21,8 +21,7 @@ pub(crate) mod tree;
 use std::sync::Arc;
 
 use arca::{
-    AthanorGrant, AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Tx,
-    Value,
+    AthanorGrant, AthanorTx, Head, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Tx, Value,
 };
 use prima::digest::Digest;
 use prima::{
@@ -218,22 +217,6 @@ pub struct Files<'o> {
 }
 
 impl Files<'_> {
-    /// What `look` finds, with its bytes. A file that is written again
-    /// between the two is looked for again.
-    async fn read_as(
-        &self,
-        look: impl Fn(&ReadTx<'_>) -> Result<Held, Refusal> + Clone + Send + 'static,
-    ) -> Result<(Held, Vec<u8>), Refusal> {
-        for _ in 0..TRIES {
-            let held = self.opus.sanctum.store().read(look.clone()).await?;
-            match tree::bytes(&self.opus.blobs, &held).await {
-                Err(why) if why.class == Class::NotFound => {}
-                bytes => return Ok((held, bytes?)),
-            }
-        }
-        Err(KEEPS_CHANGING)
-    }
-
     /// Up to `most` of what is in a folder, after the name the call says.
     pub(crate) async fn list(
         &self,
@@ -251,18 +234,28 @@ impl Files<'_> {
         listed.await
     }
 
-    /// A file, with all its bytes.
+    /// A file, with all its bytes. One that is written again between the two
+    /// is looked for again.
     pub(crate) async fn read(&self, call: Admitted<FileRead>) -> Result<(Held, Vec<u8>), Refusal> {
         let path = FilePath::parse(&call.args().path).ok_or(PATH_INVALID)?;
         let call = Arc::new(call);
-        let at = call.clone();
-        let read = self.read_as(move |tx| {
-            let rows = tx.athanor(&at.enter(tx)?);
-            tree::find(&rows, &path)?.ok_or(NO_FILE)
-        });
-        let (held, bytes) = read.await?;
-        has_read(&call, &held.drew_on);
-        Ok((held, bytes))
+        for _ in 0..TRIES {
+            let (at, named) = (call.clone(), path.clone());
+            let found = self.opus.sanctum.store().read(move |tx| {
+                let rows = tx.athanor(&at.enter(tx)?);
+                tree::find(&rows, &named)?.ok_or(NO_FILE)
+            });
+            let held = found.await?;
+            match tree::bytes(&self.opus.blobs, &held).await {
+                Err(why) if why.class == Class::NotFound => {}
+                bytes => {
+                    let bytes = bytes?;
+                    has_read(&call, &held.drew_on);
+                    return Ok((held, bytes));
+                }
+            }
+        }
+        Err(KEEPS_CHANGING)
     }
 
     /// Writes `given` as the file the call names, or behind what it has. The

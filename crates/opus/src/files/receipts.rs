@@ -26,7 +26,7 @@ use prima::digest::Digest;
 use prima::{AthanorId, Class, OfferId, Reason, Refusal, ScopeId, ScopeSet, b64};
 use sanctum::Admitted;
 
-use super::offers::{self, NO_OFFER, Offer, ends, over, sitting};
+use super::offers::{self, NO_OFFER, Offer, copies, ends, over, sitting};
 use super::sweep::{self, Kind};
 use super::tree::{self, Staged, TAKEN};
 use super::{
@@ -308,7 +308,9 @@ impl Files<'_> {
             // asked for at once: the second is not refused half way.
             let size: u64 = offer.files.iter().map(|file| file.size).sum();
             let mut charge = self.opus.blobs.charge(own, 2 * size).await?;
-            let copies = match self.copies(call, own, &offer, &mut charge).await {
+            let into = (ScopeId::Shared(call.args().thread), ScopeId::Athanor(own));
+            let copies = copies(&self.opus.blobs, &offer.files, into, &mut charge);
+            let copies = match copies.await {
                 // Whatever ended the offer let its copies go.
                 Err(why) if why.class == Class::NotFound => continue,
                 copies => copies?,
@@ -349,26 +351,6 @@ impl Files<'_> {
             Ok(Found::Open(athanor(&rows)?, offer))
         });
         found.await
-    }
-
-    /// Copies each snapshot of `offer` into the athanor `own`, at its
-    /// person's cost.
-    async fn copies(
-        &self,
-        call: &Admitted<FileAccept>,
-        own: AthanorId,
-        offer: &Offer,
-        charge: &mut Charge,
-    ) -> Result<Vec<Staged>, Refusal> {
-        let (blobs, thread) = (&self.opus.blobs, call.args().thread);
-        let mut copies = Vec::with_capacity(offer.files.len());
-        for file in &offer.files {
-            let charge = charge.part(file.size)?;
-            let bytes = blobs.read(&Offer::snapshot(thread, file)).await?;
-            let blob = blobs.stage(ScopeId::Athanor(own), &charge, bytes).await?;
-            copies.push(Staged { blob, charge });
-        }
-        Ok(copies)
     }
 
     /// Ends the offer as accepted, and writes down each file as its
