@@ -16,6 +16,7 @@ use prima::{AthanorId, RunId};
 use tokio::sync::{Notify, OnceCell};
 
 use super::output::{Tail, Written};
+use super::server::{Talk, Talks};
 use crate::core::session::Over;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::Way;
@@ -178,6 +179,7 @@ pub(crate) struct Held {
     pub(super) owes: Notify,
     /// and whenever a folder's is.
     pub(super) folders: Notify,
+    talks: Talks,
 }
 
 impl Default for Held {
@@ -195,6 +197,7 @@ impl Default for Held {
             known: Mutex::new(known),
             owes: Notify::new(),
             folders: Notify::new(),
+            talks: Talks::default(),
         }
     }
 }
@@ -311,7 +314,13 @@ impl Held {
         if let Some(live) = live {
             live.finds(over);
         }
+        self.talks.ends(id);
         self.owes.notify_one();
+    }
+
+    /// The process of the program `server` as a server of tools.
+    pub(super) fn talk(&self, server: &str) -> Arc<OnceCell<Arc<Talk>>> {
+        self.talks.of(server)
     }
 
     /// A program keeps a folder no more.

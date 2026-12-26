@@ -22,6 +22,7 @@ mod held;
 mod output;
 mod packs;
 pub(crate) mod rows;
+mod server;
 mod sessions;
 mod terminal;
 
@@ -32,7 +33,7 @@ use crate::locus::backends::Code;
 
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS, SessionEnded};
-pub(crate) use sessions::{ends_under, holds, written_down};
+pub(crate) use sessions::{ends_under, entering, holds, written_down};
 pub use terminal::Acted;
 
 /// The programs of the home's people.

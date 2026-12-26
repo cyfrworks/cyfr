@@ -31,6 +31,7 @@ use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::ToolserverCall;
 use crate::ops::toolserver::{At, Attached};
+use crate::programs::entering;
 use crate::{EgressPolicy, Opus};
 
 /// How long the lookup of a host may take.
@@ -59,12 +60,6 @@ const UNATTACHED: Refusal = Refusal::new(
     Reason::new("tool_server_without_credential"),
     "CYFR reaches a server only with a credential of your vault for now.",
 );
-const NO_SESSION: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_program_unavailable"),
-    "CYFR does not speak to a program of yours as a server yet.",
-);
-
 /// On whose behalf a server is asked something.
 #[derive(Clone)]
 pub(super) enum Whose {
@@ -75,6 +70,14 @@ pub(super) enum Whose {
 }
 
 impl Whose {
+    /// Whose server it is.
+    fn person(&self) -> PersonId {
+        match self {
+            Self::Call(op, _) => op.person(),
+            Self::Asking(person) => *person,
+        }
+    }
+
     /// Enters whose it is in the transaction before a request leaves, if
     /// everything it stands on is still so in it.
     fn stands<'x>(
@@ -140,7 +143,13 @@ impl Opus {
                     whose,
                 },
             })),
-            At::Program(_) => Err(NO_SESSION),
+            At::Program(name) => {
+                let person = whose.person();
+                let (opus, server) = (self.clone(), server.clone());
+                let enter = entering(move |tx| whose.stands(&opus, tx, &server));
+                let programs = self.programs();
+                Ok(Box::new(programs.as_server(name.clone(), person, enter)))
+            }
         }
     }
 }

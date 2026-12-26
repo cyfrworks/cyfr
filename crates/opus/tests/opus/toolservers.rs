@@ -824,9 +824,6 @@ async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
     home.connects(json!({ "server": "open", "at": { "url": { "url": URL } } }))
         .await
         .unwrap();
-    home.connects(json!({ "server": "mine", "at": { "program": "tools" } }))
-        .await
-        .unwrap();
     home.round().await;
     let open = home.stands(me, "open").await;
     assert_eq!(open["reached"], json!({ "url": URL }));
@@ -835,10 +832,14 @@ async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
         (&open["state"], &open["reason"]),
         (&json!("failing"), &json!(expected))
     );
-    let mine = home.stands(me, "mine").await;
-    assert_eq!(mine["reached"], json!({ "program": "tools" }));
-    assert_eq!(mine["state"], "failing");
     assert!(home.sent().is_empty());
+    // A program they do not have is none of theirs to connect.
+    let mine = json!({ "server": "mine", "at": { "program": "tools" } });
+    let no = home.connects(mine).await.unwrap_err();
+    assert_eq!(
+        no.refusal().reason.as_str(),
+        "tool_server_program_not_found"
+    );
 }
 
 /// With the Gate a home has: what its person is shown is what the credential

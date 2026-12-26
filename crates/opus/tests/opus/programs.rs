@@ -6,6 +6,8 @@
 
 #[path = "programs/definitions.rs"]
 mod definitions;
+#[path = "programs/server.rs"]
+mod server;
 #[path = "programs/service.rs"]
 mod service;
 #[path = "programs/terminal.rs"]

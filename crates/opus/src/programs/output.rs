@@ -21,10 +21,10 @@ use super::held::{Live, lock};
 use super::sessions::over_by;
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::MAX_RECV_WAIT_MS;
 use crate::locus::backends::answer::{Ended, Reading};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::Mode;
+use crate::locus::backends::{Code, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
 
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
@@ -106,7 +106,7 @@ impl Pulls {
             Undone::Lost => None,
             // One it has no room to hear now is asked again as well.
             Undone::Refused(refused) => {
-                if refused.code == crate::locus::backends::Code::StaleBoot
+                if refused.code == Code::StaleBoot
                     && let Some(asked) = self.live.asked()
                 {
                     self.opus.held.restarted(&asked.owner.of.boot);
@@ -182,9 +182,21 @@ impl Items<Raw> for Unbroken {
     }
 }
 
+/// What there is next of what a process writes in lines.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Line {
+    /// One line, whole and without its end.
+    Said(Vec<u8>),
+    Over(Over),
+}
+
 /// What one process writes, as it may be shown.
 pub(super) struct Written {
     pulls: Arc<Pulls>,
+    /// What came of a line that is not whole yet.
+    begun: Vec<u8>,
+    /// Up to where no line ends in it.
+    looked: usize,
     /// The mask it goes through now, for one that is given a credential.
     masked: Option<Source<Result<Vec<u8>, Refusal>>>,
     /// How many masks in a row came to nothing.
@@ -199,9 +211,41 @@ impl Written {
                 live: live.clone(),
                 came: Mutex::default(),
             }),
+            begun: Vec::new(),
+            looked: 0,
             masked: None,
             failed: 0,
         }
+    }
+
+    /// The next line of a process that is spoken to in lines. Whoever speaks
+    /// with it counts on every one: with one that was lost it is over.
+    pub(super) async fn line(&mut self) -> Line {
+        loop {
+            let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
+            if let Some(at) = ends {
+                let rest = self.begun.split_off(self.looked + at + 1);
+                let mut line = std::mem::replace(&mut self.begun, rest);
+                line.pop();
+                self.looked = 0;
+                return Line::Said(line);
+            }
+            self.looked = self.begun.len();
+            // Masked, a line may be longer than it was.
+            if self.begun.len() > 2 * MAX_LINE_BYTES {
+                return self.breaks(Over::driver("too_large"));
+            }
+            match self.next().await {
+                Next::Wrote(bytes) => self.begun.extend(bytes),
+                Next::Missed(_) => return self.breaks(Over::driver("dropped")),
+                Next::Over(over) => return Line::Over(over),
+            }
+        }
+    }
+
+    fn breaks(&self, over: Over) -> Line {
+        self.keeps(Next::Over(over.clone()));
+        Line::Over(over)
     }
 
     /// The next of it. Once it is over it says so each time.
