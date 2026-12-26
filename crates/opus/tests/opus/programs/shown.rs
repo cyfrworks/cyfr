@@ -8,6 +8,7 @@
 use arca::Delivery;
 use opus::BrainPosted;
 use opus::testkit::programs::brain::FakeBrain;
+use opus::testkit::with_places;
 use prima::teller::{CredentialKind, SessionOwner};
 use sanctum::testing::{disclosed, enters_anew, renews, revokes, sealed, work_ended};
 use sanctum::{Reader, VaultEntry};
@@ -17,14 +18,14 @@ use super::dropped::stops;
 use super::teller::secret;
 use super::*;
 
-const MINUTE_MS: u64 = 60_000;
+pub(super) const MINUTE_MS: u64 = 60_000;
 
-fn key() -> EntryId {
+pub(super) fn key() -> EntryId {
     EntryId::mint(1, [1; 10])
 }
 
 /// A program as its person says of it, which is shown the credential.
-fn shown(mut program: Value) -> Value {
+pub(super) fn shown(mut program: Value) -> Value {
     program["environment"] = json!([{ "name": "TOKEN",
         "is": { "credential": { "entry": key(), "field": "access_token" } } }]);
     program
@@ -33,13 +34,13 @@ fn shown(mut program: Value) -> Value {
 impl Home {
     /// One whose person keeps a credential of `kind`, and signed for
     /// `program` to be shown it.
-    async fn showing(kind: CredentialKind, program: Value) -> Self {
+    pub(super) async fn showing(kind: CredentialKind, program: Value) -> Self {
         Self::showing_until(kind, program, None).await
     }
 
     /// The same of an account whose token is good for so many minutes, which
     /// the home renews as its own client at the provider.
-    async fn with_an_account(minutes: u64, program: Value) -> Self {
+    pub(super) async fn with_an_account(minutes: u64, program: Value) -> Self {
         Self::showing_until(CredentialKind::Oauth, program, Some(minutes)).await
     }
 
@@ -81,6 +82,13 @@ impl Home {
         home
     }
 
+    /// The same home, with so many places of each kind at the teller for one
+    /// person, and for all of them.
+    pub(super) fn with_places(self, one: usize, home: usize) -> Self {
+        let opus = Arc::new(with_places(&self.opus, one, home));
+        Self { opus, ..self }
+    }
+
     /// The time in so many minutes, by the home's clock.
     fn in_minutes(&self, minutes: u64) -> u64 {
         self.sanctum.store().now().0 + minutes * MINUTE_MS
@@ -105,7 +113,7 @@ impl Home {
     }
 
     /// Each process that runs: the epoch it is of and what it was shown.
-    fn were_shown(&self) -> Vec<(u64, String)> {
+    pub(super) fn were_shown(&self) -> Vec<(u64, String)> {
         let running = self.backends.running().into_iter();
         let shown = running.map(|(_, it)| (it.of.epoch, it.environment["TOKEN"].clone()));
         shown.collect()
@@ -179,12 +187,13 @@ async fn what_cannot_be_masked_ends_the_session() {
 #[tokio::test]
 async fn a_person_has_so_many_sessions_masked_at_once() {
     let home = Home::showing(CredentialKind::ApiKey, shell()).await;
+    let home = home.with_places(3, 9);
     let says_hello = async |session| {
         let mut screen = home.watches("shell", session, None).await.unwrap();
         home.types("shell", session, "hello").await.unwrap();
         shows(&mut screen).await
     };
-    for _ in 0..8 {
+    for _ in 0..3 {
         let session = home.opens("shell").await.unwrap();
         assert_eq!(says_hello(session).await, "hello");
     }
@@ -195,15 +204,16 @@ async fn a_person_has_so_many_sessions_masked_at_once() {
     let ended = "ended: Too many programs that use a credential are open. Close one first.";
     assert_eq!(says_hello(session).await, ended);
     assert_eq!(began.elapsed().as_secs(), 10);
-    assert_eq!(home.teller().masks(), [1; 8]);
+    assert_eq!(home.teller().masks(), [1; 3]);
 }
 
 /// What a session writes is masked for as long as it goes on and no longer,
 /// however much of it nobody read, and whoever still has its screen.
 #[tokio::test]
 async fn a_session_that_ended_leaves_its_place_at_the_teller() {
-    const MANY: u8 = 10;
-    let home = Home::showing(CredentialKind::ApiKey, shell()).await;
+    const MANY: u8 = 4;
+    let few = |home: Home| home.with_places(3, 3);
+    let home = few(Home::showing(CredentialKind::ApiKey, shell()).await);
     let mut screens = Vec::new();
     for nth in 1..=MANY {
         let session = home.opens("shell").await.unwrap();
@@ -215,17 +225,13 @@ async fn a_session_that_ended_leaves_its_place_at_the_teller() {
         screens.push(screen);
     }
 
-    let home = Home::showing(CredentialKind::ApiKey, thinker()).await;
+    let home = few(Home::showing(CredentialKind::ApiKey, thinker()).await);
     for nth in 1..=MANY {
-        let start = opus::BrainStart {
-            thread: brain::thread(nth),
-            ..starting()
-        };
-        let brain = home.thinks(&home.turn(nth, 1), start).await;
+        let brain = home.thinks(&home.turn(nth, 1), elsewhere(nth)).await;
         brain.expect("a place for it").end().await;
     }
 
-    let home = Home::showing(CredentialKind::ApiKey, server::server()).await;
+    let home = few(Home::showing(CredentialKind::ApiKey, server::server()).await);
     let told = server::Told::default();
     told.plays(&home);
     home.connects().await.unwrap();
@@ -241,7 +247,8 @@ async fn a_session_that_ended_leaves_its_place_at_the_teller() {
 #[tokio::test]
 async fn a_session_leaves_its_place_whoever_of_its_watchers_goes_last() {
     let home = Home::showing(CredentialKind::ApiKey, shell()).await;
-    for nth in 1..=10 {
+    let home = home.with_places(3, 3);
+    for nth in 1..=6 {
         let session = home.opens("shell").await.unwrap();
         let watches = async || home.watches("shell", session, None).await.unwrap();
         let (mut one, mut other) = (watches().await, watches().await);
@@ -488,7 +495,8 @@ async fn a_program_does_not_start_with_an_account_that_is_not_renewed() {
     assert_eq!(home.were_shown(), [(2, secret(2))]);
 }
 
-fn elsewhere(n: u8) -> opus::BrainStart {
+/// What a brain of the thread `n` is started with.
+pub(super) fn elsewhere(n: u8) -> opus::BrainStart {
     opus::BrainStart {
         thread: brain::thread(n),
         ..starting()
@@ -496,7 +504,7 @@ fn elsewhere(n: u8) -> opus::BrainStart {
 }
 
 /// Has `brain` do its work, and leaves it to rest.
-async fn rests(mut brain: opus::Brain) {
+pub(super) async fn rests(mut brain: opus::Brain) {
     assert_eq!(brain.post(saying("p", "Hi.")).await, Ok(BrainPosted::Taken));
     hears(&mut brain).await;
     hears(&mut brain).await;
@@ -614,184 +622,10 @@ async fn an_idle_server_of_tools_gives_way_to_its_programs_terminal() {
     home.uses(json!({ "a": 2 })).await.unwrap();
     home.uses(json!({ "a": 3 })).await.unwrap();
     assert_eq!(home.were_shown(), [(2, secret(2)), (2, secret(2))]);
-    let greeted = told.methods().into_iter().filter(|it| it == "initialize");
-    assert_eq!(greeted.count(), 2, "it was started once more and goes on");
+    assert_eq!(told.greeted(), 2, "it was started once more and goes on");
 
     home.closes("tools", terminal).await.unwrap();
     home.uses(json!({ "a": 4 })).await.unwrap();
     home.backends.until_running(1).await;
     assert_eq!(home.were_shown(), [(3, secret(3))]);
-}
-
-// --- What rests gives way ---
-
-const NO_PLACE: &str =
-    "The session has ended. Too many programs that use a credential are open. Close one first.";
-
-/// Whether `brain` does its work.
-async fn works(brain: &mut opus::Brain, id: &str) {
-    assert_eq!(brain.post(saying(id, "Hi.")).await, Ok(BrainPosted::Taken));
-    hears(brain).await;
-    hears(brain).await;
-}
-
-impl Home {
-    /// The process of the thread `n`'s brain, if one runs.
-    fn process_of(&self, n: u8) -> Option<String> {
-        let running = self.backends.running().into_iter();
-        let key = brain::thread(n).to_string();
-        let mut its = running.filter(|(_, it)| it.process.key == key);
-        its.next().map(|(process, _)| process)
-    }
-
-    async fn thinks_at(&self, turn: u8, n: u8) -> Result<opus::Brain, Refusal> {
-        self.thinks(&self.turn(turn, 1), elsewhere(n)).await
-    }
-}
-
-/// A person has eight places for programs with a credential. A brain that
-/// rests gives its own up to one that has work, the one that has rested the
-/// longest first, and is begun anew as its thread is next used. One that has
-/// no place is left alone.
-#[tokio::test]
-async fn a_brain_that_rests_gives_its_place_to_one_with_work() {
-    let home = Home::showing(CredentialKind::ApiKey, thinker()).await;
-    let _speaks = home.speaks();
-    let mut plain = thinker();
-    plain["program"] = "plain".into();
-    home.signs_for(&plain, false).await;
-    let start = opus::BrainStart {
-        program: "plain".to_owned(),
-        ..elsewhere(20)
-    };
-    rests(home.thinks(&home.turn(20, 1), start).await.unwrap()).await;
-    for n in 1..=8 {
-        rests(home.thinks_at(n, n).await.unwrap()).await;
-    }
-    let before: Vec<_> = (1..=8).map(|n| home.process_of(n).unwrap()).collect();
-
-    let mut ninth = home.thinks_at(9, 9).await.unwrap();
-    works(&mut ninth, "p").await;
-    home.backends.until_running(9).await;
-    let there = |n: u8| home.process_of(n).as_ref() == before.get(usize::from(n) - 1);
-    assert_eq!(home.process_of(1), None);
-    assert!((2..=8).all(there), "one was enough");
-    let listed = home.lists().await;
-    let listed = listed.iter().find(|it| it["program"] == "thinker").unwrap();
-    assert_eq!(listed["ended"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        listed["ended"][0]["reason"],
-        "It was ended to make room for other work."
-    );
-
-    // Its thread goes on with another, for which the next one gives way.
-    let start = opus::BrainStart {
-        thread: brain::thread(1),
-        ..going_on("session-1", &[])
-    };
-    let mut first = home.thinks(&home.turn(10, 1), start).await.unwrap();
-    works(&mut first, "p").await;
-    home.backends.until_running(9).await;
-    assert_eq!(home.process_of(2), None);
-    assert!((3..=8).all(there));
-    assert!(home.process_of(20).is_some(), "it has no place to give");
-}
-
-/// What is at work is ended for nobody: with nothing at rest whoever finds no
-/// place is refused as they were, once they waited. Of two who wait already
-/// as a brain comes to rest, one has the place that it gives up.
-#[tokio::test]
-async fn a_brain_at_work_gives_its_place_to_nobody() {
-    let home = Home::showing(CredentialKind::ApiKey, thinker()).await;
-    let _speaks = home.speaks();
-    let mut at_work = Vec::new();
-    for n in 1..=8 {
-        at_work.push(home.thinks_at(n, n).await.unwrap());
-    }
-    let mut one = Box::pin(home.thinks_at(9, 9));
-    let mut other = Box::pin(home.thinks_at(10, 10));
-    let (has, waits) = tokio::select! {
-        biased;
-        has = &mut one => (has, other),
-        has = &mut other => (has, one),
-        () = async {
-            home.backends.until_running(10).await;
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            rests(at_work.pop().unwrap()).await;
-            std::future::pending::<()>().await;
-        } => unreachable!("one of them has its place"),
-    };
-    at_work.push(has.unwrap());
-    // From here only the clock ends its wait.
-    tokio::time::pause();
-    let no = waits.await.unwrap_err();
-    assert_eq!(no.message, NO_PLACE);
-    tokio::time::resume();
-    for brain in &mut at_work {
-        works(brain, "p").await;
-    }
-    assert_eq!(home.process_of(8), None);
-}
-
-/// A thread's brain may be gone on with at the very moment it is to give way.
-/// Wherever the two cross, the turn has that brain whole or another that is
-/// begun anew, and the one place is given to one of the two who want it.
-#[tokio::test]
-async fn a_brain_that_is_gone_on_with_as_it_gives_way_is_whole_or_begun_anew() {
-    let home = Home::showing(CredentialKind::ApiKey, thinker()).await;
-    let _speaks = home.speaks();
-    let mut at_work = std::collections::VecDeque::new();
-    for n in 1..=7 {
-        at_work.push_back(home.thinks_at(n, n).await.unwrap());
-    }
-    rests(home.thinks_at(8, 8).await.unwrap()).await;
-    let (mut went_on, mut began_anew) = (0, 0);
-    for waits in 0_u8.. {
-        let rested = home.process_of(8);
-        let another = 100 + waits;
-        let mut wants = Box::pin(home.thinks_at(another, another));
-        let early = stops(&mut wants, usize::from(waits)).await;
-        let is_last = early.is_some();
-        let mut wants = Box::pin(async {
-            match early {
-                Some(done) => done,
-                None => wants.await,
-            }
-        });
-        let start = opus::BrainStart {
-            thread: brain::thread(8),
-            ..going_on("session-1", &[])
-        };
-        let turn = home.turn(200, u64::from(waits) + 1);
-        let mut goes_on = Box::pin(home.thinks(&turn, start));
-        // One of them has the place there is, and the other waits for one.
-        let soon = std::time::Duration::from_millis(20);
-        let (mut new, mut its) = tokio::select! {
-            biased;
-            its = &mut goes_on => {
-                assert!(tokio::time::timeout(soon, &mut wants).await.is_err(), "{waits}");
-                drop(at_work.pop_front());
-                (wants.await.unwrap(), its.unwrap())
-            }
-            new = &mut wants => {
-                assert!(tokio::time::timeout(soon, &mut goes_on).await.is_err(), "{waits}");
-                drop(at_work.pop_front());
-                (new.unwrap(), goes_on.await.unwrap())
-            }
-        };
-        works(&mut new, "p").await;
-        works(&mut its, "q").await;
-        if home.process_of(8) == rested {
-            went_on += 1;
-        } else {
-            began_anew += 1;
-        }
-        at_work.push_back(new);
-        assert_eq!(its.rest().await, None);
-        home.backends.until_running(8).await;
-        if is_last {
-            break;
-        }
-    }
-    assert!(went_on > 0 && began_anew > 0, "{went_on} {began_anew}");
 }

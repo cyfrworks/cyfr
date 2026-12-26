@@ -616,6 +616,46 @@ async fn a_brain_at_rest_is_ended_in_its_time() {
     }
 }
 
+/// A program has so many sessions at once. A brain that only rests makes room
+/// for one more, and none does that has something running: where all of them do
+/// whoever asks is refused.
+#[tokio::test]
+async fn a_brain_at_rest_makes_room_for_one_more_of_its_program() {
+    const MOST: u8 = 16;
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let of = |n| BrainStart {
+        thread: thread(n),
+        ..starting()
+    };
+    let process_of = |n| {
+        let running = home.backends.running().into_iter();
+        let key = thread(n).to_string();
+        let its = running.filter(|(_, it)| it.process.key == key);
+        its.map(|(process, _)| process).next()
+    };
+    // The third alone has nothing running.
+    for n in 1..=MOST {
+        let mut brain = home.thinks(&home.turn(n, 1), of(n)).await.unwrap();
+        brain.post(saying("p", "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        if n != 3 {
+            let on = vec![json!({ "t": "background", "on": ["npm run dev"] })];
+            FakeBrain::says(&home.backends, &process_of(n).unwrap(), "", on);
+            hears(&mut brain).await;
+        }
+        assert_eq!(brain.rest().await, None);
+    }
+    let another = home.thinks(&home.turn(20, 1), of(20)).await.unwrap();
+    home.backends.until_running(usize::from(MOST)).await;
+    assert_eq!(process_of(3), None);
+    let no = home.thinks(&home.turn(21, 1), of(21)).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "program_sessions_limit");
+    assert_eq!(home.backends.running().len(), usize::from(MOST));
+    drop(another);
+}
+
 /// It began something by itself, as it rests or just before: whoever waits
 /// for that is told once, and the turn that goes on with it hears of it.
 #[tokio::test]

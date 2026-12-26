@@ -17,7 +17,7 @@ use super::*;
 
 /// How such a program answers whoever greets it.
 #[derive(Clone, Copy, Default)]
-enum Greets {
+pub(super) enum Greets {
     #[default]
     Well,
     Badly,
@@ -36,8 +36,14 @@ impl Told {
         told.iter().map(method).collect()
     }
 
+    /// How often a process of it was greeted.
+    pub(super) fn greeted(&self) -> usize {
+        let greeted = self.methods().into_iter().filter(|it| it == "initialize");
+        greeted.count()
+    }
+
     /// What its tool was used with, each time it was.
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         let told = self.0.lock().unwrap();
         let calls = told.iter().filter(|it| it["method"] == "tools/call");
         calls
@@ -52,8 +58,15 @@ impl Told {
         }
     }
 
-    fn greets_with(&self, greets: Greets) {
+    pub(super) fn greets_with(&self, greets: Greets) {
         *self.1.lock().unwrap() = greets;
+    }
+
+    /// The answer to the greeting it was given last.
+    pub(super) fn greets_at_last(&self) -> Does {
+        let answer = json!({ "jsonrpc": "2.0", "id": self.asked("initialize")["id"],
+            "result": { "capabilities": { "tools": {} } } });
+        Does::line(&answer.to_string())
     }
 
     /// What it was asked last by this name.
@@ -331,13 +344,7 @@ async fn a_program_is_started_on_the_service_s_next_start() {
         home.uses(json!({ "d": 4 })).await.unwrap(),
         json!([{ "d": 4 }])
     );
-    assert_eq!(
-        told.methods()
-            .iter()
-            .filter(|it| *it == "initialize")
-            .count(),
-        2
-    );
+    assert_eq!(told.greeted(), 2);
 }
 
 // --- Many who ask at once ---
@@ -506,16 +513,10 @@ async fn a_greeting_that_failed_is_not_kept() {
 async fn a_program_that_starts_slowly_keeps_no_call_and_is_started_once() {
     let (home, told) = Home::with_server().await;
     let _speaks = home.speaks();
-    let greeted = |told: &Told| {
-        told.methods()
-            .iter()
-            .filter(|it| *it == "initialize")
-            .count()
-    };
     home.uses(json!({})).await.unwrap();
     // It is slow to run, or runs and is slow to answer.
     for (runs, answers) in [(false, true), (true, false)] {
-        let before = greeted(&told);
+        let before = told.greeted();
         for (process, _) in home.backends.running() {
             home.backends.has(&process, vec![Does::Dies]);
         }
@@ -539,12 +540,8 @@ async fn a_program_that_starts_slowly_keeps_no_call_and_is_started_once() {
         }
         if runs {
             // It answers what it was asked at first.
-            let asked = told.asked("initialize");
-            let answer = json!({ "jsonrpc": "2.0", "id": asked["id"],
-                "result": { "capabilities": { "tools": {} } } });
             let (process, _) = home.backends.running().remove(0);
-            home.backends
-                .has(&process, vec![Does::line(&answer.to_string())]);
+            home.backends.has(&process, vec![told.greets_at_last()]);
         } else {
             home.backends.lets_go(Operation::Open);
         }
@@ -553,7 +550,7 @@ async fn a_program_that_starts_slowly_keeps_no_call_and_is_started_once() {
             home.uses(json!({ "a": 1 })).await.unwrap(),
             json!([{ "a": 1 }])
         );
-        assert_eq!(greeted(&told), before + 1);
+        assert_eq!(told.greeted(), before + 1);
         assert_eq!(home.backends.running().len(), 1);
     }
 }

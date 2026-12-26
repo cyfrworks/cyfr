@@ -30,6 +30,8 @@ mod shown;
 mod teller;
 #[path = "programs/terminal.rs"]
 mod terminal;
+#[path = "programs/yields.rs"]
+mod yields;
 
 use std::collections::BTreeMap;
 use std::path::Path;

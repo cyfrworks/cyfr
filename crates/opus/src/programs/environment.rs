@@ -17,8 +17,10 @@
 //! one that cannot work. What its person entered or authorized anew is another
 //! credential, and whatever is at work has to end before a session is opened
 //! with it. A session that is at nothing gives way in either case: the program
-//! goes to its next version, which is given what there is by then. An account
-//! whose token is about to run out is renewed before anything is shown it.
+//! goes to its next version, which is given what there is by then. A brain
+//! that rests is at work while something of its own runs, or it has begun or
+//! said something no turn has yet. An account whose token is about to run out
+//! is renewed before anything is shown it.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -197,8 +199,9 @@ impl Opus {
         }
         let rows = tx.athanor(owner);
         let open = rows::open_of_version(&rows, &program.server, program.epoch)?;
-        let idle = self.held.idle(&program.server);
-        if !open.iter().all(|id| idle.contains(id)) {
+        // They are over from here on, before any of them begins something,
+        // and so they are where this comes to nothing.
+        if !self.held.ends_idle(&program.server, &open, &Over::RENEWED) {
             return match beside {
                 Beside::Same | Beside::Renewed => Ok(program),
                 Beside::RunOut => Err(RUN_OUT),
@@ -214,16 +217,20 @@ impl Opus {
     /// Whether the process of `live` goes on with what it was given, once it
     /// is at nothing. Refused where its person does not let it have that any
     /// more, and false where one that began now would be given something
-    /// newer, or where what it was given has run out.
+    /// newer, or where what it was given has run out. `is_busy` is whether it
+    /// is at something by itself: only what its person entered or authorized
+    /// anew ends that.
     pub(super) fn may_still_have<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
         program: &Program,
         live: &Live,
+        is_busy: bool,
     ) -> Result<bool, Refusal> {
         let goes_on = match self.beside(tx, owner, program)? {
             Beside::Same => true,
+            Beside::Renewed | Beside::RunOut if is_busy => true,
             Beside::RunOut | Beside::Another => false,
             // While something else is at work one that began now would share
             // the same.

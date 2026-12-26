@@ -25,7 +25,7 @@ use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
 use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
 
-pub use host::{Papers, Tools, held_to, starts};
+pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
 
 /// A run a test's Opus was asked to start.

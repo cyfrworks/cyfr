@@ -18,6 +18,12 @@
 //! told that whoever did so is ready, once: whoever greets it later is
 //! answered as the first was, under the session's own name. Whoever still has
 //! the name of an earlier process is told that nobody knows them there.
+//!
+//! A process nobody uses may be ended for somebody else's sake. Somebody uses
+//! it from when they greeted it, or asked it something, until they have done
+//! with it. Whoever comes to it does so under the lock it is ended under: it
+//! ends before they are there, and they are told so with nothing of theirs
+//! sent, or it does not end.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,9 +31,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use prima::json::{self, Value, object};
-use prima::task::{BoxFuture, Exit};
-use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
-use tokio::sync::{oneshot, watch};
+use prima::task::{BoxFuture, Canceller, Exit, Token};
+use prima::{Class, Generation, PersonId, Reason, Refusal};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use super::held::{Holds, Live, lock};
@@ -100,7 +106,23 @@ pub(super) struct Talk {
     live: Arc<Live>,
     /// What it answered to that.
     greeted: Value,
-    waits: Mutex<BTreeMap<u64, Waiter>>,
+    uses: Mutex<Uses>,
+    /// Who is told once nobody uses it.
+    idles: Arc<Notify>,
+    /// Cancelled once nothing of it is read any more: whatever it had for that
+    /// is given back.
+    left: Token,
+}
+
+/// Whoever uses a process just now.
+#[derive(Default)]
+struct Uses {
+    waits: BTreeMap<u64, Waiter>,
+    /// How many greeted it and are there still, each of whom may be about to
+    /// ask it something.
+    guests: usize,
+    /// Since when nobody does. None while somebody does.
+    idle_since: Option<Instant>,
 }
 
 /// One request that is waited for. Its answer is nobody's once this goes.
@@ -112,7 +134,24 @@ struct Waits<'t> {
 
 impl Drop for Waits<'_> {
     fn drop(&mut self) {
-        lock(&self.talk.waits).remove(&self.id);
+        self.talk.leaves(|uses| drop(uses.waits.remove(&self.id)));
+    }
+}
+
+/// One who greeted the process, for as long as they may ask it something.
+struct Guest(Arc<Talk>);
+
+impl Guest {
+    /// None where it is over.
+    fn of(talk: Arc<Talk>) -> Option<Self> {
+        talk.comes(|uses| uses.guests += 1)?;
+        Some(Self(talk))
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        self.0.leaves(|uses| uses.guests -= 1);
     }
 }
 
@@ -135,36 +174,88 @@ fn turned_down(line: &[u8]) -> Option<String> {
 }
 
 impl Talk {
-    fn waits(&self, id: u64, most: usize) -> Waits<'_> {
+    /// One that was just greeted, by the guest who has it started.
+    fn begun(live: Arc<Live>, greeted: Value, idles: Arc<Notify>) -> (Guest, Canceller) {
+        let (leaves, left) = Token::new();
+        let uses = Uses {
+            guests: 1,
+            ..Uses::default()
+        };
+        let talk = Self {
+            live,
+            greeted,
+            uses: Mutex::new(uses),
+            idles,
+            left,
+        };
+        (Guest(Arc::new(talk)), leaves)
+    }
+
+    /// Has somebody use it, as `does` says. None where it is over.
+    fn comes(&self, does: impl FnOnce(&mut Uses)) -> Option<()> {
+        let mut uses = lock(&self.uses);
+        if self.live.over().is_some() {
+            return None;
+        }
+        uses.idle_since = None;
+        does(&mut uses);
+        Some(())
+    }
+
+    /// Somebody uses it no more, as `does` says.
+    fn leaves(&self, does: impl FnOnce(&mut Uses)) {
+        let mut uses = lock(&self.uses);
+        does(&mut uses);
+        if uses.waits.is_empty() && uses.guests == 0 {
+            uses.idle_since = Some(Instant::now());
+            drop(uses);
+            self.idles.notify_waiters();
+        }
+    }
+
+    /// Since when nobody uses it, where nobody does.
+    fn idle_since(&self) -> Option<Instant> {
+        lock(&self.uses).idle_since
+    }
+
+    /// Finds that it ended as `over` says, if it may by whoever uses it.
+    /// Nobody comes to it between.
+    fn ends(&self, over: Over, may: impl FnOnce(&Uses) -> bool) -> bool {
+        let uses = lock(&self.uses);
+        let ends = self.live.over().is_none() && may(&uses);
+        if ends {
+            self.live.finds(over);
+        }
+        ends
+    }
+
+    /// Waits for the answer to the request `id`, before that is on its way.
+    /// None where the process is over.
+    fn waits(&self, id: u64, most: usize) -> Option<Waits<'_>> {
         let (sends, answer) = oneshot::channel();
         let waiter = Waiter {
             most,
             answer: sends,
             is_out: false,
         };
-        lock(&self.waits).insert(id, waiter);
-        Waits {
+        self.comes(|uses| drop(uses.waits.insert(id, waiter)))?;
+        Some(Waits {
             talk: self,
             id,
             answer,
-        }
-    }
-
-    /// Whether anybody but whoever asked `id` waits for an answer.
-    fn others_wait(&self, id: u64) -> bool {
-        lock(&self.waits).keys().any(|it| *it != id)
+        })
     }
 
     /// The program may have the request `id` from here on.
     fn hands_over(&self, id: u64) {
-        if let Some(waiter) = lock(&self.waits).get_mut(&id) {
+        if let Some(waiter) = lock(&self.uses).waits.get_mut(&id) {
             waiter.is_out = true;
         }
     }
 
     /// Whether it was asked for anything that it has not answered.
     fn is_asked(&self) -> bool {
-        lock(&self.waits).values().any(|waiter| waiter.is_out)
+        lock(&self.uses).waits.values().any(|waiter| waiter.is_out)
     }
 
     /// Passes `line` on to whoever waits for it. Answers what the program is
@@ -172,7 +263,7 @@ impl Talk {
     fn hears(&self, line: &[u8]) -> Option<String> {
         match message::read(line)? {
             Message::Answer(id, answer) => {
-                let waiter = lock(&self.waits).remove(&id)?;
+                let waiter = lock(&self.uses).waits.remove(&id)?;
                 let answer = if line.len() > waiter.most {
                     Err(UNREADABLE)
                 } else {
@@ -190,10 +281,12 @@ impl Talk {
 /// A process as its own task has it. It is over once this goes, and whoever
 /// waits for it hears so.
 struct Speaks {
-    // It is over before anybody hears that: they go in this order.
+    // It is over before anybody hears that, and nothing of it is read before
+    // that is said: they go in this order.
     _live: Holds,
     waits: Waiting,
     written: Written,
+    _left: Leaves,
 }
 
 /// Everybody who waits for a process. They wait no longer once this goes.
@@ -201,7 +294,16 @@ struct Waiting(Arc<Talk>);
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        lock(&self.0.waits).clear();
+        lock(&self.0.uses).waits.clear();
+    }
+}
+
+/// Says that a process is read no more once this goes.
+struct Leaves(Canceller);
+
+impl Drop for Leaves {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 
@@ -218,7 +320,9 @@ enum Unstarted {
     Fault(Fault),
 }
 
-type Started = Result<Arc<Talk>, Unstarted>;
+/// Everybody who waits for a start is a guest of what it comes to, from its
+/// very beginning.
+type Started = Result<Arc<Guest>, Unstarted>;
 
 /// The place of a program's one process.
 #[derive(Default)]
@@ -259,6 +363,9 @@ pub(crate) struct AsServer {
     enter: Enter,
     /// How they do in the last transaction before a tool is used.
     uses: Enter,
+    /// The process they greeted last, which has them for a guest until they
+    /// are done.
+    guest: Mutex<Option<Arc<Guest>>>,
 }
 
 /// One request on its way to the process.
@@ -283,6 +390,7 @@ impl Programs<'_> {
             person,
             enter,
             uses,
+            guest: Mutex::default(),
         }
     }
 
@@ -313,13 +421,13 @@ impl Opus {
     ) {
         let started = self.starts_talking(greets).await;
         let (told, speaks) = match started {
-            Ok(speaks) => (Ok(speaks.waits.0.clone()), Some(speaks)),
+            Ok((guest, speaks)) => (Ok(Arc::new(guest)), Some(speaks)),
             Err(why) => (Err(why), None),
         };
         {
             let mut place = lock(&slot.0);
             place.starting = None;
-            place.talk = told.clone().ok();
+            place.talk = speaks.as_ref().map(|speaks| speaks.waits.0.clone());
         }
         drop(slot);
         tells.send_replace(Some(told));
@@ -335,8 +443,8 @@ impl Opus {
     }
 
     /// Starts a program, greets it, and answers it once it said hello and was
-    /// told that all is ready.
-    async fn starts_talking(&self, greets: Greets) -> Result<Speaks, Unstarted> {
+    /// told that all is ready, with its first guest.
+    async fn starts_talking(&self, greets: Greets) -> Result<(Guest, Speaks), Unstarted> {
         let until = Instant::now() + STARTS_WITHIN;
         let Greets {
             wants,
@@ -382,16 +490,15 @@ impl Opus {
         let greeted = greeted.await;
         let why = match greeted {
             Ok(Ok(greeted)) => {
-                let talk = Talk {
-                    live: Arc::clone(&live),
-                    greeted,
-                    waits: Mutex::default(),
-                };
-                return Ok(Speaks {
+                let idles = self.held.idles.clone();
+                let (guest, leaves) = Talk::begun(Arc::clone(&live), greeted, idles);
+                let speaks = Speaks {
                     _live: live,
-                    waits: Waiting(Arc::new(talk)),
+                    waits: Waiting(guest.0.clone()),
                     written,
-                });
+                    _left: Leaves(leaves),
+                };
+                return Ok((guest, speaks));
             }
             Ok(Err(why)) => why,
             Err(_) => Unstarted::Refused(SILENT),
@@ -495,8 +602,8 @@ impl AsServer {
         found.await
     }
 
-    /// The program's process, started and greeted with `greeting` where none
-    /// goes on.
+    /// The program's process as whoever asks is a guest there, started and
+    /// greeted with `greeting` where none goes on.
     async fn talks(&self, greeting: (u64, String)) -> Started {
         let server = self.server().await.map_err(Unstarted::Unopened)?;
         let slot = self.opus.held.talk(&server);
@@ -504,8 +611,8 @@ impl AsServer {
         loop {
             let (mut started, is_own) = {
                 let mut place = lock(&slot.0);
-                if let Some(talk) = place.talk() {
-                    return Ok(talk);
+                if let Some(guest) = place.talk().and_then(Guest::of) {
+                    return Ok(Arc::new(guest));
                 }
                 match place.starting() {
                     Some(started) => (started, false),
@@ -593,8 +700,9 @@ impl AsServer {
         let not_left = |why| not_left(live, why);
         self.is_let(live, &self.enter).await?;
         // Its person's vault has something newer for it: it is started again
-        // with that as soon as nobody waits for it.
-        if live.is_outdated.load(Ordering::Relaxed) && !talk.others_wait(asks.id) {
+        // with that as soon as nobody else waits for it.
+        let waits_alone = |uses: &Uses| uses.waits.keys().all(|it| *it == asks.id);
+        if live.is_outdated.load(Ordering::Relaxed) && talk.ends(Over::RENEWED, waits_alone) {
             self.opus.ends(live, Over::RENEWED).await;
             return Err(Unanswered::Forgotten);
         }
@@ -641,7 +749,7 @@ impl AsServer {
         most: usize,
         is_out: &AtomicBool,
     ) -> Result<Answer, Unanswered> {
-        let mut waits = talk.waits(asks.id, most);
+        let mut waits = talk.waits(asks.id, most).ok_or(Unanswered::Forgotten)?;
         self.says(talk, asks, is_out).await?;
         // The process is over where nobody is there to pass it on.
         let heard = (&mut waits.answer).await.unwrap_or(Err(STOPPED));
@@ -659,7 +767,12 @@ impl AsServer {
         };
         let Some(name) = sent.session else {
             let answer = match self.talks((id, sent.text)).await {
-                Ok(talk) => (Ok(talk.greeted.clone()), Some(talk.live.id.to_string())),
+                Ok(guest) => {
+                    let talk = &guest.0;
+                    let answer = (Ok(talk.greeted.clone()), Some(talk.live.id.to_string()));
+                    *lock(&self.guest) = Some(guest);
+                    answer
+                }
                 Err(Unstarted::Fault(fault)) => (Err(fault), None),
                 Err(Unstarted::Refused(why) | Unstarted::Unopened(why)) => {
                     return Err(Unanswered::Refused(why));
@@ -716,13 +829,39 @@ impl Transport for AsServer {
 pub(super) struct Talks(Mutex<BTreeMap<String, Arc<Slot>>>);
 
 impl Talks {
-    /// The session of the program `server`'s process, if it was greeted and
-    /// nobody waits for anything of it.
-    pub(super) fn idle(&self, server: &str) -> Option<RunId> {
-        let slot = lock(&self.0).get(server).cloned()?;
-        let talk = slot.talk()?;
-        let is_idle = lock(&talk.waits).is_empty();
-        is_idle.then_some(talk.live.id)
+    /// Does `what` with the session of the program `server`'s process, if it
+    /// was greeted and nobody uses it. Nobody comes to it before that is done.
+    pub(super) fn with_idle<T>(
+        &self,
+        server: &str,
+        what: impl FnOnce(Option<&Arc<Live>>) -> T,
+    ) -> T {
+        let talk = lock(&self.0).get(server).and_then(|slot| slot.talk());
+        let uses = talk.as_ref().map(|talk| (lock(&talk.uses), &talk.live));
+        let idle = uses.as_ref().filter(|(uses, _)| uses.idle_since.is_some());
+        what(idle.map(|(_, live)| *live))
+    }
+
+    /// Ends the process nobody has used for the longest of those `is_one`
+    /// says, and answers once what it had is given back. False where each of
+    /// them is used. It is started again for whoever uses it next.
+    pub(super) async fn gives_way(&self, is_one: impl Fn(&Live) -> bool) -> bool {
+        loop {
+            let talks: Vec<_> = {
+                let all = lock(&self.0);
+                all.values().filter_map(|slot| slot.talk()).collect()
+            };
+            let those = talks.into_iter().filter(|talk| is_one(&talk.live));
+            let idle = those.filter_map(|talk| Some((talk.idle_since()?, talk)));
+            let Some((_, talk)) = idle.min_by_key(|(since, _)| *since) else {
+                return false;
+            };
+            // Somebody may have come to it since.
+            if talk.ends(Over::LET_GO, |uses| uses.idle_since.is_some()) {
+                talk.left.cancelled().await;
+                return true;
+            }
+        }
     }
 
     /// That of the program `server`. Each that nothing is in and nobody looks
@@ -737,5 +876,47 @@ impl Talks {
             is_used || Arc::strong_count(slot) > 1
         });
         all.entry(server.to_owned()).or_default().clone()
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::programs::held::Held;
+    use crate::programs::held::tests::{live, person};
+
+    /// Has `live` be the greeted process of its program, which nobody uses
+    /// from now on. What it answers is cancelled once it is read no more.
+    pub(in crate::programs) fn greeted(held: &Held, live: Arc<Live>) -> Canceller {
+        let slot = held.talk(&live.server);
+        let (guest, leaves) = Talk::begun(live, Value::Null, held.idles.clone());
+        lock(&slot.0).talk = Some(guest.0.clone());
+        leaves
+    }
+
+    /// None ends that somebody uses: who greeted it and is there still, or who
+    /// waits for an answer, whoever else has done with it. Nobody comes to one
+    /// that ended, so that nothing is on its way there.
+    #[test]
+    fn a_process_ends_only_while_nobody_uses_it() {
+        let live = live(1, person(1), Way::Mcp, true);
+        let (first, _) = Talk::begun(live.clone(), Value::Null, Arc::default());
+        let talk = first.0.clone();
+        let ends = || talk.ends(Over::LET_GO, |uses| uses.idle_since.is_some());
+        assert!(!ends(), "it was started for somebody");
+        let waits = talk.waits(1, 9).unwrap();
+        drop(first);
+        assert!(!ends());
+        let other = talk.waits(2, 9).unwrap();
+        let guest = Guest::of(talk.clone()).unwrap();
+        drop(waits);
+        assert!(!ends());
+        drop(other);
+        assert!(!ends());
+        drop(guest);
+        assert!(ends());
+        assert_eq!(live.over(), Some(&Over::LET_GO));
+        assert!(talk.waits(3, 9).is_none() && Guest::of(talk.clone()).is_none());
+        assert!(!ends(), "it is over already");
     }
 }

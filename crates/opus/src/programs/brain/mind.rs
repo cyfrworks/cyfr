@@ -219,6 +219,16 @@ impl Mind {
         self.session.woke()
     }
 
+    /// Whether it is at something though no turn has it: something of its
+    /// own runs, it began something by itself, or it said something nobody
+    /// has read. What runs is told by what it says last of that, so none of
+    /// the times it said so is anything to read.
+    pub(super) fn is_busy(&self) -> bool {
+        let is_read = |said: &BrainSaid| matches!(said, BrainSaid::Background(_));
+        let is_quiet = self.session.background().is_empty() && !self.session.woke();
+        !is_quiet || !self.said.iter().all(is_read)
+    }
+
     /// An id of the home's own for the next command.
     pub(super) fn names(&mut self) -> Result<Id, Refusal> {
         self.numbered += 1;
@@ -508,6 +518,92 @@ impl Mind {
         {
             // One that is not told so is let go of as any other is.
             drop(backends.send(&of, &named, Vec::new(), true).await);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+
+    use super::super::rests::tests::mind;
+    use super::*;
+    use crate::locus::brain::VERSION;
+    use crate::locus::brain::command::{Config, Start};
+    use crate::programs::held::Held;
+    use crate::programs::held::tests::person;
+
+    /// Has `mind` read `line`, and keep what it says.
+    fn hears(mind: &mut Mind, line: &Value) {
+        let read = mind.session.read(line.to_string().as_bytes(), 0);
+        let event = read.unwrap_or_else(|why| panic!("{line}: {why:?}"));
+        mind.said.extend(match event.unwrap() {
+            Event::Background(_) => Some(BrainSaid::Background(mind.background())),
+            Event::Native { what, .. } => Some(BrainSaid::from(what)),
+            Event::Woke => Some(BrainSaid::Woke),
+            _ => None,
+        });
+    }
+
+    /// One that waits for its first work.
+    fn started() -> Mind {
+        let mut mind = mind(&Arc::<Held>::default(), 1, person(1), false);
+        hears(
+            &mut mind,
+            &json!({ "t": "hello", "v": VERSION, "driver": "d", "boot": "b" }),
+        );
+        let config = Config {
+            model: None,
+            effort: None,
+            access: None,
+        };
+        let start = Command::Start(Start {
+            generation: 1,
+            config,
+            session: None,
+            system: None,
+            pending: None,
+            tools: None,
+        });
+        mind.session.write(&start, 0).unwrap();
+        hears(
+            &mut mind,
+            &json!({ "t": "started", "session": "s", "fresh": true, "held": [] }),
+        );
+        mind
+    }
+
+    /// What it has running, what it began by itself and what it said that
+    /// nobody read are each something it is at. That something of its own runs
+    /// no more is not.
+    #[tokio::test]
+    async fn a_brain_no_turn_has_may_be_at_something() {
+        let runs = json!({ "t": "background", "on": ["npm run dev"] });
+        let is_done = json!({ "t": "background", "on": [] });
+        let used = json!({ "t": "usage", "gen": 1, "total": "s", "accounting": "unavailable" });
+        let woke = json!({ "t": "woke" });
+        for (says, is_busy) in [
+            (vec![], false),
+            (vec![&runs], true),
+            (vec![&runs, &is_done], false),
+            (vec![&runs, &is_done, &runs], true),
+            (vec![&used], true),
+            (vec![&runs, &used, &is_done], true),
+            (vec![&woke], true),
+        ] {
+            let mut mind = started();
+            says.iter().for_each(|line| hears(&mut mind, line));
+            assert_eq!(mind.is_busy(), is_busy, "{says:?}");
+        }
+        // Once that is read there is nothing. What it began goes on until it is
+        // given its next work.
+        for (says, is_busy) in [(&used, false), (&woke, true)] {
+            let mut mind = started();
+            hears(&mut mind, says);
+            assert!(mind.kept().is_some());
+            assert_eq!(mind.is_busy(), is_busy, "{says}");
         }
     }
 }

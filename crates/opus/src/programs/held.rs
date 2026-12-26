@@ -325,7 +325,10 @@ pub(crate) struct Held {
     pub(super) owes: Notify,
     /// and whenever a folder's is.
     pub(super) folders: Notify,
-    talks: Talks,
+    /// Everybody who waits for that is told whenever a session comes to be at
+    /// nothing.
+    pub(super) idles: Arc<Notify>,
+    pub(super) talks: Talks,
     /// The brains that wait for their next turn.
     pub(super) rests: Rests,
 }
@@ -355,6 +358,7 @@ impl Default for Held {
             known: Mutex::new(known),
             owes: Notify::new(),
             folders: Notify::new(),
+            idles: Arc::default(),
             talks: Talks::default(),
             rests: Rests::default(),
         }
@@ -515,13 +519,37 @@ impl Held {
         self.owes.notify_one();
     }
 
-    /// The sessions of the program `server` that are at nothing: its brains
-    /// that rest, and its process as a server of tools while nobody waits for
-    /// anything of that.
+    /// Does `what` with the sessions of the program `server` that are at
+    /// nothing: its brains that only rest, and its process as a server of
+    /// tools while nobody uses that. None of them comes to be at anything
+    /// before that is done.
+    fn with_idle<T>(&self, server: &str, what: impl FnOnce(&BTreeMap<RunId, Arc<Live>>) -> T) -> T {
+        self.rests.with_idle(server, |mut idle| {
+            self.talks.with_idle(server, |talk| {
+                idle.extend(talk.map(|live| (live.id, live.clone())));
+                what(&idle)
+            })
+        })
+    }
+
+    /// The sessions of the program `server` that are at nothing just now.
     pub(super) fn idle(&self, server: &str) -> BTreeSet<RunId> {
-        let mut idle = self.rests.of(server);
-        idle.extend(self.talks.idle(server));
-        idle
+        self.with_idle(server, |idle| idle.keys().copied().collect())
+    }
+
+    /// Finds that all of `open`, sessions of the program `server`, ended as
+    /// `over` says, if each is at nothing. False where one is not: none ends
+    /// then.
+    pub(super) fn ends_idle(&self, server: &str, open: &[RunId], over: &Over) -> bool {
+        let is_done = self.with_idle(server, |idle| {
+            let all: Option<Vec<_>> = open.iter().map(|id| idle.get(id)).collect();
+            let ends = |all: Vec<&Arc<Live>>| all.iter().for_each(|it| it.finds(over.clone()));
+            all.map(ends).is_some()
+        });
+        if is_done {
+            self.owes.notify_one();
+        }
+        is_done
     }
 
     /// The place of the program `server`'s process as a server of tools.
@@ -561,20 +589,25 @@ impl Held {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use prima::PersonId;
 
     use super::*;
 
-    fn live(id: RunId) -> Arc<Live> {
+    pub(in crate::programs) fn person(n: u8) -> PersonId {
+        PersonId::mint(1, [n; 10])
+    }
+
+    /// The session `n`, of a program of `whose` that has no other.
+    pub(in crate::programs) fn live(n: u8, whose: PersonId, way: Way, is_shown: bool) -> Arc<Live> {
         Arc::new(Live::new(New {
-            id,
-            athanor: AthanorId::mint(1, [1; 10]),
-            person: PersonId::mint(1, [1; 10]),
-            server: "prg_1".to_owned(),
+            id: RunId::mint(1, [n; 10]),
+            athanor: AthanorId::mint(1, [n; 10]),
+            person: whose,
+            server: format!("prg_{n}"),
             epoch: 1,
-            way: Way::Brain,
-            is_shown: false,
+            way,
+            is_shown,
             loads_packs: false,
             folder: None,
             process_key: "one".to_owned(),
@@ -585,15 +618,21 @@ mod tests {
         }))
     }
 
+    impl Live {
+        /// What its process writes was read as far as `written`.
+        pub(in crate::programs) fn was_read(&self, written: Written) {
+            *self.reader.try_lock().unwrap() = Some(written);
+        }
+    }
+
     /// The writer may be done with a session before or after whoever asked
     /// for it lets go. Either way it is over, and whose end stands is owed.
     #[tokio::test]
     async fn a_session_that_is_let_go_of_is_over_however_it_crosses_its_beginning() {
         let held = Arc::new(Held::default());
         for (nth, is_late) in [(1, false), (2, true)] {
-            let id = RunId::mint(1, [nth; 10]);
-            let (wanted, is_wanted) = Wanted::new(&held, id);
-            let live = live(id);
+            let live = live(nth, person(1), Way::Brain, false);
+            let (wanted, is_wanted) = Wanted::new(&held, live.id);
             if is_late {
                 drop(wanted);
                 held.begins(live.clone(), &is_wanted);
@@ -606,9 +645,8 @@ mod tests {
             held.owes.notified().await;
         }
         // One that goes on by itself is let go of by nobody.
-        let id = RunId::mint(1, [3; 10]);
-        let (wanted, is_wanted) = Wanted::new(&held, id);
-        let live = live(id);
+        let live = live(3, person(1), Way::Brain, false);
+        let (wanted, is_wanted) = Wanted::new(&held, live.id);
         held.begins(live.clone(), &is_wanted);
         drop(Holds::new(live.clone(), wanted).goes_on());
         assert_eq!(live.over(), None);

@@ -28,6 +28,7 @@ mod server;
 mod sessions;
 mod terminal;
 mod user;
+mod yields;
 
 use prima::{Class, Reason, Refusal};
 

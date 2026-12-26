@@ -18,6 +18,7 @@ use crate::core::storage::Act;
 use crate::files::run::Kept;
 use crate::host::storage::{By, Found, Room, Tree};
 use crate::host::tools::Declares;
+use crate::places::Places;
 use crate::runs::NewRun;
 use crate::{Opus, Origin};
 
@@ -241,6 +242,15 @@ pub fn held_to(opus: &Opus, quota: Arc<dyn Quota>) -> Opus {
     Opus {
         blobs,
         tree: Arc::new(tree),
+        ..opus.clone()
+    }
+}
+
+/// The same Opus, with as many places of each kind at the teller: `one` for
+/// each person, and `home` for all of them.
+pub fn with_places(opus: &Opus, one: usize, home: usize) -> Opus {
+    Opus {
+        places: Arc::new(Places::with(|_| (one, home))),
         ..opus.clone()
     }
 }

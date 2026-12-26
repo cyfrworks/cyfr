@@ -9,9 +9,9 @@
 //! them. Places are of three kinds that never give way to one another: what
 //! ends by itself waits for no mask, a person's own or anyone's.
 //!
-//! What only rests gives way to what is at work: a mask of a session that
-//! waits to be used is ended for one that finds no place, and nothing else is
-//! (`Rested`).
+//! What only rests gives way to what is at work: a mask of a session that is
+//! at nothing is ended for one that finds no place, and nothing else is
+//! (`Rested`). Whoever finds none has their own end before anybody else's.
 //!
 //! What finds no place waits for as long as whoever asks lets it, and is then
 //! refused as busy. It has not reached the teller by then, so nothing of it
@@ -65,28 +65,27 @@ impl Use {
 
     /// How many places of the kind one person has, and how many the home.
     ///
-    /// A person has 24, which is as many as leaves the other half of the
-    /// home's requests to everybody else, whatever one of them does. The home
-    /// has 60 of the teller's 64: the rest are for what the home asks for
-    /// itself. Of those that go on as long as they like the teller has 32, so
-    /// the masks of sessions have no more than 24 of them, and a run's text
-    /// finds one of the others.
+    /// A person has 144 of the home's 448, which leaves more than two thirds
+    /// of them to everybody else, whatever one of them does. The home has 448
+    /// of the teller's 512: the rest are for what the home asks for itself. Of
+    /// those that go on as long as they like the teller has 256, so the masks
+    /// of sessions have no more than 200 of them, and a run's text finds one
+    /// of the 48 beside those.
     const fn most(self) -> (usize, usize) {
         match self {
-            Self::Ask => (12, 28),
-            Self::Look => (4, 8),
-            Self::Stream => (8, 24),
+            Self::Ask | Self::Stream => (64, 200),
+            Self::Look => (16, 48),
         }
     }
 }
 
 /// Those that have a place and are at nothing.
 pub(crate) trait Rested: Sync {
-    /// Ends the one that has rested the longest, of `whose` or of anybody's,
-    /// and answers once its place is given back. False where none rests.
+    /// Ends one of them, of `whose` or of anybody's, and answers once its
+    /// place is given back. False where none of those is at nothing.
     fn gives_way(&self, whose: Option<PersonId>) -> BoxFuture<'_, bool>;
 
-    /// Once another has come to rest since this was asked.
+    /// Once another has come to be at nothing since this was asked.
     fn another(&self) -> BoxFuture<'_, ()>;
 }
 
@@ -103,23 +102,41 @@ impl Rested for Nobody {
     }
 }
 
+/// Has one of `rested` give way, of the first of `among` who has any.
+async fn gives_way(rested: &dyn Rested, among: &[Option<PersonId>]) -> bool {
+    for whose in among {
+        if rested.gives_way(*whose).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// The places somebody has, by their kind.
 struct Room([Arc<Semaphore>; Use::ALL.len()]);
 
 impl Room {
-    fn new(most: impl Fn((usize, usize)) -> usize) -> Self {
-        Self(Use::ALL.map(|of| Arc::new(Semaphore::new(most(of.most())))))
+    fn new(most: [usize; Use::ALL.len()]) -> Self {
+        Self(most.map(|most| Arc::new(Semaphore::new(most))))
     }
 
     /// The next place there is, for whoever asked first. While there is none
-    /// one of `rested` gives way, of `whose` or of anybody's.
+    /// one of `rested` gives way, of the first of `among` who has any: a
+    /// person, or anybody.
     async fn place(
         &self,
         of: Use,
-        whose: Option<PersonId>,
+        among: &[Option<PersonId>],
         rested: &dyn Rested,
     ) -> Option<OwnedSemaphorePermit> {
-        let mut place = pin!(self.0[of as usize].clone().acquire_owned());
+        let places = &self.0[of as usize];
+        // One that is free is nobody's who waits, and is taken without a wait:
+        // that may have to let other tasks go on before it finds it, and one of
+        // `rested` would end for nothing.
+        if let Ok(place) = places.clone().try_acquire_owned() {
+            return Some(place);
+        }
+        let mut place = pin!(places.clone().acquire_owned());
         loop {
             // Asked before any is looked for, so that none is missed.
             let another = rested.another();
@@ -128,7 +145,7 @@ impl Room {
                 return place.ok();
             }
             // Its place may be another's who waits for longer.
-            if rested.gives_way(whose).await {
+            if gives_way(rested, among).await {
                 continue;
             }
             tokio::select! {
@@ -143,16 +160,15 @@ impl Room {
 /// The places there are.
 pub(crate) struct Places {
     home: Room,
-    /// Those of each person who has or waits for one.
+    /// How many of each kind one person has,
+    one: [usize; Use::ALL.len()],
+    /// and those of each who has or waits for one.
     people: Mutex<HashMap<PersonId, Weak<Room>>>,
 }
 
 impl Default for Places {
     fn default() -> Self {
-        Self {
-            home: Room::new(|(_, home)| home),
-            people: Mutex::default(),
-        }
+        Self::with(Use::most)
     }
 }
 
@@ -165,6 +181,15 @@ struct Held {
 }
 
 impl Places {
+    /// As many of each kind as `most` says that one person has, and the home.
+    pub(crate) fn with(most: impl Fn(Use) -> (usize, usize)) -> Self {
+        Self {
+            home: Room::new(Use::ALL.map(|of| most(of).1)),
+            one: Use::ALL.map(|of| most(of).0),
+            people: Mutex::default(),
+        }
+    }
+
     /// The places of `whose`. Those of everyone who has none are forgotten.
     fn of(&self, whose: PersonId) -> Arc<Room> {
         let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
@@ -172,7 +197,7 @@ impl Places {
             return room;
         }
         people.retain(|_, room| room.strong_count() > 0);
-        let room = Arc::new(Room::new(|(one, _)| one));
+        let room = Arc::new(Room::new(self.one));
         people.insert(whose, Arc::downgrade(&room));
         room
     }
@@ -180,7 +205,8 @@ impl Places {
     /// A place of `whose`, waited for no longer than `within`: one of their
     /// own first, so that nobody has more than theirs waiting for the home's.
     /// Where they have none left one of their own `rested` gives way, and
-    /// where the home has none, whichever has rested the longest.
+    /// where the home has none, one of their own again and anybody else's only
+    /// where none of theirs can.
     async fn take(
         &self,
         whose: PersonId,
@@ -190,8 +216,8 @@ impl Places {
     ) -> Result<Held, Refusal> {
         let room = self.of(whose);
         let both = async {
-            let own = room.place(of, Some(whose), rested).await?;
-            let home = self.home.place(of, None, rested).await?;
+            let own = room.place(of, &[Some(whose)], rested).await?;
+            let home = self.home.place(of, &[Some(whose), None], rested).await?;
             Some((own, home))
         };
         let both = tokio::time::timeout(within, both).await;
@@ -327,7 +353,7 @@ mod tests {
     async fn what_finds_no_place_waits_its_time_and_is_refused_as_busy() {
         let (places, me, other) = (Places::default(), person(1), person(2));
         let mut mine = all(&places, me, Use::Ask).await;
-        assert_eq!(mine.len(), 12);
+        assert_eq!(mine.len(), Use::Ask.most().0);
         let began = Instant::now();
         let refused = places.take(me, Use::Ask, LONG, &Nobody).await;
         assert_eq!(refused.err(), Some(BUSY));
@@ -355,15 +381,14 @@ mod tests {
         for n in 1..=9 {
             masks.extend(all(&places, person(n), Use::Stream).await);
         }
-        assert_eq!(masks.len(), 24);
-        // Its own eight at most, so three people have them all.
+        assert_eq!(masks.len(), Use::Stream.most().1);
+        // The last of them has none, and waits for one in vain.
         assert!(
             places
-                .take(person(1), Use::Stream, LONG, &Nobody)
+                .take(person(9), Use::Stream, LONG, &Nobody)
                 .await
                 .is_err()
         );
-        let mut asks = 0;
         for of in [Use::Ask, Use::Look] {
             let (one, home) = of.most();
             let mut held = Vec::new();
@@ -373,13 +398,12 @@ mod tests {
                 held.extend(theirs);
             }
             assert_eq!(held.len(), home, "{of:?}");
-            asks += held.len();
         }
-        assert_eq!(asks, 36);
         // Nor does what ends keep a mask waiting.
         masks.clear();
         let _asks = all(&places, person(1), Use::Ask).await;
-        assert_eq!(all(&places, person(1), Use::Stream).await.len(), 8);
+        let mine = all(&places, person(1), Use::Stream).await;
+        assert_eq!(mine.len(), Use::Stream.most().0);
     }
 
     /// What one person does at their most leaves the others more than half,
@@ -396,10 +420,11 @@ mod tests {
         let connections = teller("process.rs", "const MAX_CONNECTIONS:");
         let open_ended = teller("teller.rs", "const MAX_SESSIONS:");
         let most = Use::ALL.map(Use::most);
+        assert_eq!(most, [(64, 200), (16, 48), (64, 200)]);
         let (one, home): (usize, usize) = most
             .iter()
             .fold((0, 0), |(one, home), of| (one + of.0, home + of.1));
-        assert!((16..=24).contains(&one));
+        assert!(one < home - one);
         assert!(home < connections);
         assert!(Use::Look.most().1 + Use::Stream.most().1 <= open_ended);
         for (one, home) in most {
@@ -479,15 +504,17 @@ mod tests {
     }
 
     /// One that rests ends for whoever finds no place, and only then: no more
-    /// of them than there are who need one, their own where theirs are all
-    /// taken and anybody's where the home's are.
+    /// of them than there are who need one. It is their own where theirs are
+    /// all taken, and where the home's are, too, though another's has rested
+    /// for longer. Only where they have none it is that.
     #[tokio::test(start_paused = true)]
     async fn what_rests_gives_way_to_whoever_finds_no_place() {
         let (places, resting) = (Places::default(), Resting::default());
         let (me, other) = (person(1), person(2));
         let takes = async |whose, within| places.take(whose, Use::Stream, within, &resting).await;
+        let (one, home) = Use::Stream.most();
         let mut mine = Vec::new();
-        for _ in 0..7 {
+        for _ in 1..one {
             mine.push(takes(me, Duration::ZERO).await.ok().unwrap());
         }
         resting.rests(other, takes(other, Duration::ZERO).await.ok().unwrap());
@@ -513,15 +540,24 @@ mod tests {
         assert_eq!(resting.ended(), [me, me]);
         mine.extend(one.ok());
 
-        // The home has none left, and theirs that has rested longest goes.
+        // The home has none left.
         let mut others = Vec::new();
-        for n in 3..=5 {
+        for n in 3..=9 {
             others.extend(all(&places, person(n), Use::Stream).await);
         }
-        assert_eq!(others.len(), 15);
+        assert_eq!(others.len() + mine.len() + 1, home);
         resting.rests(person(3), others.remove(0));
-        drop(takes(person(6), LONG).await.ok().unwrap());
+        // Theirs that rests goes, and then what has rested the longest.
+        let last = person(9);
+        let theirs = takes(last, LONG).await.ok().unwrap();
         assert_eq!(resting.ended(), [me, me, other]);
+        resting.rests(last, theirs);
+        let mut theirs = Vec::new();
+        for ended in [last, person(3)] {
+            theirs.push(takes(last, LONG).await.ok().unwrap());
+            assert_eq!(resting.ended().last(), Some(&ended));
+        }
+        assert_eq!(takes(last, LONG).await.err(), Some(BUSY));
     }
 
     /// Every file of Opus's that asks the teller does so from a place.
