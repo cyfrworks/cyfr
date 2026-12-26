@@ -304,6 +304,14 @@ impl<'s> Text<'s> {
     }
 }
 
+/// That the row of `key` is one that `select` finds, which may have a limit.
+/// SQLite looks for the rows of several columns by an index of them only
+/// where the select of the `IN` has no limit itself, and goes through the
+/// whole table where it has one: that one is a select further in.
+pub(crate) fn among(key: &str, select: &str) -> String {
+    format!("({key}) IN (SELECT * FROM ({select}))")
+}
+
 /// `name` as SQL writes it, whatever it holds.
 pub(crate) fn name(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))

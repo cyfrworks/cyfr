@@ -506,3 +506,78 @@ fn a_change_writes_its_own_domains_tables_and_no_owner() {
     assert!(refused(search(), "PRAGMA foreign_keys = OFF"));
     assert!(refused(Mode::Shut, "SELECT 1"));
 }
+
+/// The first step SQLite takes for `sql`, which is how it finds the rows of
+/// the table a change is of.
+fn finds(db: &Db, sql: &str) -> String {
+    db.under(Mode::Own, None, |conn| {
+        let mut plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let mut steps = plan.raw_query();
+        let first: String = steps.next().unwrap().unwrap().get(3).unwrap();
+        first.replace("main.", "")
+    })
+}
+
+/// What goes or changes a batch at a time is found by its key, in a table
+/// with a rowid and in one without. A batch that is found by less of it looks
+/// at rows it leaves, and at everyone's in the worst case.
+#[test]
+fn a_batch_is_found_by_the_key_of_its_rows() {
+    let engine = bench(&clock(), &[PEOPLE, NOTES]);
+    let (db, plans) = (&engine.db, &engine.plans);
+    let purges = plans.purges.values().flatten();
+    let mut batches: Vec<_> = purges.map(|it| (it.table.name, it.sql.as_str())).collect();
+    assert_eq!(batches.len(), 6);
+    let [_, unrefer, reconcile] = plans.blobs.all();
+    batches.push(("blobs", unrefer));
+    for (table, sql) in batches {
+        let key = schema::primary(&schema::columns(db, table).unwrap());
+        let by: Vec<_> = key.iter().map(|column| format!("{column}=?")).collect();
+        let (found, by) = (finds(db, sql), format!("({})", by.join(" AND ")));
+        let of = format!("SEARCH {table} USING ");
+        assert!(found.starts_with(&of) && found.ends_with(&by), "{found}");
+    }
+    let key = "(scope_id,digest,held_by)";
+    let page = format!("SEARCH blobs USING PRIMARY KEY ({key}>(?,?,?) AND {key}<(?,?,?))");
+    assert_eq!(finds(db, reconcile), page);
+    let by_seq = "SEARCH outbox USING INTEGER PRIMARY KEY (rowid=?)";
+    assert_eq!(finds(db, &plans.prune.sql), by_seq);
+}
+
+/// A batch of a scope's rows takes as many steps whatever anyone else has.
+#[test]
+fn a_batch_takes_no_step_for_the_rows_of_others() {
+    let taken = |others: u32| {
+        let engine = bench(&clock(), &[PEOPLE, NOTES]);
+        let rows = |scope: &str, count: u32| {
+            let each = format!(
+                "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < {count})"
+            );
+            let sql = format!(
+                "INSERT INTO sanctum_athanors (athanor_id) VALUES ('{scope}');
+                 {each} INSERT INTO note_books (athanor_id, book, title)
+                     SELECT '{scope}', n, 'a book' FROM n;
+                 {each} INSERT INTO note_items (scope_id, seq, body)
+                     SELECT '{scope}', n, 'a note' FROM n;
+                 {each} INSERT INTO note_tags (scope_id, seq, tag)
+                     SELECT '{scope}', n, 'a tag' FROM n;"
+            );
+            engine.db.batch(&sql).unwrap();
+        };
+        rows("ours", 8);
+        rows("theirs", others);
+        let purges = engine.plans.purges["note_"].iter();
+        let steps = purges.map(|purge| {
+            let steps = engine
+                .db
+                .under(Mode::Change("note_"), Some("ours"), |conn| {
+                    let mut batch = conn.prepare(&purge.sql)?;
+                    batch.execute([3])?;
+                    Ok::<_, rusqlite::Error>(batch.get_status(rusqlite::StatementStatus::VmStep))
+                });
+            (purge.table.name, steps.unwrap())
+        });
+        steps.collect::<Vec<_>>()
+    };
+    assert_eq!(taken(1), taken(1_000));
+}
