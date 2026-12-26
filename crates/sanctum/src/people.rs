@@ -24,6 +24,7 @@ use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, Sess
 
 use crate::Core;
 use crate::entropy;
+use crate::frames::end_of_session;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::live::whose;
 use crate::ports::DirectoryTransport;
@@ -402,7 +403,7 @@ fn end_sessions_where(
         if ends(&session) {
             session.ended = true;
             rows.set_session(&session)?;
-            rows.end_frames(session.id)?;
+            end_of_session(&rows, session.id)?;
             core.sessions
                 .end(tx, session.id, WallTime(session.expires_at));
         }
@@ -770,7 +771,7 @@ impl People {
             };
             row.ended = true;
             rows.set_session(&row)?;
-            rows.end_frames(row.id)?;
+            end_of_session(&rows, row.id)?;
             // The row refuses whatever is asked in it from here on. Whoever
             // holds it is told once that has committed.
             core.sessions.end(tx, row.id, WallTime(row.expires_at));

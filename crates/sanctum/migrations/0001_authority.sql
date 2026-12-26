@@ -196,7 +196,8 @@ CREATE TABLE sanctum_share_uses (
     PRIMARY KEY (share_id, person_id, day)
 ) STRICT;
 
--- A frame's request keeps the call it would make and the frame that asked.
+-- A frame's request keeps the call it would make and the frame that asked,
+-- and once the call was made what it came to: `null`, or why it was refused.
 -- A line that would speak where others read keeps the thread and how its
 -- audience stood.
 CREATE TABLE sanctum_cards (
@@ -213,6 +214,7 @@ CREATE TABLE sanctum_cards (
     entry TEXT,
     shown TEXT NOT NULL,
     stored_call TEXT,
+    came_to TEXT,
     frame TEXT,
     thread TEXT,
     audience_rev INTEGER,
@@ -227,6 +229,8 @@ CREATE TABLE sanctum_cards (
 CREATE INDEX sanctum_cards_by_athanor ON sanctum_cards (athanor_id, seq);
 CREATE UNIQUE INDEX sanctum_cards_by_call ON sanctum_cards (athanor_id, asker, number)
     WHERE number IS NOT NULL;
+CREATE INDEX sanctum_cards_to_call ON sanctum_cards (seq)
+    WHERE stored_call IS NOT NULL AND came_to IS NULL;
 
 -- Every change to a card, in order: what `system.cards` is read from.
 CREATE TABLE sanctum_card_events (
@@ -293,6 +297,7 @@ CREATE TABLE sanctum_frames (
 
 CREATE INDEX sanctum_frames_by_session ON sanctum_frames (session_id);
 CREATE INDEX sanctum_frames_by_person ON sanctum_frames (person_id);
+CREATE INDEX sanctum_frames_by_athanor ON sanctum_frames (athanor_id) WHERE state = 'open';
 
 CREATE TABLE sanctum_decisions (
     decision_id INTEGER PRIMARY KEY,

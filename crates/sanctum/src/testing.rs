@@ -40,6 +40,7 @@ use crate::custody::{
     Attempt, Body, Courier, Exchanged, GrantStep, Kept, NOT_ITS_ANSWER, Raw, Reader, Reply, Rest,
     SOCKET_OVER, Said,
 };
+use crate::frame_requests::FrameCalls;
 use crate::gate::{
     Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
     NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
@@ -58,7 +59,9 @@ use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription,
 
 mod account;
 mod cards;
+mod consumers;
 mod flow;
+mod frames;
 mod reactions;
 mod restore;
 mod shares;
@@ -77,8 +80,11 @@ pub use cards::{
     Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
     lets_in, makes, renews, revokes,
 };
+pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
+pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
 pub use shares::{lend, let_in, resident, seat, unseat};
 pub use vault::store;
+
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -1003,7 +1009,7 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
 
 /// Hands Sanctum's own consumer the next record it is owed.
 pub async fn react(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
-    let consumer = Arc::new(crate::deck::FrameCalls);
+    let consumer = Arc::new(FrameCalls::of(sanctum));
     sanctum.core.store.deliver(&consumer).await
 }
 
@@ -1020,6 +1026,8 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
 /// puts its own in its place.
 pub struct Parts {
     pub clock: Clock,
+    /// Sanctum's own domain, as `cyfrd` opens a home with it.
+    pub own: DomainSpec,
     /// The domains whose tables the test's home has beside Sanctum's own, in
     /// layer order.
     pub domains: Vec<DomainSpec>,
@@ -1040,6 +1048,7 @@ impl Default for Parts {
     fn default() -> Self {
         Self {
             clock: clock(),
+            own: crate::DOMAIN,
             domains: Vec::new(),
             catalog: crate::ops::declare(Catalog::default()),
             handlers: Arc::new(Nothing),
@@ -1064,7 +1073,7 @@ impl Parts {
     /// Every domain of the test's home, as it is opened with them: Sanctum's
     /// own first.
     pub fn domains(&self) -> Vec<DomainSpec> {
-        let own = [crate::DOMAIN].into_iter();
+        let own = [self.own].into_iter();
         own.chain(self.domains.iter().copied()).collect()
     }
 

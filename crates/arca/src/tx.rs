@@ -651,10 +651,11 @@ impl<'x> SharedTx<'_, 'x> {
         self.person
     }
 
-    /// The security tables as this transaction sees them: who else sits
-    /// here is Sanctum's to read.
-    pub fn read_security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x> {
-        self.tx.read_security(cap)
+    /// The security tables in this transaction: who else sits here is
+    /// Sanctum's to read, and what lets a write into it be said is Sanctum's
+    /// to use up.
+    pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x> {
+        self.tx.security(cap)
     }
 
     fn began(&self) -> WallTime {

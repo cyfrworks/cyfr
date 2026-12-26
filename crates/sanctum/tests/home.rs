@@ -637,6 +637,9 @@ impl Home {
 
     /// Every card that waits for `caller`.
     async fn waiting(&self, caller: &Caller) -> Vec<Card> {
+        // A task that did much without waiting is made to wait by its
+        // runtime, and `ready` would take that for the end of the cards.
+        tokio::task::yield_now().await;
         let mut cards = self.cards(caller).await;
         let mut waiting = Vec::new();
         while let Some(Some(event)) = ready(cards.next()) {
