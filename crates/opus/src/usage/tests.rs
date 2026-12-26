@@ -347,6 +347,37 @@ async fn a_day_goes_once_it_was_kept_long_enough() {
     assert_eq!(work.await, Exit::Done);
 }
 
+/// A day that had more counters than go in one commit goes whole.
+#[tokio::test]
+async fn however_much_was_counted_goes_with_its_day() {
+    let home = opened().await;
+    let (usage, store) = (home.opus.usage(), home.opus.sanctum.store());
+    let today = day_at(home.clock.now().0);
+    let first = Days::kept(today).first;
+    let written = store.write(Lane::Normal, move |tx| {
+        let (rows, athanor) = (tx.home::<OpusTables>(), athanors()[0].to_string());
+        let old = (0..=SWEPT).map(|n| (first - 1, n));
+        for (day, boot) in old.chain([(first, 0)]) {
+            let boot = boot.to_string();
+            let row = [
+                ("athanor_id", Value::Text(&athanor)),
+                ("day", stored(day)),
+                ("role", Value::Text(RUNTIME.name())),
+                ("boot", Value::Text(&boot)),
+                ("kind", Value::Text(HolderKind::Run.name())),
+                ("subject", Value::Text("")),
+                ("amount", stored(1)),
+            ];
+            rows.run(ADD_USE, row)?;
+        }
+        Ok::<_, StoreError>(())
+    });
+    written.await.unwrap();
+    assert_eq!(used(store).await[0], [1, SWEPT + 1]);
+    usage.sweep(today).await.unwrap();
+    assert_eq!(used(store).await[0], [1]);
+}
+
 /// A program is told by the name its own person gave it, for as long as they
 /// have it, and never by another's of the same id.
 #[tokio::test]

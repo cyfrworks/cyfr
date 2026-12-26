@@ -28,9 +28,9 @@ use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::tables::{
-    ADD_DUE, ADD_FIRES, ADD_SLUG, AHEAD, DELIVERY_PAST, DROP_DELIVERIES, DROP_DUE, DROP_FEED,
-    DROP_FIRES, DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT,
-    FIRES_BEFORE, FIRES_GO_ON, FIRES_PAST, OPEN_OF, OpusTables, TRIGGERS,
+    ADD_DUE, ADD_FIRES, ADD_SLUG, AHEAD, DROP_DELIVERIES, DROP_DUE, DROP_FEED, DROP_FIRES,
+    DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE,
+    FIRES_GO_ON, OPEN_OF, OpusTables, TRIGGERS,
 };
 use crate::{Opus, feeds, schedules, webhooks};
 
@@ -432,38 +432,17 @@ fn drops(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<()> {
     Ok(())
 }
 
-/// The first delivery, and the first fires, past a batch.
-struct PastDelivery(String);
-
-impl Record for PastDelivery {
-    fn read(row: &Row<'_>) -> Read<Self> {
-        Ok(Self(row.text("delivery_id")?.to_owned()))
-    }
-}
-
-struct PastFire(u64);
-
-impl Record for PastFire {
-    fn read(row: &Row<'_>) -> Read<Self> {
-        number(row, "first_at")?.ok_or(CORRUPT).map(Self)
-    }
-}
-
 /// Deletes a trigger that was ended and some of what is kept of it. Whether
-/// there is more.
+/// there may be more.
 pub(crate) fn forget(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<bool, Refusal> {
     drops(rows, id)?;
     let id = id.to_string();
-    let id = || ("standing_id", Value::Text(&id));
-    let batch = || [id(), ("most", stored(FORGETS))];
-    let delivery: Option<PastDelivery> = ScopedRead::one(rows, DELIVERY_PAST, batch())?;
-    let past = delivery.as_ref().map(|past| past.0.as_str());
-    let past = past.map_or(Value::Null, Value::Text);
-    ScopedTx::run(rows, DROP_DELIVERIES, [id(), ("past", past)])?;
-    let fire: Option<PastFire> = ScopedRead::one(rows, FIRES_PAST, batch())?;
-    let past = fire.as_ref().map_or(Value::Null, |past| stored(past.0));
-    ScopedTx::run(rows, DROP_FIRES, [id(), ("past", past)])?;
-    Ok(delivery.is_some() || fire.is_some())
+    let mut more = false;
+    for batch in [DROP_DELIVERIES, DROP_FIRES] {
+        let batch_of = [("standing_id", Value::Text(&id)), ("most", stored(FORGETS))];
+        more |= ScopedTx::run(rows, batch, batch_of)?.0 == FORGETS;
+    }
+    Ok(more)
 }
 
 /// The most of one kind that one answer lists.

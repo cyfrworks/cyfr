@@ -302,16 +302,13 @@ arca::statements! { OpusTables;
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
 
-    // The first of what is left of one that was ended which a batch does not
-    // reach, and the batch up to it.
-    DELIVERY_PAST = query "SELECT d.delivery_id FROM own_opus_deliveries d
-        WHERE d.standing_id = :standing_id ORDER BY d.delivery_id LIMIT 1 OFFSET :most";
+    // At most so many of what is left of one that was ended.
     DROP_DELIVERIES = delete opus_deliveries
-        where "standing_id = :standing_id AND (:past IS NULL OR delivery_id < :past)";
-    FIRES_PAST = query "SELECT f.first_at FROM own_opus_fires f
-        WHERE f.standing_id = :standing_id ORDER BY f.first_at LIMIT 1 OFFSET :most";
+        where "standing_id = :standing_id AND delivery_id IN
+            (SELECT d.delivery_id FROM own_opus_deliveries d WHERE d.standing_id = :standing_id LIMIT :most)";
     DROP_FIRES = delete opus_fires
-        where "standing_id = :standing_id AND (:past IS NULL OR first_at < :past)";
+        where "standing_id = :standing_id AND first_at IN
+            (SELECT f.first_at FROM own_opus_fires f WHERE f.standing_id = :standing_id LIMIT :most)";
 
     // --- Usage ---
 
@@ -320,7 +317,8 @@ arca::statements! { OpusTables;
         where "athanor_id = :athanor_id AND day = :day AND role = :role AND boot = :boot AND kind = :kind AND subject = :subject";
     ADD_USE = insert opus_usage (athanor_id, day, role, boot, kind, subject, amount);
     USES_OF_A_DAY = query "SELECT count(*) AS n FROM opus_usage u WHERE u.day = :day AND u.role = :role";
-    SWEEP_USE = delete opus_usage where "day < :day";
+    SWEEP_USE = delete opus_usage
+        where "rowid IN (SELECT u.rowid FROM opus_usage u WHERE u.day < :day LIMIT :most)";
 
     // Of one athanor, which the caller entered: a program's name is read from
     // that athanor's own row of it, by what the backends service knows it by.
@@ -568,7 +566,8 @@ arca::statements! { OpusTables;
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";
     DROP_FOLDERS_OF = delete opus_folders where "athanor_id = :scope";
-    DROP_USE_OF = delete opus_usage where "athanor_id = :scope";
+    DROP_USE_OF = delete opus_usage
+        where "rowid IN (SELECT u.rowid FROM opus_usage u WHERE u.athanor_id = :scope LIMIT :most)";
     DROP_COUNTED_OF = delete opus_usage_athanors where "athanor_id = :scope";
     DROP_TOOL_ASKS_OF = delete opus_tool_asks where "athanor_id = :scope";
     DROP_SWEEPS_OF = delete opus_file_sweeps where "scope_id = :scope";
@@ -576,10 +575,91 @@ arca::statements! { OpusTables;
 
 #[cfg(test)]
 mod tests {
+    use arca::testkit::{clock, opening_in, read_by_hand};
+    use arca::{Domain, Shape, Statements, Table, TableScope};
+
     use super::OpusTables;
     use crate::purge::Purge;
     use crate::runs::Settled;
     use crate::usage::Counted;
+
+    /// What there is more of with every run there ever was, with every
+    /// delivery that came, with the times that were fired and with each day
+    /// something runs, and how much of an index finds what is one run's, one
+    /// tree's or one card's of it, one row of one trigger's, or some days'.
+    const GROWS: [(&str, usize); 11] = [
+        ("opus_runs", 2),
+        ("opus_attempts", 2),
+        ("opus_uncertain", 2),
+        ("opus_lines", 2),
+        ("opus_pins", 2),
+        ("opus_run_events", 2),
+        ("opus_rates", 2),
+        ("opus_holds", 2),
+        ("opus_deliveries", 3),
+        ("opus_fires", 3),
+        ("opus_usage", 2),
+    ];
+
+    /// `sql` with each parameter some value, and none that SQLite knows as it
+    /// plans: it would leave out what a value it knows makes needless.
+    fn given(sql: &str) -> String {
+        let mut parts = sql.split(':');
+        let mut given = parts.next().unwrap().to_owned();
+        for part in parts {
+            let rest = part.trim_start_matches(|c: char| c.is_ascii_lowercase() || c == '_');
+            // One that names nothing is a colon.
+            given.push_str(if rest == part {
+                ":"
+            } else {
+                "(SELECT max(name) FROM sqlite_schema)"
+            });
+            given.push_str(rest);
+        }
+        given
+    }
+
+    /// A statement as the store runs it for one athanor, and the table it
+    /// changes.
+    fn for_one(shape: &Shape) -> Option<(String, Option<&'static str>)> {
+        let own = given("athanor_id = :athanor_id");
+        // What the home keeps itself is changed whoever's it is.
+        let whose = |table: &str| {
+            let mut of = OpusTables::TABLES.iter();
+            let homes = of.any(|it| it.name == table && it.scope == TableScope::Home);
+            if homes { "1" } else { own.as_str() }
+        };
+        let grows = |table: &str| GROWS.iter().any(|(name, _)| *name == table);
+        // A condition reads its athanor's rows as a query does.
+        let read = |sql: &str| {
+            let mut sql = given(sql);
+            for Table { name, .. } in OpusTables::TABLES {
+                let rows = format!("(SELECT * FROM {name} WHERE {own}) ");
+                sql = sql.replace(&format!("own_{name} "), &rows);
+            }
+            sql
+        };
+        Some(match shape {
+            Shape::Query { sql } => (read(sql), None),
+            Shape::Update {
+                table,
+                set,
+                condition,
+            } if grows(table) => {
+                let (set, condition) = (read(set), read(condition));
+                let own = whose(table);
+                let sql = format!("UPDATE {table} SET {set} WHERE {own} AND ({condition})");
+                (sql, Some(*table))
+            }
+            Shape::Delete { table, condition } if grows(table) => {
+                let condition = read(condition);
+                let own = whose(table);
+                let sql = format!("DELETE FROM {table} WHERE {own} AND ({condition})");
+                (sql, Some(*table))
+            }
+            _ => return None,
+        })
+    }
 
     #[test]
     fn no_statement_can_tell_whether_anyone_else_is_in_the_home() {
@@ -591,5 +671,56 @@ mod tests {
         arca::testkit::check_consumer::<Settled>();
         arca::testkit::check_consumer::<Purge>();
         arca::testkit::check_consumer::<Counted>();
+    }
+
+    /// A run is started, goes on and ends in the same time whatever its
+    /// person ran before, and a webhook takes a delivery and is forgotten a
+    /// batch at a time whatever came to it. Of what grows with every run,
+    /// every delivery, every time fired and every day, a statement looks at no
+    /// more than one run's, one tree's or one card's, at those that are open,
+    /// at one row of one trigger's or at the days it names. It may look at the
+    /// first few of a trigger's where it says how many, but finds each row it
+    /// changes by itself.
+    #[test]
+    fn no_statement_reads_all_there_was() {
+        let folder = std::env::temp_dir().join(format!("opus-plans-{}", std::process::id()));
+        let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
+        drop(opening_in(&folder, None, &domains, &clock()).unwrap());
+        let (mut looked, mut all) = (0, Vec::new());
+        for statement in OpusTables::ALL {
+            let Some((sql, mut changes)) = for_one(&statement.shape) else {
+                continue;
+            };
+            if !GROWS.iter().any(|(table, _)| sql.contains(table)) {
+                continue;
+            }
+            looked += 1;
+            let steps = read_by_hand(&folder, &format!("EXPLAIN QUERY PLAN {sql}"));
+            for step in steps {
+                let (_, step) = step.into_iter().find(|(name, _)| name == "detail").unwrap();
+                let of = step.split(' ').nth(1).unwrap_or_default();
+                let Some((of, one)) = GROWS.iter().find(|(table, _)| *table == of) else {
+                    continue;
+                };
+                // The rows that change are found before any that say which.
+                let first = changes.take_if(|table| table == of).is_some();
+                let least = if sql.contains("LIMIT") && !first {
+                    2
+                } else {
+                    *one
+                };
+                let by = match step.rsplit_once('(') {
+                    Some((_, "rowid=?)")) => usize::MAX,
+                    Some((_, by)) => by.split(" AND ").count(),
+                    None => 0,
+                };
+                if by < least && !step.contains("INDEX opus_runs_open") {
+                    all.push(format!("{}: {step}", statement.name));
+                }
+            }
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(looked >= 30, "{looked}");
+        assert_eq!(all, Vec::<String>::new());
     }
 }
