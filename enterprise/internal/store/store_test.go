@@ -120,6 +120,29 @@ func TestAHomeThatIsReportedIsSoUntilItIsReleased(t *testing.T) {
 	}
 }
 
+// Its row goes last, and only of a home that was removed.
+func TestTheRowOfAHomeThatWasRemovedGoes(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	must(t, s.Add(home(1)))
+	must(t, s.Add(home(2)))
+	for _, state := range []State{Closed, Waking, Open, Draining, Barred, Moving} {
+		must(t, s.Move(home(1).ID, state))
+		if err := s.Remove(home(1).ID); err == nil {
+			t.Fatalf("the row of a home that is %s went", state)
+		}
+	}
+	must(t, s.Move(home(1).ID, Removed))
+	must(t, s.Remove(home(1).ID))
+	if err := s.Remove(home(1).ID); err == nil {
+		t.Error("it went twice")
+	}
+	if got := rows(t, s); len(got) != 1 || got[0].ID != home(2).ID {
+		t.Errorf("it holds %+v", got)
+	}
+	// What it had is another's to have.
+	must(t, s.Add(home(1)))
+}
+
 func TestEveryCommitIsOnTheDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)

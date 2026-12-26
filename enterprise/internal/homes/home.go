@@ -30,6 +30,15 @@ const (
 	// silentFor is how long a home that says nothing any more has to be gone
 	// as well. Its pipe ends a moment before it does.
 	silentFor = time.Second
+	// tellerStopsWithin is how long a teller has to end once its home has,
+	// and tellerAgainAfter how long after one that did not end for being idle
+	// the next is started.
+	tellerStopsWithin = 10 * time.Second
+	tellerAgainAfter  = time.Second
+	// lookAtClock is the longest a home that is due waits without a look at
+	// the clock, and placeAgain how long after there was no place for it.
+	lookAtClock = time.Hour
+	placeAgain  = 5 * time.Second
 )
 
 // Home is one home of the node. What changes of it is its mu's, and changes
@@ -48,11 +57,23 @@ type Home struct {
 
 	// failures are the openings in a row that ended with a fault, or came to
 	// nothing. No request opens the home before notBefore, or while it is
-	// reported, which only an operator ends. again opens it by itself.
+	// reported, which only an operator ends.
 	failures  int
 	notBefore time.Time
 	reported  bool
-	again     *time.Timer
+	// why is how it ended last, where that was not well.
+	why error
+
+	// again opens the home by itself: where it retries, at notBefore, and
+	// where something of its own is due, then. last is when it was closed.
+	again   *time.Timer
+	retries bool
+	due     sql.Null[int64]
+	last    time.Time
+
+	// aside is closed once an operator is done with the home, and nil while
+	// none has it. Nobody opens it meanwhile.
+	aside chan struct{}
 }
 
 // life is one opening of a home. One goroutine (live) takes it all the way,
@@ -107,6 +128,15 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		case state == store.Removed:
 			h.mu.Unlock()
 			return Visit{}, ErrUnknown
+		case h.aside != nil && state != store.Open:
+			aside := h.aside
+			h.mu.Unlock()
+			select {
+			case <-aside:
+				continue
+			case <-ctx.Done():
+				return Visit{}, ctx.Err()
+			}
 		case state == store.Barred || state == store.Moving:
 			refused = &Refused{"the home is not to be opened now", later}
 		case now != nil && now.gone:
@@ -251,7 +281,7 @@ func (h *Home) wake() *Refused {
 		h.notBefore = time.Now().Add(soon)
 		return &Refused{"the home cannot be written down as awake", soon}
 	}
-	h.stay()
+	h.quieten()
 	h.life = &life{
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
 		stirred: make(chan struct{}, 1),
@@ -260,12 +290,63 @@ func (h *Home) wake() *Refused {
 	return nil
 }
 
-// stay has the home not open by itself. It is called with mu.
-func (h *Home) stay() {
+// quieten has the home not open by itself. It is called with mu.
+func (h *Home) quieten() {
 	if h.again != nil {
 		h.again.Stop()
 		h.again = nil
 	}
+	h.retries = false
+}
+
+// arrange has the home, where it is closed, open by itself when it is next
+// to: as it is tried again, or as something of its own is due. What that is
+// nobody here knows. It is called with mu.
+func (h *Home) arrange() {
+	if h.again != nil {
+		h.again.Stop()
+		h.again = nil
+	}
+	if h.state != store.Closed || h.reported || h.aside != nil || h.node.Alone || h.node.stops() {
+		return
+	}
+	var at time.Time
+	if h.due.Valid {
+		at = time.UnixMilli(h.due.V)
+		// It has been opened for that, and has not said that it is done: once
+		// more, and not at once.
+		if !h.last.IsZero() && !at.After(h.last) {
+			at = h.last.Add(longestBackOff)
+		}
+		if at.Before(h.notBefore) {
+			at = h.notBefore
+		}
+	}
+	if h.retries && (!h.due.Valid || h.notBefore.Before(at)) {
+		at = h.notBefore
+	} else if !h.due.Valid {
+		return
+	}
+	h.openAt(at)
+}
+
+// openAt opens the home at that time by the clock. It is called with mu.
+func (h *Home) openAt(at time.Time) {
+	var timer *time.Timer
+	// The clock may be set meanwhile, or the machine sleep: it is looked at
+	// now and then.
+	timer = time.AfterFunc(min(time.Until(at), lookAtClock), func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		switch {
+		case h.again != timer: // Somebody has it stay, or was before this.
+		case time.Now().Before(at):
+			h.openAt(at)
+		case h.wake() != nil:
+			h.openAt(time.Now().Add(placeAgain))
+		}
+	})
+	h.again = timer
 }
 
 // to moves the home, for an event that moves a home in its state, once write
@@ -293,6 +374,13 @@ func (h *Home) open(ctx context.Context) error {
 	visit, err := h.enter(ctx)
 	if err == nil {
 		visit.Leave()
+		return nil
+	}
+	// Its operator is told more than whoever asks it for something.
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.why != nil && errors.As(err, new(*Refused)) {
+		return fmt.Errorf("%w: %w", err, h.why)
 	}
 	return err
 }
@@ -310,7 +398,8 @@ func (h *Home) release() error {
 			return fmt.Errorf("that the home may be opened was not written: %w", err)
 		}
 	}
-	h.reported, h.notBefore = false, time.Time{}
+	h.reported, h.notBefore, h.why = false, time.Time{}, nil
+	h.arrange()
 	return nil
 }
 
@@ -319,7 +408,9 @@ func (h *Home) release() error {
 // was, unless it must end.
 func (h *Home) close(ctx context.Context, must bool) error {
 	h.mu.Lock()
-	h.stay()
+	// Nobody asks for it to be tried again. What is due is due all the same.
+	h.retries = false
+	h.arrange()
 	now := h.life
 	if now == nil {
 		h.mu.Unlock()
@@ -426,7 +517,11 @@ func (h *Home) ended(now *life) error {
 	if err != nil {
 		return err
 	}
-	h.life = nil
+	h.life, h.last, h.why = nil, time.Now(), end.why
+	if end.said.NextWake != nil {
+		h.due = *end.said.NextWake
+	}
+	defer h.arrange()
 	switch end.then {
 	case control.Wait:
 		h.failures = 0
@@ -436,9 +531,8 @@ func (h *Home) ended(now *life) error {
 		}
 		h.later()
 	case control.Retry:
-		if wait := h.later(); !now.told {
-			h.openAgain(wait)
-		}
+		h.later()
+		h.retries = !now.told
 	case control.Report:
 		h.reported = true
 	}
@@ -447,29 +541,64 @@ func (h *Home) ended(now *life) error {
 
 // later has no request open the home for a while, which is longer each time.
 // It is called with mu.
-func (h *Home) later() time.Duration {
+func (h *Home) later() {
 	h.failures++
-	wait := backOff(h.failures)
-	h.notBefore = time.Now().Add(wait)
-	return wait
+	h.notBefore = time.Now().Add(backOff(h.failures))
 }
 
-// openAgain has the home open by itself after a while, if nothing has opened
-// it or closed it by then. It is called with mu.
-func (h *Home) openAgain(after time.Duration) {
-	var timer *time.Timer
-	timer = time.AfterFunc(after, func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.again != timer {
+// keep keeps a teller beside the home until stop is closed, and answers once
+// it is gone. One that ends for being idle is started again cold, with no key
+// in its memory. lost is told of one that is not to be had any more.
+func (h *Home) keep(teller Program, stop <-chan struct{}, lost chan<- loss) {
+	log := h.node.Log.With("home", h.row.ID)
+	for {
+		began := time.Now()
+		select {
+		case <-teller.Ended():
+		case <-stop:
+			teller.Terminate()
+			select {
+			case <-teller.Ended():
+			case <-time.After(tellerStopsWithin):
+				teller.Kill()
+				<-teller.Ended()
+			}
 			return
 		}
-		h.again = nil
-		if h.wake() != nil {
-			h.openAgain(after)
+		exit := teller.Exit()
+		if exit.Then() == control.Report {
+			lost <- loss{fmt.Errorf("its teller ended %s%s", exit, quoted(teller.Said())), control.Report}
+			return
 		}
-	})
-	h.again = timer
+		if exit != (control.Exit{}) || time.Since(began) < tellerAgainAfter {
+			log.Warn("a teller is started again", "ended", exit.String())
+			select {
+			case <-time.After(tellerAgainAfter):
+			case <-stop:
+				return
+			}
+		}
+		var err error
+		if teller, err = h.node.Machine.Teller(h.row); err != nil {
+			lost <- loss{fmt.Errorf("its teller did not start: %w", err), control.BackOff}
+			return
+		}
+	}
+}
+
+// loss is why a home has no teller any more, and what becomes of the home,
+// of which no opening does without one.
+type loss struct {
+	why  error
+	then control.Then
+}
+
+// quoted is what a program said last, after what is said of it.
+func quoted(said string) string {
+	if said == "" {
+		return ""
+	}
+	return fmt.Sprintf(", and said %q", said)
 }
 
 // ending is how one life of a home ended.
@@ -486,6 +615,17 @@ type ending struct {
 func (h *Home) run(now *life) (end ending) {
 	node, id, began := h.node, h.row.ID, time.Now()
 	now.deadline = began.Add(node.WakeWithin)
+	// The home asks its teller first, and waits for it by itself.
+	teller, err := node.Machine.Teller(h.row)
+	if err != nil {
+		return ending{then: control.BackOff, why: fmt.Errorf("its teller did not start: %w", err)}
+	}
+	var beside sync.WaitGroup
+	stop, lost := make(chan struct{}), make(chan loss, 1)
+	beside.Go(func() { h.keep(teller, stop, lost) })
+	// It is there for as long as anything of the home is.
+	defer beside.Wait()
+	defer close(stop)
 	process, err := node.Machine.Start(h.row)
 	if err != nil {
 		return ending{then: control.BackOff, why: fmt.Errorf("it did not start: %w", err)}
@@ -494,8 +634,10 @@ func (h *Home) run(now *life) (end ending) {
 	defer done()
 
 	var (
-		// broken is why it is ended that did not end by itself, or not well.
+		// broken is why it is ended that did not end by itself, or not well,
+		// and unkept what becomes of it that has no teller.
 		broken     error
+		unkept     control.Then
 		activation string
 		opened     time.Time
 		answered   = make(chan error, 1)
@@ -557,6 +699,9 @@ func (h *Home) run(now *life) (end ending) {
 		case <-now.stirred:
 		case <-silent:
 			breaks(errors.New("it closed its status pipe, and went on"))
+		case teller := <-lost:
+			unkept = teller.then
+			breaks(teller.why)
 		case <-dismissed:
 			dismissed = nil
 			awake.Stop()
@@ -595,12 +740,19 @@ func (h *Home) run(now *life) (end ending) {
 		if end.then == control.Wait {
 			end.then = control.BackOff
 		}
+		if unkept != "" {
+			end.then = unkept
+		}
 	case !told && opened.IsZero() && end.then == control.Wait:
 		// Whoever waited for it asks again, and would have it started each
 		// time: with 0 or not, it does not open.
 		end.then, end.why = control.BackOff, fmt.Errorf("it ended %s before it was open, and nobody told it to", exit)
 	case !told || end.then != control.Wait:
 		end.why = fmt.Errorf("it ended %s", exit)
+	}
+	if end.why != nil && opened.IsZero() {
+		// One that was open may say something of who was in it.
+		end.why = fmt.Errorf("%w%s", end.why, quoted(process.Said()))
 	}
 	end.said.Reported = end.then == control.Report
 	return end

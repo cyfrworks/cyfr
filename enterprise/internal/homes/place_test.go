@@ -32,7 +32,7 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	h, home := here(t)
 	// Whatever this process takes away of a mode, they have the whole of it.
 	defer syscall.Umask(syscall.Umask(0o077))
-	if err := h.Make(home); err != nil {
+	if err := h.Make(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	for path, mode := range map[string]fs.FileMode{
@@ -49,10 +49,10 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	if err := place(home.Folder).check(h.owners(home)); err != nil {
 		t.Error(err)
 	}
-	if err := h.Make(home); err == nil {
+	if err := h.Make(t.Context(), home); err == nil {
 		t.Error("it was made over another")
 	}
-	if err := h.Unmake(home); err != nil {
+	if err := h.Unmake(t.Context(), home); err != nil {
 		t.Error(err)
 	}
 	if _, err := os.Lstat(home.Folder); !os.IsNotExist(err) {
@@ -92,7 +92,7 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 		},
 	} {
 		h, home := here(t)
-		if err := h.Make(home); err != nil {
+		if err := h.Make(t.Context(), home); err != nil {
 			t.Fatal(err)
 		}
 		if err := change(place(home.Folder)); err != nil {
@@ -104,7 +104,7 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 	}
 	// And one that is another user's.
 	h, home := here(t)
-	if err := h.Make(home); err != nil {
+	if err := h.Make(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	by := h.owners(home)
@@ -125,7 +125,7 @@ func TestAHomeThatCannotHaveItsSocketsIsNotMade(t *testing.T) {
 		defer os.RemoveAll(root)
 		folder := filepath.Join(root, "homes") + "/"
 		home.Folder = folder + strings.Repeat("a", bytes-len(folder)-len("/run/witness.sock"))
-		if err := h.Make(home); (err == nil) != made || err != nil && !strings.Contains(err.Error(), "longer") {
+		if err := h.Make(t.Context(), home); (err == nil) != made || err != nil && !strings.Contains(err.Error(), "longer") {
 			t.Errorf("a path of %d bytes: %v", bytes, err)
 		}
 		if _, err := os.Lstat(home.Folder); os.IsNotExist(err) == made {
@@ -166,7 +166,7 @@ func TestAHomeIsOpenWhereItAnswersAsOne(t *testing.T) {
 		all.Go(func() {
 			within, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer done()
-			if err := (&process{host: code, socket: path}).Answers(within); (err == nil) != open {
+			if err := (&process{program: &program{socket: path}, host: code}).Answers(within); (err == nil) != open {
 				t.Errorf("%s: %v", code, err)
 			}
 		})

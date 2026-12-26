@@ -14,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 
-	_ "modernc.org/sqlite" // The driver "sqlite".
+	"modernc.org/sqlite" // With the driver "sqlite".
 )
 
 // State is one of the states a home may be in.
@@ -78,6 +78,12 @@ PRAGMA user_version = 1;`
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
 
+// ErrLocked is of a file that another process has open.
+var ErrLocked = errors.New("another cyfr-hostd has it open, or a command of one: it is locked")
+
+// busy is SQLite's code for that.
+const busy = 5
+
 // Store is the open file, which no other process can open meanwhile.
 type Store struct{ db *sql.DB }
 
@@ -103,6 +109,10 @@ func New(path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	s := &Store{db}
 	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
+		var is *sqlite.Error
+		if errors.As(err, &is) && is.Code()&0xff == busy {
+			err = ErrLocked
+		}
 		return nil, errors.Join(fmt.Errorf("%s: %w", path, err), db.Close())
 	}
 	return s, nil
@@ -211,6 +221,20 @@ func (s *Store) Move(id string, to State) error {
 // Opened writes down that a home is open, and the id of the opening.
 func (s *Store) Opened(id, activation string) error {
 	return s.change(id, "state = ?, activation = ?", Open, activation)
+}
+
+// Remove takes the row of a home away, of which nothing else is left.
+func (s *Store) Remove(id string) error {
+	return s.write(func(tx *sql.Tx) error {
+		done, err := tx.Exec("DELETE FROM homes WHERE id = ? AND state = ?", id, Removed)
+		if err != nil {
+			return err
+		}
+		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
+			return errors.Join(fmt.Errorf("there is no home %s that was removed", id), err)
+		}
+		return nil
+	})
 }
 
 // Release writes down that a home its operator had to see to may be opened.

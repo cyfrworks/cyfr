@@ -5,20 +5,19 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -26,6 +25,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -34,46 +34,45 @@ import (
 func TestMain(m *testing.M) {
 	fakehome.Main()
 	if len(os.Args) > 1 && os.Args[1] == "hostd" {
-		o, err := read(os.Args[2:], os.Stderr)
-		if err != nil {
-			os.Exit(usage)
-		}
-		o.host.OneUser = os.Geteuid() != 0
-		told, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-		defer stop()
-		says := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-		if err := serve(told, o, says, func(at net.Addr) { says.Info("serving", "at", at.String()) }); err != nil {
-			says.Error("stopped", "why", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		os.Exit(run(os.Args[2:], os.Geteuid() != 0))
 	}
 	os.Exit(m.Run())
 }
 
 func TestWhatItIsStartedWith(t *testing.T) {
-	least := []string{"serve", "--root", "/srv/cyfr/", "--cyfrd", "/usr/bin/cyfrd", "--directory", "https://accounts.example"}
+	least := []string{"--directory", "https://accounts.example", "--root", "/srv/cyfr/", "--cyfrd", "/usr/bin/cyfrd"}
 	o, err := read(least, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.root != "/srv/cyfr" || o.listen.String() != "127.0.0.1:4001" || o.quiet != 10*time.Minute || o.host.OneUser || o.host.Output != nil || o.users != (homes.Users{First: 20_000, Last: 59_999}) {
+	if o.root != "/srv/cyfr" || o.listen != "127.0.0.1:4001" || o.quiet != 10*time.Minute || o.host.OneUser || o.users != homes.DefaultUsers || o.host.HomeLimits != homes.HomeLimits {
 		t.Errorf("%+v", o)
 	}
+	if o, err := read(append(least[:2:2], "--mode", "terminate", "--home-memory", "512"), io.Discard); err != nil || o.root != "/var/lib/cyfr-hostd" || o.listen != ":443" || o.host.HomeLimits.Memory != 512<<20 {
+		t.Errorf("%+v, %v", o, err)
+	}
 	with := func(more ...string) []string { return append(append([]string{}, least...), more...) }
+	files := []string{"--tls-certificate", "/etc/cyfr/certificate.pem", "--tls-key", "/etc/cyfr/key.pem"}
 	for _, args := range [][]string{
 		with("--listen", "127.0.0.2:4001"), with("--listen", "[::1]:4001"), with("--listen", "[::ffff:127.0.0.1]:80"),
 		with("--last-user", "4294967293"),
 		with("--prism", "/usr/share/cyfr/prism", "--seed", "/usr/share/cyfr/seed", "--most-open", "1", "--quiet", "1s"),
+		with("--mode", "terminate", "--listen", "0.0.0.0:8443"), with("--mode", "terminate", "--listen", ":443"),
+		with("--mode", "terminate", "--acme-directory", "https://ca.example/directory", "--acme-email", "operator@home.example"),
+		with(append(files, "--mode", "terminate")...),
 	} {
 		if _, err := read(args, io.Discard); err != nil {
 			t.Errorf("%q: %v", args, err)
 		}
 	}
 	for why, args := range map[string][]string{
-		"nothing": nil, "no command": least[1:], "another command": {"home"}, "no root": {"serve", "--cyfrd", "/c", "--directory", "d"},
-		"no program": {"serve", "--root", "/r", "--directory", "d"}, "no directory": least[:5],
-		"a root from here": with("--root", "srv"), "a program from here": with("--cyfrd", "cyfrd"),
+		"nothing": nil, "no directory": least[2:], "a mode there is not": with("--mode", "splice"),
+		"a teller from here": with("--cyfr-teller", "teller"), "too little memory": with("--home-memory", "1"),
+		"a certificate behind a proxy": with(files...), "half of one": with(append(files[:2:2], "--mode", "terminate")...),
+		"one from here":              with("--mode", "terminate", "--tls-certificate", "c", "--tls-key", "k"),
+		"two ways to one":            with(append(files, "--mode", "terminate", "--acme-email", "a@b.example")...),
+		"every address in the clear": with("--listen", ":4001"),
+		"a root from here":           with("--root", "srv"), "a program from here": with("--cyfrd", "cyfrd"),
 		"every address": with("--listen", "0.0.0.0:4001"), "every IPv6 address": with("--listen", "[::]:4001"),
 		"an address of a network": with("--listen", "10.0.0.2:4001"), "one of IPv6": with("--listen", "[fd00::1]:4001"),
 		"a public address": with("--listen", "9.9.9.9:4001"), "a name": with("--listen", "localhost:4001"),
@@ -124,10 +123,10 @@ func TestUsersThatWouldBeOthersLeaveNothingBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, first := range []string{"4294967296", "4294987296"} {
-		said, err := exec.Command(own, "hostd", "serve", "--root", root, "--cyfrd", own, "--directory", "https://accounts.example",
+		said, err := exec.Command(own, "hostd", "serve", "--root", root, "--directory", "https://accounts.example",
 			"--listen", "127.0.0.1:0", "--first-user", first, "--last-user", "5000000000").CombinedOutput()
 		var ended *exec.ExitError
-		if !errors.As(err, &ended) || ended.ExitCode() != usage || !strings.Contains(string(said), "the homes' users") {
+		if !errors.As(err, &ended) || ended.ExitCode() != operator.Misused || !strings.Contains(string(said), "the homes' users") {
 			t.Errorf("%s: %v, %s", first, err, said)
 		}
 		if _, err := os.Lstat(root); !os.IsNotExist(err) {
@@ -146,14 +145,15 @@ type daemon struct {
 }
 
 // starts starts one, and answers once it serves, or with how it ended.
-func starts(t *testing.T, root string) (*daemon, error) {
+func starts(t *testing.T, root string, more ...string) (*daemon, error) {
 	t.Helper()
 	own, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(own, "hostd", "serve", "--root", root, "--cyfrd", filepath.Join(root, "fakehome"),
-		"--directory", "https://accounts.example", "--listen", "127.0.0.1:0")
+	program := filepath.Join(root, "fakehome")
+	cmd := exec.Command(own, append([]string{"hostd", "serve", "--root", root, "--cyfrd", program, "--cyfr-teller", program,
+		"--directory", "https://accounts.example", "--listen", "127.0.0.1:0"}, more...)...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -207,143 +207,405 @@ func gone(t *testing.T, pid int) {
 	}
 }
 
-func rows(t *testing.T, root string) *store.Store {
+func rows(t *testing.T, root string) map[string]store.Home {
 	t.Helper()
 	all, err := store.New(filepath.Join(root, "hostd.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return all
+	rows, err := all.Homes()
+	if err := errors.Join(err, all.Close()); err != nil {
+		t.Fatal(err)
+	}
+	byHost := map[string]store.Home{}
+	for _, row := range rows {
+		byHost[row.Host] = row
+	}
+	return byHost
 }
 
-// A cyfr-hostd that is stopped closes its homes. One that is killed leaves
-// them to end by themselves, and the next one opens them again, but for
-// those that are held.
-func TestADaemonThatStopsAndOneThatIsKilledLeaveNoHomeBehind(t *testing.T) {
+// types has the command done as its operator does it, by a process of its
+// own, and is what that prints.
+func types(t *testing.T, root string, args ...string) (out, said string, exit int) {
+	t.Helper()
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(own, append(append([]string{"hostd"}, args...), "--root", root)...)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil && !errors.As(err, new(*exec.ExitError)) {
+		t.Fatal(err)
+	}
+	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+}
+
+// does is types, of a command that is done.
+func does(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	out, said, exit := types(t, root, args...)
+	if exit != operator.Done || said != "" {
+		t.Errorf("%q ended with %d: %s", args, exit, said)
+	}
+	return out
+}
+
+// creates makes a home by its operator's command, and is its id and its link.
+func creates(t *testing.T, root, host string) (id, link string) {
+	t.Helper()
+	out := does(t, root, "home", "create", "--address", "https://"+host)
+	if _, err := fmt.Sscanf(out, "CYFR_HOME_ID=%s\nCYFR_SETUP_LINK=%s\n", &id, &link); err != nil || !strings.HasPrefix(link, "https://"+host+"/") {
+		t.Fatalf("it printed %q, %v", out, err)
+	}
+	return id, link
+}
+
+// ends stops the daemon, and is what it wrote down.
+func (d *daemon) ends(how func() error) string {
+	d.Helper()
+	if err := how(); err != nil {
+		d.Fatal(err)
+	}
+	said := <-d.said
+	if err := d.cmd.Wait(); err != nil {
+		d.Errorf("it ended with %v, and wrote down\n%s", err, said)
+	}
+	return said
+}
+
+func (d *daemon) terminate() error { return d.cmd.Process.Signal(syscall.SIGTERM) }
+
+// kill ends the daemon where it stands.
+func (d *daemon) kill() {
+	d.Helper()
+	if err := d.cmd.Process.Kill(); err != nil {
+		d.Fatal(err)
+	}
+	_ = d.cmd.Wait()
+}
+
+// daemons is a hosting root with the homes' program in it.
+func daemons(t *testing.T) string {
+	t.Helper()
 	root := hosttest.Root(t, "")
 	if program := hosttest.Program(t, root); program != filepath.Join(root, "fakehome") {
 		if err := os.Symlink(program, filepath.Join(root, "fakehome")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	made := rows(t, root)
-	node, err := homes.New(homes.Config{
-		Root: root, Rows: made, Machine: &homes.Host{OneUser: os.Geteuid() != 0}, Users: homes.Users{First: 20_000, Last: 59_999},
-		Known: homes.Known, MostOpen: 1, Log: slog.New(slog.DiscardHandler),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := map[string]string{}
-	for _, host := range []string{"home.example", "barred.example", "moving.example", "refuses.example"} {
-		if ids[host], err = node.Create(host); err != nil {
-			t.Fatal(err)
-		}
-	}
-	held := map[string]store.State{"barred.example": store.Barred, "moving.example": store.Moving}
-	for host, state := range held {
-		if err := made.Move(ids[host], state); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := made.Close(); err != nil {
-		t.Fatal(err)
-	}
+	return root
+}
 
-	d, err := starts(t, root)
+// must starts a daemon that serves.
+func must(t *testing.T, root string, more ...string) *daemon {
+	t.Helper()
+	d, err := starts(t, root, more...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, status := d.ask("home.example")
-	if status != http.StatusOK || first.Home != ids["home.example"] || first.Generation != 1 {
-		t.Errorf("it answered %d, %+v", status, first)
-	}
-	// One that ends with 78 is its operator's to see to, whoever serves it.
-	fault := filepath.Join(root, "homes", ids["refuses.example"], "home", "fault")
-	if err := os.WriteFile(fault, []byte("end rolled_back"), 0o644); err != nil {
+	return d
+}
+
+func plant(t *testing.T, row store.Home, fault string) {
+	t.Helper()
+	path := filepath.Join(row.Folder, "home", "fault")
+	if err := os.WriteFile(path, []byte(fault), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, status := d.ask("refuses.example"); status != http.StatusServiceUnavailable {
+	if os.Geteuid() == 0 {
+		if err := os.Chown(path, row.UIDCyfrd, row.UIDCyfrd); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An operator does all there is to do with a home while it is served, and
+// what they are told of it is in no log.
+func TestAnOperatorManagesHomesThatAreServed(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	id, first := creates(t, root, "home.example")
+	if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
+		t.Errorf("it answered %d, %+v", status, is)
+	}
+	second := strings.TrimPrefix(strings.TrimSpace(does(t, root, "home", "setup-link", id)), "CYFR_SETUP_LINK=")
+	if second == first || !strings.HasPrefix(second, "https://home.example/") {
+		t.Errorf("the next link is %q", second)
+	}
+	does(t, root, "home", "open", id)
+	if list := does(t, root, "home", "list"); !strings.Contains(list, id+"  home.example  open") {
+		t.Errorf("it lists\n%s", list)
+	}
+	if _, said, exit := types(t, root, "home", "remove", id); exit != operator.NotDone || !strings.Contains(said, "not closed") {
+		t.Errorf("one that is open is removed with %d: %s", exit, said)
+	}
+	if _, said, exit := types(t, root, "home", "create", "--address", "https://home.example"); exit != operator.NotDone || !strings.Contains(said, "another home has") {
+		t.Errorf("another at its name is made with %d: %s", exit, said)
+	}
+	// Its operator is told why one does not open.
+	other, _ := creates(t, root, "refuses.example")
+	plant(t, store.Home{Folder: filepath.Join(root, "homes", other), UIDCyfrd: homes.DefaultUsers.First + 2}, "end rolled_back")
+	if _, said, exit := types(t, root, "home", "open", other); exit != operator.NotDone || !strings.Contains(said, "it ended with 78") || !strings.Contains(said, "rolled_back") {
+		t.Errorf("one that refuses is opened with %d: %s", exit, said)
+	}
+	var listed []struct {
+		Host     string
+		Reported bool
+	}
+	if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &listed); err != nil || len(listed) != 2 || !listed[1].Reported || listed[0].Reported {
+		t.Errorf("it lists %+v, %v", listed, err)
+	}
+	does(t, root, "home", "close", id)
+	does(t, root, "home", "remove", id)
+	if _, status := d.ask("home.example"); status != http.StatusMisdirectedRequest {
+		t.Errorf("one that is removed answers %d", status)
+	}
+	// The node ends before the command does.
+	said := d.ends(func() error {
+		does(t, root, "node", "stop")
+		if conn, err := net.Dial("tcp", d.address); err == nil {
+			conn.Close()
+			t.Error("it serves still")
+		}
+		return nil
+	})
+	for _, secret := range []string{first, second, "/setup"} {
+		if strings.Contains(said, secret) {
+			t.Errorf("%q is in\n%s", secret, said)
+		}
+	}
+	if !strings.Contains(said, `"do":"home setup-link"`) {
+		t.Errorf("it wrote down\n%s", said)
+	}
+}
+
+// Whoever has a home open while its operator is at it by themselves would
+// have it open twice: so there is one at a time.
+func TestAnOperatorManagesHomesThatNobodyServes(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	if _, said, exit := types(t, root, "home", "list"); exit != operator.NotDone || !strings.Contains(said, "has served homes") {
+		t.Errorf("where none was ever served it ends with %d: %s", exit, said)
+	}
+	d := must(t, root)
+	id, _ := creates(t, root, "home.example")
+	d.ends(d.terminate)
+
+	other, _ := creates(t, root, "other.example")
+	if link := does(t, root, "home", "setup-link", id); !strings.HasPrefix(link, "CYFR_SETUP_LINK=https://home.example/") {
+		t.Errorf("it printed %q", link)
+	}
+	if _, said, exit := types(t, root, "home", "open", id); exit != operator.NotDone || !strings.Contains(said, "no cyfr-hostd serves") {
+		t.Errorf("it is opened with %d: %s", exit, said)
+	}
+	does(t, root, "home", "close", id)
+	does(t, root, "node", "stop")
+	var parts struct {
+		Database string
+		Homes    []struct{ ID, Home, Teller string }
+	}
+	if err := json.Unmarshal([]byte(does(t, root, "node", "parts", "--json")), &parts); err != nil || len(parts.Homes) != 2 || parts.Database != filepath.Join(root, "hostd.db") {
+		t.Errorf("a snapshot is of %+v, %v", parts, err)
+	}
+	for _, one := range parts.Homes {
+		if one.Home != filepath.Join(root, "homes", one.ID, "home") || one.Teller != filepath.Join(root, "homes", one.ID, "teller") {
+			t.Errorf("it is of %+v", one)
+		}
+	}
+	does(t, root, "home", "remove", other)
+	if list := does(t, root, "home", "list"); strings.Contains(list, "other.example") || !strings.Contains(list, "home.example") {
+		t.Errorf("it lists\n%s", list)
+	}
+	// Two at once are one after the other.
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() { does(t, root, "home", "setup-link", id) })
+	}
+	both.Wait()
+	d = must(t, root)
+	if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
+		t.Errorf("it answered %d, %+v", status, is)
+	}
+	d.ends(d.terminate)
+}
+
+// A restore holds every home until its own is declared, whichever way the
+// node is told of it.
+func TestARestoreHoldsEveryHome(t *testing.T) {
+	root := daemons(t)
+	d := must(t, root)
+	first, _ := creates(t, root, "first.example")
+	second, _ := creates(t, root, "second.example")
+	if _, status := d.ask("first.example"); status != http.StatusOK {
 		t.Errorf("it answered %d", status)
 	}
-	if err := os.Remove(fault); err != nil {
-		t.Fatal(err)
-	}
-	held["refuses.example"] = store.Closed
-	// A home writes nothing in its daemon's name.
-	const forged = `{"level":"ERROR","msg":"forged"}` + "\n"
-	shout, err := http.NewRequest(http.MethodPost, "http://"+d.address+"/shout", strings.NewReader(forged))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shout.Host = "home.example"
-	if got, err := http.DefaultClient.Do(shout); err != nil || got.Body.Close() != nil || got.StatusCode != http.StatusOK {
-		t.Errorf("it answered %v, %v", got, err)
-	}
-	for host := range held {
+	does(t, root, "node", "bar")
+	for _, host := range []string{"first.example", "second.example"} {
 		if _, status := d.ask(host); status != http.StatusServiceUnavailable {
 			t.Errorf("%s answered %d", host, status)
 		}
+	}
+	does(t, root, "node", "parts")
+	d.ends(d.terminate)
+	if out := does(t, root, "node", "unbar"); strings.Count(out, "CYFR_RESTORE_ID=") != 2 || !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=2\n") {
+		t.Errorf("it printed %q", out)
+	}
+	// The next node is told of another one by its environment.
+	t.Setenv("CYFR_RESTORE_INCOMPLETE", "2026-12-26T02-10-44Z")
+	d = must(t, root)
+	if _, status := d.ask("first.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("it answered %d", status)
+	}
+	if out := does(t, root, "node", "unbar", first); !strings.HasPrefix(out, "CYFR_RESTORE_ID="+first+":rst_2\n") {
+		t.Errorf("it printed %q", out)
+	}
+	if _, status := d.ask("first.example"); status != http.StatusOK {
+		t.Errorf("it answered %d", status)
+	}
+	if _, status := d.ask("second.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("%s answered %d", second, status)
+	}
+	d.ends(d.terminate)
+}
+
+// A cyfr-hostd that is killed leaves its homes to end by themselves. The next
+// one, whatever each home was, finds none of them left, opens those again
+// that ran, and leaves those as they are that are held.
+func TestADaemonIsKilledInEveryStateOfItsHomes(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	ids := map[string]string{}
+	for _, host := range []string{"closed", "waking", "open", "draining", "barred", "moving", "removed", "reported"} {
+		ids[host], _ = creates(t, root, host+".example")
+	}
+	d.ends(d.terminate)
+	// No command has a home be on its way to another node, or be removed in part.
+	held, err := store.New(filepath.Join(root, "hostd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(held.Move(ids["moving"], store.Moving), held.Move(ids["removed"], store.Removed), held.Close()); err != nil {
+		t.Fatal(err)
+	}
+	was := rows(t, root)
+	d = must(t, root)
+	open, _ := d.ask("open.example")
+	draining, _ := d.ask("draining.example")
+	does(t, root, "node", "bar", ids["barred"])
+	plant(t, was["reported.example"], "once end rolled_back")
+	d.ask("reported.example")
+	plant(t, was["waking.example"], "once silent")
+	// What is under way as the daemon is killed ends with it.
+	var asks sync.WaitGroup
+	quietly := func(host, path string) {
+		asks.Go(func() {
+			request, err := http.NewRequest(http.MethodGet, "http://"+d.address+path, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			request.Host = host
+			if got, err := http.DefaultClient.Do(request); err == nil {
+				got.Body.Close()
+			}
+		})
+	}
+	quietly("waking.example", "/")
+	quietly("draining.example", "/hold?ms=1500")
+	time.Sleep(300 * time.Millisecond)
+	asks.Go(func() { types(t, root, "home", "close", ids["draining"]) })
+	time.Sleep(300 * time.Millisecond)
+	if list := does(t, root, "home", "list"); !strings.Contains(list, "waking.example    waking") || !strings.Contains(list, "draining.example  draining") {
+		t.Errorf("they are\n%s", list)
+	}
+	d.kill()
+	asks.Wait()
+
+	left := rows(t, root)
+	want := map[string]store.State{
+		"closed": store.Closed, "waking": store.Waking, "open": store.Open, "draining": store.Draining,
+		"barred": store.Barred, "moving": store.Moving, "removed": store.Removed, "reported": store.Closed,
+	}
+	for host, state := range want {
+		if row := left[host+".example"]; row.State != state || row.Reported != (host == "reported") {
+			t.Errorf("%s is left as %+v", host, row)
+		}
+	}
+	if os.Geteuid() != 0 {
+		// Without a group nothing finds them, nor their tellers, and they are
+		// to be gone by themselves.
+		gone(t, open.PID)
+		gone(t, draining.PID)
+		for _, row := range left {
+			if text, err := os.ReadFile(filepath.Join(row.Folder, "teller", "pid")); err == nil {
+				pid, _ := strconv.Atoi(string(text))
+				gone(t, pid)
+			}
+		}
+	}
+	d = must(t, root)
+	if !hosttest.Gone(open.PID) || !hosttest.Gone(draining.PID) {
+		t.Error("it serves, and what the last one left is there still")
+	}
+	for host, status := range map[string]int{
+		"closed": 200, "waking": 200, "open": 200, "draining": 200, "barred": 503, "moving": 503, "reported": 503, "removed": 421,
+	} {
+		is, got := d.ask(host + ".example")
+		if got != status {
+			t.Errorf("%s answered %d", host, got)
+		}
+		if again := map[string]int64{"open": 2, "draining": 2, "waking": 1, "closed": 1}[host]; is.Generation != again {
+			t.Errorf("%s opened as %+v", host, is)
+		}
+	}
+	d.ends(d.terminate)
+	for host, row := range rows(t, root) {
+		if state := Restarted(want[strings.TrimSuffix(host, ".example")]); row.State != state || row.Reported != (host == "reported.example") {
+			t.Errorf("%s is written down as %+v", host, row)
+		}
+	}
+}
+
+// Restarted is what the state of a home is once it has closed.
+var Restarted = homes.Restarted
+
+// A home writes nothing in its daemon's name, and nothing of what it is asked
+// is written down.
+func TestWhatIsWrittenDownIsTheDaemonsOwn(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	creates(t, root, "home.example")
+	is, status := d.ask("home.example")
+	if status != http.StatusOK || is.Generation != 1 {
+		t.Errorf("it answered %d, %+v", status, is)
+	}
+	const forged = `{"level":"ERROR","msg":"forged"}` + "\n"
+	for _, path := range []string{"/shout", "/end?why=stalled"} {
+		shout, err := http.NewRequest(http.MethodPost, "http://"+d.address+path, strings.NewReader(forged))
+		if err != nil {
+			t.Fatal(err)
+		}
+		shout.Host = "home.example"
+		got, err := http.DefaultClient.Do(shout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Body.Close()
 	}
 	// A second one beside it could start each home twice.
 	if _, err := starts(t, root); err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Errorf("another serves the same root: %v", err)
 	}
-	if err := d.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	said := <-d.said
-	if err := d.cmd.Wait(); err != nil {
-		t.Errorf("it ended with %v", err)
-	}
-	if !hosttest.Gone(first.PID) {
-		t.Error("it stopped, and its home is there still")
-	}
+	said := d.ends(d.terminate)
 	if strings.Contains(said, "secret") || strings.Contains(said, "forged") || strings.Contains(said, "fakehome") ||
-		strings.Contains(said, "WARN") || strings.Count(said, `"msg":"request"`) != 6 {
+		!strings.Contains(said, "it ended with 70") || strings.Count(said, `"msg":"request"`) != 3 {
 		t.Errorf("it wrote down\n%s", said)
 	}
-
-	if d, err = starts(t, root); err != nil {
-		t.Fatal(err)
-	}
-	second, _ := d.ask("home.example")
-	if err := d.cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	_ = d.cmd.Wait()
-	gone(t, second.PID)
-	left := rows(t, root)
-	all, err := left.Homes()
-	if err := errors.Join(err, left.Close()); err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range all {
-		want := held[row.Host]
-		if want == "" {
-			want = store.Open // As it was, whatever has become of it.
-		}
-		if row.State != want || row.Reported != (row.Host == "refuses.example") {
-			t.Errorf("%s is written down as %+v", row.Host, row)
-		}
-	}
-
-	if d, err = starts(t, root); err != nil {
-		t.Fatal(err)
-	}
-	if third, status := d.ask("home.example"); status != http.StatusOK || third.Generation != 3 || third.PID == second.PID {
-		t.Errorf("it answered %d, %+v", status, third)
-	}
-	for host := range held {
-		if _, status := d.ask(host); status != http.StatusServiceUnavailable {
-			t.Errorf("%s answered %d", host, status)
-		}
-	}
-	if err := d.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	<-d.said
-	if err := d.cmd.Wait(); err != nil {
-		t.Errorf("it ended with %v", err)
+	if !hosttest.Gone(is.PID) {
+		t.Error("it stopped, and its home is there still")
 	}
 }

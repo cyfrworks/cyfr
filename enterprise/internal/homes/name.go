@@ -15,9 +15,9 @@ import (
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// isName is whether a home may have the hostname, which is written as a
+// IsName is whether a home may have the hostname, which is written as a
 // browser says it: in lower case, with no port and no dot at its end.
-func isName(host string) bool {
+func IsName(host string) bool {
 	if len(host) > 253 {
 		return false
 	}
@@ -39,6 +39,11 @@ func newID() string {
 // Users are the numbers a node gives its homes for their users: First to
 // Last, two for each home. Nothing else on the machine may run as one.
 type Users struct{ First, Last int }
+
+// DefaultUsers are those where nobody says otherwise: past every number that
+// a Locus gives to what it runs, which is the machine's own user of that
+// number too, and before those that systemd gives to services.
+var DefaultUsers = Users{First: 50_000, Last: 59_999}
 
 // The kernel has 32 bits for a user, of which the last two numbers are
 // nobody's: one says that none is meant. Below the first are the machine's

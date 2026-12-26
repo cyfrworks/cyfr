@@ -84,7 +84,7 @@ func TestAHomesNameIsAHostname(t *testing.T) {
 		"-home.example": false, "home-.example": false, "ho_me.example": false, "*.example": false, "[::1]": false,
 		"home example": false, long + "a.example": false, "höme.example": false, "home.example\n": false,
 	} {
-		if isName(name) != is {
+		if IsName(name) != is {
 			t.Errorf("%q: %v", name, !is)
 		}
 	}
@@ -170,7 +170,7 @@ func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 	}
 	// A node of such numbers is none, and has made nothing by then.
 	did := new(deeds)
-	_, err := New(Config{Users: Users{4_294_967_296, 4_294_987_296}, Rows: &rows{deeds: did}, Machine: &machine{deeds: did}, MostOpen: 1})
+	_, err := New(t.Context(), Config{Users: Users{4_294_967_296, 4_294_987_296}, Rows: &rows{deeds: did}, Machine: &machine{deeds: did}, MostOpen: 1})
 	if err == nil || len(did.take()) != 0 {
 		t.Errorf("a node was made: %v", err)
 	}

@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package homes
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// due is when a home is due, in a row.
+func due(at time.Time) sql.Null[int64] { return sql.Null[int64]{V: at.UnixMilli(), Valid: true} }
+
+// next is a home that opens, and is due so much later once it is told to end.
+func next(after time.Duration) func(*fake) {
+	return func(p *fake) {
+		at := time.Now().Add(after).UnixMilli()
+		p.opens()
+		p.lines <- control.Line{Kind: control.Idle, NextWake: &at}
+		<-p.told
+		p.lines <- control.Line{Kind: control.Exited, NextWake: &at, Generation: 7}
+		p.ends(0)
+	}
+}
+
+func TestAHomeThatIsClosedWakesWhenItIsDue(t *testing.T) {
+	on(t, func(b bench) {
+		b.enter().Leave()
+		time.Sleep(Quiet)
+		b.is(store.Closed)
+		b.take()
+		// That is weeks away, and it is woken neither before nor after.
+		time.Sleep(1000*time.Hour - Quiet - time.Millisecond)
+		b.did()
+		time.Sleep(time.Millisecond)
+		b.did("row waking", "start", "row open act")
+		// Its work is done, and nothing is due any more.
+		time.Sleep(Quiet)
+		b.did("row draining", "terminate", "row closed 7, not due")
+		time.Sleep(1000 * time.Hour)
+		b.did()
+	}, next(1000*time.Hour), lives)
+	// An operator who closes it has it due all the same.
+	on(t, func(b bench) {
+		b.enter().Leave()
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			b.Error(err)
+		}
+		time.Sleep(time.Hour)
+		b.is(store.Open)
+	}, next(time.Hour), lives)
+}
+
+// It is woken for what is due once it is, and once a minute after that at the
+// most, where it does not say that it is done.
+func TestAHomeThatStaysDueIsNotWokenAllTheTime(t *testing.T) {
+	ends := func(p *fake) {
+		p.opens()
+		<-p.told
+		p.ends(0)
+	}
+	on(t, func(b bench) {
+		b.enter().Leave()
+		time.Sleep(time.Hour)
+		for range 3 {
+			b.is(store.Open)
+			if err := b.node.Close(b.Context(), "one"); err != nil {
+				b.Error(err)
+			}
+			time.Sleep(longestBackOff - time.Millisecond)
+			b.is(store.Closed)
+			time.Sleep(time.Millisecond)
+		}
+	}, next(time.Minute), ends)
+	// One that cannot open backs off as for any request.
+	on(t, func(b bench) {
+		b.enter().Leave()
+		time.Sleep(Quiet)
+		b.is(store.Closed)
+		began := len(b.machine.started)
+		time.Sleep(time.Hour + longestBackOff/2)
+		if starts := len(b.machine.started) - began; starts < 45 || starts > 60 {
+			b.Errorf("it was started %d times in an hour", starts)
+		}
+	}, next(Quiet+time.Minute), func(p *fake) { p.ends(70) })
+}
+
+func TestAHomeThatIsHeldIsNotWokenWhenItIsDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := due(time.Now().Add(time.Hour))
+		b := with(t, []store.Home{
+			{ID: "one", Host: host, State: store.Barred, NextWake: at},
+			{ID: "two", Host: "two.example", State: store.Moving, NextWake: at},
+			{ID: "six", Host: "six.example", State: store.Removed, NextWake: at},
+			{ID: "ten", Host: "ten.example", State: store.Closed, Reported: true, NextWake: at},
+		}, lives)
+		time.Sleep(24 * time.Hour)
+		b.did()
+		// Once its operator has seen to it, it is due still.
+		if err := b.node.Open(t.Context(), "ten"); err != nil {
+			t.Error(err)
+		}
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestAHomeThatIsDueWaitsForAPlace(t *testing.T) {
+	on(t, func(b bench) {
+		b.enter().Leave()
+		time.Sleep(Quiet)
+		b.is(store.Closed)
+		b.node.places <- struct{}{}
+		b.node.places <- struct{}{}
+		time.Sleep(time.Hour)
+		b.is(store.Closed)
+		<-b.node.places
+		<-b.node.places
+		time.Sleep(placeAgain)
+		b.is(store.Open)
+	}, next(time.Hour), lives)
+}
+
+// Whatever a home was when its node was killed, the next node ends what is
+// left of it, and only then opens any; one that ran is closed, and due at
+// once, since nobody has heard when it is; one that is held is as it was.
+func TestANodeThatStartsClosesWhatWasRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		later := due(time.Now().Add(time.Hour))
+		var all []store.Home
+		for _, state := range states {
+			for _, reported := range []bool{false, true} {
+				all = append(all, store.Home{
+					ID: fmt.Sprint(state, reported), Host: fmt.Sprintf("%s-%v.example", state, reported),
+					State: state, Reported: reported, NextWake: later,
+				})
+			}
+		}
+		// Every leftover takes a while, and all of them at once.
+		b := changed(t, all, func(c *Config, b bench) {
+			c.MostOpen = len(all)
+			b.machine.clears = func(_ context.Context, home store.Home) error {
+				time.Sleep(DrainWithin)
+				b.deeds.did("clear %s", home.ID)
+				return nil
+			}
+		}, lives)
+		began := time.Now()
+		first := b.take()
+		now := time.Now().UnixMilli()
+		var want []string
+		for _, home := range all {
+			want = append(want, "clear "+home.ID)
+			if Restarted(home.State) != home.State {
+				is := fmt.Sprintf("row closed 0, due %d", now)
+				if home.Reported {
+					is += ", reported"
+				}
+				want = append(want, is)
+			}
+		}
+		slices.Sort(first)
+		slices.Sort(want)
+		if len(first) < len(want) || !slices.Equal(first[:len(want)], want) {
+			t.Errorf("it did %q", first)
+		}
+		time.Sleep(time.Second)
+		for _, was := range all {
+			home := b.node.all[was.ID]
+			want := was.State
+			if Restarted(want) != want {
+				want = store.Open // It is due at once.
+				if was.Reported {
+					want = store.Closed
+				}
+			}
+			if is := home.now(); is != want || home.listed().Reported != was.Reported {
+				t.Errorf("what was %s is %s, %s after the start", was.ID, is, time.Since(began))
+			}
+		}
+		time.Sleep(time.Hour)
+		if is := b.node.all["closedfalse"].now(); is != store.Open {
+			t.Errorf("one that was closed is %s when it is due", is)
+		}
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// A node that cannot end what is left of a home, or cannot write that down,
+// does not begin: another process of that home would have it opened twice.
+func TestANodeThatCannotClearAHomeDoesNotStart(t *testing.T) {
+	for what, change := range map[string]func(bench){
+		"it is not ended": func(b bench) {
+			b.machine.clears = func(context.Context, store.Home) error { return errors.New("stuck") }
+		},
+		"it is not written down": func(b bench) { b.rows.breaks("row closed") },
+	} {
+		did := new(deeds)
+		b := bench{deeds: did, rows: &rows{deeds: did, homes: []store.Home{{ID: "one", Host: host, State: store.Open}}}, machine: &machine{deeds: did}}
+		change(b)
+		if _, err := New(t.Context(), Config{Users: Users{20000, 20003}, Rows: b.rows, Machine: b.machine, MostOpen: 1}); err == nil {
+			t.Errorf("%s: it began", what)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
@@ -41,9 +43,12 @@ type Node struct {
 	Address string
 	// Log is what it wrote down.
 	Log *Log
+	// Grouped is whether its homes are in groups of the kernel's.
+	Grouped bool
 
 	rows   *store.Store
 	server *http.Server
+	config homes.Config
 }
 
 // Log keeps what is written to it.
@@ -65,8 +70,38 @@ func (l *Log) String() string {
 	return string(l.text)
 }
 
-// Program is this test's own program, which is the fake home, at a path that
-// every user may start it from.
+// Groups is a tree of groups for the homes of this test and of any other, or
+// nil where none is this process's to have.
+func Groups(t testing.TB) *cgroup.Tree {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	own, err := cgroup.Own()
+	if err != nil {
+		t.Log("no process has a group of its own: ", err)
+		return nil
+	}
+	// In a container the one it has is all there is. On a machine it is
+	// somebody else's too, and the homes have another.
+	base := ""
+	if own != "/" && filepath.Base(own) != "daemon" {
+		base = "/cyfr-hosttest"
+		if err := os.Mkdir("/sys/fs/cgroup"+base, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			t.Log("no process has a group of its own: ", err)
+			return nil
+		}
+	}
+	groups, err := cgroup.Open(base)
+	if err != nil {
+		t.Log("no process has a group of its own: ", err)
+		return nil
+	}
+	return groups
+}
+
+// Program is this test's own program, which is the fake home and its teller,
+// at a path that every user may start it from.
 func Program(t testing.TB, root string) string {
 	t.Helper()
 	own, err := os.Executable()
@@ -137,22 +172,25 @@ func StartIn(t testing.TB, in string, count int, change func(*homes.Config, *hom
 	}
 	n.rows = rows
 	log := slog.New(slog.NewJSONHandler(n.Log, nil))
+	program := Program(t, n.Root)
 	host := &homes.Host{
-		Cyfrd: Program(t, n.Root), Directory: "https://accounts.example", OneUser: os.Geteuid() != 0, Output: os.Stderr,
+		Cyfrd: program, CyfrTeller: program, Directory: "https://accounts.example", OneUser: os.Geteuid() != 0,
+		Groups: Groups(t), HomeLimits: homes.HomeLimits, TellerLimits: homes.TellerLimits, DrainWithin: homes.DrainWithin,
 	}
 	config := homes.Config{
-		Root: n.Root, Rows: rows, Machine: host, Users: homes.Users{First: 20_000, Last: 59_999}, Known: homes.Known,
+		Root: n.Root, Rows: rows, Machine: host, Users: homes.DefaultUsers, Known: homes.Known,
 		MostOpen: max(count, 1), WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
 	}
 	if change != nil {
 		change(&config, host)
 	}
-	if n.Node, err = homes.New(config); err != nil {
+	n.config, n.Grouped = config, host.Groups != nil
+	if n.Node, err = homes.New(t.Context(), config); err != nil {
 		t.Fatal(err)
 	}
 	for i := range count {
 		host := fmt.Sprintf("home-%02d.example", i+1)
-		id, err := n.Create(host)
+		id, err := n.Create(t.Context(), host)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +201,7 @@ func StartIn(t testing.TB, in string, count int, change func(*homes.Config, *hom
 		t.Fatal(err)
 	}
 	n.Address = listener.Addr().String()
-	n.server = route.NewServer(n.Node, log)
+	n.server = route.NewServer(n.Node, log, nil)
 	go func() { _ = n.server.Serve(listener) }()
 	t.Cleanup(n.Halt)
 	return n
@@ -183,6 +221,31 @@ func (n *Node) Halt() {
 			n.Errorf("%s left %v", home.Host, left)
 		}
 	}
+}
+
+// Again is another node of the same root and homes, after this one was
+// halted.
+func (n *Node) Again(change func(*homes.Config)) *homes.Node {
+	n.Helper()
+	rows, err := store.New(filepath.Join(n.Root, "hostd.db"))
+	if err != nil {
+		n.Fatal(err)
+	}
+	config := n.config
+	config.Rows = rows
+	if change != nil {
+		change(&config)
+	}
+	next, err := homes.New(n.Context(), config)
+	if err != nil {
+		n.Fatal(err)
+	}
+	n.Cleanup(func() {
+		if err := errors.Join(next.Stop(context.Background()), rows.Close()); err != nil {
+			n.Error(err)
+		}
+	})
+	return next
 }
 
 // Rows are the homes as hostd.db has them.

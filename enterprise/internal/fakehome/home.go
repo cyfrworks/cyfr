@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: FSL-1.1-Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package fakehome stands in for cyfrd in the tests of cyfr-hostd. It reads
-// contracts/vectors/host_control.json and holds whoever started it to all of
-// it: a hand-off that is not the contract's ends it as cyfrd would end.
+// Package fakehome stands in for cyfrd in the tests of cyfr-hostd, and for
+// the home's cyfr-teller. It reads contracts/vectors/host_control.json and
+// holds whoever started it to all of it: a hand-off that is not the
+// contract's ends it as cyfrd would end.
 //
-// A test's own program is the fake home when Main is the first thing it
-// calls. It says it is busy while anybody is connected to it or it was told
-// to work, and idle otherwise, and answers
+// A test's own program is either when Main is the first thing it calls. The
+// home asks its teller first, as cyfrd does. It says it is busy while anybody
+// is connected to it or it was told to work, and idle otherwise, and answers
 //
 //	/work, /rest[?next_wake=MS]  it is at work until it rests, and is due then
 //	/hold?ms=N                   after a while
 //	/end?why=WHY                 nothing: it ends as the contract has WHY
 //	/shout                       nothing, and to its output its caller's body
+//	/teller                      what its teller says of itself too
 //	an upgrade                   what it is sent, and a tally after its end
 //	anything else                what it is and what it was sent, as Answer
 //
@@ -69,6 +71,8 @@ type Answer struct {
 	Groups         []int
 	// Status is its /proc/self/status, by name.
 	Status map[string]string
+	// Teller is its teller, where that is asked for and it answers.
+	Teller *Teller
 
 	Method, Host, URI string
 	Header            http.Header
@@ -78,6 +82,8 @@ type Answer struct {
 const (
 	// drainWithin is how long what was asked has to be answered.
 	drainWithin = 10 * time.Second
+	// tellerWithin is how long its teller has to be there.
+	tellerWithin = 5 * time.Second
 	// lingers is how long what it leaves behind stays, if nobody ends it.
 	lingers = "60"
 )
@@ -99,18 +105,29 @@ type home struct {
 	due    *int64
 }
 
-// Main is the fake home where this process was started as one, and does
-// nothing where it was not.
+// Main is the fake home, or its teller, where this process was started as
+// one, and does nothing where it was not.
 func Main() {
-	if len(os.Args) < 2 || os.Args[1] != "serve" {
+	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "admin", "--dir"}, os.Args[1]) {
 		return
+	}
+	if os.Args[1] == "--dir" {
+		code, err := teller()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "faketeller:", err)
+		}
+		leave(code)
 	}
 	contract, err := controltest.Beside()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakehome:", err)
 		os.Exit(1)
 	}
-	why, err := (&home{contract: contract}).run()
+	does := (*home).run
+	if os.Args[1] == "admin" {
+		does = (*home).admin
+	}
+	why, err := does(&home{contract: contract})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "fakehome: %s: %v\n", why, err)
 	}
@@ -154,7 +171,7 @@ func (h *home) run() (why string, err error) {
 	}
 
 	if why, ended := strings.CutPrefix(h.fault, "end "); ended {
-		return why, nil
+		return why, errors.New("as it was told")
 	}
 	if h.fault == "silent" {
 		select {
@@ -164,6 +181,14 @@ func (h *home) run() (why string, err error) {
 			return "supervisor_gone", nil
 		}
 	}
+	if _, err := asks(h.told.Teller, tellerWithin); err != nil {
+		return "teller_absent", err
+	}
+	held, err := locks(h.told.Folder)
+	if err != nil {
+		return "held", err
+	}
+	defer held.Close()
 	if err := h.opens(); err != nil {
 		return "corrupt", err
 	}
@@ -220,20 +245,14 @@ func (h *home) given() error {
 	is := h.contract.Descriptors
 	pipes := map[uint64]int{}
 	for fd, end := range map[int]int{is.Description: unix.O_RDONLY, is.Status: unix.O_WRONLY} {
-		var about unix.Stat_t
-		if err := unix.Fstat(fd, &about); err != nil || about.Mode&unix.S_IFMT != unix.S_IFIFO {
-			return fmt.Errorf("descriptor %d is no pipe: %v", fd, err)
+		pipe, err := pipeEnd(fd, end)
+		if err != nil {
+			return err
 		}
-		if about.Uid != uint32(os.Geteuid()) {
-			return fmt.Errorf("descriptor %d is user %d's", fd, about.Uid)
-		}
-		if how, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0); err != nil || how&unix.O_ACCMODE != end {
-			return fmt.Errorf("descriptor %d is not the end of a pipe it is to be", fd)
-		}
-		if other, twice := pipes[about.Ino]; twice {
+		if other, twice := pipes[pipe]; twice {
 			return fmt.Errorf("descriptors %d and %d are one pipe", fd, other)
 		}
-		pipes[about.Ino] = fd
+		pipes[pipe] = fd
 	}
 	for option, want := range map[int]int{unix.SO_DOMAIN: unix.AF_UNIX, unix.SO_TYPE: unix.SOCK_STREAM, unix.SO_ACCEPTCONN: 1} {
 		if has, err := unix.GetsockoptInt(is.Listener, unix.SOL_SOCKET, option); err != nil || has != want {
@@ -247,15 +266,36 @@ func (h *home) given() error {
 	if bound, ok := at.(*unix.SockaddrUnix); !ok || !filepath.IsAbs(bound.Name) {
 		return fmt.Errorf("descriptor %d is of a socket that has no path from the root", is.Listener)
 	}
-	// What a program is started with is what does not close as it starts
-	// another: Go opens nothing so.
+	return nothingAfter(is.Status)
+}
+
+// pipeEnd is which pipe the descriptor is the end of, one that is read or
+// one that is written to, and this user's.
+func pipeEnd(fd, end int) (uint64, error) {
+	var about unix.Stat_t
+	if err := unix.Fstat(fd, &about); err != nil || about.Mode&unix.S_IFMT != unix.S_IFIFO {
+		return 0, fmt.Errorf("descriptor %d is no pipe: %v", fd, err)
+	}
+	if about.Uid != uint32(os.Geteuid()) {
+		return 0, fmt.Errorf("descriptor %d is user %d's", fd, about.Uid)
+	}
+	if how, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0); err != nil || how&unix.O_ACCMODE != end {
+		return 0, fmt.Errorf("descriptor %d is not the end of a pipe it is to be", fd)
+	}
+	return about.Ino, nil
+}
+
+// nothingAfter fails if this program was handed a descriptor past the last.
+// What it is started with is what does not close as it starts another: Go
+// opens nothing so.
+func nothingAfter(last int) error {
 	open, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		return err
 	}
 	for _, one := range open {
 		fd, _ := strconv.Atoi(one.Name())
-		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); fd > is.Status && err == nil && flags&unix.FD_CLOEXEC == 0 {
+		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); fd > last && err == nil && flags&unix.FD_CLOEXEC == 0 {
 			to, _ := os.Readlink("/proc/self/fd/" + one.Name())
 			return fmt.Errorf("it was handed descriptor %d, of %s, too", fd, to)
 		}
@@ -275,7 +315,7 @@ func (h *home) read() error {
 	// what is not read: the socket's folder is all that is known by now.
 	at, _ := unix.Getsockname(is.Listener)
 	folder := filepath.Join(filepath.Dir(at.(*unix.SockaddrUnix).Name), "../home")
-	switch h.plantedFault(filepath.Join(folder, "fault")); h.fault {
+	switch h.fault = planted(filepath.Join(folder, "fault")); h.fault {
 	case "hoard":
 		if err := leaves(pipe, folder, true); err != nil {
 			return err
@@ -284,21 +324,34 @@ func (h *home) read() error {
 	case "unread":
 		select {}
 	}
+	if err := h.reads(pipe); err != nil {
+		return err
+	}
+	if h.told.ListenerFD != is.Listener || h.told.StatusFD != is.Status {
+		return errors.New("it is not told of the descriptors it was handed")
+	}
+	return nil
+}
+
+// reads is read of the pipe, whoever it is read for.
+func (h *home) reads(pipe *os.File) error {
 	text, err := io.ReadAll(io.LimitReader(pipe, int64(h.contract.Bounds.DescriptionBytes)+1))
 	if err = errors.Join(err, pipe.Close()); err != nil {
 		return err
 	}
-	if h.told, err = describes(h.contract, text, is.Description); err != nil {
+	if h.told, err = describes(h.contract, text, h.contract.Descriptors.Description); err != nil {
 		return err
 	}
 	if !h.told.Opens {
 		return errors.New("its blobs are where no home of this release has them")
 	}
-	if h.told.ListenerFD != is.Listener || h.told.StatusFD != is.Status {
-		return errors.New("it is not told of the descriptors it was handed")
-	}
+	return ownFolder(h.told.Folder)
+}
+
+// ownFolder fails unless the folder is this user's alone.
+func ownFolder(path string) error {
 	var about unix.Stat_t
-	if err := unix.Lstat(h.told.Folder, &about); err != nil {
+	if err := unix.Lstat(path, &about); err != nil {
 		return err
 	}
 	if about.Uid != uint32(os.Geteuid()) || about.Mode != unix.S_IFDIR|0o700 {
@@ -307,12 +360,35 @@ func (h *home) read() error {
 	return nil
 }
 
-func (h *home) plantedFault(path string) {
+// planted is the fault that a test left at the path, or nothing.
+func planted(path string) string {
 	text, _ := os.ReadFile(path)
 	fault, once := strings.CutPrefix(strings.TrimSpace(string(text)), "once ")
-	if h.fault = fault; once {
+	if once {
 		_ = os.Remove(path)
 	}
+	return fault
+}
+
+// locks holds the folder as long as this process has the file, and fails
+// where another holds it.
+func locks(folder string) (*os.File, error) {
+	held, err := os.OpenFile(filepath.Join(folder, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(held.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, errors.Join(errors.New("another has its folder"), err, held.Close())
+	}
+	return held, nil
+}
+
+// counts is how often this was asked of the file at the path.
+func counts(path string) (int64, error) {
+	last, _ := os.ReadFile(path)
+	number, _ := strconv.ParseInt(string(last), 10, 64)
+	number++
+	return number, os.WriteFile(path, []byte(strconv.FormatInt(number, 10)), 0o600)
 }
 
 // barred is whether a home may not open whose restore bar says value, or nil
@@ -324,10 +400,10 @@ func letIn(uid, home int) bool { return uid == 0 || uid == home }
 
 // opens begins the home's next generation, one more than its last.
 func (h *home) opens() error {
-	counter := filepath.Join(h.told.Folder, "generation")
-	last, _ := os.ReadFile(counter)
-	h.generation, _ = strconv.ParseInt(string(last), 10, 64)
-	h.generation++
+	var err error
+	if h.generation, err = counts(filepath.Join(h.told.Folder, "generation")); err != nil {
+		return err
+	}
 	random, err := os.ReadFile("/proc/sys/kernel/random/uuid")
 	if err != nil {
 		return err
@@ -335,7 +411,7 @@ func (h *home) opens() error {
 	id := []byte(strings.TrimSpace(string(random)))
 	id[14] = '7'
 	h.activation = "act_" + string(id)
-	return os.WriteFile(counter, []byte(strconv.FormatInt(h.generation, 10)), 0o600)
+	return nil
 }
 
 // leaves starts a process that is there when the home is gone, and holds one
@@ -404,14 +480,7 @@ func (d *door) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		uid := -1
-		if raw, err := conn.(*net.UnixConn).SyscallConn(); err == nil {
-			_ = raw.Control(func(fd uintptr) {
-				if peer, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); err == nil {
-					uid = int(peer.Uid)
-				}
-			})
-		}
+		uid := peer(conn)
 		d.home.mu.Lock()
 		// Everybody it lets in is one peer.
 		held := letIn(uid, os.Geteuid()) && d.home.open < d.home.told.PeerConnections
@@ -425,6 +494,19 @@ func (d *door) Accept() (net.Conn, error) {
 			d.home.stir(func() { d.home.open-- })
 		})}, nil
 	}
+}
+
+// peer is the user at the other end of a Unix socket's connection, or -1.
+func peer(conn net.Conn) (uid int) {
+	uid = -1
+	if raw, err := conn.(*net.UnixConn).SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) {
+			if peer, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); err == nil {
+				uid = int(peer.Uid)
+			}
+		})
+	}
+	return uid
 }
 
 // guest is a connection that has its place until it is closed.
@@ -487,18 +569,27 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 	}
 	groups, _ := os.Getgroups()
 	session, _ := unix.Getsid(0)
-	status, _ := os.ReadFile("/proc/self/status")
-	about := map[string]string{}
-	for line := range strings.Lines(string(status)) {
-		name, value, _ := strings.Cut(line, ":")
-		about[name] = strings.TrimSpace(value)
+	var beside *Teller
+	if r.URL.Path == "/teller" {
+		beside, _ = asks(h.told.Teller, tellerWithin)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(Answer{
 		Home: h.told.HomeID, PID: os.Getpid(), Activation: h.activation, Generation: h.generation,
-		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: about,
+		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: status(), Teller: beside,
 		Method: r.Method, Host: r.Host, URI: r.RequestURI, Header: r.Header, Body: string(body),
 	})
+}
+
+// status is this process's /proc/self/status, by name.
+func status() map[string]string {
+	text, _ := os.ReadFile("/proc/self/status")
+	about := map[string]string{}
+	for line := range strings.Lines(string(text)) {
+		name, value, _ := strings.Cut(line, ":")
+		about[name] = strings.TrimSpace(value)
+	}
+	return about
 }
 
 // upgrade echoes until whoever is there says no more, and says then how much

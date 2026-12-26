@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+func (n node) teller(home hosttest.Home) fakehome.Teller {
+	n.T.Helper()
+	if is := n.ask(home.Host, "/teller").Teller; is != nil {
+		return *is
+	}
+	n.T.Fatalf("%s has no teller", home.Host)
+	return fakehome.Teller{}
+}
+
+func TestEveryOpenHomeHasATellerOfItsOwn(t *testing.T) {
+	t.Parallel()
+	n := start(t, 2, nil)
+	home, other := n.Homes[0], n.Homes[1]
+	is, others := n.teller(home), n.teller(other)
+	if is.PID == others.PID || is.Starts != 1 || others.Starts != 1 {
+		t.Errorf("they are %+v and %+v", is, others)
+	}
+	if is.Status["NoNewPrivs"] != "1" {
+		t.Error("it may gain a privilege")
+	}
+	was := n.ask(home.Host, "/")
+	if os.Geteuid() == 0 {
+		if row := n.Rows()[home.ID]; is.UID != row.UIDTeller || is.GID != row.UIDCyfrd || strings.Trim(is.Status["CapPrm"], "0") != "" {
+			t.Errorf("it is user %d of group %d, with %s", is.UID, is.GID, is.Status["CapPrm"])
+		}
+	}
+	if n.Grouped {
+		for pid, one := range map[int]struct{ name, memory string }{was.PID: {"cyfrd", "2147483648"}, is.PID: {"teller", "268435456"}} {
+			group, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+			path := strings.TrimPrefix(strings.TrimSpace(string(group)), "0::")
+			if err != nil || !strings.HasSuffix(path, "/homes/"+home.ID+"/"+one.name) {
+				t.Errorf("process %d is in %s, %v", pid, group, err)
+			}
+			if most, err := os.ReadFile("/sys/fs/cgroup" + path + "/memory.max"); err != nil || strings.TrimSpace(string(most)) != one.memory {
+				t.Errorf("%s may have %s bytes, %v", one.name, most, err)
+			}
+		}
+	}
+	if err := n.close(home); err != nil {
+		t.Error(err)
+	}
+	if !hosttest.Gone(is.PID) || !hosttest.Gone(was.PID) || hosttest.Gone(others.PID) {
+		t.Error("what is there is not what is to be")
+	}
+	if again := n.teller(home); again.Starts != 2 {
+		t.Errorf("it is there again as %+v", again)
+	}
+}
+
+func TestATellerThatEndsIsThereAgainBesideTheSameHome(t *testing.T) {
+	t.Parallel()
+	n := start(t, 2, nil)
+	for i, fault := range []string{"once stays 1500 0", "once stays 100 1"} { // idle, and faulty
+		home := n.Homes[i]
+		n.plantIn(home, "teller", fault, n.Rows()[home.ID].UIDTeller)
+		was := n.ask(home.Host, "/")
+		first := n.teller(home)
+		n.Eventually("there is another", func() bool { return n.teller(home).PID != first.PID })
+		if is := n.ask(home.Host, "/teller"); is.PID != was.PID || is.Teller.Starts != 2 {
+			t.Errorf("the home is %+v beside %+v", is, is.Teller)
+		}
+	}
+	if warned := strings.Count(n.Log.String(), "a teller is started again"); warned != 1 {
+		t.Errorf("%d of them are faults in\n%s", warned, n.Log)
+	}
+}
+
+func TestATellerThatRefusesIsItsOperatorsToSeeTo(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	n.plantIn(home, "teller", "once end 78 the keyring is of another home", n.Rows()[home.ID].UIDTeller)
+	if after := n.refused(home); after != 60 {
+		t.Errorf("told to come back after %d s", after)
+	}
+	if row := n.Rows()[home.ID]; row.State != store.Closed || !row.Reported {
+		t.Errorf("it is written down as %+v", row)
+	}
+	if log := n.Log.String(); !strings.Contains(log, `its teller ended with 78, and said \"faketeller: the keyring is of another home\"`) {
+		t.Errorf("its operator is told\n%s", log)
+	}
+	if err := n.Open(t.Context(), home.ID); err != nil {
+		t.Error(err)
+	}
+}
+
+// The link is the home's own to make, and in nobody's hands but whose it was
+// asked by.
+func TestASetupLinkIsMadeByTheHomeAndToldOnce(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	first := n.ask(home.Host, "/")
+	links := map[string]bool{}
+	for range 2 {
+		link, err := n.SetupLink(t.Context(), home.ID)
+		if err != nil || !strings.HasPrefix(link, "https://"+home.Host+"/") || links[link] {
+			t.Errorf("%q, %v", link, err)
+		}
+		links[link] = true
+	}
+	if !hosttest.Gone(first.PID) {
+		t.Error("the home was open meanwhile")
+	}
+	if again := n.ask(home.Host, "/"); again.Generation != 2 {
+		t.Errorf("it opened again as %+v", again)
+	}
+	for _, one := range []struct{ fault, says string }{
+		{"mumbles", "no link of its own"}, {"denies it has a person already", "it has a person already"},
+	} {
+		n.plant(home, one.fault)
+		if link, err := n.SetupLink(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), one.says) || strings.Contains(err.Error(), "something else") {
+			t.Errorf("%s: %q, %v", one.fault, link, err)
+		}
+	}
+	// One that does not end is ended with whoever asked.
+	n.plant(home, "stuck")
+	within, done := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer done()
+	if _, err := n.SetupLink(within, home.ID); err == nil {
+		t.Error("it answered")
+	}
+	n.unplant(home)
+	n.ask(home.Host, "/")
+	for _, secret := range append(slices.Collect(func(yield func(string) bool) {
+		for link := range links {
+			if !yield(link) {
+				return
+			}
+		}
+	}), "/setup", "a person already", "something else") {
+		if strings.Contains(n.Log.String(), secret) {
+			t.Errorf("%q is in\n%s", secret, n.Log)
+		}
+	}
+	err := filepath.WalkDir(n.Root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() || filepath.Base(path) == "fakehome" {
+			return err
+		}
+		text, err := os.ReadFile(path)
+		if strings.Contains(string(text), "/setup") {
+			t.Errorf("a link is in %s", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
+	t.Parallel()
+	n := start(t, 3, nil)
+	n.ask(n.Homes[0].Host, "/")
+	if err := n.Bar(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := n.Parts(t.Context())
+	if err != nil || len(parts) != 3 {
+		t.Fatalf("%v, %v", parts, err)
+	}
+	for _, home := range n.Homes {
+		n.refused(home)
+		part := homes.Part{ID: home.ID, Host: home.Host, Home: home.Folder + "/home", Teller: home.Folder + "/teller"}
+		if !slices.Contains(parts, part) {
+			t.Errorf("a snapshot is of %+v, and not of %+v", parts, part)
+		}
+	}
+	n.plant(n.Homes[2], "denies it is damaged")
+	declared, err := n.Unbar(t.Context(), n.Homes[0].ID, n.Homes[1].ID)
+	if err != nil || len(declared) != 2 || declared[0].Restore != "rst_1" {
+		t.Errorf("%v, %v", declared, err)
+	}
+	if _, err := n.Unbar(t.Context()); err == nil || !strings.Contains(err.Error(), "it is damaged") {
+		t.Errorf("the last was declared: %v", err)
+	}
+	n.refused(n.Homes[2])
+	n.ask(n.Homes[0].Host, "/")
+}
+
+func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
+	t.Parallel()
+	n := start(t, 2, nil)
+	home := n.Homes[0]
+	n.ask(home.Host, "/")
+	if err := n.Remove(t.Context(), home.ID); err == nil {
+		t.Error("it was removed while it was open")
+	}
+	if err := n.close(home); err != nil {
+		t.Error(err)
+	}
+	listed, err := n.List()
+	if err != nil || len(listed) != 2 || listed[0].Host != home.Host || listed[0].Bytes <= listed[1].Bytes {
+		t.Errorf("%+v, %v", listed, err)
+	}
+	if err := n.Remove(t.Context(), home.ID); err != nil {
+		t.Error(err)
+	}
+	if _, there := n.Rows()[home.ID]; there {
+		t.Error("it has a row")
+	}
+	if left, err := os.ReadDir(filepath.Join(n.Root, "homes")); err != nil || len(left) != 1 {
+		t.Errorf("there is %v, %v", left, err)
+	}
+	if got, _, err := n.Ask("GET", home.Host, "/", nil); err != nil || got.StatusCode != 421 {
+		t.Errorf("its name is answered with %v, %v", got, err)
+	}
+}
+
+// What an earlier node left has as long as it is given to end by itself, and
+// is killed then. That is before the next node opens anything.
+func TestANodeThatStartsEndsWhatIsLeftOfAHome(t *testing.T) {
+	t.Parallel()
+	const within = 700 * time.Millisecond
+	n := start(t, 2, func(_ *homes.Config, h *homes.Host) { h.DrainWithin = within })
+	if !n.Grouped {
+		t.Skip("no process has a group here to be found by")
+	}
+	home := n.Homes[0]
+	n.Halt()
+	groups := hosttest.Groups(t)
+	folder, err := groups.Group(home.ID, "cyfrd").Make(homes.HomeLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+	left := exec.Command("/bin/sleep", "60")
+	left.SysProcAttr = &syscall.SysProcAttr{Setsid: true, UseCgroupFD: true, CgroupFD: int(folder.Fd())}
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan time.Time, 1)
+	began := time.Now()
+	go func() {
+		_ = left.Wait()
+		ended <- time.Now()
+	}()
+	n.Again(nil)
+	if took := time.Since(began); took < within {
+		t.Errorf("it began after %s", took)
+	}
+	if after := (<-ended).Sub(began); after < within {
+		t.Errorf("it was killed after %s", after)
+	}
+}
