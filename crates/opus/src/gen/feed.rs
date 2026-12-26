@@ -145,7 +145,7 @@ pub mod feed {
         pub feed: ::prima::StandingId,
         pub label: String,
         pub name: String,
-        pub result: String,
+        pub result: ::prima::json::Document,
         pub revision: u64,
     }
     ::prima::object_only!(Value);
@@ -160,7 +160,7 @@ pub mod feed {
             ::prima::op::check_written("feed", &self.feed, 40, 40)?;
             ::prima::op::check_text("label", &self.label, 1, 120)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
-            ::prima::op::check_text("result", &self.result, 1, 65536)?;
+            ::prima::op::check_document("result", &self.result, 65552)?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),

@@ -31,7 +31,7 @@ pub mod toolserver {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ToolserverCallAnswer {
         #[serde(rename = "returned")]
-        Returned { content: String, failed: bool },
+        Returned { content: String, cut: bool, failed: bool },
     }
     ::prima::object_only!(ToolserverCallAnswer);
     impl ::std::fmt::Debug for ToolserverCallAnswer {
@@ -55,7 +55,7 @@ pub mod toolserver {
             kernel_only: false,
             requestable: false,
             fresh: None,
-            replay: ::prima::op::Replay::Never,
+            replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             cli: true,
@@ -74,6 +74,7 @@ pub mod toolserver {
             None
         }
     }
+    impl ::prima::op::Keyed for ToolserverCall {}
     /// Connect a server whose tools your Aqua and your reagents may use.
     pub struct ToolserverCreate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -126,7 +127,7 @@ pub mod toolserver {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -134,8 +135,8 @@ pub mod toolserver {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
+            cli: false,
+            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "server",
                 kind: "toolserver",
@@ -215,7 +216,7 @@ pub mod toolserver {
             None
         }
     }
-    /// The tool servers you connected, or what one of them offers.
+    /// The tool servers you connected, what one of them offers, or one of its tools.
     pub struct ToolserverList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -232,6 +233,12 @@ pub mod toolserver {
             skip_serializing_if = "Option::is_none"
         )]
         pub server: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub tool: Option<String>,
     }
     ::prima::object_only!(ToolserverListArgs);
     impl ::std::fmt::Debug for ToolserverListArgs {
@@ -247,6 +254,9 @@ pub mod toolserver {
             if let Some(value) = &self.server {
                 ::prima::op::check_text("server", value, 1, 40)?;
             }
+            if let Some(value) = &self.tool {
+                ::prima::op::check_text("tool", value, 1, 200)?;
+            }
             Ok(())
         }
     }
@@ -255,6 +265,17 @@ pub mod toolserver {
     pub enum ToolserverListAnswer {
         #[serde(rename = "servers")]
         Servers { servers: Vec<Server> },
+        #[serde(rename = "tool")]
+        Tool {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            description: Option<String>,
+            input_schema: ::prima::json::Document,
+            tool: String,
+        },
         #[serde(rename = "tools")]
         Tools {
             #[serde(
@@ -263,7 +284,7 @@ pub mod toolserver {
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<String>,
-            tools: Vec<Tool>,
+            tools: Vec<Offered>,
         },
     }
     ::prima::object_only!(ToolserverListAnswer);
@@ -290,7 +311,7 @@ pub mod toolserver {
             cli: true,
             mcp: true,
             resource: None,
-            labels: &[("after", "After"), ("server", "Server")],
+            labels: &[("after", "After"), ("server", "Server"), ("tool", "Tool")],
             title: "Tool servers",
             sentence: None,
         };
@@ -359,7 +380,7 @@ pub mod toolserver {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -367,8 +388,8 @@ pub mod toolserver {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
+            cli: false,
+            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "server",
                 kind: "toolserver",
@@ -498,6 +519,32 @@ pub mod toolserver {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Offered {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub description: Option<String>,
+        pub tool: String,
+    }
+    ::prima::object_only!(Offered);
+    impl ::std::fmt::Debug for Offered {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Offered")
+        }
+    }
+    impl ::prima::op::Bounded for Offered {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.description {
+                ::prima::op::check_text("description", value, 0, 512)?;
+            }
+            ::prima::op::check_text("tool", &self.tool, 1, 200)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ServerReached {
         #[serde(rename = "url")]
         Url(String),
@@ -580,40 +627,20 @@ pub mod toolserver {
             Ok(())
         }
     }
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Tool {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub description: Option<String>,
-        pub input_schema: ::prima::json::Document,
-        pub tool: String,
-    }
-    ::prima::object_only!(Tool);
-    impl ::std::fmt::Debug for Tool {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Tool")
-        }
-    }
-    impl ::prima::op::Bounded for Tool {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.description {
-                ::prima::op::check_text("description", value, 0, 2048)?;
-            }
-            ::prima::op::check_document("input_schema", &self.input_schema, 65536)?;
-            ::prima::op::check_text("tool", &self.tool, 1, 200)?;
-            Ok(())
-        }
-    }
     /// What answers for `toolserver`. `cyfrd` binds each method to its name.
     pub trait ToolserverHandlers: Send + Sync + 'static {
         /// Use a tool of a server you connected.
         fn call(
             &self,
             call: ::sanctum::Admitted<ToolserverCall>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ToolserverCallAnswer, ::prima::Refusal>,
+        >;
+        /// What `call` answered the same call before, from the caller's own rows.
+        fn call_repeat(
+            &self,
+            call: ::sanctum::Repeat<ToolserverCall>,
         ) -> ::prima::task::BoxFuture<
             '_,
             Result<ToolserverCallAnswer, ::prima::Refusal>,
@@ -642,7 +669,7 @@ pub mod toolserver {
             '_,
             Result<ToolserverDeleteAnswer, ::prima::Refusal>,
         >;
-        /// The tool servers you connected, or what one of them offers.
+        /// The tool servers you connected, what one of them offers, or one of its tools.
         fn list(
             &self,
             call: ::sanctum::Admitted<ToolserverList>,

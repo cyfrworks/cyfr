@@ -10,15 +10,24 @@ pub(super) mod toolserver {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::opus::ops::ToolserverHandlers> = owners.opus.clone();
         table
-            .operation::<
+            .keyed::<
                 ::opus::ops::ToolserverCall,
-            >({
-                let owner = owner.clone();
-                move |call| {
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.call(call).await })
-                }
-            });
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.call(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.call_repeat(call).await })
+                    }
+                },
+            );
         table
             .keyed::<
                 ::opus::ops::ToolserverCreate,

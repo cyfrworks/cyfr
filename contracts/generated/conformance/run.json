@@ -708,7 +708,7 @@
     "run.events": {
       "items": {
         "least": {
-          "said": "aa"
+          "said": {}
         },
         "most": {
           "state": {

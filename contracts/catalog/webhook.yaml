@@ -11,7 +11,7 @@ operations:
     summary: Let another service start something by sending to an address of its own.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     fresh: credential_issuance
     kernel_only: false
@@ -19,8 +19,8 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
+    cli: false
+    mcp: false
     args:
       type: object
       additionalProperties: false

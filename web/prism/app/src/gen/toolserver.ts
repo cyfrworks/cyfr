@@ -9,7 +9,7 @@ export interface ToolserverCallArgs {
   server: Name;
   tool: ToolName;
 }
-export type ToolserverCallAnswer = { returned: { content: string; failed: boolean } };
+export type ToolserverCallAnswer = { returned: { content: string; cut: boolean; failed: boolean } };
 
 /** Connect a server whose tools your Aqua and your reagents may use. */
 export interface ToolserverCreateArgs {
@@ -25,12 +25,13 @@ export interface ToolserverDeleteArgs {
 }
 export type ToolserverDeleteAnswer = { deleted: { server: Name } };
 
-/** The tool servers you connected, or what one of them offers. */
+/** The tool servers you connected, what one of them offers, or one of its tools. */
 export interface ToolserverListArgs {
   after?: ToolName;
   server?: Name;
+  tool?: ToolName;
 }
-export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tools: { next?: ToolName; tools: Array<Tool> } };
+export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { next?: ToolName; tools: Array<Offered> } };
 
 /** Change how a tool server of yours is reached, or what it may offer. */
 export interface ToolserverUpdateArgs {
@@ -63,6 +64,11 @@ export interface Kept {
 
 export type Name = string;
 
+export interface Offered {
+  description?: string;
+  tool: ToolName;
+}
+
 export type Patterns = Array<ToolName>;
 
 export type Revision = number;
@@ -74,12 +80,6 @@ export interface Server {
   server: Name;
   state: "unasked" | "connected" | "failing";
   tools: number;
-}
-
-export interface Tool {
-  description?: string;
-  input_schema: Record<string, unknown>;
-  tool: ToolName;
 }
 
 export type ToolName = string;
@@ -97,7 +97,7 @@ export interface Streams {
 
 export const operations = {
   "toolserver.call": {
-    "replay": "never",
+    "replay": "keyed",
     "words": {
       "labels": {
         "arguments": "With",
@@ -133,7 +133,8 @@ export const operations = {
     "words": {
       "labels": {
         "after": "After",
-        "server": "Server"
+        "server": "Server",
+        "tool": "Tool"
       },
       "title": "Tool servers"
     }

@@ -10,45 +10,27 @@ package ops
 // ToolserverCall: Use a tool of a server you connected.
 const ToolserverCall = "toolserver.call"
 
-// ToolserverCreate: Connect a server whose tools your Aqua and your reagents may use.
-const ToolserverCreate = "toolserver.create"
-
 // ToolserverDelete: Disconnect a tool server.
 const ToolserverDelete = "toolserver.delete"
 
-// ToolserverList: The tool servers you connected, or what one of them offers.
+// ToolserverList: The tool servers you connected, what one of them offers, or one of its tools.
 const ToolserverList = "toolserver.list"
-
-// ToolserverUpdate: Change how a tool server of yours is reached, or what it may offer.
-const ToolserverUpdate = "toolserver.update"
 
 func init() {
 	add(
-		ToolserverCall, "Use this tool", "Use a tool of a server you connected.", "never", "",
+		ToolserverCall, "Use this tool", "Use a tool of a server you connected.", "keyed", "",
 		argument("arguments", "json", true, "With"),
 		argument("server", "text", true, "Server"),
 		argument("tool", "text", true, "Tool"),
-	)
-	add(
-		ToolserverCreate, "Connect this server", "Connect a server whose tools your Aqua and your reagents may use.", "keyed", "",
-		argument("at", "json", true, "At"),
-		argument("server", "text", true, "Called"),
-		argument("tools", "list", false, "Tools"),
 	)
 	add(
 		ToolserverDelete, "Disconnect this server", "Disconnect a tool server.", "safe", "server",
 		argument("server", "text", true, "Server"),
 	)
 	add(
-		ToolserverList, "Tool servers", "The tool servers you connected, or what one of them offers.", "safe", "",
+		ToolserverList, "Tool servers", "The tool servers you connected, what one of them offers, or one of its tools.", "safe", "",
 		argument("after", "text", false, "After"),
 		argument("server", "text", false, "Server"),
-	)
-	add(
-		ToolserverUpdate, "Change this server", "Change how a tool server of yours is reached, or what it may offer.", "keyed", "",
-		argument("at", "json", true, "At"),
-		argument("seen", "integer", true, "Changed from"),
-		argument("server", "text", true, "Called"),
-		argument("tools", "list", false, "Tools"),
+		argument("tool", "text", false, "Tool"),
 	)
 }

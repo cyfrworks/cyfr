@@ -9,7 +9,7 @@ operations:
     summary: Connect a server whose tools your Aqua and your reagents may use.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     fresh: program_definition
     kernel_only: false
@@ -17,8 +17,8 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
+    cli: false
+    mcp: false
     resource: { arg: server, kind: toolserver }
     args:
       type: object
@@ -43,7 +43,7 @@ operations:
     summary: Change how a tool server of yours is reached, or what it may offer.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     fresh: program_definition
     kernel_only: false
@@ -51,8 +51,8 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
+    cli: false
+    mcp: false
     resource: { arg: server, kind: toolserver }
     args:
       type: object
@@ -72,7 +72,7 @@ operations:
       labels: { server: Called, seen: Changed from, at: At, tools: Tools }
 
   toolserver.list:
-    summary: The tool servers you connected, or what one of them offers.
+    summary: The tool servers you connected, what one of them offers, or one of its tools.
     effect: read
     planes: [external, turn]
     caller: any
@@ -90,6 +90,8 @@ operations:
       properties:
         # The tools of this one.
         server: { $ref: "#/$defs/Name" }
+        # That one of them, with what it takes.
+        tool: { $ref: "#/$defs/ToolName" }
         # Those after the tool of this name.
         after: { $ref: "#/$defs/ToolName" }
     answers:
@@ -109,12 +111,20 @@ operations:
         properties:
           tools:
             type: array
-            maxItems: 16
-            items: { $ref: "#/$defs/Tool" }
+            maxItems: 64
+            items: { $ref: "#/$defs/Offered" }
           next: { $ref: "#/$defs/ToolName" }
+      tool:
+        type: object
+        additionalProperties: false
+        required: [tool, input_schema]
+        properties:
+          tool: { $ref: "#/$defs/ToolName" }
+          description: { type: string, maxLength: 8192 }
+          input_schema: { x-document: { maxBytes: 65536 } }
     words:
       title: Tool servers
-      labels: { server: Server, after: After }
+      labels: { server: Server, tool: Tool, after: After }
 
   toolserver.delete:
     summary: Disconnect a tool server.
@@ -147,8 +157,8 @@ operations:
       title: Disconnect this server
       labels: { server: Server }
 
-  # What came of one whose answer was lost is not known, and it is not
-  # called again.
+  # One whose answer was lost is not called again: asked for once more under
+  # its key, it is answered that what came of it is not known.
   toolserver.call:
     summary: Use a tool of a server you connected.
     effect: external
@@ -157,7 +167,7 @@ operations:
     scope: athanor
     kernel_only: false
     requestable: false
-    replay: never
+    replay: keyed
     reduces_authority: false
     recorded: true
     cli: true
@@ -173,14 +183,16 @@ operations:
         # As the tool's own schema has them.
         arguments: { x-document: { maxBytes: 262144 } }
     answers:
-      # What the tool answered, as JSON. It may say that it failed.
+      # What the tool answered, as JSON. It may say that it failed. An answer
+      # longer than this holds is cut, and says so.
       returned:
         type: object
         additionalProperties: false
-        required: [content, failed]
+        required: [content, failed, cut]
         properties:
-          content: { type: string, minLength: 1, maxLength: 262144 }
+          content: { type: string, minLength: 1, maxLength: 131072 }
           failed: { type: boolean }
+          cut: { type: boolean }
     words:
       title: Use this tool
       labels: { server: Server, tool: Tool, arguments: With }
@@ -259,12 +271,11 @@ $defs:
       reason: { type: string, minLength: 1, maxLength: 1024 }
       # How many it offers, of those it may.
       tools: { type: integer, minimum: 0, maximum: 1000 }
-  Tool:
+  Offered:
     type: object
     additionalProperties: false
-    required: [tool, input_schema]
+    required: [tool]
     properties:
       tool: { $ref: "#/$defs/ToolName" }
-      # As its server wrote it.
-      description: { type: string, maxLength: 2048 }
-      input_schema: { x-document: { maxBytes: 65536 } }
+      # As its server wrote it, as far as it is one line of a list.
+      description: { type: string, maxLength: 512 }

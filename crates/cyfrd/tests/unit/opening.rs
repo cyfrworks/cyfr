@@ -20,8 +20,7 @@ fn every_record_has_a_consumer_and_every_consumer_a_record() {
         "compendium.entry.activated has no consumer",
         "compendium.entry.removed has no consumer",
         "compendium.build.ended has no consumer",
-        "compendium.purge waits for sanctum.athanor.purging, which nobody emits",
-        "compendium.purge waits for sanctum.shared_thread.purging, which nobody emits",
+        "opus.run.ended has no consumer",
     ];
     assert_eq!(arca::unheard(DOMAINS), apart);
 }

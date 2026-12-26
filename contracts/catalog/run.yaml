@@ -243,11 +243,11 @@ $defs:
       key: { type: string, minLength: 1, maxLength: 200 }
   RunEvent:
     oneOf:
-      # A JSON object of its own, as text.
+      # An object of its own.
       - type: object
         additionalProperties: false
         required: [said]
-        properties: { said: { type: string, minLength: 2, maxLength: 65536 } }
+        properties: { said: { x-document: { maxBytes: 65536 } } }
       - type: object
         additionalProperties: false
         required: [state]

@@ -29,7 +29,7 @@ export interface Value {
   feed: StandingId;
   label: string;
   name: Name;
-  result: string;
+  result: Record<string, unknown>;
   revision: number;
 }
 

@@ -57,7 +57,7 @@ export interface Run {
   state: State;
 }
 
-export type RunEvent = { said: string } | { state: Stands };
+export type RunEvent = { said: Record<string, unknown> } | { state: Stands };
 
 export type RunId = string;
 

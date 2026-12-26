@@ -464,7 +464,7 @@ pub mod run {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RunEvent {
         #[serde(rename = "said")]
-        Said(String),
+        Said(::prima::json::Document),
         #[serde(rename = "state")]
         State(Stands),
     }
@@ -478,7 +478,7 @@ pub mod run {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Said(held) => {
-                    ::prima::op::check_text("said", held, 2, 65536)?;
+                    ::prima::op::check_document("said", held, 65536)?;
                 }
                 Self::State(held) => {
                     ::prima::op::Bounded::check(held)?;

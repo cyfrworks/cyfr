@@ -44,9 +44,12 @@
                 "additionalProperties": false,
                 "properties": {
                   "content": {
-                    "maxLength": 262144,
+                    "maxLength": 131072,
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "cut": {
+                    "type": "boolean"
                   },
                   "failed": {
                     "type": "boolean"
@@ -54,6 +57,7 @@
                 },
                 "required": [
                   "content",
+                  "cut",
                   "failed"
                 ],
                 "type": "object"
@@ -68,142 +72,6 @@
         "type": "object"
       },
       "title": "Use this tool"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Connect a server whose tools your Aqua and your reagents may use.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "at": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "url": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "attached": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "entry": {
-                            "maxLength": 40,
-                            "minLength": 40,
-                            "type": "string"
-                          },
-                          "header": {
-                            "maxLength": 64,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "template": {
-                            "maxLength": 200,
-                            "minLength": 2,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "entry",
-                          "header"
-                        ],
-                        "type": "object"
-                      },
-                      "url": {
-                        "maxLength": 512,
-                        "minLength": 9,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "url"
-                    ],
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "url"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "program": {
-                    "maxLength": 40,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "program"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          "server": {
-            "maxLength": 40,
-            "minLength": 1,
-            "type": "string"
-          },
-          "tools": {
-            "items": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            "maxItems": 24,
-            "minItems": 1,
-            "type": "array"
-          }
-        },
-        "required": [
-          "at",
-          "server"
-        ],
-        "type": "object"
-      },
-      "name": "toolserver.create",
-      "outputSchema": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "created": {
-                "additionalProperties": false,
-                "properties": {
-                  "revision": {
-                    "maximum": 9007199254740991,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "server": {
-                    "maxLength": 40,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "revision",
-                  "server"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "created"
-            ],
-            "type": "object"
-          }
-        ],
-        "type": "object"
-      },
-      "title": "Connect this server"
     },
     {
       "annotations": {
@@ -265,7 +133,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "The tool servers you connected, or what one of them offers.",
+      "description": "The tool servers you connected, what one of them offers, or one of its tools.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -276,6 +144,11 @@
           },
           "server": {
             "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tool": {
+            "maxLength": 200,
             "minLength": 1,
             "type": "string"
           }
@@ -385,6 +258,38 @@
           {
             "additionalProperties": false,
             "properties": {
+              "tool": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "maxLength": 8192,
+                    "minLength": 0,
+                    "type": "string"
+                  },
+                  "input_schema": {
+                    "type": "object"
+                  },
+                  "tool": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "input_schema",
+                  "tool"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "tools": {
                 "additionalProperties": false,
                 "properties": {
@@ -398,12 +303,9 @@
                       "additionalProperties": false,
                       "properties": {
                         "description": {
-                          "maxLength": 2048,
+                          "maxLength": 512,
                           "minLength": 0,
                           "type": "string"
-                        },
-                        "input_schema": {
-                          "type": "object"
                         },
                         "tool": {
                           "maxLength": 200,
@@ -412,12 +314,11 @@
                         }
                       },
                       "required": [
-                        "input_schema",
                         "tool"
                       ],
                       "type": "object"
                     },
-                    "maxItems": 16,
+                    "maxItems": 64,
                     "minItems": 0,
                     "type": "array"
                   }
@@ -437,148 +338,6 @@
         "type": "object"
       },
       "title": "Tool servers"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Change how a tool server of yours is reached, or what it may offer.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "at": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "url": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "attached": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "entry": {
-                            "maxLength": 40,
-                            "minLength": 40,
-                            "type": "string"
-                          },
-                          "header": {
-                            "maxLength": 64,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "template": {
-                            "maxLength": 200,
-                            "minLength": 2,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "entry",
-                          "header"
-                        ],
-                        "type": "object"
-                      },
-                      "url": {
-                        "maxLength": 512,
-                        "minLength": 9,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "url"
-                    ],
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "url"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "program": {
-                    "maxLength": 40,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "program"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          "seen": {
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "server": {
-            "maxLength": 40,
-            "minLength": 1,
-            "type": "string"
-          },
-          "tools": {
-            "items": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            "maxItems": 24,
-            "minItems": 1,
-            "type": "array"
-          }
-        },
-        "required": [
-          "at",
-          "seen",
-          "server"
-        ],
-        "type": "object"
-      },
-      "name": "toolserver.update",
-      "outputSchema": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "updated": {
-                "additionalProperties": false,
-                "properties": {
-                  "revision": {
-                    "maximum": 9007199254740991,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "server": {
-                    "maxLength": 40,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "revision",
-                  "server"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "updated"
-            ],
-            "type": "object"
-          }
-        ],
-        "type": "object"
-      },
-      "title": "Change this server"
     }
   ]
 }

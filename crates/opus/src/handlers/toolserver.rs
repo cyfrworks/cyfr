@@ -68,4 +68,12 @@ impl ToolserverHandlers for Opus {
         let _ = call;
         todo!()
     }
+
+    fn call_repeat(
+        &self,
+        call: Repeat<ToolserverCall>,
+    ) -> BoxFuture<'_, Result<ToolserverCallAnswer, Refusal>> {
+        let _ = call;
+        todo!()
+    }
 }

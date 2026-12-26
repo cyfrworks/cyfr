@@ -175,7 +175,7 @@ export const operations = {
     }
   },
   "program.session": {
-    "replay": "never",
+    "replay": "keyed",
     "words": {
       "labels": {
         "act": "Do",

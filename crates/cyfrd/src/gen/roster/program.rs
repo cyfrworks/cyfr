@@ -49,15 +49,24 @@ pub(super) mod program {
                 }
             });
         table
-            .operation::<
+            .keyed::<
                 ::opus::ops::ProgramSession,
-            >({
-                let owner = owner.clone();
-                move |call| {
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.session(call).await })
-                }
-            });
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.session(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.session_repeat(call).await })
+                    }
+                },
+            );
         table
             .keyed::<
                 ::opus::ops::ProgramUpdate,

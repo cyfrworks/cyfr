@@ -71,7 +71,7 @@ pub mod program {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -79,8 +79,8 @@ pub mod program {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
+            cli: false,
+            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -272,7 +272,7 @@ pub mod program {
             kernel_only: false,
             requestable: false,
             fresh: None,
-            replay: ::prima::op::Replay::Never,
+            replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             cli: true,
@@ -291,6 +291,7 @@ pub mod program {
             None
         }
     }
+    impl ::prima::op::Keyed for ProgramSession {}
     /// Change what a program of yours runs and what it is given.
     pub struct ProgramUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -364,7 +365,7 @@ pub mod program {
             owner: "opus",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Any,
+            caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -372,8 +373,8 @@ pub mod program {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
+            cli: false,
+            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -661,7 +662,7 @@ pub mod program {
                 1,
                 9007199254740991,
             )?;
-            ::prima::op::check_len("sessions", self.sessions.len(), 0, 16)?;
+            ::prima::op::check_len("sessions", self.sessions.len(), 0, 4)?;
             for item in &self.sessions {
                 ::prima::op::Bounded::check(item)?;
             }
@@ -736,7 +737,7 @@ pub mod program {
                 9007199254740991,
             )?;
             if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 1024)?;
+                ::prima::op::check_text("reason", value, 1, 256)?;
             }
             ::prima::op::check_text("session", &self.session, 1, 64)?;
             Ok(())
@@ -898,7 +899,7 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Base64(held) => {
-                    ::prima::op::check_text("base64", held, 4, 87384)?;
+                    ::prima::op::check_text("base64", held, 4, 42668)?;
                 }
                 Self::Missed(held) => {
                     ::prima::op::check_integer(
@@ -941,6 +942,14 @@ pub mod program {
         fn session(
             &self,
             call: ::sanctum::Admitted<ProgramSession>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ProgramSessionAnswer, ::prima::Refusal>,
+        >;
+        /// What `session` answered the same call before, from the caller's own rows.
+        fn session_repeat(
+            &self,
+            call: ::sanctum::Repeat<ProgramSession>,
         ) -> ::prima::task::BoxFuture<
             '_,
             Result<ProgramSessionAnswer, ::prima::Refusal>,

@@ -38,7 +38,7 @@ use crate::tables::{
 };
 
 /// A row that does not read as what was written there.
-const CORRUPT: StoreError = StoreError::Corrupt {
+pub(crate) const CORRUPT: StoreError = StoreError::Corrupt {
     statement: "opus_runs",
 };
 

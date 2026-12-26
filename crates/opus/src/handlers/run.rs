@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use arca::ReadTx;
-use prima::json;
+use prima::json::{self, Document, Value};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
@@ -44,6 +44,12 @@ fn piece(text: &str, from: Option<u64>) -> Result<(String, Option<u64>), Refusal
     let end = text.floor_char_boundary(from.saturating_add(PIECE_BYTES));
     let held = text.get(from..end).ok_or(NO_PIECE)?;
     Ok((held.to_owned(), (end < text.len()).then_some(end as u64)))
+}
+
+/// What a run said, as the object it is.
+fn document(event: &Value) -> Result<Document, Refusal> {
+    let read = Document::parse(&json::write(event));
+    Ok(read.map_err(|_| rows::CORRUPT)?)
 }
 
 impl From<Origin> for run::RunOrigin {
@@ -218,17 +224,17 @@ impl RunHandlers for Opus {
                     rows::run(&rows, run)?.ok_or(runs::NOT_FOUND)?;
                     let told = rows::told_of(&rows, run, after, AT_ONCE)?;
                     let more = told.len() as u64 == AT_ONCE;
-                    let events = told.into_iter().map(|rows::ToldOf(seq, told)| Event {
-                        seq,
-                        data: match told {
-                            Told::Said(event) => run::RunEvent::Said(json::write(&event)),
+                    let events = told.into_iter().map(|rows::ToldOf(seq, told)| {
+                        let data = match told {
+                            Told::Said(event) => run::RunEvent::Said(document(&event)?),
                             Told::State(state, card) => run::RunEvent::State(run::Stands {
                                 state: state_of(state),
                                 card,
                             }),
-                        },
+                        };
+                        Ok(Event { seq, data })
                     });
-                    let events: Vec<_> = events.collect();
+                    let events = events.collect::<Result<Vec<_>, Refusal>>()?;
                     let upto = events.last().map_or(after, |last| last.seq);
                     Ok(Look { events, upto, more })
                 };

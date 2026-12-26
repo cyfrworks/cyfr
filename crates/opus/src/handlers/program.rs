@@ -77,4 +77,12 @@ impl ProgramHandlers for Opus {
         let _ = (grant, after);
         todo!()
     }
+
+    fn session_repeat(
+        &self,
+        call: Repeat<ProgramSession>,
+    ) -> BoxFuture<'_, Result<ProgramSessionAnswer, Refusal>> {
+        let _ = call;
+        todo!()
+    }
 }

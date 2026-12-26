@@ -1693,23 +1693,18 @@
                           [
                             {
                               "opened_at": 9007199254740991,
-                              "reason": {
-                                "$repeat": [
-                                  "a",
-                                  1024
-                                ]
-                              },
+                              "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                               "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                               "state": "ended"
                             }
                           ],
-                          16
+                          4
                         ]
                       },
                       "way": "browser"
                     }
                   ],
-                  64
+                  32
                 ]
               }
             }

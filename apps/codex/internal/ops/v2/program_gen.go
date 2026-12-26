@@ -7,9 +7,6 @@
 
 package ops
 
-// ProgramCreate: Add a program that runs for you, apart from this CYFR.
-const ProgramCreate = "program.create"
-
 // ProgramDelete: Remove a program, with the folder it kept.
 const ProgramDelete = "program.delete"
 
@@ -19,19 +16,7 @@ const ProgramList = "program.list"
 // ProgramSession: Open a program's terminal, type there, or close it.
 const ProgramSession = "program.session"
 
-// ProgramUpdate: Change what a program of yours runs and what it is given.
-const ProgramUpdate = "program.update"
-
 func init() {
-	add(
-		ProgramCreate, "Add this program", "Add a program that runs for you, apart from this CYFR.", "keyed", "",
-		argument("command", "text", true, "Command"),
-		argument("environment", "list", false, "Environment"),
-		argument("folder", "json", true, "Folder"),
-		argument("hosts", "list", false, "May reach"),
-		argument("program", "text", true, "Called"),
-		argument("way", "choice", true, "Used as", "terminal", "mcp", "brain", "browser"),
-	)
 	add(
 		ProgramDelete, "Remove this program", "Remove a program, with the folder it kept.", "safe", "program",
 		argument("program", "text", true, "Program"),
@@ -40,17 +25,8 @@ func init() {
 		ProgramList, "Your programs", "Your programs, and the sessions they have open.", "safe", "",
 	)
 	add(
-		ProgramSession, "Program", "Open a program's terminal, type there, or close it.", "never", "",
+		ProgramSession, "Program", "Open a program's terminal, type there, or close it.", "keyed", "",
 		argument("act", "json", true, "Do"),
 		argument("program", "text", true, "Program"),
-	)
-	add(
-		ProgramUpdate, "Change this program", "Change what a program of yours runs and what it is given.", "keyed", "",
-		argument("command", "text", true, "Command"),
-		argument("environment", "list", false, "Environment"),
-		argument("folder", "json", true, "Folder"),
-		argument("hosts", "list", false, "May reach"),
-		argument("program", "text", true, "Called"),
-		argument("seen", "integer", true, "Changed from"),
 	)
 }

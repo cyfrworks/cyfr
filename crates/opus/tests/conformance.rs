@@ -401,17 +401,26 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
         let name = decl.name.to_string();
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
-        // Every one is a person's own, in a shell and to an agent too.
-        assert!(decl.cli && decl.mcp, "{name}");
+        // Every one is offered in a shell and to an agent too, but what is
+        // signed for: that is its person's own call, and no key's.
+        let signed = decl.fresh.is_some();
+        assert_eq!((decl.cli, decl.mcp), (!signed, !signed), "{name}");
         assert!(!decl.kernel_only && !decl.requestable, "{name}");
-        assert_eq!(decl.caller, CallerClass::Any, "{name}");
+        let class = if signed {
+            CallerClass::Person
+        } else {
+            CallerClass::Any
+        };
+        assert_eq!(decl.caller, class, "{name}");
         assert!(!tables().administers(&name), "{name}");
         // A chat starts none of them by name, and a key each whose effect it
         // was made with.
         let may = |standing, effects: &[Effect]| tables().may_call(standing, effects, decl);
         let chats = tables().effects(StandingKind::Channel);
         assert!(!may(StandingKind::Channel, &chats), "{name}");
-        assert!(may(StandingKind::Key, &[decl.effect]), "{name}");
+        if !signed {
+            assert!(may(StandingKind::Key, &[decl.effect]), "{name}");
+        }
         assert!(!may(StandingKind::Key, &[]), "{name}");
     }
     assert_eq!(
@@ -472,9 +481,21 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
         named(&|decl| decl.effect == Effect::External),
         these(&["toolserver.call"])
     );
-    // What is not known to have been done is never done again by itself.
+    // What may not be done twice is held to its key.
     assert_eq!(
-        named(&|decl| decl.replay == Replay::Never),
-        these(&["program.session", "toolserver.call"])
+        named(&|decl| decl.replay == Replay::Keyed),
+        these(&[
+            "file.offer",
+            "program.create",
+            "program.session",
+            "program.update",
+            "run.start",
+            "schedule.set",
+            "toolserver.call",
+            "toolserver.create",
+            "toolserver.update",
+            "webhook.create",
+        ])
     );
+    assert_eq!(named(&|decl| decl.replay == Replay::Never), these(&[]));
 }
