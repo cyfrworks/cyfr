@@ -8,13 +8,15 @@
 
 #[path = "toolservers/accounts.rs"]
 mod accounts;
+#[path = "toolservers/allowed.rs"]
+mod allowed;
 #[path = "toolservers/answers.rs"]
 mod answers;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
@@ -45,10 +47,15 @@ use crate::support::{SERVICE, public, root, signed_in, signs};
 
 const HOST: &str = "tools.example";
 const URL: &str = "https://tools.example/mcp";
+/// Where no service is.
+const NOWHERE: &str = "http://127.0.0.1:1";
 
 /// The attempts Opus holds open, its own askings among them, and those a
 /// test does.
-struct Open(Fences);
+struct Open(Fences, Steps);
+
+/// The step each turn is at, in a home whose Gate decides by its own rows.
+type Steps = Arc<Mutex<BTreeMap<TurnId, Generation>>>;
 
 impl ExecutionFences for Open {
     fn holds(
@@ -58,7 +65,7 @@ impl ExecutionFences for Open {
     ) -> Result<bool, Refusal> {
         let opus = match execution {
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt)?,
-            Execution::Turn { .. } => false,
+            Execution::Turn { turn, fence } => self.1.lock().unwrap().get(&turn) == Some(&fence),
         };
         Ok(opus || self.0.holds(rows, execution)?)
     }
@@ -67,6 +74,7 @@ impl ExecutionFences for Open {
 /// A home whose people connect servers.
 struct Home {
     sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     /// The teller, and what each server it is sent to answers.
     custody: FakeCustody,
@@ -75,6 +83,7 @@ struct Home {
     rights: Rights,
     decisions: Decisions,
     fences: Fences,
+    steps: Steps,
     clock: arca::testkit::Clock,
     tasks: Arc<Inline>,
     me: PersonId,
@@ -137,7 +146,7 @@ impl Home {
             signatures,
             rights,
             decisions,
-            ..Self::of(hosts, egress, FakeCustody::custody, |parts| {
+            ..Self::of(NOWHERE, hosts, egress, FakeCustody::custody, |parts| {
                 gate.sanctum(parts)
             })
         };
@@ -148,12 +157,17 @@ impl Home {
     /// One whose Gate decides as a home's does, by its own rows, and its
     /// person's browser.
     async fn live() -> (Self, Caller) {
+        Self::live_at(NOWHERE).await
+    }
+
+    /// The same, whose worker service is at `worker`.
+    async fn live_at(worker: &str) -> (Self, Caller) {
         let gate = |parts| LiveGate.sanctum(parts);
         // What the teller is asked of is what the home's rows keep.
         // Where accounts are renewed is found once a test lets it be.
         let hosts = hosts().at(accounts::PROVIDER, public());
         let hosts = hosts.holding(accounts::PROVIDER);
-        let mut home = Self::of(hosts, listed(&[]), FakeCustody::unkept, gate);
+        let mut home = Self::of(worker, hosts, listed(&[]), FakeCustody::unkept, gate);
         let (browser, me, _) = signed_in(&home.sanctum).await;
         home.me = me;
         let key = entry(1, true, only(HOST, None));
@@ -162,6 +176,7 @@ impl Home {
     }
 
     fn of(
+        worker: &str,
         hosts: Hosts,
         egress: EgressPolicy,
         client: impl FnOnce(&FakeCustody) -> Custody,
@@ -169,28 +184,30 @@ impl Home {
     ) -> Self {
         let (clock, tasks) = (arca::testkit::clock(), Arc::new(Inline::default()));
         let (custody, fences) = (FakeCustody::default(), Fences::default());
+        let steps = Steps::default();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             custody: client(&custody),
-            fences: Arc::new(Open(fences.clone())),
+            entries: Arc::new(compendium::ports::Facts),
+            fences: Arc::new(Open(fences.clone(), steps.clone())),
             tools: Arc::new(opus::ports::ToolTable),
             directory: Arc::new(Directory::holding(&[&alice()])),
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
         let sanctum = Arc::new(gate(parts));
-        let compendium = Compendium::new(
+        let compendium = Arc::new(Compendium::new(
             sanctum.clone(),
             Arc::new(FakeBuilds::default()),
             Arc::new(NoQuota),
             Vec::new(),
-        );
+        ));
         let endpoint = LocusEndpoint {
-            worker: "http://127.0.0.1:1".to_owned(),
+            worker: worker.to_owned(),
             service: SERVICE.to_owned(),
-            host_api: "http://127.0.0.1:1".to_owned(),
+            host_api: NOWHERE.to_owned(),
             root: root(),
             builds: None,
             egress,
@@ -198,16 +215,18 @@ impl Home {
         };
         let opus = hosts
             .clone()
-            .opus(sanctum.clone(), Arc::new(compendium), endpoint);
+            .opus(sanctum.clone(), compendium.clone(), endpoint);
         Self {
             opus: Arc::new(opus),
             sanctum,
+            compendium,
             custody,
             hosts,
             signatures: Signatures::default(),
             rights: Rights::default(),
             decisions: Decisions::default(),
             fences,
+            steps,
             clock,
             tasks,
             me: people().seated[0],
@@ -1155,34 +1174,33 @@ async fn a_server_that_was_changed_while_it_was_asked_is_told_apart() {
 // --- Using a tool ---
 
 #[tokio::test]
-async fn a_tool_is_used_once_by_a_person_a_run_and_a_turn() {
+async fn a_tool_is_used_once_by_a_person_and_a_turn() {
     let home = Home::with(json!([tool("get")])).await;
-    let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
-    let first = Generation::FIRST;
-    home.fences.open(
-        home.me,
-        Execution::Run {
-            run,
-            attempt: first,
-        },
-    );
+    let (turn, first) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
     home.fences
         .open(home.me, Execution::Turn { turn, fence: first });
+    let declared = home.declared(home.me, "github", "get").await.unwrap();
     let callers = [
         person(home.me),
-        Caller::Run(RunClaim::new(run, first, home.me, None)),
         Caller::Turn(TurnClaim::new(turn, first, home.me, None)),
     ];
     for (n, caller) in callers.iter().enumerate() {
         let (key, before) = (format!("call-{n}"), home.sent().len());
         home.answers(json!({ "content": [{ "type": "text", "text": "two" }] }));
-        let call = uses(Some(&key), "get", json!({ "repo": "cyfr" }));
+        let args = json!({
+            "server": "github", "tool": "get", "arguments": { "repo": "cyfr" },
+            "declared": declared.digest.to_string(),
+        });
+        let call = raw(Some(&key), &args);
         let used = home.call(caller, call.clone()).await.unwrap();
         let ToolserverCallAnswer::Returned {
             content,
             cut,
             failed,
-        } = serde_json::from_value(used).unwrap();
+        } = serde_json::from_value(used).unwrap()
+        else {
+            panic!("nobody is asked here");
+        };
         assert_eq!(content, r#"{"content":[{"text":"two","type":"text"}]}"#);
         assert!(!cut && !failed);
         // It is done once. What it said was given once and is kept nowhere.

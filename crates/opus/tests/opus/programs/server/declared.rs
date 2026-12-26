@@ -149,6 +149,10 @@ async fn a_program_that_is_another_is_asked_again_by_itself() {
     assert_eq!(home.mine().await, ("unasked".to_owned(), 0));
     home.asks_what_is_due().await;
     assert_eq!(home.mine().await, ("failing".to_owned(), 0));
+    // There is one of the name again, and it is asked at once.
+    home.creates(&server()).await.unwrap();
+    home.asks_what_is_due().await;
+    assert_eq!(home.mine().await, ("connected".to_owned(), 1));
 }
 
 /// An update that leaves the definition as it was changes nothing of what a

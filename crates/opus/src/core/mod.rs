@@ -4,6 +4,7 @@
 //! The rules of Opus that need nothing but their arguments: no row, no
 //! clock, no connection and nothing to wait for.
 
+pub(crate) mod asking;
 pub(crate) mod budget;
 pub(crate) mod credential;
 pub(crate) mod egress;

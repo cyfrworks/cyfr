@@ -25,6 +25,11 @@ const MAX_KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most tools one server offers.
 const MAX_TOOLS: usize = 1_000;
 
+/// How much one piece of what a tool is called with holds on a card, and how
+/// many of them it shows.
+const PIECE_CHARS: usize = 512;
+const PIECES: usize = 4;
+
 /// How long after it answered a server is asked again, and for how long
 /// after it was last used.
 const EVERY_MS: u64 = 30 * 60 * 1_000;
@@ -342,6 +347,36 @@ pub(crate) fn taken<'v>(
     Ok(kept)
 }
 
+/// Of exactly one use of `tool` of `server`: of the declaration it has now,
+/// and of all it is called with, in whatever order that is written.
+pub(crate) fn use_of(server: &str, tool: &Declared, arguments: &Value) -> Digest {
+    let used = object([
+        ("what", "toolserver.call".into()),
+        ("server", server.into()),
+        ("tool", tool.tool.as_str().into()),
+        ("declared", tool.digest.to_string().as_str().into()),
+        ("arguments", in_order(arguments)),
+    ]);
+    Digest::of(json::write(&used).as_bytes())
+}
+
+/// What a person is shown of `arguments`, in pieces, and how many characters
+/// there are past them. What nobody would see in it is spelled out.
+pub(crate) fn shown(arguments: &Value) -> (Vec<String>, usize) {
+    let mut text = String::new();
+    for c in json::write(arguments).chars() {
+        if is_unseen(c) {
+            text.extend(c.escape_unicode());
+        } else {
+            text.push(c);
+        }
+    }
+    let mut left = text.chars();
+    let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
+    let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
+    (pieces.collect(), left.count())
+}
+
 /// Of a whole list: of every declaration in it.
 pub(crate) fn digest_of(tools: &[Declared]) -> Digest {
     let digests: Vec<String> = tools.iter().map(|tool| tool.digest.to_string()).collect();
@@ -371,6 +406,27 @@ mod tests {
 
     fn value(text: &str) -> Value {
         json::read(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_use_is_of_all_that_is_sent_and_of_nothing_else() {
+        let declared = |tool: &str, reached: &str| {
+            Declared::read(&object([("name", tool.into())]), None, reached).unwrap()
+        };
+        let (get, arguments) = (declared("get", "here"), value(r#"{"a":1,"b":[2,3]}"#));
+        let one = use_of("github", &get, &arguments);
+        // However it is written.
+        let same = value(r#"{ "b": [2, 3], "a": 1 }"#);
+        assert_eq!(use_of("github", &get, &same), one);
+        for other in [
+            use_of("gitlab", &get, &arguments),
+            use_of("github", &declared("put", "here"), &arguments),
+            use_of("github", &declared("get", "there"), &arguments),
+            use_of("github", &get, &value(r#"{"a":1,"b":[3,2]}"#)),
+            use_of("github", &get, &value(r#"{"a":1}"#)),
+        ] {
+            assert_ne!(other, one);
+        }
     }
 
     #[test]

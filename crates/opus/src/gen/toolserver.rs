@@ -39,6 +39,8 @@ pub mod toolserver {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ToolserverCallAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "returned")]
         Returned { content: String, cut: bool, failed: bool },
     }
