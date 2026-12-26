@@ -497,6 +497,32 @@ pub mod program {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Ended {
+        pub opened_at: u64,
+        pub reason: String,
+        pub session: String,
+    }
+    ::prima::object_only!(Ended);
+    impl ::std::fmt::Debug for Ended {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Ended")
+        }
+    }
+    impl ::prima::op::Bounded for Ended {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "opened_at",
+                i128::from(self.opened_at),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_text("reason", &self.reason, 1, 128)?;
+            ::prima::op::check_text("session", &self.session, 1, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct FolderScratch {}
     ::prima::object_only!(FolderScratch);
     impl ::std::fmt::Debug for FolderScratch {
@@ -629,6 +655,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Program {
         pub command: String,
+        pub ended: Vec<Ended>,
         pub environment: Vec<String>,
         pub folder: Folder,
         pub hosts: Vec<String>,
@@ -646,6 +673,10 @@ pub mod program {
     impl ::prima::op::Bounded for Program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
+            ::prima::op::check_len("ended", self.ended.len(), 0, 4)?;
+            for item in &self.ended {
+                ::prima::op::Bounded::check(item)?;
+            }
             ::prima::op::check_len("environment", self.environment.len(), 0, 14)?;
             for item in &self.environment {
                 ::prima::op::check_text("environment", item, 1, 64)?;
@@ -662,7 +693,7 @@ pub mod program {
                 1,
                 9007199254740991,
             )?;
-            ::prima::op::check_len("sessions", self.sessions.len(), 0, 20)?;
+            ::prima::op::check_len("sessions", self.sessions.len(), 0, 16)?;
             for item in &self.sessions {
                 ::prima::op::Bounded::check(item)?;
             }
@@ -705,20 +736,12 @@ pub mod program {
         Opening,
         #[serde(rename = "open")]
         Open,
-        #[serde(rename = "ended")]
-        Ended,
     }
     ::prima::name_only!(SessionState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Session {
         pub opened_at: u64,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub reason: Option<String>,
         pub session: String,
         pub state: SessionState,
     }
@@ -736,9 +759,6 @@ pub mod program {
                 0,
                 9007199254740991,
             )?;
-            if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 256)?;
-            }
             ::prima::op::check_text("session", &self.session, 1, 64)?;
             Ok(())
         }

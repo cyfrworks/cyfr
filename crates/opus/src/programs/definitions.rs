@@ -215,18 +215,15 @@ impl Programs<'_> {
         Ok(made(&changed))
     }
 
-    /// The programs of `rows`, each with every session it has open and the
-    /// last of those that ended.
+    /// The programs of `rows`, each with every session of it that goes on and
+    /// the last few that ended.
     pub(crate) fn listed(rows: &impl ScopedRead) -> Result<Vec<program::Program>, Refusal> {
         let programs = rows::programs(rows)?.into_iter().take(MAX_PROGRAMS);
         let listed = programs.map(|it| {
-            let mut over = 0;
-            let mut sessions = rows::sessions_of(rows, &it.server)?;
-            sessions.retain(|session| {
-                over += usize::from(session.state == State::Ended);
-                session.state != State::Ended || over <= MAX_OVER
-            });
-            let sessions = sessions.into_iter().map(program::Session::from);
+            let sessions = rows::sessions_of(rows, &it.server)?.into_iter();
+            let (over, open): (Vec<_>, Vec<_>) =
+                sessions.partition(|session| session.state == State::Ended);
+            let over = over.into_iter().take(MAX_OVER);
             let environment = it.definition.environment.into_iter();
             Ok(program::Program {
                 program: it.name,
@@ -236,7 +233,8 @@ impl Programs<'_> {
                 folder: it.definition.folder,
                 environment: environment.map(|variable| variable.name).collect(),
                 hosts: it.definition.hosts.unwrap_or_default(),
-                sessions: sessions.collect(),
+                sessions: open.into_iter().map(program::Session::from).collect(),
+                ended: over.map(program::Ended::from).collect(),
             })
         });
         listed.collect()
@@ -289,13 +287,23 @@ impl From<Session> for program::Session {
     fn from(session: Session) -> Self {
         Self {
             session: session.id.to_string(),
-            state: match session.state {
-                State::Opening => SessionState::Opening,
-                State::Open => SessionState::Open,
-                State::Ended => SessionState::Ended,
+            state: if session.state == State::Opening {
+                SessionState::Opening
+            } else {
+                SessionState::Open
             },
             opened_at: session.opened_at,
-            reason: session.reason.map(|over| over.says().into_owned()),
+        }
+    }
+}
+
+impl From<Session> for program::Ended {
+    fn from(session: Session) -> Self {
+        let over = session.reason.unwrap_or(Over::CLOSED);
+        Self {
+            session: session.id.to_string(),
+            opened_at: session.opened_at,
+            reason: over.says().into_owned(),
         }
     }
 }

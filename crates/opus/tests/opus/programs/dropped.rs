@@ -38,10 +38,8 @@ pub(super) async fn stops<T>(work: impl Future<Output = T>, waits: usize) -> Opt
 impl Home {
     async fn sessions_open(&self) -> usize {
         let listed = self.lists().await;
-        let sessions = listed
-            .iter()
-            .flat_map(|it| it["sessions"].as_array().unwrap());
-        sessions.filter(|it| it["state"] != "ended").count()
+        let open = listed.iter().map(|it| it["sessions"].as_array().unwrap());
+        open.map(Vec::len).sum()
     }
 
     /// Waits until as many sessions are open as are said, and as many

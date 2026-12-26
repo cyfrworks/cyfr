@@ -386,7 +386,7 @@ mod tests {
             assert_eq!(read, over);
             assert_ne!(over.says(), "It ended.", "{over:?}");
             // What its rows and a listing have room for.
-            assert!(over.word().len() <= 64 && over.says().len() <= 256);
+            assert!(over.word().len() <= 64 && over.says().len() <= 128);
         }
         assert_eq!(Over::exited(None).says(), "It ended.");
         assert_eq!(Over::exited(Some(0)).says(), "It ended.");

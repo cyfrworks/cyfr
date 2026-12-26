@@ -64,6 +64,18 @@ use serde_json::{Value, json};
 use self::teller::Teller;
 use crate::support::{SERVICE, root, signed_in, signs};
 
+/// How the last session opened of `program` stands, as it is listed.
+fn stands(program: &Value) -> (String, Option<String>) {
+    let said = |it: &Value, name: &str| it[name].as_str().map(str::to_owned);
+    let named = |it: &Value| said(it, "session");
+    let (open, ended) = (&program["sessions"][0], &program["ended"][0]);
+    if named(open) > named(ended) {
+        (said(open, "state").unwrap(), None)
+    } else {
+        ("ended".to_owned(), said(ended, "reason"))
+    }
+}
+
 /// The turns a test does, each at the fence it is open at.
 #[derive(Clone, Default)]
 struct Turns(Arc<Mutex<BTreeMap<TurnId, Generation>>>);
@@ -309,10 +321,7 @@ impl Home {
     /// How the last session opened of the first program stands: its state and
     /// why it ended.
     async fn stands(&self) -> (String, Option<String>) {
-        let listed = self.lists().await;
-        let last = &listed[0]["sessions"][0];
-        let reason = last["reason"].as_str().map(str::to_owned);
-        (last["state"].as_str().unwrap().to_owned(), reason)
+        stands(&self.lists().await[0])
     }
 
     async fn acts(&self, raw: RawCall) -> Result<Value, GateRejection> {

@@ -294,7 +294,7 @@ $defs:
   Program:
     type: object
     additionalProperties: false
-    required: [program, way, revision, command, folder, environment, hosts, sessions]
+    required: [program, way, revision, command, folder, environment, hosts, sessions, ended]
     properties:
       program: { $ref: "#/$defs/Name" }
       way: { $ref: "#/$defs/Way" }
@@ -307,20 +307,32 @@ $defs:
         maxItems: 14
         items: { type: string, minLength: 1, maxLength: 64 }
       hosts: { $ref: "#/$defs/Hosts" }
-      # Each that is open, and the last few that ended.
+      # Each that goes on, the last opened first.
       sessions:
         type: array
-        maxItems: 20
+        maxItems: 16
         items: { $ref: "#/$defs/Session" }
+      # The last few that ended.
+      ended:
+        type: array
+        maxItems: 4
+        items: { $ref: "#/$defs/Ended" }
   Session:
     type: object
     additionalProperties: false
     required: [session, state, opened_at]
     properties:
       session: { $ref: "#/$defs/SessionName" }
-      state: { type: string, enum: [opening, open, ended] }
+      state: { type: string, enum: [opening, open] }
       opened_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      reason: { type: string, minLength: 1, maxLength: 256 }
+  Ended:
+    type: object
+    additionalProperties: false
+    required: [session, opened_at, reason]
+    properties:
+      session: { $ref: "#/$defs/SessionName" }
+      opened_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      reason: { type: string, minLength: 1, maxLength: 128 }
   Act:
     oneOf:
       - type: object

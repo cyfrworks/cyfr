@@ -40,7 +40,7 @@ async fn a_program_is_added_listed_changed_and_removed() {
         json!({
             "program": "github", "way": "mcp", "revision": 1, "command": "run --token $TOKEN",
             "folder": { "scratch": {} }, "environment": ["TOKEN", "TZ"],
-            "hosts": ["api.github.com"], "sessions": [],
+            "hosts": ["api.github.com"], "sessions": [], "ended": [],
         })
     );
     assert_eq!(shell_["program"], "shell");
@@ -415,6 +415,7 @@ async fn a_program_whose_credential_ended_is_not_run() {
     let no = home.opens("github").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
     // Nothing was begun of it.
-    assert_eq!(home.lists().await[0]["sessions"], json!([]));
+    let listed = &home.lists().await[0];
+    assert_eq!([&listed["sessions"], &listed["ended"]], [&json!([]); 2]);
     assert!(home.backends.running().is_empty());
 }

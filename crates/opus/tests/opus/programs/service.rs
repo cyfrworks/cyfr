@@ -262,8 +262,8 @@ async fn a_session_ends_with_the_standing_that_started_it() {
     assert_eq!(over.reason, "What opened this may act here no more.");
     let listed = home.lists().await;
     let of = |name: &str| listed.iter().find(|it| it["program"] == name).unwrap();
-    assert_eq!(of("thinker")["sessions"][0]["state"], "ended");
-    assert_eq!(of("shell")["sessions"][0]["state"], "open");
+    assert_eq!(stands(of("thinker")).0, "ended");
+    assert_eq!(stands(of("shell")).0, "open");
     let _speaks = home.runs("opus.programs");
     home.backends.until_running(1).await;
     assert!(home.types("shell", own, "ls").await.is_ok());

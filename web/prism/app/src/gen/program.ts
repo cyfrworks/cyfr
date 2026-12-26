@@ -58,6 +58,12 @@ export type Columns = number;
 
 export type Command = string;
 
+export interface Ended {
+  opened_at: number;
+  reason: string;
+  session: SessionName;
+}
+
 export type EntryId = string;
 
 export type Environment = Array<Variable>;
@@ -82,6 +88,7 @@ export interface Open {
 
 export interface Program {
   command: Command;
+  ended: Array<Ended>;
   environment: Array<string>;
   folder: Folder;
   hosts: Hosts;
@@ -103,9 +110,8 @@ export type Rows = number;
 
 export interface Session {
   opened_at: number;
-  reason?: string;
   session: SessionName;
-  state: "opening" | "open" | "ended";
+  state: "opening" | "open";
 }
 
 export type SessionName = string;
