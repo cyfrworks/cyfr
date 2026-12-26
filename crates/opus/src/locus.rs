@@ -5,8 +5,16 @@
 //! asks of its worker service, and how its runners' calls are read and
 //! answered.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "no program session is run yet"))]
+pub(crate) mod brain;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no person's browser is driven yet")
+)]
+pub(crate) mod browser;
 pub(crate) mod host;
 pub(crate) mod http;
+mod members;
 
 use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};

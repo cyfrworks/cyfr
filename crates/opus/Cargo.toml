@@ -32,5 +32,6 @@ arca = { workspace = true, features = ["testkit"] }
 getrandom.workspace = true
 opus = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
 static_assertions.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "test-util"] }
