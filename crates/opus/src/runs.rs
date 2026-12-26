@@ -1367,10 +1367,18 @@ mod tests {
         }
     }
 
+    /// Every kill the service was asked for since the test last looked.
+    fn killed(service: &Service) -> Vec<String> {
+        let asked = service.asked().into_iter();
+        let kills = asked.filter(|asked| asked[0] == "kill");
+        kills.map(|asked| asked[2].clone()).collect()
+    }
+
     /// A run whose kill the service says nothing to, while it says its start
     /// and ends the others, keeps no other waiting: the round ends at it, and
     /// the next begins after it. It is asked for again once the rest were.
-    async fn the_next_is_ended_past_a_kill_that_is(unanswered: Kill) {
+    #[tokio::test]
+    async fn a_run_whose_kill_is_cut_off_keeps_no_other_waiting() {
         let service = Service::serve().await;
         let (opus, _clock) = opened(&service.url);
         let store = opus.sanctum.store().clone();
@@ -1382,12 +1390,7 @@ mod tests {
         opus.settle().await.unwrap();
         assert_eq!(owed(&store).await, runs);
         let of = |run: RunId| execution_id(store.home(), run);
-        service.sticks_at(&of(runs[0]), unanswered);
-        let killed = |service: &Service| -> Vec<String> {
-            let asked = service.asked().into_iter();
-            let kills = asked.filter(|asked| asked[0] == "kill");
-            kills.map(|asked| asked[2].clone()).collect()
-        };
+        service.sticks_at(&of(runs[0]), Kill::Drops);
 
         let mut unreached = None;
         tend(&opus, &mut unreached).await;
@@ -1413,14 +1416,27 @@ mod tests {
         assert_eq!((owed(&store).await, unreached), (vec![], None));
     }
 
-    #[tokio::test]
-    async fn a_run_whose_kill_is_cut_off_keeps_no_other_waiting() {
-        the_next_is_ended_past_a_kill_that_is(Kill::Drops).await;
-    }
-
-    /// Each kill it is left to wait for takes the five seconds a kill has.
+    /// A kill that is never answered is let go of after the five seconds one
+    /// has, and is one that was cut off.
     #[tokio::test]
     async fn a_run_whose_kill_is_never_answered_keeps_no_other_waiting() {
-        the_next_is_ended_past_a_kill_that_is(Kill::Stalls).await;
+        let service = Service::serve().await;
+        let (opus, _clock) = opened(&service.url);
+        let store = opus.sanctum.store().clone();
+        let both = [left_open(&store, 1).await, left_open(&store, 2).await];
+        opus.settle().await.unwrap();
+        let of = |run: RunId| execution_id(store.home(), run);
+        service.sticks_at(&of(both[0]), Kill::Stalls);
+        let mut unreached = None;
+        tend(&opus, &mut unreached).await;
+        assert_eq!(killed(&service), [of(both[0])]);
+        assert_eq!(
+            (owed(&store).await, unreached),
+            (both.to_vec(), Some(both[0]))
+        );
+        service.sticks_at(&of(both[0]), Kill::Done);
+        tend(&opus, &mut unreached).await;
+        assert_eq!(killed(&service), [of(both[1]), of(both[0])]);
+        assert_eq!((owed(&store).await, unreached), (vec![], None));
     }
 }
