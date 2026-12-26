@@ -152,6 +152,13 @@ fn a_change_keeps_to_its_owners_rows_whatever_its_pieces_say() {
             },
             "its owner's column",
         ),
+        (
+            Shape::Insert {
+                table,
+                columns: &["SCOPE_ID", "seq", "body"],
+            },
+            "its owner's column",
+        ),
         // Tables that are not its own.
         (
             Shape::Insert {
@@ -244,6 +251,9 @@ fn a_table_is_made_as_its_scope_asks() {
     let whole = "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
                  PRIMARY KEY (scope_id, n)) STRICT";
     assert_eq!(made(whole, ROWS), None);
+    let refuses = "CREATE TABLE made_rows (scope_id TEXT NOT NULL PRIMARY KEY, -- replace\n\
+                   n INTEGER UNIQUE ON CONFLICT ABORT) STRICT";
+    assert_eq!(made(refuses, ROWS), None);
     for (sql, tables, why) in [
         (whole, &[] as &[_], "made_: made_rows is declared by nobody"),
         ("", ROWS, "made_rows: no migration makes it"),
@@ -267,6 +277,18 @@ fn a_table_is_made_as_its_scope_asks() {
             "CREATE TABLE made_rows (scope_id INTEGER PRIMARY KEY) STRICT",
             ROWS,
             "its scope_id is not TEXT",
+        ),
+        (
+            "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+             PRIMARY KEY (scope_id, n), UNIQUE (n) ON CONFLICT REPLACE) STRICT",
+            ROWS,
+            "made_rows: a row of it takes the place of another",
+        ),
+        (
+            "CREATE TABLE made_rows (scope_id TEXT NOT NULL PRIMARY KEY, \
+             n INTEGER UNIQUE on /* a word between */ conflict replace) STRICT",
+            ROWS,
+            "made_rows: a row of it takes the place of another",
         ),
         (
             "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, up INTEGER, \
@@ -591,6 +613,8 @@ fn nothing_else_of_a_domain_below_is_read() {
         // SQLite says nothing of what these match.
         "SELECT h.n FROM own_high_rows h JOIN own_low_rows l USING (n, hidden)",
         "SELECT count(*) FROM own_high_rows NATURAL JOIN own_low_rows",
+        "SELECT h.n FROM own_high_rows h JOIN own_low_rows l \u{feff}USING (n, hidden)",
+        "SELECT count(*) FROM own_high_rows \u{feff}NATURAL JOIN own_low_rows",
         // A table that exports nothing, and tables of no tenant.
         "SELECT k.n FROM own_low_kept k",
         "SELECT count(*) FROM own_low_kept",
@@ -680,6 +704,39 @@ async fn a_purge_deletes_rows_that_refer_to_their_own_primary_key() {
         cap = back;
         assert_eq!((rows, purged == arca::Purged::Done), (left, left == 0));
     }
+}
+
+/// Two rows that refer to each other are never such that no other refers to
+/// one. What cannot be deleted is not said to be gone.
+#[tokio::test]
+async fn a_purge_that_leaves_a_ring_of_rows_is_not_done() {
+    let opening = home(&testkit::clock()).await;
+    let cap = opening.cap;
+    let purged = opening.store.write(Lane::Control, move |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        let rows = tx.athanor(&grant);
+        let answers = |seq, answers| {
+            let row = [
+                ("seq", Value::Integer(seq)),
+                ("answers", answers),
+                ("body", Value::Text("a note")),
+            ];
+            rows.run(ADD, row)
+        };
+        answers(1, Value::Null)?;
+        answers(2, Value::Integer(1))?;
+        answers(3, Value::Integer(2))?;
+        let gone = PurgeCap::mint(&cap, tx, athanor_scope());
+        let purge = tx.purge(&gone);
+        let turned = [("seq", Value::Integer(1)), ("answers", Value::Integer(2))];
+        rows.run(ANSWER, turned)?;
+        // The one outside the ring goes, and there may be more after it.
+        let first = purge.rows::<NoteTables>(1);
+        Ok::<_, StoreError>((first, purge.rows::<NoteTables>(10), notes(&rows)?))
+    });
+    let (first, then, left) = purged.await.unwrap();
+    assert_eq!(first, Ok(arca::Purged::More));
+    assert_eq!((then, left), (Err(StoreError::Internal), vec![1, 2]));
 }
 
 /// A column the collector asks what refers to a blob. One it could not ask

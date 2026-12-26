@@ -16,7 +16,7 @@ use crate::document;
 use crate::http::{Failed, Head, Said, Sending, Upload};
 use crate::log::Entry;
 use crate::request::{self, Carries, Ready};
-use crate::teller::{Ended, Teller};
+use crate::teller::{Ended, Sent, Teller};
 use crate::wire::{Home, Turn};
 
 /// A request to send, as its job says it.
@@ -63,6 +63,7 @@ impl Teller {
         home: &mut Home,
         job: Send,
         entry: &mut Entry,
+        sent: &Sent,
     ) -> Result<(), Ended> {
         let (ready, mask) = self.ready(&job)?;
         let upload = Upload::default();
@@ -73,7 +74,7 @@ impl Teller {
             mask: &mask,
             tls: self.policy.tls(),
             response_bytes: job.limits.response_bytes,
-            admitted: || self.admits(job.held.binding.home, job.generation),
+            goes_out: || self.goes_out(job.held.binding.home, job.generation, sent),
         }
         .run(tell);
         tokio::pin!(upstream);

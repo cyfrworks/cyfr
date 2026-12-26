@@ -108,6 +108,10 @@ enum Part {
 /// heads and control frames that came while its beginning was looked at.
 const MAX_WAITING: usize = 256 * 1024;
 
+/// The most runs that wait: far past the control frames any platform sends
+/// in the time a message takes. A run of a byte is noted in many times that.
+const MAX_RUNS: usize = 4 * 1024;
+
 /// What a message or a control frame says, looked through as it comes.
 struct Look<'a> {
     stream: Stream<'a>,
@@ -159,7 +163,7 @@ pub(crate) struct Guard<'a> {
     message: Look<'a>,
     control: Look<'a>,
     /// The bytes that wait, and what each run of them is part of.
-    waiting: Vec<u8>,
+    waiting: VecDeque<u8>,
     runs: VecDeque<(Part, usize)>,
 }
 
@@ -181,7 +185,7 @@ impl<'a> Guard<'a> {
             first: 0,
             message: Look::new(mask),
             control: Look::new(mask),
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
             runs: VecDeque::new(),
         }
     }
@@ -218,7 +222,7 @@ impl<'a> Guard<'a> {
             self.wait(part, piece);
         }
         let cleared = self.cleared();
-        if self.waiting.len() > MAX_WAITING {
+        if self.waiting.len() > MAX_WAITING || self.runs.len() > MAX_RUNS {
             return Err(TellerRefusal::TooLarge);
         }
         Ok(cleared)
@@ -277,6 +281,8 @@ impl<'a> Guard<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     const TOKEN: &str = "MTk4.Cl2FMQ.token";
@@ -448,6 +454,50 @@ mod tests {
             .take_while(|it| *it == Ok(vec![]));
         assert_eq!(passed.count(), MAX_WAITING / pings.len());
         assert_eq!(guard.push(&pings), Err(TellerRefusal::TooLarge));
+    }
+
+    /// Nor in how many parts it is: a frame of a byte waits as one byte,
+    /// and is noted in many more.
+    #[test]
+    fn what_waits_is_bounded_in_its_parts_too() {
+        let mask = Forms::of_credentials(&[TOKEN]);
+        let mut guard = Guard::new(&mask);
+        guard.push(&frame(0x01, &TOKEN.as_bytes()[..3])).unwrap();
+        let ping = frame(0x89, &[0]);
+        let passed = (0..MAX_RUNS)
+            .map(|_| guard.push(&ping))
+            .take_while(|it| *it == Ok(vec![]));
+        // The message's head and its text, and two for each.
+        assert_eq!(passed.count(), (MAX_RUNS - 2) / 2);
+        assert!(guard.waiting.len() < MAX_WAITING / 8);
+        // Parts that need not wait are as many as they come.
+        let mut guard = Guard::new(&mask);
+        let pings = ping.repeat(2 * MAX_RUNS);
+        assert!(guard.push(&pings) == Ok(pings));
+    }
+
+    /// A message that goes on beginning the token, a byte at a time, takes no
+    /// longer by the byte where the token is a thousand times longer: what
+    /// waits is not gone through again.
+    #[test]
+    fn a_beginning_that_waits_costs_nothing_by_its_length() {
+        const BYTES: usize = 50_000;
+        let took = |bytes: usize| {
+            let mask = Forms::of_credentials(&[&format!("{}b", "a".repeat(bytes))]);
+            let mut guard = Guard::new(&mask);
+            let message = frame(0x81, &[b'a'; BYTES]);
+            let (head, said) = message.split_at(message.len() - BYTES);
+            guard.push(head).unwrap();
+            let began = Instant::now();
+            let passed = said.chunks(1).map(|byte| guard.push(byte).unwrap().len());
+            // All but the end of it, which its own last byte lets go of.
+            assert_eq!(passed.sum::<usize>(), BYTES);
+            began.elapsed()
+        };
+        // The least of some, since the machine has others to run.
+        let least = |bytes| (0..5).map(|_| took(bytes)).min().unwrap();
+        let (short, long) = (least(8), least(8_000));
+        assert!(long < 20 * short, "{long:?} for {short:?}");
     }
 
     #[test]

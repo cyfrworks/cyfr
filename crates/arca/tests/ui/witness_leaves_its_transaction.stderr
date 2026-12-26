@@ -1,0 +1,12 @@
+error: lifetime may not live long enough
+ --> tests/ui/witness_leaves_its_transaction.rs:9:53
+  |
+9 |     let write = store.write(Lane::Normal, move |tx| Ok::<_, StoreError>(enter(tx)));
+  |                                                 --- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+  |                                                 | |
+  |                                                 | return type of closure is Result<AthanorGrant<'2>, StoreError>
+  |                                                 has type `&WriteTx<'1>`
+  |
+  = note: requirement occurs because of the type `AthanorGrant<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `AthanorGrant<'x>` is invariant over the parameter `'x`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

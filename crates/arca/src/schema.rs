@@ -25,6 +25,10 @@ pub(crate) const ARCA_MIGRATIONS: &[Migration] = &[
         name: "0002_blobs",
         sql: include_str!("schema/0002_blobs.sql"),
     },
+    Migration {
+        name: "0003_outbox_age",
+        sql: include_str!("schema/0003_outbox_age.sql"),
+    },
 ];
 /// The tables they make.
 pub(crate) const ARCA_TABLES: &[&str] = &[
@@ -365,6 +369,14 @@ fn check_table(
     let columns = columns(db, table.name).map_err(|why| why.to_string())?;
     let own = owner(table.scope);
     if let Some(owner) = own {
+        let made = "SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?";
+        let made = db.row(made, [table.name], |row| row.get::<_, String>(0));
+        let made = made.map_err(|why| why.to_string())?.unwrap_or_default();
+        // A key may be of every tenant's rows, and a row that meets another at
+        // one would delete it, whoever's it is.
+        if sql::replaces(&made)? {
+            return Err("a row of it takes the place of another (ON CONFLICT REPLACE)".to_owned());
+        }
         let first = columns.iter().find(|column| column.key == 1);
         if first.is_none_or(|first| first.name != owner) {
             return Err(format!("its primary key does not begin with {owner}"));

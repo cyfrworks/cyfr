@@ -194,8 +194,8 @@ pub(crate) struct Sending<'a, F> {
     pub(crate) tls: Arc<ClientConfig>,
     pub(crate) response_bytes: u64,
     /// Asked once the connection is made, before a byte of the request goes
-    /// out: whether the opening that asked is still served.
-    pub(crate) admitted: F,
+    /// out: whether it does. Once this says so, some of it may have.
+    pub(crate) goes_out: F,
 }
 
 impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
@@ -228,7 +228,7 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
         )]
         let mut driver = JoinSet::new();
         driver.spawn(connection);
-        (self.admitted)()?;
+        (self.goes_out)()?;
 
         let response = sender
             .send_request(request(self.ready, self.upload.body()))
@@ -293,7 +293,7 @@ pub(crate) async fn fetch(
     body: Zeroizing<Vec<u8>>,
     tls: &Arc<ClientConfig>,
     most: usize,
-    admitted: impl Fn() -> Result<(), TellerRefusal>,
+    goes_out: impl Fn() -> Result<(), TellerRefusal>,
 ) -> Result<(StatusCode, Secret<Vec<u8>>), Failed> {
     let stream = connect(&ready, tls).await?;
     let (mut sender, connection) = http1::handshake(Io(stream))
@@ -305,7 +305,7 @@ pub(crate) async fn fetch(
     )]
     let mut driver = JoinSet::new();
     driver.spawn(connection);
-    admitted()?;
+    goes_out()?;
     let response = sender
         .send_request(request(ready, Whole::new(body)))
         .await
@@ -339,13 +339,13 @@ pub(crate) async fn upgrade(
     ready: Ready,
     mask: &Forms,
     tls: &Arc<ClientConfig>,
-    admitted: impl Fn() -> Result<(), TellerRefusal>,
+    goes_out: impl Fn() -> Result<(), TellerRefusal>,
 ) -> Result<Upgraded, Failed> {
     let stream = connect(&ready, tls).await?;
     let (mut sender, mut connection) = http1::handshake(Io(stream))
         .await
         .map_err(|_| TellerRefusal::ConnectFailed)?;
-    admitted()?;
+    goes_out()?;
     let asked = sender.send_request(request(ready, Whole(None)));
     tokio::pin!(asked);
     // The connection is driven here and not by a task: once it is upgraded,

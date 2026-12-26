@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use arca::{Delivery, MAX_FAILURES};
+use arca::{Delivery, MAX_FAILURES, Parked, RECORDS_KEPT};
 use prima::Seq;
 use prima::task::Token;
 
@@ -33,7 +33,7 @@ pub(super) fn copy<'x>(tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<React
             Ok(if done.len() == 2 {
                 Reaction::Done
             } else {
-                Reaction::Again
+                Reaction::More
             })
         }
         Some("panic") => panic!("a record it cannot take"),
@@ -191,15 +191,15 @@ async fn a_reaction_that_fails_is_undone_and_after_ten_times_passed_by() {
 }
 
 #[tokio::test]
-async fn one_that_asks_for_a_record_again_keeps_what_it_wrote() {
+async fn one_that_has_more_to_do_of_a_record_keeps_what_it_wrote() {
     let store = home(&testkit::clock()).await.store;
     let copier = Arc::new(Copier);
     let seq = owe(&store, "a", serde_json::json!({"do": "batches"}))
         .await
         .unwrap();
     for (delivery, kept, place) in [
-        (Delivery::Again(seq), vec![1], None),
-        (Delivery::Again(seq), vec![1, 2], None),
+        (Delivery::More(seq), vec![1], None),
+        (Delivery::More(seq), vec![1, 2], None),
         (Delivery::Passed(seq), vec![1, 2, 3], Some(seq.0 as i64)),
         (Delivery::Idle, vec![1, 2, 3], Some(seq.0 as i64)),
     ] {
@@ -386,7 +386,7 @@ async fn however_many_deliver_at_once_each_record_ends_one_way() {
                     Delivery::Idle => return ended,
                     Delivery::Passed(seq) => ended.push((seq.0 as i64, true)),
                     Delivery::Parked(seq) => ended.push((seq.0 as i64, false)),
-                    Delivery::Failed(..) | Delivery::Again(_) => {}
+                    Delivery::Failed(..) | Delivery::More(_) | Delivery::Waits(..) => {}
                 }
             }
         })
@@ -428,59 +428,423 @@ async fn a_revision_that_cannot_be_kept_is_refused() {
     assert_eq!(store.deliver(&copier).await, Ok(Delivery::Idle));
 }
 
+/// Passes whatever it is handed.
+struct Other;
+
+impl Consumer for Other {
+    type Domain = NoteTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "note.other",
+        ..Copier::SPEC
+    };
+
+    fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        Ok(Reaction::Done)
+    }
+}
+
+/// The last of them: it ends once the others did. It counts how often it is
+/// asked, which is once for each transaction.
+#[derive(Default)]
+struct Last(AtomicU64);
+
+impl Last {
+    fn asked(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl Consumer for Last {
+    type Domain = NoteTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "note.last",
+        ..Copier::SPEC
+    };
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let through = record.passed_by_others(tx, &Self::SPEC)?;
+        Ok(if through {
+            Reaction::Done
+        } else {
+            Reaction::Wait
+        })
+    }
+}
+
+/// `NOTES` with all three of them.
+const THREE: &[DomainSpec] = &[
+    PEOPLE,
+    DomainSpec::of::<NoteTables>()
+        .emitting(&[CHANGED])
+        .consuming(&[Copier::SPEC, Other::SPEC, Last::SPEC]),
+];
+
 #[tokio::test]
 async fn a_purge_waits_for_every_other_consumer_of_its_record() {
-    struct Other;
-    impl Consumer for Other {
-        type Domain = NoteTables;
-        const SPEC: ConsumerSpec = ConsumerSpec {
-            name: "note.other",
-            ..Copier::SPEC
-        };
-        fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
-            Ok(Reaction::Done)
-        }
-    }
-    /// The last of them: it ends once the others did.
-    struct Last;
-    impl Consumer for Last {
-        type Domain = NoteTables;
-        const SPEC: ConsumerSpec = ConsumerSpec {
-            name: "note.last",
-            ..Copier::SPEC
-        };
-        fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-            let through = record.passed_by_others(tx, &Self::SPEC)?;
-            Ok(if through {
-                Reaction::Done
-            } else {
-                Reaction::Again
-            })
-        }
-    }
-    let notes = NOTES.consuming(&[Copier::SPEC, Other::SPEC, Last::SPEC]);
-    let opening = testkit::opening_with_domains(&testkit::clock(), &[PEOPLE, notes]);
+    let opening = testkit::opening_with_domains(&testkit::clock(), THREE);
     let store = admitted(opening).await.store;
-    let (copier, other, last) = (Arc::new(Copier), Arc::new(Other), Arc::new(Last));
+    let (copier, other, last) = (Arc::new(Copier), Arc::new(Other), Arc::new(Last::default()));
     let well = owe(&store, "w", serde_json::json!({})).await.unwrap();
-    assert_eq!(store.deliver(&last).await, Ok(Delivery::Again(well)));
+    assert_eq!(
+        store.deliver(&last).await,
+        Ok(Delivery::Waits(well, CHANGED))
+    );
     store.deliver(&copier).await.unwrap();
-    assert_eq!(store.deliver(&last).await, Ok(Delivery::Again(well)));
+    assert_eq!(
+        store.deliver(&last).await,
+        Ok(Delivery::Waits(well, CHANGED))
+    );
     store.deliver(&other).await.unwrap();
     assert_eq!(store.deliver(&last).await, Ok(Delivery::Passed(well)));
 
     let seq = owe(&store, "a", serde_json::json!({"do": "fail"}))
         .await
         .unwrap();
-    assert_eq!(store.deliver(&last).await, Ok(Delivery::Again(seq)));
+    assert_eq!(
+        store.deliver(&last).await,
+        Ok(Delivery::Waits(seq, CHANGED))
+    );
     assert_eq!(store.deliver(&other).await, Ok(Delivery::Passed(seq)));
-    assert_eq!(store.deliver(&last).await, Ok(Delivery::Again(seq)));
-    // One that gave up on it is past it, and not through with it.
+    // One that is behind may still be through with it.
     for _ in 1..MAX_FAILURES {
         store.deliver(&copier).await.unwrap();
     }
-    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Parked(seq)));
-    assert_eq!(store.deliver(&last).await, Ok(Delivery::Again(seq)));
+    assert_eq!(
+        store.deliver(&last).await,
+        Ok(Delivery::Waits(seq, CHANGED))
+    );
+}
+
+/// It is past the record and never through with it, so whoever waits for it
+/// gives up on the record as well, and not on those after it.
+#[tokio::test]
+async fn whoever_waits_for_one_that_gave_up_gives_up_too() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, THREE, &clock).unwrap();
+    let Opening { store, lease, .. } = admitted(opening).await;
+    let (copier, last) = (Arc::new(Copier), Arc::new(Last::default()));
+    let mut told = store.signal(Head::PARKED);
+    let lost = owe(&store, "a", serde_json::json!({"do": "fail"}))
+        .await
+        .unwrap();
+    let whole = owe(&store, "b", serde_json::json!({})).await.unwrap();
+    clock.advance_ms(5);
+    for _ in 1..MAX_FAILURES {
+        store.deliver(&copier).await.unwrap();
+    }
+    assert_eq!(store.parked().await, Ok(vec![]));
+    assert!(!told.has_changed().unwrap());
+
+    // It sleeps by now, or is about to.
+    let (stop, token) = Token::new();
+    let consuming = {
+        let (store, last) = (store.clone(), last.clone());
+        tokio::spawn(async move { store.consume(last, token).await })
+    };
+    while last.asked() == 0 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Parked(lost)));
+    let of = |consumer: &str| Parked {
+        consumer: consumer.to_owned(),
+        seq: lost,
+        scope: Some(athanor_scope()),
+        kind: CHANGED.name().to_owned(),
+        at: clock.now(),
+    };
+    let both = vec![of("note.copier"), of("note.last")];
+    // Whoever is told so finds it there.
+    soon(async {
+        while store.parked().await != Ok(both.clone()) {
+            told.changed().await.unwrap();
+        }
+    })
+    .await;
+    // The next is not held up.
+    store.deliver(&copier).await.unwrap();
+    store.deliver(&Arc::new(Other)).await.unwrap();
+    store.deliver(&Arc::new(Other)).await.unwrap();
+    soon(place(&store, "note.last", whole)).await;
+    stop.cancel();
+    soon(consuming).await.unwrap();
+    lease.release().await.unwrap();
+
+    // Nobody saw to it, so the next opening says so too.
+    let next = testkit::opening_in(&folder, None, THREE, &clock).unwrap();
+    assert_eq!(next.store.parked().await, Ok(both));
+}
+
+/// Waits until `consumer` has passed `seq`.
+async fn place(store: &Store, consumer: &'static str, seq: Seq) {
+    loop {
+        let read = store.read(move |tx| {
+            let of = [("consumer", Value::Text(consumer))];
+            tx.home::<NoteTables>().one::<Num>(PLACE, of)
+        });
+        if read.await.unwrap() == Some(Num(seq.0 as i64)) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
+/// Waits until a consumer that counts in `count` was asked so many `times`,
+/// and finds it asked no more.
+async fn asked(store: &Store, count: &AtomicU64, times: u64) {
+    while count.load(Ordering::SeqCst) < times {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    // One that asked again and again would have by now, with the writer free
+    // and with others at it.
+    for _ in 0..50 {
+        store
+            .write(Lane::Normal, |_| Ok::<_, StoreError>(()))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert_eq!(count.load(Ordering::SeqCst), times);
+}
+
+/// Each time it is asked is a transaction that nobody else writes in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_that_waits_for_others_leaves_the_writer_alone_until_they_move() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, THREE, &clock).unwrap();
+    let store = admitted(opening).await.store;
+    let last = Arc::new(Last::default());
+    let consume = || {
+        let (store, last) = (store.clone(), last.clone());
+        let (stop, token) = Token::new();
+        let consuming = tokio::spawn(async move { store.consume(last, token).await });
+        (stop, consuming)
+    };
+    let asked = |times| asked(&store, &last.0, times);
+    let seq = owe(&store, "a", serde_json::json!({})).await.unwrap();
+    let (stop, consuming) = consume();
+    soon(asked(1)).await;
+    // Another record is no reason to ask for this one again.
+    owe(&store, "b", serde_json::json!({})).await.unwrap();
+    soon(asked(1)).await;
+    // It ends when it is told to, though it waits for others.
+    stop.cancel();
+    soon(consuming).await.unwrap();
+
+    let (_stop, _consuming) = consume();
+    soon(asked(2)).await;
+    // Each of the others wakes it, and the last of them lets it go on: it is
+    // at the next record, and waits there.
+    store.deliver(&Arc::new(Copier)).await.unwrap();
+    soon(asked(3)).await;
+    store.deliver(&Arc::new(Other)).await.unwrap();
+    soon(place(&store, "note.last", seq)).await;
+    soon(asked(5)).await;
+}
+
+/// Whoever waits at a record of one kind is not asked again for one of
+/// another, whether who passed that hears both kinds or the other alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_that_waits_is_woken_by_records_of_that_kind_alone() {
+    const UNRELATED: RecordKind = RecordKind::new("note.unrelated");
+    const MANY: u64 = 20;
+    /// It waits at `CHANGED`, and has nothing to wait for at the other.
+    #[derive(Default)]
+    struct Waits(AtomicU64);
+    impl Consumer for Waits {
+        type Domain = NoteTables;
+        const SPEC: ConsumerSpec = ConsumerSpec {
+            subscribes: &[CHANGED, UNRELATED],
+            ..Last::SPEC
+        };
+        fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let is_over = record.is(UNRELATED) || record.passed_by_others(tx, &Self::SPEC)?;
+            Ok(if is_over {
+                Reaction::Done
+            } else {
+                Reaction::Wait
+            })
+        }
+    }
+    struct Both;
+    impl Consumer for Both {
+        type Domain = NoteTables;
+        const SPEC: ConsumerSpec = ConsumerSpec {
+            name: "note.both",
+            ..Waits::SPEC
+        };
+        fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
+            Ok(Reaction::Done)
+        }
+    }
+    struct Alone;
+    impl Consumer for Alone {
+        type Domain = NoteTables;
+        const SPEC: ConsumerSpec = ConsumerSpec {
+            name: "note.alone",
+            subscribes: &[UNRELATED],
+            ..Copier::SPEC
+        };
+        fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
+            Ok(Reaction::Done)
+        }
+    }
+
+    let notes = DomainSpec::of::<NoteTables>()
+        .emitting(&[CHANGED, UNRELATED])
+        .consuming(&[Waits::SPEC, Both::SPEC, Alone::SPEC]);
+    let opening = testkit::opening_with_domains(&testkit::clock(), &[PEOPLE, notes]);
+    let store = admitted(opening).await.store;
+    let many = store.write(Lane::Normal, |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        for number in 0..MANY {
+            let record = OutboxRecord {
+                kind: UNRELATED,
+                ..changed(&number.to_string(), serde_json::json!({}))
+            };
+            tx.athanor(&grant).emit(record)?;
+        }
+        Ok::<_, StoreError>(())
+    });
+    many.await.unwrap();
+    let seq = owe(&store, "a", serde_json::json!({})).await.unwrap();
+
+    let waits = Arc::new(Waits::default());
+    let (_stop, token) = Token::new();
+    let _consuming = {
+        let (store, waits) = (store.clone(), waits.clone());
+        tokio::spawn(async move { store.consume(waits, token).await })
+    };
+    soon(asked(&store, &waits.0, MANY + 1)).await;
+    let (both, alone) = (Arc::new(Both), Arc::new(Alone));
+    for _ in 0..MANY {
+        store.deliver(&alone).await.unwrap();
+        store.deliver(&both).await.unwrap();
+    }
+    soon(asked(&store, &waits.0, MANY + 1)).await;
+    assert_eq!(store.deliver(&both).await, Ok(Delivery::Passed(seq)));
+    soon(asked(&store, &waits.0, MANY + 2)).await;
+    soon(place(&store, "note.last", seq)).await;
+}
+
+#[tokio::test]
+async fn one_that_waits_for_nobody_fails() {
+    struct Waits;
+    impl Consumer for Waits {
+        type Domain = NoteTables;
+        const SPEC: ConsumerSpec = Last::SPEC;
+        fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
+            Ok(Reaction::Wait)
+        }
+    }
+    let opening = testkit::opening_with_domains(&testkit::clock(), THREE);
+    let store = admitted(opening).await.store;
+    let seq = owe(&store, "a", serde_json::json!({})).await.unwrap();
+    let waits = Arc::new(Waits);
+    store.deliver(&Arc::new(Copier)).await.unwrap();
+    assert_eq!(
+        store.deliver(&waits).await,
+        Ok(Delivery::Waits(seq, CHANGED))
+    );
+    store.deliver(&Arc::new(Other)).await.unwrap();
+    assert_eq!(store.deliver(&waits).await, Ok(Delivery::Failed(seq, 1)));
+}
+
+/// The places in the outbox of the home in `folder` that still have a record.
+fn kept(folder: &Folder) -> Vec<i64> {
+    let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    let mut rows = file.prepare("SELECT seq FROM outbox ORDER BY seq").unwrap();
+    let rows = rows.query_map([], |row| row.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// The writer does it by itself, more than one transaction's worth of them,
+/// and a place is not used again though nothing is left.
+#[tokio::test]
+async fn records_that_everyone_passed_are_deleted_once_they_are_old() {
+    const MANY: i64 = 600;
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let Opening {
+        store, mut lease, ..
+    } = admitted(opening).await;
+    let copier = Arc::new(Copier);
+    let many = store.write(Lane::Normal, |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        for number in 0..MANY {
+            let record = changed(&number.to_string(), serde_json::json!({}));
+            tx.athanor(&grant).emit(record)?;
+        }
+        Ok::<_, StoreError>(())
+    });
+    many.await.unwrap();
+    while store.deliver(&copier).await != Ok(Delivery::Idle) {}
+    // Whoever keeps the lease is all that asks anything of the writer.
+    let mut minutes = async |many: u64| {
+        for _ in 0..many * 12 {
+            clock.pass_ms(5_000);
+            lease.renew().await.unwrap();
+        }
+    };
+    minutes(2).await;
+    assert_eq!(kept(&folder).len() as i64, MANY);
+    clock.advance_ms(RECORDS_KEPT.as_millis() as u64);
+    minutes(2).await;
+    let left = async || {
+        while !kept(&folder).is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    };
+    soon(left()).await;
+    let next = owe(&store, "next", serde_json::json!({"note": 1}))
+        .await
+        .unwrap();
+    assert_eq!(next, Seq(MANY as u64 + 1));
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(next)));
+}
+
+/// A later release may have neither the consumer that gave up on it nor its
+/// kind. It is still there for a person, long after it was due to go.
+#[tokio::test]
+async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let Opening { store, lease, .. } = admitted(opening).await;
+    let copier = Arc::new(Copier);
+    let lost = owe(&store, "a", serde_json::json!({"do": "fail"}))
+        .await
+        .unwrap();
+    for _ in 0..MAX_FAILURES {
+        store.deliver(&copier).await.unwrap();
+    }
+    let given_up = vec![Parked {
+        consumer: "note.copier".to_owned(),
+        seq: lost,
+        scope: Some(athanor_scope()),
+        kind: CHANGED.name().to_owned(),
+        at: clock.now(),
+    }];
+    assert_eq!(store.parked().await, Ok(given_up.clone()));
+    let well = owe(&store, "b", serde_json::json!({})).await.unwrap();
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(well)));
+    lease.release().await.unwrap();
+    drop(store);
+
+    clock.advance_ms(RECORDS_KEPT.as_millis() as u64);
+    let without = [PEOPLE, DomainSpec::of::<NoteTables>()];
+    let later = testkit::opening_in(&folder, None, &without, &clock).unwrap();
+    // The writer deletes what is owed to nobody behind its first job.
+    let job = later.store.write(Lane::Normal, |_| Ok::<_, StoreError>(()));
+    job.await.unwrap();
+    let pruned = async || {
+        while kept(&folder).len() > 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    };
+    soon(pruned()).await;
+    assert_eq!(kept(&folder), [lost.0 as i64]);
+    assert_eq!(later.store.parked().await, Ok(given_up));
 }
 
 #[tokio::test]
@@ -530,7 +894,7 @@ fn a_consumers_tables_are_its_domains_own_and_as_arca_writes_them() {
                 parked: "note_cursors",
                 ..spec
             },
-            "no column named at",
+            "is not kept in note_parked",
         ),
         (
             ConsumerSpec {

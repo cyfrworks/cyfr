@@ -19,8 +19,8 @@ use prima::secret::Secret;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
-    IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead, Sealed, SendLimits,
-    TellerRefusal, VERSION,
+    Grant, IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead, Sealed,
+    SendLimits, TellerRefusal, VERSION,
 };
 use prima::{Class, EntryId, Generation, HomeId, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
@@ -84,6 +84,29 @@ fn quiet_for(job: &Job) -> Duration {
     }
 }
 
+/// Whether the teller asks somebody else for `job`. What became of one that
+/// was lost is not known, and it is not asked again.
+fn reaches_out(job: &Job) -> bool {
+    match job {
+        Job::Send { .. }
+        | Job::Socket { .. }
+        | Job::Exchange {
+            grant: Grant::Code { .. } | Grant::Refresh { .. },
+            ..
+        } => true,
+        Job::Hello { .. }
+        | Job::Seal { .. }
+        | Job::Rewrap { .. }
+        | Job::Exchange {
+            grant: Grant::Begin,
+            ..
+        }
+        | Job::Disclose { .. }
+        | Job::Mask { .. }
+        | Job::Verify { .. } => false,
+    }
+}
+
 impl Courier for Socket {
     fn verify<'a>(
         &'a self,
@@ -142,13 +165,14 @@ struct Connection {
     /// Whether a write failed: the teller reads no more. What it said
     /// before is still to be read.
     deaf: bool,
-    /// Whether the teller has the job of a `send`: from then on the request
-    /// may have gone out, whatever becomes of the connection.
+    /// Whether the teller has a job that asks somebody else: from then on
+    /// the request may have gone out, whatever becomes of the connection.
     may_have_sent: bool,
     /// What the teller answered, a refusal apart.
     answer: Option<Answer>,
-    /// Its refusal, which is the last thing it says.
-    refused: Option<TellerRefusal>,
+    /// Its refusal, which is the last thing it says, and whether some of the
+    /// request may have gone out by then.
+    refused: Option<(TellerRefusal, bool)>,
     /// The response's body that has come and nobody has taken. It is not
     /// acknowledged, so it is never more than one end may have in flight.
     body: VecDeque<Vec<u8>>,
@@ -187,12 +211,13 @@ impl Connection {
     /// response is read (`chunk`), so that neither waits for the other.
     async fn ask(mut self, job: Job) -> Result<Reply, Refusal> {
         let has_body = matches!(job, Job::Send { .. });
+        let reaches_out = reaches_out(&job);
         self.send(job.into()).await?;
-        self.may_have_sent = has_body && !self.deaf;
+        self.may_have_sent = reaches_out && !self.deaf;
         self.ended = !has_body;
         let answer = loop {
-            if let Some(why) = self.refused {
-                break Answer::Refused { why };
+            if let Some((why, sent)) = self.refused {
+                break Answer::Refused { why, sent };
             }
             if let Some(answer) = self.answer.take() {
                 break answer;
@@ -253,8 +278,8 @@ impl Connection {
                 }
                 return Ok(Some(chunk));
             }
-            if let Some(why) = self.refused {
-                return Err(refusal(why));
+            if let Some((why, sent)) = self.refused {
+                return Err(refusal(why, sent));
             }
             if self.exchange.done() {
                 return Ok(None);
@@ -387,7 +412,7 @@ impl Connection {
         match frame {
             Frame::Data(bytes) => self.body.push_back(bytes),
             Frame::Control(control) => match *control {
-                Control::Answer(Answer::Refused { why }) => self.refused = Some(why),
+                Control::Answer(Answer::Refused { why, sent }) => self.refused = Some((why, sent)),
                 Control::Answer(answer) => self.answer = Some(answer),
                 Control::Job(_) | Control::Flow(_) => {}
             },
@@ -713,7 +738,7 @@ impl Custody {
     async fn ask(&self, job: Job, body: Vec<u8>) -> Result<Reply, Refusal> {
         let reply = self.courier.job(job, body).await?;
         match reply.answer {
-            Answer::Refused { why } => Err(refusal(why)),
+            Answer::Refused { why, sent } => Err(refusal(why, sent)),
             _ => Ok(reply),
         }
     }
@@ -737,8 +762,9 @@ const UNAVAILABLE: Refusal = Refusal::new(
     Reason::new("credentials_unavailable"),
     "Credentials cannot be used just now.",
 );
-/// The teller went away or fell silent with a `send` it had been asked:
-/// before its head, or with the response's body unfinished.
+/// The teller went away or fell silent with a job that asks somebody else,
+/// before its answer or with a response's body unfinished, or it gave a
+/// request up that may have gone out.
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
@@ -750,9 +776,15 @@ const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     "This request was not allowed a credential.",
 );
 
-/// What the teller's refusal is to the call that met it.
-fn refusal(why: TellerRefusal) -> Refusal {
+/// What the teller's refusal is to the call that met it. Once some of the
+/// request may have been `sent`, the rule it was given up by says nothing of
+/// what the other side did with it, except where that is the other side's
+/// own answer: its provider refused the grant.
+fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
+    if sent && why != Why::GrantRefused {
+        return UNCERTAIN;
+    }
     let (class, reason, message) = match why {
         Why::BindingMismatch => (
             Class::InvalidArgument,
@@ -824,4 +856,77 @@ fn refusal(why: TellerRefusal) -> Refusal {
         ),
     };
     Refusal::new(class, Reason::new(reason), message)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use prima::testkit::{own_vectors, text, unhex};
+    use tokio::io::AsyncReadExt;
+    use tokio::net::UnixListener;
+
+    use super::*;
+
+    /// The job of `teller_wire.json`'s frame that is there for `why`.
+    fn job(why: &str) -> Job {
+        let vectors = own_vectors("teller_wire");
+        let mut frames = vectors.cases("frames").iter();
+        let case = frames.find(|case| text(&case["why"]) == why).unwrap();
+        let wire = unhex(&case["frame_hex"]);
+        let (head, payload) = wire.split_first_chunk().unwrap();
+        let (kind, _) = FrameKind::read(*head).unwrap();
+        match Frame::read(kind, payload.to_vec()).unwrap() {
+            Frame::Control(control) => match *control {
+                Control::Job(job) => job,
+                other => panic!("{other:?}"),
+            },
+            Frame::Data(_) => panic!("a job"),
+        }
+    }
+
+    /// What `job` comes to where the teller goes away each time it has read
+    /// it whole, and how often it was asked.
+    async fn lost(job: Job) -> (Refusal, usize) {
+        static BOUND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nth = BOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("cyfr-courier-{}-{nth}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let teller = UnixListener::bind(&path).unwrap();
+        let asked = Cell::new(0);
+        let goes_away = async {
+            loop {
+                let (mut stream, _) = teller.accept().await.unwrap();
+                let mut head = [0; FRAME_HEAD_BYTES];
+                stream.read_exact(&mut head).await.unwrap();
+                let (_, length) = FrameKind::read(head).unwrap();
+                stream.read_exact(&mut vec![0; length]).await.unwrap();
+                asked.set(asked.get() + 1);
+            }
+        };
+        let socket = Socket { path: path.clone() };
+        let refused = tokio::select! {
+            answered = socket.job(job, Vec::new()) => answered.map(drop).unwrap_err(),
+            () = goes_away => unreachable!(),
+        };
+        std::fs::remove_file(&path).unwrap();
+        (refused, asked.get())
+    }
+
+    /// A code is good once, a refresh token may be, and a socket that is
+    /// opened twice is two: the other side may have had each already.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_that_asks_somebody_else_is_not_asked_again_once_it_is_read() {
+        for why in [
+            "a grant's code traded for tokens",
+            "an account's tokens renewed",
+            "a socket to open",
+        ] {
+            assert_eq!(lost(job(why)).await, (UNCERTAIN, 1), "{why}");
+        }
+        // One that asks nobody is.
+        let (refused, asked) = lost(job("a grant begun")).await;
+        assert_eq!(refused, UNAVAILABLE);
+        assert!(asked > 1);
+    }
 }

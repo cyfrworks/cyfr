@@ -71,6 +71,41 @@ names! {
     StreamName;
 }
 
+/// The most bytes an idempotency key spans.
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+
+/// The key a caller gives one call: the same call made twice under it is
+/// done once. It is 1 to `MAX_IDEMPOTENCY_KEY_BYTES` of ASCII's visible
+/// characters, whichever surface it came by, and is kept with the call.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct IdempotencyKey(Box<str>);
+
+impl IdempotencyKey {
+    /// The key `text` is, or none when it can be no key.
+    pub fn parse(text: &str) -> Option<Self> {
+        let sized = (1..=MAX_IDEMPOTENCY_KEY_BYTES).contains(&text.len());
+        (sized && text.bytes().all(|b| b.is_ascii_graphic())).then(|| Self(text.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Its size and never its text, which is the caller's to choose.
+impl fmt::Debug for IdempotencyKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "an idempotency key of {} bytes", self.0.len())
+    }
+}
+
+impl<'de> Deserialize<'de> for IdempotencyKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not an idempotency key"))
+    }
+}
+
 /// Where a call comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Plane {
@@ -497,6 +532,40 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_idempotency_key_is_short_and_of_visible_ascii() {
+        let longest = "k".repeat(MAX_IDEMPOTENCY_KEY_BYTES);
+        for text in [
+            // The vectors', a page's, a chat message's and a turn's step's.
+            "k0",
+            "b0c3f4a6-6c0e-4a55-9f0b-0f6f5b1b9a11",
+            "chat:std_01a09fee-045b-770b-b745-a62792bb8798:123456",
+            "turn_01a09fee-045b-770b-b745-a62792bb8798:18446744073709551615",
+            &longest,
+        ] {
+            let key = IdempotencyKey::parse(text).unwrap();
+            assert_eq!(key.as_str(), text);
+            assert!(!format!("{key:?}").contains(text), "{key:?}");
+            let read: IdempotencyKey = serde_json::from_value(text.into()).unwrap();
+            assert_eq!(read, key);
+        }
+        for text in [
+            "",
+            "a b",
+            " k1",
+            "k1\n",
+            "k\0",
+            "\u{7f}",
+            "clé",
+            &format!("{longest}k"),
+        ] {
+            assert_eq!(IdempotencyKey::parse(text), None, "{text:?}");
+            let read = serde_json::from_value::<IdempotencyKey>(text.into());
+            assert!(read.is_err(), "{text:?}");
+        }
+        assert!(serde_json::from_str::<IdempotencyKey>("null").is_err());
+    }
 
     #[test]
     fn a_name_is_two_lowercase_words() {

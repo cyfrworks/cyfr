@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arca::testkit::{MARK, Point, look_at_disk};
-use arca::{BlobRef, Delivery, FileStanding, HolderId, Quota, ReserveState};
+use arca::{BlobRef, Delivery, FileStanding, HolderId, Quota, RECORDS_KEPT, ReserveState};
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -174,6 +174,12 @@ async fn the_process_that_is_ended() {
     for _ in 0..3 {
         let next = store.write(Lane::Normal, |_| Ok::<_, StoreError>(()));
         next.await.unwrap();
+    }
+    // The records are old, and it is time to delete them again.
+    clock.advance_ms(RECORDS_KEPT.as_millis() as u64);
+    for _ in 0..12 {
+        clock.pass_ms(5_000);
+        opening.lease.renew().await.unwrap();
     }
     // It stops answering, and another takes the home while it is alive.
     clock.pass_ms(15_000);

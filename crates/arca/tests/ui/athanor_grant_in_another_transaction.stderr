@@ -1,0 +1,37 @@
+error: lifetime may not live long enough
+ --> tests/ui/athanor_grant_in_another_transaction.rs:9:5
+  |
+8 | fn reuse<'a, 'b>(other: &WriteTx<'b>, grant: AthanorGrant<'a>) {
+  |          --  -- lifetime `'b` defined here
+  |          |
+  |          lifetime `'a` defined here
+9 |     other.athanor(&grant);
+  |     ^^^^^^^^^^^^^^^^^^^^^ argument requires that `'a` must outlive `'b`
+  |
+  = help: consider adding the following bound: `'a: 'b`
+  = note: requirement occurs because of the type `WriteTx<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `WriteTx<'x>` is invariant over the parameter `'x`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+ --> tests/ui/athanor_grant_in_another_transaction.rs:9:5
+  |
+8 | fn reuse<'a, 'b>(other: &WriteTx<'b>, grant: AthanorGrant<'a>) {
+  |          --  -- lifetime `'b` defined here
+  |          |
+  |          lifetime `'a` defined here
+9 |     other.athanor(&grant);
+  |     ^^^^^^^^^^^^^^^^^^^^^ argument requires that `'b` must outlive `'a`
+  |
+  = help: consider adding the following bound: `'b: 'a`
+  = note: requirement occurs because of the type `AthanorGrant<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `AthanorGrant<'x>` is invariant over the parameter `'x`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: one or more lifetime errors were found in this item
+ --> tests/ui/athanor_grant_in_another_transaction.rs:8:4
+  |
+8 | fn reuse<'a, 'b>(other: &WriteTx<'b>, grant: AthanorGrant<'a>) {
+  |    ^^^^^
+  |
+  = help: `'a` and `'b` must be the same: replace one with the other
