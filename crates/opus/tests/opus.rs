@@ -23,6 +23,8 @@ mod ending;
 mod files;
 #[path = "opus/host.rs"]
 mod host;
+#[path = "opus/programs.rs"]
+mod programs;
 #[path = "opus/scripted.rs"]
 mod scripted;
 #[path = "opus/support.rs"]

@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A program at its terminal: a person opens it, types there, has it shown
+//! as large as their screen, and closes it.
+//!
+//! It is theirs and no page's: whoever of theirs comes back to it reads on.
+//! What is typed is given to the program once. Where the service did not
+//! answer nobody knows whether it was, and it is given to it by nobody again.
+
+use std::sync::Arc;
+
+use arca::{Lane, ReadTx};
+use prima::task::BoxFuture;
+use prima::{Class, Reason, Refusal, RunId, Seq, b64};
+use sanctum::{Admitted, Event, Grant, Items, Repeat, Source};
+
+use super::held::Live;
+use super::output::Told;
+use super::rows::{self, Program, Session};
+use super::sessions::{Enter, Wants, entering, over, settle};
+use super::{NO_SESSION, Programs};
+use crate::Opus;
+use crate::core::session::{Over, State};
+use crate::locus::backends::MAX_CHUNK_BYTES;
+use crate::locus::backends::answer::Written as Given;
+use crate::locus::backends::client::Asked as Answer;
+use crate::locus::backends::message::Size;
+use crate::ops::program::{self, Way, Written, WrittenEnded};
+use crate::ops::{ProgramOutput, ProgramSession};
+
+const NOT_TYPED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("program_input_invalid"),
+    "Nothing can be typed there so: it is base64 of 1 to 65,536 bytes.",
+);
+const WORDS: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("program_arguments_invalid"),
+    "A word after a program's command holds no character that is not shown.",
+);
+
+/// What came of one act at a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acted {
+    /// This session was opened.
+    Opened(RunId),
+    /// It was typed, sized or closed.
+    Done(RunId),
+}
+
+/// Whether a word reads as it is run: it holds nothing that controls a
+/// terminal.
+fn is_shown(word: &str) -> bool {
+    !word.chars().any(char::is_control)
+}
+
+/// The session a call names, as the terminal of the program it names.
+fn terminal_of(name: String) -> impl Fn(&Program, &Session) -> bool + Send + 'static {
+    move |program, session| program.name == name && session.way == Way::Terminal
+}
+
+impl Programs<'_> {
+    /// Does one act at a program's terminal.
+    pub async fn act(&self, op: Admitted<ProgramSession>) -> Result<Acted, Refusal> {
+        let op = Arc::new(op);
+        let enter = {
+            let op = op.clone();
+            entering(move |tx| op.enter(tx))
+        };
+        let program = op.args().program.clone();
+        match &op.args().act {
+            program::Act::Open(open) => {
+                let argv = open.arguments.clone().unwrap_or_default();
+                if !argv.iter().all(|word| is_shown(word)) {
+                    return Err(WORDS);
+                }
+                let wants = Wants {
+                    program,
+                    way: Way::Terminal,
+                    key: None,
+                    argv,
+                    size: Some(Size {
+                        rows: open.rows,
+                        cols: open.columns,
+                    }),
+                    call_key: op.key().map(|key| key.key().to_owned()),
+                    person: op.person(),
+                    standing: op.standing(),
+                };
+                let live = self.opus.opens(wants, enter).await?;
+                Ok(Acted::Opened(live.id))
+            }
+            program::Act::Write(write) => {
+                let bytes = b64::decode(&write.base64).ok_or(NOT_TYPED)?;
+                if !(1..=MAX_CHUNK_BYTES).contains(&bytes.len()) {
+                    return Err(NOT_TYPED);
+                }
+                let live = self.reaches(&write.session, program, enter).await?;
+                let (named, of) = self.opus.runs_as(&live).await?;
+                let backends = self.opus.locus.backends()?;
+                let given = backends.input(&of, &named, bytes).await;
+                self.opus.given(&live, given).await?;
+                Ok(Acted::Done(live.id))
+            }
+            program::Act::Resize(resize) => {
+                let live = self.reaches(&resize.session, program, enter).await?;
+                let (named, of) = self.opus.runs_as(&live).await?;
+                let size = Size {
+                    rows: resize.rows,
+                    cols: resize.columns,
+                };
+                let backends = self.opus.locus.backends()?;
+                let given = backends.resize(&of, &named, size).await;
+                self.opus.given(&live, given).await?;
+                Ok(Acted::Done(live.id))
+            }
+            program::Act::Close(close) => {
+                let id = RunId::parse(&close.session).map_err(|_| NO_SESSION)?;
+                self.closes(id, program, enter).await?;
+                Ok(Acted::Done(id))
+            }
+        }
+    }
+
+    /// What the call `op` opened when it was first made. Of anything else it
+    /// did nobody knows.
+    pub(crate) fn opened(
+        rows: &impl arca::ScopedRead,
+        op: &Repeat<ProgramSession>,
+    ) -> Result<RunId, Refusal> {
+        let opens = matches!(op.args().act, program::Act::Open(_));
+        let opened = opens.then(|| rows::session_by_key(rows, op.key().key()));
+        let opened = opened.transpose()?.flatten();
+        let opened = opened.ok_or(Repeat::<ProgramSession>::unanswerable())?;
+        Ok(opened.id)
+    }
+
+    /// The terminal `session` of `program`, if whoever `enter`s may use it
+    /// now.
+    async fn reaches(
+        &self,
+        session: &str,
+        program: String,
+        enter: Enter,
+    ) -> Result<Arc<Live>, Refusal> {
+        let id = RunId::parse(session).map_err(|_| NO_SESSION)?;
+        let of = terminal_of(program);
+        self.opus.admits(id, None, enter, of).await
+    }
+
+    /// Ends the terminal `id` of `program`. One that ended is closed.
+    async fn closes(&self, id: RunId, program: String, enter: Enter) -> Result<(), Refusal> {
+        let held = self.opus.held.clone();
+        let closed = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&enter(tx)?);
+            let session = rows::session(&rows, id)?.ok_or(NO_SESSION)?;
+            let of = rows::program_of(&rows, &session.server)?.ok_or(NO_SESSION)?;
+            if !terminal_of(program)(&of, &session) {
+                return Err(NO_SESSION);
+            }
+            settle(&held, tx, &rows, id, &Over::CLOSED).map(drop)
+        });
+        closed.await
+    }
+
+    /// What a terminal shows, from the oldest that is still held, or from
+    /// after the piece `after`.
+    pub async fn output(
+        &self,
+        grant: Grant<ProgramOutput>,
+        after: Option<Seq>,
+    ) -> Result<Source<Event<Written>>, Refusal> {
+        let id = RunId::parse(&grant.subject().session).map_err(|_| NO_SESSION)?;
+        let found = self.opus.sanctum.store().read(move |tx: &ReadTx<'_>| {
+            let rows = grant.read(tx)?;
+            let session = rows::session(&rows, id)?.ok_or(NO_SESSION)?;
+            let of = rows::program_of(&rows, &session.server)?.ok_or(NO_SESSION)?;
+            let named = grant.subject().program.clone();
+            let is_it = terminal_of(named)(&of, &session);
+            is_it.then_some(session).ok_or(NO_SESSION)
+        });
+        let session = found.await?;
+        let live = self.opus.held.live(id);
+        let Some(live) = live.filter(|_| session.state != State::Ended) else {
+            let over = session.reason.unwrap_or(Over::CLOSED);
+            return Ok(Source::new(Ended(Some((after.unwrap_or_default(), over)))));
+        };
+        let place = live.tail.begins(after.map(|after| after.0));
+        Ok(Source::new(Watch {
+            opus: self.opus.clone(),
+            live: Some(live),
+            place,
+        }))
+    }
+}
+
+impl Opus {
+    /// The session's process as it is spoken to.
+    pub(super) async fn runs_as(
+        &self,
+        live: &Live,
+    ) -> Result<(String, prima::teller::SessionOwner), Refusal> {
+        let named = self.process(live).await?;
+        let asked = live.asked().ok_or(NO_SESSION)?;
+        Ok((named, asked.owner.of.clone()))
+    }
+
+    /// What `given` says of something the session's process was handed. A
+    /// program that has ended is found to have by whoever reads on: what it
+    /// wrote last is still there for them.
+    pub(super) async fn given(&self, live: &Live, given: Answer<Given>) -> Result<(), Refusal> {
+        match given {
+            Ok(Given::Running) => Ok(()),
+            Ok(Given::Ended(by)) => {
+                let ended = by.map_or(Over::exited(None), |_| Over::MEMORY);
+                Err(over(Some(&ended)))
+            }
+            Err(undone) => Err(self.meets(live, undone).await),
+        }
+    }
+}
+
+/// The end of a session that is over already.
+struct Ended(Option<(Seq, Over)>);
+
+impl Items<Event<Written>> for Ended {
+    fn next(&mut self) -> BoxFuture<'_, Option<Event<Written>>> {
+        let ended = self.0.take();
+        Box::pin(async move { ended.map(|(after, over)| end(after.0 + 1, &over)) })
+    }
+}
+
+fn end(seq: u64, over: &Over) -> Event<Written> {
+    let reason = Some(over.says().into_owned());
+    Event {
+        seq: Seq(seq),
+        data: Written::Ended(WrittenEnded { reason }),
+    }
+}
+
+/// One reader of a terminal, at its own pace. The service is asked for more
+/// by whoever has read all that is held, one at a time.
+struct Watch {
+    opus: Opus,
+    /// None once its end was told.
+    live: Option<Arc<Live>>,
+    place: u64,
+}
+
+impl Items<Event<Written>> for Watch {
+    fn next(&mut self) -> BoxFuture<'_, Option<Event<Written>>> {
+        Box::pin(async move {
+            let live = self.live.clone()?;
+            loop {
+                if let Some((place, told)) = live.tail.after(self.place) {
+                    self.place = place;
+                    live.uses(self.opus.sanctum.store().now().0);
+                    let data = match told {
+                        Told::Piece(bytes) => Written::Base64(b64::encode(&bytes)),
+                        Told::Missed(missed) => Written::Missed(missed),
+                        Told::Over(over) => {
+                            self.live = None;
+                            return Some(end(place, &over));
+                        }
+                    };
+                    return Some(Event {
+                        seq: Seq(place),
+                        data,
+                    });
+                }
+                self.opus.reads_on(&live, self.place).await;
+            }
+        })
+    }
+}
+
+impl Opus {
+    /// Has the next of what the session's process writes be held for whoever
+    /// reads it, unless there is some past `place` by the time it is asked
+    /// for. One that ended is written down as ended.
+    async fn reads_on(&self, live: &Arc<Live>, place: u64) {
+        let mut reader = live.reader.lock().await;
+        if live.tail.after(place).is_some() {
+            return;
+        }
+        let written = reader.get_or_insert_with(|| super::output::Written::of(self, live));
+        let next = written.next().await;
+        if let super::output::Next::Over(over) = &next {
+            self.ends(live, over.clone()).await;
+        }
+        live.tail.takes(next);
+    }
+}

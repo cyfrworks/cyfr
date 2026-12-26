@@ -35,10 +35,6 @@ pub(crate) enum Greeting {
     Either,
     /// By a handshake. A program is started for whoever speaks to it, and
     /// hears nothing before one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no program is spoken to in this release")
-    )]
     Handshake,
 }
 

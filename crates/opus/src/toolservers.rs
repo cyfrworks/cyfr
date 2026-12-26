@@ -38,7 +38,6 @@ use sanctum::cards::{self, Confirmed, Defined};
 use sanctum::{Admitted, Repeat, ToolFacts};
 use tokio::time::Instant;
 
-use crate::Opus;
 use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
@@ -50,6 +49,7 @@ use crate::ops::{
     ToolserverListAnswer, ToolserverUpdate, toolserver,
 };
 use crate::tables::OpusTables;
+use crate::{Opus, Programs};
 use asks::ASKS;
 use reach::Whose;
 use rows::{Ask, Definition, Server};
@@ -244,6 +244,7 @@ impl ToolServers<'_> {
             let servers = opus.tool_servers();
             servers.is_sent_there(tx, &owner, &definition.at)?;
             let rows = tx.athanor(&owner);
+            is_a_program(&rows, &definition.at)?;
             if rows::server(&rows, &definition.name)?.is_some() {
                 return Err(NAME_TAKEN);
             }
@@ -286,6 +287,7 @@ impl ToolServers<'_> {
             let servers = opus.tool_servers();
             servers.is_sent_there(tx, &owner, &definition.at)?;
             let rows = tx.athanor(&owner);
+            is_a_program(&rows, &definition.at)?;
             let server = rows::server(&rows, &definition.name)?.ok_or(NO_SERVER)?;
             if !rows::set(&rows, &definition, seen)? {
                 return Err(CHANGED_SINCE);
@@ -634,6 +636,14 @@ impl ToolServers<'_> {
             }
         }
         Err(GREETED_IN_VAIN)
+    }
+}
+
+/// Refuses a server that is said to be a program its person does not have.
+fn is_a_program(rows: &impl ScopedRead, at: &At) -> Result<(), Refusal> {
+    match at {
+        At::Program(name) => Programs::is_a_server(rows, name),
+        At::Url(_) => Ok(()),
     }
 }
 
