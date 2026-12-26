@@ -725,6 +725,7 @@ fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, So
         host_api,
         root,
         egress,
+        builds: None,
     };
     Ok((endpoint, host_bind))
 }
