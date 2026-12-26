@@ -301,7 +301,8 @@ fn field(entry: &Value, name: &str, default: &Value) -> Value {
 
 fn shown(value: &Value) -> String {
     match value {
-        Value::Null => "none".to_owned(),
+        // `none` is a word of a field's own.
+        Value::Null => "unset".to_owned(),
         Value::Array(items) if items.is_empty() => "none".to_owned(),
         Value::String(text) => text.clone(),
         Value::Array(items) if items.iter().all(Value::is_string) => {
@@ -363,7 +364,7 @@ $defs:
   ThreadId: { type: string, maxLength: 40 }
 ";
     const TABLE: &str = r#"{
-        "doors": [{ "route": "POST /mcp", "serves": "mcp" }],
+        "doors": [{ "route": "GET /sync", "serves": "sync" }],
         "entries": [{ "name": "SignIn", "origin": "browser" }]
     }"#;
 
@@ -394,6 +395,27 @@ $defs:
                 "other      changed  operation thread.stop  summary",
             ]
         );
+    }
+
+    /// What a turn's person is asked decides as who may call does, and one
+    /// that a turn may call and asks nothing for is told from one that no
+    /// turn may.
+    #[test]
+    fn what_a_turn_asks_first_is_authority() {
+        let by_a_turn = |approval: &str| {
+            let said = format!("planes: [turn]\n    turn_approval: {approval}");
+            THREAD.replace("caller: any", &format!("caller: any\n    {said}"))
+        };
+        let since = |then: &str, now: &str| since(&of(then, TABLE), &of(now, TABLE));
+        assert_eq!(
+            since(&by_a_turn("once_only"), &by_a_turn("scoped")),
+            ["authority  changed  operation thread.stop  turn_approval: once_only -> scoped"]
+        );
+        let first = "authority  changed  operation thread.stop  planes: unset -> turn  \
+                     turn_approval: unset -> none";
+        assert_eq!(since(THREAD, &by_a_turn("none")), [first]);
+        let added = report(&Entries::new(), &of(&by_a_turn("scoped"), TABLE));
+        assert!(added.contains(" turn_approval=scoped "), "{added}");
     }
 
     #[test]
@@ -428,14 +450,14 @@ $defs:
                 .all(|line| line.starts_with("authority  added    ")),
             "{added:?}"
         );
-        assert_eq!(added[1], "authority  added    door POST /mcp  serves=mcp");
+        assert_eq!(added[1], "authority  added    door GET /sync  serves=sync");
         assert_eq!(
             added[2],
             "authority  added    file contracts/admission.json"
         );
         assert!(added[3].contains("caller=any"), "{added:?}");
         let removed = since(&some, &none);
-        assert_eq!(removed[1], "authority  removed  door POST /mcp");
+        assert_eq!(removed[1], "authority  removed  door GET /sync");
         assert_eq!(
             removed[2],
             "authority  removed  file contracts/admission.json"
@@ -464,17 +486,17 @@ $defs:
     fn a_door_decides_whole() {
         let since_table = |table: &str| since(&of(THREAD, TABLE), &of(THREAD, table));
         assert_eq!(
-            since_table(&TABLE.replace(r#""mcp" }"#, r#""sync" }"#)),
+            since_table(&TABLE.replace(r#""sync" }"#, r#""call" }"#)),
             [
-                "authority  changed  door POST /mcp  serves: mcp -> sync",
+                "authority  changed  door GET /sync  serves: sync -> call",
                 "authority  changed  file contracts/admission.json",
             ]
         );
         assert_eq!(
-            since_table(&TABLE.replace("POST /mcp", "POST /mcp2")),
+            since_table(&TABLE.replace("GET /sync", "GET /sync2")),
             [
-                "authority  removed  door POST /mcp",
-                "authority  added    door POST /mcp2  serves=mcp",
+                "authority  removed  door GET /sync",
+                "authority  added    door GET /sync2  serves=sync",
                 "authority  changed  file contracts/admission.json",
             ]
         );
@@ -511,12 +533,13 @@ $defs:
                 "authority  changed  table settlements",
             ]
         );
-        // A chat given every operation.
+        // A chat given one more operation.
         let ceiling = r#""operations": ["message.send", "system.settle", "thread.stop"]"#;
         assert_eq!(tables.matches(ceiling).count(), 1);
-        let every = tables.replace(ceiling, r#""operations": "any""#);
+        let more = ceiling.replace(']', r#", "vault.put"]"#);
+        let more = tables.replace(ceiling, &more);
         assert_eq!(
-            since(&then, &with(&every)),
+            since(&then, &with(&more)),
             [
                 "authority  changed  file contracts/authority.json",
                 "authority  changed  table ceilings",
@@ -629,12 +652,10 @@ operations:
     summary: Run a reagent.
     effect: execute
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     replay: keyed
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -746,8 +767,16 @@ $defs:
         let folder = Folder::new("refused");
         assert_eq!(folder.since().unwrap(), [NONE]);
         for (from, to, said) in [
-            ("    caller: any\n", "", "\"caller\" is a required property"),
-            ("    mcp: true\n", "    mcp: false\n", "cli needs mcp"),
+            (
+                "    caller: person\n",
+                "",
+                "\"caller\" is a required property",
+            ),
+            (
+                "    replay: keyed\n",
+                "    replay: keyed\n    recorded: false\n",
+                "recorded: false is for a read alone",
+            ),
             // What the schema and the rules pass, and Rust cannot say.
             (
                 "enum: [one, two]",

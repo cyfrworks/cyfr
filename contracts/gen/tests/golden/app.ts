@@ -30,7 +30,7 @@ export interface NoteWriteArgs {
   weight: number;
   where: Place;
 }
-export type NoteWriteAnswer = { kept: Note } | { sent: Destination } | { unchanged: Record<string, never> } | { written: { note: Note; tags: Tags } };
+export type NoteWriteAnswer = { asked: Asked } | { kept: Note } | { sent: Destination } | { unchanged: Record<string, never> } | { written: { note: Note; tags: Tags } };
 
 /** What becomes of the notes. */
 export interface NoteChangesSubject {
@@ -43,6 +43,12 @@ export type NoteTypingSubject = Record<string, never>;
 
 /** What is being said, word by word. */
 export type NoteWordsSubject = Record<string, never>;
+
+export interface Asked {
+  card: CardId;
+}
+
+export type CardId = string;
 
 export type Change = { written: Note } | { erased: string };
 
@@ -135,5 +141,27 @@ export const streams = {
   "note.words": {
     "kind": "delta",
     "lane": "interactive"
+  }
+} as const;
+
+/** What your Aqua may do of `note`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "note.gather": {
+    "approval": "once_only",
+    "effect": "execute",
+    "summary": "Gather what was written.",
+    "title": "Gather"
+  },
+  "note.publish": {
+    "approval": "none",
+    "effect": "external",
+    "summary": "Show a note to everyone here.",
+    "title": "Publish"
+  },
+  "note.write": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Write a note — “anything”, in any language.",
+    "title": "Write a note"
   }
 } as const;

@@ -10,9 +10,9 @@
 //! answered with the first of the operation's declared answers at its least,
 //! as `contracts/generated/conformance/` has it, or with what a test gave.
 //!
-//! What only a real home knows it does not play at: whoever presents any token
-//! or any session cookie is the one person it has, or their chat, and naming a card has
-//! signed it.
+//! What only a real home knows it does not play at: whoever presents any
+//! session cookie is the one person it has, whoever presents any token is that
+//! person's chat, and naming a card has signed it.
 
 mod http;
 mod refusal;
