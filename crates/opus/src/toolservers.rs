@@ -2,9 +2,693 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Servers outside the home whose tools its people use.
+//!
+//! ```text
+//! unasked ─► connected ⇄ failing      each asking anew, and each change
+//! ```
+//!
+//! A person connects one, at an address or as a program of theirs, and from
+//! then on it is asked what it offers: at once, every so often while it is
+//! used, and when a call finds that it changed (`asks`). What it last said
+//! is what is offered, each tool with the digest of its declaration: whoever
+//! allowed one allowed that declaration of it, at that server, and no other.
+//!
+//! All of a server is a stranger's. A request to one is decided by itself
+//! and leaves by the teller alone (`reach`), and what comes back is bounded
+//! and given as what it said.
+
+mod asks;
+mod reach;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
+use prima::dest::{Method, Scheme, Target};
+use prima::digest::Digest;
+use prima::json;
+use prima::net;
+use prima::teller::Template;
+use prima::{Class, Generation, Reason, Refusal, RunId};
+use sanctum::{Admitted, Repeat, ToolFacts};
+use tokio::time::Instant;
 
 use crate::Opus;
+use crate::core::Url;
+use crate::core::tools::{self, Declared};
+use crate::locus::random;
+use crate::mcp::client::{Client, Greeted, Use, Used};
+use crate::mcp::{Unanswered, marks};
+use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
+use crate::ops::{
+    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverDelete, ToolserverList,
+    ToolserverListAnswer, ToolserverUpdate, toolserver,
+};
+use crate::tables::OpusTables;
+use asks::ASKS;
+pub(crate) use reach::Leave;
+use reach::Whose;
+use rows::{Ask, Definition, Server};
+
+const NAME_INVALID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("server_name_invalid"),
+    "A server is called by lowercase letters, digits and hyphens.",
+);
+const PATTERN_INVALID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("server_tools_invalid"),
+    "Each tool is named whole, or by its beginning with a * behind it.",
+);
+const HEADER_INVALID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("server_header_invalid"),
+    "The credential cannot be sent in that header, or as that is written.",
+);
+const CREDENTIAL_ELSEWHERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("server_credential_elsewhere"),
+    "No credential of your vault that you can use is that one and may be sent to this address.",
+);
+const NAME_TAKEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("server_exists"),
+    "You have a server of this name already.",
+);
+const TOO_MANY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("server_limit"),
+    "You have as many servers as you may. Disconnect one first.",
+);
+const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("server_changed"),
+    "The server was changed meanwhile. Look at it again.",
+);
+const NO_SERVER: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("server_not_found"),
+    "You have no server of this name.",
+);
+const NO_TOOL: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("tool_not_offered"),
+    "The server offers no such tool, or not to you.",
+);
+const TOOL_ELSEWHERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("tool_without_server"),
+    "Say which server's tools you mean, and one of them or those after one.",
+);
+const TOOL_CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("tool_changed"),
+    "The tool is no longer as its server declared it. Look at it again.",
+);
+const NOT_ASKED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("tool_server_not_asked"),
+    "The server has not said yet what it offers. Try again shortly.",
+);
+const BUSY: Refusal = Refusal::new(
+    Class::RateLimited,
+    Reason::new("tool_server_busy"),
+    "Several uses of this server are still under way. Wait for one to end.",
+);
+const GREETED_IN_VAIN: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("tool_server_forgets"),
+    "The server does not know CYFR from one request to the next.",
+);
+const UNCERTAIN: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("tool_use_uncertain"),
+    "The server may or may not have done this: its answer was lost.",
+);
+
+/// The most servers of one person: a list of them is one answer.
+const MAX_SERVERS: usize = 64;
+/// How many tools one answer lists, and how much each says of itself there.
+const AT_ONCE: u64 = 64;
+const MAX_LINE_CHARS: usize = 512;
+/// How long a tool may take.
+const USE_WITHIN: Duration = Duration::from_secs(110);
+/// How many uses of one server may be under way.
+const AT_WORK: usize = 8;
+/// How long after a server was asked it is not asked again because of a
+/// call: one that fails, and one that answered.
+const ASKED_JUST_NOW_MS: u64 = 5_000;
+const ASKED_OF_LATE_MS: u64 = 60_000;
+
+/// What this opening knows of the servers it speaks with, by what each is
+/// asked by. None of it is kept: a server is greeted anew.
+#[derive(Default)]
+pub(crate) struct Links {
+    greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
+    at_work: Mutex<BTreeMap<RunId, usize>>,
+    numbers: AtomicU64,
+    leave: Leave,
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Links {
+    /// Those of an opening whose credentials are let go by `leave`.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn leaving(leave: Leave) -> Self {
+        Self {
+            leave,
+            ..Self::default()
+        }
+    }
+
+    fn greeted(&self, server: &Server) -> Option<Greeted> {
+        let held = lock(&self.greeted);
+        let (revision, greeted) = held.get(&server.ask)?;
+        (*revision == server.revision).then(|| greeted.clone())
+    }
+
+    fn greets(&self, server: &Server, greeted: Greeted) {
+        lock(&self.greeted).insert(server.ask, (server.revision, greeted));
+    }
+
+    fn forgets(&self, ask: RunId) {
+        lock(&self.greeted).remove(&ask);
+    }
+
+    fn begins(&self, ask: RunId) -> Result<AtWork<'_>, Refusal> {
+        let mut held = lock(&self.at_work);
+        let uses = held.entry(ask).or_default();
+        if *uses >= AT_WORK {
+            return Err(BUSY);
+        }
+        *uses += 1;
+        Ok(AtWork { links: self, ask })
+    }
+}
+
+/// One use of a server that is under way. It is no longer once this goes.
+struct AtWork<'l> {
+    links: &'l Links,
+    ask: RunId,
+}
+
+impl Drop for AtWork<'_> {
+    fn drop(&mut self) {
+        let mut held = lock(&self.links.at_work);
+        if let Some(uses) = held.get_mut(&self.ask) {
+            *uses -= 1;
+            if *uses == 0 {
+                held.remove(&self.ask);
+            }
+        }
+    }
+}
+
+/// Whether what the home does by itself as `run` at `attempt` is to ask a
+/// server of these rows what it offers.
+pub(crate) fn holds(
+    rows: &impl ScopedRead,
+    run: RunId,
+    attempt: Generation,
+) -> Result<bool, Refusal> {
+    Ok(rows::holds(rows, run, attempt)?)
+}
+
+/// The tool `tool` of `server` as it was last declared, or none for one the
+/// server does not offer.
+pub(crate) fn declared(
+    rows: &impl ScopedRead,
+    server: &str,
+    tool: &str,
+) -> Result<Option<ToolFacts>, Refusal> {
+    let found = rows::tool(rows, server, tool)?;
+    Ok(found.map(|found| ToolFacts {
+        digest: found.digest,
+        input_schema: found.input_schema,
+    }))
+}
 
 pub struct ToolServers<'o> {
     pub(crate) opus: &'o Opus,
+}
+
+/// The servers of a person, what each of them offers and what it does.
+impl ToolServers<'_> {
+    /// Connects a server.
+    pub async fn create(&self, op: Admitted<ToolserverCreate>) -> Result<Kept, Refusal> {
+        let args = op.args();
+        let key = op.key().map(|key| key.key().to_owned());
+        let definition = self.defined(&args.server, &args.at, args.tools.as_ref(), key)?;
+        let ask = RunId::mint(self.opus.sanctum.store().now().0, random()?);
+        let opus = self.opus.clone();
+        let connected = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            let owner = op.enter(tx)?;
+            drop(op.consume_confirmation(tx)?);
+            opus.tool_servers()
+                .is_sent_there(tx, &owner, &definition.at)?;
+            let rows = tx.athanor(&owner);
+            if rows::server(&rows, &definition.name)?.is_some() {
+                return Err(NAME_TAKEN);
+            }
+            if rows::servers(&rows)?.len() >= MAX_SERVERS {
+                return Err(TOO_MANY);
+            }
+            rows::add(&rows, &definition, ask)?;
+            let now = tx.now().0;
+            let home = tx.home::<OpusTables>();
+            let ask = Ask {
+                id: ask,
+                person: op.person(),
+                revision: 1,
+                used_at: now,
+                asked_at: None,
+                due_at: Some(now),
+                failed: 0,
+            };
+            rows::add_ask(&home, owner.athanor(), &ask)?;
+            home.signal(ASKS);
+            Ok(Kept {
+                server: definition.name,
+                revision: 1,
+            })
+        });
+        connected.await
+    }
+
+    /// Has a server be reached, and offer, as is said now, if it is as it
+    /// was when its person looked.
+    pub async fn update(&self, op: Admitted<ToolserverUpdate>) -> Result<Kept, Refusal> {
+        let (args, seen) = (op.args(), op.args().seen);
+        let key = op.key().map(|key| key.key().to_owned());
+        let definition = self.defined(&args.server, &args.at, args.tools.as_ref(), key)?;
+        let opus = self.opus.clone();
+        let changed = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            let owner = op.enter(tx)?;
+            drop(op.consume_confirmation(tx)?);
+            opus.tool_servers()
+                .is_sent_there(tx, &owner, &definition.at)?;
+            let rows = tx.athanor(&owner);
+            let server = rows::server(&rows, &definition.name)?.ok_or(NO_SERVER)?;
+            if !rows::set(&rows, &definition, seen)? {
+                return Err(CHANGED_SINCE);
+            }
+            let (now, revision) = (tx.now().0, seen + 1);
+            let home = tx.home::<OpusTables>();
+            rows::change_ask(&home, server.ask, |ask| {
+                (ask.revision, ask.used_at) = (revision, now);
+                (ask.asked_at, ask.due_at, ask.failed) = (None, Some(now), 0);
+            })?;
+            home.signal(ASKS);
+            Ok(Kept {
+                server: definition.name,
+                revision,
+            })
+        });
+        changed.await
+    }
+
+    /// Disconnects a server: what it offered is offered no more.
+    pub async fn delete(&self, op: Admitted<ToolserverDelete>) -> Result<String, Refusal> {
+        // It only takes away, and is done though the disk is nearly full.
+        let gone = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
+            rows::remove(&rows, &server.name)?;
+            rows::remove_ask(&tx.home::<OpusTables>(), server.ask)?;
+            Ok::<_, Refusal>(server)
+        });
+        let gone = gone.await?;
+        self.opus.links.forgets(gone.ask);
+        Ok(gone.name)
+    }
+
+    /// What `op` made, asked for again.
+    pub(crate) fn changed<O: prima::Operation>(
+        rows: &impl ScopedRead,
+        op: &Repeat<O>,
+    ) -> Result<Kept, Refusal> {
+        let changed = rows::called(rows, op.key().key())?;
+        let changed = changed.ok_or(Repeat::<O>::unanswerable())?;
+        Ok(Kept {
+            server: changed.name,
+            revision: changed.revision,
+        })
+    }
+
+    /// The servers of `rows`, what one of them offers, or one of its tools.
+    pub(crate) fn listed(
+        rows: &impl ScopedRead,
+        op: &Admitted<ToolserverList>,
+    ) -> Result<ToolserverListAnswer, Refusal> {
+        let args = op.args();
+        let Some(name) = &args.server else {
+            if args.tool.is_some() || args.after.is_some() {
+                return Err(TOOL_ELSEWHERE);
+            }
+            let servers = rows::servers(rows)?.into_iter();
+            let servers = servers.take(MAX_SERVERS).map(toolserver::Server::from);
+            return Ok(ToolserverListAnswer::Servers {
+                servers: servers.collect(),
+            });
+        };
+        rows::server(rows, name)?.ok_or(NO_SERVER)?;
+        if let Some(tool) = &args.tool {
+            if args.after.is_some() {
+                return Err(TOOL_ELSEWHERE);
+            }
+            let found = rows::tool(rows, name, tool)?.ok_or(NO_TOOL)?;
+            let schema = json::Document::parse(&found.input_schema);
+            return Ok(ToolserverListAnswer::Tool {
+                tool: found.tool,
+                description: found.description,
+                input_schema: schema.map_err(|_| rows::CORRUPT)?,
+            });
+        }
+        let after = args.after.as_deref().unwrap_or_default();
+        let mut tools = rows::tools_after(rows, name, after, AT_ONCE + 1)?;
+        let more = tools.len() as u64 > AT_ONCE;
+        tools.truncate(AT_ONCE as usize);
+        let next = tools.last().filter(|_| more).map(|last| last.tool.clone());
+        let tools = tools.into_iter().map(|tool| toolserver::Offered {
+            tool: tool.tool,
+            description: tool.description.map(|it| tools::line(&it, MAX_LINE_CHARS)),
+        });
+        Ok(ToolserverListAnswer::Tools {
+            tools: tools.collect(),
+            next,
+        })
+    }
+
+    /// Uses a tool of a server its caller connected, once. `held` is of the
+    /// declaration their card was for, if they had one: a tool declared anew
+    /// since then is another tool. Nothing is sent to a server that is no
+    /// longer as it was found here, and what came of one whose answer was
+    /// lost is not known.
+    pub async fn call(
+        &self,
+        op: Admitted<ToolserverCall>,
+        held: Option<Digest>,
+    ) -> Result<ToolserverCallAnswer, Refusal> {
+        let op = Arc::new(op);
+        let mut found = self.finds(&op).await?;
+        if !matches!(found.server.state, ServerState::Connected) {
+            // Whoever comes to a server that did not answer has it asked
+            // once more, unless it was only just.
+            if !found.just_asked {
+                let (ask, revision) = (found.server.ask, found.server.revision);
+                self.asks(ask, op.person(), revision).await;
+                found = self.finds(&op).await?;
+            }
+            match found.server.state {
+                ServerState::Connected => {}
+                ServerState::Unasked => return Err(NOT_ASKED),
+                ServerState::Failing => return Err(not_now(found.server.reason)),
+            }
+        }
+        let (server, tool) = (found.server, found.tool.ok_or(NO_TOOL)?);
+        if held.is_some_and(|held| held != tool.digest) {
+            return Err(TOOL_CHANGED);
+        }
+        let _at_work = self.opus.links.begins(server.ask)?;
+        let used = self.uses(&op, &server, &tool).await;
+        // A server that says it has no such tool, or does not answer, is
+        // asked what it has.
+        let unlike = match &used {
+            Ok(used) => used.unlike,
+            Err(why) => crate::runs::undecided(why) || why.class == Class::Uncertain,
+        };
+        if unlike {
+            self.is_due(&op, server.ask).await;
+        }
+        let Used {
+            content,
+            failed,
+            cut,
+            ..
+        } = used?;
+        Ok(ToolserverCallAnswer::Returned {
+            content,
+            failed,
+            cut,
+        })
+    }
+}
+
+impl ToolServers<'_> {
+    /// How a server is reached and what it may offer, as it is kept, if that
+    /// is said as it may be.
+    fn defined(
+        &self,
+        name: &str,
+        at: &At,
+        patterns: Option<&Vec<String>>,
+        call_key: Option<String>,
+    ) -> Result<Definition, Refusal> {
+        if !tools::is_server_name(name) {
+            return Err(NAME_INVALID);
+        }
+        let named = |patterns: &&Vec<String>| patterns.iter().all(|it| tools::is_pattern(it));
+        if !patterns.iter().all(named) {
+            return Err(PATTERN_INVALID);
+        }
+        let at = match at {
+            At::Program(program) => At::Program(program.clone()),
+            At::Url(address) => {
+                let egress = self.opus.egress()?;
+                let listed = |host: &str| {
+                    let private = |it: &String| it.eq_ignore_ascii_case(host);
+                    egress.private_hosts.iter().any(private)
+                };
+                let url = tools::address(&address.url, listed)?;
+                // A name is looked up before each request. What is an
+                // address already is refused here.
+                let literal = url.literal();
+                if literal.is_some_and(|it| egress.pick(url.name(), [it]).is_none()) {
+                    return Err(reach::NOT_REACHED);
+                }
+                let attached = address.attached.as_ref().map(|attached| {
+                    let (header, _) = placed(attached)?;
+                    Ok::<_, Refusal>(Attached {
+                        header,
+                        ..attached.clone()
+                    })
+                });
+                At::Url(Address {
+                    url: url.form(),
+                    attached: attached.transpose()?,
+                })
+            }
+        };
+        Ok(Definition {
+            name: name.to_owned(),
+            at,
+            patterns: patterns.cloned(),
+            call_key,
+        })
+    }
+
+    /// Refuses a server whose credential is not one of `owner`'s own that
+    /// may be used now and be sent there. Which of these it is not is not
+    /// said.
+    fn is_sent_there<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        at: &At,
+    ) -> Result<(), Refusal> {
+        let At::Url(address) = at else {
+            return Ok(());
+        };
+        let Some(attached) = &address.attached else {
+            return Ok(());
+        };
+        let url = Url::parse(&address.url).ok_or(CREDENTIAL_ELSEWHERE)?;
+        let kept = self.opus.sanctum.vault().entry(tx, owner, attached.entry)?;
+        let target = Target {
+            scheme: match url.scheme {
+                "https" => Scheme::Https,
+                _ => Scheme::Http,
+            },
+            host: url.name(),
+            port: url.port,
+            method: Method::Post,
+            path: url.path(),
+        };
+        let kept = kept.filter(|it| it.live && it.destination.covers(&target));
+        kept.map(drop).ok_or(CREDENTIAL_ELSEWHERE)
+    }
+
+    /// The server `op` names and its tool. The server is one in use from
+    /// here on, and is asked what it offers where a tool it had is gone, or
+    /// where nobody has used it for so long that nobody asked it.
+    async fn finds(&self, op: &Arc<Admitted<ToolserverCall>>) -> Result<Found, Refusal> {
+        let op = op.clone();
+        let found = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            let args = op.args();
+            let rows = tx.athanor(&op.enter(tx)?);
+            let server = rows::server(&rows, &args.server)?.ok_or(NO_SERVER)?;
+            let tool = rows::tool(&rows, &args.server, &args.tool)?;
+            let (now, home) = (tx.now().0, tx.home::<OpusTables>());
+            let connected = matches!(server.state, ServerState::Connected);
+            let (mut just_asked, mut wanted) = (false, false);
+            rows::change_ask(&home, server.ask, |ask| {
+                let within = |ms| ask.asked_at.is_some_and(|at| now.saturating_sub(at) < ms);
+                just_asked = within(ASKED_JUST_NOW_MS);
+                let gone = tool.is_none() && !within(ASKED_OF_LATE_MS);
+                wanted = connected && (gone || ask.due_at.is_none());
+                ask.used_at = now;
+                if wanted {
+                    ask.due_at = Some(now);
+                }
+            })?;
+            if wanted {
+                home.signal(ASKS);
+            }
+            Ok::<_, Refusal>(Found {
+                server,
+                tool,
+                just_asked,
+            })
+        });
+        found.await
+    }
+
+    /// Has the server that is asked by `ask` be asked now what it offers,
+    /// unless it was of late.
+    async fn is_due(&self, op: &Arc<Admitted<ToolserverCall>>, ask: RunId) {
+        let op = op.clone();
+        let due = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            drop(op.enter(tx)?);
+            let (now, home) = (tx.now().0, tx.home::<OpusTables>());
+            rows::change_ask(&home, ask, |ask| {
+                let of_late = |at| now.saturating_sub(at) < ASKED_OF_LATE_MS;
+                if !ask.asked_at.is_some_and(of_late) {
+                    ask.due_at = Some(now);
+                }
+            })?;
+            home.signal(ASKS);
+            Ok::<_, Refusal>(())
+        });
+        // One that is not written down is asked when it would have been.
+        drop(due.await);
+    }
+
+    /// Uses `tool` of `server` once. A server that knows nobody by the
+    /// session it was asked in did nothing, and is greeted and asked once
+    /// more.
+    async fn uses(
+        &self,
+        op: &Arc<Admitted<ToolserverCall>>,
+        server: &Server,
+        tool: &Declared,
+    ) -> Result<Used, Refusal> {
+        let until = Instant::now() + USE_WITHIN;
+        let schema = json::read(tool.input_schema.as_bytes());
+        let schema = schema.map_err(|_| rows::CORRUPT)?;
+        let whose = Whose::Call(op.clone(), tool.digest);
+        let transport = self.opus.reaches(server, whose)?;
+        let links = &self.opus.links;
+        let client = Client {
+            transport: &*transport,
+            numbers: &links.numbers,
+        };
+        let what = Use {
+            tool: &tool.tool,
+            schema: &schema,
+            arguments: op.args().arguments.value(),
+        };
+        for _ in 0..2 {
+            let greeted = match links.greeted(server) {
+                Some(greeted) => greeted,
+                None => {
+                    // Its tool was asked for nothing yet, whatever came of
+                    // this.
+                    let greeted = client.greets(until).await.map_err(unanswered)?.0;
+                    links.greets(server, greeted.clone());
+                    greeted
+                }
+            };
+            match client.uses(&greeted, &what, until).await {
+                Ok(used) => return Ok(used),
+                Err(Unanswered::Refused(why)) => return Err(why),
+                Err(Unanswered::Lost(_)) => return Err(UNCERTAIN),
+                Err(Unanswered::Forgotten | Unanswered::Older) => links.forgets(server.ask),
+            }
+        }
+        Err(GREETED_IN_VAIN)
+    }
+}
+
+/// Why a server that was asked for nothing but itself is not spoken to.
+fn unanswered(why: Unanswered) -> Refusal {
+    match why {
+        Unanswered::Refused(why) | Unanswered::Lost(why) => why,
+        Unanswered::Forgotten | Unanswered::Older => GREETED_IN_VAIN,
+    }
+}
+
+/// A server a call names, and its tool, as a transaction found them.
+struct Found {
+    server: Server,
+    tool: Option<Declared>,
+    /// Whether the server was asked what it offers a moment ago.
+    just_asked: bool,
+}
+
+/// Why a server is not used now, in the home's own words.
+fn not_now(reason: Option<String>) -> Refusal {
+    const FAILING: Refusal = Refusal::new(
+        Class::Unavailable,
+        Reason::new("tool_server_failing"),
+        "The server does not answer as it should.",
+    );
+    match reason {
+        Some(reason) => Refusal {
+            message: reason.into(),
+            ..FAILING
+        },
+        None => FAILING,
+    }
+}
+
+impl From<Server> for toolserver::Server {
+    fn from(server: Server) -> Self {
+        Self {
+            server: server.name,
+            revision: server.revision,
+            reached: match server.at {
+                At::Url(address) => toolserver::ServerReached::Url(address.url),
+                At::Program(program) => toolserver::ServerReached::Program(program),
+            },
+            state: server.state,
+            reason: server.reason,
+            tools: server.tools,
+        }
+    }
+}
+
+/// How `attached` is attached: the header in lower case, and the credential
+/// alone where nothing is said beside it. It is a header that nothing else
+/// of a request says.
+fn placed(attached: &Attached) -> Result<(String, Template), Refusal> {
+    let header = attached.header.to_ascii_lowercase();
+    // What the protocol says itself, and what says how a body is written.
+    let taken = header.starts_with("mcp-")
+        || matches!(
+            header.as_str(),
+            "accept" | "accept-encoding" | "content-type"
+        );
+    let sent = marks::is_token(&header) && !taken && !net::is_framing_or_override(&header);
+    let template = attached.template.as_deref().unwrap_or("{}");
+    let plain = template.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
+    let template = Template::parse(template).ok().filter(|_| sent && plain);
+    Ok((header, template.ok_or(HEADER_INVALID)?))
 }

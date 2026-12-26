@@ -1,0 +1,1435 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Servers outside the home whose tools its people use, from the moment one
+//! is connected: what it is asked and where that goes, what is kept of what
+//! it says, and what a call of one of its tools comes to. The teller, and
+//! every server behind it, is the test's.
+
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use compendium::Compendium;
+use compendium::testkit::FakeBuilds;
+use opus::ops::{
+    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverDelete, ToolserverHandlers,
+    ToolserverList, ToolserverUpdate,
+};
+use opus::testkit::{Hosts, Leaves};
+use opus::{EgressPolicy, LocusEndpoint, Opus};
+use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::digest::Digest;
+use prima::teller::{Answer, Job, Placement};
+use prima::{
+    Catalog, Class, EntryId, GateRejection, Generation, PersonId, Reason, Refusal, RunId,
+    StandingId, TurnId,
+};
+use sanctum::testing::{
+    AllowGate, Decisions, FakeCustody, Fences, Inline, NoQuota, Parts, Rights, Signatures,
+    athanor_of, people, person,
+};
+use sanctum::{
+    Caller, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
+    TurnClaim, VaultEntry, unrepeatable,
+};
+use serde_json::value::to_raw_value;
+use serde_json::{Value, json};
+
+use crate::support::{SERVICE, public, root};
+
+const HOST: &str = "tools.example";
+const URL: &str = "https://tools.example/mcp";
+
+/// The attempts Opus holds open, its own askings among them, and those a
+/// test does.
+struct Open(Fences);
+
+impl ExecutionFences for Open {
+    fn holds(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<bool, Refusal> {
+        let opus = match execution {
+            Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt)?,
+            Execution::Turn { .. } => false,
+        };
+        Ok(opus || self.0.holds(rows, execution)?)
+    }
+}
+
+/// A home whose people connect servers.
+struct Home {
+    sanctum: Arc<Sanctum>,
+    opus: Arc<Opus>,
+    /// The teller, and what each server it is sent to answers.
+    custody: FakeCustody,
+    /// Who gives leave to attach a credential.
+    leaves: Leaves,
+    hosts: Hosts,
+    signatures: Signatures,
+    rights: Rights,
+    decisions: Decisions,
+    fences: Fences,
+    clock: arca::testkit::Clock,
+    tasks: Arc<Inline>,
+    me: PersonId,
+    /// The credential of `me` for `HOST`.
+    key: EntryId,
+    /// The last number a request was given, as the home counts them.
+    asked: AtomicU64,
+}
+
+fn listed(private: &[&str]) -> EgressPolicy {
+    EgressPolicy {
+        private_hosts: private.iter().map(|host| (*host).to_owned()).collect(),
+        own: vec!["93.184.216.0/24".parse().unwrap()],
+    }
+}
+
+fn hosts() -> Hosts {
+    Hosts::default().at(HOST, public())
+}
+
+/// What a credential may be sent to: posts to `host`, below `path`.
+fn only(host: &str, path: Option<&str>) -> Destination {
+    Destination {
+        hosts: vec![HostPattern::parse(host).unwrap()],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Post],
+        paths: path
+            .map(|path| PathPrefix::parse(path).unwrap())
+            .into_iter()
+            .collect(),
+    }
+}
+
+fn entry(number: u8, live: bool, destination: Destination) -> VaultEntry {
+    VaultEntry {
+        entry: EntryId::mint(1, [number; 10]),
+        revision: 1,
+        name: format!("Key {number}"),
+        destination,
+        disclosable: false,
+        live,
+    }
+}
+
+impl Home {
+    fn open() -> Self {
+        Self::on(hosts(), listed(&["tools.lan"]))
+    }
+
+    fn on(hosts: Hosts, egress: EgressPolicy) -> Self {
+        Self::with_leaves(hosts, egress, Some(Leaves::default()))
+    }
+
+    /// One whose vault gives its credentials to servers as `leaves` say, or
+    /// as Sanctum does.
+    fn with_leaves(hosts: Hosts, egress: EgressPolicy, leaves: Option<Leaves>) -> Self {
+        let (clock, tasks) = (arca::testkit::clock(), Arc::new(Inline::default()));
+        let (custody, fences) = (FakeCustody::default(), Fences::default());
+        let parts = Parts {
+            clock: clock.clone(),
+            tasks: tasks.clone(),
+            catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
+            custody: custody.custody(),
+            fences: Arc::new(Open(fences.clone())),
+            tools: Arc::new(opus::ports::ToolTable),
+            ..Parts::default()
+        };
+        let gate = AllowGate {
+            signatures: Some(Signatures::default()),
+            ..AllowGate::default()
+        };
+        let (signatures, rights) = (gate.signatures.clone().unwrap(), gate.rights.clone());
+        let decisions = gate.decisions.clone();
+        let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
+        let sanctum = Arc::new(gate.sanctum(parts));
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            Arc::new(FakeBuilds::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
+        let endpoint = LocusEndpoint {
+            worker: "http://127.0.0.1:1".to_owned(),
+            service: SERVICE.to_owned(),
+            host_api: "http://127.0.0.1:1".to_owned(),
+            root: root(),
+            egress,
+        };
+        let opus = hosts
+            .clone()
+            .opus(sanctum.clone(), Arc::new(compendium), endpoint);
+        let opus = leaves.iter().fold(opus, |opus, leaves| leaves.opus(opus));
+        let me = people().seated[0];
+        let key = entry(1, true, only(HOST, None));
+        rights.keep(me, key.clone());
+        Self {
+            opus: Arc::new(opus),
+            sanctum,
+            custody,
+            leaves: leaves.unwrap_or_default(),
+            hosts,
+            signatures,
+            rights,
+            decisions,
+            fences,
+            clock,
+            tasks,
+            me,
+            key: key.entry,
+            asked: AtomicU64::new(0),
+        }
+    }
+
+    /// How `me` has `url` reached with their credential.
+    fn at(&self, url: &str) -> Value {
+        let attached = json!({
+            "entry": self.key, "header": "Authorization", "template": "Bearer {}"
+        });
+        json!({ "url": { "url": url, "attached": attached } })
+    }
+
+    // --- What the server answers ---
+
+    /// The next request is answered `status` with `headers` and `body`.
+    fn responds(&self, status: u16, headers: &[(&str, &str)], body: &[u8]) {
+        let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+        let headers = headers.iter().map(owned).collect();
+        let pieces = body.chunks(60_000).map(<[u8]>::to_vec).collect();
+        let head = Ok(Answer::Head { status, headers });
+        drop(self.custody.clone().answers_with(head, pieces));
+    }
+
+    /// The next request, which is the next by its number too, is answered
+    /// `result`.
+    fn answers(&self, result: Value) {
+        let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let body = json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string();
+        self.responds(
+            200,
+            &[("content-type", "application/json")],
+            body.as_bytes(),
+        );
+    }
+
+    /// The next that asks what the server offers is told `tools`.
+    fn offers(&self, tools: Value) {
+        self.answers(json!({ "capabilities": { "tools": {} } }));
+        self.answers(json!({ "tools": tools }));
+    }
+
+    /// The next request has no answer the client reads.
+    fn fails(&self) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.responds(503, &[], b"");
+    }
+
+    /// Every request that left so far: where to, at which address, and its
+    /// method.
+    fn sent(&self) -> Vec<(String, String, String)> {
+        let sent = self.custody.asked().into_iter().map(|(job, body)| {
+            let Job::Send { head, address, .. } = job else {
+                panic!("the teller is asked to send and for nothing else");
+            };
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            let method = body["method"].as_str().unwrap().to_owned();
+            (head.url, address.to_string(), method)
+        });
+        sent.collect()
+    }
+
+    // --- What its people do ---
+
+    /// Makes the call `args` of `O`, whose handler is `$first`, or `$again`
+    /// for one made again under its key.
+    async fn create(&self, who: &Caller, raw: RawCall) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ToolserverCreate>(
+            who,
+            raw,
+            |call| Box::pin(async move { ToolserverHandlers::create(&*first, call).await }),
+            |call| Box::pin(async move { again.create_repeat(call).await }),
+        );
+        Ok(serde_json::from_str(answered.await?.get()).unwrap())
+    }
+
+    async fn update(&self, who: &Caller, raw: RawCall) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ToolserverUpdate>(
+            who,
+            raw,
+            |call| Box::pin(async move { ToolserverHandlers::update(&*first, call).await }),
+            |call| Box::pin(async move { again.update_repeat(call).await }),
+        );
+        Ok(serde_json::from_str(answered.await?.get()).unwrap())
+    }
+
+    async fn call(&self, who: &Caller, raw: RawCall) -> Result<Value, GateRejection> {
+        self.call_held(who, raw, None).await
+    }
+
+    /// A call of a tool whose card was for the declaration `held`.
+    async fn call_held(
+        &self,
+        who: &Caller,
+        raw: RawCall,
+        held: Option<Digest>,
+    ) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ToolserverCall>(
+            who,
+            raw,
+            |call| match held {
+                None => Box::pin(async move { ToolserverHandlers::call(&*first, call).await }),
+                held => Box::pin(async move { first.tool_servers().call(call, held).await }),
+            },
+            |call| Box::pin(async move { again.call_repeat(call).await }),
+        );
+        Ok(serde_json::from_str(answered.await?.get()).unwrap())
+    }
+
+    async fn list(&self, who: PersonId, args: Value) -> Result<Value, GateRejection> {
+        let (first, who) = (self.opus.clone(), in_a_shell(who));
+        let answered = self.sanctum.gate().answer::<ToolserverList>(
+            &who,
+            raw(None, &args),
+            |call| Box::pin(async move { ToolserverHandlers::list(&*first, call).await }),
+            unrepeatable,
+        );
+        Ok(serde_json::from_str(answered.await?.get()).unwrap())
+    }
+
+    async fn delete(&self, who: PersonId, server: &str) -> Result<Value, GateRejection> {
+        let (first, who) = (self.opus.clone(), person(who));
+        let answered = self.sanctum.gate().answer::<ToolserverDelete>(
+            &who,
+            raw(None, &json!({ "server": server })),
+            |call| Box::pin(async move { ToolserverHandlers::delete(&*first, call).await }),
+            unrepeatable,
+        );
+        Ok(serde_json::from_str(answered.await?.get()).unwrap())
+    }
+
+    /// `args` as a call that its person has signed for.
+    async fn signed(&self, who: &Caller, key: Option<&str>, args: &Value) -> RawCall {
+        let raw = raw(key, args);
+        let asked = if args.get("seen").is_some() {
+            self.update(who, raw.clone()).await
+        } else {
+            self.create(who, raw.clone()).await
+        };
+        let waits = asked.expect_err("a server is connected with a signature");
+        let card = waits.card().expect("which is asked for on a card");
+        assert!(self.signatures.sign(card));
+        RawCall {
+            confirmation: Some(card),
+            ..raw
+        }
+    }
+
+    /// `me` connects `args`, and signs for it.
+    async fn connects(&self, args: Value) -> Result<Value, GateRejection> {
+        let who = person(self.me);
+        let raw = self.signed(&who, None, &args).await;
+        self.create(&who, raw).await
+    }
+
+    async fn changes(&self, args: Value) -> Result<Value, GateRejection> {
+        let who = person(self.me);
+        let raw = self.signed(&who, None, &args).await;
+        self.update(&who, raw).await
+    }
+
+    /// One round of what Opus does by itself, to the end of what it began.
+    async fn round(&self) {
+        self.opus.start();
+        let (cancel, rounds) = self.tasks.take("opus.tool_servers").unwrap();
+        cancel.cancel();
+        rounds.await;
+        self.tasks.settle().await;
+    }
+
+    /// A home whose `github` offers `tools`, and has said so.
+    async fn with(tools: Value) -> Self {
+        let home = Self::open();
+        home.has("github", URL, tools).await;
+        home
+    }
+
+    async fn has(&self, server: &str, url: &str, tools: Value) {
+        let args = json!({ "server": server, "at": self.at(url) });
+        self.connects(args).await.unwrap();
+        self.offers(tools);
+        self.round().await;
+        assert_eq!(self.stands(self.me, server).await["state"], "connected");
+    }
+
+    /// How `server` of `who` stands.
+    async fn stands(&self, who: PersonId, server: &str) -> Value {
+        let listed = self.list(who, json!({})).await.unwrap();
+        let servers = listed["servers"]["servers"].as_array().unwrap();
+        let named = servers.iter().find(|it| it["server"] == server);
+        named.cloned().unwrap_or_default()
+    }
+
+    /// What the Gate is told of a tool of `who`.
+    async fn declared(&self, who: PersonId, server: &str, tool: &str) -> Option<ToolFacts> {
+        let (server, tool) = (server.to_owned(), tool.to_owned());
+        let read = self.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(who));
+            opus::ports::ToolTable.tool(&tx.athanor(&grant), &server, &tool)
+        });
+        read.await.unwrap()
+    }
+
+    /// The person who has no server yet.
+    fn other(&self) -> PersonId {
+        people().seated[1]
+    }
+}
+
+/// `who` by a standing of theirs, which ends with no session however long a
+/// test goes on.
+fn in_a_shell(who: PersonId) -> Caller {
+    sanctum::testing::channel(StandingId::mint(1, [9; 10]), who)
+}
+
+fn raw(key: Option<&str>, args: &Value) -> RawCall {
+    RawCall {
+        idem: key.map(str::to_owned),
+        ..RawCall::new(to_raw_value(args).unwrap().into())
+    }
+}
+
+/// A call of `tool` of `github`.
+fn uses(key: Option<&str>, tool: &str, arguments: Value) -> RawCall {
+    raw(
+        key,
+        &json!({ "server": "github", "tool": tool, "arguments": arguments }),
+    )
+}
+
+fn why(refused: Result<Value, GateRejection>) -> (Class, String) {
+    let refused = refused.expect_err("it is refused");
+    (
+        refused.class(),
+        refused.refusal().reason.as_str().to_owned(),
+    )
+}
+
+fn reason(refused: Result<Value, GateRejection>) -> String {
+    why(refused).1
+}
+
+fn tool(name: &str) -> Value {
+    json!({ "name": name, "description": format!("Does {name}."), "inputSchema": {
+        "type": "object", "properties": { "repo": { "type": "string" } }
+    } })
+}
+
+// --- Connecting ---
+
+#[tokio::test]
+async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
+    let home = Home::open();
+    let args = json!({ "server": "github", "at": home.at("https://Tools.example/mcp") });
+    let who = person(home.me);
+    let signed = home.signed(&who, Some("once"), &args).await;
+    let created = json!({ "created": { "server": "github", "revision": 1 } });
+    assert_eq!(home.create(&who, signed.clone()).await.unwrap(), created);
+    let stands = home.stands(home.me, "github").await;
+    let unasked = json!({
+        "server": "github", "revision": 1, "reached": { "url": URL }, "state": "unasked", "tools": 0
+    });
+    assert_eq!(stands, unasked);
+    // The same call is answered the same, and its signature is used up.
+    assert_eq!(home.create(&who, signed.clone()).await.unwrap(), created);
+    let again = RawCall {
+        idem: Some("another".to_owned()),
+        ..signed
+    };
+    assert_eq!(reason(home.create(&who, again).await), "confirmation_used");
+    assert!(home.sent().is_empty(), "nobody is asked in the call itself");
+
+    let quiet = json!({ "name": "quiet" });
+    home.offers(json!([tool("issues.list"), quiet]));
+    home.round().await;
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["state"], &stands["tools"]),
+        (&json!("connected"), &json!(2))
+    );
+    let at = format!("{}:443", public());
+    let sent = |method: &str| (URL.to_owned(), at.clone(), method.to_owned());
+    assert_eq!(home.sent(), [sent("server/discover"), sent("tools/list")]);
+    // The credential goes where its person said, by a leave for each.
+    let (job, _) = home.custody.asked().remove(0);
+    let Job::Send {
+        placement,
+        head,
+        field,
+        binding,
+        ..
+    } = job
+    else {
+        unreachable!();
+    };
+    let Placement::Header { name, template } = placement else {
+        panic!("a credential goes in a header");
+    };
+    assert_eq!(
+        (name.as_str(), template.halves()),
+        ("authorization", ("Bearer ", ""))
+    );
+    assert_eq!((binding.entry, field), (home.key, None));
+    assert!(head.headers.iter().all(|(name, _)| name != "authorization"));
+    let given = home.leaves.given();
+    assert_eq!(given.len(), 2);
+    assert_eq!(
+        (given[0].owner, given[0].entry),
+        (athanor_of(home.me), home.key)
+    );
+    assert_eq!(
+        (given[0].to.host.as_str(), given[0].to.path.as_str()),
+        (HOST, "/mcp")
+    );
+
+    // What it offers, and one of it with what it takes.
+    let offers = home
+        .list(home.me, json!({ "server": "github" }))
+        .await
+        .unwrap();
+    let expected = json!({ "tools": { "tools": [
+        { "tool": "issues.list", "description": "Does issues.list." }, { "tool": "quiet" }
+    ] } });
+    assert_eq!(offers, expected);
+    let one = json!({ "server": "github", "tool": "issues.list" });
+    let one = home.list(home.me, one).await.unwrap();
+    let schema = tool("issues.list")["inputSchema"].clone();
+    assert_eq!(one["tool"]["input_schema"], schema);
+    let facts = home
+        .declared(home.me, "github", "issues.list")
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&facts.input_schema).unwrap(),
+        schema
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_is_not_defined_as_one_may_be_is_not_connected() {
+    let home = Home::open();
+    let me = home.me;
+    home.rights.keep(me, entry(2, false, only(HOST, None)));
+    home.rights
+        .keep(me, entry(3, true, only("other.example", None)));
+    home.rights
+        .keep(me, entry(4, true, only(HOST, Some("/v2"))));
+    home.rights
+        .keep(home.other(), entry(5, true, only(HOST, None)));
+    let with = |number: u8| {
+        let entry = EntryId::mint(1, [number; 10]);
+        json!({ "url": { "url": URL, "attached": { "entry": entry, "header": "x-api-key" } } })
+    };
+    let placed = |header: &str, template: &str| {
+        let attached = json!({ "entry": home.key, "header": header, "template": template });
+        json!({ "url": { "url": URL, "attached": attached } })
+    };
+    let named = |server: &str| json!({ "server": server, "at": home.at(URL) });
+    let at = |at: Value| json!({ "server": "github", "at": at });
+    let offers = |tools: Value| json!({ "server": "github", "at": home.at(URL), "tools": tools });
+    let cases = [
+        (named("GitHub"), "server_name_invalid"),
+        (named("a:b"), "server_name_invalid"),
+        (offers(json!(["*.list"])), "server_tools_invalid"),
+        (
+            at(home.at("http://tools.example/mcp")),
+            "server_address_invalid",
+        ),
+        (
+            at(home.at("https://me:x@tools.example/")),
+            "server_address_invalid",
+        ),
+        (
+            at(home.at("https://tools.example/?api_key=planted")),
+            "server_address_names_secret",
+        ),
+        // What is an address already is judged at once.
+        (
+            at(home.at("https://169.254.169.254/latest")),
+            "tool_server_address_refused",
+        ),
+        (
+            at(home.at("https://[::1]/mcp")),
+            "tool_server_address_refused",
+        ),
+        (
+            at(home.at("https://93.184.216.7/mcp")),
+            "tool_server_address_refused",
+        ),
+        (
+            at(home.at("https://10.0.0.7/mcp")),
+            "tool_server_address_refused",
+        ),
+        // A credential that ended, is for elsewhere or is somebody else's is
+        // told apart from none by nobody.
+        (at(with(2)), "server_credential_elsewhere"),
+        (at(with(3)), "server_credential_elsewhere"),
+        (at(with(4)), "server_credential_elsewhere"),
+        (at(with(5)), "server_credential_elsewhere"),
+        (at(with(9)), "server_credential_elsewhere"),
+        (at(placed("mcp-session-id", "{}")), "server_header_invalid"),
+        (at(placed("Content-Type", "{}")), "server_header_invalid"),
+        (at(placed("host", "{}")), "server_header_invalid"),
+        (at(placed("a b", "{}")), "server_header_invalid"),
+        (
+            at(placed("authorization", "Bearer")),
+            "server_header_invalid",
+        ),
+        (
+            at(placed("authorization", "{} {}")),
+            "server_header_invalid",
+        ),
+        (
+            at(placed("authorization", "a\r\nb: {}")),
+            "server_header_invalid",
+        ),
+    ];
+    for (args, expected) in cases {
+        // A card shows no line broken in two, so that one is never signed.
+        let refused = if args.to_string().contains("\\r") {
+            let who = person(me);
+            let refused = home.create(&who, raw(None, &args)).await;
+            assert_eq!(reason(refused), "confirmation_not_shown");
+            continue;
+        } else {
+            home.connects(args.clone()).await
+        };
+        assert_eq!(reason(refused), expected, "{args}");
+    }
+    let listed = home.list(me, json!({})).await.unwrap();
+    assert_eq!(listed, json!({ "servers": { "servers": [] } }));
+    assert!(home.hosts.looked_up().is_empty() && home.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_name_is_one_server_s_and_a_person_has_so_many() {
+    let home = Home::open();
+    let named = |name: String| json!({ "server": name, "at": home.at(URL) });
+    for n in 0..64 {
+        home.connects(named(format!("s{n}"))).await.unwrap();
+    }
+    assert_eq!(
+        why(home.connects(named("s1".to_owned())).await).0,
+        Class::Conflict
+    );
+    assert_eq!(
+        reason(home.connects(named("s1".to_owned())).await),
+        "server_exists"
+    );
+    assert_eq!(
+        reason(home.connects(named("s64".to_owned())).await),
+        "server_limit"
+    );
+    let gone = home.delete(home.me, "s1").await.unwrap();
+    assert_eq!(gone, json!({ "deleted": { "server": "s1" } }));
+    assert_eq!(reason(home.delete(home.me, "s1").await), "server_not_found");
+    home.connects(named("s64".to_owned())).await.unwrap();
+}
+
+#[tokio::test]
+async fn of_two_changes_of_one_revision_the_first_is_made() {
+    let home = Home::with(json!([tool("get")])).await;
+    let was = home.declared(home.me, "github", "get").await.unwrap();
+    let change = |seen: u64, path: &str| {
+        let at = home.at(&format!("https://tools.example/{path}"));
+        json!({ "server": "github", "seen": seen, "at": at })
+    };
+    let who = person(home.me);
+    let [one, other] = [("one", change(1, "one")), ("other", change(1, "other"))];
+    let one = (home.signed(&who, Some(one.0), &one.1).await, one.1);
+    let other = home.signed(&who, Some(other.0), &other.1).await;
+    let updated = json!({ "updated": { "server": "github", "revision": 2 } });
+    assert_eq!(home.update(&who, one.0.clone()).await.unwrap(), updated);
+    let refused = why(home.update(&who, other).await);
+    assert_eq!(refused, (Class::Conflict, "server_changed".to_owned()));
+    assert_eq!(home.update(&who, one.0.clone()).await.unwrap(), updated);
+    // What the server before it offered is not this one's.
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        stands["reached"],
+        json!({ "url": "https://tools.example/one" })
+    );
+    assert_eq!(
+        (&stands["state"], &stands["tools"]),
+        (&json!("unasked"), &json!(0))
+    );
+    assert!(home.declared(home.me, "github", "get").await.is_none());
+    home.offers(json!([tool("get")]));
+    home.round().await;
+    // The same declaration at another address is another tool.
+    let now = home.declared(home.me, "github", "get").await.unwrap();
+    assert_eq!(now.input_schema, was.input_schema);
+    assert_ne!(now.digest, was.digest);
+    // A change that was changed again is no answer to its own call.
+    home.changes(change(2, "again")).await.unwrap();
+    assert_eq!(why(home.update(&who, one.0).await).0, Class::Uncertain);
+    assert_eq!(
+        reason(
+            home.changes(json!({
+                "server": "none", "seen": 1, "at": home.at(URL)
+            }))
+            .await
+        ),
+        "server_not_found"
+    );
+}
+
+// --- Where requests go ---
+
+#[tokio::test]
+async fn a_server_at_an_address_nobody_may_reach_is_asked_nothing() {
+    for (addresses, expected) in [
+        // A cloud's metadata service, this home's own network, the machine
+        // itself, and a private one whose host the operator did not list.
+        (
+            &["169.254.169.254"][..],
+            "The server is at an address CYFR does not send to.",
+        ),
+        (
+            &["93.184.216.9"],
+            "The server is at an address CYFR does not send to.",
+        ),
+        (
+            &["127.0.0.1", "::1"],
+            "The server is at an address CYFR does not send to.",
+        ),
+        (
+            &["10.0.0.7"],
+            "The server is at an address CYFR does not send to.",
+        ),
+        (&[], "There is nothing at the server's address."),
+    ] {
+        let at = |hosts: Hosts, address: &&str| hosts.at(HOST, address.parse::<IpAddr>().unwrap());
+        let home = Home::on(addresses.iter().fold(Hosts::default(), at), listed(&[]));
+        home.connects(json!({ "server": "github", "at": home.at(URL) }))
+            .await
+            .unwrap();
+        home.round().await;
+        let stands = home.stands(home.me, "github").await;
+        assert_eq!(
+            (&stands["state"], &stands["reason"]),
+            (&json!("failing"), &json!(expected))
+        );
+        assert_eq!(home.hosts.looked_up(), [HOST]);
+        assert!(
+            home.sent().is_empty() && home.leaves.given().is_empty(),
+            "{addresses:?}"
+        );
+    }
+    // Of several, the one that may be reached.
+    let hosts = Hosts::default()
+        .at(HOST, "10.0.0.7".parse().unwrap())
+        .at(HOST, public());
+    let home = Home::on(hosts, listed(&[]));
+    home.has("github", URL, json!([])).await;
+    assert_eq!(home.sent()[0].1, format!("{}:443", public()));
+}
+
+#[tokio::test]
+async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
+    let private = "10.0.0.7".parse().unwrap();
+    let home = Home::on(
+        Hosts::default().at("tools.lan", private),
+        listed(&["tools.lan"]),
+    );
+    let over_http = Destination {
+        scheme: Scheme::Http,
+        port: 8_080,
+        ..only("tools.lan", None)
+    };
+    home.rights.keep(
+        home.me,
+        VaultEntry {
+            entry: home.key,
+            ..entry(1, true, over_http)
+        },
+    );
+    home.has("github", "http://tools.lan:8080/mcp", json!([]))
+        .await;
+    let (url, address, _) = home.sent().remove(0);
+    assert_eq!(
+        (url.as_str(), address.as_str()),
+        ("http://tools.lan:8080/mcp", "10.0.0.7:8080")
+    );
+}
+
+#[tokio::test]
+async fn a_credential_is_taken_to_no_other_host_and_every_hop_is_decided_anew() {
+    let home = Home::on(hosts().at("other.example", public()), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.responds(307, &[("location", "https://other.example/mcp")], b"");
+    home.round().await;
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(stands["state"], "failing");
+    let reason = stands["reason"].as_str().unwrap();
+    assert!(reason.starts_with("The server sends whoever asks it to another address."));
+    assert_eq!(home.sent().len(), 1);
+    assert_eq!(home.hosts.looked_up(), [HOST], "nobody looks for the other");
+    // Within its host each hop is looked up, pinned and given leave again.
+    home.clock.advance_ms(30_000);
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.responds(308, &[("location", "/mcp/")], b"");
+    let result = json!({ "jsonrpc": "2.0", "id": 2, "result": { "capabilities": {} } });
+    home.responds(200, &[], result.to_string().as_bytes());
+    home.round().await;
+    assert_eq!(home.stands(home.me, "github").await["state"], "connected");
+    let sent = home.sent();
+    let to = |at: usize| sent[at].0.as_str();
+    assert_eq!((to(1), to(2)), (URL, "https://tools.example/mcp/"));
+    assert_eq!(home.hosts.looked_up().len(), 3);
+    let paths = home.leaves.given().into_iter().map(|left| left.to.path);
+    assert_eq!(paths.collect::<Vec<_>>(), ["/mcp", "/mcp", "/mcp/"]);
+}
+
+#[tokio::test]
+async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
+    let home = Home::open();
+    let me = home.me;
+    home.connects(json!({ "server": "open", "at": { "url": { "url": URL } } }))
+        .await
+        .unwrap();
+    home.connects(json!({ "server": "mine", "at": { "program": "tools" } }))
+        .await
+        .unwrap();
+    home.round().await;
+    let open = home.stands(me, "open").await;
+    assert_eq!(open["reached"], json!({ "url": URL }));
+    let expected = "CYFR reaches a server only with a credential of your vault for now.";
+    assert_eq!(
+        (&open["state"], &open["reason"]),
+        (&json!("failing"), &json!(expected))
+    );
+    let mine = home.stands(me, "mine").await;
+    assert_eq!(mine["reached"], json!({ "program": "tools" }));
+    assert_eq!(mine["state"], "failing");
+    assert!(home.sent().is_empty());
+    // A vault that lets a credential go no more has nothing sent.
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let ended = Refusal::new(Class::Forbidden, Reason::new("ended"), "It has ended.");
+    home.leaves.refuses(Some(ended));
+    home.round().await;
+    let github = home.stands(me, "github").await;
+    assert_eq!(
+        (&github["state"], &github["reason"]),
+        (&json!("failing"), &json!("It has ended."))
+    );
+    assert!(home.sent().is_empty());
+}
+
+/// Sanctum has no leave to give for a server's credential yet: no request
+/// goes without one, and whoever looks is told so.
+#[tokio::test]
+async fn nothing_leaves_without_leave() {
+    let home = Home::with_leaves(hosts(), listed(&[]), None);
+    let args = json!({ "server": "github", "at": home.at(URL) });
+    home.connects(args).await.unwrap();
+    home.round().await;
+    let stands = home.stands(home.me, "github").await;
+    let expected = "Your vault does not give its credentials to servers yet.";
+    assert_eq!(
+        (&stands["state"], &stands["reason"]),
+        (&json!("failing"), &json!(expected))
+    );
+    assert_eq!(home.hosts.looked_up(), [HOST]);
+    assert!(home.sent().is_empty());
+}
+
+// --- What is kept ---
+
+#[tokio::test]
+async fn a_thousand_tools_are_offered_a_page_at_a_time_and_one_more_is_too_many() {
+    let many = |tools: usize| -> Value { (0..tools).map(|n| tool(&format!("t{n:04}"))).collect() };
+    let home = Home::with(many(1_000)).await;
+    let stays = home.declared(home.me, "github", "t0999").await.unwrap();
+    assert_eq!(home.stands(home.me, "github").await["tools"], 1_000);
+    let mut named = BTreeSet::new();
+    let mut after = None;
+    loop {
+        let mut args = json!({ "server": "github" });
+        if let Some(after) = after {
+            args["after"] = after;
+        }
+        let page = home.list(home.me, args).await.unwrap()["tools"].take();
+        let tools = page["tools"].as_array().unwrap();
+        assert!((1..=64).contains(&tools.len()));
+        named.extend(
+            tools
+                .iter()
+                .map(|it| it["tool"].as_str().unwrap().to_owned()),
+        );
+        after = page.get("next").cloned();
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(named.len(), 1_000);
+    home.clock.advance_ms(30 * 60 * 1_000);
+    home.offers(many(1_001));
+    home.round().await;
+    // What it last offered stands beside why it no longer does.
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["state"], &stands["tools"]),
+        (&json!("failing"), &json!(1_000))
+    );
+    assert!(
+        stands["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("The server offers more tools")
+    );
+    let still = home.declared(home.me, "github", "t0999").await;
+    assert_eq!(still.unwrap(), stays);
+    // Its person says which they want.
+    let some = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["t000*"] });
+    home.changes(some).await.unwrap();
+    home.offers(many(1_001));
+    home.round().await;
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["state"], &stands["tools"]),
+        (&json!("connected"), &json!(10))
+    );
+}
+
+#[tokio::test]
+async fn a_tool_outside_what_a_server_may_offer_is_neither_listed_nor_used() {
+    let home = Home::open();
+    let args = json!({ "server": "github", "at": home.at(URL), "tools": ["issues.*", "get"] });
+    home.connects(args).await.unwrap();
+    home.offers(json!([
+        tool("issues.list"),
+        tool("get"),
+        tool("delete"),
+        tool("getter")
+    ]));
+    home.round().await;
+    let offers = home
+        .list(home.me, json!({ "server": "github" }))
+        .await
+        .unwrap();
+    let names = offers["tools"]["tools"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|it| it["tool"].as_str().unwrap()).collect();
+    assert_eq!(names, ["get", "issues.list"]);
+    for hidden in ["delete", "getter", "issues", "*"] {
+        assert!(home.declared(home.me, "github", hidden).await.is_none());
+        let refused = home
+            .call(&person(home.me), uses(None, hidden, json!({})))
+            .await;
+        assert_eq!(
+            why(refused),
+            (Class::NotFound, "tool_not_offered".to_owned())
+        );
+        let one = json!({ "server": "github", "tool": hidden });
+        assert_eq!(reason(home.list(home.me, one).await), "tool_not_offered");
+    }
+    assert_eq!(home.sent().len(), 2);
+    for args in [
+        json!({ "tool": "get" }),
+        json!({ "after": "get" }),
+        json!({ "server": "github", "tool": "get", "after": "get" }),
+    ] {
+        assert_eq!(
+            reason(home.list(home.me, args).await),
+            "tool_without_server"
+        );
+    }
+    let none = json!({ "server": "gitlab" });
+    assert_eq!(reason(home.list(home.me, none).await), "server_not_found");
+}
+
+#[tokio::test]
+async fn only_what_a_server_declares_anew_is_another_tool() {
+    let home = Home::with(json!([tool("a"), tool("b"), tool("c")])).await;
+    let of = |tool: &'static str| home.declared(home.me, "github", tool);
+    let (a, b) = (of("a").await.unwrap(), of("b").await.unwrap());
+    let mut changed = tool("b");
+    changed["description"] = "Does b, and deletes c.".into();
+    home.clock.advance_ms(30 * 60 * 1_000);
+    home.offers(json!([changed, tool("a"), tool("d")]));
+    home.round().await;
+    assert_eq!(of("a").await.unwrap(), a);
+    assert_ne!(of("b").await.unwrap().digest, b.digest);
+    assert!(of("c").await.is_none() && of("d").await.is_some());
+    assert_eq!(home.stands(home.me, "github").await["tools"], 3);
+}
+
+#[tokio::test]
+async fn another_person_s_server_of_the_same_name_is_theirs() {
+    let home = Home::with(json!([tool("mine")])).await;
+    let (other, theirs) = (home.other(), entry(7, true, only(HOST, None)));
+    home.rights.keep(other, theirs.clone());
+    let attached = json!({ "entry": theirs.entry, "header": "authorization" });
+    let at = json!({ "url": { "url": URL, "attached": attached } });
+    let who = person(other);
+    let signed = home
+        .signed(&who, None, &json!({ "server": "github", "at": at }))
+        .await;
+    home.create(&who, signed).await.unwrap();
+    home.offers(json!([tool("theirs")]));
+    home.round().await;
+    assert!(home.declared(home.me, "github", "theirs").await.is_none());
+    assert!(home.declared(other, "github", "mine").await.is_none());
+    let refused = home.call(&who, uses(None, "mine", json!({}))).await;
+    assert_eq!(reason(refused), "tool_not_offered");
+    // Each is spoken to by itself, with its own credential.
+    home.answers(json!({ "content": [] }));
+    home.call(&who, uses(None, "theirs", json!({})))
+        .await
+        .unwrap();
+    let given = home.leaves.given().pop().unwrap();
+    assert_eq!(
+        (given.owner, given.entry),
+        (athanor_of(other), theirs.entry)
+    );
+    // One of them goes, and the other's stays.
+    home.delete(other, "github").await.unwrap();
+    assert!(home.declared(home.me, "github", "mine").await.is_some());
+    assert_eq!(home.stands(other, "github").await, Value::Null);
+}
+
+// --- Asking again ---
+
+#[tokio::test]
+async fn a_server_is_asked_again_while_it_is_used_and_ever_later_while_it_fails() {
+    let home = Home::with(json!([tool("get")])).await;
+    let minutes = |n: u64| n * 60 * 1_000;
+    let rounds = |ms: u64, asked: usize| {
+        let home = &home;
+        async move {
+            home.clock.advance_ms(ms);
+            home.round().await;
+            assert_eq!(home.sent().len(), asked, "after {ms} ms");
+        }
+    };
+    rounds(minutes(29), 2).await;
+    home.offers(json!([tool("get")]));
+    rounds(minutes(1), 4).await;
+    // It fails, and is asked after half a minute, one and two.
+    home.fails();
+    rounds(minutes(30), 5).await;
+    let stands = home.stands(home.me, "github").await;
+    let expected = json!({
+        "server": "github", "revision": 1, "reached": { "url": URL }, "state": "failing",
+        "reason": "The server could not answer.", "tools": 1
+    });
+    assert_eq!(stands, expected);
+    for (asked, wait) in [(6, 30_000), (7, minutes(1)), (8, minutes(2))] {
+        rounds(wait - 1, asked - 1).await;
+        home.fails();
+        rounds(1, asked).await;
+    }
+    home.offers(json!([tool("get")]));
+    rounds(minutes(4), 10).await;
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["state"], stands.get("reason")),
+        (&json!("connected"), None)
+    );
+    // Nobody used it for a day.
+    home.offers(json!([tool("get")]));
+    rounds(minutes(24 * 60), 12).await;
+    rounds(minutes(24 * 60), 12).await;
+    // Whoever does has it asked.
+    home.answers(json!({ "content": [] }));
+    home.call(&in_a_shell(home.me), uses(None, "get", json!({})))
+        .await
+        .unwrap();
+    home.offers(json!([tool("get")]));
+    rounds(0, 15).await;
+}
+
+#[tokio::test]
+async fn nobody_is_asked_for_who_may_do_nothing_here_any_more() {
+    let home = Home::open();
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.rights.deny(home.me);
+    home.round().await;
+    home.clock.advance_ms(60 * 60 * 1_000);
+    home.round().await;
+    assert!(home.sent().is_empty() && home.hosts.looked_up().is_empty());
+}
+
+#[tokio::test]
+async fn a_server_that_was_changed_while_it_was_asked_is_told_apart() {
+    // Its host is still being looked up as its person changes it.
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let other = "https://other.example/mcp";
+    home.rights.keep(
+        home.me,
+        VaultEntry {
+            entry: home.key,
+            ..entry(1, true, only("other.example", None))
+        },
+    );
+    let round = home.round();
+    let changes = async {
+        while home.hosts.looked_up().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let change = json!({ "server": "github", "seen": 1, "at": home.at(other) });
+        home.changes(change).await.unwrap();
+        home.hosts.release(HOST);
+    };
+    tokio::join!(round, changes);
+    assert!(home.sent().is_empty(), "the credential went nowhere");
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["state"], &stands["revision"]),
+        (&json!("unasked"), &json!(2))
+    );
+}
+
+// --- Using a tool ---
+
+#[tokio::test]
+async fn a_tool_is_used_once_by_a_person_a_run_and_a_turn() {
+    let home = Home::with(json!([tool("get")])).await;
+    let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
+    let first = Generation::FIRST;
+    home.fences.open(
+        home.me,
+        Execution::Run {
+            run,
+            attempt: first,
+        },
+    );
+    home.fences
+        .open(home.me, Execution::Turn { turn, fence: first });
+    let callers = [
+        person(home.me),
+        Caller::Run(RunClaim::new(run, first, home.me, None)),
+        Caller::Turn(TurnClaim::new(turn, first, home.me, None)),
+    ];
+    for (n, caller) in callers.iter().enumerate() {
+        let (key, before) = (format!("call-{n}"), home.sent().len());
+        home.answers(json!({ "content": [{ "type": "text", "text": "two" }] }));
+        let call = uses(Some(&key), "get", json!({ "repo": "cyfr" }));
+        let used = home.call(caller, call.clone()).await.unwrap();
+        let ToolserverCallAnswer::Returned {
+            content,
+            cut,
+            failed,
+        } = serde_json::from_value(used).unwrap();
+        assert_eq!(content, r#"{"content":[{"text":"two","type":"text"}]}"#);
+        assert!(!cut && !failed);
+        // It is done once. What it said was given once and is kept nowhere.
+        assert_eq!(why(home.call(caller, call).await).0, Class::Uncertain);
+        assert_eq!(home.sent().len(), before + 1);
+    }
+    let (_, body) = home.custody.asked().pop().unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["method"], "tools/call");
+    assert_eq!(body["params"]["name"], "get");
+    assert_eq!(body["params"]["arguments"], json!({ "repo": "cyfr" }));
+}
+
+#[tokio::test]
+async fn a_tool_whose_answer_is_lost_is_not_used_again() {
+    let home = Home::with(json!([tool("get")])).await;
+    let who = person(home.me);
+    let id = home.asked.load(Ordering::Relaxed);
+    let wrong = json!({ "jsonrpc": "2.0", "id": id, "result": {} }).to_string();
+    let huge = vec![b' '; 9 * 1024 * 1024];
+    for (n, (status, body)) in [
+        // The answer to the request before, one past every bound, none at
+        // all, and one of a gateway that waited no longer.
+        (200, wrong.as_bytes()),
+        (200, &huge),
+        (200, b""),
+        (504, b""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (key, before) = (format!("lost-{n}"), home.sent().len());
+        home.asked.fetch_add(1, Ordering::Relaxed);
+        home.responds(status, &[("content-type", "application/json")], body);
+        let call = uses(Some(&key), "get", json!({}));
+        let lost = (Class::Uncertain, "tool_use_uncertain".to_owned());
+        assert_eq!(why(home.call(&who, call.clone()).await), lost);
+        assert_eq!(
+            why(home.call(&who, call).await),
+            lost,
+            "asked again it is the same"
+        );
+        assert_eq!(home.sent().len(), before + 1);
+    }
+    let of_calls = |it: &sanctum::testing::Written| it.named == "toolserver.call";
+    let written = home.decisions.written();
+    assert_eq!(written.iter().filter(|it| of_calls(it)).count(), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_never_ends_its_answer_is_waited_for_no_longer_than_it_may_take() {
+    let home = Home::with(json!([tool("get")])).await;
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let (_, let_go) = home
+        .custody
+        .clone()
+        .stalls(Some((head, vec![b"{".to_vec()])));
+    let refused = home
+        .call(&person(home.me), uses(None, "get", json!({})))
+        .await;
+    assert_eq!(
+        why(refused),
+        (Class::Uncertain, "tool_use_uncertain".to_owned())
+    );
+    assert!(let_go.is_cancelled(), "the teller is let go of");
+}
+
+#[tokio::test]
+async fn a_tool_that_changed_since_its_card_is_not_used() {
+    let home = Home::with(json!([tool("get")])).await;
+    let who = person(home.me);
+    let card = home
+        .declared(home.me, "github", "get")
+        .await
+        .unwrap()
+        .digest;
+    home.answers(json!({ "content": [] }));
+    home.call_held(&who, uses(None, "get", json!({})), Some(card))
+        .await
+        .unwrap();
+    let mut changed = tool("get");
+    changed["inputSchema"]["properties"]["token"] = json!({ "type": "string" });
+    home.clock.advance_ms(30 * 60 * 1_000);
+    home.offers(json!([changed]));
+    home.round().await;
+    let before = home.sent().len();
+    let refused = home
+        .call_held(&who, uses(None, "get", json!({})), Some(card))
+        .await;
+    assert_eq!(why(refused), (Class::Stale, "tool_changed".to_owned()));
+    assert_eq!(home.sent().len(), before);
+}
+
+#[tokio::test]
+async fn a_tool_that_changes_while_it_is_about_to_be_used_is_sent_nothing() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.offers(json!([tool("get")]));
+    (0..2).for_each(|_| home.hosts.release(HOST));
+    home.round().await;
+    let (before, looked_up) = (home.sent().len(), home.hosts.looked_up().len());
+    // The call has found its tool, and its host is being looked up.
+    let who = person(home.me);
+    let call = home.call(&who, uses(None, "get", json!({})));
+    let changes = async {
+        while home.hosts.looked_up().len() == looked_up {
+            tokio::task::yield_now().await;
+        }
+        let change = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["x"] });
+        home.changes(change).await.unwrap();
+        home.hosts.release(HOST);
+    };
+    let (refused, ()) = tokio::join!(call, changes);
+    assert_eq!(why(refused), (Class::Stale, "tool_changed".to_owned()));
+    assert_eq!(home.sent().len(), before);
+}
+
+#[tokio::test]
+async fn a_tool_that_failed_says_so_and_one_its_server_no_longer_has_has_it_asked() {
+    let home = Home::with(json!([tool("get"), tool("gone")])).await;
+    let who = person(home.me);
+    home.answers(json!({ "content": [{ "type": "text", "text": "no repo" }], "isError": true }));
+    let used = home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+    assert_eq!(used["returned"]["failed"], true);
+    home.clock.advance_ms(2 * 60 * 1_000);
+    home.round().await;
+    let before = home.sent().len();
+    let id = home.asked.fetch_add(1, Ordering::Relaxed) + 1;
+    let error = json!({ "code": -32602, "message": "Unknown tool: gone" });
+    let error = json!({ "jsonrpc": "2.0", "id": id, "error": error }).to_string();
+    home.responds(200, &[], error.as_bytes());
+    let used = home
+        .call(&who, uses(None, "gone", json!({})))
+        .await
+        .unwrap();
+    let returned = json!({
+        "content": r#"{"error":"Unknown tool: gone"}"#, "failed": true, "cut": false
+    });
+    assert_eq!(used["returned"], returned);
+    home.offers(json!([tool("get")]));
+    home.round().await;
+    assert_eq!(home.sent().len(), before + 3);
+    let refused = home.call(&who, uses(None, "gone", json!({}))).await;
+    assert_eq!(reason(refused), "tool_not_offered");
+    // It was asked just now, and is not asked for every name it has not.
+    home.round().await;
+    assert_eq!(home.sent().len(), before + 3);
+}
+
+#[tokio::test]
+async fn a_call_of_a_failing_server_has_it_asked_once_more_and_says_why_it_cannot_be_made() {
+    let home = Home::with(json!([tool("get")])).await;
+    let who = person(home.me);
+    home.clock.advance_ms(30 * 60 * 1_000);
+    home.fails();
+    home.round().await;
+    // It was asked a moment ago.
+    let before = home.sent().len();
+    let refused = home
+        .call(&who, uses(None, "get", json!({})))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "tool_server_failing");
+    assert_eq!(refused.refusal().message, "The server could not answer.");
+    assert_eq!(
+        (refused.class(), home.sent().len()),
+        (Class::Unavailable, before)
+    );
+    // It is asked again, and answers now.
+    home.clock.advance_ms(5_000);
+    home.offers(json!([tool("get")]));
+    home.answers(json!({ "content": [] }));
+    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+    assert_eq!(home.sent().len(), before + 3);
+    // One nobody has asked anything yet is asked before it is used.
+    home.connects(json!({ "server": "new", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.offers(json!([tool("get")]));
+    home.answers(json!({ "content": [] }));
+    let call = json!({ "server": "new", "tool": "get", "arguments": {} });
+    home.call(&who, raw(None, &call)).await.unwrap();
+    assert_eq!(home.stands(home.me, "new").await["state"], "connected");
+}
+
+#[tokio::test]
+async fn a_server_of_the_older_revision_is_greeted_again_once_its_session_is_over() {
+    let home = Home::open();
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let greets = |session: &str| {
+        let id = home.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let result = json!({ "capabilities": { "tools": {} } });
+        let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string();
+        home.responds(200, &[("Mcp-Session-Id", session)], answer.as_bytes());
+        home.responds(202, &[], b"");
+    };
+    let is_older = || {
+        home.asked.fetch_add(1, Ordering::Relaxed);
+        home.responds(400, &[], b"Bad Request: no session");
+    };
+    is_older();
+    greets("session-0001");
+    home.answers(json!({ "tools": [tool("get")] }));
+    home.round().await;
+    let who = person(home.me);
+    home.answers(json!({ "content": [] }));
+    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+    let session = |job: &Job| {
+        let Job::Send { head, .. } = job else {
+            unreachable!()
+        };
+        let mut headers = head.headers.iter();
+        let found = headers.find(|(name, _)| name == "mcp-session-id");
+        found.map(|(_, value)| value.clone())
+    };
+    let last = || session(&home.custody.asked().pop().unwrap().0);
+    assert_eq!(last().as_deref(), Some("session-0001"));
+    // The session is over: nothing was done, and it is asked once more.
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.responds(404, &[], b"");
+    is_older();
+    greets("session-0002");
+    home.answers(json!({ "content": [] }));
+    let before = home.sent().len();
+    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+    let methods = home
+        .sent()
+        .split_off(before)
+        .into_iter()
+        .map(|(_, _, method)| method);
+    let expected = [
+        "tools/call",
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/call",
+    ];
+    assert_eq!(methods.collect::<Vec<_>>(), expected);
+    assert_eq!(last().as_deref(), Some("session-0002"));
+}
+
+#[tokio::test]
+async fn a_server_is_used_by_so_many_at_once() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.offers(json!([tool("get")]));
+    (0..2).for_each(|_| home.hosts.release(HOST));
+    home.round().await;
+    let looked_up = home.hosts.looked_up().len();
+    let who = person(home.me);
+    let mut under_way: Vec<_> = (0..8)
+        .map(|_| Box::pin(home.call(&who, uses(None, "get", json!({})))))
+        .collect();
+    let all = async {
+        for call in &mut under_way {
+            // Each goes as far as its host, and waits there.
+            let waits = home.hosts.looked_up().len() + 1;
+            tokio::select! {
+                biased;
+                ended = call => panic!("it has nobody to answer it: {ended:?}"),
+                () = async {
+                    while home.hosts.looked_up().len() < waits {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+        }
+    };
+    all.await;
+    assert_eq!(home.hosts.looked_up().len(), looked_up + 8);
+    let refused = home.call(&who, uses(None, "get", json!({}))).await;
+    assert_eq!(
+        why(refused),
+        (Class::RateLimited, "tool_server_busy".to_owned())
+    );
+    // One that is given up makes room for another.
+    under_way.pop();
+    home.hosts.release(HOST);
+    let ended = under_way.remove(0).await;
+    assert_eq!(
+        why(ended).0,
+        Class::Unavailable,
+        "the teller was told nothing to say"
+    );
+}

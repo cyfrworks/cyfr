@@ -36,6 +36,8 @@ arca::domain! {
         opus_sessions: Athanor,
         opus_attached: Home,
         opus_tool_servers: Athanor,
+        opus_tools: Athanor,
+        opus_tool_asks: Home,
         opus_files: Athanor,
         opus_file_offers: Shared,
         opus_file_receipts: Athanor,
@@ -185,12 +187,56 @@ arca::statements! { OpusTables;
         where "root_id = :root_id AND kind = :kind AND held_by = :held_by";
     LET_GO = update opus_holds set "held = 0" where "root_id = :root_id AND held_by = :held_by";
 
+    // --- Tool servers ---
+
+    TOOL_SERVER = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
+        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        FROM own_opus_tool_servers s WHERE s.name = :name";
+    TOOL_SERVERS = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
+        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        FROM own_opus_tool_servers s ORDER BY s.name";
+    // The one an ask is of, while it is as it was when it was to be asked.
+    TOOL_SERVER_ASKED = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
+        s.tools_digest, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
+        FROM own_opus_tool_servers s WHERE s.ask_id = :ask_id AND s.revision = :revision";
+    // The change a call made, while no other was made after it.
+    TOOL_SERVER_CALLED = query "SELECT s.name, s.revision FROM own_opus_tool_servers s
+        WHERE s.call_key = :call_key";
+    ADD_TOOL_SERVER = insert opus_tool_servers (name, ask_id, reached, patterns, revision, state,
+        reason, tools_digest, call_key);
+    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = revision + 1, state = 'unasked', reason = NULL, tools_digest = NULL, call_key = :call_key"
+        where "name = :name AND revision = :seen";
+    SET_TOOL_SERVER_STATE = update opus_tool_servers set "state = :state, reason = :reason, tools_digest = :tools_digest"
+        where "name = :name";
+    DROP_TOOL_SERVER = delete opus_tool_servers where "name = :name";
+
+    TOOL = query "SELECT t.tool, t.description, t.input_schema, t.digest FROM own_opus_tools t
+        WHERE t.server = :server AND t.tool = :tool";
+    TOOLS_AFTER = query "SELECT t.tool, t.description, t.input_schema, t.digest FROM own_opus_tools t
+        WHERE t.server = :server AND t.tool > :after ORDER BY t.tool LIMIT :most";
+    TOOL_DIGESTS = query "SELECT t.tool, t.digest FROM own_opus_tools t WHERE t.server = :server";
+    ADD_TOOL = insert opus_tools (server, tool, description, input_schema, digest);
+    DROP_TOOL = delete opus_tools where "server = :server AND tool = :tool";
+    DROP_TOOLS = delete opus_tools where "server = :server";
+
+    TOOL_ASK = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed
+        FROM opus_tool_asks a WHERE a.ask_id = :ask_id";
+    DUE_TOOL_ASKS = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed
+        FROM opus_tool_asks a WHERE a.due_at <= :now ORDER BY a.due_at LIMIT :most";
+    NEXT_TOOL_ASK = query "SELECT min(a.due_at) AS due_at FROM opus_tool_asks a";
+    ADD_TOOL_ASK = insert opus_tool_asks (ask_id, athanor_id, person_id, revision, used_at, asked_at,
+        due_at, failed);
+    SET_TOOL_ASK = update opus_tool_asks set "revision = :revision, used_at = :used_at, asked_at = :asked_at, due_at = :due_at, failed = :failed"
+        where "ask_id = :ask_id";
+    DROP_TOOL_ASK = delete opus_tool_asks where "ask_id = :ask_id";
+
     // --- What the home's own lists have of a scope that is erased ---
 
     DROP_LIVE_OF = delete opus_live where "athanor_id = :scope";
     DROP_DUE_OF = delete opus_due where "athanor_id = :scope";
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";
+    DROP_TOOL_ASKS_OF = delete opus_tool_asks where "athanor_id = :scope";
     DROP_USAGE_DAYS_OF = delete opus_usage_days where "athanor_id = :scope";
     DROP_SWEEPS_OF = delete opus_file_sweeps where "scope_id = :scope";
 }
