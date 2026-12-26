@@ -147,7 +147,7 @@ impl Programs<'_> {
         let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
         let until = Instant::now() + Duration::from_millis(within);
         let mut exchange = Exchange::of(command).map_err(|_| UNFIT)?;
-        self.opus.thinks(name, &by.enter).await?;
+        let server = self.opus.thinks(name, &by.enter).await?.server;
         let wants = Wants {
             program: name.to_owned(),
             way: Way::Brain,
@@ -161,7 +161,9 @@ impl Programs<'_> {
         };
         let live = self.opus.opens(wants, by.enter.clone()).await?;
         let mut written = Written::of(self.opus, &live);
-        let mut was_told = false;
+        // What changes the program may have been done once it was told of it,
+        // whatever is heard of that.
+        let mut changing = None;
         let (ended, why) = loop {
             let line = tokio::select! {
                 biased;
@@ -178,7 +180,7 @@ impl Programs<'_> {
             };
             match exchange.read(&line) {
                 Ok(Some(Told::Write(line))) => {
-                    was_told = true;
+                    changing = changes.then(|| self.opus.held.changes(&server));
                     if let Err(why) = self.tells(&live, line, &by.enter).await {
                         break (Over::CLOSED, why);
                     }
@@ -196,8 +198,7 @@ impl Programs<'_> {
             }
         };
         self.opus.ends(&live, ended).await;
-        // What changes something may have been done by one that never said.
-        Err(if was_told && changes { NOT_KNOWN } else { why })
+        Err(if changing.is_some() { NOT_KNOWN } else { why })
     }
 
     async fn tells(&self, live: &Holds, line: String, enter: &Enter) -> Result<(), Refusal> {

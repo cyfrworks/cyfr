@@ -666,18 +666,19 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
     home.creates(&thinker()).await.unwrap();
     let _speaks = home.speaks();
     let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
-    // What changes, and how often the next turn has it started anew.
-    for (at, (changes, starts)) in [
-        ("nothing", 0),
-        ("packs", 1),
-        ("nothing", 0),
-        ("terminal", 1),
-        ("terminal before", 1),
+    // What changes, whether it goes to rest, and how often the next turn has
+    // it started anew.
+    for (at, (changes, rests, starts)) in [
+        ("nothing", true, 0),
+        ("packs", true, 1),
+        ("nothing", true, 0),
+        ("terminal", true, 1),
+        ("terminal before", false, 1),
         // It began while somebody was there, who left it since.
-        ("nothing", 1),
-        ("nothing", 0),
-        ("session", 1),
-        ("nothing", 0),
+        ("nothing", false, 1),
+        ("nothing", true, 0),
+        ("session", true, 1),
+        ("nothing", true, 0),
     ]
     .into_iter()
     .enumerate()
@@ -690,7 +691,7 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
             "terminal before" => Some(home.opens("thinker").await.unwrap()),
             _ => None,
         };
-        assert_eq!(brain.rest().await, None);
+        assert_eq!(brain.rest().await.is_none(), rests, "{at}: {changes}");
         match changes {
             "packs" => kept.has(vec![home.mounts("sums/SKILL.md", packs::SKILL)]),
             "terminal" => {
@@ -718,6 +719,67 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
         if let Some(terminal) = terminal {
             home.closes("thinker", terminal).await.unwrap();
         }
+    }
+}
+
+/// Whatever a program begins with can change while a brain of it is at work,
+/// and that is no brain to go on with then: it does not go to rest.
+#[tokio::test]
+async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let (by, programs) = (home.asking().await, home.opus.programs());
+    // Somebody is at its terminal all along.
+    let terminal = home.opens("thinker").await.unwrap();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    for (at, (changes, rests, starts)) in [
+        ("nothing", true, 0),
+        ("typing", false, 1),
+        ("forgetting", false, 1),
+        ("updating", false, 1),
+        ("nothing", true, 0),
+        // What was typed before it began can do its work only now.
+        ("showing", false, 1),
+        ("nothing", true, 0),
+        ("typing at rest", true, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let changed = async {
+            match changes {
+                "forgetting" => {
+                    let forgot = programs.forgets(&by, "thinker", "session-1").await;
+                    assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
+                }
+                "updating" => assert!(programs.updates(&by, "thinker").await.is_ok()),
+                "showing" => {
+                    let mut shown = home.watches("thinker", terminal, None).await.unwrap();
+                    assert!(shows(&mut shown).await.contains("hello"));
+                }
+                "nothing" => {}
+                _ => home.types("thinker", terminal, "login").await.unwrap(),
+            }
+        };
+        let mut changed = Some(changed);
+        if changes != "typing at rest" {
+            changed.take().unwrap().await;
+        }
+        brain.post(saying(&format!("p{at}"), "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        assert_eq!(brain.rest().await.is_none(), rests, "{at}: {changes}");
+        if let Some(changed) = changed {
+            changed.await;
+        }
+        let before = program.heard("start").len();
+        let turn = home.turn(at as u8 + 2, 1);
+        brain = home
+            .thinks(&turn, going_on("session-1", &[]))
+            .await
+            .unwrap();
+        let started = program.heard("start").len() - before;
+        assert_eq!(started, starts, "{at}: {changes}");
     }
 }
 

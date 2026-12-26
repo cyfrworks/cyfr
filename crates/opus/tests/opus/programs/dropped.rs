@@ -35,6 +35,23 @@ pub(super) async fn stops<T>(work: impl Future<Output = T>, waits: usize) -> Opt
     .await
 }
 
+/// What `work` comes to where `meanwhile` is done once it has waited so many
+/// times, and whether it was done before.
+pub(super) async fn held<T>(
+    work: impl Future<Output = T>,
+    waits: usize,
+    meanwhile: impl Future<Output = ()>,
+) -> (T, bool) {
+    let mut work = pin!(work);
+    match stops(&mut work, waits).await {
+        Some(done) => (done, true),
+        None => {
+            meanwhile.await;
+            (work.await, false)
+        }
+    }
+}
+
 impl Home {
     async fn sessions_open(&self) -> usize {
         let listed = self.lists().await;
@@ -192,6 +209,42 @@ async fn what_a_program_is_asked_once_ends_with_whoever_asks() {
     }
     assert!(waits >= 8, "{waits}");
     home.comes_to(0).await;
+}
+
+/// A start that whoever asked for it left holds up no other program of the
+/// home: each opens as it would with none.
+#[tokio::test]
+async fn a_server_of_tools_nobody_waits_for_holds_up_no_other_program() {
+    let told = server::Told::default();
+    let home = Home::with_each().await;
+    told.plays(&home);
+    let _speaks = home.speaks();
+    home.connects().await.unwrap();
+    home.uses(json!({})).await.unwrap();
+    let by = home.step(9, 1);
+    let soon = Duration::from_secs(5);
+    for waits in 0.. {
+        // The home has to greet the service anew, whoever comes first.
+        home.backends.starts_again();
+        let used = stops(home.uses(json!({ "a": waits })), waits);
+        let used = tokio::time::timeout(soon, used).await;
+        let is_done = used.expect("it goes on as far as it came").is_some();
+        let others = async {
+            let terminal = home.opens("shell").await.unwrap();
+            let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+            let browser = home.browses(&by).await.unwrap();
+            home.closes("shell", terminal).await.unwrap();
+            drop((brain, browser));
+        };
+        let opened = tokio::time::timeout(soon, others).await;
+        assert!(
+            opened.is_ok(),
+            "they wait for what was let go of at {waits}"
+        );
+        if is_done {
+            break;
+        }
+    }
 }
 
 /// The one process of a server of tools is everybody's: whoever comes next

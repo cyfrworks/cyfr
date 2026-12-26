@@ -304,8 +304,10 @@ struct Known {
     is_over: bool,
     owners: BTreeMap<String, Arc<Owner>>,
     live: BTreeMap<RunId, Arc<Live>>,
-    /// How often somebody came to the terminal of each program, or left it.
-    touched: BTreeMap<String, u64>,
+    /// How often something was done to each program that a process of it may
+    /// not know of: whatever it keeps may be another since, whom it is signed
+    /// in as among it.
+    marks: BTreeMap<String, u64>,
     /// The athanors that were erased here and whose disks the service was
     /// not heard to have removed.
     erased: BTreeSet<AthanorId>,
@@ -325,6 +327,15 @@ pub(crate) struct Held {
     pub(super) rests: Rests,
 }
 
+/// Marks its program as it goes.
+pub(super) struct Changes<'h>(&'h Held, &'h str);
+
+impl Drop for Changes<'_> {
+    fn drop(&mut self) {
+        self.0.marks(self.1);
+    }
+}
+
 impl Default for Held {
     fn default() -> Self {
         let known = Known {
@@ -332,7 +343,7 @@ impl Default for Held {
             is_over: false,
             owners: BTreeMap::new(),
             live: BTreeMap::new(),
-            touched: BTreeMap::new(),
+            marks: BTreeMap::new(),
             erased: BTreeSet::new(),
             // What an earlier opening left is looked over once.
             sweeps: true,
@@ -436,7 +447,7 @@ impl Held {
     /// over.
     pub(super) fn begins(&self, live: Arc<Live>, is_wanted: &IsWanted) {
         if live.way == Way::Terminal {
-            self.is_touched(&live.server);
+            self.marks(&live.server);
         }
         self.known().live.insert(live.id, live.clone());
         if is_wanted.0.strong_count() == 0 {
@@ -453,21 +464,23 @@ impl Held {
         }
     }
 
-    /// Somebody was, or is, at the terminal of the program `server`: whatever
-    /// it keeps may be another since, whom it is signed in as among it.
-    fn is_touched(&self, server: &str) {
-        *self.known().touched.entry(server.to_owned()).or_default() += 1;
+    /// Something was done to the program `server`: somebody came to a terminal
+    /// of it or left it, typed there or was shown something, or had it update
+    /// itself or forget a session.
+    pub(super) fn marks(&self, server: &str) {
+        *self.known().marks.entry(server.to_owned()).or_default() += 1;
     }
 
-    /// How often somebody came to the terminal of the program `server` or left
-    /// it. None while somebody is there.
-    pub(super) fn touches(&self, server: &str) -> Option<u64> {
-        let known = self.known();
-        let is_there = |live: &Arc<Live>| {
-            live.server == server && live.way == Way::Terminal && live.over().is_none()
-        };
-        let touched = known.touched.get(server).copied().unwrap_or_default();
-        (!known.live.values().any(is_there)).then_some(touched)
+    /// The mark of the program `server`. A process that began at another one
+    /// may not be as one that begins now.
+    pub(super) fn mark(&self, server: &str) -> u64 {
+        self.known().marks.get(server).copied().unwrap_or_default()
+    }
+
+    /// Something is about to be done to the program `server`. It is marked
+    /// once this goes, however whoever does it stops waiting.
+    pub(super) fn changes<'h>(&'h self, server: &'h str) -> Changes<'h> {
+        Changes(self, server)
     }
 
     pub(crate) fn live(&self, id: RunId) -> Option<Arc<Live>> {
@@ -492,7 +505,7 @@ impl Held {
         let live = self.known().live.remove(&id);
         if let Some(live) = live {
             if live.way == Way::Terminal {
-                self.is_touched(&live.server);
+                self.marks(&live.server);
             }
             live.finds(over);
         }
@@ -502,11 +515,6 @@ impl Held {
     /// The place of the program `server`'s process as a server of tools.
     pub(super) fn talk(&self, server: &str) -> Arc<Slot> {
         self.talks.of(server)
-    }
-
-    /// Gives up the starts of servers of tools that nobody carried on.
-    pub(super) fn gives_up_starts(&self) {
-        self.talks.tends();
     }
 
     /// A program keeps a folder no more.

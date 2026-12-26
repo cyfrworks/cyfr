@@ -112,11 +112,12 @@ pub(crate) fn request(id: u64, method: &str, mut params: Members, revision: Revi
     ]))
 }
 
-/// A notification, which nobody answers.
-pub(crate) fn told(method: &str) -> String {
+/// What a server is told once it was greeted: that whoever did so is ready. It
+/// answers nothing to that.
+pub(crate) fn ready() -> String {
     json::write(&object([
         ("jsonrpc", "2.0".into()),
-        ("method", method.into()),
+        ("method", "notifications/initialized".into()),
     ]))
 }
 

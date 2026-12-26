@@ -46,6 +46,7 @@ use opus::ops::{
 use opus::testkit::NoPacks;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
+use prima::task::{BoxFuture, Canceller, Tasks, Work};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
     StandingId, TurnId, b64,
@@ -113,6 +114,26 @@ impl ExecutionFences for Open {
     }
 }
 
+/// What a home starts beside its test. Whatever a server of tools is spoken
+/// with by goes on by itself, as in any home, and a test goes on with the rest
+/// where it says so.
+struct Started(Arc<Inline>, Arc<Mutex<Vec<Canceller>>>);
+
+impl Tasks for Started {
+    fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
+        self.0.effect(name, work);
+    }
+
+    fn run(&self, name: &'static str, work: Work) {
+        self.0.run(name, work);
+        if name == "opus.tools_program" {
+            let (cancel, work) = self.0.take(name).expect("it was started now");
+            self.1.lock().unwrap().push(cancel);
+            tokio::spawn(work);
+        }
+    }
+}
+
 /// A home whose people run programs.
 struct Home {
     sanctum: Arc<Sanctum>,
@@ -124,6 +145,8 @@ struct Home {
     turns: Turns,
     clock: Clock,
     tasks: Arc<Inline>,
+    /// What cancels each task a server of tools was started by.
+    speaking: Arc<Mutex<Vec<Canceller>>>,
     who: Caller,
     me: PersonId,
     /// What keeps the home its own, for one that is in a folder.
@@ -202,6 +225,7 @@ impl Home {
         gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
     ) -> Self {
         let (tasks, turns) = (Arc::new(Inline::default()), Turns::default());
+        let speaking = Arc::default();
         let custody = match &teller {
             Some(teller) => teller.custody(),
             None => FakeCustody::default().custody(),
@@ -209,7 +233,7 @@ impl Home {
         let clock = arca::testkit::clock();
         let parts = Parts {
             clock: clock.clone(),
-            tasks: tasks.clone(),
+            tasks: Arc::new(Started(tasks.clone(), Arc::clone(&speaking))),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             custody,
             fences: Arc::new(Open(turns.clone())),
@@ -239,6 +263,7 @@ impl Home {
             turns,
             clock,
             tasks,
+            speaking,
             who: person(me),
             me,
             lease,
@@ -248,7 +273,7 @@ impl Home {
 
     /// Goes on with what the home started as `name`, until what is answered
     /// is cancelled.
-    fn runs(&self, name: &str) -> prima::task::Canceller {
+    fn runs(&self, name: &str) -> Canceller {
         let (cancel, work) = self.tasks.take(name).expect("it was started");
         tokio::spawn(work);
         cancel

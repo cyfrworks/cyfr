@@ -99,8 +99,9 @@ impl Programs<'_> {
     /// Opens the brain `start` says for `turn`, or goes on with it where it
     /// rests as it was started: with the same settings and tools, on the
     /// session `start` goes on with, with its person's packs and credentials
-    /// as they are now, and with nobody at the program's terminal since. Any
-    /// other of the thread's is ended.
+    /// as they are now, and with nothing done to the program since at its
+    /// terminal, or by its updating or forgetting. Any other of the thread's
+    /// is ended.
     ///
     /// The program is given nothing to answer yet. Where its driver ended,
     /// the refusal says why, and nothing is known that was not before.
@@ -127,7 +128,7 @@ impl Programs<'_> {
                 && mind.standing == standing
                 && mind.is_at_rest()
                 && mind.start.serves(&start)
-                && mind.touches == opus.held.touches(&program.server)
+                && mind.is_as_begun(opus)
                 && opus.has_the_same_packs(&mind.live).await;
             if !goes_on {
                 mind.ends(opus, Over::CLOSED).await;
@@ -140,9 +141,9 @@ impl Programs<'_> {
         if let Some(live) = opus.held.of_key(&program.server, &key) {
             opus.ends(&live, Over::CLOSED).await;
         }
-        // Whoever comes to the program's terminal from here on may change what
-        // the program begins with.
-        let touches = opus.held.touches(&program.server);
+        // Whatever is done to the program from here on may change what this
+        // begins with.
+        let mark = opus.held.mark(&program.server);
         let live = loop {
             let wants = Wants {
                 program: start.program.clone(),
@@ -165,7 +166,7 @@ impl Programs<'_> {
                 Err(why) => return Err(why),
             }
         };
-        let mut mind = Mind::new(live, standing, start, tools, touches);
+        let mut mind = Mind::new(live, standing, start, tools, mark);
         let began = opus.begins(&mut mind, &enter).await;
         let began = match began {
             Ok(began) => began,
@@ -406,9 +407,10 @@ impl Brain {
 
     /// Leaves it to wait for the thread's next turn, for as long as there is
     /// room and it is not waited for in vain. One that is not at rest is
-    /// ended, and answers how.
+    /// ended, and answers how, and so is one whose program is another by now
+    /// than the one it began with.
     pub async fn rest(self) -> Option<BrainOver> {
-        if !self.mind.is_at_rest() {
+        if !self.mind.is_at_rest() || !self.mind.is_as_begun(&self.opus) {
             return Some(self.end().await);
         }
         self.mind.rests(&self.opus).await;

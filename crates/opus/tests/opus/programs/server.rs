@@ -7,6 +7,7 @@
 #[path = "server/declared.rs"]
 mod declared;
 
+use std::pin::pin;
 use std::sync::Mutex;
 
 use opus::ops::{ToolserverCall, ToolserverCreate, ToolserverHandlers, ToolserverList};
@@ -35,6 +36,22 @@ impl Told {
         told.iter().map(method).collect()
     }
 
+    /// What its tool was used with, each time it was.
+    fn calls(&self) -> Vec<String> {
+        let told = self.0.lock().unwrap();
+        let calls = told.iter().filter(|it| it["method"] == "tools/call");
+        calls
+            .map(|it| it["params"]["arguments"].to_string())
+            .collect()
+    }
+
+    /// Waits until what it was told is so.
+    async fn until(&self, is_so: impl Fn(&Self) -> bool) {
+        while !is_so(self) {
+            tokio::task::yield_now().await;
+        }
+    }
+
     fn greets_with(&self, greets: Greets) {
         *self.1.lock().unwrap() = greets;
     }
@@ -53,11 +70,13 @@ impl Told {
     /// Plays a server with one tool, which says its arguments back. `hold`
     /// is answered by nothing, `die` ends it badly and `stop` well, `leave`
     /// ends it well once it has answered, and `ask` has it ask CYFR for
-    /// something of its own first.
+    /// something of its own first. For `consult` it waits until that was
+    /// answered.
     pub(super) fn plays(&self, home: &Home) {
         let told = self.clone();
         home.backends.plays("the-server", move || {
             let told = told.clone();
+            let mut consulting: Vec<Value> = Vec::new();
             move |heard: Heard<'_>| {
                 let Heard::Line(line) = heard else {
                     return Vec::new();
@@ -68,6 +87,13 @@ impl Told {
                     let answer = json!({ "jsonrpc": "2.0", "id": said["id"], "result": result });
                     Does::line(&answer.to_string())
                 };
+                let own = |it: &Value| said["id"] == format!("own-{}", it["id"]);
+                if let Some(at) = consulting.iter().position(own) {
+                    let of = consulting.remove(at);
+                    let answer = json!({ "jsonrpc": "2.0", "id": of["id"],
+                        "result": { "content": [of["params"]["arguments"]] } });
+                    return vec![Does::line(&answer.to_string())];
+                }
                 let greets = *told.1.lock().unwrap();
                 match (said["method"].as_str(), greets) {
                     (Some("initialize"), Greets::Never) => Vec::new(),
@@ -86,6 +112,13 @@ impl Told {
                     (Some("tools/call"), _) => match said["params"]["arguments"]["do"].as_str() {
                         Some("hold") => Vec::new(),
                         Some("die") => vec![Does::Exits(1)],
+                        // It answers once it was answered itself.
+                        Some("consult") => {
+                            let asks = json!({ "jsonrpc": "2.0", "method": "roots/list",
+                                "id": format!("own-{}", said["id"]) });
+                            consulting.push(said.clone());
+                            vec![Does::line(&asks.to_string())]
+                        }
                         Some("stop") => vec![Does::Exits(0)],
                         Some("leave") => {
                             let answer = json!({ "content": [said["params"]["arguments"]] });
@@ -190,16 +223,14 @@ async fn a_program_is_started_and_greeted_once_and_its_tools_are_used() {
     assert_eq!(home.backends.running().len(), 1);
     // A request of its own is told that nothing of the kind is done here.
     home.uses(json!({ "do": "ask" })).await.unwrap();
+    told.until(|told| told.last()["id"] == "r1").await;
     let own = told.last();
-    assert_eq!(
-        (&own["id"], &own["error"]["code"]),
-        (&json!("r1"), &json!(-32_601))
-    );
+    assert_eq!(own["error"]["code"], json!(-32_601));
     // It is a session of the program like any other.
     assert_eq!(home.stands().await.0, "open");
 }
 
-/// Each of two at once is given its own answer, whoever of them reads it.
+/// Each of several at once is given its own answer.
 #[tokio::test]
 async fn two_uses_at_once_each_have_their_own_answer() {
     let (home, _told) = Home::with_server().await;
@@ -209,6 +240,31 @@ async fn two_uses_at_once_each_have_their_own_answer() {
     for (at, said) in [one, two, three].into_iter().enumerate() {
         assert_eq!(said.unwrap(), json!([{ "at": at + 1 }]));
     }
+    assert_eq!(home.backends.running().len(), 1);
+}
+
+/// What a program is spoken with by can be cut off, as anything can that goes
+/// on by itself. The program is over with it: nobody waits for one that no one
+/// hears, and the next that uses it has it started again.
+#[tokio::test]
+async fn a_program_that_is_spoken_with_no_more_is_over() {
+    let (home, told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    let mut hangs = pin!(home.uses(json!({ "do": "hold" })));
+    tokio::select! {
+        _ = &mut hangs => unreachable!("nothing answers it"),
+        () = told.until(|told| !told.calls().is_empty()) => {}
+    }
+    for speaks in home.speaking.lock().unwrap().drain(..) {
+        speaks.cancel();
+    }
+    let soon = std::time::Duration::from_secs(5);
+    let heard = tokio::time::timeout(soon, hangs).await;
+    let heard = heard.expect("whoever waited hears that it is over");
+    assert_eq!(heard.unwrap_err().class(), Class::Uncertain);
+    let used = tokio::time::timeout(soon, home.uses(json!({ "b": 2 }))).await;
+    let used = used.expect("another process of it is started");
+    assert_eq!(used.unwrap(), json!([{ "b": 2 }]));
     assert_eq!(home.backends.running().len(), 1);
 }
 
@@ -316,6 +372,105 @@ async fn whoever_is_never_answered_holds_up_nobody() {
     }
     assert!(hung.iter().all(|it| !it.is_finished()));
     hung.iter().for_each(|it| it.abort());
+}
+
+/// A program may ask for something of its own before it answers. It is told
+/// that nothing of the kind is done here, whoever of those who ask it
+/// something is still there, or it would wait for good.
+#[tokio::test]
+async fn a_program_that_asks_first_is_always_answered() {
+    let (home, told) = Home::with_server().await;
+    home.uses(json!({})).await.unwrap();
+    let home = Arc::new(home);
+    let soon = std::time::Duration::from_secs(5);
+    let callers = (0..6).map(|caller| {
+        let home = home.clone();
+        tokio::spawn(async move {
+            for at in 0..20 {
+                let arguments = json!({ "do": "consult", "at": [caller, at] });
+                let said = tokio::time::timeout(soon, home.uses(arguments.clone())).await;
+                let said = said.unwrap_or_else(|_| panic!("{caller} waits at {at}"));
+                assert_eq!(said.unwrap(), json!([arguments]));
+            }
+        })
+    });
+    let callers: Vec<_> = callers.collect();
+    for caller in callers {
+        caller.await.unwrap();
+    }
+    // The same where whoever asked is there no more.
+    let calls = told.calls().len();
+    tokio::select! {
+        _ = home.uses(json!({ "do": "consult" })) => unreachable!("it is left at once"),
+        () = told.until(|told| told.calls().len() > calls) => {}
+    }
+    let before = told.methods().len();
+    let answered = told.until(|told| told.methods().len() > before);
+    let answered = tokio::time::timeout(soon, answered).await;
+    answered.expect("it is told that nothing of the kind is done here");
+}
+
+/// A program can end at any moment of a use: the process that was there, or
+/// the one that is started for it. Where nothing of the use left yet it is
+/// made of the next process, and where it may have, it is made of none, and
+/// whoever asked is told that nobody knows. That a session ended is nothing
+/// they are told: they never heard of one.
+#[tokio::test]
+async fn a_use_that_did_not_leave_is_made_of_the_next_process() {
+    for is_there in [true, false] {
+        let (home, told) = Home::with_server().await;
+        let (mut done, mut unknown) = (0, 0);
+        for waits in 0.. {
+            let hangs = if is_there {
+                // Whoever waits for an answer already hears of the end at once.
+                let calls = told.calls().len();
+                let hold = json!({ "do": "hold", "at": waits });
+                let mut hangs = Box::pin(home.uses(hold));
+                tokio::select! {
+                    _ = &mut hangs => unreachable!("nothing answers it"),
+                    () = told.until(|told| told.calls().len() > calls) => {}
+                }
+                Some(hangs)
+            } else {
+                // Another start of the service has no process of it.
+                home.backends.starts_again();
+                None
+            };
+            let ended = async {
+                // It ran well for long enough to be started again at once.
+                home.clock.advance_ms(5 * 60_000);
+                for (process, _) in home.backends.running() {
+                    home.backends.has(&process, vec![Does::Exits(0)]);
+                }
+                if let Some(hangs) = hangs {
+                    assert_eq!(hangs.await.unwrap_err().class(), Class::Uncertain);
+                }
+            };
+            let used = home.uses(json!({ "at": waits }));
+            let (came, is_whole) = dropped::held(used, waits, ended).await;
+            match came {
+                Ok(said) => {
+                    assert_eq!(said, json!([{ "at": waits }]));
+                    done += 1;
+                }
+                Err(why) => {
+                    let refusal = why.refusal();
+                    let at = (is_there, waits);
+                    assert_eq!(refusal.class, Class::Uncertain, "{at:?}: {refusal:?}");
+                    unknown += 1;
+                }
+            }
+            if is_whole {
+                break;
+            }
+        }
+        assert!(done > unknown && unknown > 0, "{done} and {unknown}");
+        let mut calls = told.calls();
+        let all = calls.len();
+        calls.sort();
+        calls.dedup();
+        assert_eq!(calls.len(), all, "none was handed over twice");
+    }
 }
 
 // --- How it is started ---

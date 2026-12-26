@@ -150,6 +150,8 @@ const AT_ONCE: u64 = 64;
 const MAX_LINE_CHARS: usize = 512;
 /// How long a tool may take.
 const USE_WITHIN: Duration = Duration::from_secs(110);
+/// How often one use greets a program that was started again since.
+const GREETS_AGAIN: usize = 3;
 /// How many uses of one server may be under way.
 const AT_WORK: usize = 8;
 /// How long after a server was asked it is not asked again because of a
@@ -656,7 +658,10 @@ impl ToolServers<'_> {
             }
         };
         let mut used = client.uses(&greeted, &what, until).await;
-        if used == Err(Unanswered::Forgotten) {
+        for _ in 0..GREETS_AGAIN {
+            if used != Err(Unanswered::Forgotten) {
+                break;
+            }
             links.forgets(server.ask);
             if let At::Url(_) = server.at {
                 return Err(SESSION_OVER);
