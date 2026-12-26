@@ -325,6 +325,8 @@ async fn a_folder_is_moved_whole_within_bounds_and_deleted_however_full() {
     let moves = json!({ "path": "data/many/", "to": "data/moved/" });
     let refused = home.refused(me, "move", moves.clone()).await;
     assert_eq!(refused, "folder_too_full");
+    let refused = home.asks_in_a_turn(me, "move", moves.clone()).await;
+    assert_eq!(super::why(refused), "folder_too_full");
     home.ask(me, "delete", json!({ "path": "data/many/000001" }))
         .await;
     let moved = home.ask(me, "move", moves).await;

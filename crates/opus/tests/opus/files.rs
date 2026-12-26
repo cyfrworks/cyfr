@@ -30,25 +30,27 @@ use opus::testkit::NoPacks;
 use opus::{LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
-use prima::{AthanorId, Catalog, PersonId, Refusal, SharedThreadId};
+use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
 use sanctum::testing::{
     Directory, Inline, Parts, alice, athanor_of, by_device, neighbour, numbered, sits, unhurried,
 };
-use sanctum::{Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum};
+use sanctum::{
+    Caller, Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum, TurnClaim,
+};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use crate::support::Folder;
 use crate::support::signed_in;
 
-/// What Opus says of an execution, as a home asks it. No turn is open.
+/// What Opus says of an execution, as a home asks it. Every turn is at work.
 struct Fences;
 
 impl ExecutionFences for Fences {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         match execution {
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
-            Execution::Turn { .. } => Ok(false),
+            Execution::Turn { .. } => Ok(true),
         }
     }
 }
@@ -169,7 +171,24 @@ impl Home {
 
     /// Makes one call of the family by its operation's last word.
     async fn asks(&self, who: PersonId, named: &str, key: Option<&str>, args: Value) -> Outcome {
-        let (gate, caller) = (self.sanctum.gate(), by_device(who));
+        self.asks_as(by_device(who), named, key, args).await
+    }
+
+    /// The same by a turn of theirs, which nothing was allowed.
+    async fn asks_in_a_turn(&self, who: PersonId, named: &str, args: Value) -> Outcome {
+        let turn = TurnId::mint(1, [1; 10]);
+        let claim = TurnClaim::new(turn, Generation::FIRST, who, None);
+        self.asks_as(Caller::Turn(claim), named, None, args).await
+    }
+
+    async fn asks_as(
+        &self,
+        caller: Caller,
+        named: &str,
+        key: Option<&str>,
+        args: Value,
+    ) -> Outcome {
+        let gate = self.sanctum.gate();
         let raw = RawCall {
             idem: key.map(str::to_owned),
             ..RawCall::new(to_raw_value(&args).unwrap().into())
