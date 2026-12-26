@@ -105,57 +105,6 @@ pub(crate) trait Tree: Send + Sync {
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>>;
 }
 
-/// A home whose files no run reaches yet.
-pub(crate) struct NoTree;
-
-const NO_TREE: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("files_unreached"),
-    "Files cannot be reached just now.",
-);
-
-fn unreached<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, Refusal>> {
-    Box::pin(async { Err(NO_TREE) })
-}
-
-impl Tree for NoTree {
-    fn read<'a>(&'a self, _: &'a By, _: &'a str, _: u64) -> BoxFuture<'a, Result<Found, Refusal>> {
-        unreached()
-    }
-
-    fn write<'a>(
-        &'a self,
-        _: &'a By,
-        _: &'a str,
-        _: Vec<u8>,
-        _: &'a ScopeSet,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        unreached()
-    }
-
-    fn append<'a>(
-        &'a self,
-        _: &'a By,
-        _: &'a str,
-        _: Vec<u8>,
-        _: &'a ScopeSet,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        unreached()
-    }
-
-    fn list<'a>(&'a self, _: &'a By, _: &'a str) -> BoxFuture<'a, Result<Vec<String>, Refusal>> {
-        unreached()
-    }
-
-    fn delete<'a>(&'a self, _: &'a By, _: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
-        unreached()
-    }
-
-    fn exists<'a>(&'a self, _: &'a By, _: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
-        unreached()
-    }
-}
-
 /// The act as a line asks about it. Whether a file is there is a thing one
 /// learns by reading, and adding to a file is writing it.
 const fn asked(act: Act) -> StorageAction {

@@ -3,23 +3,24 @@
 
 //! The rows of a person's file tree. `file.*` and what a reagent stores are
 //! these same functions, each in the transaction of whoever asks. A file's
-//! bytes are read and staged outside one (`Files::bytes`, `Files::stage`).
+//! bytes are read and staged outside one (`bytes`, `stage`).
 //!
 //! No folder has a row: one is there while a file is in it, and nothing is a
 //! file and a folder at once.
 
 use arca::{
-    AthanorTx, BlobRef, Charge, HolderId, Record, Row, ScopedRead, ScopedTx, StagedBlob,
+    AthanorTx, BlobRef, Blobs, Charge, HolderId, Record, Row, ScopedRead, ScopedTx, StagedBlob,
     StoreError, Value,
 };
 use prima::digest::Digest;
-use prima::{AthanorId, Class, Reason, Refusal, ScopeId};
+use prima::{AthanorId, Class, Reason, Refusal, ScopeId, ScopeSet};
 
-use super::{CORRUPT, Count, Files, natural, own, stored};
+use super::{CORRUPT, Count, natural, own, stored};
 use crate::core::files::{FilePath, FolderPath, MAX_FILE_BYTES, MAX_FILES, Met, met, past};
+use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
     ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, MOVE_FILE, MOVE_FOLDER,
-    NEXT_FOLDER, REVISED, SET_FILE,
+    NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR,
 };
 
 /// How many files one transaction moves, and how many one deletes.
@@ -75,6 +76,9 @@ pub(crate) struct Held {
     /// In Unix milliseconds.
     pub(crate) written_at: u64,
     pub(crate) blob: BlobRef,
+    /// What the runs that wrote it had read. It is empty for what its person
+    /// wrote.
+    pub(crate) drew_on: ScopeSet,
     holder: String,
 }
 
@@ -84,6 +88,7 @@ struct FileRow {
     size: u64,
     revision: u64,
     written_at: u64,
+    drew_on: ScopeSet,
 }
 
 impl Record for FileRow {
@@ -94,6 +99,7 @@ impl Record for FileRow {
             size: natural(row, "size")?,
             revision: natural(row, "revision")?,
             written_at: natural(row, "written_at")?,
+            drew_on: read_scopes(row.text("read_scopes")?)?,
         })
     }
 }
@@ -110,6 +116,7 @@ pub(crate) fn find(rows: &impl ScopedRead, path: &FilePath) -> Result<Option<Hel
             digest: row.digest,
             size: row.size,
         },
+        drew_on: row.drew_on,
         holder: row.holder,
     }))
 }
@@ -299,12 +306,14 @@ fn revised(rows: &AthanorTx<'_, '_>) -> Result<u64, Refusal> {
 }
 
 /// Puts `staged` at `path`, in the place of whatever is there, or of what
-/// whoever writes has `seen` there: a revision, or 0 for nothing.
+/// whoever writes has `seen` there: a revision, or 0 for nothing. Whoever
+/// writes had read what `drew_on` names.
 pub(crate) fn write(
     rows: &AthanorTx<'_, '_>,
     path: &FilePath,
     seen: Option<u64>,
     staged: Staged,
+    drew_on: &ScopeSet,
 ) -> Result<Wrote, Refusal> {
     let (there, blob) = (find(rows, path)?, staged.blob.blob());
     let stands = Stands::of(there.as_ref());
@@ -312,22 +321,28 @@ pub(crate) fn write(
         .as_ref()
         .is_some_and(|file| file.blob.digest == blob.digest);
     match met(stands.revision, same, seen) {
-        Met::Repeats => return Ok(Wrote::Written(stands)),
+        Met::Repeats => {
+            let before = there.map(|file| file.drew_on).unwrap_or_default();
+            read_for(rows, path, &before, drew_on)?;
+            return Ok(Wrote::Written(stands));
+        }
         Met::Changed => return Ok(Wrote::Changed(stands)),
         Met::Writes => {}
     }
     let Some(file) = there else {
-        return add(rows, path, staged);
+        return add(rows, path, staged, drew_on);
     };
     let revision = revised(rows)?;
     let digest = blob.digest.to_string();
     let holder = HolderId(file.holder);
+    let read_scopes = write_scopes(drew_on)?;
     rows.release_blob(holder.clone())?;
     let now = [
         ("digest", Value::Text(&digest)),
         ("size", stored(blob.size)),
         ("revision", stored(revision)),
         ("written_at", stored(rows.now().0)),
+        ("read_scopes", Value::Text(&read_scopes)),
         ("path", Value::Text(path.as_str())),
     ];
     rows.run(SET_FILE, now)?;
@@ -342,6 +357,7 @@ pub(crate) fn add(
     rows: &AthanorTx<'_, '_>,
     path: &FilePath,
     staged: Staged,
+    drew_on: &ScopeSet,
 ) -> Result<Wrote, Refusal> {
     if !is_free(rows, path)? {
         return Err(TAKEN);
@@ -354,6 +370,7 @@ pub(crate) fn add(
     // It keeps this name wherever it is moved, and no other file has it.
     let holder = HolderId(format!("file:{revision}"));
     let digest = blob.digest.to_string();
+    let read_scopes = write_scopes(drew_on)?;
     let row = [
         ("path", Value::Text(path.as_str())),
         ("folder", Value::Text(path.folder())),
@@ -362,11 +379,33 @@ pub(crate) fn add(
         ("size", stored(blob.size)),
         ("revision", stored(revision)),
         ("written_at", stored(rows.now().0)),
+        ("read_scopes", Value::Text(&read_scopes)),
     ];
     rows.run(ADD_FILE, row)?;
     rows.publish_blob(staged.blob, holder, staged.charge)?;
     let size = blob.size;
     Ok(Wrote::Written(Stands { revision, size }))
+}
+
+/// The file at `path`, which drew on `before`, is written with the bytes it
+/// has by somebody who had read what `drew_on` names.
+fn read_for(
+    rows: &AthanorTx<'_, '_>,
+    path: &FilePath,
+    before: &ScopeSet,
+    drew_on: &ScopeSet,
+) -> Result<(), StoreError> {
+    let mut now = before.clone();
+    now.absorb(drew_on);
+    if now == *before {
+        return Ok(());
+    }
+    let read_scopes = write_scopes(&now)?;
+    let set = [
+        ("read_scopes", Value::Text(&read_scopes)),
+        ("path", Value::Text(path.as_str())),
+    ];
+    rows.run(SET_READ_FOR, set).map(drop)
 }
 
 fn drop_file(rows: &AthanorTx<'_, '_>, path: &str, holder: HolderId) -> Result<(), StoreError> {
@@ -466,41 +505,43 @@ pub(crate) fn fits(bytes: u64) -> Result<(), Refusal> {
     (bytes <= MAX_FILE_BYTES).then_some(()).ok_or(TOO_LARGE)
 }
 
-impl Files<'_> {
-    /// The bytes of a file that was found. They are gone once it is written
-    /// again or deleted: whoever asks looks for it anew.
-    pub(crate) async fn bytes(&self, file: &Held) -> Result<Vec<u8>, Refusal> {
-        self.opus.blobs.read(&file.blob).await
-    }
+/// The bytes of a file that was found. They are gone once it is written again
+/// or deleted: whoever asks looks for it anew.
+pub(crate) async fn bytes(blobs: &Blobs, file: &Held) -> Result<Vec<u8>, Refusal> {
+    blobs.read(&file.blob).await
+}
 
-    /// Charges the person of `athanor` for `bytes`, and then stores them for
-    /// a transaction to put in their tree.
-    pub(crate) async fn stage(
-        &self,
-        athanor: AthanorId,
-        bytes: Vec<u8>,
-    ) -> Result<Staged, Refusal> {
-        let size = bytes.len() as u64;
-        fits(size)?;
-        let charge = self.opus.blobs.charge(athanor, size).await?;
-        let scope = ScopeId::Athanor(athanor);
-        let blob = self.opus.blobs.stage(scope, &charge, bytes).await?;
-        Ok(Staged { blob, charge })
-    }
+/// Charges the person of `athanor` for `bytes`, and then stores them for a
+/// transaction to put in their tree.
+pub(crate) async fn stage(
+    blobs: &Blobs,
+    athanor: AthanorId,
+    bytes: Vec<u8>,
+) -> Result<Staged, Refusal> {
+    let size = bytes.len() as u64;
+    fits(size)?;
+    let charge = blobs.charge(athanor, size).await?;
+    let scope = ScopeId::Athanor(athanor);
+    let blob = blobs.stage(scope, &charge, bytes).await?;
+    Ok(Staged { blob, charge })
+}
 
-    /// What a file has once `more` is behind what it has now, or behind
-    /// nothing where there is no file. Whoever adds to a file's end stages
-    /// this, and writes it as what was seen of the file (`write`): where that
-    /// comes to `Changed`, somebody wrote it meanwhile, and it is found anew.
-    pub(crate) async fn with(&self, file: Option<&Held>, more: &[u8]) -> Result<Vec<u8>, Refusal> {
-        fits(file.map_or(0, |file| file.size) + more.len() as u64)?;
-        let mut whole = match file {
-            Some(file) => self.bytes(file).await?,
-            None => Vec::new(),
-        };
-        whole.extend_from_slice(more);
-        Ok(whole)
-    }
+/// What a file has once `more` is behind what it has now, or behind nothing
+/// where there is no file. Whoever adds to a file's end stages this, and
+/// writes it as what was seen of the file (`write`): where that comes to
+/// `Changed`, somebody wrote it meanwhile, and it is found anew.
+pub(crate) async fn with(
+    blobs: &Blobs,
+    file: Option<&Held>,
+    more: &[u8],
+) -> Result<Vec<u8>, Refusal> {
+    fits(file.map_or(0, |file| file.size) + more.len() as u64)?;
+    let mut whole = match file {
+        Some(file) => bytes(blobs, file).await?,
+        None => Vec::new(),
+    };
+    whole.extend_from_slice(more);
+    Ok(whole)
 }
 
 #[cfg(test)]
@@ -514,12 +555,12 @@ mod tests {
     #[tokio::test]
     async fn a_file_has_so_many_bytes_and_no_more() {
         let home = home();
-        let (files, own) = (home.files(), athanor_of(home.sender));
+        let (blobs, own) = (&home.opus.blobs, athanor_of(home.sender));
         let most = usize::try_from(MAX_FILE_BYTES).unwrap();
         home.rooms.at(home.sender, 0);
-        let refused = files.stage(own, vec![0; most + 1]).await.err();
+        let refused = stage(blobs, own, vec![0; most + 1]).await.err();
         assert_eq!(refused, Some(TOO_LARGE));
-        let charged = files.stage(own, vec![0; most]).await.err().unwrap();
+        let charged = stage(blobs, own, vec![0; most]).await.err().unwrap();
         assert_eq!(charged.reason.as_str(), "storage_quota_reached");
 
         // What is added to one counts with what it has.
@@ -528,9 +569,41 @@ mod tests {
         let path = FilePath::parse("data/a").unwrap();
         let there = home.rows(home.sender, move |rows| find(rows, &path)).await;
         let there = there.unwrap();
-        let whole = files.with(there.as_ref(), b"56").await;
+        let whole = with(blobs, there.as_ref(), b"56").await;
         assert_eq!(whole, Ok(b"123456".to_vec()));
         let more = vec![0; most - 3];
-        assert_eq!(files.with(there.as_ref(), &more).await, Err(TOO_LARGE));
+        assert_eq!(with(blobs, there.as_ref(), &more).await, Err(TOO_LARGE));
+    }
+
+    /// Whoever reads a file has read what those who wrote what is in it had.
+    #[tokio::test]
+    async fn a_file_draws_on_what_its_writers_had_read() {
+        let home = home();
+        let thread = |n: u8| ScopeId::Shared(prima::SharedThreadId::mint(1, [n; 10]));
+        let [one, other] = [thread(1), thread(2)];
+        let (me, path) = (home.sender, "data/a");
+        let drew_on = async || {
+            let path = FilePath::parse(path).unwrap();
+            let there = home.rows(me, move |rows| find(rows, &path)).await;
+            there.unwrap().unwrap().drew_on
+        };
+        let from = |scopes: &[ScopeId]| ScopeSet::from_iter(scopes.iter().copied());
+        home.puts_from(me, path, b"1", from(&[one])).await;
+        assert_eq!(drew_on().await, from(&[one]));
+        // The same bytes from somebody who had read more are from there too.
+        home.puts_from(me, path, b"1", from(&[other])).await;
+        assert_eq!(drew_on().await, from(&[one, other]));
+        // Moved, it is the same file, and written over it is another.
+        let moved = home.rows(me, |rows| {
+            let [from, to] = ["data/a", "data/b"].map(|it| FilePath::parse(it).unwrap());
+            move_file(rows, &from, &to)?;
+            find(rows, &to)
+        });
+        let moved = moved.await.unwrap().unwrap();
+        assert_eq!(moved.drew_on, from(&[one, other]));
+        home.puts_from(me, path, b"2", from(&[other])).await;
+        assert_eq!(drew_on().await, from(&[other]));
+        home.puts(me, path, b"3").await;
+        assert_eq!(drew_on().await, ScopeSet::new());
     }
 }

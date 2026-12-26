@@ -117,6 +117,10 @@ impl Opus {
         quota: Arc<dyn Quota>,
     ) -> Self {
         let blobs = sanctum.store().blobs(quota);
+        let tree = Arc::new(files::run::Kept {
+            sanctum: sanctum.clone(),
+            blobs: blobs.clone(),
+        });
         Self {
             sanctum,
             compendium,
@@ -126,7 +130,7 @@ impl Opus {
             engine: runs::Engine::Locus,
             names: Arc::new(ports::SystemNames),
             nonces: Arc::default(),
-            tree: Arc::new(host::storage::NoTree),
+            tree,
             declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
             links: Arc::default(),

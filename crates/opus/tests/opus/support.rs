@@ -12,7 +12,8 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use arca::Lane;
+use arca::testkit::opening_in;
+use arca::{FileStanding, Lane, LeaseKeeper};
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
@@ -29,12 +30,12 @@ use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Secret, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{
-    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
-    athanor_of, bob, person,
+    Account, Directory, FakeCustody, HEARING, LineAnswer, LiveGate, NoQuota, Parts, alice,
+    athanor_kept, athanor_of, bob, person,
 };
 use sanctum::{
-    Caller, Custody, Handlers, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer, Subscribe,
-    Subscription,
+    Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer,
+    Subscribe, Subscription,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -317,6 +318,16 @@ pub async fn signs_in(
     (browser.into(), me, athanor_kept(sanctum, me).await)
 }
 
+/// How a test's home decides, and where its rows are.
+enum Gate<'f> {
+    /// As these say, in turn.
+    Says(Vec<LineAnswer>),
+    /// By its own rows, as a home does.
+    Live,
+    /// The same, in this folder.
+    Within(&'f Path),
+}
+
 /// A home whose first person holds the shipped entries.
 pub struct Home {
     pub sanctum: Arc<Sanctum>,
@@ -329,6 +340,8 @@ pub struct Home {
     pub rights: sanctum::testing::Rights,
     /// The files its people have, which its runs reach.
     pub papers: Papers,
+    /// Opus as a home opens it, whose runs reach the files it keeps itself.
+    bare: Opus,
     /// The servers whose tools its runs call.
     pub servers: Servers,
     /// The store's clock, which a test moves by hand.
@@ -338,6 +351,8 @@ pub struct Home {
     pub me: PersonId,
     /// The athanor of `me`.
     pub athanor: prima::AthanorId,
+    /// What holds the folder of one that is in one.
+    lease: Option<LeaseKeeper>,
 }
 
 impl Home {
@@ -355,7 +370,7 @@ impl Home {
     ) -> Self {
         let places = (worker, host_api, hosts, egress);
         let teller = custody.custody();
-        Self::of(Some(lines), places, custody, teller).await.0
+        Self::of(Gate::Says(lines), places, custody, teller).await.0
     }
 
     /// The same home with the Gate a home has, which decides by its own
@@ -382,12 +397,31 @@ impl Home {
         teller: Custody,
     ) -> (Self, sanctum::Caller) {
         let places = (worker, host_api, hosts, egress);
-        let (home, browser) = Self::of(None, places, custody, teller).await;
+        let (home, browser) = Self::of(Gate::Live, places, custody, teller).await;
         (home, browser.expect("its person signed in"))
     }
 
+    /// The home in `folder`, made there if there is none.
+    pub async fn within(
+        folder: &Path,
+        worker: &str,
+        hosts: Hosts,
+        custody: FakeCustody,
+    ) -> (Self, sanctum::Caller) {
+        let places = (worker, "http://127.0.0.1:1", hosts, listed(&[]));
+        let teller = custody.unkept();
+        let (home, browser) = Self::of(Gate::Within(folder), places, custody, teller).await;
+        (home, browser.expect("its person signed in"))
+    }
+
+    /// Lets the home go, for whoever opens it next.
+    pub async fn closes(self) {
+        let lease = self.lease.expect("the home is in a folder");
+        lease.release().await.unwrap();
+    }
+
     async fn of(
-        lines: Option<Vec<LineAnswer>>,
+        gate: Gate<'_>,
         (worker, host_api, hosts, egress): (&str, &str, Hosts, EgressPolicy),
         custody: FakeCustody,
         teller: Custody,
@@ -404,17 +438,28 @@ impl Home {
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(RunFences),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
+            // Opus owes the records of the work that ended.
+            own: HEARING,
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
-        let live = lines.is_none();
-        let (sanctum, rights) = match lines {
-            Some(lines) => {
+        let live = !matches!(gate, Gate::Says(_));
+        let mut fresh = true;
+        let mut lease = None;
+        let (sanctum, rights) = match gate {
+            Gate::Says(lines) => {
                 let gate = sanctum::testing::lines(lines);
                 let rights = gate.rights.clone();
                 (gate.sanctum(parts), rights)
             }
-            None => (LiveGate.sanctum(parts), Default::default()),
+            Gate::Live => (LiveGate.sanctum(parts), Default::default()),
+            Gate::Within(folder) => {
+                let opening = opening_in(folder, None, &parts.domains(), &clock).unwrap();
+                fresh = opening.standing == FileStanding::Fresh;
+                lease = Some(opening.lease);
+                let base = Foundation::new(opening.store, opening.cap);
+                (base.open(parts.ports()), Default::default())
+            }
         };
         let sanctum = Arc::new(sanctum);
         let kept = servers.0.sanctum.set(Arc::downgrade(&sanctum));
@@ -430,9 +475,11 @@ impl Home {
             let me = sanctum::testing::people().seated[0];
             (None, me, athanor_of(me))
         };
-        let shipped = Shipped::all(&seed()).unwrap();
-        let filled = compendium::testkit::fill(&compendium, athanor, &shipped);
-        filled.await.unwrap();
+        if fresh {
+            let shipped = Shipped::all(&seed()).unwrap();
+            let filled = compendium::testkit::fill(&compendium, athanor, &shipped);
+            filled.await.unwrap();
+        }
         let endpoint = LocusEndpoint {
             worker: worker.to_owned(),
             service: SERVICE.to_owned(),
@@ -445,7 +492,8 @@ impl Home {
         let opus = hosts
             .clone()
             .opus(sanctum.clone(), compendium.clone(), endpoint);
-        let opus = Tools::named(&["toolserver.call"]).of(&papers.of(&opus));
+        let bare = opus;
+        let opus = Tools::named(&["toolserver.call"]).of(&papers.of(&bare));
         let opus = Arc::new(opus);
         let home = Self {
             sanctum,
@@ -455,13 +503,21 @@ impl Home {
             hosts,
             rights,
             papers,
+            bare,
             servers,
             clock,
             tasks,
             me,
             athanor,
+            lease,
         };
         (home, browser)
+    }
+
+    /// The same home, whose runs reach its people's files as it keeps them.
+    pub fn on_its_own_files(self) -> Self {
+        let opus = Arc::new(self.bare.clone());
+        Self { opus, ..self }
     }
 
     /// `run.start` by the home's first person, through the Gate.

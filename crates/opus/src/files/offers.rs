@@ -26,7 +26,7 @@ use sanctum::{
 };
 
 use super::sweep::{self, Kind};
-use super::tree::{self, Held, NO_FILE, Staged};
+use super::tree::{self, NO_FILE, Staged};
 use super::{CORRUPT, Files, OFFER_CHANGED, PATH_INVALID, Transfers, id, natural, own, stored};
 use crate::core::files::{FilePath, OfferState};
 use crate::locus::random;
@@ -234,16 +234,17 @@ fn shown(to: PersonId, files: &[Offered]) -> Vec<Fact> {
 
 /// Whether what a turn offers may be said to everyone who sits in the
 /// thread, decided in the transaction that offers it. It draws on its
-/// person's athanor, whose files these are. Where that is wider than who
+/// person's athanor, whose files these are, and on what these files do. Where that is wider than who
 /// sits there, it is offered to nobody yet, and this is the card its person
 /// is asked on.
 fn cleared<'x>(
     (sanctum, tx): (&Sanctum, &WriteTx<'x>),
     rows: &SharedTx<'_, 'x>,
     (call, execution): (&Admitted<FileOffer>, Execution),
-    own: ScopeId,
+    (own, mut drew_on): (ScopeId, ScopeSet),
     files: &[Offered],
 ) -> Result<Option<CardId>, Refusal> {
+    drew_on.insert(own);
     let args = call.args();
     let (Execution::Run { attempt: fence, .. } | Execution::Turn { fence, .. }) = execution;
     let said = Said {
@@ -251,7 +252,7 @@ fn cleared<'x>(
         fence,
         // A turn is its person's Aqua, and each athanor has the one.
         manifest: Digest::of(own.to_string().as_bytes()),
-        read_scopes: ScopeSet::from_iter([own]),
+        read_scopes: drew_on,
         digest: said(args.thread, args.to, files)?,
     };
     let widening: Widening = match sanctum.flow().clear(rows, &said)? {
@@ -345,6 +346,7 @@ impl Files<'_> {
         let (call, sanctum) = (Arc::new(call), self.opus.sanctum.clone());
         let thread = call.args().thread;
         let mut copies = Vec::with_capacity(paths.len());
+        let mut drew_on = ScopeSet::new();
         for path in &paths {
             let (at, sanctum, named) = (call.clone(), sanctum.clone(), path.clone());
             let read = self.read_as(move |tx| {
@@ -352,7 +354,9 @@ impl Files<'_> {
                 let rows = tx.athanor(&at.enter(tx)?);
                 tree::find(&rows, &named)?.ok_or(NO_FILE)
             });
-            let (Held { blob, .. }, bytes) = read.await?;
+            let (held, bytes) = read.await?;
+            let blob = held.blob;
+            drew_on.absorb(&held.drew_on);
             let ScopeId::Athanor(sender) = blob.scope else {
                 return Err(CORRUPT.into());
             };
@@ -375,8 +379,8 @@ impl Files<'_> {
             let (theirs, rows) = (tx.athanor(&call.enter(tx)?), tx.shared(&seat));
             let (files, copies): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
             if let Some(execution) = call.execution() {
-                let by = (&*call, execution);
-                let asked = cleared((&sanctum, tx), &rows, by, theirs.scope(), &files)?;
+                let (by, on) = ((&*call, execution), (theirs.scope(), drew_on));
+                let asked = cleared((&sanctum, tx), &rows, by, on, &files)?;
                 if let Some(card) = asked {
                     return Ok(Offering::Asked(card));
                 }

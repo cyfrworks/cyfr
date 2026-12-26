@@ -274,6 +274,39 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
     assert_eq!(home.kept(home.recipient).await.len(), 2);
 }
 
+/// A yes for good is to what draws on the same. A file that a run wrote from
+/// another thread draws on more, and is asked about anew.
+#[tokio::test]
+async fn a_yes_for_good_covers_no_file_that_was_written_from_elsewhere() {
+    let home = live_home().await;
+    let caller = turn(&home);
+    let elsewhere = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
+    for name in ["data/a.txt", "data/b.txt"] {
+        home.puts(home.sender, name, TEN).await;
+    }
+    let from = ScopeSet::from_iter([elsewhere]);
+    home.puts_from(home.sender, "data/c.txt", TEN, from).await;
+    let offer = async |name: &str| {
+        let call = home.offering(&caller, &[name]).await;
+        home.files().offer(call).await.unwrap()
+    };
+    let Offering::Asked(card) = offer("a.txt").await else {
+        panic!("its person is asked")
+    };
+    let settles = SystemSettleArgs {
+        card,
+        revision: 0,
+        verdict: Verdict::AllowAlways,
+        signed: None,
+    };
+    let call = home.call::<SystemSettle>(home.sender, &settles).await;
+    home.opus.sanctum.cards().settle(call).await.unwrap();
+    for name in ["a.txt", "b.txt"] {
+        assert!(matches!(offer(name).await, Offering::Made(_)), "{name}");
+    }
+    assert!(matches!(offer("c.txt").await, Offering::Asked(_)));
+}
+
 /// A card holds as many lines as there may be files with the longest names.
 #[test]
 fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {

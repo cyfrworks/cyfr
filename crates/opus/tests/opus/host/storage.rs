@@ -39,7 +39,20 @@ fn json_of(json: serde_json::Value) -> prima::json::Value {
 #[tokio::test]
 async fn each_act_does_what_it_says_to_its_person_s_files() {
     let (home, mut worker) = keeper(vec![LineAnswer::Allow; 20], &ALL).await;
-    let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let run = each_act(&home, &mut worker).await;
+    // What it wrote, it wrote from all it had read.
+    let (bytes, drew_on) = home.papers.at(home.athanor, "data/notes/old/b.md").unwrap();
+    assert_eq!(bytes, b"");
+    assert_eq!(drew_on, home.run(run).await.unwrap().read_scopes);
+
+    // The home's own files answer as a test's do.
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 20], &ALL).await;
+    each_act(&home.on_its_own_files(), &mut worker).await;
+}
+
+/// A run that does every act there is, and is told what each came to.
+async fn each_act(home: &Home, worker: &mut Worker) -> prima::RunId {
+    let (run, _, mut runner) = attached(home, worker, KEEPER, "api#go").await;
     let mut answers = async |args: String, expected: serde_json::Value| {
         let answer = runner.call(Callback::Storage, &args).await;
         assert_eq!(answer.ok(), json_of(expected), "{args}");
@@ -84,11 +97,8 @@ async fn each_act_does_what_it_says_to_its_person_s_files() {
     .await;
     let gone = runner.call(Callback::Storage, &act(11, "read", path)).await;
     assert_eq!(guest(gone), "not_found");
-    // What it wrote, it wrote from all it had read.
-    let (bytes, drew_on) = home.papers.at(home.athanor, "data/notes/old/b.md").unwrap();
-    assert_eq!(bytes, b"");
-    assert_eq!(drew_on, home.run(run).await.unwrap().read_scopes);
     assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+    run
 }
 
 #[tokio::test]
@@ -301,4 +311,26 @@ async fn a_file_s_reader_has_read_what_its_writer_had() {
         .ok();
     let (_, drew_on) = home.papers.at(home.athanor, "data/notes/of.md").unwrap();
     assert_eq!(drew_on, ScopeSet::from_iter([own, studio]));
+}
+
+/// A run that ended writes nothing into the home's own files, whoever still
+/// asks for it.
+#[tokio::test]
+async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 4], &ALL).await;
+    let home = home.on_its_own_files();
+    let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let path = "data/notes/a.md";
+    let kept = brings(1, "write", path, b"kept");
+    runner.call(Callback::Storage, &kept).await.ok();
+    home.stop(run).await;
+    for ends in [brings(2, "write", path, b"late"), act(2, "delete", path)] {
+        let refused = runner.call(Callback::Storage, &ends).await;
+        assert_eq!(refused.refused().0, "ended");
+    }
+    let (_, _, mut next) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let read = next.call(Callback::Storage, &act(1, "read", path)).await;
+    let read = read.ok();
+    let content = read.get("content").and_then(|it| it.as_text());
+    assert_eq!(content, Some(b64::encode(b"kept").as_str()));
 }

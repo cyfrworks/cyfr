@@ -151,7 +151,9 @@ async fn a_file_that_is_in_its_place_is_not_put_there_again() {
     let Ok(Some(Claimed::Publish(own, receipt))) = claimed.await else {
         panic!("it was not claimed");
     };
-    let staged = home.files().stage(own, TEN.to_vec()).await.unwrap();
+    let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec())
+        .await
+        .unwrap();
     let published = home.rows(home.recipient, move |rows| {
         publish(rows, offer, &receipt, "gone", staged)
     });
@@ -206,7 +208,9 @@ async fn whoever_lost_their_claim_puts_nothing_anywhere_and_lets_nothing_go() {
     assert_eq!(kept.completer.as_deref(), Some("next"));
     assert_eq!(home.used(home.recipient).await, 10);
 
-    let staged = home.files().stage(own, TEN.to_vec()).await.unwrap();
+    let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec())
+        .await
+        .unwrap();
     let published = home.rows(home.recipient, move |rows| {
         publish(rows, offer, &receipt, "next", staged)
     });

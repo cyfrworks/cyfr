@@ -61,7 +61,7 @@ arca::statements! { OpusTables;
     // --- Runs ---
 
     // An open attempt, or one that ended of late, by its run's id alone.
-    LIVE = query "SELECT l.athanor_id, l.person_id, l.standing_id, l.generation, l.opening, l.runner,
+    LIVE = query "SELECT l.person_id, l.standing_id, l.generation, l.opening, l.runner,
         l.claim_until, l.lease_until, l.deadline, l.ended, l.closed_digest, l.closed_answer
         FROM opus_live l WHERE l.run_id = :run_id";
     ADD_LIVE = insert opus_live (run_id, athanor_id, person_id, standing_id, generation, opening,
@@ -329,7 +329,7 @@ arca::statements! { OpusTables;
     ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
     REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
 
-    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.read_scopes
         FROM own_opus_files f WHERE f.path = :path";
     FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
         WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
@@ -339,9 +339,11 @@ arca::statements! { OpusTables;
     FILES_UNDER = query "SELECT f.path, f.holder FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
     FILES_HELD = query "SELECT count(*) AS n FROM own_opus_files f";
-    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at);
-    SET_FILE = update opus_files set "digest = :digest, size = :size, revision = :revision, written_at = :written_at"
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at, read_scopes);
+    SET_FILE = update opus_files
+        set "digest = :digest, size = :size, revision = :revision, written_at = :written_at, read_scopes = :read_scopes"
         where "path = :path";
+    SET_READ_FOR = update opus_files set "read_scopes = :read_scopes" where "path = :path";
     MOVE_FILE = update opus_files set "path = :to, folder = :folder" where "path = :path";
     // Everything in the folder `:from`, which ends at `:end`.
     MOVE_FOLDER = update opus_files

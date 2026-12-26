@@ -20,8 +20,7 @@ use prima::json;
 use prima::locus::authority::{Limits, parse_duration};
 use prima::locus::host_api::Pin;
 use prima::{
-    AthanorId, CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq,
-    StandingId,
+    CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, StandingId,
 };
 
 use crate::core::budget::{self, Kind, Taken};
@@ -153,7 +152,6 @@ fn standing_id(row: &Row<'_>) -> Result<Option<StandingId>, StoreError> {
 
 /// An attempt that is open, or that ended of late.
 pub(crate) struct Live {
-    pub(crate) athanor: AthanorId,
     /// Who answers for the run, and the standing it was started by, if it
     /// was started by one.
     pub(crate) person: PersonId,
@@ -227,7 +225,6 @@ impl Record for Live {
             .into_iter()
             .find(|it| Some(it.name()) == answer.as_deref());
         Ok(Self {
-            athanor: id(row.text("athanor_id")?, |text| AthanorId::parse(text).ok())?,
             person: id(row.text("person_id")?, |text| PersonId::parse(text).ok())?,
             standing: standing_id(row)?,
             generation: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
@@ -516,13 +513,13 @@ pub(crate) struct Run {
 }
 
 /// The scopes `text` names, a JSON list of them.
-fn read_scopes(text: &str) -> Result<ScopeSet, StoreError> {
+pub(crate) fn read_scopes(text: &str) -> Result<ScopeSet, StoreError> {
     let scopes: Vec<String> = serde_json::from_str(text).map_err(|_| CORRUPT)?;
     let scopes = scopes.iter().map(|scope| ScopeId::parse(scope));
     scopes.collect::<Result<_, _>>().map_err(|_| CORRUPT)
 }
 
-fn write_scopes(scopes: &ScopeSet) -> Result<String, StoreError> {
+pub(crate) fn write_scopes(scopes: &ScopeSet) -> Result<String, StoreError> {
     let scopes: Vec<String> = scopes.iter().map(ToString::to_string).collect();
     serde_json::to_string(&scopes).map_err(|_| StoreError::Internal)
 }
