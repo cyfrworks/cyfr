@@ -11,7 +11,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 
 /// V1: "copies each file into the sender's snapshot, under the sender's cap,
 /// until it ends", "an offer's files land together in one folder the offer
-/// names", and P2.3-n's own.
+/// names".
 #[tokio::test]
 async fn a_file_reaches_another_by_an_offer_they_accept_and_as_it_was_offered() {
     let home = Home::new().await;
@@ -124,7 +124,8 @@ async fn what_may_not_be_offered_is_refused_and_nothing_of_it_stands() {
     assert!(!home.copied(b"x").await);
 }
 
-/// P2.3-p.
+/// The same bytes in two offers are two copies, each its own sender's to pay
+/// for.
 #[tokio::test]
 async fn two_who_offer_the_same_bytes_each_pay_and_one_who_takes_them_back_is_paid_back() {
     let home = Home::new().await;
