@@ -518,7 +518,7 @@ async fn a_secret_reaches_its_process_and_no_line_of_it_comes_back() {
     let Sealing::Disclose(to) = client.sealing(of.clone(), programs).unwrap() else {
         panic!("the teller is asked")
     };
-    assert!(to.is_of(of.athanor));
+    assert!(to.is_of(prima::HomeId::mint([1; 10]), of.athanor));
     // The teller's part.
     let plain = format!(r#"{{"program":{{"API_TOKEN":"{SECRET}","NODE_ENV":"test"}}}}"#);
     let sealed = to.seal(plain.as_bytes(), &[7; 12]).unwrap();

@@ -22,8 +22,8 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, OpDecl, OpName, Operation,
-    PersonId, Reason, Refusal, Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
+    Operation, PersonId, Reason, Refusal, Stage, StandingId,
 };
 
 use crate::authority::StandingKind;
@@ -257,6 +257,11 @@ impl Disclosure {
     #[cfg(feature = "testkit")]
     pub(crate) fn unrecorded(held: Attachable, field: String, to: Reader) -> Self {
         Self { held, field, to }
+    }
+
+    /// The home whose credential it is.
+    pub(crate) fn home(&self) -> HomeId {
+        self.held.binding.home
     }
 
     /// The credential and the field `to` was allowed. None for anyone else.

@@ -25,6 +25,7 @@ use std::task::Poll;
 
 use prima::b64;
 use prima::digest::Digest;
+use prima::locus::instance;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
@@ -1034,13 +1035,17 @@ pub enum Reader {
 impl Reader {
     /// Whoever opens what is sealed to `to`: the attempt whose call it
     /// answers, or the session it is the environment of. None where the call
-    /// names no run's attempt.
-    fn of(to: &Recipient) -> Option<Self> {
+    /// names no attempt of a run of `home`: Locus is told each run by the
+    /// home that it is of.
+    fn of(to: &Recipient, home: HomeId) -> Option<Self> {
         Some(match to {
-            Recipient::Runner { call, .. } => Self::Attempt {
-                run: RunId::parse(&call.attempt.execution_id).ok()?,
-                attempt: Generation::new(call.attempt.fence)?,
-            },
+            Recipient::Runner { call, .. } => {
+                let (at, run) = instance::decode(&call.attempt.execution_id).ok()?;
+                Self::Attempt {
+                    run: RunId::parse(run).ok().filter(|_| at == home)?,
+                    attempt: Generation::new(call.attempt.fence)?,
+                }
+            }
             Recipient::Session { owner, .. } => Self::Session(owner.clone()),
         })
     }
@@ -1257,11 +1262,11 @@ impl Custody {
         values: Vec<Allowed>,
         to: Recipient,
     ) -> Result<Disclosed, Refusal> {
-        let reader = Reader::of(&to).ok_or(NOTHING_TO_DISCLOSE)?;
         let mut oldest = None;
         let mut disclosing = Vec::with_capacity(values.len());
         for allowed in values {
             let leave = allowed.disclosure.ok_or(NOTHING_TO_DISCLOSE)?;
+            let reader = Reader::of(&to, leave.home()).ok_or(NOTHING_TO_DISCLOSE)?;
             let (held, field) = leave.take(&reader).ok_or(NOTHING_TO_DISCLOSE)?;
             let generation = held.generation;
             // The teller asks of one opening: the first there was a value of.
