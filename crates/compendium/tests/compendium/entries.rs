@@ -3,19 +3,26 @@
 
 //! What a person does with the entries they hold.
 
+use std::sync::{Arc, Mutex};
+
+use arca::Quota;
 use compendium::ops::entry::{Content, Follows, Kind, Origin};
 use compendium::ops::source::Content as Written;
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryFork, EntryForkAnswer, EntryForkArgs, EntryHandlers,
     EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryRemove, EntryRemoveArgs, EntrySearch,
-    EntrySearchAnswer, EntrySearchArgs, SourceWriteAnswer,
+    EntrySearchAnswer, EntrySearchArgs, SourceHandlers, SourceWrite, SourceWriteAnswer,
+    SourceWriteArgs,
 };
-use compendium::testkit::{fill, seed_folder};
-use compendium::{Shipped, VersionId};
+use compendium::testkit::{FakeBuilds, fill, seed_folder};
+use compendium::{Compendium, Shipped, VersionId};
 use prima::json::Document;
-use prima::{Class, Refusal};
+use prima::limits::CapacityCeiling;
+use prima::task::BoxFuture;
+use prima::{AthanorId, Class, Refusal};
 use sanctum::testing::{athanor_of, people, person};
 use serde_json::json;
+use tokio::sync::oneshot::{Receiver, Sender, channel};
 
 use crate::seed::release;
 use crate::support::{Home, entry, me};
@@ -511,6 +518,59 @@ async fn a_source_is_written_at_the_revision_that_was_read() {
     remove(&home, "r:local.mine").await.unwrap();
     // Nobody runs what was never built.
     assert!(home.heard().await.is_empty());
+}
+
+/// Has whoever is charged first wait until a test lets them go on.
+struct Waits(Mutex<Option<(Sender<()>, Receiver<()>)>>);
+
+impl Quota for Waits {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        let waits = self.0.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((came, go)) = waits {
+                came.send(()).unwrap();
+                go.await.unwrap();
+            }
+            Ok(CapacityCeiling::Unlimited)
+        })
+    }
+}
+
+/// A source that went and came back while a file of it is written is another,
+/// though it is at the same revision.
+#[tokio::test]
+async fn a_source_that_took_anothers_place_is_not_written_over() {
+    let home = Home::new();
+    home.write("r:local.mine", 0, &[("a.txt", "one")])
+        .await
+        .unwrap();
+    let ((came, comes), (go, goes)) = (channel(), channel());
+    let quota = Arc::new(Waits(Mutex::new(Some((came, goes)))));
+    let builds = Arc::new(FakeBuilds::default());
+    let behind = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let args = SourceWriteArgs {
+        entry: entry("r:local.mine"),
+        at: 1,
+        path: "b.txt".to_owned(),
+        content: Some(Written::Text("two".to_owned())),
+        remove: None,
+    };
+    let call = home.admit::<SourceWrite>(args).await;
+    let replaced = async {
+        comes.await.unwrap();
+        remove(&home, "r:local.mine").await.unwrap();
+        let other = home.write("r:local.mine", 0, &[("c.txt", "three")]);
+        other.await.unwrap();
+        go.send(()).unwrap();
+    };
+    let (written, ()) = tokio::join!(SourceHandlers::write(&behind, call), replaced);
+    assert!(written.unwrap() == SourceWriteAnswer::Changed { revision: 1 });
+    let EntryInspectAnswer::Entry { source, .. } = inspect(&home, "r:local.mine").await.unwrap()
+    else {
+        panic!("an entry")
+    };
+    let files = source.unwrap().files.into_iter().map(|it| it.path);
+    assert_eq!(files.collect::<Vec<_>>(), ["c.txt"]);
 }
 
 #[tokio::test]

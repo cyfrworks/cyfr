@@ -107,17 +107,14 @@ fn spelled(text: &str) -> String {
 }
 
 /// The card on which the person of the turn that makes `call` is asked
-/// whether it may go out as `about` says. None once it may: a yes to one use
-/// is used up by then, whatever comes of what is sent, and what a person
-/// does themselves is written nowhere.
+/// whether it may go out as `about` says. None once it may, which it always
+/// may where a person calls: a yes to one use is used up by then, whatever
+/// comes of what is sent.
 pub(crate) async fn goes_out<O: Operation<Args: Sync>>(
     core: &Core,
     call: &Arc<Admitted<O>>,
     about: About,
 ) -> Result<Option<CardId>, Refusal> {
-    if call.execution().is_none() {
-        return Ok(None);
-    }
     let (sanctum, call) = (core.sanctum.clone(), call.clone());
     let asked = core.store().write(Lane::Normal, move |tx| {
         sanctum.cards().turn(tx, &call, about)

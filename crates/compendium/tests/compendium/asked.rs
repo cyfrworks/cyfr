@@ -614,6 +614,71 @@ async fn what_is_removed_or_made_public_is_asked_about_each_time() {
     }
 }
 
+/// A yes is to exactly what they were asked about.
+#[tokio::test]
+async fn what_is_asked_of_one_thing_allows_no_other_done_to_the_same_entry() {
+    let file = |more: Value| {
+        let mut args = json!({ "entry": "r:local.made", "at": 1, "path": "cyfr-manifest.json" });
+        let members = args.as_object_mut().unwrap();
+        members.extend(more.as_object().unwrap().clone());
+        args
+    };
+    let text = |text: &str| json!({ "content": { "text": text } });
+    let cases = [
+        (
+            "source.write",
+            file(text("one")),
+            vec![
+                file(text("two")),
+                file(json!({ "remove": true })),
+                file(json!({ "path": "a.txt", "content": { "text": "one" } })),
+            ],
+        ),
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept:1.1.0" }),
+            vec![
+                json!({ "entry": "r:local.kept:1.2.0" }),
+                json!({ "entry": "r:local.kept:1.1.0", "changes": { "days": 5 } }),
+            ],
+        ),
+        (
+            "entry.fork",
+            json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" }),
+            vec![
+                json!({ "entry": "r:local.kept:1.1.0", "into": "r:local.mine" }),
+                json!({ "entry": "r:local.other:1.0.0", "into": "r:local.mine" }),
+            ],
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.made" }),
+            vec![json!({ "entry": "r:local.made", "libraries": ["r:local.kept:1.0.0"] })],
+        ),
+        (
+            "entry.pull",
+            json!({ "entry": "r:alice.weather:1.0.0" }),
+            vec![
+                json!({ "entry": "r:alice.weather:2.0.0" }),
+                json!({ "entry": "r:alice.weather" }),
+                json!({ "entry": "r:alice.weather:1.0.0", "registry": ELSEWHERE }),
+            ],
+        ),
+    ];
+    for (named, call, others) in cases {
+        let home = Turned::new().await;
+        let card = home.asked(named, &call).await;
+        home.says(card, "allow_once").await.unwrap();
+        let mut asked = vec![card];
+        for other in others {
+            let of_it = home.asked(named, &other).await;
+            assert!(!asked.contains(&of_it), "{named} {other}");
+            asked.push(of_it);
+        }
+        assert_eq!(home.state(card).await, "settled", "{named}");
+    }
+}
+
 /// A yes is to what stood as they were asked.
 #[tokio::test]
 async fn what_changed_since_they_were_asked_is_asked_about_anew() {
