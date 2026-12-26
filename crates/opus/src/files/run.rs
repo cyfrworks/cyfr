@@ -16,7 +16,7 @@ use super::tree::{self, Held, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
 use crate::core::storage::Act;
-use crate::host::storage::{By, Found, Room, Tree};
+use crate::host::storage::{By, Found, Puts, Room, Tree};
 use crate::rows;
 
 /// How many names one listing has. A run that lists a folder is told all of
@@ -80,29 +80,6 @@ impl Kept {
         })
         .await
     }
-
-    /// Has the file at `path` be `bytes`, in the place of the revision that
-    /// was `seen` or of whatever is there. They go where there is `room` for
-    /// them, and are charged anew where it was made for another size.
-    async fn puts(
-        &self,
-        (by, own): (&By, AthanorId),
-        path: &FilePath,
-        seen: Option<u64>,
-        (bytes, drew_on): (Vec<u8>, ScopeSet),
-        room: Room,
-    ) -> Result<Wrote, Refusal> {
-        let size = bytes.len() as u64;
-        let charge = match room.of(size) {
-            Some(charge) => charge,
-            None => tree::charge(&self.blobs, own, size).await?,
-        };
-        let (staged, path) = (tree::stage(&self.blobs, charge, bytes).await?, path.clone());
-        self.acts(by, Lane::Normal, move |rows| {
-            tree::write(rows, &path, seen, staged, &drew_on)
-        })
-        .await
-    }
 }
 
 impl Tree for Kept {
@@ -161,64 +138,59 @@ impl Tree for Kept {
                 if there.is_none() {
                     tree::may_add(rows, &path)?;
                 }
-                let there = there.map_or((0, 0), |file| (file.size, file.revision));
-                Ok((athanor(rows)?, there))
+                Ok((athanor(rows)?, there.map_or(0, |file| file.size)))
             });
-            let (own, (size, revision)) = looked.await?;
-            let (stays, behind) = match act {
-                Act::Append => (size, Some(revision)),
-                _ => (0, None),
-            };
+            let (own, size) = looked.await?;
+            let stays = if act == Act::Append { size } else { 0 };
             let charge = tree::charge(&self.blobs, own, stays + bytes).await?;
-            Ok(Room::charged(charge, behind))
+            Ok(Room::charged(charge))
         })
     }
 
-    fn write<'a>(
+    fn brings<'a>(
         &'a self,
         by: &'a By,
         path: &'a str,
+        act: Act,
         contents: Vec<u8>,
-        drew_on: &'a ScopeSet,
         room: Room,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
+    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
-            let own = self.acts(by, Lane::Normal, |rows| Ok(athanor(rows)?));
-            let what = (contents, drew_on.clone());
-            let own = own.await?;
-            let wrote = self.puts((by, own), &path, None, what, room);
-            wrote.await.map(drop)
-        })
-    }
-
-    fn append<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        contents: Vec<u8>,
-        drew_on: &'a ScopeSet,
-        mut room: Room,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        Box::pin(async move {
-            let path = file(path)?;
-            for _ in 0..TRIES {
-                let (own, there) = self.finds(by, &path).await?;
+            let (own, there) = self.finds(by, &path).await?;
+            let (whole, seen, had) = if act == Act::Append {
                 let whole = match tree::with(&self.blobs, there.as_ref(), &contents).await {
-                    Err(why) if why.class == Class::NotFound => continue,
+                    // It was written again meanwhile.
+                    Err(why) if why.class == Class::NotFound => return Err(KEEPS_CHANGING),
                     whole => whole?,
                 };
-                let seen = there.as_ref().map_or(0, |file| file.revision);
-                let mut all = there.map(|file| file.drew_on).unwrap_or_default();
+                let there = there.map(|file| (file.revision, file.drew_on));
+                let (seen, had) = there.unwrap_or_default();
+                (whole, Some(seen), had)
+            } else {
+                (contents, None, ScopeSet::new())
+            };
+            let size = whole.len() as u64;
+            let charge = match room.of(size) {
+                Some(charge) => charge,
+                None => tree::charge(&self.blobs, own, size).await?,
+            };
+            let staged = tree::stage(&self.blobs, charge, whole).await?;
+            let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
+                let mut all = had;
                 all.absorb(drew_on);
-                let held = std::mem::take(&mut room);
-                let wrote = self.puts((by, own), &path, Some(seen), (whole, all), held);
-                if matches!(wrote.await?, Wrote::Written(_)) {
-                    return Ok(());
+                match tree::write(rows, &path, seen, staged, &all)? {
+                    Wrote::Written(_) => Ok(()),
+                    Wrote::Changed(_) => Err(KEEPS_CHANGING),
                 }
-            }
-            Err(KEEPS_CHANGING)
+            };
+            Ok(Box::new(puts) as Puts)
         })
+    }
+
+    fn delete(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<(bool, ScopeSet), Refusal> {
+        let gone = tree::delete(rows, &file(path)?, None)?;
+        Ok((gone.files > 0, gone.drew_on))
     }
 
     fn list<'a>(
@@ -237,23 +209,6 @@ impl Tree for Kept {
             }
             let names = listed.iter().map(|entry| entry.name().to_owned());
             Ok(names.collect())
-        })
-    }
-
-    fn delete<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        seen: u64,
-    ) -> BoxFuture<'a, Result<bool, Refusal>> {
-        Box::pin(async move {
-            let path = file(path)?;
-            // It gives back what the disk has too little of.
-            self.tells(by, Lane::Control, move |rows| {
-                let gone = tree::delete(rows, &path, Some(seen))?;
-                Ok((gone.files > 0, gone.drew_on))
-            })
-            .await
         })
     }
 

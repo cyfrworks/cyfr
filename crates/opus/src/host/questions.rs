@@ -101,6 +101,7 @@ impl Opus {
             // It is as one that no card can show.
             Err(Stopped::Tells) => none("invalid"),
             Err(Stopped::Unlooked) => none("unavailable"),
+            Err(stopped @ (Stopped::Failed(_) | Stopped::Undone(_))) => stopped.answer(ask_no),
         }
     }
 

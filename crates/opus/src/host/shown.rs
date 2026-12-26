@@ -159,6 +159,11 @@ pub(super) enum Stopped {
     Tells,
     /// The teller could not look, so nobody can say what a card would show.
     Unlooked,
+    /// The home could not decide it, or cannot say whether it did.
+    Failed(Refusal),
+    /// It was allowed, and what it was to do was refused. Nothing is kept,
+    /// and no yes is used up.
+    Undone(Refusal),
 }
 
 impl Stopped {
@@ -168,7 +173,7 @@ impl Stopped {
         match self {
             Self::Answered(answer) => answer,
             Self::Tells => by_number("line_denied", ask_no),
-            Self::Unlooked => Answer::refused("unavailable"),
+            Self::Unlooked | Self::Failed(_) | Self::Undone(_) => Answer::refused("unavailable"),
         }
     }
 }
@@ -196,9 +201,8 @@ impl Opus {
                 Ok(Err(answer)) | Err(Halt::Answered(answer)) => {
                     return Err(Stopped::Answered(answer));
                 }
-                Err(Halt::Failed(_)) => {
-                    return Err(Stopped::Answered(Answer::refused("unavailable")));
-                }
+                Err(Halt::Failed(why)) => return Err(Stopped::Failed(why)),
+                Err(Halt::Undone(why)) => return Err(Stopped::Undone(why)),
                 Err(Halt::Shows(text)) => match self.looks((of.run, of.fence), text).await {
                     Ok(Some(looked)) => looked,
                     Ok(None) => return Err(Stopped::Tells),

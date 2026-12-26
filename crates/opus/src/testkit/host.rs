@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
 use crate::files::run::Kept;
-use crate::host::storage::{By, Found, Room, Tree};
+use crate::host::storage::{By, Found, Puts, Room, Tree};
 use crate::host::tools::Declares;
 use crate::places::Places;
 use crate::runs::NewRun;
@@ -45,6 +45,14 @@ impl Paper {
 
 type Shelf = BTreeMap<(AthanorId, String), Paper>;
 
+/// The athanor whose rows these are.
+fn own(rows: &AthanorTx<'_, '_>) -> AthanorId {
+    match rows.scope() {
+        ScopeId::Athanor(own) => own,
+        scope => unreachable!("{scope} is no athanor"),
+    }
+}
+
 /// The files of a test's people, kept in memory. Each act is performed in a
 /// transaction of the home's writer, which the attempt has to enter. Clones
 /// are the same files.
@@ -52,8 +60,8 @@ type Shelf = BTreeMap<(AthanorId, String), Paper>;
 pub struct Papers {
     store: Store,
     shelf: Arc<Mutex<Shelf>>,
-    /// What the next acts are refused with, in order: each after it was
-    /// allowed and before anything is done.
+    /// What the next acts are refused with, in order: each once it was
+    /// allowed, and as it is done.
     refuses: Arc<Mutex<VecDeque<Refusal>>>,
     /// Given, each act waits to be let go before it is performed.
     held: Option<Arc<Semaphore>>,
@@ -119,6 +127,17 @@ impl Papers {
         }
     }
 
+    /// Notes that `act` was allowed at `path`, and lets it go on in its turn.
+    async fn allowed(&self, act: &str, path: &str) {
+        lock(&self.asked).push(format!("{act} {path}"));
+        if let Some(held) = &self.held
+            // Never closed: it is let go, or waits.
+            && let Ok(let_go) = held.acquire().await
+        {
+            let_go.forget();
+        }
+    }
+
     /// Performs `act` on the shelf, as the athanor the attempt enters.
     fn perform<'a, T: Send + 'static>(
         &'a self,
@@ -126,21 +145,15 @@ impl Papers {
         (name, path): (&'static str, &'a str),
         act: impl FnOnce(&mut Shelf, (AthanorId, String)) -> T + Send + 'static,
     ) -> BoxFuture<'a, Result<T, Refusal>> {
-        lock(&self.asked).push(format!("{name} {path}"));
-        let (by, path, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
+        let (by, at, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
         Box::pin(async move {
-            if let Some(held) = &self.held
-                // Never closed: it is let go, or waits.
-                && let Ok(let_go) = held.acquire().await
-            {
-                let_go.forget();
-            }
+            self.allowed(name, path).await;
             if let Some(why) = lock(&self.refuses).pop_front() {
                 return Err(why);
             }
             let performed = self.store.write(Lane::Normal, move |tx| {
                 let athanor = by.enter(tx)?.athanor();
-                Ok(act(&mut lock(&shelf), (athanor, path)))
+                Ok(act(&mut lock(&shelf), (athanor, at)))
             });
             performed.await
         })
@@ -177,37 +190,37 @@ impl Tree for Papers {
         Box::pin(async { Ok(Room::default()) })
     }
 
-    fn write<'a>(
+    fn brings<'a>(
         &'a self,
-        by: &'a By,
+        _by: &'a By,
         path: &'a str,
-        bytes: Vec<u8>,
-        drew_on: &'a ScopeSet,
+        act: Act,
+        contents: Vec<u8>,
         _room: Room,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        let drew_on = drew_on.clone();
-        self.perform(by, ("write", path), move |shelf, at| {
-            shelf.insert(at, Paper::new(bytes, drew_on));
+    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
+        Box::pin(async move {
+            self.allowed(act.name(), path).await;
+            let (papers, path) = (self.clone(), path.to_owned());
+            let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
+                if let Some(why) = lock(&papers.refuses).pop_front() {
+                    return Err(why);
+                }
+                let (mut shelf, at) = (lock(&papers.shelf), (own(rows), path));
+                let there = shelf.remove(&at).filter(|_| act == Act::Append);
+                let (mut all, mut drew) =
+                    there.map_or_else(Default::default, |it| (it.bytes, it.drew_on));
+                all.extend(contents);
+                drew.absorb(drew_on);
+                shelf.insert(at, Paper::new(all, drew));
+                Ok(())
+            };
+            Ok(Box::new(puts) as Puts)
         })
     }
 
-    fn append<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        bytes: Vec<u8>,
-        drew_on: &'a ScopeSet,
-        _room: Room,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        let drew_on = drew_on.clone();
-        self.perform(by, ("append", path), move |shelf, at| {
-            let there = shelf.remove(&at);
-            let (mut all, mut drew) =
-                there.map_or_else(Default::default, |it| (it.bytes, it.drew_on));
-            all.extend(bytes);
-            drew.absorb(&drew_on);
-            shelf.insert(at, Paper::new(all, drew));
-        })
+    fn delete(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<(bool, ScopeSet), Refusal> {
+        let gone = lock(&self.shelf).remove(&(own(rows), path.to_owned()));
+        Ok((gone.is_some(), ScopeSet::new()))
     }
 
     fn list<'a>(
@@ -230,23 +243,9 @@ impl Tree for Papers {
     }
 
     fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal> {
-        let ScopeId::Athanor(athanor) = rows.scope() else {
-            return Ok(0);
-        };
         let shelf = lock(&self.shelf);
-        let paper = shelf.get(&(athanor, path.to_owned()));
+        let paper = shelf.get(&(own(rows), path.to_owned()));
         Ok(paper.map_or(0, |paper| paper.revision))
-    }
-
-    fn delete<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        _seen: u64,
-    ) -> BoxFuture<'a, Result<bool, Refusal>> {
-        self.perform(by, ("delete", path), |shelf, at| {
-            shelf.remove(&at).is_some()
-        })
     }
 
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {

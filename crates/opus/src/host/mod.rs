@@ -99,12 +99,14 @@ impl From<Refusal> for Gone {
 
 /// Why a call goes no further in its transaction: it has its answer, which
 /// is given once the transaction has committed, or the home could not
-/// decide it, and nothing the transaction did is kept. One that may ask a
-/// guarded call can come to what the teller is to look at first (`shown`),
-/// and no other can.
+/// decide it, and nothing the transaction did is kept. Nor is anything kept
+/// where it was decided, and what it was then to do in the same transaction
+/// was refused (`Undone`). One that may ask a guarded call can come to what
+/// the teller is to look at first (`shown`), and no other can.
 enum Halt<S = Infallible> {
     Answered(Answer),
     Failed(Refusal),
+    Undone(Refusal),
     Shows(S),
 }
 
@@ -313,9 +315,9 @@ struct Guarded {
     facts: Vec<Fact>,
     /// What of `kind` and `facts` its guest wrote in another spelling.
     written: Vec<String>,
-    /// The revision of what it would do away with, where an answer is of that
-    /// alone. With something else there by then it is another question, under
-    /// the same number of its run.
+    /// The revision of what it would do away with or write over, where an
+    /// answer is of that alone. With something else there by then it is
+    /// another question, under the same number of its run.
     stands: Option<u64>,
 }
 
@@ -525,7 +527,7 @@ impl Opus {
         let done = self.write(move |tx| match f(tx) {
             Ok(done) => Ok(Ok(done)),
             Err(Halt::Answered(answer)) => Ok(Err(answer)),
-            Err(Halt::Failed(why)) => Err(why),
+            Err(Halt::Failed(why) | Halt::Undone(why)) => Err(why),
             Err(Halt::Shows(never)) => match never {},
         });
         done.await

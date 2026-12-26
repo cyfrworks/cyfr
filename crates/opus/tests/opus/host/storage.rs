@@ -3,6 +3,7 @@
 
 //! The files a run reaches, and those it does not.
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -164,7 +165,7 @@ async fn nothing_outside_what_the_manifest_names_is_reached_or_asked_about() {
 
 #[tokio::test]
 async fn a_file_is_no_larger_than_its_reagent_s_limits() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 6], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 8], &ALL).await;
     let (_, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
     let mut call = async |args: String| runner.call(Callback::Storage, &args).await;
     call(brings(1, "write", "data/one.txt", &[7; 64]))
@@ -255,7 +256,7 @@ async fn nothing_is_written_for_a_run_that_ended_meanwhile() {
 /// is answered nothing, and the run keeps that nobody knows.
 #[tokio::test]
 async fn an_act_nobody_can_vouch_for_is_answered_nothing_and_kept() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 6], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 8], &ALL).await;
     let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
     let refuses = |class, reason| {
         home.papers
@@ -301,7 +302,7 @@ async fn an_act_nobody_can_vouch_for_is_answered_nothing_and_kept() {
 /// its bytes are handed over.
 #[tokio::test]
 async fn a_file_s_reader_has_read_what_its_writer_had() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 3], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 4], &ALL).await;
     let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let own = ScopeId::Athanor(home.athanor);
@@ -361,7 +362,7 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
 /// there, what it is called and how large it is, as much as what it says.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 15], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 19], &ALL).await;
     let own = ScopeId::Athanor(home.athanor);
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
@@ -562,6 +563,74 @@ async fn a_delete_is_of_the_file_its_person_was_asked_about() {
     assert_eq!(spent.refused().0, "spent");
 }
 
+/// So is a yes to a write, and to one where there was no file: what its person
+/// wrote meanwhile stays until they allowed that it goes. What is added takes
+/// nothing of theirs away, and goes behind whatever is there.
+#[tokio::test]
+async fn a_write_is_over_the_file_its_person_was_asked_about() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let size = || {
+        let rows = read_by_hand(&folder, "SELECT size FROM opus_files");
+        rows[0][0].1.clone()
+    };
+    let path = "data/notes/a.md";
+    let writes = brings(1, "write", path, b"its");
+    let first = asks(&home, run, &mut runner, &writes).await;
+    puts(&home, &browser, path, "theirs").await;
+    allows(&home, &browser, first, "allow_once").await;
+    let second = asks(&home, run, &mut runner, &writes).await;
+    puts(&home, &browser, path, "theirs, longer").await;
+    allows(&home, &browser, second, "allow_once").await;
+    let third = asks(&home, run, &mut runner, &writes).await;
+    assert!(first != second && ![first, second].contains(&third));
+    assert_eq!(size(), "14");
+    allows(&home, &browser, third, "allow_once").await;
+    runner.call(Callback::Storage, &writes).await.ok();
+    assert_eq!(size(), "3");
+    let spent = runner.call(Callback::Storage, &writes).await;
+    assert_eq!(spent.refused().0, "spent");
+
+    let adds = brings(2, "append", path, b"!");
+    let card = asks(&home, run, &mut runner, &adds).await;
+    puts(&home, &browser, path, "theirs").await;
+    allows(&home, &browser, card, "allow_once").await;
+    runner.call(Callback::Storage, &adds).await.ok();
+    assert_eq!(size(), "7");
+}
+
+/// Whoever deleted the file themselves while they were asked has nothing left
+/// to be asked. Their yes is to nothing, and says so.
+#[tokio::test]
+async fn a_delete_of_what_its_person_deleted_meanwhile_is_not_asked_about_again() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let path = "data/notes/a.md";
+    puts(&home, &browser, path, "one").await;
+    let delete = act(1, "delete", path);
+    let card = asks(&home, run, &mut runner, &delete).await;
+    removes(&home, &browser, path).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let done = runner.call(Callback::Storage, &delete).await;
+    let nothing = json!({ "deleted": false, "path": path });
+    assert_eq!(done.ok(), json_of(nothing));
+    let spent = runner.call(Callback::Storage, &delete).await;
+    assert_eq!(spent.refused().0, "spent");
+    // One that was denied is still that.
+    puts(&home, &browser, path, "two").await;
+    let delete = act(2, "delete", path);
+    let card = asks(&home, run, &mut runner, &delete).await;
+    removes(&home, &browser, path).await;
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    let denied = runner.call(Callback::Storage, &delete).await;
+    assert_eq!(denied.refused().0, "line_denied");
+    let cards = "SELECT 1 FROM sanctum_cards";
+    assert_eq!(read_by_hand(&folder, cards).len(), 2);
+}
+
 /// A delete that nobody is there to answer for is left for its person, and
 /// ends the run that asked. What they say of it later deletes nothing.
 #[tokio::test]
@@ -604,8 +673,8 @@ struct Room {
     has: AtomicU64,
     more: AtomicU64,
     asked: AtomicU32,
-    /// Given, the next who asks says so and waits to be let go.
-    slow: Mutex<Option<Slow>>,
+    /// Of these the next who ask say so, each one, and wait to be let go.
+    slow: Mutex<VecDeque<Slow>>,
 }
 
 /// Whoever asks tells the first, and waits for the second.
@@ -647,7 +716,7 @@ impl Room {
 impl Quota for Room {
     fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        let slow = self.slow.lock().unwrap().take();
+        let slow = self.slow.lock().unwrap().pop_front();
         Box::pin(async move {
             if let Some((came, go)) = slow {
                 came.send(()).unwrap();
@@ -761,7 +830,7 @@ async fn an_append_finds_room_behind_the_file_there_is_or_uses_no_yes_up() {
 
     let (came, comes) = oneshot::channel();
     let (go, goes) = oneshot::channel();
-    *room.slow.lock().unwrap() = Some((came, goes));
+    room.slow.lock().unwrap().push_back((came, goes));
     let grows = async {
         comes.await.unwrap();
         room.is(100);
@@ -781,6 +850,76 @@ async fn an_append_finds_room_behind_the_file_there_is_or_uses_no_yes_up() {
     assert_eq!(cards()[0][0].1, "spent");
     let size = read_by_hand(&folder, "SELECT size FROM opus_files");
     assert_eq!(size[0][0].1, "11");
+}
+
+/// The room it was to have while the file was short is given back before it is
+/// charged for what it takes by then: with just enough for that it is done.
+/// The file may grow again as that is found, and it is charged anew. Where
+/// there is no room for it by then, their yes is as it was.
+#[tokio::test]
+async fn an_append_is_charged_once_however_often_its_file_grows() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let path = "data/one.txt";
+    puts(&home, &browser, path, "1234").await;
+    let room = Room::of(&home).await;
+    let home = home.held_to(room.clone());
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let cards = || read_by_hand(&folder, "SELECT state FROM sanctum_cards ORDER BY seq");
+    let size = || {
+        read_by_hand(&folder, "SELECT size FROM opus_files")[0][0]
+            .1
+            .clone()
+    };
+    // Each time room is asked for, its person writes a longer text first, and
+    // there is `more` room then. The text that was there takes 4 of it.
+    let grows = async |texts: &[(&str, u64)]| {
+        let mut waits = Vec::new();
+        for _ in texts {
+            let (came, comes) = oneshot::channel();
+            let (go, goes) = oneshot::channel();
+            waits.push(((came, goes), (comes, go)));
+        }
+        let (asked, let_go): (Vec<_>, Vec<_>) = waits.into_iter().unzip();
+        room.slow.lock().unwrap().extend(asked);
+        for ((text, more), (comes, go)) in texts.iter().zip(let_go) {
+            comes.await.unwrap();
+            let (rest, beside) = (room.slow.lock().unwrap().split_off(0), 1 << 20);
+            room.is(beside);
+            puts(&home, &browser, path, text).await;
+            room.slow.lock().unwrap().extend(rest);
+            room.is(*more);
+            go.send(()).unwrap();
+        }
+    };
+    let call = async |runner: &mut Runner, args: &str, texts: &[(&str, u64)]| {
+        tokio::join!(runner.call(Callback::Storage, args), grows(texts)).0
+    };
+
+    let adds = brings(1, "append", path, b"56");
+    room.is(6);
+    let card = asks(&home, run, &mut runner, &adds).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let grown = [("123456789", (9 - 4) + 11)];
+    call(&mut runner, &adds, &grown).await.ok();
+    assert_eq!((size().as_str(), cards().len()), ("11", 1));
+
+    let adds = brings(2, "append", path, b"!");
+    room.is(1 << 20);
+    let card = asks(&home, run, &mut runner, &adds).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let twice = [
+        ("thirteen long", 1 << 20),
+        ("sixteen, by then", (16 - 4) + 16),
+    ];
+    let told = call(&mut runner, &adds, &twice).await;
+    assert_eq!(guest(told), "storage_quota_exceeded");
+    assert_eq!(cards()[1][0].1, "settled", "the yes is there still");
+    assert_eq!(size(), "16");
+    room.is((16 - 4) + 17);
+    runner.call(Callback::Storage, &adds).await.ok();
+    assert_eq!((size().as_str(), cards().len()), ("17", 2));
+    assert_eq!(cards()[1][0].1, "spent");
 }
 
 /// What could not be written wherever anyone allowed it is told as that, and
