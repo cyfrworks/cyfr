@@ -15,9 +15,9 @@ import (
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// isName is whether a home may have the hostname, which is written as a
+// IsName is whether a home may have the hostname, which is written as a
 // browser says it: in lower case, with no port and no dot at its end.
-func isName(host string) bool {
+func IsName(host string) bool {
 	if len(host) > 253 {
 		return false
 	}
@@ -39,6 +39,11 @@ func newID() string {
 // Users are the numbers a node gives its homes for their users: First to
 // Last, two for each home. Nothing else on the machine may run as one.
 type Users struct{ First, Last int }
+
+// DefaultUsers are those where nobody says otherwise: past every number that
+// a Locus gives to what it runs, which is the machine's own user of that
+// number too, and before those that systemd gives to services.
+var DefaultUsers = Users{First: 50_000, Last: 59_999}
 
 // The kernel has 32 bits for a user, of which the last two numbers are
 // nobody's: one says that none is meant. Below the first are the machine's
@@ -64,15 +69,22 @@ func (u Users) Check() error {
 // errNoUsers is of a node that has given every number it has.
 var errNoUsers = errors.New("every user this node has for its homes is given")
 
-// next is the lowest two numbers, one after the other, that neither a home
-// has nor the machine. It is the same two for as long as those are the same.
-func (u Users) next(given map[int]bool, known func(int) bool) (cyfrd, teller int, err error) {
+// next is the two numbers, one after the other, that come after those whose
+// first is last, and that neither a home has nor the machine: the lowest there
+// are where none were given yet, and again once there are none after those. So
+// it is as long as it can be before what a home that is gone has left anywhere
+// is another's. It is the same two for as long as all of that is the same.
+func (u Users) next(last int, given map[int]bool, known func(int) bool) (cyfrd, teller int, err error) {
 	if err := u.Check(); err != nil {
 		return 0, 0, err
 	}
 	free := func(id int) bool { return !given[id] && !isNobodys(id) && !known(id) }
-	for first := u.First; first < u.Last; first += 2 {
-		if free(first) && free(first+1) {
+	pairs, begins := (u.Last-u.First+1)/2, 0
+	if last >= u.First && last < u.Last {
+		begins = (last-u.First)/2 + 1
+	}
+	for i := range pairs {
+		if first := u.First + 2*((begins+i)%pairs); free(first) && free(first+1) {
 			return first, first + 1, nil
 		}
 	}

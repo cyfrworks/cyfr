@@ -30,6 +30,24 @@ const (
 	// silentFor is how long a home that says nothing any more has to be gone
 	// as well. Its pipe ends a moment before it does.
 	silentFor = time.Second
+	// tellerStopsWithin is how long a teller has to end once its home has,
+	// and tellerAgainAfter how long after one that did not end for being idle
+	// the next is started.
+	tellerStopsWithin = 10 * time.Second
+	tellerAgainAfter  = time.Second
+	// leaseFor is how long a home's lease stands that nobody gave back or
+	// renews any more, as crates/arca has it.
+	leaseFor = 15 * time.Second
+	// savesAhead is how often at once a home that says anew when it is due has
+	// that written down as it says so, and saveEach how often it has once it did
+	// so many times: every home's row is in one file, which none is to keep
+	// busy.
+	savesAhead = 10
+	saveEach   = time.Second
+	// lookAtClock is the longest a home that is due waits without a look at
+	// the clock, and placeAgain how long after there was no place for it.
+	lookAtClock = time.Hour
+	placeAgain  = 5 * time.Second
 )
 
 // Home is one home of the node. What changes of it is its mu's, and changes
@@ -48,11 +66,26 @@ type Home struct {
 
 	// failures are the openings in a row that ended with a fault, or came to
 	// nothing. No request opens the home before notBefore, or while it is
-	// reported, which only an operator ends. again opens it by itself.
+	// reported, which only an operator ends.
 	failures  int
 	notBefore time.Time
 	reported  bool
-	again     *time.Timer
+	// why is how it ended last, where that was not well, and leased how long
+	// its lease may stand that it did not give back then.
+	why    error
+	leased lease
+
+	// again opens the home by itself: where it retries, at notBefore, and
+	// where something of its own is due, then. due is that as it is written
+	// down, open or closed, and last when it was closed.
+	again   *time.Timer
+	retries bool
+	due     sql.Null[int64]
+	last    time.Time
+
+	// aside is closed once an operator is done with the home, and nil while
+	// none has it. Nobody opens it meanwhile.
+	aside chan struct{}
 }
 
 // life is one opening of a home. One goroutine (live) takes it all the way,
@@ -79,6 +112,8 @@ type life struct {
 	visits int
 	rests  bool
 	since  time.Time
+	// teller is how a teller of it ended last that failed, or nil.
+	teller error
 
 	// These are set before over is closed: how it ended, and what to say to
 	// whom it did not open for.
@@ -107,6 +142,15 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		case state == store.Removed:
 			h.mu.Unlock()
 			return Visit{}, ErrUnknown
+		case h.aside != nil && state != store.Open:
+			aside := h.aside
+			h.mu.Unlock()
+			select {
+			case <-aside:
+				continue
+			case <-ctx.Done():
+				return Visit{}, ctx.Err()
+			}
 		case state == store.Barred || state == store.Moving:
 			refused = &Refused{"the home is not to be opened now", later}
 		case now != nil && now.gone:
@@ -251,7 +295,7 @@ func (h *Home) wake() *Refused {
 		h.notBefore = time.Now().Add(soon)
 		return &Refused{"the home cannot be written down as awake", soon}
 	}
-	h.stay()
+	h.quieten()
 	h.life = &life{
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
 		stirred: make(chan struct{}, 1),
@@ -260,12 +304,63 @@ func (h *Home) wake() *Refused {
 	return nil
 }
 
-// stay has the home not open by itself. It is called with mu.
-func (h *Home) stay() {
+// quieten has the home not open by itself. It is called with mu.
+func (h *Home) quieten() {
 	if h.again != nil {
 		h.again.Stop()
 		h.again = nil
 	}
+	h.retries = false
+}
+
+// arrange has the home, where it is closed, open by itself when it is next
+// to: as it is tried again, or as something of its own is due. What that is
+// nobody here knows. It is called with mu.
+func (h *Home) arrange() {
+	if h.again != nil {
+		h.again.Stop()
+		h.again = nil
+	}
+	if h.state != store.Closed || h.reported || h.aside != nil || h.node.shut() != nil {
+		return
+	}
+	var at time.Time
+	if h.due.Valid {
+		at = time.UnixMilli(h.due.V)
+		// It has been opened for that, and has not said that it is done: once
+		// more, and not at once.
+		if !h.last.IsZero() && !at.After(h.last) {
+			at = h.last.Add(longestBackOff)
+		}
+		if at.Before(h.notBefore) {
+			at = h.notBefore
+		}
+	}
+	if h.retries && (!h.due.Valid || h.notBefore.Before(at)) {
+		at = h.notBefore
+	} else if !h.due.Valid {
+		return
+	}
+	h.openAt(at)
+}
+
+// openAt opens the home at that time by the clock. It is called with mu.
+func (h *Home) openAt(at time.Time) {
+	var timer *time.Timer
+	// The clock may be set meanwhile, or the machine sleep: it is looked at
+	// now and then.
+	timer = time.AfterFunc(min(time.Until(at), lookAtClock), func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		switch {
+		case h.again != timer: // Somebody has it stay, or was before this.
+		case time.Now().Before(at):
+			h.openAt(at)
+		case h.wake() != nil:
+			h.openAt(time.Now().Add(placeAgain))
+		}
+	})
+	h.again = timer
 }
 
 // to moves the home, for an event that moves a home in its state, once write
@@ -293,6 +388,13 @@ func (h *Home) open(ctx context.Context) error {
 	visit, err := h.enter(ctx)
 	if err == nil {
 		visit.Leave()
+		return nil
+	}
+	// Its operator is told more than whoever asks it for something.
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.why != nil && errors.As(err, new(*Refused)) {
+		return fmt.Errorf("%w: %w", err, h.why)
 	}
 	return err
 }
@@ -310,7 +412,8 @@ func (h *Home) release() error {
 			return fmt.Errorf("that the home may be opened was not written: %w", err)
 		}
 	}
-	h.reported, h.notBefore = false, time.Time{}
+	h.reported, h.notBefore, h.why = false, time.Time{}, nil
+	h.arrange()
 	return nil
 }
 
@@ -319,7 +422,9 @@ func (h *Home) release() error {
 // was, unless it must end.
 func (h *Home) close(ctx context.Context, must bool) error {
 	h.mu.Lock()
-	h.stay()
+	// Nobody asks for it to be tried again. What is due is due all the same.
+	h.retries = false
+	h.arrange()
 	now := h.life
 	if now == nil {
 		h.mu.Unlock()
@@ -411,7 +516,7 @@ func (h *Home) live(now *life) {
 		select {
 		case <-time.After(soon):
 			err = h.settle(now)
-		case <-h.node.stopped:
+		case <-h.node.ending.Done():
 			return // Whoever stops the node settles it.
 		}
 	}
@@ -422,11 +527,25 @@ func (h *Home) live(now *life) {
 // it, and is heeded here, or after it, and undoes what is done here.
 func (h *Home) ended(now *life) error {
 	end := now.end
+	// One that had its lease and gave it back has none, and one that did not
+	// come so far says nothing of whose there was before it.
+	leased := h.leased
+	switch {
+	case end.leased:
+		leased = leased.longer(time.Now())
+	case end.returned:
+		leased = lease{}
+	}
+	end.said.Leased = leased.until
 	err := h.to(Ended, func(store.State) error { return h.node.Rows.Closed(h.row.ID, end.said) })
 	if err != nil {
 		return err
 	}
-	h.life = nil
+	h.life, h.last, h.why, h.leased = nil, time.Now(), end.why, leased
+	if end.said.NextWake != nil {
+		h.due = *end.said.NextWake
+	}
+	defer h.arrange()
 	switch end.then {
 	case control.Wait:
 		h.failures = 0
@@ -436,9 +555,8 @@ func (h *Home) ended(now *life) error {
 		}
 		h.later()
 	case control.Retry:
-		if wait := h.later(); !now.told {
-			h.openAgain(wait)
-		}
+		h.later()
+		h.retries = !now.told
 	case control.Report:
 		h.reported = true
 	}
@@ -447,29 +565,114 @@ func (h *Home) ended(now *life) error {
 
 // later has no request open the home for a while, which is longer each time.
 // It is called with mu.
-func (h *Home) later() time.Duration {
+func (h *Home) later() {
 	h.failures++
-	wait := backOff(h.failures)
-	h.notBefore = time.Now().Add(wait)
-	return wait
+	h.notBefore = time.Now().Add(backOff(h.failures))
 }
 
-// openAgain has the home open by itself after a while, if nothing has opened
-// it or closed it by then. It is called with mu.
-func (h *Home) openAgain(after time.Duration) {
-	var timer *time.Timer
-	timer = time.AfterFunc(after, func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.again != timer {
+// keep keeps a teller beside the home until stop is closed, and answers once
+// it is gone. One that ends for being idle is started again cold, with no key
+// in its memory. lost has room for one that is not to be had any more, which
+// one may be as it is stopped, too.
+func (h *Home) keep(now *life, teller Program, stop <-chan struct{}, lost chan<- loss) {
+	log := h.node.Log.With("home", h.row.ID)
+	for {
+		began, stopped := time.Now(), false
+		select {
+		case <-teller.Ended():
+		case <-stop:
+			stopped = true
+			teller.Terminate()
+			select {
+			case <-teller.Ended():
+			case <-time.After(tellerStopsWithin):
+				teller.Kill()
+				<-teller.Ended()
+			}
+		}
+		exit := teller.Exit()
+		if exit.Then() == control.Report {
+			lost <- loss{endedAs(teller), control.Report}
 			return
 		}
-		h.again = nil
-		if h.wake() != nil {
-			h.openAgain(after)
+		if left := teller.Left(); left != nil {
+			lost <- loss{fmt.Errorf("its teller: %w", left), control.BackOff}
+			return
 		}
-	})
-	h.again = timer
+		if stopped {
+			return
+		}
+		if exit != (control.Exit{}) {
+			h.mu.Lock()
+			now.teller = endedAs(teller)
+			h.mu.Unlock()
+		}
+		if exit != (control.Exit{}) || time.Since(began) < tellerAgainAfter {
+			log.Warn("a teller is started again", "ended", exit.String())
+			select {
+			case <-time.After(tellerAgainAfter):
+			case <-stop:
+				return
+			}
+		}
+		var err error
+		if teller, err = h.node.Machine.Teller(h.row); err != nil {
+			lost <- loss{fmt.Errorf("its teller did not start: %w", err), control.BackOff}
+			return
+		}
+	}
+}
+
+// loss is why a home has no teller any more, and what becomes of the home,
+// of which no opening does without one.
+type loss struct {
+	why  error
+	then control.Then
+}
+
+// endedAs is how a teller has ended, by its own words.
+func endedAs(teller Program) error {
+	return fmt.Errorf("its teller ended %s%s", teller.Exit(), quoted(teller.Said()))
+}
+
+// quoted is what a program said last, after what is said of it.
+func quoted(said string) string {
+	if said == "" {
+		return ""
+	}
+	return fmt.Sprintf(", and said %q", said)
+}
+
+// lease is how long a lease of a home's may stand that nobody gave back.
+type lease struct {
+	// until is that in Unix milliseconds, as the home's row has it, or 0. What
+	// is written down again is this number and no other: worked out anew each
+	// time it would be a little less each time.
+	until int64
+	// over is when that is by this process's own count of time, which nobody
+	// sets.
+	over time.Time
+}
+
+// leaseOf is the lease that a row has. None stands for longer from now on than
+// any does, whatever the clock was then.
+func leaseOf(until int64, now time.Time) lease {
+	if until == 0 {
+		return lease{}
+	}
+	return lease{until, now.Add(min(time.UnixMilli(until).Sub(now), leaseFor))}
+}
+
+// longer is the lease where another may have begun now, which is over no
+// sooner than this one.
+func (l lease) longer(now time.Time) lease {
+	over := now.Add(leaseFor)
+	// No part of a millisecond is taken off it.
+	until := over.Add(time.Millisecond - 1).UnixMilli()
+	if l.over.After(over) {
+		over = l.over
+	}
+	return lease{max(l.until, until), over}
 }
 
 // ending is how one life of a home ended.
@@ -480,12 +683,51 @@ type ending struct {
 	said store.Said
 	// stood is how long it was open.
 	stood time.Duration
+	// leased is whether it may have left its lease, or found another's, and
+	// returned whether it had one and gave it back.
+	leased, returned bool
 }
 
-// run starts the home's process and answers once it is gone.
-func (h *Home) run(now *life) (end ending) {
-	node, id, began := h.node, h.row.ID, time.Now()
-	now.deadline = began.Add(node.WakeWithin)
+// loses has the end be that of a home that lost its teller. What its teller
+// refused is its operator's to see to, however the home has ended.
+func (e *ending) loses(teller loss) {
+	if e.then == control.Wait || teller.then == control.Report {
+		e.then = teller.then
+	}
+	if e.why == nil {
+		e.why = teller.why
+	} else {
+		e.why = fmt.Errorf("%w; the home: %w", teller.why, e.why)
+	}
+}
+
+// run is one life of the home beside its teller, and answers once nothing of
+// either is left. The home asks its teller first, and waits for it by itself.
+func (h *Home) run(now *life) ending {
+	began := time.Now()
+	now.deadline = began.Add(h.node.WakeWithin)
+	teller, err := h.node.Machine.Teller(h.row)
+	if err != nil {
+		return ending{then: control.BackOff, why: fmt.Errorf("its teller did not start: %w", err)}
+	}
+	var beside sync.WaitGroup
+	stop, lost := make(chan struct{}), make(chan loss, 1)
+	beside.Go(func() { h.keep(now, teller, stop, lost) })
+	end := h.serves(now, began, lost)
+	close(stop)
+	beside.Wait()
+	select {
+	case teller := <-lost:
+		end.loses(teller) // As the home ended, or before it could.
+	default:
+	}
+	end.said.Reported = end.then == control.Report
+	return end
+}
+
+// serves starts the home's process and answers once it is gone.
+func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending) {
+	node, id := h.node, h.row.ID
 	process, err := node.Machine.Start(h.row)
 	if err != nil {
 		return ending{then: control.BackOff, why: fmt.Errorf("it did not start: %w", err)}
@@ -494,8 +736,10 @@ func (h *Home) run(now *life) (end ending) {
 	defer done()
 
 	var (
-		// broken is why it is ended that did not end by itself, or not well.
+		// broken is why it is ended that did not end by itself, or not well,
+		// and unkept why it has no teller any more.
 		broken     error
+		unkept     *loss
 		activation string
 		opened     time.Time
 		answered   = make(chan error, 1)
@@ -505,7 +749,18 @@ func (h *Home) run(now *life) (end ending) {
 		quiet      = time.NewTimer(node.Quiet)
 		silent     <-chan time.Time
 		drained    <-chan time.Time
+		// due is when the home said last that it is due, which is written down at
+		// once or as saves says, and nobody is told before it is. saved is when
+		// the home has had as many written down as a second each would be.
+		due   = h.dueAt()
+		saves <-chan time.Time
+		saved time.Time
 	)
+	save := func() {
+		if saves = nil; !h.saves(due) {
+			saves = time.After(longestBackOff)
+		}
+	}
 	defer awake.Stop()
 	defer quiet.Stop()
 	breaks := func(why error) {
@@ -535,7 +790,21 @@ func (h *Home) run(now *life) (end ending) {
 				go func() { answered <- process.Answers(ctx) }()
 			default:
 				h.hears(now, line, &end.said)
+				if end.said.NextWake == nil || *end.said.NextWake == due {
+					break
+				}
+				due = *end.said.NextWake
+				if now := time.Now(); saved.Before(now) {
+					saved = now
+				}
+				if saved = saved.Add(saveEach); time.Until(saved) <= savesAhead*saveEach {
+					save()
+				} else if saved = saved.Add(-saveEach); saves == nil {
+					saves = time.After(saveEach)
+				}
 			}
+		case <-saves:
+			save()
 		case err := <-answered:
 			var opens bool
 			if err == nil {
@@ -557,6 +826,11 @@ func (h *Home) run(now *life) (end ending) {
 		case <-now.stirred:
 		case <-silent:
 			breaks(errors.New("it closed its status pipe, and went on"))
+		case teller := <-lost:
+			unkept = &teller
+			h.mu.Lock()
+			_ = h.dismiss(now, true)
+			h.mu.Unlock()
 		case <-dismissed:
 			dismissed = nil
 			awake.Stop()
@@ -582,13 +856,18 @@ func (h *Home) run(now *life) (end ending) {
 		end.stood = time.Since(opened)
 	}
 	h.mu.Lock()
-	told := now.told
+	told, failed := now.told, now.teller
 	h.mu.Unlock()
 	exit := process.Exit()
+	if left := process.Left(); left != nil {
+		broken = errors.Join(broken, left)
+	}
 	if told && opened.IsZero() && exit.Signal == syscall.SIGTERM {
 		exit = control.Exit{} // It was told before it could listen, and did end.
 	}
 	end.then = exit.Then()
+	end.leased = end.then == control.BackOff || end.then == control.Retry
+	end.returned = end.then == control.Wait && !opened.IsZero()
 	switch {
 	case broken != nil:
 		end.why = fmt.Errorf("%w, and ended %s", broken, exit)
@@ -602,7 +881,16 @@ func (h *Home) run(now *life) (end ending) {
 	case !told || end.then != control.Wait:
 		end.why = fmt.Errorf("it ended %s", exit)
 	}
-	end.said.Reported = end.then == control.Report
+	if end.why != nil && opened.IsZero() {
+		// One that was open may say something of who was in it.
+		end.why = fmt.Errorf("%w%s", end.why, quoted(process.Said()))
+		if failed != nil {
+			end.why = fmt.Errorf("%w; %w", end.why, failed)
+		}
+	}
+	if unkept != nil {
+		end.loses(*unkept)
+	}
 	return end
 }
 
@@ -631,21 +919,41 @@ func (h *Home) expires(now *life) {
 	now.late = true
 }
 
-// hears takes what the home says of its work, and keeps what it said last of
-// when it is due. That is written down once the home is closed: every home's
-// row is in one file, which none is to keep busy.
+// hears takes what the home says of its work, and has in said what is to be
+// written down of that as it closes.
 func (h *Home) hears(now *life, line control.Line, said *store.Said) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	now.rests, now.since = line.Kind == control.Idle, time.Now()
-	h.mu.Unlock()
-	if line.Kind == control.Busy {
+	// No other line says when it is due, or that it is not.
+	if line.Kind != control.Idle && line.Kind != control.Exited {
 		return
 	}
-	said.Generation = line.Generation
-	said.NextWake = new(sql.Null[int64])
+	said.Generation, said.NextWake = line.Generation, new(sql.Null[int64])
 	if line.NextWake != nil {
 		*said.NextWake = sql.Null[int64]{V: *line.NextWake, Valid: true}
 	}
+}
+
+// dueAt is when the home is due, as it is written down.
+func (h *Home) dueAt() sql.Null[int64] {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.due
+}
+
+// saves writes down when the home is due, which it is by the next node if
+// this one ends before it closes, and has everybody know. Where that fails it
+// is due as it was.
+func (h *Home) saves(due sql.Null[int64]) bool {
+	if err := h.node.Rows.Due(h.row.ID, due); err != nil {
+		h.node.Log.Error("when a home is due is not written down", "home", h.row.ID, "why", err)
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.due = due
+	return true
 }
 
 // quiet is whether the home is quiet, and how long it has to be yet before

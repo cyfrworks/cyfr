@@ -70,23 +70,36 @@ func (p place) make(by owners) (err error) {
 				return err
 			}
 		}
-		// It is given away last: another user's folder is not this one's to
-		// change without a right that nothing else here needs.
-		if err := errors.Join(
-			os.Lchown(one.path, by.machine, one.group),
-			os.Chmod(one.path, one.mode),
-			os.Lchown(one.path, one.uid, one.group),
-		); err != nil {
+		if err := one.give(by.machine); err != nil {
 			return err
 		}
 	}
 	return errors.Join(syncFolder(string(p)), syncFolder(filepath.Dir(string(p))))
 }
 
+// give has the folder, which is the machine's own user's, be as it is to be.
+// It is given away last: another user's folder is not this one's to change
+// without a right that nothing else here needs.
+func (f folder) give(machine int) error {
+	return errors.Join(os.Lchown(f.path, machine, f.group), os.Chmod(f.path, f.mode), os.Lchown(f.path, f.uid, f.group))
+}
+
 // check fails unless every folder is there, and is as make left it: a home
-// is not started over one that another user could have been in.
+// is not started over one that another user could have been in. The one for
+// their sockets has nothing that is kept, and is no part of a snapshot: it is
+// made where there is none.
 func (p place) check(by owners) error {
 	for _, one := range p.folders(by) {
+		if one.path == p.run() {
+			if err := os.Mkdir(one.path, 0o700); err == nil {
+				err = one.give(by.machine)
+				if err != nil {
+					return err
+				}
+			} else if !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+		}
 		about, err := os.Lstat(one.path)
 		if err != nil {
 			return err
