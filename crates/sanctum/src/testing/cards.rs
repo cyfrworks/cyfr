@@ -163,8 +163,9 @@ pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
         let sealed = rows.envelope(entry, row.revision)?;
         row.revision += 1;
         rows.set_entry(&row)?;
-        let sealed = sealed.expect("its secret is sealed");
-        rows.add_envelope(row.athanor, entry, row.revision, &sealed)
+        let mut sealed = sealed.expect("its secret is sealed");
+        sealed.binding.revision = row.revision;
+        rows.add_envelope(&sealed)
     });
     renewed.await;
 }

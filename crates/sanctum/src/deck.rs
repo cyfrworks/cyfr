@@ -13,7 +13,7 @@ use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json;
 use prima::op::Reduces;
-use prima::teller::{Binding, CredentialKind};
+use prima::teller::CredentialKind;
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, OpName, Operation,
     Plane, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
@@ -1309,20 +1309,12 @@ pub(crate) fn is_broad(rows: &Rows<'_, '_>, athanor: AthanorId, id: &str) -> Kep
 
 /// The credential of `entry` as the teller is handed it.
 fn attachable(core: &Core, rows: &Rows<'_, '_>, entry: &EntryRow) -> Result<Attachable, Refusal> {
-    let envelope = rows.envelope(entry.id, entry.revision)?;
+    let held = rows.envelope(entry.id, entry.revision)?;
+    let held = held.ok_or(NO_CREDENTIAL)?;
     Ok(Attachable {
         generation: core.store.generation(),
-        binding: Binding {
-            home: core.store.home(),
-            athanor: entry.athanor,
-            entry: entry.id,
-            revision: entry.revision,
-            kind: entry.kind,
-            destination: entry.destination.clone(),
-            disclosable: entry.disclosable,
-            oauth: entry.oauth.clone(),
-        },
-        envelope: envelope.ok_or(NO_CREDENTIAL)?,
+        binding: *held.binding,
+        envelope: held.envelope,
     })
 }
 
@@ -1883,6 +1875,7 @@ mod tests {
             state: EntryState::Live,
             revision: 1,
             oauth: None,
+            sign_in_url: None,
             scopes: Vec::new(),
             expires_at: None,
             grant: None,

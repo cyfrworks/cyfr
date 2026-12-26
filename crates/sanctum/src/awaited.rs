@@ -98,10 +98,12 @@ mod tests {
                 "system.broaden",
                 "system.forget",
                 "system.settle",
+                "vault.authorize",
                 "vault.intake",
                 "vault.list",
                 "vault.put",
                 "vault.revoke",
+                "vault.update",
             ]
         );
     }

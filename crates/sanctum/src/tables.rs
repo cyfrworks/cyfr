@@ -14,7 +14,7 @@ use arca::{
 use prima::chat::Platform;
 use prima::digest::Digest;
 use prima::op::Effect;
-use prima::teller::Envelope;
+use prima::teller::{Envelope, Held};
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, RestoreId, ScopeId,
     SessionId, ShareId, SharedThreadId, StandingId, ThreadId,
@@ -150,16 +150,19 @@ arca::statements! { SanctumTables;
     ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
-    ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, scopes, expires_at, grant_hash, grant_attempt, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
-    ENTRIES = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, scopes, expires_at, grant_hash, grant_attempt, grant_expires_at FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name";
-    ENTRY_OF_GRANT = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, scopes, expires_at, grant_hash, grant_attempt, grant_expires_at FROM sanctum_vault_entries WHERE grant_hash = :grant_hash";
-    ADD_ENTRY = insert sanctum_vault_entries (entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, scopes, expires_at, grant_hash, grant_attempt, grant_expires_at);
-    SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, oauth = :oauth, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
+    ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
+    ENTRIES = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name, entry_id";
+    ENTRY_OF_GRANT = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE grant_hash = :grant_hash";
+    CLIENTS = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE kind = 'oauth_client' AND state = 'live' ORDER BY preferred DESC, entry_id";
+    ADD_ENTRY = insert sanctum_vault_entries (entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at);
+    SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
 
-    ENVELOPE = query "SELECT sealed FROM sanctum_vault_envelopes WHERE entry_id = :entry_id AND revision = :revision";
+    DROP_ENTRY = delete sanctum_vault_entries where "entry_id = :entry_id";
+
+    ENVELOPE = query "SELECT binding, sealed FROM sanctum_vault_envelopes WHERE entry_id = :entry_id AND revision = :revision";
     ENVELOPES = query "SELECT entry_id, revision FROM sanctum_vault_envelopes WHERE athanor_id = :athanor_id ORDER BY entry_id, revision";
     DROP_ENVELOPE = delete sanctum_vault_envelopes where "entry_id = :entry_id AND revision = :revision";
-    ADD_ENVELOPE = insert sanctum_vault_envelopes (entry_id, revision, athanor_id, sealed);
+    ADD_ENVELOPE = insert sanctum_vault_envelopes (entry_id, revision, athanor_id, binding, sealed);
 
     SHARE = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
     SHARES_OF = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
@@ -211,7 +214,7 @@ arca::statements! { SanctumTables;
     RAISE_THREADS = update sanctum_shared_threads set "security_rev = security_rev + 1" where "1";
     RAISE_STANDINGS = update sanctum_standings set "security_rev = security_rev + 1" where "1";
     SUSPEND_STANDINGS = update sanctum_standings set "state = 'suspended', reason = 'restore'" where "state <> 'revoked'";
-    SUSPEND_ENTRIES = update sanctum_vault_entries set "state = 'suspended', grant_hash = NULL, grant_attempt = NULL, grant_expires_at = NULL" where "state <> 'revoked'";
+    SUSPEND_ENTRIES = update sanctum_vault_entries set "state = 'suspended', grant_hash = NULL, grant_attempt = NULL, grant_asked = NULL, grant_expires_at = NULL" where "state <> 'revoked'";
     REVOKE_SHARES = update sanctum_shares set "state = 'revoked'" where "state = 'live'";
     DROP_ALLOWING_ANSWERS = delete sanctum_answers where "verdict = 'allow'";
     DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
@@ -779,6 +782,7 @@ impl Record for EntryRow {
             state: read.parsed("state", entry_state_of)?,
             revision: read.number("revision")?,
             oauth: read.maybe_parsed("oauth", |text| serde_json::from_str(text))?,
+            sign_in_url: read.maybe_text("sign_in_url")?.map(str::to_owned),
             scopes: read
                 .maybe_parsed("scopes", |text| serde_json::from_str(text))?
                 .unwrap_or_default(),
@@ -788,17 +792,19 @@ impl Record for EntryRow {
     }
 }
 
-/// The grant an entry's row says waits. All three of its columns hold
+/// The grant an entry's row says waits. All four of its columns hold
 /// something, or none does.
 fn grant(read: &Read<'_, '_>) -> Kept<Option<PendingGrant>> {
     let hash = read.maybe_parsed("grant_hash", Digest::parse)?;
     let attempt = read.maybe_text("grant_attempt")?;
+    let asked = read.maybe_parsed("grant_asked", |text| serde_json::from_str(text))?;
     let expires_at = read.maybe_number("grant_expires_at")?;
-    match (hash, attempt, expires_at) {
-        (None, None, None) => Ok(None),
-        (Some(hash), Some(attempt), Some(expires_at)) => Ok(Some(PendingGrant {
+    match (hash, attempt, asked, expires_at) {
+        (None, None, None, None) => Ok(None),
+        (Some(hash), Some(attempt), Some(asked), Some(expires_at)) => Ok(Some(PendingGrant {
             hash,
             attempt: Envelope(attempt.to_owned()),
+            asked,
             expires_at,
         })),
         _ => Err(corrupt(read.table)),
@@ -815,6 +821,7 @@ fn entry(row: &EntryRow) -> Kept<Binds> {
     let scopes = (!row.scopes.is_empty()).then(|| serde_json::to_string(&row.scopes));
     let scopes = maybe_written(scopes)?;
     let grant = row.grant.as_ref();
+    let asked = maybe_written(grant.map(|it| serde_json::to_string(&it.asked)))?;
     Ok(Binds(vec![
         ("entry_id", text(row.id)),
         ("athanor_id", text(row.athanor)),
@@ -827,10 +834,12 @@ fn entry(row: &EntryRow) -> Kept<Binds> {
         ("state", text(entry_state_word(row.state))),
         ("revision", number(row.revision)),
         ("oauth", maybe(oauth, text)),
+        ("sign_in_url", maybe(row.sign_in_url.as_ref(), text)),
         ("scopes", maybe(scopes, text)),
         ("expires_at", maybe(row.expires_at, number)),
         ("grant_hash", maybe(grant.map(|it| it.hash), text)),
         ("grant_attempt", maybe(grant.map(|it| &it.attempt.0), text)),
+        ("grant_asked", maybe(asked, text)),
         (
             "grant_expires_at",
             maybe(grant.map(|it| it.expires_at), number),
@@ -838,12 +847,19 @@ fn entry(row: &EntryRow) -> Kept<Binds> {
     ]))
 }
 
-/// An envelope alone.
-struct Sealed(Envelope);
+/// An envelope, with what it was sealed for.
+struct Sealed(Held);
 
 impl Record for Sealed {
     fn read(row: &Row<'_>) -> Kept<Self> {
-        Ok(Self(Envelope(row.text("sealed")?.to_owned())))
+        let read = Read {
+            row,
+            table: "sanctum_vault_envelopes",
+        };
+        Ok(Self(Held {
+            binding: read.parsed("binding", |text| serde_json::from_str(text))?,
+            envelope: Envelope(read.text("sealed")?.to_owned()),
+        }))
     }
 }
 
@@ -1611,6 +1627,12 @@ impl Rows<'_, '_> {
         self.one(ENTRY_OF_GRANT, Binds(vec![("grant_hash", text(grant))]))
     }
 
+    /// Every live client at a provider, whoever stored it: those their
+    /// owners would have used first before the others.
+    pub(crate) fn clients(&self) -> Kept<Vec<EntryRow>> {
+        self.many(CLIENTS, Binds(Vec::new()))
+    }
+
     pub(crate) fn share(&self, id: ShareId) -> Kept<Option<ShareRow>> {
         self.one(SHARE, Binds(vec![("share_id", text(id))]))
     }
@@ -1679,7 +1701,9 @@ impl Rows<'_, '_> {
         self.one(SETTINGS, Binds(Vec::new()))
     }
 
-    pub(crate) fn envelope(&self, entry: EntryId, revision: u64) -> Kept<Option<Envelope>> {
+    /// The envelope of one revision of a credential, and what it was sealed
+    /// for.
+    pub(crate) fn envelope(&self, entry: EntryId, revision: u64) -> Kept<Option<Held>> {
         let binds = Binds(vec![
             ("entry_id", text(entry)),
             ("revision", number(revision)),
@@ -2146,18 +2170,22 @@ impl RowsMut<'_, '_> {
         self.run(SET_ENTRY, binds)
     }
 
-    pub(crate) fn add_envelope(
-        &self,
-        athanor: AthanorId,
-        entry: EntryId,
-        revision: u64,
-        sealed: &Envelope,
-    ) -> Kept<()> {
+    /// Forgets an account that was never made: its person did not come back,
+    /// and nothing else is of it.
+    pub(crate) fn drop_entry(&self, entry: EntryId) -> Kept<()> {
+        self.run(DROP_ENTRY, Binds(vec![("entry_id", text(entry))]))
+    }
+
+    /// Keeps an envelope as the one of the revision it was sealed for.
+    pub(crate) fn add_envelope(&self, sealed: &Held) -> Kept<()> {
+        let Held { binding, envelope } = sealed;
+        let written = serde_json::to_string(binding).map_err(|_| StoreError::Internal)?;
         let binds = Binds(vec![
-            ("entry_id", text(entry)),
-            ("revision", number(revision)),
-            ("athanor_id", text(athanor)),
-            ("sealed", text(&sealed.0)),
+            ("entry_id", text(binding.entry)),
+            ("revision", number(binding.revision)),
+            ("athanor_id", text(binding.athanor)),
+            ("binding", text(written)),
+            ("sealed", text(&envelope.0)),
         ]);
         self.run(ADD_ENVELOPE, binds)
     }

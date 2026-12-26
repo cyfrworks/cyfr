@@ -484,7 +484,8 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
 }
 
 /// The form stores every kind of credential a person enters, each bound as
-/// what it is. An account is not entered at all.
+/// what it is. An account is not entered at all, and a client at a provider
+/// is an administrator's to enter, who no gate of a test's has.
 #[tokio::test]
 async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
     let put = |kind: &str| {
@@ -494,14 +495,7 @@ async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
             "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
         })
     };
-    for kind in [
-        "api_key",
-        "bundle",
-        "oauth_client",
-        "registry",
-        "chat",
-        "signing",
-    ] {
+    for kind in ["api_key", "bundle", "registry", "chat", "signing"] {
         let rows = Rows::new().await;
         rows.put(put(kind)).await;
         let asked = rows.teller.asked();

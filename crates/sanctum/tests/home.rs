@@ -407,7 +407,8 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
             .with::<standings::Administer>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
-        custody: teller.custody(),
+        // What the teller is asked of is what the home's own rows keep.
+        custody: teller.unkept(),
         entries: Arc::new(Tinctures),
         fences: Arc::new(open.clone()),
         tools: Arc::new(served.clone()),
@@ -3073,22 +3074,14 @@ async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
 /// made, and what it is written down as is what an unknown name is.
 #[tokio::test]
 async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
-    use sanctum::ops::{VaultAuthorize, VaultUpdate};
+    use sanctum::ops::PairingReadmit;
 
     let home = home();
     let me = home.alice().await;
     let gate = home.sanctum.gate();
     let not_here = at(Class::NotFound, "not_offered_here", Stage::Known);
-    let mut account = a_key("An account", "oauth", KEY, 1);
-    let account = account.as_object_mut().unwrap();
-    for left_out in ["kind", "disclosable", "sealed"] {
-        account.remove(left_out);
-    }
-    account.insert("provider".to_owned(), json!("example"));
-    let refused = gate.admit::<VaultAuthorize>(&me, raw(json!(account))).await;
-    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
-    let change = json!({ "entry": KEY, "name": "Another" });
-    let refused = gate.admit::<VaultUpdate>(&me, raw(change)).await;
+    let device = json!({ "device": "a device" });
+    let refused = gate.admit::<PairingReadmit>(&me, raw(device)).await;
     assert_eq!(why(refused.map(|_| unreachable!())), not_here);
     assert!(home.waiting(&me).await.is_empty());
     // One that is answered is asked for as it was.

@@ -6,6 +6,7 @@
 
 use prima::chat::Platform;
 use prima::identity::State;
+use prima::teller::OauthBinding;
 use prima::{FrameId, json};
 
 use super::*;
@@ -13,9 +14,9 @@ use crate::authority::{self, StandingKind};
 use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, ApiKeyRow, AthanorRow, Audience, CardEvent, CardKind, CardRow, CardState,
-    ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow, EntryState,
-    FrameRow, Kept, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow, SessionRow,
+    AnswerRow, ApiKeyRow, AskedGrant, AthanorRow, Audience, CardEvent, CardKind, CardRow,
+    CardState, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
+    EntryState, FrameRow, Kept, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow, SessionRow,
     SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject, ThreadKind,
     ThreadState,
 };
@@ -113,6 +114,7 @@ fn new_entry(at: u8, athanor: AthanorId, name: &str, state: EntryState) -> Entry
         state,
         revision: 1,
         oauth: None,
+        sign_in_url: None,
         scopes: Vec::new(),
         expires_at: None,
         grant: None,
@@ -175,7 +177,7 @@ pub async fn fill(sanctum: &Sanctum, other: &Account) -> Filled {
         let own = rows.athanor_of(first.id)?.expect("they have an athanor");
         let other = new_person(1, &account, log);
         let filled = seated(&rows, first.id, &other)?;
-        things(&rows, &own, filled)?;
+        things(&rows, core.store.home(), &own, filled)?;
         cards(&rows, own.id, AthanorId::mint(2, [1; 10]))?;
         Ok::<_, arca::StoreError>(filled)
     });
@@ -266,7 +268,12 @@ fn seated(rows: &RowsMut<'_, '_>, first: PersonId, other: &PersonRow) -> Kept<Fi
 }
 
 /// What the first has, whose athanor is `own`, and what little the others do.
-fn things(rows: &RowsMut<'_, '_>, own: &AthanorRow, filled: Filled) -> Kept<()> {
+fn things(
+    rows: &RowsMut<'_, '_>,
+    home: prima::HomeId,
+    own: &AthanorRow,
+    filled: Filled,
+) -> Kept<()> {
     let (mine, others) = (own.id, AthanorId::mint(2, [1; 10]));
     let me = own.person;
 
@@ -279,6 +286,20 @@ fn things(rows: &RowsMut<'_, '_>, own: &AthanorRow, filled: Filled) -> Kept<()> 
         grant: Some(PendingGrant {
             hash: digest("what they come back with"),
             attempt: Envelope("an attempt".to_owned()),
+            asked: AskedGrant {
+                client: chat.id,
+                client_revision: 1,
+                revision: 1,
+                name: "Mail".to_owned(),
+                provider: "Example".to_owned(),
+                destination: chat.destination.clone(),
+                oauth: OauthBinding {
+                    token_endpoint: "https://api.example.com/token".to_owned(),
+                    client_id: "client-1".to_owned(),
+                },
+                scopes: Vec::new(),
+                redirect_uri: format!("{HOME}/back"),
+            },
             expires_at: 1 << 50,
         }),
         ..new_entry(2, mine, "Mail", EntryState::Authorizing)
@@ -294,7 +315,7 @@ fn things(rows: &RowsMut<'_, '_>, own: &AthanorRow, filled: Filled) -> Kept<()> 
     ] {
         rows.add_entry(entry)?;
     }
-    rows.add_envelope(mine, key.id, 1, &Envelope("sealed".to_owned()))?;
+    rows.add_envelope(&vault::sealed(home, &key))?;
     rows.add_disclosure(&DisclosureRow {
         athanor: mine,
         recipient: "run:1".to_owned(),

@@ -4,15 +4,19 @@
 //! The vault's operations: what is known of each credential, and the sealed
 //! bytes of it.
 
+use std::sync::Arc;
+
 use arca::Lane;
 use prima::confirm::Unconfirmable;
+use prima::dest::Destination;
 use prima::task::BoxFuture;
-use prima::teller::{Binding, CredentialKind, Sealed};
-use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, json};
+use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
+use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
 
-use crate::awaited::unanswered;
 use crate::cards::{Also, Arguments};
+use crate::custody::refusal;
 use crate::gate::Found;
+use crate::grants::{self, CLIENT_UNSAID};
 use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
@@ -20,29 +24,20 @@ use crate::ops::{
     VaultUpdate, VaultUpdateAnswer,
 };
 use crate::rows::{EntryRow, EntryState};
-use crate::vault::{NO_ENTRY, VAULT};
+use crate::tables::{Rows, RowsMut};
+use crate::vault::{self, NO_ENTRY, NOT_YOURS, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
 
 /// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &["vault.authorize", "vault.update"];
+pub(super) const AWAITED: &[&str] = &[];
 
 /// How many credentials one page holds.
 const PAGE: usize = 32;
 
-const NOT_YOURS: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("entry_taken"),
-    "There is another credential of that name or id.",
-);
-const FOR_GOOD: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("credential_ended"),
-    "This credential was ended for good. Add another.",
-);
-const NOT_NEXT: Refusal = Refusal::new(
-    Class::Stale,
-    Reason::new("revision_not_next"),
-    "This credential changed. Look at it again.",
+const NOT_AN_ADMINISTRATORS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("client_needs_administrator"),
+    "A client serves everyone here. Only an administrator adds one.",
 );
 
 const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
@@ -127,17 +122,85 @@ fn whole(row: EntryRow) -> Option<Entry> {
 /// What a secret of these arguments is bound to. The binding is what the
 /// call itself says: the teller opens the secret only if it was sealed for
 /// exactly that, and its person signs for its digest.
-fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Binding {
-    Binding {
+fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Binding, Refusal> {
+    let kind = kind_of(args.kind);
+    let is_client = kind == CredentialKind::OauthClient;
+    let oauth = match &args.client {
+        Some(client) if is_client && args.provider.is_some() => {
+            grants::is_a_page(&client.sign_in_url)?;
+            grants::trades_at(&args.destination, &client.exchange_url)?;
+            Some(OauthBinding {
+                token_endpoint: client.exchange_url.clone(),
+                client_id: client.id.clone(),
+            })
+        }
+        None if !is_client => None,
+        Some(_) | None => return Err(CLIENT_UNSAID),
+    };
+    Ok(Binding {
         home,
         athanor,
         entry: args.entry,
         revision: args.revision,
-        kind: kind_of(args.kind),
+        kind,
         destination: args.destination.clone(),
         disclosable: args.disclosable,
-        oauth: None,
-    }
+        oauth,
+    })
+}
+
+/// Whether both are of one provider, or neither says whose it is.
+fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
+    let provider = |row: &EntryRow| row.provider.as_ref().map(|it| it.to_ascii_lowercase());
+    provider(one) == provider(other)
+}
+
+/// The credential `entry`, if it is one of `athanor`'s that it has.
+fn own(rows: &Rows<'_, '_>, athanor: AthanorId, entry: EntryId) -> Result<EntryRow, Refusal> {
+    let there = |row: &EntryRow| {
+        row.athanor == athanor && matches!(row.state, EntryState::Live | EntryState::Suspended)
+    };
+    rows.entry(entry)?.filter(there).ok_or(NO_ENTRY)
+}
+
+/// The secret of `call`'s entry sealed again for `to` alone, as its next
+/// revision, or none where that is what it is bound to already. Anywhere it
+/// may not be sent now is refused: that is entering it again.
+async fn narrowed(
+    core: &Arc<Core>,
+    call: &Arc<Admitted<VaultUpdate>>,
+    to: Destination,
+) -> Result<Option<Held>, Refusal> {
+    let looked = core.store.read({
+        let (core, call, to) = (core.clone(), call.clone(), to.clone());
+        move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let rows = core.rows(tx);
+            let row = own(&rows, athanor, call.args().entry)?;
+            if !to.is_within(&row.destination) {
+                return Err(refusal(TellerRefusal::BindingWidened));
+            }
+            if row.destination.is_within(&to) {
+                return Ok(None);
+            }
+            // A client that may no longer be sent where it is of use is none.
+            if let (CredentialKind::OauthClient, Some(oauth)) = (row.kind, &row.oauth) {
+                grants::trades_at(&to, &oauth.token_endpoint)?;
+            }
+            let held = rows.envelope(row.id, row.revision)?;
+            held.map(Some).ok_or(NO_ENTRY)
+        }
+    });
+    let Some(held) = looked.await? else {
+        return Ok(None);
+    };
+    let mut binding = held.binding.clone();
+    (binding.revision, binding.destination) = (binding.revision + 1, to);
+    let rewrapped = core
+        .custody
+        .rewrap(core.store.generation(), held, (*binding).clone());
+    let envelope = rewrapped.await?;
+    Ok(Some(Held { binding, envelope }))
 }
 
 /// What a confirmation of `decl` shows beside the arguments it labels: for
@@ -155,7 +218,9 @@ pub(crate) fn shown_too(
     let unread = || crate::cards::unshowable(&Unconfirmable::PreviewMismatch);
     let written = json::write(&json::Value::Object(asked.0.clone()));
     let args: VaultPutArgs = serde_json::from_str(&written).map_err(|_| unread())?;
+    // Nobody is asked to sign for what is refused however it is signed.
     let bound = binding(core.store.home(), found.athanor, &args);
+    let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let digest = bound.digest().map_err(|_| unread())?;
     Ok(vec![Also {
         name: "binding",
@@ -167,9 +232,9 @@ pub(crate) fn shown_too(
 impl VaultHandlers for Sanctum {
     fn authorize(
         &self,
-        _call: Admitted<VaultAuthorize>,
+        call: Admitted<VaultAuthorize>,
     ) -> BoxFuture<'_, Result<VaultAuthorizeAnswer, Refusal>> {
-        unanswered()
+        Box::pin(grants::begin(self.core.clone(), call))
     }
 
     fn list(&self, call: Admitted<VaultList>) -> BoxFuture<'_, Result<VaultListAnswer, Refusal>> {
@@ -201,9 +266,66 @@ impl VaultHandlers for Sanctum {
 
     fn update(
         &self,
-        _call: Admitted<VaultUpdate>,
+        call: Admitted<VaultUpdate>,
     ) -> BoxFuture<'_, Result<VaultUpdateAnswer, Refusal>> {
-        unanswered()
+        Box::pin(async move {
+            let (core, call) = (self.core.clone(), Arc::new(call));
+            let args = call.args();
+            // An account is not renewed while its secret is sealed again.
+            let turn = core.renewals.of(args.entry);
+            let _turn = match &args.destination {
+                Some(_) => Some(turn.lock().await),
+                None => None,
+            };
+            let sealed = match &args.destination {
+                Some(to) => narrowed(&core, &call, to.clone()).await?,
+                None => None,
+            };
+            // Narrowing alone only takes authority away.
+            let lane = match (&sealed, &args.name, args.default) {
+                (Some(_), None, None) => Lane::Control,
+                _ => Lane::Normal,
+            };
+            let updated = core.store.write(lane, {
+                let (core, call) = (core.clone(), call.clone());
+                move |tx| {
+                    let athanor = call.enter(tx)?.athanor();
+                    let (rows, args) = (core.rows_mut(tx), call.args());
+                    let was = own(&rows, athanor, args.entry)?;
+                    let mut row = was.clone();
+                    if let Some(name) = &args.name {
+                        vault::free(&rows, athanor, row.id, name)?;
+                        vault::make_room(&rows, athanor, row.id, name, tx.now().0)?;
+                        row.name.clone_from(name);
+                    }
+                    if let Some(preferred) = args.default {
+                        row.preferred = preferred;
+                    }
+                    if row.preferred && !was.preferred {
+                        prefer(&rows, &row)?;
+                    }
+                    if let Some(sealed) = &sealed {
+                        vault::next(Some(&was), athanor, sealed.binding.revision)?;
+                        row.revision = sealed.binding.revision;
+                        row.destination.clone_from(&sealed.binding.destination);
+                        // Whoever is at its provider's page asked for what it
+                        // was bound to before.
+                        row.grant = None;
+                        rows.add_envelope(sealed)?;
+                    }
+                    if row != was {
+                        rows.set_entry(&row)?;
+                        shares::replaced(&rows, &was, &row)?;
+                        rows.signal(VAULT);
+                    }
+                    Ok(VaultUpdateAnswer::Updated {
+                        entry: row.id,
+                        revision: row.revision,
+                    })
+                }
+            });
+            updated.await
+        })
     }
 
     fn intake(
@@ -233,17 +355,21 @@ impl VaultHandlers for Sanctum {
                 let (core, entry, revision) =
                     (core.clone(), call.args().entry, call.args().revision);
                 let person = call.person();
+                let is_client = kind_of(call.args().kind) == CredentialKind::OauthClient;
                 move |tx| {
                     let rows = core.rows(tx);
                     let athanor = rows.athanor_of(person)?.ok_or(NOT_YOURS)?;
-                    next(rows.entry(entry)?.as_ref(), athanor.id, revision)?;
+                    vault::next(rows.entry(entry)?.as_ref(), athanor.id, revision)?;
+                    if is_client && !grants::administers(&rows, athanor.id)? {
+                        return Err(NOT_AN_ADMINISTRATORS);
+                    }
                     Ok::<_, Refusal>(athanor.id)
                 }
             });
             let args = call.args();
             // The binding is what the call itself says. The teller opens
             // the secret only if it was sealed for exactly that.
-            let binding = binding(store.home(), athanor.await?, args);
+            let binding = binding(store.home(), athanor.await?, args)?;
             let sealed = Sealed {
                 kid: args.sealed.kid.clone(),
                 enc: args.sealed.enc.clone(),
@@ -257,40 +383,46 @@ impl VaultHandlers for Sanctum {
                 let rows = core.rows_mut(tx);
                 let args = call.args();
                 let held = rows.entry(args.entry)?;
-                next(held.as_ref(), grant.athanor(), args.revision)?;
-                let named = rows.entries(grant.athanor())?;
-                if named
-                    .iter()
-                    .any(|it| it.id != args.entry && it.name == args.name)
-                {
-                    return Err(NOT_YOURS);
+                vault::next(held.as_ref(), grant.athanor(), args.revision)?;
+                vault::free(&rows, grant.athanor(), args.entry, &args.name)?;
+                let is_client = binding.kind == CredentialKind::OauthClient;
+                if is_client && !grants::administers(&rows, grant.athanor())? {
+                    return Err(NOT_AN_ADMINISTRATORS);
                 }
                 // Everything that could refuse the change has. The signature
                 // is used up in the commit that makes it.
                 drop(call.consume_confirmation(tx)?);
-                let row = EntryRow {
+                let now = tx.now().0;
+                vault::make_room(&rows, grant.athanor(), args.entry, &args.name, now)?;
+                let mut row = EntryRow {
                     id: args.entry,
                     athanor: grant.athanor(),
                     name: args.name.clone(),
                     kind: binding.kind,
-                    provider: None,
+                    provider: args.provider.clone(),
                     destination: binding.destination.clone(),
                     disclosable: binding.disclosable,
-                    preferred: held.as_ref().is_some_and(|held| held.preferred),
+                    preferred: false,
                     state: EntryState::Live,
                     revision: args.revision,
-                    oauth: None,
+                    oauth: binding.oauth.clone(),
+                    sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
                     scopes: Vec::new(),
                     expires_at: None,
                     grant: None,
                 };
                 if let Some(held) = &held {
+                    // The default of one provider is not another's.
+                    row.preferred = held.preferred && is_beside(held, &row);
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
                 } else {
                     rows.add_entry(&row)?;
                 }
-                rows.add_envelope(row.athanor, row.id, row.revision, &envelope)?;
+                rows.add_envelope(&Held {
+                    binding: Box::new(binding),
+                    envelope,
+                })?;
                 rows.signal(VAULT);
                 Ok(VaultPutAnswer::Stored {
                     entry: row.id,
@@ -319,17 +451,15 @@ impl VaultHandlers for Sanctum {
     }
 }
 
-/// Whether `revision` is the one after what `athanor` holds of an entry: 1
-/// for one it holds nothing of. An entry of anyone else is said to be
-/// taken, and nothing more of it. One that was ended holds nothing again.
-fn next(held: Option<&EntryRow>, athanor: prima::AthanorId, revision: u64) -> Result<(), Refusal> {
-    match held {
-        Some(row) if row.athanor != athanor => Err(NOT_YOURS),
-        Some(row) if row.state == EntryState::Revoked => Err(FOR_GOOD),
-        Some(row) if revision != row.revision + 1 => Err(NOT_NEXT),
-        None if revision != 1 => Err(NOT_NEXT),
-        Some(_) | None => Ok(()),
+/// Has `row` be the one credential of its provider that is offered first.
+fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
+    let mut others = rows.entries(row.athanor)?;
+    others.retain(|it| it.id != row.id && it.preferred && is_beside(it, row));
+    for mut other in others {
+        other.preferred = false;
+        rows.set_entry(&other)?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -358,6 +488,7 @@ mod tests {
             state,
             revision: 1,
             oauth: None,
+            sign_in_url: None,
             scopes: Vec::new(),
             expires_at: None,
             grant: None,
