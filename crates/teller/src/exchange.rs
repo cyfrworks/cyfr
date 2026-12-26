@@ -50,7 +50,14 @@ struct Granted {
 /// the last again, at once or after a home that lost the answer, is
 /// answered from here.
 #[derive(Default)]
-pub(crate) struct Refreshes(std::sync::Mutex<HashMap<EntryId, Arc<Refreshed>>>);
+pub(crate) struct Refreshes(std::sync::Mutex<Entries>);
+
+#[derive(Default)]
+struct Entries {
+    /// Each with when it was last asked for, in `asked`'s count.
+    all: HashMap<EntryId, (u64, Arc<Refreshed>)>,
+    asked: u64,
+}
 
 /// One entry's: the digest of the envelope that was asked with, and what
 /// came of it, the last one last. Held while a refresh is under way.
@@ -61,13 +68,25 @@ type Refreshed = tokio::sync::Mutex<VecDeque<([u8; 32], Granted)>>;
 const REMEMBERED: usize = 2;
 
 impl Refreshes {
+    /// An entry's, which from now on is the last one asked for. One more
+    /// than may be remembered takes the place of the one that was asked for
+    /// longest ago, of those nobody waits for.
     fn of(&self, entry: EntryId) -> Arc<Refreshed> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Entries { all, asked } = &mut *entries;
+        *asked += 1;
         if all.len() >= MAX_REFRESHES && !all.contains_key(&entry) {
-            // Those nobody waits for.
-            all.retain(|_, refreshed| Arc::strong_count(refreshed) > 1);
+            let idle = all
+                .iter()
+                .filter(|(_, (_, refreshed))| Arc::strong_count(refreshed) == 1);
+            let oldest = idle.min_by_key(|(_, (last, _))| *last);
+            if let Some(oldest) = oldest.map(|(entry, _)| *entry) {
+                all.remove(&oldest);
+            }
         }
-        all.entry(entry).or_default().clone()
+        let (last, refreshed) = all.entry(entry).or_default();
+        *last = *asked;
+        refreshed.clone()
     }
 
     /// What `account`'s envelope came to, or comes to now by `ask`.
@@ -405,5 +424,56 @@ mod tests {
             scopes("mail.read,GOCSPX-secret  profile x-gocspx-secret", &mask),
             ["mail.read", "profile"]
         );
+    }
+    /// One entry more than are remembered costs the one that was asked for
+    /// longest ago its place, and no other.
+    #[tokio::test]
+    async fn the_entry_asked_for_longest_ago_makes_room() {
+        let refreshes = Refreshes::default();
+        let sent = std::cell::Cell::new(0);
+        let refresh = async |at: usize| {
+            let mut binding = crate::testing::binding();
+            binding.entry = EntryId::mint(at as u64, [0; 10]);
+            let account = Held {
+                binding: Box::new(binding),
+                envelope: Envelope(format!("envelope {at}")),
+            };
+            let ask = async {
+                sent.set(sent.get() + 1);
+                Ok(Granted {
+                    envelope: Envelope(format!("granted {at}")),
+                    expires_at: None,
+                    scopes: None,
+                })
+            };
+            let granted = refreshes.once(&account, ask).await;
+            assert!(granted.is_ok_and(|it| it.envelope.0 == format!("granted {at}")));
+            sent.get()
+        };
+        for at in 1..=MAX_REFRESHES {
+            assert_eq!(refresh(at).await, at);
+        }
+        // The first is asked for again, and so is no longer the oldest.
+        assert_eq!(refresh(1).await, MAX_REFRESHES);
+        let more = MAX_REFRESHES + 1;
+        assert_eq!(refresh(more).await, more);
+        for kept in [MAX_REFRESHES, 1, 3, more] {
+            assert_eq!(refresh(kept).await, more, "entry {kept} is remembered");
+        }
+        assert_eq!(refresh(2).await, more + 1, "the oldest is not");
+        assert_eq!(refreshes.0.lock().unwrap().all.len(), MAX_REFRESHES);
+    }
+
+    /// One whose refresh is under way keeps its place, however old it is:
+    /// two of one entry's never run beside each other.
+    #[tokio::test]
+    async fn an_entry_that_is_being_renewed_keeps_its_place() {
+        let refreshes = Refreshes::default();
+        let entry = |at: usize| EntryId::mint(at as u64, [0; 10]);
+        let under_way = refreshes.of(entry(0));
+        for at in 1..=2 * MAX_REFRESHES {
+            refreshes.of(entry(at));
+        }
+        assert!(Arc::ptr_eq(&under_way, &refreshes.of(entry(0))));
     }
 }

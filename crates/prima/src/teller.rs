@@ -421,9 +421,10 @@ pub enum Grant {
     },
     /// Trades the account's refresh token for new ones, sealed under the
     /// account's binding at its next revision. An entry is renewed once at a
-    /// time, and one that is asked again with either of the last two
-    /// envelopes it was renewed with, while the teller is up, is answered as
-    /// it was and not sent again.
+    /// time. Asked again with either of the last two envelopes an entry was
+    /// renewed with, the teller answers as it did and sends nothing, for as
+    /// long as it remembers: it does the 256 entries asked for last, until
+    /// its process ends. Past that the provider is asked again.
     Refresh { account: Held, address: SocketAddr },
 }
 
