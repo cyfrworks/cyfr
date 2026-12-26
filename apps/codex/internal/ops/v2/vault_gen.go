@@ -20,7 +20,7 @@ func init() {
 		argument("entry", "text", false, "entry"),
 	)
 	add(
-		VaultRevoke, "End this credential", "End a credential for good.", "safe", "",
+		VaultRevoke, "End this credential", "End a credential for good.", "safe", "entry",
 		argument("entry", "text", true, "Credential"),
 	)
 }

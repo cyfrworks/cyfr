@@ -36,7 +36,7 @@ const OWNERS: [(&str, &[&str], usize); 5] = [
             "invitation",
             "settings",
         ],
-        32,
+        52,
     ),
     (
         "compendium",
@@ -102,7 +102,7 @@ const TAKEN_TYPES: [&str; 14] = [
 /// Why a declaration is refused, and what it is refused for.
 type Rule<T> = (&'static str, fn(&Family, &T) -> bool);
 
-const OF_OPERATIONS: [Rule<Operation>; 31] = [
+const OF_OPERATIONS: [Rule<Operation>; 32] = [
     (
         "cli needs mcp: the command line speaks nothing else",
         |_, op| op.cli && !op.mcp,
@@ -110,6 +110,13 @@ const OF_OPERATIONS: [Rule<Operation>; 31] = [
     (
         "cli and mcp need a caller that may be a key: neither presents a person",
         |_, op| (op.cli || op.mcp) && !may_be_key(op),
+    ),
+    // Whoever calls by either presents a standing, and no standing's ceiling
+    // reaches the home's own scope (SECURITY.md §2.1): what administers a
+    // home is offered where its administrator is, and nowhere else.
+    (
+        "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
+        |_, op| (op.cli || op.mcp) && op.scope == "home",
     ),
     (
         "mcp needs the external plane: an agent calls from no other",

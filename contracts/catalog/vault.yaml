@@ -175,7 +175,7 @@ operations:
   # Ends the entry, its shares and every standing answer that names it.
   vault.revoke:
     summary: End a credential for good.
-    effect: write
+    effect: destructive
     planes: [external]
     caller: any
     scope: athanor

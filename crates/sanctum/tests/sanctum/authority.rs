@@ -318,6 +318,17 @@ fn a_scope_is_reached_by_what_its_row_needs() {
         let row = row.unwrap_or_else(|| panic!("{scope:?} has no row"));
         let written = row["needs"].as_str().map(str::to_owned);
         assert_eq!(written, needs.map(word_of), "{scope:?}");
+        // Whose rows each reaches: its caller's own, a shared thread's and
+        // never its members' own, either where a thread may be either, the
+        // home's, or nobody's.
+        let reaches = match scope {
+            ScopeClass::Athanor => "own",
+            ScopeClass::Shared => "shared_thread",
+            ScopeClass::Thread => "own_or_shared_thread",
+            ScopeClass::Home => "home",
+            ScopeClass::None => "nothing",
+        };
+        assert_eq!(row["reaches"], reaches, "{scope:?}");
     }
     for (step, class) in [
         ("known", Class::NotFound),
@@ -480,6 +491,20 @@ fn a_line_is_asked_on_its_card() {
             Card::RestoreChecklist => CardKind::RestoreChecklist,
         };
         assert_eq!(tables().shown_as(card), Some(shown), "{card:?}");
+        // Who raises each: a line is asked by whoever makes the guarded
+        // call, an ask and a secret's line by a run alone, a frame's request
+        // by the door it comes through, and what is signed for and a
+        // restore's checklist by Sanctum itself.
+        let raises: &[&str] = match card {
+            Card::Line => &["aqua", "opus"],
+            Card::LineSecret | Card::Ask => &["opus"],
+            Card::FrameRequest => &["emissary"],
+            Card::FreshConfirmation | Card::RestoreChecklist => &["sanctum"],
+        };
+        let rows = rows("cards");
+        let row = rows.iter().find(|row| row["card"] == word_of(card));
+        let row = row.unwrap_or_else(|| panic!("{card:?} has no row"));
+        assert_eq!(words(&row["raised_by"]), raises, "{card:?}");
     }
     // A frame's request is asked on one card, and never on both.
     assert_eq!(tables().frame_request(true), Card::FreshConfirmation);
@@ -625,13 +650,23 @@ fn a_state_moves_only_as_its_machine_says() {
         }
         assert_eq!(tables().moved(machine, "nowhere", "settle"), None);
     }
+    // Each machine is these moves and no other: from every state it has,
+    // on everything that happens to it, it goes where this says or nowhere.
     let moves = |machine, table: &[(&str, &str, &str)], finals: &[&str], events: &[&str]| {
-        for (from, on, to) in table {
-            assert_eq!(tables().moved(machine, from, on), Some(*to), "{from} {on}");
-        }
-        for from in finals {
+        let name = format!("{machine:?}").to_lowercase();
+        let listed = written["machines"][name.as_str()]["moves"].as_array();
+        assert_eq!(listed.map(Vec::len), Some(table.len()), "{name}");
+        let happens: BTreeSet<&str> = table.iter().map(|(_, on, _)| *on).collect();
+        assert_eq!(happens, events.iter().copied().collect(), "{name}");
+        for from in tables().states(machine) {
             for on in events {
-                assert_eq!(tables().moved(machine, from, on), None, "{from} {on}");
+                let listed = table.iter().find(|(of, when, _)| of == from && when == on);
+                let to = listed.map(|(.., to)| *to);
+                assert_eq!(tables().moved(machine, from, on), to, "{name} {from} {on}");
+                assert!(
+                    to.is_none() || !finals.contains(&from.as_str()),
+                    "{name} {from}"
+                );
             }
         }
     };
@@ -651,9 +686,18 @@ fn a_state_moves_only_as_its_machine_says() {
     );
     // A card that was left waits for its person: no deadline ends it.
     assert_eq!(tables().moved(Machine::Card, "left", "deadline"), None);
-    // A card is settled once, and what it allowed is done once.
+    // A card is settled once, and what it allowed is done once: nothing is
+    // done under a card nobody settled, one that was left least of all.
     assert_eq!(tables().moved(Machine::Card, "settled", "settle"), None);
     assert_eq!(tables().moved(Machine::Card, "open", "use"), None);
+    assert_eq!(tables().moved(Machine::Card, "left", "use"), None);
+    let spends = written["machines"]["card"]["moves"].as_array().unwrap();
+    let spends: Vec<_> = spends.iter().filter(|it| it["to"] == "spent").collect();
+    assert_eq!(spends.len(), 1);
+    assert_eq!(
+        (&spends[0]["from"], &spends[0]["on"]),
+        (&"settled".into(), &"use".into())
+    );
     moves(
         Machine::Standing,
         &[
@@ -709,7 +753,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("invitation.create", "person home write external kernel"),
         ("key.create", "person athanor write external kernel fresh"),
         ("key.list", "any athanor read external"),
-        ("key.revoke", "any athanor write external reduces"),
+        ("key.revoke", "any athanor destructive external reduces"),
         (
             "pairing.readmit",
             "person athanor write external kernel fresh",
@@ -752,7 +796,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("vault.intake", "person athanor read external kernel"),
         ("vault.list", "any athanor read external"),
         ("vault.put", "person athanor write external kernel fresh"),
-        ("vault.revoke", "any athanor write external reduces"),
+        ("vault.revoke", "any athanor destructive external reduces"),
         ("vault.update", "person athanor write external"),
     ];
     let declared = own_operations();

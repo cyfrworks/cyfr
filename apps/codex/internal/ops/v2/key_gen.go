@@ -18,7 +18,7 @@ func init() {
 		KeyList, "Keys", "The keys that act as you.", "safe", "",
 	)
 	add(
-		KeyRevoke, "End this key", "End a key for good.", "safe", "",
+		KeyRevoke, "End this key", "End a key for good.", "safe", "key",
 		argument("key", "text", true, "Key"),
 	)
 }

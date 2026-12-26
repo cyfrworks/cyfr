@@ -53,6 +53,8 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+#[path = "home/authority.rs"]
+mod authority;
 #[path = "home/heard.rs"]
 mod heard;
 
@@ -3173,8 +3175,133 @@ async fn a_card_that_is_left_waits_for_its_person() {
     assert_eq!(home.owed(), 1);
 }
 
+/// A card whose time is up ends while the home's storage is depleted too:
+/// its end takes nothing on. What still waits is shown after it, with the
+/// answer a depleted home takes.
+#[tokio::test]
+async fn a_depleted_home_ends_a_card_whose_time_is_up_and_shows_what_waits() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let line = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let (mut raised, mut place) = (home.cards(&me).await, 0);
+    while let Some(Some(event)) = ready(raised.next()) {
+        place = place.max(event.seq.0);
+    }
+    assert_eq!(home.waiting(&me).await.len(), 2);
+
+    // The confirmation's time runs out with nobody watching, and the home
+    // has no room left.
+    home.clock.advance_ms(5 * MINUTE_MS);
+    let store = home.sanctum.store();
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(store);
+    assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+
+    let shown = |cards: Vec<Card>| -> Vec<_> {
+        let cards = cards.into_iter();
+        cards.map(|it| (it.card, it.state, it.verdicts)).collect()
+    };
+    let waits = [(line, CardState::Open, vec![Verdict::Deny])];
+    assert_eq!(shown(home.waiting(&me).await), waits);
+    // Whoever asked for the change is owed its end, once.
+    assert_eq!(home.owed(), 1);
+    assert_eq!(shown(home.waiting(&me).await), waits);
+    assert_eq!(home.owed(), 1);
+    // Whoever reads on from where they were is told of the end in its place.
+    let mut since = home.cards_after(&me, Some(place)).await;
+    let mut ended = Vec::new();
+    while let Some(Some(event)) = ready(since.next()) {
+        ended.push((event.data.card, event.data.state));
+    }
+    assert_eq!(ended, [(change, CardState::Expired)]);
+    answer(home.says(&me, line, "deny").await);
+    assert!(home.waiting(&me).await.is_empty());
+}
+
+/// A run that ends with nobody watching leaves a card for its person and
+/// withdraws the rest, in one transaction: the card it left waits on, and
+/// the others end with the run. A card that was left ends only once what it
+/// showed is no longer what would be done.
+#[tokio::test]
+async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
+    use sanctum::cards::Withdrawal;
+
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let other = RunId::mint(1, [2; 10]);
+    let left = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let open = asked_card(home.checks(http(run, person, 2, "other code")).await);
+    let anothers = asked_card(home.checks(http(other, person, 1, "a third")).await);
+    let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let ends = |home: &Home, leaving: Vec<CardId>, why| {
+        let cards = home.sanctum.cards();
+        let store = home.sanctum.store().clone();
+        let asker = Actor::Run {
+            id: run,
+            principal: person,
+        };
+        async move {
+            let ended = store.write(Lane::Normal, move |tx| {
+                for card in leaving {
+                    cards.leave(tx, card)?;
+                }
+                cards.withdraw(tx, asker, why)
+            });
+            ended.await.unwrap();
+        }
+    };
+    let states = async |home: &Home| -> Vec<_> {
+        let cards = home.waiting(&me).await.into_iter();
+        cards
+            .map(|it| (it.card, it.state, it.deadline.is_some()))
+            .collect()
+    };
+
+    // A confirmation is not left: it is its caller's own, and keeps its time.
+    ends(&home, vec![left, change], Withdrawal::AskerEnded).await;
+    assert_eq!(
+        states(&home).await,
+        [
+            (anothers, CardState::Open, false),
+            (change, CardState::Open, true),
+            (left, CardState::Left, false),
+        ]
+    );
+    // The card it did not leave ended with it.
+    let mut all = home.cards_after(&me, Some(0)).await;
+    let mut ended = Vec::new();
+    while let Some(Some(event)) = ready(all.next()) {
+        if event.data.state == CardState::Withdrawn {
+            ended.push(event.data.card);
+        }
+    }
+    assert_eq!(ended, [open]);
+    // The run's end, told again, ends nothing more.
+    ends(&home, Vec::new(), Withdrawal::AskerEnded).await;
+    assert_eq!(states(&home).await.len(), 3);
+    // Its person answers it as any other, with nobody there to go on.
+    assert_eq!(
+        home.card(&me, left).await.verdicts,
+        [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
+    );
+
+    // What it showed is no longer what would be done: it ends too.
+    ends(&home, Vec::new(), Withdrawal::Superseded).await;
+    assert_eq!(
+        states(&home).await,
+        [
+            (anothers, CardState::Open, false),
+            (change, CardState::Open, true),
+        ]
+    );
+}
+
 /// A person's own pull is allowed the credential they keep for a registry,
-/// and no other of theirs, and nobody else's.
+/// and no other of theirs, and nobody else's. What a run or a turn of
+/// theirs calls is allowed none: it acts by itself, and asks on a line.
 #[tokio::test]
 async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
     let home = home();
@@ -3182,21 +3309,21 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
     home.stores(&me, a_key("ghcr", "registry", KEY, 1)).await;
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
-    let allowed = |home: &Home, entry: &str| {
-        let (cards, me) = (home.sanctum.cards(), me.clone());
+    let allowed = |home: &Home, caller: &Caller, entry: &str| {
+        let (cards, caller) = (home.sanctum.cards(), caller.clone());
         let entry = EntryId::parse(entry).unwrap();
         let gate = home.sanctum.gate().clone();
         let store = home.sanctum.store().clone();
         async move {
-            let call = gate.admit::<Probe>(&me, raw(json!({}))).await;
+            let call = gate.admit::<Probe>(&caller, raw(json!({}))).await;
             let call = call.unwrap_or_else(|why| panic!("{why}"));
-            let allowed = store.read(move |tx| cards.registry(tx, &call.enter(tx)?, entry));
+            let allowed = store.read(move |tx| cards.registry(tx, &call, entry));
             allowed
                 .await
                 .map_err(|why| (why.class, why.reason.as_str().to_owned()))
         }
     };
-    let pulled = allowed(&home, KEY).await.unwrap();
+    let pulled = allowed(&home, &me, KEY).await.unwrap();
     // It is what the teller attaches: the entry's own envelope and binding.
     let head = Answer::Head {
         status: 200,
@@ -3217,7 +3344,36 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
     assert_eq!(attached, Some((KEY.to_owned(), registry)));
 
     let none = Err((Class::NotFound, "no_credential_fits".to_owned()));
-    assert_eq!(allowed(&home, BOT).await.map(drop), none);
+    assert_eq!(allowed(&home, &me, BOT).await.map(drop), none);
     let nobodys = "ent_01a09fee-045b-770b-b745-a62792bb8790";
-    assert_eq!(allowed(&home, nobodys).await.map(drop), none);
+    assert_eq!(allowed(&home, &me, nobodys).await.map(drop), none);
+
+    // An attempt of a run and a step of a turn are admitted to the same
+    // call as their person, enter the same athanor, and are allowed nothing
+    // by it.
+    let (person, first) = (person_of(&me), Generation::FIRST);
+    let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
+    home.open.runs.lock().unwrap().insert((run, 1));
+    home.open.turns.lock().unwrap().insert((turn, 1));
+    let not_theirs = Err((Class::Forbidden, "registry_not_its_person".to_owned()));
+    for acting in [
+        Caller::Run(RunClaim::new(run, first, person, None)),
+        Caller::Turn(TurnClaim::new(turn, first, person, None)),
+    ] {
+        let admitted = home.sanctum.gate().admit::<Probe>(&acting, raw(json!({})));
+        let admitted = Arc::new(admitted.await.unwrap());
+        assert_eq!(enters(&home, &admitted).await, Ok(()));
+        assert_eq!(allowed(&home, &acting, KEY).await.map(drop), not_theirs);
+    }
+    // Its person is allowed it still, and is not once the right their call
+    // was admitted by has ended.
+    assert!(allowed(&home, &me, KEY).await.is_ok());
+    let call = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+    let call = call.await.unwrap();
+    testing::deny(&home.sanctum, person).await;
+    let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
+    let store = home.sanctum.store();
+    let late = store.read(move |tx| cards.registry(tx, &call, entry));
+    let late = late.await.map(drop).map_err(|why| why.reason);
+    assert_eq!(late, Err(prima::Reason::new("right_ended")));
 }

@@ -8,9 +8,10 @@
 //   node build.mjs && node --test "test/*.test.ts"
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 import { Kernel, Refused } from "../app/src/kernel.ts";
 import { type State, Thread } from "../app/src/thread.ts";
@@ -114,6 +115,21 @@ test("the kernel a home serves has every family's list in it, as these tests' ke
   const names = families.flatMap((family) => [...family.operations, ...family.streams]);
   assert.ok(names.length > 0);
   for (const name of names) assert.ok(script.includes(`"${name}"`), name);
+});
+
+test("the kernel's lines are counted of what is written by hand, and its bytes of all of it", () => {
+  const { kernel } = JSON.parse(readFileSync(at("../dist/manifest.json"), "utf8"));
+  const source = readdirSync(at("../kernel/src"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".ts"));
+  const lines = (generated: boolean) =>
+    source
+      .filter((entry) => `${entry.parentPath}/`.startsWith(at("../kernel/src/gen/")) === generated)
+      .reduce((total, entry) => total + readFileSync(`${entry.parentPath}/${entry.name}`, "utf8").split("\n").length - 1, 0);
+  assert.ok(lines(true) > 0);
+  assert.equal(kernel.source_lines, lines(false));
+  assert.ok(kernel.source_lines <= 2000);
+  // What is generated is in the script that is weighed.
+  assert.equal(kernel.gzip_bytes, gzipSync(readFileSync(at(`../dist/${kernel.script}`)), { level: 9 }).length);
+  assert.ok(kernel.gzip_bytes < 20_000);
 });
 
 test("the application may not reach what is the kernel's alone, over a real port", async () => {

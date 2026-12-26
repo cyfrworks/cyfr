@@ -49,36 +49,56 @@ const CALLERS: [(Caller, &str); 5] = [
 /// by its class, and by whether its caller can sign for it.
 #[test]
 fn every_operation_admits_whom_the_tables_say() {
-    let (suite, tables) = (Suite::catalog(), tables());
+    let tables = tables();
     let refusal = |step: &str| tables["refusals"][step].as_str().unwrap().to_owned();
-    let mut asked = 0;
-    for (_, op, examples) in suite.operations() {
-        let args = spelled(&examples["calls"][0]["args"]).to_string();
-        for (caller, kind) in CALLERS {
-            let of = row(&tables, "callers", "kind", kind);
-            let on_plane = op.planes.iter().any(|plane| of["plane"] == **plane);
-            let admitted = words(&of["classes"]).contains(&op.caller.as_str());
-            // Whoever is let in to what is signed for is told to have it
-            // signed, whoever they are.
-            let expected = match () {
-                () if !on_plane => Some(refusal("known")),
-                () if !admitted && kind == "anonymous" => Some(refusal("who_nobody")),
-                () if !admitted => Some(refusal("who")),
-                () if op.fresh.is_some() => Some(refusal("fresh")),
-                () => None,
-            };
-            let made = Made {
-                name: &op.name,
-                args: &args,
-                idem: None,
-                confirmation: None,
-            };
-            let came = suite.home.call(caller, &made).err().map(|why| why.class);
-            assert_eq!(came, expected, "{} as {kind}", op.name);
-            asked += 1;
+    // Who was told to have a call signed that could not sign it themselves.
+    let mut waits = BTreeSet::new();
+    // The generator's own family beside the catalog: it is signed for by
+    // anyone, from a turn too, which nothing of the catalog is yet.
+    for suite in Suite::both() {
+        let mut asked = 0;
+        for (_, op, examples) in suite.operations() {
+            let args = spelled(&examples["calls"][0]["args"]).to_string();
+            for (caller, kind) in CALLERS {
+                let of = row(&tables, "callers", "kind", kind);
+                let on_plane = op.planes.iter().any(|plane| of["plane"] == **plane);
+                let admitted = words(&of["classes"]).contains(&op.caller.as_str());
+                // Whoever is let in to what is signed for is told to have it
+                // signed, whoever they are: its person signs the card, and
+                // there is no second answer for a caller who cannot.
+                let expected = match () {
+                    () if !on_plane => Some(refusal("known")),
+                    () if !admitted && kind == "anonymous" => Some(refusal("who_nobody")),
+                    () if !admitted => Some(refusal("who")),
+                    () if op.fresh.is_some() => Some(refusal("fresh")),
+                    () => None,
+                };
+                let made = Made {
+                    name: &op.name,
+                    args: &args,
+                    idem: None,
+                    confirmation: None,
+                };
+                let came = suite.home.call(caller, &made).err();
+                let class = came.as_ref().map(|why| why.class.clone());
+                assert_eq!(class, expected, "{} as {kind}", op.name);
+                if op.fresh.is_some() && expected == Some(refusal("fresh")) {
+                    // It names the card to sign, and nothing was done.
+                    let card = came.and_then(|why| why.card);
+                    assert!(card.is_some(), "{} as {kind}", op.name);
+                    if kind != "session" {
+                        waits.insert(kind);
+                    }
+                }
+                asked += 1;
+            }
         }
+        assert_eq!(asked, suite.operations().len() * CALLERS.len());
     }
-    assert_eq!(asked, suite.operations().len() * CALLERS.len());
+    assert_eq!(refusal("fresh"), "confirmation_required");
+    assert_eq!(tables["refusals"].get("fresh_unsigned"), None);
+    assert_eq!(waits, ["key", "turn"].into());
+    let suite = Suite::catalog();
     // The two kinds no stub calls as are let in as the kind beside them is:
     // a device as a session, and a chat as a key, under its own ceiling.
     let classes = |kind: &str| row(&tables, "callers", "kind", kind)["classes"].clone();
@@ -272,6 +292,26 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
             (&needs.into(), &"not_found".into())
         );
     }
+    // Whose rows each scope reaches, and no scope reaches another's: what
+    // is shared is a shared thread's and never a member's own.
+    let reach = [
+        ("athanor", "own"),
+        ("shared", "shared_thread"),
+        ("thread", "own_or_shared_thread"),
+        ("home", "home"),
+        ("none", "nothing"),
+    ];
+    assert_eq!(tables["scopes"].as_array().unwrap().len(), reach.len());
+    for (of, reaches) in reach {
+        assert_eq!(scope(of)["reaches"], reaches, "{of}");
+    }
+    for unneeding in ["athanor", "none"] {
+        let of = scope(unneeding);
+        assert!(
+            of["needs"].is_null() && of["without"].is_null(),
+            "{unneeding}"
+        );
+    }
     let (mut homes, mut seated) = (0, 0);
     for (family, op, _) in suite.operations() {
         let written = &suite.written[&family.name]["operations"][&op.name];
@@ -279,6 +319,9 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
         let of_the_home = administered.contains(&family.name.as_str());
         assert_eq!(scope == "home", of_the_home, "{}", op.name);
         homes += usize::from(of_the_home);
+        // No standing reaches the home's scope, so nothing of it is offered
+        // where a standing calls: the command line and an agent.
+        assert!(!of_the_home || !(op.cli || op.mcp), "{}", op.name);
         // An argument that has to name a shared thread.
         let required = words(&written["args"]["required"]);
         let names_shared = required.iter().any(|name| {
@@ -301,6 +344,16 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
     // There are some of each to hold: a rule nothing is held to holds
     // nothing.
     assert!(homes >= 4 && seated >= 3, "{homes} {seated}");
+    for ceiling in tables["ceilings"].as_array().unwrap() {
+        assert_eq!(ceiling["home"], false, "{}", ceiling["standing"]);
+    }
+    // An answer to a card is given from every surface, a key's and a chat's
+    // too: what each may answer is the settlement table's to say.
+    let settle = &suite.written["system"]["operations"]["system.settle"];
+    assert_eq!(
+        (&settle["cli"], &settle["mcp"]),
+        (&true.into(), &true.into())
+    );
 }
 
 /// What a frame may do, and what it may ask its person for: the kernel's
@@ -438,6 +491,86 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
             let afar = card["card"] == "restore_checklist" && surface != "kernel";
             assert_eq!(answers, !afar, "{} from {surface}", card["card"]);
         }
+    }
+}
+
+/// Who raises each kind of card, and no one else: a line is asked by
+/// whoever makes the guarded call, an ask and a secret's line by a run
+/// alone, a frame's request by the door it comes through, and what is
+/// signed for and a restore's checklist by Sanctum itself. Each line is
+/// asked on the card of its own kind.
+#[test]
+fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
+    let tables = tables();
+    let raised: [(&str, &[&str]); 6] = [
+        ("line", &["aqua", "opus"]),
+        ("line_secret", &["opus"]),
+        ("ask", &["opus"]),
+        ("frame_request", &["emissary"]),
+        ("fresh_confirmation", &["sanctum"]),
+        ("restore_checklist", &["sanctum"]),
+    ];
+    assert_eq!(tables["cards"].as_array().unwrap().len(), raised.len());
+    for (card, by) in raised {
+        let of = row(&tables, "cards", "card", card);
+        assert_eq!(words(&of["raised_by"]), by, "{card}");
+    }
+    let asked_on = [
+        ("aloud", "line"),
+        ("ask", "ask"),
+        ("credential", "line"),
+        ("http", "line"),
+        ("secret", "line_secret"),
+        ("storage", "line"),
+        ("tool", "line"),
+    ];
+    assert_eq!(tables["lines"].as_array().unwrap().len(), asked_on.len());
+    for (line, card) in asked_on {
+        let of = row(&tables, "lines", "line", line);
+        assert_eq!(of["card"], card, "{line}");
+        // Only an ask is ever answered for any caller.
+        assert_eq!(of["any_caller"].is_null(), line != "ask", "{line}");
+    }
+}
+
+/// Where a card may go from where it is, and nowhere else: it is settled
+/// once, what it allowed is done once and only once it was settled, and a
+/// card that was left waits for its person until they answer it or what it
+/// showed is superseded.
+#[test]
+fn a_card_goes_only_where_its_machine_says() {
+    let machine = &tables()["machines"]["card"];
+    let moves: BTreeSet<(&str, &str, &str)> = machine["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| {
+            let word = |member: &str| it[member].as_str().unwrap();
+            (word("from"), word("on"), word("to"))
+        })
+        .collect();
+    let expected = [
+        ("open", "settle", "settled"),
+        ("open", "leave", "left"),
+        ("open", "deadline", "expired"),
+        ("open", "withdraw", "withdrawn"),
+        ("left", "settle", "settled"),
+        ("left", "withdraw", "withdrawn"),
+        ("settled", "use", "spent"),
+    ];
+    assert_eq!(moves, expected.into());
+    assert_eq!(machine["moves"].as_array().unwrap().len(), expected.len());
+    assert_eq!(
+        words(&machine["states"]),
+        ["open", "left", "settled", "spent", "expired", "withdrawn"]
+    );
+    for (from, on, _) in &moves {
+        // Nothing leaves an end, and no two moves start alike.
+        assert!(!["spent", "expired", "withdrawn"].contains(from), "{from}");
+        let alike = moves
+            .iter()
+            .filter(|(of, when, _)| of == from && when == on);
+        assert_eq!(alike.count(), 1, "{from} {on}");
     }
 }
 

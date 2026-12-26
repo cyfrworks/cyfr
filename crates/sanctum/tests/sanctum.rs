@@ -454,11 +454,26 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         ("name", text("My key")),
     ];
     let details = details.map(|(name, detail)| (name.to_owned(), detail));
-    assert_eq!(shown.details, details.into());
+    // Beside them, what its secret is bound to, as a home's own card shows
+    // it: another for another revision of the same entry.
+    let mut said = shown.details.clone();
+    let bound = said
+        .remove("binding")
+        .expect("a credential's card shows its binding");
+    assert_eq!(said, details.into());
+    let mut next = put("My key");
+    next["revision"] = json!(2);
+    let other = asked(gate.admit::<VaultPut>(&me, raw(next)).await);
+    let other = signatures.preview(other).unwrap();
+    assert_ne!(other.details["binding"], bound);
+    let mut other = other.details;
+    other.remove("binding");
+    assert_eq!(other, said);
     let label = |name: &str| {
         let label = shown.labels.iter().find(|(named, _)| named == name);
         label.map(|(_, label)| label.as_str())
     };
+    assert_eq!(label("binding"), Some("Bound as"));
     assert_eq!(label("name"), Some("Name"));
     assert_eq!(
         label("destination_hosts"),
@@ -1031,7 +1046,7 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     let cards = sanctum.cards();
     let pulled = sanctum.store().write(Lane::Normal, move |tx| {
         cards.leave(tx, CardId::mint(1, [6; 10]))?;
-        cards.registry(tx, &call.enter(tx)?, entry)
+        cards.registry(tx, &call, entry)
     });
     let pulled: Allowed = pulled.await.unwrap();
     drop(pulled);

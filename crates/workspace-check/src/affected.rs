@@ -23,9 +23,12 @@ const OF_EVERY_CRATE: [&str; 8] = [
     "wit/",
 ];
 
-/// Files outside of a crate, and the crates that read them.
-const READ_BY: [(&str, &[&str]); 4] = [
+/// Files outside of a crate, and the crates that read them. The rules of
+/// authority are compiled into the generator and into Sanctum, which decides
+/// by them.
+const READ_BY: [(&str, &[&str]); 5] = [
     ("contracts/", &["contracts-gen"]),
+    ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/mcp/", &["emissary"]),
     ("contracts/generated/conformance/", &["cyfrd"]),
     ("seed/", &["aqua", "compendium", "opus"]),
@@ -224,6 +227,10 @@ mod tests {
                 "contracts/generated/conformance/thread.json",
                 "contracts-gen cyfrd",
             ),
+            (
+                "contracts/authority.json",
+                "aqua contracts-gen cyfrd sanctum",
+            ),
             ("Cargo.lock", ALL),
             ("crates/build/index.rs", ALL),
             ("crates/gone/src/lib.rs", ALL),
@@ -231,6 +238,18 @@ mod tests {
         ] {
             assert_eq!(of(&[path])[1], packages, "{path}");
         }
+    }
+
+    /// Sanctum is built from the rules of authority, as the generator is:
+    /// a change of them is a change of both, and of no crate that reads
+    /// neither.
+    #[test]
+    fn the_rules_of_authority_change_whoever_is_built_from_them() {
+        let said = of(&["contracts/authority.json"]);
+        assert_eq!(said[0], "contracts-gen sanctum");
+        assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum");
+        let beside = of(&["contracts/catalog/thread.yaml"]);
+        assert_eq!(beside[..2], ["contracts-gen", "contracts-gen"]);
     }
 
     #[test]

@@ -357,7 +357,7 @@ pub mod vault {
         const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
             name: Self::NAME,
             owner: "sanctum",
-            effect: ::prima::op::Effect::Write,
+            effect: ::prima::op::Effect::Destructive,
             planes: &[::prima::Plane::External],
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Athanor,

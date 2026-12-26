@@ -1003,11 +1003,19 @@ pub(crate) fn settle(
 }
 
 /// Leaves the open card `id` for its person: it waits for them, and no
-/// deadline ends it. One that waits no more, and one that never was, are
-/// left as they are.
+/// deadline ends it. Only what a run or a turn asked is left: a
+/// confirmation is its caller's own to wait for, and ends at its time. One
+/// that waits no more, and one that never was, are left as they are.
 pub(crate) fn leave(core: &Core, tx: &WriteTx<'_>, id: CardId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
-    let Some(mut row) = rows.card(id)?.filter(|row| row.state == CardState::Open) else {
+    let left = |row: &CardRow| {
+        let asked = match row.kind {
+            CardKind::Line => true,
+            CardKind::Fresh => false,
+        };
+        asked && row.state == CardState::Open
+    };
+    let Some(mut row) = rows.card(id)?.filter(left) else {
         return Ok(());
     };
     row.state = CardState::Left;
@@ -1035,12 +1043,15 @@ pub(crate) fn registry(
     )
 }
 
-/// Ends every card `asker` raised that still waits.
+/// Ends the cards `asker` raised that still wait. When the asker has ended,
+/// those are the open ones: a card that was left waits for its person, who
+/// answers it with nobody there to go on. When what a card showed is no
+/// longer what would be done, one that was left ends with the others.
 pub(crate) fn withdraw(
     core: &Core,
     tx: &WriteTx<'_>,
     asker: Actor,
-    _why: Withdrawal,
+    why: Withdrawal,
 ) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     let (name, person) = match asker {
@@ -1051,8 +1062,15 @@ pub(crate) fn withdraw(
     let Some(athanor) = rows.athanor_of(person)? else {
         return Ok(());
     };
+    let ends = |row: &CardRow| match why {
+        Withdrawal::AskerEnded => row.state == CardState::Open,
+        Withdrawal::Superseded => true,
+    };
     let raised = rows.cards_waiting(athanor.id)?;
-    for mut row in raised.into_iter().filter(|row| row.asker == name) {
+    for mut row in raised
+        .into_iter()
+        .filter(|row| row.asker == name && ends(row))
+    {
         row.state = CardState::Withdrawn;
         close(&rows, &mut row)?;
     }

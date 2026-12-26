@@ -244,6 +244,20 @@ fn of_operations() -> Vec<Planted> {
             "cli and mcp need a caller that may be a key: neither presents a person",
         ),
         (
+            "mcp for what is the home's",
+            vec![op("mcp", json!(true)), op("scope", json!("home"))],
+            "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
+        ),
+        (
+            "cli for what is the home's",
+            vec![
+                op("cli", json!(true)),
+                op("mcp", json!(true)),
+                op("scope", json!("home")),
+            ],
+            "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
+        ),
+        (
             "mcp on the turn plane",
             vec![op("mcp", json!(true)), op("planes", json!(["turn"]))],
             "mcp needs the external plane: an agent calls from no other",

@@ -69,7 +69,7 @@ operations:
 
   key.revoke:
     summary: End a key for good.
-    effect: write
+    effect: destructive
     planes: [external]
     caller: any
     scope: athanor

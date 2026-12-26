@@ -18,8 +18,8 @@ operations:
     replay: keyed
     reduces_authority: by_card
     recorded: true
-    cli: false
-    mcp: false
+    cli: true
+    mcp: true
     resource: { arg: card, kind: card }
     args:
       type: object

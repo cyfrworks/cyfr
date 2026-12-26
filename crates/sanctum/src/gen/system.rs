@@ -195,8 +195,8 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::ByCard,
             recorded: true,
-            cli: false,
-            mcp: false,
+            cli: true,
+            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "card",
                 kind: "card",

@@ -26,8 +26,14 @@ import { build as bundle, transform } from "esbuild";
 const root = new URL(".", import.meta.url);
 const at = (path) => fileURLToPath(new URL(path, root));
 
-/** The most the kernel may be: lines of its source, and bytes gzipped. */
+/**
+ * The most the kernel may be: lines of the source that is written by hand,
+ * and bytes gzipped of all of it. What the catalog generates into
+ * `kernel/src/gen/` grows with the catalog and is read by nobody line for
+ * line: it counts towards the bytes alone.
+ */
 export const KERNEL_LINES = 2000;
+const GENERATED = "kernel/src/gen/";
 export const KERNEL_GZIP_BYTES = 20_000;
 export const SDK_GZIP_BYTES = 10_000;
 
@@ -77,10 +83,12 @@ async function script(entry, format, plugins = []) {
   return outputFiles[0].contents;
 }
 
-async function lines(directory) {
+/** The lines of the TypeScript under `directory`, but for what is under `apart`. */
+async function lines(directory, apart) {
   let total = 0;
   for (const entry of await readdir(at(directory), { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    if (`${entry.parentPath}/`.startsWith(at(apart))) continue;
     const text = await readFile(`${entry.parentPath}/${entry.name}`, "utf8");
     total += text.split("\n").length - 1;
   }
@@ -96,7 +104,7 @@ export async function build(out = at("dist/")) {
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
     readFile(at("kernel/static/index.html"), "utf8"),
-    lines("kernel/src/"),
+    lines("kernel/src/", GENERATED),
   ]);
   const appFiles = { "app.css": Buffer.from(appStyle.code), "app.js": app, "index.html": appPage };
   const appHash = hashOf(...Object.entries(appFiles).flat());
@@ -114,7 +122,7 @@ export async function build(out = at("dist/")) {
   };
   const over = [
     [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
-    [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source, lines"],
+    [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source written by hand, lines"],
     [manifest.sdk.gzip_bytes, SDK_GZIP_BYTES, "the SDK's script, gzipped bytes"],
   ].filter(([is, most, , strictly]) => (strictly ? is >= most : is > most));
   if (over.length > 0) {

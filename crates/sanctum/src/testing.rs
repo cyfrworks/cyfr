@@ -33,7 +33,7 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Arguments, Attachable, Checked, Confirmed, Line, LineKind, preview, unshowable,
+    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Line, LineKind, preview, unshowable,
 };
 use crate::custody::{Courier, MacScheme, NOT_ITS_ANSWER, PresentedMac, Reply};
 use crate::gate::{
@@ -348,6 +348,7 @@ impl Signatures {
         decl: &'static OpDecl,
         met: &Met,
         asked: Arguments<'_>,
+        also: Vec<Also>,
     ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
         let same =
@@ -364,8 +365,8 @@ impl Signatures {
             return Err(GateRejection::confirm(open.card));
         }
         let home = Home::parse(HOME).expect("a test's home is one");
-        let preview = preview(home, ATHANOR.to_owned(), decl, asked, Vec::new())
-            .map_err(|why| unshowable(&why))?;
+        let preview =
+            preview(home, ATHANOR.to_owned(), decl, asked, also).map_err(|why| unshowable(&why))?;
         let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,
@@ -574,7 +575,7 @@ impl Judge for Allow {
 
     fn fresh<'a>(
         &'a self,
-        _core: &'a Arc<Core>,
+        core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
         found: &'a Found,
@@ -582,7 +583,11 @@ impl Judge for Allow {
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         let signed = match &self.signatures {
             None => Ok(()),
-            Some(signatures) => signatures.hold(found.person, decl, met, asked),
+            // A card shows what a home's own does: what its owner makes of
+            // the arguments beside them.
+            Some(signatures) => crate::handlers::shown_too(core, found, decl, asked)
+                .map_err(GateRejection::from)
+                .and_then(|also| signatures.hold(found.person, decl, met, asked, also)),
         };
         Box::pin(async { signed })
     }

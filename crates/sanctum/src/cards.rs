@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Lane, ReserveState, Tx, WriteTx};
+use arca::{Access, Lane, ReserveState, Tx, WriteTx};
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
@@ -20,8 +20,8 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
 use prima::{
-    Actor, CardId, Class, EntryId, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Stage,
-    StandingId,
+    Actor, CardId, Class, EntryId, Generation, OpDecl, OpName, Operation, PersonId, Reason,
+    Refusal, Stage, StandingId,
 };
 
 use crate::deck::{self, Settlement};
@@ -426,30 +426,67 @@ impl Cards {
         })
     }
 
-    /// Leaves a card that nobody watches for its person: it waits for them
-    /// with no deadline, and whoever asked goes on without it. It joins the
-    /// transaction that ends what asked, so that neither is so without the
-    /// other.
+    /// Leaves a line or an ask that nobody watches for its person: it waits
+    /// for them with no deadline, and whoever asked goes on without it. It
+    /// joins the transaction that ends what asked, so that neither is so
+    /// without the other, and the asker's ending leaves it be
+    /// (`Withdrawal::AskerEnded`). A confirmation is not left.
     pub fn leave(&self, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
         self.core.judge.leave(&self.core, tx, card)
     }
 
     /// What a person's own pull or push of a release allows: one request to
-    /// a registry with the credential they keep for it, in the transaction
-    /// that holds their athanor open. Nobody is asked, since they are the
-    /// one who acts.
-    pub fn registry<'x>(
+    /// a registry with the credential they keep for it, if the right their
+    /// call was admitted by still stands in `tx`. Nobody is asked, since
+    /// they are the one who acts: the call is theirs, made by themselves or
+    /// by a key of theirs, and the credential is one of their own athanor.
+    /// What a run or a turn calls acts by itself, and is refused here: it
+    /// asks on a line like any other. Nothing else is taken for the call,
+    /// so nobody who entered an athanor another way is allowed by this:
+    ///
+    /// ```compile_fail,E0308
+    /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
+    ///     let entry = prima::EntryId::mint(1, [1; 10]);
+    ///     let _ = cards.registry(tx, shared, entry);
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0308
+    /// fn act(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, grant: &arca::AthanorGrant<'_>) {
+    ///     let entry = prima::EntryId::mint(1, [1; 10]);
+    ///     let _ = cards.registry(tx, grant, entry);
+    /// }
+    /// ```
+    pub fn registry<'x, O: Operation>(
         &self,
         tx: &impl Tx<'x>,
-        owner: &AthanorGrant<'x>,
+        call: &Admitted<O>,
         entry: EntryId,
     ) -> Result<Allowed, Refusal> {
+        const NOT_ITS_PERSON: Refusal = Refusal::new(
+            Class::Forbidden,
+            Reason::new("registry_not_its_person"),
+            "Only its person can do this.",
+        );
+        let theirs = match call.actor() {
+            Actor::Person(_) | Actor::Standing { .. } => call.execution().is_none(),
+            Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => false,
+        };
+        if !theirs {
+            return Err(NOT_ITS_PERSON);
+        }
+        let owner = call.enter(tx)?;
+        if owner.access() != Access::Own {
+            return Err(NOT_ITS_PERSON);
+        }
         let rows = self.core.rows(tx);
         let judge = &self.core.judge;
         judge.registry(&self.core, &rows, owner.athanor(), entry)
     }
 
-    /// Ends every open card `asker` raised.
+    /// Ends the cards `asker` raised that still wait: the open ones when the
+    /// asker has ended, since a card that was left waits for its person, and
+    /// those that were left too when what they showed is superseded.
     pub fn withdraw(&self, tx: &WriteTx<'_>, asker: Actor, why: Withdrawal) -> Result<(), Refusal> {
         deck::withdraw(&self.core, tx, asker, why)
     }

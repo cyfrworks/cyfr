@@ -74,9 +74,6 @@ trait Surface {
         true
     }
 
-    /// Whether whoever calls by it can sign: a person, in a session.
-    fn signs(&self) -> bool;
-
     /// Whether it offers `op`, whoever asks for it.
     fn offers(&self, op: &Operation) -> bool {
         is_on(&op.planes, "external")
@@ -90,10 +87,6 @@ struct InProcess<'h>(&'h StubHome, Caller);
 impl Surface for InProcess<'_> {
     fn name(&self) -> &'static str {
         "in process"
-    }
-
-    fn signs(&self) -> bool {
-        self.1 == Caller::Person
     }
 
     fn offers(&self, op: &Operation) -> bool {
@@ -111,10 +104,6 @@ struct OverHttp(Http, As);
 impl Surface for OverHttp {
     fn name(&self) -> &'static str {
         "HTTP"
-    }
-
-    fn signs(&self) -> bool {
-        self.1 == As::Person
     }
 
     fn call(&mut self, made: &Made<'_>) -> Came {
@@ -139,10 +128,6 @@ struct OverSync(Kernel, u64);
 impl Surface for OverSync {
     fn name(&self) -> &'static str {
         "/sync"
-    }
-
-    fn signs(&self) -> bool {
-        true
     }
 
     fn call(&mut self, made: &Made<'_>) -> Came {
@@ -196,10 +181,6 @@ fn refused_over_mcp(reply: &Value) -> Option<(Refused, Option<i64>)> {
 impl Surface for OverMcp {
     fn name(&self) -> &'static str {
         "MCP"
-    }
-
-    fn signs(&self) -> bool {
-        false
     }
 
     fn carries_beside(&self) -> bool {
@@ -290,14 +271,17 @@ fn offering<'h>(
     all
 }
 
-/// Whether a call of `op` by `surface` waits for a signature that nobody there
-/// can give.
-fn is_unsignable(op: &Operation, surface: &dyn Surface) -> bool {
-    op.fresh.is_some() && !surface.signs()
+/// Whether a call of `op` by `surface` is left waiting for its person: it
+/// is signed for, and nothing goes beside a call there, the card that was
+/// signed neither. Whoever calls is told of the card each time, as anyone
+/// is who has not named it.
+fn is_left_waiting(op: &Operation, surface: &dyn Surface) -> bool {
+    op.fresh.is_some() && !surface.carries_beside()
 }
 
-/// What such a call is refused with: its class, its step and its reason.
-const UNSIGNABLE: [&str; 3] = ["forbidden", "fresh", "confirmation_needs_session"];
+/// What a call that waits for its person is refused with: its class, its
+/// step and its reason.
+const WAITS: [&str; 3] = ["confirmation_required", "fresh", "confirmation_required"];
 
 /// Whether `came` is a refusal of `class` at `stage` for `reason`, as far as
 /// its surface has a word for each.
@@ -326,7 +310,8 @@ fn least(examples: &Value) -> String {
 
 /// One call through `surface`: what the handler was given of it, whether it
 /// waited for its person, and how it was answered. One that waits is made
-/// again naming the card.
+/// again naming the card, where a card is carried: its person signed it,
+/// whoever calls.
 fn through(
     home: &StubHome,
     surface: &mut dyn Surface,
@@ -335,7 +320,8 @@ fn through(
 ) -> (Vec<Heard>, bool, Came) {
     let first = surface.call(&made(name, args));
     let whole = first.as_ref().err().and_then(|why| why.whole.as_ref());
-    let Some(card) = whole.and_then(|why| why.card.clone()) else {
+    let card = whole.and_then(|why| why.card.clone());
+    let Some(card) = card.filter(|_| surface.carries_beside()) else {
         return (home.heard(), false, first);
     };
     assert_eq!(
@@ -362,16 +348,16 @@ fn every_example_is_the_same_call_on_every_surface() {
     for suite in Suite::both() {
         let home = &suite.home;
         let mut calls = BTreeMap::<&'static str, usize>::new();
-        // The surfaces by which someone asked who could not sign.
-        let mut unsigned = BTreeSet::new();
+        // The surfaces by which a call was left waiting for its person.
+        let mut left_waiting = BTreeSet::new();
         let served = home.while_served(|host| {
             for (_, op, examples) in suite.operations() {
                 let mut surfaces = offering(home, host, op);
                 for case in examples["calls"].as_array().unwrap() {
                     let args = spelled(&case["args"]).to_string();
                     let why = format!("{}: {}", op.name, case["why"]);
-                    // Whoever can sign is answered, and whoever cannot is told
-                    // so: each alike.
+                    // Whoever names the card that was signed is answered, and
+                    // whoever cannot is told of it: each alike.
                     let mut firsts = BTreeMap::<bool, Came>::new();
                     for surface in &mut surfaces {
                         let on = surface.name();
@@ -383,15 +369,12 @@ fn every_example_is_the_same_call_on_every_surface() {
                         let (heard, waited, came) =
                             through(home, surface.as_mut(), &op.name, &args);
                         *calls.entry(on).or_default() += 1;
-                        let is_unsignable = is_unsignable(op, surface.as_ref());
+                        let is_left_waiting = is_left_waiting(op, surface.as_ref());
                         match (case["expect"].as_str().unwrap(), &came) {
-                            ("accepted", _) if is_unsignable => {
-                                assert!(
-                                    is_refused_with(&came, UNSIGNABLE),
-                                    "{why}, {on}: {came:?}"
-                                );
+                            ("accepted", _) if is_left_waiting => {
+                                assert!(is_refused_with(&came, WAITS), "{why}, {on}: {came:?}");
                                 assert!(heard.is_empty() && !waited, "{why}, {on}");
-                                unsigned.insert(on);
+                                left_waiting.insert(on);
                             }
                             ("accepted", Ok(_)) => {
                                 let given = Heard {
@@ -413,9 +396,9 @@ fn every_example_is_the_same_call_on_every_surface() {
                                 panic!("{why}, {on}: {expected}, and came {came:?}")
                             }
                         }
-                        match firsts.get(&is_unsignable) {
+                        match firsts.get(&is_left_waiting) {
                             None => {
-                                firsts.insert(is_unsignable, came);
+                                firsts.insert(is_left_waiting, came);
                             }
                             Some(first) => assert!(is_alike(&came, first), "{why}, {on}: {came:?}"),
                         }
@@ -428,21 +411,13 @@ fn every_example_is_the_same_call_on_every_surface() {
         for on in ["in process", "HTTP", "/sync", "MCP"] {
             assert!(calls(on) >= 30, "{}: {on}, {}", suite.name, calls(on));
         }
-        // Someone asked who could not sign wherever the family lets one.
-        let expected = suite.operations().into_iter().flat_map(|(_, op, _)| {
-            let external = is_on(&op.planes, "external");
-            let by_key = external && matches!(&*op.caller, "key" | "any" | "anonymous");
-            let within = is_on(&op.planes, "run") || is_on(&op.planes, "turn");
-            [
-                (by_key || within).then_some("in process"),
-                by_key.then_some("HTTP"),
-                (by_key && op.mcp).then_some("MCP"),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|_| op.fresh.is_some())
+        // A call was left waiting wherever the family offers one that is
+        // signed for where no card is carried.
+        let expected = suite.operations().into_iter().filter_map(|(_, op, _)| {
+            let offered = op.mcp && is_on(&op.planes, "external");
+            (offered && op.fresh.is_some()).then_some("MCP")
         });
-        assert_eq!(unsigned, expected.collect(), "{}", suite.name);
+        assert_eq!(left_waiting, expected.collect(), "{}", suite.name);
     }
 }
 
@@ -604,7 +579,7 @@ fn every_answer_is_the_same_on_every_surface() {
         for (_, op, examples) in suite.operations() {
             let args = least(&examples);
             let mut surfaces = offering(home, host, op);
-            surfaces.retain(|surface| !is_unsignable(op, surface.as_ref()));
+            surfaces.retain(|surface| !is_left_waiting(op, surface.as_ref()));
             for (answer, sizes) in examples["answers"].as_object().unwrap() {
                 for size in ["least", "most"] {
                     let whole = spelled(&sizes[size]).to_string();
@@ -648,7 +623,7 @@ fn refused_for(op: &Operation, surface: &dyn Surface, who: As) -> Option<[&'stat
         return Some(["not_found", "known", "not_offered_here"]);
     }
     if admits(&op.caller, who) {
-        return is_unsignable(op, surface).then_some(UNSIGNABLE);
+        return is_left_waiting(op, surface).then_some(WAITS);
     }
     Some(if who == As::Nobody {
         ["unauthenticated", "who", "not_signed_in"]
@@ -698,8 +673,10 @@ fn who_may_not_is_told_so_by_the_same_step() {
                 if !own.offers(op) {
                     let not_offered = ["not_found", "known", "not_offered_here"];
                     assert!(is_refused_with(&came, not_offered), "{on}: {came:?}");
-                } else if is_unsignable(op, &own) {
-                    assert!(is_refused_with(&came, UNSIGNABLE), "{on}: {came:?}");
+                } else if op.fresh.is_some() {
+                    // What is signed for waits for its person, whoever
+                    // called: a run and a turn are told of the card too.
+                    assert!(is_refused_with(&came, WAITS), "{on}: {came:?}");
                 } else {
                     assert!(came.is_ok(), "{on}: {came:?}");
                 }
@@ -726,7 +703,7 @@ fn who_may_not_is_told_so_by_the_same_step() {
 fn a_signature_is_for_the_call_it_was_asked_for() {
     on_both(|suite, host| {
         let home = &suite.home;
-        let mut signed_for = 0;
+        let (mut signed_for, mut told_of_it) = (0, 0);
         let operations = suite.operations().into_iter();
         for (_, op, examples) in operations.filter(|(_, op, _)| op.fresh.is_some()) {
             if !admits(&op.caller, As::Person) {
@@ -753,22 +730,33 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
                 assert_eq!(home.heard(), [], "{}, {}", op.name, surface.name());
                 signed_for += 1;
             }
-            // Whoever has no person beside them to sign is not let on by the
-            // card of one who has.
-            let card = home.call(Caller::Person, &made(&op.name, &args));
-            let card = card.unwrap_err().card.unwrap();
+            // Whoever cannot sign is held to the same card as their person:
+            // one that names another call's card is told of this call's own,
+            // and nothing is done.
+            let card = |args: &str| {
+                let asked = home.call(Caller::Person, &made(&op.name, args));
+                asked.unwrap_err().card.unwrap()
+            };
+            let (own, others) = (card(&args), card(&other));
             for caller in [Caller::Key, Caller::Turn] {
-                let mut own = InProcess(home, caller);
-                let came = own.call(&Made {
-                    confirmation: Some(&card),
+                let named = Made {
+                    confirmation: Some(&others),
                     ..made(&op.name, &args)
-                });
-                let class = if own.offers(op) {
-                    "forbidden"
-                } else {
-                    "not_found"
                 };
-                assert_eq!(came.unwrap_err().class, class, "{} by {caller:?}", op.name);
+                let why = home.call(caller, &named).unwrap_err();
+                let on = format!("{} by {caller:?}", op.name);
+                match &*why.class {
+                    "confirmation_required" => {
+                        assert_eq!(why.card.as_deref(), Some(&*own), "{on}");
+                        told_of_it += 1;
+                    }
+                    // One it is not offered to, or does not admit.
+                    class => {
+                        let offered = is_on(&op.planes, caller.plane());
+                        let expected = if offered { "forbidden" } else { "not_found" };
+                        assert_eq!(class, expected, "{on}");
+                    }
+                }
             }
             assert_eq!(home.heard(), [], "{}", op.name);
         }
@@ -779,6 +767,14 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
             .count();
         assert_eq!(signed_for, 3 * signable, "{}", suite.name);
         assert!(signable > 0 || suite.name != "the catalog");
+        // The catalog signs for nothing but a person's own calls: the
+        // generator's own family has one a key and a turn make too.
+        assert_eq!(
+            told_of_it > 0,
+            suite.name != "the catalog",
+            "{}",
+            suite.name
+        );
     });
 }
 
@@ -793,7 +789,7 @@ fn a_call_is_done_once_under_its_key_on_whichever_surface() {
             let key = format!("k{at}");
             let mut surfaces = offering(home, host, op);
             surfaces.retain(|surface| surface.carries_beside());
-            surfaces.retain(|surface| !is_unsignable(op, surface.as_ref()));
+            surfaces.retain(|surface| !is_left_waiting(op, surface.as_ref()));
             if surfaces.is_empty() {
                 continue;
             }

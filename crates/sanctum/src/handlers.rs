@@ -359,11 +359,14 @@ impl Deck {
         loop {
             match self.look(change.cloned()).await.ok()? {
                 Look::Late(athanor) => {
+                    // A card that ends takes nothing on: it ends while the
+                    // home's storage is depleted too, and what still waits
+                    // is listed after it.
                     let core = self.core.clone();
                     let swept = self
                         .core
                         .store
-                        .write(Lane::Normal, move |tx| deck::sweep(&core, tx, athanor));
+                        .write(Lane::Control, move |tx| deck::sweep(&core, tx, athanor));
                     swept.await.ok()?;
                 }
                 found => return Some(found),

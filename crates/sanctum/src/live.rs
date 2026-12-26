@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{Lane, ReadTx, StandingRev, WriteTx};
-use prima::op::{CallerClass, Effect, ScopeClass};
+use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     AthanorId, CardId, Class, EntryId, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId,
@@ -444,8 +444,14 @@ impl Judge for Live {
         Box::pin(async move {
             let change = change.map_err(|why| why.at(Stage::Fresh))?;
             // A card that is raised is kept: the call is refused with it,
-            // and the write commits all the same.
-            let decided = core.store.write(Lane::Normal, move |tx| {
+            // and the write commits all the same. A change that only takes
+            // authority away is asked for in the lane of such changes, which
+            // a home whose storage is depleted still takes.
+            let lane = match decl.reduces_authority {
+                Reduces::Yes => Lane::Control,
+                Reduces::No | Reduces::ByCard => Lane::Normal,
+            };
+            let decided = core.store.write(lane, move |tx| {
                 Ok::<_, Refusal>(deck::fresh(&held, tx, &change, Arguments(&members)))
             });
             decided.await?
