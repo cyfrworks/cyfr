@@ -46,7 +46,8 @@ pub struct EntryActivated {
     /// Its manifest.
     pub manifest: Digest,
     /// The manifest of the version that was active until here. None for an
-    /// entry's first.
+    /// entry's first, which the record says: one without it is not read.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub replaced: Option<Digest>,
 }
 

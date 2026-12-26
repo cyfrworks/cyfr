@@ -21,7 +21,7 @@ use compendium::{
 use prima::json::{Document, Value};
 use prima::{Class, FrameId, Refusal, Revision, ScopeId, ScopeSet, ThreadId, ThreadRef};
 use sanctum::testing::{Directory, LiveGate, NoQuota, Parts, alice, athanor_of, people, person};
-use sanctum::{Caller, Event, RawCall, RawSubject, Sanctum, Source};
+use sanctum::{Caller, Event, ExecutionFences, RawCall, RawSubject, Sanctum, Source};
 use serde::Serialize;
 
 use crate::seed::signs_in;
@@ -29,21 +29,26 @@ use crate::support::{Home, entry, me};
 
 /// A home whose Gate decides by its own rows, and somebody signed in to it
 /// who holds the canvas and the weather.
-struct Live {
-    sanctum: Arc<Sanctum>,
-    compendium: Arc<Compendium>,
-    alice: Caller,
+pub struct Live {
+    pub sanctum: Arc<Sanctum>,
+    pub compendium: Arc<Compendium>,
+    pub alice: Caller,
 }
 
-fn raw<A: Serialize>(args: &A) -> RawCall {
+pub fn raw<A: Serialize>(args: &A) -> RawCall {
     RawCall::of(args).unwrap()
 }
 
 impl Live {
     async fn new() -> Self {
+        Self::with(Arc::new(Fences)).await
+    }
+
+    /// The same, whose runs and turns are open as `fences` says.
+    pub async fn with(fences: Arc<dyn ExecutionFences>) -> Self {
         let parts = Parts {
             entries: Arc::new(Facts),
-            fences: Arc::new(Fences),
+            fences,
             directory: Arc::new(Directory::holding(&[&alice()])),
             catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default())),
             ..Parts::default()
@@ -66,7 +71,7 @@ impl Live {
     }
 
     /// The athanor of whoever calls.
-    async fn athanor(&self, caller: &Caller) -> prima::AthanorId {
+    pub async fn athanor(&self, caller: &Caller) -> prima::AthanorId {
         let args = LayoutPutArgs {
             at: 9,
             document: Document::parse("{}").unwrap(),
@@ -84,7 +89,7 @@ impl Live {
         read.await.unwrap()
     }
 
-    async fn open(
+    pub async fn open(
         &self,
         named: &str,
         thread: Option<ThreadRef>,
