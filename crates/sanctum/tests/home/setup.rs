@@ -256,7 +256,7 @@ async fn a_key_that_was_refused_is_kept_for_its_person_to_let_in_by_its_code() {
     assert_eq!(link.resolve(&shown.code), Resolved::None);
     assert_eq!(link.admit(peer(1)).await, Some(false));
     assert_eq!(link.resolve(&shown.code), Resolved::One(peer(1)));
-    let spaced = format!(" {}-{} ", &shown.code[..8].to_uppercase(), &shown.code[8..]);
+    let spaced = format!(" {}-{} ", shown.code[..8].to_uppercase(), &shown.code[8..]);
     assert_eq!(link.resolve(&spaced), Resolved::One(peer(1)));
     for none in ["", "0000000000000000", &shown.check, &shown.code[1..]] {
         assert_eq!(link.resolve(none), Resolved::None, "{none}");

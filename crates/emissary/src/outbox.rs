@@ -160,6 +160,22 @@ impl Outbox {
         }
     }
 
+    /// Ready once nothing waits in the first lane any more: all of it was
+    /// taken to be written, or the socket closes.
+    pub(crate) async fn settled(&self) {
+        loop {
+            let mut written = std::pin::pin!(self.written.notified());
+            written.as_mut().enable();
+            {
+                let state = self.state();
+                if state.closing.is_some() || state.lanes[0].is_empty() {
+                    return;
+                }
+            }
+            written.await;
+        }
+    }
+
     /// Ready once `lane` has room for one more by somebody who was given no
     /// credit for it.
     pub(crate) async fn room(&self, lane: Lane) {
@@ -297,6 +313,22 @@ mod tests {
         let last = [text("over"), Saying::Close(Closing::Done)];
         assert_eq!(all(&outbox), last);
         assert_eq!(all(&outbox), last[1..]);
+    }
+
+    #[test]
+    fn the_first_lane_is_settled_once_all_of_it_was_taken_or_it_closes() {
+        let outbox = Outbox::default();
+        assert_eq!(ready(outbox.settled()), Some(()));
+        outbox.say(Lane::Interactive, "an item".to_owned());
+        assert_eq!(ready(outbox.settled()), Some(()));
+        outbox.say(Lane::System, "an answer".to_owned());
+        assert_eq!(ready(outbox.settled()), None);
+        assert_eq!(ready(outbox.next()), Some(text("an answer")));
+        assert_eq!(ready(outbox.settled()), Some(()));
+        // What waits when it closes is never written: nobody waits for it.
+        outbox.say(Lane::System, "another".to_owned());
+        outbox.close(Some("over".to_owned()), Closing::Done);
+        assert_eq!(ready(outbox.settled()), Some(()));
     }
 
     #[test]

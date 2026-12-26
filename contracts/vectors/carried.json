@@ -37,7 +37,7 @@
       "reagent_features": ["crates/compendium"],
       "tincture_wire": []
     }},
-    {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
+    {"pins": "Identity and devices", "awaited_by": ["crates/emissary", "crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],
       "app_sign_in": [],
       "confirm_words": [],
@@ -54,7 +54,7 @@
       "registry_wire": ["crates/compendium"],
       "sign_in": ["crates/prima"]
     }},
-    {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
+    {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/emissary", "crates/prima"], "files": {
       "access": [],
       "desktop-process": [],
       "link": [],

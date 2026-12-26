@@ -8,7 +8,7 @@ use opus::testkit::Scripted;
 use opus::{RunEnd, RunState};
 use prima::json;
 use prima::{Class, Reason, Refusal};
-use sanctum::testing::FakeCustody;
+use sanctum::testing::{FakeCustody, carol};
 use serde_json::{Value, json};
 
 use crate::support::{House, Kernel, WEATHER, WITHIN};
@@ -232,4 +232,106 @@ async fn a_frame_asks_for_so_much_at_once_and_no_more() {
         (&json!(16), &json!("rate_limited"))
     );
     started(&house, 16).await;
+}
+
+fn tells(frame: &str, value: &Value) -> Value {
+    json!({ "t": "frame", "frame_id": frame, "msg": { "t": "tell", "value": value } })
+}
+
+#[tokio::test]
+async fn what_a_frame_tells_is_heard_by_the_others_open_on_the_same_and_by_no_other() {
+    let house = running(1);
+    let cookie = house.alice().await;
+    let mut one = Kernel::ready(&house, &cookie).await;
+    let mut two = Kernel::ready(&house, &cookie).await;
+    let first = opens(&mut one).await;
+    let second = opens(&mut two).await;
+    // Another person's, open on the same tincture and on data of their own.
+    let theirs = house.joins(&cookie, &carol()).await;
+    let mut other = Kernel::ready(&house, &theirs).await;
+    let third = opens(&mut other).await;
+
+    // It is told to every kernel of the session that shows the other frame,
+    // as it was said, and to the frame that said it not at all.
+    let cursor = json!({ "cursor": [1, 2.50] });
+    one.says(&tells(&first, &cursor)).await;
+    for kernel in [&mut one, &mut two] {
+        let (to, msg) = told(kernel).await;
+        assert_eq!(to, second);
+        assert_eq!(
+            msg.to_string(),
+            r#"{"t":"told","value":{"cursor":[1,2.5]}}"#
+        );
+    }
+    // What another person's frame tells stays with what is theirs.
+    other.says(&tells(&third, &cursor)).await;
+    // A kernel tells nothing for a frame of another session.
+    other.says(&tells(&first, &cursor)).await;
+    // A tell that waits for an answer is none.
+    let numbered = json!({ "t": "frame", "frame_id": first, "msg": {
+        "t": "tell", "id": 1, "value": 1,
+    } });
+    one.says(&numbered).await;
+    for kernel in [&mut one, &mut two, &mut other] {
+        kernel.hears_nothing().await;
+    }
+
+    // A frame that was closed hears nothing more. What it still waited for
+    // ends first, and says that it is closed.
+    two.says(&invoke(&second, 1, HTTP)).await;
+    started(&house, 1).await;
+    let close = json!({ "t": "frame", "frame_id": second, "msg": { "t": "close" } });
+    two.says(&close).await;
+    let (_, msg) = told(&mut two).await;
+    assert_eq!(msg["refusal"]["reason"], "frame_not_found");
+    one.says(&tells(&first, &cursor)).await;
+    for kernel in [&mut one, &mut two, &mut other] {
+        kernel.hears_nothing().await;
+    }
+}
+
+#[tokio::test]
+async fn what_a_frame_asks_its_person_for_is_refused_where_it_may_not_be_asked() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let frame = opens(&mut kernel).await;
+    let asks = |frame: &str, id: u64, operation: &str| {
+        json!({ "t": "frame", "frame_id": frame, "msg": {
+            "t": "request", "id": id, "operation": operation, "args": {},
+        } })
+    };
+    let cases = [
+        // No name of an operation, and one of none.
+        ("no name", "not_found", "not_offered_here"),
+        ("message.gone", "forbidden", "not_a_frames_to_ask"),
+        // One no frame asks for, whoever its person is.
+        ("message.send", "forbidden", "not_a_frames_to_ask"),
+        ("frame.open", "forbidden", "not_a_frames_to_ask"),
+    ];
+    for (id, (operation, class, reason)) in (1..).zip(cases) {
+        kernel.says(&asks(&frame, id, operation)).await;
+        let (to, msg) = told(&mut kernel).await;
+        assert_eq!(
+            (to, &msg["t"], &msg["id"]),
+            (frame.clone(), &json!("result"), &json!(id))
+        );
+        let why = &msg["refusal"];
+        assert_eq!(
+            (&why["class"], &why["reason"]),
+            (&json!(class), &json!(reason)),
+            "{msg}"
+        );
+        assert_eq!(msg.get("ok"), None);
+    }
+    // A frame of another session asks for nothing here.
+    let elsewhere = house.alice().await;
+    let mut other = Kernel::ready(&house, &elsewhere).await;
+    other.says(&asks(&frame, 9, "message.send")).await;
+    let (_, msg) = told(&mut other).await;
+    assert_eq!(msg["refusal"]["reason"], "frame_not_found");
+    // Nobody was asked anything: no card was raised for any of it.
+    let cards = json!({ "t": "sub", "id": 1, "stream": "system.cards", "args": {} });
+    kernel.says(&cards).await;
+    kernel.hears_nothing().await;
 }

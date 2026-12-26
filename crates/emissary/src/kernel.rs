@@ -22,6 +22,7 @@ use hyper::body::Bytes;
 use prima::op::Lane;
 use prima::task::{Canceller, Token};
 use prima::{Class, Operation as _, Reason, Refusal, Seq, Stage, StreamName};
+use sanctum::ops::SessionEnd;
 use sanctum::{Caller, Event, Outcome, RawSubject, Session, Subscription, Tracked};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, watch};
@@ -99,6 +100,9 @@ pub(crate) struct Socket {
     pub(crate) gone: Token,
     streams: Mutex<BTreeMap<u64, Open>>,
     calls: Arc<Semaphore>,
+    /// Held by a call of the socket's that ends its own session, until it
+    /// is answered.
+    leaves: Arc<Semaphore>,
     pub(crate) invokes: Arc<Semaphore>,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
@@ -176,6 +180,7 @@ pub(crate) async fn carry<S>(
         gone,
         streams: Mutex::default(),
         calls: Arc::new(Semaphore::new(MAX_CALLS)),
+        leaves: Arc::new(Semaphore::new(1)),
         invokes: Arc::new(Semaphore::new(MAX_INVOKES)),
         unanswered: AtomicU32::new(0),
     });
@@ -334,7 +339,11 @@ impl Socket {
             () = over.cancelled() => sync::SESSION_ENDED,
             () = expires => sync::SESSION_EXPIRED,
         };
+        // Whoever ended their session by a call of this socket is answered
+        // first, as they are over HTTP.
+        let answered = self.leaves.acquire().await;
         self.out.close(Some(sync::revoke(reason)), Closing::Done);
+        drop(answered);
     }
 
     /// One frame of the kernel's.
@@ -370,12 +379,20 @@ impl Socket {
         let work = async move {
             let gate = socket.home.sanctum.gate();
             let opens = name == FrameOpen::NAME;
+            let leaving = match name == SessionEnd::NAME {
+                true => socket.leaves.clone().acquire_owned().await.ok(),
+                false => None,
+            };
             let outcome = gate.dispatch(&caller, name, raw).await;
             if opens {
                 socket.shows(&caller, &outcome);
             }
             socket.out.say(Lane::System, Ret::of(id, outcome).write());
-            drop(one);
+            // A socket that closes writes nothing that still waits.
+            if leaving.is_some() {
+                socket.out.settled().await;
+            }
+            drop((one, leaving));
         };
         self.home.tasks.effect("sync.call", Box::pin(work));
     }

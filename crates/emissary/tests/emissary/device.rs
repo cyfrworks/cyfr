@@ -16,7 +16,7 @@ use sanctum::device::wire::{Admission, Close, FromDevice, FromHome, Intent};
 use sanctum::testing::{Account, alice, bob};
 use serde_json::{Value, json};
 
-use crate::support::{Ask, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, bob_and_device};
+use crate::support::{ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, bob_and_device};
 
 /// A device at the other end of its channel.
 struct Device {
@@ -142,9 +142,15 @@ impl Device {
     }
 }
 
+/// Where a device's browser is unlocked, as every device's shell reads it
+/// (`tests/fixtures/device_unlock.json`).
+fn unlock_at() -> &'static Value {
+    &vectors("device_unlock").section("exchange")["http"]["unlock_complete"]
+}
+
 /// What a device's browser posts to be unlocked.
 fn completes(ticket: &str) -> Ask {
-    Ask::verb("POST", "/auth/device/complete")
+    Ask::verb("POST", text(&unlock_at()["post"]))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(format!("ticket={ticket}"))
 }
@@ -170,12 +176,28 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     // The page the device's shell sends its browser to is the kernel's own,
     // and the ticket is posted from it.
     let page = house.asks(Ingress::Loopback, Ask::get("/")).await;
-    let lands = Ask::get("/auth/device/complete");
+    let lands = Ask::get(text(&unlock_at()["get"]));
     assert_eq!(house.asks(Ingress::Loopback, lands).await, page);
+    // The page a device reads its CYFR's directory from names it where the
+    // device looks (`tests/fixtures/login_directory.json`).
+    let directory = vectors("login_directory");
+    let login = Ask::get(text(directory.section("path")));
+    let login = house.asks(Ingress::Loopback, login).await;
+    let named = format!(r#"{}="{ACCOUNTS}""#, text(directory.section("attribute")));
+    assert!(login.text().contains(&named), "{}", login.text());
+
     let ticket = device.ticket().await;
+    // A form holds the fields the vectors name, and no other.
+    let fields: Vec<&str> = unlock_at()["form"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(fields, sanctum::device::unlock::COMPLETE_FORM);
     for (unread, why) in [
         (
-            Ask::post("/auth/device/complete", &json!({ "ticket": ticket })),
+            Ask::post(text(&unlock_at()["post"]), &json!({ "ticket": ticket })),
             "body_unreadable",
         ),
         (completes(&format!("{ticket}&next=%2F")), "form_unreadable"),

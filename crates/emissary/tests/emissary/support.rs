@@ -6,7 +6,7 @@
 //! else's Aqua in it. And whatever is outside, over connections in memory.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -105,16 +105,23 @@ pub struct Stop;
 pub struct Events;
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct SendArgs {
+    /// The thread it is said in, which a caller may leave to its home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadRef>,
     pub body: String,
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct OfThread {
     pub thread: ThreadRef,
 }
+
+// Arguments are an object, as every operation's are.
+prima::object_only!(SendArgs);
+prima::object_only!(OfThread);
 
 macro_rules! unbounded {
     ($($args:ty),+) => {$(
@@ -279,7 +286,17 @@ struct Parted {
     compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     thread: Arc<Thread>,
+    /// Whether what the Gate lets through to nobody's handler is refused
+    /// there, where it otherwise fails the test.
+    reached: AtomicBool,
 }
+
+/// What a call nobody answers is refused with once the Gate let it through.
+const REACHED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("nobody_answers"),
+    "No test answers this.",
+);
 
 type Answered<T> = BoxFuture<'static, Result<T, Refusal>>;
 
@@ -293,11 +310,14 @@ macro_rules! unanswered {
         /// The same of streams.
         pub const STREAMS: &[&str] = &[$($stream_name),+];
 
-        async fn refuses(gate: &Gate, call: Dispatch) -> Outcome {
+        async fn refuses(gate: &Gate, call: Dispatch, reached: bool) -> Outcome {
             let Dispatch { caller, name, raw } = call;
             match name.as_str() {
                 $($op_name => {
-                    let first = |_: Admitted<$op>| -> Answered<_> { panic!("{} is let in", $op_name) };
+                    let first = move |_: Admitted<$op>| -> Answered<_> {
+                        assert!(reached, "{} is let in", $op_name);
+                        Box::pin(async { Err(REACHED) })
+                    };
                     gate.answer::<$op>(&caller, raw, first, unrepeatable).await
                 })+
                 other => panic!("no test calls {other}"),
@@ -358,7 +378,8 @@ impl Handlers for Roster {
         Box::pin(async move {
             let gate = of.sanctum.gate();
             if OPERATIONS.contains(&call.name.as_str()) {
-                return refuses(gate, call).await;
+                let reached = of.reached.load(Ordering::Relaxed);
+                return refuses(gate, call, reached).await;
             }
             let Dispatch { caller, name, raw } = call;
             macro_rules! answers {
@@ -586,6 +607,7 @@ impl House {
             compendium: compendium.clone(),
             opus: opus.clone(),
             thread: thread.clone(),
+            reached: AtomicBool::new(false),
         });
         roster.0.set(Arc::downgrade(&parted)).unwrap();
         let prism = prism();
@@ -716,14 +738,42 @@ impl House {
     /// Alice's browser, with her athanor filled.
     pub async fn alice(&self) -> String {
         let cookie = self.signs_in(&alice()).await;
+        self.filled(&cookie).await;
+        cookie
+    }
+
+    /// Waits until the athanor of whoever `cookie` is of holds what a home
+    /// ships.
+    async fn filled(&self, cookie: &str) {
         let filled = async {
             let args = json!({ "entry": WEATHER });
-            while self.calls(&cookie, "frame.open", &args).await.status != 200 {
+            while self.calls(cookie, "frame.open", &args).await.status != 200 {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
         };
         timeout(WITHIN, filled).await.expect("it is filled");
+    }
+
+    /// The browser of `account`, let in by an invitation of whoever `cookie`
+    /// is of, with its athanor filled.
+    pub async fn joins(&self, cookie: &str, account: &Account) -> String {
+        let code = self.invites(cookie).await;
+        let asked = self.page(Ask::post("/auth/invite", &json!({}))).await;
+        assert_eq!(asked.status, 200, "{asked:?}");
+        let asked = asked.json()["request"].as_str().unwrap().to_owned();
+        let invited = json!({ "signed": account.passkey_signs(&asked), "code": code });
+        let answer = self.page(Ask::post("/auth/invite", &invited)).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        let cookie = answer.header("set-cookie").unwrap();
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        self.filled(&cookie).await;
         cookie
+    }
+
+    /// From here on a call the Gate lets through to an operation no test
+    /// answers is refused by its handler, and fails no test.
+    pub fn reaches(&self) {
+        self._parted.reached.store(true, Ordering::Relaxed);
     }
 
     /// One call by HTTP from the page `cookie` is of.
@@ -1137,6 +1187,12 @@ impl Kernel {
     pub async fn hears_nothing(&mut self) {
         let next = timeout(Duration::from_millis(60), self.stream.read_u8());
         assert!(next.await.is_err(), "something was said");
+    }
+
+    /// That nothing more is said, whether the socket is open or not.
+    pub async fn says_no_more(&mut self) {
+        let next = timeout(Duration::from_millis(60), self.stream.read_u8());
+        assert!(!matches!(next.await, Ok(Ok(_))), "something was said");
     }
 
     /// Makes a call under a key of its own, and answers its `ret`.
