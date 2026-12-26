@@ -163,6 +163,30 @@ async fn what_cannot_be_masked_ends_the_session() {
     assert_eq!(shows(&mut screen).await, ended);
 }
 
+/// What a session writes is masked for as long as it goes on, and a person has
+/// so many of those masks at once. One more waits a while and is told so.
+#[tokio::test(start_paused = true)]
+async fn a_person_has_so_many_sessions_masked_at_once() {
+    let home = Home::showing().await;
+    let opens = async |masked: &str| {
+        let said = Answer::Masking;
+        let begun = Some((said, vec![masked.as_bytes().to_vec()]));
+        drop(home.custody.clone().stalls(begun));
+        let session = home.opens("shell").await.unwrap();
+        let mut screen = home.watches("shell", session, None).await.unwrap();
+        home.types("shell", session, "hello").await.unwrap();
+        shows(&mut screen).await
+    };
+    for _ in 0..8 {
+        assert_eq!(opens("masked").await, "masked");
+    }
+    let began = tokio::time::Instant::now();
+    let ended = "ended: Too many programs that use a credential are open. Close one first.";
+    assert_eq!(opens("masked").await, ended);
+    assert_eq!(began.elapsed(), Duration::from_secs(10));
+    assert_eq!(home.masks().len(), 8);
+}
+
 /// Two sessions of one version were shown a credential that is replaced
 /// since. What they were shown is forgotten with the last of them, and never
 /// what a session opened after them was, however late that is heard of.
