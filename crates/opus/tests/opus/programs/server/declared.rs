@@ -5,6 +5,8 @@
 //! defined: once it is another, nothing it said before is used, and it is
 //! asked again.
 
+use opus::testkit::locus::backends::{Code, Operation};
+
 use super::*;
 use crate::support::settles;
 
@@ -271,6 +273,17 @@ async fn a_yes_to_one_use_waits_for_the_program_to_take_it() {
     let done = home.uses_by(&turn, &declared).await.unwrap();
     assert!(done.get("returned").is_some(), "{done}");
     assert_eq!(uses(), 2);
-    assert_ne!(asked(home.uses_by(&turn, &declared).await), card);
+    let another = asked(home.uses_by(&turn, &declared).await);
+    assert_ne!(another, card);
     assert_eq!(uses(), 2);
+
+    // It ends in the very moment the use is handed to it, which used the yes
+    // by then and was not taken. The next start is given it.
+    settles(&home.sanctum, &home.who, another, "allow_once").await;
+    home.backends.passes(Operation::Send);
+    home.backends.refuses(Operation::Send, Code::LifetimeOver);
+    let done = home.uses_by(&turn, &declared).await.unwrap();
+    assert!(done.get("returned").is_some(), "{done}");
+    assert_eq!(uses(), 3);
+    asked(home.uses_by(&turn, &declared).await);
 }
