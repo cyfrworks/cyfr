@@ -18,23 +18,23 @@ use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::teller::{Answer, CredentialKind, Job, Placement};
-use prima::{Class, EntryId, Refusal, RunId, TurnId};
+use prima::{Class, EntryId, Refusal, RunId};
 use sanctum::testing::{Asked, FakeCustody, athanor_of};
 
 use crate::seed::release;
-use crate::support::{Home, entry, me};
+use crate::support::{Home, done, entry, me};
 
 /// An address of the Internet's own, so that no name is looked up.
-const AT: &str = "https://203.0.113.7:5000";
-const OF: &str = "/v2/alice/r/weather";
+pub const AT: &str = "https://203.0.113.7:5000";
+pub const OF: &str = "/v2/alice/r/weather";
 
-fn credential() -> EntryId {
+pub fn credential() -> EntryId {
     EntryId::mint(1, [7; 10])
 }
 
 /// A registry that holds manifests and blobs by what they hash to.
 #[derive(Clone, Default)]
-struct Shelf {
+pub struct Shelf {
     tags: HashMap<String, Digest>,
     held: HashMap<Digest, Vec<u8>>,
 }
@@ -64,7 +64,7 @@ impl Shelf {
     }
 
     /// Everything a pull of `tag` asks for, in its order.
-    fn pull(&self, custody: FakeCustody, tag: &str, more: &[Digest]) -> FakeCustody {
+    pub fn pull(&self, custody: FakeCustody, tag: &str, more: &[Digest]) -> FakeCustody {
         let image = self.tag(tag);
         let mut script = custody.answers(Ok(head(200, &[("Docker-Content-Digest", &image)])));
         let held = &self.held[&image];
@@ -79,7 +79,7 @@ impl Shelf {
     }
 
     /// The parts of the image `tag` names, in the order a pull reads them.
-    fn parts(&self, tag: &str) -> Vec<Digest> {
+    pub fn parts(&self, tag: &str) -> Vec<Digest> {
         let image: serde_json::Value = serde_json::from_slice(&self.held[&self.tag(tag)]).unwrap();
         let digest =
             |of: &serde_json::Value| Digest::parse(of["digest"].as_str().unwrap()).unwrap();
@@ -96,7 +96,7 @@ impl Shelf {
     }
 }
 
-fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
+pub fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
     let header =
         |(name, value): &(&str, &dyn std::fmt::Display)| ((*name).to_owned(), value.to_string());
     Answer::Head {
@@ -171,7 +171,7 @@ async fn author(custody: &FakeCustody) -> Home {
         into: entry("r:alice.weather"),
     };
     let call = home.admit::<compendium::ops::EntryFork>(args).await;
-    home.compendium.entries().fork(call).await.unwrap();
+    done(home.compendium.entries().fork(call).await.unwrap());
     home
 }
 
@@ -233,7 +233,7 @@ async fn what_changed_since_it_was_shown_is_not_published() {
         entry: entry("r:alice.weather"),
     };
     let call = home.admit::<compendium::ops::EntryRemove>(args).await;
-    home.compendium.entries().remove(call).await.unwrap();
+    done(home.compendium.entries().remove(call).await.unwrap());
     let root = release("another", "other", "1.0.0", "");
     let shipped = compendium::Shipped::read(&root, &entry("r:local.other:1.0.0")).unwrap();
     home.fill(athanor_of(me()), &[shipped]).await.unwrap();
@@ -242,7 +242,7 @@ async fn what_changed_since_it_was_shown_is_not_published() {
         into: entry("r:alice.weather"),
     };
     let call = home.admit::<compendium::ops::EntryFork>(args).await;
-    home.compendium.entries().fork(call).await.unwrap();
+    done(home.compendium.entries().fork(call).await.unwrap());
     let came = publishes(&home, says(Some(digest))).await;
     assert_eq!(reason(came), "release_changed");
     assert!(custody.asked().is_empty(), "nothing left the home");
@@ -287,7 +287,7 @@ async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
 }
 
 /// Answers a push of `parts` new blobs and the manifest under its tag.
-fn takes(custody: FakeCustody, parts: usize) -> FakeCustody {
+pub fn takes(custody: FakeCustody, parts: usize) -> FakeCustody {
     let blobs = (0..parts).fold(custody, |custody, _| {
         custody
             .answers(Ok(head(404, &[])))
@@ -301,7 +301,7 @@ fn takes(custody: FakeCustody, parts: usize) -> FakeCustody {
 }
 
 /// What `r:alice.weather:1.0.0` is once it is published, unsigned.
-async fn published() -> (Shelf, String) {
+pub async fn published() -> (Shelf, String) {
     let custody = takes(FakeCustody::default().answers(Ok(head(404, &[]))), 4);
     let home = author(&custody).await;
     settle(&home, Vec::new()).await;
@@ -535,7 +535,7 @@ async fn a_version_that_is_stored_is_never_another_ones() {
         into: entry("r:alice.weather"),
     };
     let call = other.admit::<compendium::ops::EntryFork>(args).await;
-    other.compendium.entries().fork(call).await.unwrap();
+    done(other.compendium.entries().fork(call).await.unwrap());
     let refused = pull(&other, "r:alice.weather:1.0.0")
         .await
         .map(drop)
@@ -607,7 +607,10 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
         let home = Home::with(FakeBuilds::default(), &custody);
         settle(&home, signed_by(seed)).await;
         let pulled = pull(&home, "r:alice.weather:1.0.0").await;
-        pulled.map(|EntryPullAnswer::Pulled { signed, .. }| signed)
+        pulled.map(|answer| match answer {
+            EntryPullAnswer::Pulled { signed, .. } => signed,
+            EntryPullAnswer::Asked { card } => panic!("{card} is asked"),
+        })
     };
     assert_eq!(pulls(7, Some(&list)).await, Ok(true));
     let reason = |refused: Result<bool, Refusal>| refused.unwrap_err().reason.as_str().to_owned();
@@ -641,7 +644,7 @@ async fn a_tincture_is_published_and_pulled_with_what_a_frame_is_served() {
         into: entry("t:alice.sky"),
     };
     let call = home.admit::<compendium::ops::EntryFork>(args).await;
-    home.compendium.entries().fork(call).await.unwrap();
+    done(home.compendium.entries().fork(call).await.unwrap());
     settle(&home, Vec::new()).await;
     publish(&home, "t:alice.sky:0.5.0", true, None)
         .await
@@ -660,34 +663,20 @@ async fn a_tincture_is_published_and_pulled_with_what_a_frame_is_served() {
 }
 
 #[tokio::test]
-async fn a_run_and_a_turn_are_handed_no_registrys_credential() {
+async fn a_run_is_handed_no_registrys_credential() {
     let custody = FakeCustody::default();
     let home = Home::with(FakeBuilds::default(), &custody);
     settle(&home, Vec::new()).await;
-    let first = prima::Generation::FIRST;
-    // Neither is offered the operation at all.
-    for caller in [
-        sanctum::Caller::Run(sanctum::RunClaim::new(
-            RunId::mint(1, [1; 10]),
-            first,
-            me(),
-            None,
-        )),
-        sanctum::Caller::Turn(sanctum::TurnClaim::new(
-            TurnId::mint(1, [1; 10]),
-            first,
-            me(),
-            None,
-        )),
-    ] {
-        let args = EntryPullArgs {
-            entry: entry("r:alice.weather:1.0.0"),
-            registry: None,
-        };
-        let raw = sanctum::RawCall::of(&args).unwrap();
-        let refused = home.sanctum.gate().admit::<EntryPull>(&caller, raw).await;
-        assert_eq!(refused.map(drop).unwrap_err().class(), Class::NotFound);
-    }
+    // It is not offered the operation at all.
+    let (run, first) = (RunId::mint(1, [1; 10]), prima::Generation::FIRST);
+    let caller = sanctum::Caller::Run(sanctum::RunClaim::new(run, first, me(), None));
+    let args = EntryPullArgs {
+        entry: entry("r:alice.weather:1.0.0"),
+        registry: None,
+    };
+    let raw = sanctum::RawCall::of(&args).unwrap();
+    let refused = home.sanctum.gate().admit::<EntryPull>(&caller, raw).await;
+    assert_eq!(refused.map(drop).unwrap_err().class(), Class::NotFound);
     assert!(custody.asked().is_empty());
 }
 

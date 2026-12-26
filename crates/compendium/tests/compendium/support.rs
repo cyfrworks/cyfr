@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A home whose Gate lets everyone of `people()` do what they ask, and what
-//! another domain hears of what Compendium did there.
+//! A home whose Gate lets everyone of `people()` do what they ask, or decides
+//! by its own rows, and what another domain hears of what Compendium did
+//! there.
 
 use std::sync::{Arc, Mutex};
 
@@ -12,21 +13,31 @@ use arca::{
 };
 use compendium::ops::source::Content;
 use compendium::ops::{
-    EntryActivate, EntryActivateArgs, EntryHandlers, SourceHandlers, SourceWrite,
-    SourceWriteAnswer, SourceWriteArgs,
+    EntryActivate, EntryActivateAnswer, EntryActivateArgs, EntryHandlers, SourceHandlers,
+    SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
-use compendium::{BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped};
+use compendium::{
+    Acted, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped,
+};
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
-    AllowGate, FakeCustody, Inline, NoQuota, Parts, athanor_of, people, person,
+    AllowGate, FakeCustody, Inline, LiveGate, NoQuota, Parts, athanor_of, people, person,
 };
 use sanctum::{Admitted, Caller, RawCall, Sanctum};
 use serde::Serialize;
 
 pub fn entry(text: &str) -> EntryRef {
     EntryRef::parse(text).unwrap()
+}
+
+/// What was done for somebody whom nobody asks.
+pub fn done<T>(acted: Acted<T>) -> T {
+    match acted {
+        Acted::Done(done) => done,
+        Acted::Asked(card) => panic!("{card} is asked"),
+    }
 }
 
 /// Whoever asks, unless a test says otherwise.
@@ -56,7 +67,7 @@ impl Home {
     /// What a home is made of, for a test that changes some of it.
     pub fn parts() -> Parts {
         Parts {
-            catalog: compendium::ops::declare(prima::Catalog::default()),
+            catalog: compendium::ops::declare(Parts::default().catalog),
             entries: Arc::new(Facts),
             fences: Arc::new(Fences),
             ..Parts::default()
@@ -64,13 +75,27 @@ impl Home {
     }
 
     pub fn of(builds: Arc<dyn BuildRunner>, parts: Parts) -> Self {
+        Self::judged(builds, parts, |parts| AllowGate::default().sanctum(parts))
+    }
+
+    /// The same, whose Gate decides by its own rows, where they hold nobody
+    /// until a test says so.
+    pub fn live(builds: Arc<dyn BuildRunner>, parts: Parts) -> Self {
+        Self::judged(builds, parts, |parts| LiveGate.sanctum(parts))
+    }
+
+    fn judged(
+        builds: Arc<dyn BuildRunner>,
+        parts: Parts,
+        sanctum: impl FnOnce(Parts) -> Sanctum,
+    ) -> Self {
         let tasks = Arc::new(Inline::default());
         let parts = Parts {
             tasks: tasks.clone(),
             ..parts
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
-        let sanctum = Arc::new(AllowGate::default().sanctum(parts));
+        let sanctum = Arc::new(sanctum(parts));
         let quota = Arc::new(NoQuota);
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         Self {
@@ -129,8 +154,10 @@ impl Home {
         };
         let call = self.admit::<EntryActivate>(args).await;
         let answer = EntryHandlers::activate(&*self.compendium, call).await?;
-        let compendium::ops::EntryActivateAnswer::Activated { revision, .. } = answer;
-        Ok(revision)
+        match answer {
+            EntryActivateAnswer::Activated { revision, .. } => Ok(revision),
+            EntryActivateAnswer::Asked { card } => panic!("{card} is asked"),
+        }
     }
 
     /// Writes text files of a source, the first at the revision `at`, and

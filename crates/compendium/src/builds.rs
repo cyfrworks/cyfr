@@ -28,22 +28,24 @@ use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
     ScopeId, StandingId,
 };
+use sanctum::asking::{About, Leave};
 use sanctum::{Admitted, Execution, Repeat};
 
+use crate::asking::{Acted, about, fact, written};
 use crate::bundle::{Bounds, Files, is_path};
 use crate::component::WIT_BOUNDS;
 use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ops::BuildCompile;
 use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
-use crate::sources::{self, Sources, TREE_BOUNDS};
+use crate::sources::{self, Sources, TREE_BOUNDS, Tree};
 use crate::tables::{
     ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
     ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
     SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, served, wit_files};
-use crate::{Core, lock};
+use crate::{Core, Put, lock};
 
 /// The most of a build's outputs (`tests/fixtures/locus_builds.json`).
 const OUTPUT_BOUNDS: Bounds = Bounds {
@@ -426,41 +428,59 @@ fn forget_ended(rows: &impl ScopedTx, entry: &EntryRef, keep: usize) -> Result<(
     Ok(())
 }
 
-/// Deletes every build of an entry that is removed, unless any of them still
-/// runs: the version it makes would bring the entry back.
+/// Fails while a build of `entry` still runs: the version it makes would
+/// bring back an entry that is removed.
+pub(crate) fn none_runs(
+    tx: &WriteTx<'_>,
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<(), Refusal> {
+    let (open, _) = unended(tx, rows)?;
+    let of_it = |row: &BuildRow| row.view.entry.unversioned() == *entry;
+    (!open.iter().any(of_it))
+        .then_some(())
+        .ok_or(STILL_BUILDING)
+}
+
+/// Deletes every build of an entry that is removed, of which `none_runs`.
 pub(crate) fn forget(
     tx: &WriteTx<'_>,
     rows: &impl ScopedTx,
     entry: &EntryRef,
 ) -> Result<(), Refusal> {
-    let open = open(tx, rows)?;
-    if open
-        .iter()
-        .any(|row| row.view.entry.unversioned() == *entry)
-    {
-        return Err(STILL_BUILDING);
-    }
+    end_lapsed(tx, rows)?;
     forget_ended(rows, entry, 0)
 }
 
-/// The builds of `rows` that have not ended. One whose order lapsed is run by
-/// nobody: its person was let in no more, and it ends here, now that they are
-/// again.
-fn open(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<Vec<BuildRow>, Refusal> {
+/// The builds of `rows` that have not ended: those somebody runs, and those
+/// whose order lapsed, which nobody does.
+fn unended(
+    tx: &WriteTx<'_>,
+    rows: &impl ScopedRead,
+) -> Result<(Vec<BuildRow>, Vec<BuildRow>), Refusal> {
     let home = tx.home::<CompendiumTables>();
     let found: Vec<Unplaced> = rows.many(OPEN_BUILDS, ())?;
-    let mut open = Vec::new();
+    let (mut open, mut lapsed) = (Vec::new(), Vec::new());
     for Unplaced(row, _) in found {
         let build = row.view.build.to_string();
         let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&build))])?;
-        if order.is_some_and(|order| !order.lapsed) {
-            open.push(row);
-        } else {
-            abandon(rows, &row)?;
-            home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
-        }
+        let runs = order.is_some_and(|order| !order.lapsed);
+        if runs { &mut open } else { &mut lapsed }.push(row);
     }
-    Ok(open)
+    Ok((open, lapsed))
+}
+
+/// Ends the builds of `rows` whose order lapsed: their person was let in no
+/// more, and is again.
+fn end_lapsed(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
+    let (_, lapsed) = unended(tx, rows)?;
+    for row in lapsed {
+        abandon(rows, &row)?;
+        let build = row.view.build.to_string();
+        let home = tx.home::<CompendiumTables>();
+        home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
+    }
+    Ok(())
 }
 
 /// Ends a build that nobody has the right to any more. Whoever waits for it
@@ -560,7 +580,7 @@ impl Order {
     /// the rows of its own person: they may be here still though the key they
     /// ordered it by is not. Nothing it made is kept. Where they are not
     /// either, the order stays, lapsed, for the first who finds them let in
-    /// again: the next opening, or `open`.
+    /// again: the next opening, or `end_lapsed`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
         let theirs = Self {
             standing: None,
@@ -630,15 +650,15 @@ impl Builds {
 
     /// Orders a build of an entry's source as it stands, and answers before
     /// it runs.
-    pub async fn compile(&self, op: Admitted<BuildCompile>) -> Result<BuildView, Refusal> {
-        let op = Arc::new(op);
+    pub async fn compile(&self, op: Admitted<BuildCompile>) -> Result<Acted<BuildView>, Refusal> {
+        let (op, core) = (Arc::new(op), self.core.clone());
         let entry = op.args().entry.clone();
         if entry.version().is_some() {
             return Err(VERSIONED);
         }
         let named = op.args().libraries.clone().unwrap_or_default();
         let read = self.core.store().read({
-            let (op, core, entry) = (op.clone(), self.core.clone(), entry.clone());
+            let (op, core, entry) = (op.clone(), core.clone(), entry.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let libraries = libraries(&core, &rows, &named)?;
@@ -647,13 +667,18 @@ impl Builds {
         });
         let (tree, libraries) = read.await?;
         let files = Sources::files(&self.core, &tree.files).await?;
-        let planned = plan(&entry, &files)?;
+        let plan = plan(&entry, &files)?;
         if entry.kind != EntryKind::Reagent && !libraries.is_empty() {
             return Err(LIBRARY_INVALID);
         }
+        let scope = tree.files.scope;
         let copy = crate::bundle::write(&files);
-        let payer = sources::payer(tree.files.scope)?;
-        let copy = self.core.stage(tree.files.scope, payer, copy).await?;
+        let copy = core.stage(scope, sources::payer(scope)?, copy).await?;
+        let planned = Planned {
+            plan,
+            tree,
+            libraries,
+        };
         let build = RunId::mint(self.core.store().now().0, random()?);
         let order = Order {
             build,
@@ -664,39 +689,29 @@ impl Builds {
         };
         let view = BuildView {
             build,
-            entry: planned.manifest.entry.clone(),
+            entry: planned.plan.entry().clone(),
             state: BuildState::Queued,
         };
-        let ordered = view.clone();
         let queued = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            // What is built is the source its person reads as they order it.
-            if sources::needed(&rows, &entry)?.revision != tree.revision {
-                return Err(SOURCE_CHANGED);
+            planned.stands(tx, &rows)?;
+            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, planned.about()?)? {
+                return Ok(Acted::Asked(card));
             }
-            if rows::find(&rows, &ordered.entry)?.is_some() {
-                return Err(VERSION_STORED);
-            }
-            if open(tx, &rows)?.len() >= MAX_OPEN {
-                return Err(TOO_MANY);
-            }
-            queue(
-                &rows,
-                tx,
-                &order,
-                &ordered,
-                &op,
-                (&planned, &tree),
-                &libraries,
-                copy,
-            )
+            end_lapsed(tx, &rows)?;
+            queue(&rows, tx, &order, &op, &planned, copy)?;
+            Ok::<_, Refusal>(Acted::Done(view))
         });
-        queued.await?;
-        carry(&self.core, build);
-        Ok(view)
+        let queued = queued.await?;
+        if let Acted::Done(_) = queued {
+            carry(&self.core, build);
+        }
+        Ok(queued)
     }
 
-    /// Where the build that the same call ordered before stands now.
+    /// Where the build that the same call ordered before stands now. One
+    /// that had its person asked ordered none, and cannot be answered again:
+    /// it is made anew, under another key, once they said yes.
     pub(crate) fn ordered(
         rows: &impl ScopedRead,
         call: &Repeat<BuildCompile>,
@@ -725,6 +740,43 @@ impl Builds {
     }
 }
 
+/// A build that is to be ordered, as its source and its libraries were read.
+struct Planned {
+    plan: Plan,
+    tree: Tree,
+    libraries: Vec<Embedded>,
+}
+
+impl Planned {
+    /// Fails where it cannot be ordered as `rows` have things now. What is
+    /// built is the source its person reads as they order it.
+    fn stands(&self, tx: &WriteTx<'_>, rows: &impl ScopedRead) -> Result<(), Refusal> {
+        let entry = self.plan.entry();
+        if sources::needed(rows, entry)? != self.tree {
+            return Err(SOURCE_CHANGED);
+        }
+        if rows::find(rows, entry)?.is_some() {
+            return Err(VERSION_STORED);
+        }
+        let (open, _) = unended(tx, rows)?;
+        (open.len() < MAX_OPEN).then_some(()).ok_or(TOO_MANY)
+    }
+
+    /// What a turn's person is asked before it is ordered.
+    fn about(&self) -> Result<About, Refusal> {
+        let (tree, makes) = (&self.tree, self.plan.entry());
+        let said = (makes, tree.revision.0, tree.files.digest, &self.libraries);
+        let version = makes.version().unwrap_or_default();
+        let mut facts = vec![
+            written("Makes version", version),
+            fact("Source", format!("At revision {}", tree.revision.0)),
+        ];
+        let library = |it: &Embedded| written("Built in", &it.entry);
+        facts.extend(self.libraries.iter().map(library));
+        about(makes, None, said, facts)
+    }
+}
+
 /// Finds each library in its caller's own rows.
 fn libraries(
     core: &Core,
@@ -748,41 +800,35 @@ fn libraries(
         .ok_or(LIBRARY_INVALID)
 }
 
-#[expect(clippy::too_many_arguments, reason = "one order, whole")]
 fn queue(
     rows: &impl ScopedTx,
     tx: &WriteTx<'_>,
     order: &Order,
-    view: &BuildView,
     op: &Admitted<BuildCompile>,
-    (planned, tree): (&Plan, &sources::Tree),
-    libraries: &[Embedded],
-    (staged, charge): (StagedBlob, Charge),
+    planned: &Planned,
+    (staged, charge): Put,
 ) -> Result<(), Refusal> {
-    let build = order.build.to_string();
-    let (name, holder) = (
-        view.entry.unversioned().to_string(),
-        sources_holder(order.build),
-    );
+    let (build, entry) = (order.build.to_string(), planned.plan.entry());
+    let (name, holder) = (entry.unversioned().to_string(), sources_holder(order.build));
     let (blob, generation) = (staged.blob(), number(order.generation.get())?);
     let digest = blob.digest.to_string();
-    let written = |value: serde_json::Result<String>| value.map_err(|_| CORRUPT);
-    let libraries = written(serde_json::to_string(libraries))?;
-    let by = written(serde_json::to_string(&op.actor()))?;
+    let as_text = |value: serde_json::Result<String>| value.map_err(|_| CORRUPT);
+    let libraries = as_text(serde_json::to_string(&planned.libraries))?;
+    let by = as_text(serde_json::to_string(&op.actor()))?;
     rows.run(
         ADD_BUILD,
         [
             ("build", Value::Text(&build)),
             ("entry", Value::Text(&name)),
+            ("version", Value::Text(entry.version().unwrap_or_default())),
             (
-                "version",
-                Value::Text(view.entry.version().unwrap_or_default()),
+                "source_revision",
+                Value::Integer(number(planned.tree.revision.0)?),
             ),
-            ("source_revision", Value::Integer(number(tree.revision.0)?)),
             ("sources_digest", Value::Text(&digest)),
             ("sources_holder", Value::Text(&holder.0)),
             ("sources_bytes", Value::Integer(number(blob.size)?)),
-            ("toolchain", Value::Text(planned.toolchain)),
+            ("toolchain", Value::Text(planned.plan.toolchain)),
             ("libraries", Value::Text(&libraries)),
             ("state", Value::Text("queued")),
             ("generation", Value::Integer(generation)),

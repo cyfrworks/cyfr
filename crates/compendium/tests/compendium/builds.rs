@@ -64,8 +64,16 @@ async fn compile(home: &Home, named: &str, libraries: &[&str]) -> Result<Build, 
         libraries: Some(libraries.iter().map(|it| entry(it)).collect()),
     };
     let call = home.admit::<BuildCompile>(args).await;
-    let BuildCompileAnswer::Build(build) = BuildHandlers::compile(&*home.compendium, call).await?;
-    Ok(build)
+    let answer = BuildHandlers::compile(&*home.compendium, call).await?;
+    Ok(ordered(answer))
+}
+
+/// The build that was ordered, by a person, whom nobody asks.
+fn ordered(answer: BuildCompileAnswer) -> Build {
+    match answer {
+        BuildCompileAnswer::Build(build) => build,
+        BuildCompileAnswer::Asked { card } => panic!("{card} is asked"),
+    }
 }
 
 /// What stands of the last build of an entry, and the versions there are.
@@ -226,11 +234,8 @@ async fn two_athanors_build_the_same_version_with_other_bytes() {
             libraries: None,
         };
         let call = home.admit_as::<BuildCompile>(&caller, args).await;
-        let ordered = BuildHandlers::compile(&*home.compendium, call)
-            .await
-            .unwrap();
-        let BuildCompileAnswer::Build(build) = ordered;
-        ids.push(build.build);
+        let answer = BuildHandlers::compile(&*home.compendium, call).await;
+        ids.push(ordered(answer.unwrap()).build);
         home.tasks.settle().await;
     }
     let mut stored = Vec::new();
@@ -420,8 +425,7 @@ async fn the_same_order_under_its_key_is_the_one_that_was_made() {
             |call| Box::pin(async move { BuildHandlers::compile_repeat(&*again, call).await }),
         );
         let answer = answer.await.unwrap();
-        let BuildCompileAnswer::Build(build) = serde_json::from_str(answer.get()).unwrap();
-        build
+        ordered(serde_json::from_str(answer.get()).unwrap())
     };
     let first = asks().await;
     home.tasks.settle().await;

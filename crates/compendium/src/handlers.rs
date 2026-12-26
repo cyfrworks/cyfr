@@ -13,6 +13,7 @@ use prima::{Class, FrameId, PersonId, Reason, Refusal, Revision, Seq, ThreadRef,
 use sanctum::{Admitted, CallKey, Event, FrameBinding, Grant, NewFrame, Repeat, Source};
 
 use crate::activation::Follows;
+use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::entries;
 use crate::events::{FRAME_STATE, LAYOUT};
@@ -342,12 +343,14 @@ impl EntryHandlers for Compendium {
 
     fn pull(&self, call: Admitted<EntryPull>) -> BoxFuture<'_, Result<EntryPullAnswer, Refusal>> {
         Box::pin(async move {
-            let pulled = self.entries().pull(call).await?;
-            Ok(EntryPullAnswer::Pulled {
-                digest: pulled.digest.to_string(),
-                entry: pulled.entry,
-                registry: pulled.registry,
-                signed: pulled.signed,
+            Ok(match self.entries().pull(call).await? {
+                Acted::Done(pulled) => EntryPullAnswer::Pulled {
+                    digest: pulled.digest.to_string(),
+                    entry: pulled.entry,
+                    registry: pulled.registry,
+                    signed: pulled.signed,
+                },
+                Acted::Asked(card) => EntryPullAnswer::Asked { card },
             })
         })
     }
@@ -358,22 +361,23 @@ impl EntryHandlers for Compendium {
     ) -> BoxFuture<'_, Result<EntryPublishAnswer, Refusal>> {
         Box::pin(async move {
             Ok(match self.entries().publish(call).await? {
-                Published::Asked(asked) => EntryPublishAnswer::Unpublished {
-                    digest: asked.digest.to_string(),
-                    entry: asked.entry,
+                Acted::Done(Published::Not(would)) => EntryPublishAnswer::Unpublished {
+                    digest: would.digest.to_string(),
+                    entry: would.entry,
                     notice: PUBLIC.to_owned(),
-                    registry: asked.registry,
-                    to_sign: asked.to_sign,
+                    registry: would.registry,
+                    to_sign: would.to_sign,
                 },
-                Published::Done {
+                Acted::Done(Published::Done {
                     entry,
                     registry,
                     digest,
-                } => EntryPublishAnswer::Published {
+                }) => EntryPublishAnswer::Published {
                     digest: digest.to_string(),
                     entry,
                     registry,
                 },
+                Acted::Asked(card) => EntryPublishAnswer::Asked { card },
             })
         })
     }
@@ -383,10 +387,12 @@ impl EntryHandlers for Compendium {
         call: Admitted<EntryActivate>,
     ) -> BoxFuture<'_, Result<EntryActivateAnswer, Refusal>> {
         Box::pin(async move {
-            let activated = self.entries().activate(call).await?;
-            Ok(EntryActivateAnswer::Activated {
-                entry: activated.version.entry().clone(),
-                revision: activated.revision.0,
+            Ok(match self.entries().activate(call).await? {
+                Acted::Done(activated) => EntryActivateAnswer::Activated {
+                    entry: activated.version.entry().clone(),
+                    revision: activated.revision.0,
+                },
+                Acted::Asked(card) => EntryActivateAnswer::Asked { card },
             })
         })
     }
@@ -396,17 +402,21 @@ impl EntryHandlers for Compendium {
         call: Admitted<EntryRemove>,
     ) -> BoxFuture<'_, Result<EntryRemoveAnswer, Refusal>> {
         Box::pin(async move {
-            let entry = self.entries().remove(call).await?;
-            Ok(EntryRemoveAnswer::Removed { entry })
+            Ok(match self.entries().remove(call).await? {
+                Acted::Done(entry) => EntryRemoveAnswer::Removed { entry },
+                Acted::Asked(card) => EntryRemoveAnswer::Asked { card },
+            })
         })
     }
 
     fn fork(&self, call: Admitted<EntryFork>) -> BoxFuture<'_, Result<EntryForkAnswer, Refusal>> {
         Box::pin(async move {
-            let forked = self.entries().fork(call).await?;
-            Ok(EntryForkAnswer::Forked {
-                entry: forked.entry,
-                source: forked.source.map(|revision| revision.0),
+            Ok(match self.entries().fork(call).await? {
+                Acted::Done(forked) => EntryForkAnswer::Forked {
+                    entry: forked.entry,
+                    source: forked.source.map(|revision| revision.0),
+                },
+                Acted::Asked(card) => EntryForkAnswer::Asked { card },
             })
         })
     }
@@ -418,8 +428,10 @@ impl BuildHandlers for Compendium {
         call: Admitted<BuildCompile>,
     ) -> BoxFuture<'_, Result<BuildCompileAnswer, Refusal>> {
         Box::pin(async move {
-            let ordered = self.builds().compile(call).await?;
-            Ok(BuildCompileAnswer::Build(ordered.into()))
+            Ok(match self.builds().compile(call).await? {
+                Acted::Done(ordered) => BuildCompileAnswer::Build(ordered.into()),
+                Acted::Asked(card) => BuildCompileAnswer::Asked { card },
+            })
         })
     }
 
@@ -493,8 +505,13 @@ impl SourceHandlers for Compendium {
     ) -> BoxFuture<'_, Result<SourceWriteAnswer, Refusal>> {
         Box::pin(async move {
             Ok(match self.sources().write(call).await? {
-                SourceWritten::Written(at) => SourceWriteAnswer::Written { revision: at.0 },
-                SourceWritten::Changed(at) => SourceWriteAnswer::Changed { revision: at.0 },
+                Acted::Done(SourceWritten::Written(at)) => {
+                    SourceWriteAnswer::Written { revision: at.0 }
+                }
+                Acted::Done(SourceWritten::Changed(at)) => {
+                    SourceWriteAnswer::Changed { revision: at.0 }
+                }
+                Acted::Asked(card) => SourceWriteAnswer::Asked { card },
             })
         })
     }
