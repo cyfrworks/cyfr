@@ -265,9 +265,13 @@ impl EntryFacts for Tinctures {
     fn manifest(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        _entry: &EntryRef,
+        entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        Ok(None)
+        let held = [TINCTURE, REAGENT].map(|held| EntryRef::parse(held).unwrap());
+        let held = held
+            .iter()
+            .any(|held| held == entry || held.unversioned() == *entry);
+        Ok(held.then(manifest))
     }
 
     fn frame(
@@ -3019,7 +3023,7 @@ async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
 /// made, and what it is written down as is what an unknown name is.
 #[tokio::test]
 async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
-    use sanctum::ops::{KeyCreate, ShareCreate, VaultList};
+    use sanctum::ops::{KeyCreate, VaultAuthorize, VaultUpdate};
 
     let home = home();
     let me = home.alice().await;
@@ -3028,10 +3032,16 @@ async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
     let key = json!({ "label": "ci", "may": ["read"] });
     let refused = gate.admit::<KeyCreate>(&me, raw(key)).await;
     assert_eq!(why(refused.map(|_| unreachable!())), not_here);
-    let share = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
-    let refused = gate.admit::<ShareCreate>(&me, raw(share)).await;
+    let mut account = a_key("An account", "oauth", KEY, 1);
+    let account = account.as_object_mut().unwrap();
+    for left_out in ["kind", "disclosable", "sealed"] {
+        account.remove(left_out);
+    }
+    account.insert("provider".to_owned(), json!("example"));
+    let refused = gate.admit::<VaultAuthorize>(&me, raw(json!(account))).await;
     assert_eq!(why(refused.map(|_| unreachable!())), not_here);
-    let refused = gate.admit::<VaultList>(&me, raw(json!({}))).await;
+    let change = json!({ "entry": KEY, "name": "Another" });
+    let refused = gate.admit::<VaultUpdate>(&me, raw(change)).await;
     assert_eq!(why(refused.map(|_| unreachable!())), not_here);
     assert!(home.waiting(&me).await.is_empty());
     // One that is answered is asked for as it was.

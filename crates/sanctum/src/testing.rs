@@ -51,7 +51,7 @@ use crate::source::{Items, Source};
 use crate::standings::Ceiling;
 use crate::tables::Rows;
 
-use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
+use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
 
 mod account;
 mod cards;
@@ -63,6 +63,8 @@ mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, request};
+pub use shares::{lend, let_in, resident, seat, unseat};
+pub use vault::store;
 const REV: StandingRev = StandingRev(Revision(1));
 
 /// A home's people: an administrator and three others. Two of them are a
@@ -177,9 +179,10 @@ struct Taken {
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
     /// The standings a test has act, each for its person under its ceiling.
     standings: BTreeMap<StandingId, (PersonId, Ceiling)>,
-    /// The shares a test made, each with its owner and whom it is shared
-    /// with.
-    shares: BTreeMap<ShareId, (PersonId, BTreeSet<PersonId>)>,
+    /// The shares a test made.
+    shares: BTreeMap<ShareId, shares::Lent>,
+    /// The credentials a test keeps, each with its owner.
+    vault: BTreeMap<EntryId, (PersonId, VaultEntry)>,
 }
 
 impl Rights {
@@ -215,20 +218,6 @@ impl Rights {
     /// `standing` acts no more.
     pub fn end_standing(&self, standing: StandingId) {
         lock(&self.0).standings.remove(&standing);
-    }
-
-    /// Has `owner` share `share` with each of `with`: `Shares::enter` lets
-    /// them into the owner's athanor by it, and nobody else.
-    pub fn share(&self, share: ShareId, owner: PersonId, with: impl IntoIterator<Item = PersonId>) {
-        let mut taken = lock(&self.0);
-        taken
-            .shares
-            .insert(share, (owner, with.into_iter().collect()));
-    }
-
-    /// `share` is revoked.
-    pub fn end_share(&self, share: ShareId) {
-        lock(&self.0).shares.remove(&share);
     }
 
     fn opened(&self, person: PersonId, thread: Option<SharedThreadId>) -> Token {

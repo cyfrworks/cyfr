@@ -18,6 +18,8 @@ mod shared_thread;
 mod system;
 mod vault;
 
+#[cfg(feature = "testkit")]
+pub(crate) use share::audience_of;
 pub(crate) use vault::shown_too;
 
 /// The operations of each family that this home does not answer.

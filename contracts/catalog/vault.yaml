@@ -267,11 +267,17 @@ $defs:
     x-rust: prima::EntryId
     examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
   KeyId: { type: string, minLength: 1, maxLength: 64 }
-  # What a credential is for: a request a run sends, a chat's bot, or a
-  # registry that releases are pulled from.
-  CredentialKind: { type: string, enum: [api_key, chat, registry] }
+  # What a credential is for. A run's request is sent with a key, or with one
+  # field of a bundle that holds several. The others go with no run's
+  # request: this CYFR's client at a provider, which accounts are authorized
+  # with, the login of a registry that releases are pulled from, a chat's bot,
+  # and the secret that signs what a webhook or a chat platform delivers.
+  CredentialKind:
+    { type: string, enum: [api_key, bundle, oauth_client, registry, chat, signing] }
   Provider: { type: string, minLength: 1, maxLength: 80 }
-  EntryKind: { type: string, enum: [api_key, chat, registry, oauth] }
+  # The same, and an account its person signed in to at a provider.
+  EntryKind:
+    { type: string, enum: [api_key, bundle, oauth, oauth_client, registry, chat, signing] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
   # An entry in a list: where it goes by its hosts alone.

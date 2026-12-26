@@ -3,10 +3,13 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
+use std::fmt;
+
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::op::Effect;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
@@ -291,6 +294,42 @@ pub(crate) enum Subject {
     Entry(EntryId),
     Tincture(EntryRef),
     Reagent(EntryRef),
+}
+
+impl Subject {
+    /// What `text` names, or none where it is no name of anything that is
+    /// shared.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        if let Ok(entry) = EntryId::parse(text) {
+            return Some(Self::Entry(entry));
+        }
+        let entry = EntryRef::parse(text).ok()?;
+        Some(match entry.kind {
+            EntryKind::Tincture => Self::Tincture(entry),
+            EntryKind::Reagent => Self::Reagent(entry),
+        })
+    }
+
+    /// Whether what this names holds `other`: the very same thing, or the
+    /// tincture or the reagent that `other` is one version of.
+    pub(crate) fn holds(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Tincture(all), Self::Tincture(one))
+            | (Self::Reagent(all), Self::Reagent(one)) => {
+                all == one || (all.version().is_none() && *all == one.unversioned())
+            }
+            _ => self == other,
+        }
+    }
+}
+
+impl fmt::Display for Subject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Entry(entry) => entry.fmt(f),
+            Self::Tincture(entry) | Self::Reagent(entry) => entry.fmt(f),
+        }
+    }
 }
 
 /// Whom a share is with.

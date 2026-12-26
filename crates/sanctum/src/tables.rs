@@ -133,6 +133,7 @@ arca::statements! { SanctumTables;
 
     SHARE = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
     SHARES_OF = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
+    SHARES_TO = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE state = 'live' AND (audience_kind = 'everyone' OR audience = :person_id OR audience IN (SELECT shared_thread_id FROM sanctum_seats WHERE person_id = :person_id)) ORDER BY share_id";
     ADD_SHARE = insert sanctum_shares (share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at);
     SET_SHARE = update sanctum_shares set "audience_kind = :audience_kind, audience = :audience, cap_each = :cap_each, cap_all = :cap_all, state = :state" where "share_id = :share_id";
 
@@ -153,12 +154,15 @@ arca::statements! { SanctumTables;
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE answer_id = :answer_id";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
+    DROP_ANSWERS_BY_ENTRY = delete sanctum_answers where "entry = :entry";
+    DROP_ANSWERS_BY_SHARE = delete sanctum_answers where "share = :share";
     ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until);
 
     DISCLOSURES_TO = query "SELECT athanor_id, recipient, entry_id, revision, field, at FROM sanctum_disclosures WHERE recipient = :recipient ORDER BY entry_id, field";
     ADD_DISCLOSURE = insert sanctum_disclosures (athanor_id, recipient, entry_id, revision, field, at);
 
     FRAME = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE frame_id = :frame_id";
+    FRAMES_BY_SHARE = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE share = :share AND state = 'open' ORDER BY frame_id";
     ADD_FRAME = insert sanctum_frames (frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state);
     SET_FRAME = update sanctum_frames set "expires_at = :expires_at, state = :state" where "frame_id = :frame_id";
     END_FRAMES = update sanctum_frames set "state = 'ended'" where "session_id = :session_id";
@@ -1146,14 +1150,11 @@ impl Record for ShareRow {
             row,
             table: "sanctum_shares",
         };
-        let named = read.text("subject")?;
         let unread = |()| corrupt(read.table);
-        let subject = match read.text("subject_kind")? {
-            "entry" => Subject::Entry(EntryId::parse(named).map_err(|_| unread(()))?),
-            "tincture" => Subject::Tincture(EntryRef::parse(named).map_err(|_| unread(()))?),
-            "reagent" => Subject::Reagent(EntryRef::parse(named).map_err(|_| unread(()))?),
-            _ => return Err(unread(())),
-        };
+        let subject = read.parsed("subject", |text| Subject::parse(text).ok_or(()))?;
+        if read.text("subject_kind")? != subject_kind_word(&subject) {
+            return Err(unread(()));
+        }
         let with = read.maybe_text("audience")?;
         let audience = match (read.text("audience_kind")?, with) {
             ("person", Some(person)) => {
@@ -1178,12 +1179,15 @@ impl Record for ShareRow {
     }
 }
 
+const fn subject_kind_word(subject: &Subject) -> &'static str {
+    match subject {
+        Subject::Entry(_) => "entry",
+        Subject::Tincture(_) => "tincture",
+        Subject::Reagent(_) => "reagent",
+    }
+}
+
 fn share(row: &ShareRow) -> Binds {
-    let (subject_kind, subject) = match &row.subject {
-        Subject::Entry(entry) => ("entry", entry.to_string()),
-        Subject::Tincture(entry) => ("tincture", entry.to_string()),
-        Subject::Reagent(entry) => ("reagent", entry.to_string()),
-    };
     let (audience_kind, audience) = match row.audience {
         Audience::Person(person) => ("person", Some(person.to_string())),
         Audience::Thread(thread) => ("thread", Some(thread.to_string())),
@@ -1192,8 +1196,8 @@ fn share(row: &ShareRow) -> Binds {
     Binds(vec![
         ("share_id", text(row.id)),
         ("athanor_id", text(row.athanor)),
-        ("subject_kind", text(subject_kind)),
-        ("subject", text(subject)),
+        ("subject_kind", text(subject_kind_word(&row.subject))),
+        ("subject", text(&row.subject)),
         ("audience_kind", text(audience_kind)),
         ("audience", maybe(audience, text)),
         ("cap_each", maybe(row.cap_each, number)),
@@ -1478,6 +1482,12 @@ impl Rows<'_, '_> {
         self.many(SHARES_OF, Binds(vec![("athanor_id", text(athanor))]))
     }
 
+    /// Every live share whose audience `person` may be of: with them, with
+    /// everyone, or with a thread they have a seat in.
+    pub(crate) fn shares_to(&self, person: PersonId) -> Kept<Vec<ShareRow>> {
+        self.many(SHARES_TO, Binds(vec![("person_id", text(person))]))
+    }
+
     /// How often `person` used `share` on `day`.
     pub(crate) fn share_use(
         &self,
@@ -1577,6 +1587,11 @@ impl Rows<'_, '_> {
 
     pub(crate) fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>> {
         self.one(FRAME, Binds(vec![("frame_id", text(id))]))
+    }
+
+    /// The frames open on `share`, whoever's they are.
+    pub(crate) fn frames_by(&self, share: ShareId) -> Kept<Vec<FrameRow>> {
+        self.many(FRAMES_BY_SHARE, Binds(vec![("share", text(share))]))
     }
 
     pub(crate) fn decision_of(&self, person: PersonId, idem: &str) -> Kept<Option<DecisionRow>> {
@@ -1895,6 +1910,16 @@ impl RowsMut<'_, '_> {
 
     pub(crate) fn drop_answer(&self, row: &AnswerRow) -> Kept<()> {
         self.run(DROP_ANSWER, Binds(answer_key(row)))
+    }
+
+    /// Drops every answer that names the credential, whoever gave it.
+    pub(crate) fn drop_answers_by_entry(&self, entry: EntryId) -> Kept<()> {
+        self.run(DROP_ANSWERS_BY_ENTRY, Binds(vec![("entry", text(entry))]))
+    }
+
+    /// Drops every answer that names the share, whoever gave it.
+    pub(crate) fn drop_answers_by_share(&self, share: ShareId) -> Kept<()> {
+        self.run(DROP_ANSWERS_BY_SHARE, Binds(vec![("share", text(share))]))
     }
 
     pub(crate) fn add_frame(&self, row: &FrameRow) -> Kept<()> {
