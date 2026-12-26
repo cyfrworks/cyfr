@@ -15,7 +15,8 @@ use sanctum::Sanctum;
 use super::tree::{self, Held, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
-use crate::host::storage::{By, Found, Tree};
+use crate::core::storage::Act;
+use crate::host::storage::{By, Found, Room, Tree};
 use crate::rows;
 
 /// How many names one listing has. A run that lists a folder is told all of
@@ -81,15 +82,22 @@ impl Kept {
     }
 
     /// Has the file at `path` be `bytes`, in the place of the revision that
-    /// was `seen` or of whatever is there.
+    /// was `seen` or of whatever is there. They go where there is `room` for
+    /// them, and are charged anew where it was made for another size.
     async fn puts(
         &self,
         (by, own): (&By, AthanorId),
         path: &FilePath,
         seen: Option<u64>,
         (bytes, drew_on): (Vec<u8>, ScopeSet),
+        room: Room,
     ) -> Result<Wrote, Refusal> {
-        let (staged, path) = (tree::stage(&self.blobs, own, bytes).await?, path.clone());
+        let size = bytes.len() as u64;
+        let charge = match room.of(size) {
+            Some(charge) => charge,
+            None => tree::charge(&self.blobs, own, size).await?,
+        };
+        let (staged, path) = (tree::stage(&self.blobs, charge, bytes).await?, path.clone());
         self.acts(by, Lane::Normal, move |rows| {
             tree::write(rows, &path, seen, staged, &drew_on)
         })
@@ -134,19 +142,44 @@ impl Tree for Kept {
         })
     }
 
+    fn room<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        act: Act,
+        bytes: u64,
+    ) -> BoxFuture<'a, Result<Room, Refusal>> {
+        Box::pin(async move {
+            let path = file(path)?;
+            let looked = self.acts(by, Lane::Normal, move |rows| {
+                let there = tree::find(rows, &path)?;
+                if there.is_none() {
+                    tree::may_add(rows, &path)?;
+                }
+                Ok((athanor(rows)?, there.map_or(0, |file| file.size)))
+            });
+            let (own, there) = looked.await?;
+            let stays = if act == Act::Append { there } else { 0 };
+            let charge = tree::charge(&self.blobs, own, stays + bytes).await?;
+            Ok(Room::charged(charge))
+        })
+    }
+
     fn write<'a>(
         &'a self,
         by: &'a By,
         path: &'a str,
         contents: Vec<u8>,
         drew_on: &'a ScopeSet,
+        room: Room,
     ) -> BoxFuture<'a, Result<(), Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
             let own = self.acts(by, Lane::Normal, |rows| Ok(athanor(rows)?));
             let what = (contents, drew_on.clone());
             let own = own.await?;
-            self.puts((by, own), &path, None, what).await.map(drop)
+            let wrote = self.puts((by, own), &path, None, what, room);
+            wrote.await.map(drop)
         })
     }
 
@@ -156,6 +189,7 @@ impl Tree for Kept {
         path: &'a str,
         contents: Vec<u8>,
         drew_on: &'a ScopeSet,
+        mut room: Room,
     ) -> BoxFuture<'a, Result<(), Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
@@ -168,7 +202,8 @@ impl Tree for Kept {
                 let seen = there.as_ref().map_or(0, |file| file.revision);
                 let mut all = there.map(|file| file.drew_on).unwrap_or_default();
                 all.absorb(drew_on);
-                let wrote = self.puts((by, own), &path, Some(seen), (whole, all));
+                let held = std::mem::take(&mut room);
+                let wrote = self.puts((by, own), &path, Some(seen), (whole, all), held);
                 if matches!(wrote.await?, Wrote::Written(_)) {
                     return Ok(());
                 }

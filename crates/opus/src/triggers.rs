@@ -18,9 +18,12 @@ use arca::{
     AthanorGrant, AthanorTx, Change, Head, Lane, Query, Record, Row, ScopedRead, ScopedTx, Value,
     WriteTx,
 };
+use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId};
+use sanctum::asking::{About, Doing};
+use sanctum::cards::Fact;
 use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
@@ -407,6 +410,45 @@ pub(crate) fn stop_all(opus: &Opus, tx: &WriteTx<'_>, athanor: AthanorId) -> Res
         settle_anywhere(&opus.sanctum, tx, *run, &RunEnd::Stopped, Ending::HERE)?;
     }
     Ok(open.len() > STOPS)
+}
+
+/// What starts something, as a turn's person is asked whether to end it:
+/// what they call it by, what it starts, and never what that is given.
+pub(crate) struct Trigger<'a> {
+    pub(crate) id: StandingId,
+    /// What its operation names it by.
+    pub(crate) on: String,
+    pub(crate) called: &'a str,
+    pub(crate) starts: String,
+    /// All that its person set of it: set otherwise, it is asked about anew.
+    pub(crate) set: &'a [&'a str],
+}
+
+impl Trigger<'_> {
+    pub(crate) fn about(&self) -> Read<About> {
+        let set = serde_json::to_vec(&(self.id, self.set));
+        let fact = |label: &str, value: &str| Fact {
+            label: label.to_owned(),
+            value: value.to_owned(),
+            untrusted: true,
+        };
+        Ok(About {
+            digest: Digest::of(&set.map_err(|_| arca::StoreError::Internal)?),
+            what: Doing::Operation {
+                on: self.on.clone(),
+                registry: None,
+            },
+            facts: vec![fact("Called", self.called), fact("Starts", &self.starts)],
+        })
+    }
+}
+
+/// What `starts` names, as a card shows it.
+pub(crate) fn named(starts: &Starts) -> String {
+    match starts {
+        Starts::Reagent(reagent) => format!("{} of {}", reagent.function, reagent.entry),
+        Starts::Thread(note) => format!("A note in {}", note.thread),
+    }
 }
 
 /// Ends `id` for good: nobody finds it from this commit on, and it takes no

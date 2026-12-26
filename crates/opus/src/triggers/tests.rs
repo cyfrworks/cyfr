@@ -321,73 +321,8 @@ impl Home {
         unreachable!("nothing is owed without end")
     }
 
-    /// Has a schedule, a webhook or a feed of its person's, which starts
-    /// `starts`, by its rows alone: nobody signed for it, and a schedule and
-    /// a feed are due at once.
     async fn places(&self, kind: StandingKind, starts: serde_json::Value) -> StandingId {
-        let (sanctum, athanor) = (self.sanctum.clone(), self.athanor());
-        let placed = self.store().write(Lane::Normal, move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor);
-            let rows = tx.athanor(&grant);
-            let id = sanctum.standings().mint(tx, &grant, kind)?;
-            let (named, starts) = (id.to_string(), starts.to_string());
-            let (when, bound) = (every_minute().to_string(), bound().to_string());
-            let entry = if starts.contains(HTTP) {
-                Value::Text(HTTP)
-            } else {
-                Value::Null
-            };
-            let named = ("standing_id", Value::Text(&named));
-            let now = Some(rows.now().0);
-            match kind {
-                StandingKind::Schedule => {
-                    let row = [
-                        named,
-                        ("title", Value::Text("Fetch")),
-                        ("due", Value::Text(&when)),
-                        ("starts", Value::Text(&starts)),
-                        ("entry", entry),
-                        ("call_key", Value::Null),
-                        ("last_at", Value::Null),
-                        ("last_run", Value::Null),
-                    ];
-                    ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
-                    due_at(&rows, id, Kind::Schedule, now)?;
-                }
-                StandingKind::Feed => {
-                    let row = [
-                        named,
-                        ("name", Value::Text("many")),
-                        ("binding", Value::Text(&bound)),
-                        ("entry", Value::Text(HTTP)),
-                        ("version", Value::Text("r:local.http:2.0.4")),
-                        ("result", Value::Null),
-                        ("revision", Value::Null),
-                        ("result_at", Value::Null),
-                        ("last_at", Value::Null),
-                        ("last_run", Value::Null),
-                    ];
-                    ScopedTx::run(&rows, ADD_FEED, row)?;
-                    due_at(&rows, id, Kind::Feed, now)?;
-                }
-                _ => {
-                    let sent = r#"{"header":"x-signature","delivery":"x-id"}"#;
-                    let row = [
-                        named,
-                        ("slug", Value::Text("a-slug")),
-                        ("title", Value::Text("Pushes")),
-                        ("sent", Value::Text(sent)),
-                        ("starts", Value::Text(&starts)),
-                        ("entry", entry),
-                        ("call_key", Value::Null),
-                    ];
-                    ScopedTx::run(&rows, ADD_WEBHOOK, row)?;
-                    reached_at(&rows, id, "a-slug")?;
-                }
-            }
-            Ok::<_, Refusal>(id)
-        });
-        placed.await.unwrap()
+        places(&self.sanctum, self.athanor(), kind, starts).await
     }
 
     /// A webhook of its person's that starts a reagent.
@@ -415,12 +350,86 @@ impl Home {
     }
 }
 
-fn fetching() -> serde_json::Value {
+/// Has a schedule, a webhook or a feed of whoever's `athanor` it is, which
+/// starts `starts`, by its rows alone: nobody signed for it, and a schedule
+/// and a feed are due at once.
+pub(crate) async fn places(
+    sanctum: &Arc<Sanctum>,
+    athanor: AthanorId,
+    kind: StandingKind,
+    starts: serde_json::Value,
+) -> StandingId {
+    let of = sanctum.clone();
+    let placed = sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let rows = tx.athanor(&grant);
+        let id = of.standings().mint(tx, &grant, kind)?;
+        let (named, starts) = (id.to_string(), starts.to_string());
+        let (when, bound) = (every_minute().to_string(), bound().to_string());
+        let entry = if starts.contains(HTTP) {
+            Value::Text(HTTP)
+        } else {
+            Value::Null
+        };
+        let named = ("standing_id", Value::Text(&named));
+        let now = Some(rows.now().0);
+        match kind {
+            StandingKind::Schedule => {
+                let row = [
+                    named,
+                    ("title", Value::Text("Fetch")),
+                    ("due", Value::Text(&when)),
+                    ("starts", Value::Text(&starts)),
+                    ("entry", entry),
+                    ("call_key", Value::Null),
+                    ("last_at", Value::Null),
+                    ("last_run", Value::Null),
+                ];
+                ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
+                due_at(&rows, id, Kind::Schedule, now)?;
+            }
+            StandingKind::Feed => {
+                let row = [
+                    named,
+                    ("name", Value::Text("many")),
+                    ("binding", Value::Text(&bound)),
+                    ("entry", Value::Text(HTTP)),
+                    ("version", Value::Text("r:local.http:2.0.4")),
+                    ("result", Value::Null),
+                    ("revision", Value::Null),
+                    ("result_at", Value::Null),
+                    ("last_at", Value::Null),
+                    ("last_run", Value::Null),
+                ];
+                ScopedTx::run(&rows, ADD_FEED, row)?;
+                due_at(&rows, id, Kind::Feed, now)?;
+            }
+            _ => {
+                let sent = r#"{"header":"x-signature","delivery":"x-id"}"#;
+                let row = [
+                    named,
+                    ("slug", Value::Text("a-slug")),
+                    ("title", Value::Text("Pushes")),
+                    ("sent", Value::Text(sent)),
+                    ("starts", Value::Text(&starts)),
+                    ("entry", entry),
+                    ("call_key", Value::Null),
+                ];
+                ScopedTx::run(&rows, ADD_WEBHOOK, row)?;
+                reached_at(&rows, id, "a-slug")?;
+            }
+        }
+        Ok::<_, Refusal>(id)
+    });
+    placed.await.unwrap()
+}
+
+pub(crate) fn fetching() -> serde_json::Value {
     let input = json!({ "url": "https://example.com/" });
     json!({ "reagent": { "entry": HTTP, "function": "api#fetch", "input": input } })
 }
 
-fn noting() -> serde_json::Value {
+pub(crate) fn noting() -> serde_json::Value {
     json!({ "thread": { "thread": ThreadId::mint(1, [1; 10]), "note": "Good morning" } })
 }
 

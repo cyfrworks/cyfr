@@ -148,12 +148,10 @@ async fn a_file_that_is_in_its_place_is_not_put_there_again() {
     let offer = home.offers(&[("a.txt", TEN)]).await;
     let whose = home.left_once_taken(offer).await;
     let claimed = home.rows(home.recipient, move |rows| claim(rows, offer, 1, "gone"));
-    let Ok(Some(Claimed::Publish(own, receipt))) = claimed.await else {
+    let Ok(Some(Claimed::Publish(_, receipt))) = claimed.await else {
         panic!("it was not claimed");
     };
-    let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec())
-        .await
-        .unwrap();
+    let staged = home.stages(home.recipient, TEN).await;
     let published = home.rows(home.recipient, move |rows| {
         publish(rows, offer, &receipt, "gone", staged)
     });
@@ -208,9 +206,7 @@ async fn whoever_lost_their_claim_puts_nothing_anywhere_and_lets_nothing_go() {
     // It is the next one's to go on with, and nobody else's.
     assert_eq!(files.land(whose, offer).await, Err(NOT_YOURS));
 
-    let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec())
-        .await
-        .unwrap();
+    let staged = home.stages(home.recipient, TEN).await;
     let published = home.rows(home.recipient, move |rows| {
         publish(rows, offer, &receipt, "next", staged)
     });
@@ -256,11 +252,10 @@ async fn whoever_is_past_their_time_puts_nothing_anywhere_and_lets_nothing_go() 
         let claimed = home.rows(home.recipient, move |rows| claim(rows, offer, 1, by));
         claimed.await.unwrap().unwrap()
     };
-    let Claimed::Publish(own, receipt) = claims("slow").await else {
+    let Claimed::Publish(_, receipt) = claims("slow").await else {
         panic!("it is in no place yet");
     };
-    let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec()).await;
-    let staged = staged.unwrap();
+    let staged = home.stages(home.recipient, TEN).await;
     home.clock.advance_ms(CLAIM_MS - 1);
     let published = home.rows(home.recipient, move |rows| {
         publish(rows, offer, &receipt, "slow", staged)

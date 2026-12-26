@@ -12,6 +12,8 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("opus's `testkit` feature is for tests: a release build must not enable it");
 
+#[cfg(test)]
+mod asked;
 mod builds;
 mod core;
 mod entry;

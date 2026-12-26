@@ -6,6 +6,7 @@
 
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WallTime};
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId};
+use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,7 @@ use crate::tables::{
     ADD_SCHEDULE, FIRST_DUE, OpusTables, SCHEDULE, SCHEDULE_CALLED, SCHEDULE_STARTED, SCHEDULES,
     SET_SCHEDULE,
 };
-use crate::triggers::{self, Acts, First, Kind, Last, Named, keyed, text};
+use crate::triggers::{self, Acts, First, Kind, Last, Named, Trigger, keyed, text};
 
 /// Owed when a schedule that starts a note is due, in its athanor's scope.
 /// One that starts a reagent has its run in the commit that fires it.
@@ -81,6 +82,24 @@ impl Record for Schedule {
             next: triggers::number(row, "due_at")?,
             last: triggers::last(row)?,
         })
+    }
+}
+
+impl Schedule {
+    /// What a turn's person is asked before it is ended.
+    fn ending(&self) -> Result<About, arca::StoreError> {
+        let (when, starts) = (
+            triggers::written(&self.when)?,
+            triggers::written(&self.starts)?,
+        );
+        let trigger = Trigger {
+            id: self.id,
+            on: self.id.to_string(),
+            called: &self.title,
+            starts: triggers::named(&self.starts),
+            set: &[&self.title, &when, &starts],
+        };
+        trigger.about()
     }
 }
 
@@ -310,6 +329,7 @@ impl Schedules<'_> {
     }
 
     /// Ends a schedule for good, and stops what it started that still runs.
+    /// The person of a turn is asked first.
     pub(crate) async fn delete(
         &self,
         op: Admitted<ScheduleDelete>,
@@ -317,7 +337,11 @@ impl Schedules<'_> {
         let opus = self.opus.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, schedule) = (op.enter(tx)?, op.args().schedule);
-            find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
+            let found = find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
+            let about = found.ending()?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(ScheduleDeleteAnswer::Asked { card });
+            }
             triggers::end(&opus, tx, &grant, schedule)?;
             Ok(ScheduleDeleteAnswer::Deleted { schedule })
         });

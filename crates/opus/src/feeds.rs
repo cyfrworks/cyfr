@@ -16,6 +16,7 @@ use arca::{
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
 use prima::{Class, EntryRef, Reason, Refusal, RunId, Seq, StandingId};
+use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, Entered, Event, Grant, Source};
 
@@ -33,7 +34,7 @@ use crate::tables::{
     ADD_FEED, ADD_RESULT, CURSORS, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, GIVEN_UP,
     KEEP_RESULT, LAST_RESULT, OpusTables, RESULTS, SET_FEED,
 };
-use crate::triggers::{self, Acts, Count, Kind, Last, stored};
+use crate::triggers::{self, Acts, Count, Kind, Last, Trigger, stored};
 use crate::watch::{Look, watch};
 use crate::{Opus, rows};
 
@@ -87,6 +88,21 @@ impl Record for Feed {
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
             next: triggers::number(row, "due_at")?,
         })
+    }
+}
+
+impl Feed {
+    /// What a turn's person is asked before it is ended.
+    fn ending(&self) -> Result<About, arca::StoreError> {
+        let (binding, version) = (json::write(&self.binding.write()), self.version.to_string());
+        let trigger = Trigger {
+            id: self.id,
+            on: self.binding.name.clone(),
+            called: &self.binding.label,
+            starts: format!("{} of {version}", self.binding.function),
+            set: &[&binding, &version],
+        };
+        trigger.about()
     }
 }
 
@@ -358,6 +374,7 @@ impl Feeds<'_> {
     }
 
     /// Ends a feed for good, with what it last returned, and stops its run.
+    /// The person of a turn is asked first.
     pub(crate) async fn delete(
         &self,
         op: Admitted<FeedDelete>,
@@ -366,6 +383,10 @@ impl Feeds<'_> {
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, name) = (op.enter(tx)?, op.args().name.clone());
             let feed = named(&tx.athanor(&grant), &name)?.ok_or(NOT_FOUND)?;
+            let about = feed.ending()?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(FeedDeleteAnswer::Asked { card });
+            }
             triggers::end(&opus, tx, &grant, feed.id)?;
             Ok(FeedDeleteAnswer::Deleted { name })
         });

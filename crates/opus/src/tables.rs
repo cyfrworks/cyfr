@@ -361,6 +361,10 @@ arca::statements! { OpusTables;
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
     FILES_UNDER = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
+    // All of a folder, by what its files were written from: how many they are
+    // and what they come to, with the revision of each.
+    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.read_scopes
+        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.read_scopes";
     // A file that was accepted has its room before it is in its place.
     FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
         FROM own_opus_files f";

@@ -11,6 +11,7 @@ use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Va
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
+use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, PresentedMac, Repeat, Verified};
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,7 @@ use crate::tables::{
     ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, LAST_DELIVERY, OpusTables, SLUG, WEBHOOK, WEBHOOK_CALLED,
     WEBHOOKS,
 };
-use crate::triggers::{self, Acts, Count, Last, Named, keyed, stored, text};
+use crate::triggers::{self, Acts, Count, Last, Named, Trigger, keyed, stored, text};
 
 /// Owed when a delivery to a webhook that starts a note was taken, in its
 /// athanor's scope. One that starts a reagent has its run in the commit that
@@ -133,6 +134,21 @@ impl Record for Webhook {
             starts: triggers::parsed(row, "starts")?,
             is_reached: row.get("taken")? != Value::Null,
         })
+    }
+}
+
+impl Webhook {
+    /// What a turn's person is asked before it is ended. It is never changed,
+    /// so it is what it was made as.
+    fn ending(&self) -> Result<About, arca::StoreError> {
+        let trigger = Trigger {
+            id: self.id,
+            on: self.id.to_string(),
+            called: &self.title,
+            starts: triggers::named(&self.starts),
+            set: &[],
+        };
+        trigger.about()
     }
 }
 
@@ -569,6 +585,7 @@ impl Webhooks<'_> {
     }
 
     /// Ends a webhook for good, and stops what it started that still runs.
+    /// The person of a turn is asked first.
     pub(crate) async fn delete(
         &self,
         op: Admitted<WebhookDelete>,
@@ -576,7 +593,11 @@ impl Webhooks<'_> {
         let opus = self.opus.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, webhook) = (op.enter(tx)?, op.args().webhook);
-            find(&tx.athanor(&grant), webhook)?.ok_or(NOT_FOUND)?;
+            let found = find(&tx.athanor(&grant), webhook)?.ok_or(NOT_FOUND)?;
+            let about = found.ending()?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(WebhookDeleteAnswer::Asked { card });
+            }
             triggers::end(&opus, tx, &grant, webhook)?;
             Ok(WebhookDeleteAnswer::Deleted { webhook })
         });
