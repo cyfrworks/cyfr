@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{Lane, SecurityCap, Store, StoreError, Tx};
+use arca::{Lane, SecurityCap, Store, StoreError, Tx, WallTime};
 use prima::b64;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
@@ -24,7 +24,7 @@ use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
 use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, StandingId};
 use tokio::sync::Mutex as Turns;
 
-use crate::cards::{Allowed, Attachable, recipient};
+use crate::cards::{Allowed, Attachable, Disclosure, recipient};
 use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
 };
@@ -34,14 +34,14 @@ use crate::live::whose;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer};
 use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{self, NO_ENTRY, VAULT, Vault, VaultEntry};
+use crate::vault::{self, NO_ENTRY, NOT_NEXT, VAULT, Vault, VaultEntry};
 use crate::{Admitted, Core};
 
 /// How long a person has at their provider's page.
 const GRANT_MS: u64 = 600_000;
 
 /// How long before its end a token is renewed: as long as a request it was
-/// attached to may take to arrive.
+/// attached to may take to arrive, or a program it was shown to start.
 const RENEW_BEFORE_MS: u64 = 60_000;
 
 /// The home's own page that a provider sends a person back to.
@@ -291,6 +291,15 @@ fn client(rows: &Rows<'_, '_>, fits: impl Fn(&EntryRow) -> bool) -> Result<Entry
         }
     }
     Err(NO_CLIENT)
+}
+
+/// A credential as it is handed to the teller by this opening of the home.
+fn attachable(core: &Core, held: Held) -> Attachable {
+    Attachable {
+        generation: core.store.generation(),
+        binding: *held.binding,
+        envelope: held.envelope,
+    }
 }
 
 /// The envelope of `row` as it is now.
@@ -680,19 +689,28 @@ impl Vault {
         connected.await
     }
 
+    /// Whether a token that is good until `expires_at` has run out at `now`,
+    /// or is about to: `renewed` renews it.
+    pub fn runs_out(expires_at: Option<u64>, now: WallTime) -> bool {
+        expires_at.is_some_and(|at| at <= now.0.saturating_add(RENEW_BEFORE_MS))
+    }
+
     /// `allowed` with its account's token good for a while: whoever is about
-    /// to attach a credential takes it through here first. An account whose
-    /// token is about to run out is renewed, once however many ask, and what
-    /// it is renewed to is kept before it is used. Permission for anything
-    /// else comes back as it was. A provider that does not renew it leaves
-    /// the account as it was, and this says why.
+    /// to attach a credential, or to show one, takes it through here first.
+    /// An account whose token is about to run out is renewed, once however
+    /// many ask, and what it is renewed to is kept before it is used. Leave
+    /// to show one is of what there is by then, and that is written down as
+    /// shown before this answers it. Permission for anything else comes back
+    /// as it was. A provider that does not renew it leaves the account as it
+    /// was, and this says why.
     pub async fn renewed(
         &self,
         allowed: Allowed,
         addresses: &dyn Addresses,
     ) -> Result<Allowed, Refusal> {
         let core = &self.core;
-        let entry = match &allowed.credential {
+        let shown = allowed.disclosure.as_ref().map(|shown| shown.held());
+        let entry = match allowed.credential.as_deref().or(shown) {
             Some(held) if held.binding.kind == CredentialKind::Oauth => held.binding.entry,
             _ => return Ok(allowed),
         };
@@ -706,8 +724,7 @@ impl Vault {
                     let row = rows.entry(entry)?;
                     let row = row.filter(|row| row.live() && row.kind == CredentialKind::Oauth);
                     let row = row.ok_or(NO_ENTRY)?;
-                    let ends = |at: u64| at <= tx.now().0.saturating_add(RENEW_BEFORE_MS);
-                    let due = row.expires_at.is_some_and(ends);
+                    let due = Self::runs_out(row.expires_at, tx.now());
                     let current = held(&rows, &row)?;
                     Ok::<_, Refusal>((due.then_some(row.oauth).flatten(), current))
                 }
@@ -726,14 +743,41 @@ impl Vault {
             };
             current = self.keep_renewed(tokens(finished(came_to)?)?).await?;
         }
+        let Some(shown) = allowed.disclosure else {
+            let credential = Some(Box::new(attachable(core, current)));
+            return Ok(Allowed {
+                credential,
+                ..allowed
+            });
+        };
+        let disclosure = if shown.held().binding.revision == current.binding.revision {
+            shown
+        } else {
+            self.shows_renewed(*shown).await?
+        };
         Ok(Allowed {
-            credential: Some(Box::new(Attachable {
-                generation: core.store.generation(),
-                binding: *current.binding,
-                envelope: current.envelope,
-            })),
+            disclosure: Some(disclosure),
             ..allowed
         })
+    }
+
+    /// Leave to show what `shown` is of as it is now, written down beside what
+    /// was. What its person entered or authorized since is another credential,
+    /// which nobody gave leave to show.
+    async fn shows_renewed(&self, shown: Disclosure) -> Result<Box<Disclosure>, Refusal> {
+        let core = self.core.clone();
+        let written = self.core.store.write(Lane::Normal, move |tx| {
+            let rows = core.rows_mut(tx);
+            let was = &shown.held().binding;
+            let row = rows.entry(was.entry)?.filter(EntryRow::live);
+            let row = row.ok_or(NO_ENTRY)?;
+            if row.entered > was.revision {
+                return Err(NOT_NEXT);
+            }
+            let current = attachable(&core, held(&rows, &row)?);
+            Ok(Box::new(shown.renewed(&rows, current, tx.now().0)?))
+        });
+        written.await
     }
 
     /// Keeps an account's new tokens as its next revision, and answers them.

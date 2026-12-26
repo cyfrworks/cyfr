@@ -283,6 +283,18 @@ impl Disclosure {
         })
     }
 
+    /// The credential it is of.
+    pub(crate) fn held(&self) -> &Attachable {
+        &self.held
+    }
+
+    /// The same leave, of the same credential as it was renewed to `held`.
+    /// That is written down beside what was, which its reader may have been
+    /// shown before.
+    pub(crate) fn renewed(self, rows: &RowsMut<'_, '_>, held: Attachable, at: u64) -> Kept<Self> {
+        Self::recorded(rows, held, self.field, self.to, at)
+    }
+
     /// One a test's Gate allows, whose home keeps no rows.
     #[cfg(feature = "testkit")]
     pub(crate) fn unrecorded(held: Attachable, field: String, to: Reader) -> Self {

@@ -7,12 +7,15 @@
 
 use arca::{Access, AthanorGrant, WriteTx};
 use prima::op::Fresh;
-use prima::teller::{CredentialKind, SessionOwner};
+use prima::task::BoxFuture;
+use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusal};
 use prima::{Reason, ShareId};
 use sanctum::cards::{Allowed, Cards, Defined, Definition, EntryField, Program, ToolServer};
 use sanctum::ops::{DoorAllow, DoorHandlers};
-use sanctum::testing::{Shown, departs, disclosed, lets, lets_in, makes, neighbour, renews};
-use sanctum::{Reader, VaultEntry};
+use sanctum::testing::{
+    Shown, departs, disclosed, enters_anew, lets, lets_in, makes, neighbour, renews,
+};
+use sanctum::{Addresses, Reader, VaultEntry};
 
 use super::door::gives_back;
 use super::*;
@@ -979,4 +982,222 @@ async fn what_was_given_answers_no_line_and_no_line_gives_it() {
     };
     let refused = two.attaches(him, &other, Method::Post).await;
     assert_eq!(refused, Err(not_confirmed()));
+}
+
+/// Where the provider of the test's account is.
+struct There;
+
+impl Addresses for There {
+    fn pin<'a>(
+        &'a self,
+        _host: &'a str,
+        port: u16,
+    ) -> BoxFuture<'a, Result<std::net::SocketAddr, Refusal>> {
+        Box::pin(async move { Ok(([192, 0, 2, 1], port).into()) })
+    }
+}
+
+/// A program that is shown two fields of Bob's account, whose token runs out
+/// in a minute, and a key of his.
+struct Mailer {
+    two: Two,
+    program: Program,
+}
+
+const ACCOUNT: &str = "ent_01a09fee-045b-770b-b745-a62792bb87a8";
+const CLIENT: &str = "ent_01a09fee-045b-770b-b745-a62792bb87a9";
+
+impl Mailer {
+    async fn new() -> Self {
+        let two = Two::new().await;
+        let ends = two.home.sanctum.store().now().0 + 60_000;
+        let alice = person_of(&two.alice);
+        for (owner, kind, entry, name, disclosable, expires_at) in [
+            (
+                alice,
+                CredentialKind::OauthClient,
+                CLIENT,
+                "App",
+                false,
+                None,
+            ),
+            (
+                two.him(),
+                CredentialKind::Oauth,
+                ACCOUNT,
+                "Mail",
+                true,
+                Some(ends),
+            ),
+        ] {
+            let mut said = a_key(name, "api_key", entry, 1);
+            let entry = VaultEntry {
+                entry: id(entry),
+                revision: 1,
+                name: name.to_owned(),
+                destination: serde_json::from_value(said["destination"].take()).unwrap(),
+                disclosable,
+                live: true,
+                entered: 1,
+                expires_at,
+            };
+            testing::store(&two.home.sanctum, owner, kind, entry).await;
+        }
+        let field = |entry, field: &str| EntryField {
+            entry: id(entry),
+            field: field.to_owned(),
+        };
+        let program = Program {
+            environment: vec![
+                field(ACCOUNT, "access_token"),
+                field(KEY, "api_key"),
+                field(ACCOUNT, "account_id"),
+            ],
+            ..coder()
+        };
+        let defined = two.defines(&Definition::Program(program.clone())).await;
+        assert_eq!(defined, Ok(()));
+        Self { two, program }
+    }
+
+    /// Leave to show the program its environment.
+    async fn leaves(&self) -> Vec<Allowed> {
+        let (program, to) = (self.program.clone(), self.two.session());
+        let leaves = self.two.within(self.two.him(), move |tx, cards, me| {
+            cards.program_session(tx, me, &program, &to)
+        });
+        leaves.await.unwrap()
+    }
+
+    /// The revision of each credential the program may be shown now, if it
+    /// may.
+    async fn may(&self) -> Result<Vec<(u64, u64)>, Refusal> {
+        let program = self.program.clone();
+        let may = self.two.within(self.two.him(), move |tx, cards, me| {
+            cards.program_may(tx, me, &program)
+        });
+        let may = may.await?.into_iter();
+        Ok(may.map(|it| (it.revision, it.entered)).collect())
+    }
+
+    /// What `leaves` come to, each once its account is good for a while.
+    async fn renewed(&self, leaves: Vec<Allowed>) -> Result<Vec<Shown>, Refusal> {
+        let vault = self.two.home.sanctum.vault();
+        let mut shown = Vec::new();
+        for leave in leaves {
+            let renewed = vault.renewed(leave, &There).await?;
+            let (attached, of) = lets(renewed, Reader::Session(self.two.session()));
+            assert_eq!(attached, None);
+            shown.push(of.expect("it is leave to show something"));
+        }
+        Ok(shown)
+    }
+
+    /// What is written down that the program was shown.
+    async fn written(&self) -> Vec<Shown> {
+        let to = Reader::Session(self.two.session());
+        let mut written = disclosed(&self.two.home.sanctum, to).await;
+        written.sort();
+        written
+    }
+
+    /// The teller comes to `answer` as it is next asked.
+    fn tells(&self, answer: Answer) {
+        drop(self.two.home.teller.clone().answers(Ok(answer)));
+    }
+
+    fn renews(&self) {
+        self.tells(Answer::Granted {
+            envelope: Envelope("tokens 2".to_owned()),
+            expires_at: Some(self.two.home.sanctum.store().now().0 + 3_600_000),
+            scopes: None,
+        });
+    }
+}
+
+fn shown(entry: &str, revision: u64, field: &str) -> Shown {
+    (id(entry), revision, field.to_owned())
+}
+
+/// Whoever is about to be shown an account whose token is about to run out is
+/// shown what it is renewed to: once, however many fields of it there are, and
+/// written down by then. Nobody else's leave is touched.
+#[tokio::test]
+async fn an_account_is_renewed_before_it_is_shown_and_written_down_as_it_is_then() {
+    let mailer = Mailer::new().await;
+    let leaves = mailer.leaves().await;
+    let before = [
+        shown(ACCOUNT, 1, "access_token"),
+        shown(ACCOUNT, 1, "account_id"),
+        shown(KEY, 1, "api_key"),
+    ];
+    let mut written = mailer.written().await;
+    let mut expected = before.to_vec();
+    expected.sort();
+    assert_eq!(written, expected);
+    mailer.renews();
+    let of = mailer.renewed(leaves).await.unwrap();
+    let now = [
+        shown(ACCOUNT, 2, "access_token"),
+        shown(KEY, 1, "api_key"),
+        shown(ACCOUNT, 2, "account_id"),
+    ];
+    assert_eq!(of, now);
+    // The teller was asked for one renewal and nothing else.
+    assert_eq!(mailer.two.home.teller.asked().len(), 1);
+    // Its reader may have been shown the last one before.
+    expected.extend([now[0].clone(), now[2].clone()]);
+    expected.sort();
+    written = mailer.written().await;
+    assert_eq!(written, expected);
+    // The next leave is of what there is by now, and nothing is renewed.
+    let of = mailer.renewed(mailer.leaves().await).await.unwrap();
+    assert_eq!(of, now);
+    assert_eq!(mailer.written().await, expected);
+}
+
+/// Leave is for the credential there was: what its person authorized since is
+/// shown to nobody by it, and neither is one that ended or that its provider
+/// did not renew.
+#[tokio::test]
+async fn an_account_that_is_another_since_is_shown_by_no_leave_of_before() {
+    let mailer = Mailer::new().await;
+    let sanctum = mailer.two.home.sanctum.clone();
+    let before = mailer.leaves().await;
+    let written = mailer.written().await;
+    mailer.tells(Answer::Refused {
+        why: TellerRefusal::GrantRefused,
+        sent: true,
+    });
+    let refused = mailer.renewed(mailer.leaves().await).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "grant_refused");
+
+    enters_anew(&sanctum, id(ACCOUNT)).await;
+    mailer.renews();
+    let refused = mailer.renewed(before).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "revision_not_next");
+    assert_eq!(mailer.written().await, written);
+
+    let leaves = mailer.leaves().await;
+    answer(mailer.two.home.revoke(&mailer.two.bob, ACCOUNT).await);
+    let refused = mailer.renewed(leaves).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "credential_not_found");
+}
+
+/// Whether a program may be shown its environment is told of each credential
+/// as it stands: what the home renewed is the one there was, and what its
+/// person authorized is another. Asking writes nothing down.
+#[tokio::test]
+async fn what_a_program_may_be_shown_tells_a_renewed_account_from_another_one() {
+    let mailer = Mailer::new().await;
+    let sanctum = mailer.two.home.sanctum.clone();
+    assert_eq!(mailer.may().await, Ok(vec![(1, 1), (1, 1), (1, 1)]));
+    renews(&sanctum, id(ACCOUNT)).await;
+    assert_eq!(mailer.may().await, Ok(vec![(2, 1), (1, 1), (2, 1)]));
+    enters_anew(&sanctum, id(ACCOUNT)).await;
+    assert_eq!(mailer.may().await, Ok(vec![(3, 3), (1, 1), (3, 3)]));
+    assert_eq!(mailer.written().await, []);
+    // It is refused as leave to show it is.
+    enters_anew(&sanctum, id(KEY)).await;
+    assert_eq!(mailer.may().await, Err(not_confirmed()));
 }
