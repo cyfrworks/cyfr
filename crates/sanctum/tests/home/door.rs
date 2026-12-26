@@ -1133,7 +1133,12 @@ async fn a_slower_reading_of_the_same_log_makes_an_account_no_older() {
 
 /// The caller of a session `account` opens at `origin`, by `code` where it
 /// brings one.
-async fn comes_at(home: &Home, account: &Account, origin: &str, code: Option<String>) -> Caller {
+pub(super) async fn comes_at(
+    home: &Home,
+    account: &Account,
+    origin: &str,
+    code: Option<String>,
+) -> Caller {
     let people = home.sanctum.people();
     let asked = people.challenge(origin).await.unwrap();
     let answer = SignInAnswer {

@@ -27,7 +27,9 @@ use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
-use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage};
+use prima::{
+    AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage, StandingId,
+};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
@@ -42,7 +44,8 @@ use crate::live::whose;
 use crate::ports::DirectoryTransport;
 use crate::rates::{Client, Kind, Tried};
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, PersonRow, SessionRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, DeviceState, Door, Paused, PersonRow, SessionRow, StandingRow,
+    StandingState,
 };
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut};
@@ -517,7 +520,9 @@ pub(crate) fn keep(
     // One that came slower and says the same was not the last to be read.
     row.read_at = row.read_at.max(reading.at);
     row.log = json::write(&state.to_json());
-    row.paused = row.paused && is_stale(&row, tx.now().0);
+    if !is_stale(&row, tx.now().0) {
+        row.paused = Paused::No;
+    }
     rows.set_person(&row)?;
     end_sessions_where(core, tx, person, |session| {
         state.key(&session.signer).is_none()
@@ -584,50 +589,71 @@ async fn kept(core: &Arc<Core>, person: PersonId, reading: Reading) -> Result<Re
     written.await
 }
 
-/// Refuses whoever is paused, until their account is read again.
-pub(crate) fn unpaused(rows: &Rows<'_, '_>, person: PersonId) -> Result<(), Refusal> {
-    if rows.person(person)?.is_some_and(|row| row.paused) {
+/// What a person is reached by from outside, whatever address they are at
+/// themselves: a key, a chat and a webhook. A schedule and a feed act from
+/// the home itself.
+const FROM_OUTSIDE: [StandingKind; 3] = [
+    StandingKind::Key,
+    StandingKind::Channel,
+    StandingKind::Webhook,
+];
+
+/// Refuses what waits of `person`'s until their account is read again:
+/// all of it, or what acts by a standing `via` which they are reached from
+/// outside.
+pub(crate) fn unpaused(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    via: Option<StandingId>,
+) -> Result<(), Refusal> {
+    let paused = rows.person(person)?.map_or(Paused::No, |row| row.paused);
+    let waits = match (paused, via) {
+        (Paused::No, _) | (Paused::Reached, None) => false,
+        (Paused::All, _) => true,
+        (Paused::Reached, Some(standing)) => {
+            let row = rows.standing(standing)?;
+            row.is_some_and(|row| FROM_OUTSIDE.contains(&row.kind))
+        }
+    };
+    if waits {
         return Err(DIRECTORY_UNREAD.at(Stage::Whose));
     }
     Ok(())
 }
 
-/// Whether a session of `person`'s that goes on at `now`, or a device of
-/// theirs, is at an address others reach, or something acts for them that
-/// is reached from outside: a key, a chat or a webhook. A schedule and a
-/// feed act from the home itself.
-fn is_reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<bool, Refusal> {
-    let reached = |row: &StandingRow| {
-        let kind = [
-            StandingKind::Key,
-            StandingKind::Channel,
-            StandingKind::Webhook,
-        ];
-        row.state == StandingState::Active && kind.contains(&row.kind)
-    };
-    if let Some(athanor) = rows.athanor_of(person)?
-        && rows.standings_of(athanor.id)?.iter().any(reached)
-    {
-        return Ok(true);
-    }
+/// How much of `person`'s waits once their account cannot be believed: all
+/// of it where a session of theirs that goes on at `now`, or a device, is
+/// at an address others reach, and else what they are reached by from
+/// outside, if anything.
+fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Refusal> {
     for session in rows.sessions_of(person)? {
         let at = Home::parse(&session.address);
         if now < session.expires_at && at.is_none_or(|home| !local(&home)) {
-            return Ok(true);
+            return Ok(Paused::All);
         }
     }
     for device in rows.devices_of(person)? {
         if devices::last_at(&device)?.is_some_and(|home| !local(&home)) {
-            return Ok(true);
+            return Ok(Paused::All);
         }
     }
-    Ok(false)
+    let acts =
+        |row: &StandingRow| row.state == StandingState::Active && FROM_OUTSIDE.contains(&row.kind);
+    let standings = match rows.athanor_of(person)? {
+        Some(athanor) => rows.standings_of(athanor.id)?,
+        None => Vec::new(),
+    };
+    Ok(if standings.iter().any(acts) {
+        Paused::Reached
+    } else {
+        Paused::No
+    })
 }
 
 /// Pauses `person`, whose account was last read too long ago to be believed,
 /// where others reach what stands on its keys. Nothing of theirs ends: it is
 /// refused until the account is read again. Whoever is on the home's own
-/// machine alone goes on.
+/// machine alone goes on, beside whatever of theirs is reached from outside.
 async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
     let held = core.clone();
     let paused = core.store.write(Lane::Control, move |tx| {
@@ -636,7 +662,7 @@ async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
         let Some(mut row) = rows.person(person)?.filter(stale) else {
             return Ok(());
         };
-        row.paused = row.paused || is_reached(&rows, person, now)?;
+        row.paused = row.paused.max(reached(&rows, person, now)?);
         Ok::<_, Refusal>(rows.set_person(&row)?)
     });
     paused.await
@@ -861,7 +887,7 @@ impl Arrival {
                     rev: 1,
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
-                    paused: false,
+                    paused: Paused::No,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;

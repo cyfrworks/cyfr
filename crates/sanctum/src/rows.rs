@@ -38,8 +38,39 @@ pub(crate) struct PersonRow {
     pub(crate) log: String,
     /// When that log was last read.
     pub(crate) read_at: u64,
-    /// Whether what they do waits until it is read again.
-    pub(crate) paused: bool,
+    /// How much of what they do waits until it is read again.
+    pub(crate) paused: Paused,
+}
+
+/// How much of a person's waits while their account cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Paused {
+    No,
+    /// What they are reached by from outside: a key, a chat and a webhook.
+    /// Whoever is on the home's own machine goes on beside them.
+    Reached,
+    /// All of it: a session or a device of theirs is at an address others
+    /// reach.
+    All,
+}
+
+impl Paused {
+    pub(crate) const fn number(self) -> u64 {
+        match self {
+            Self::No => 0,
+            Self::Reached => 1,
+            Self::All => 2,
+        }
+    }
+
+    pub(crate) const fn of(number: u64) -> Option<Self> {
+        match number {
+            0 => Some(Self::No),
+            1 => Some(Self::Reached),
+            2 => Some(Self::All),
+            _ => None,
+        }
+    }
 }
 
 /// Where an athanor stands. One that is archived opens again when its
