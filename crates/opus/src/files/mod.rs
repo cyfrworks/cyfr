@@ -14,6 +14,8 @@ pub(crate) mod offers;
 pub(crate) mod receipts;
 pub(crate) mod run;
 mod sweep;
+#[cfg(test)]
+mod tests;
 pub(crate) mod tree;
 
 use std::sync::Arc;
@@ -23,7 +25,9 @@ use arca::{
     Value,
 };
 use prima::digest::Digest;
-use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
+use prima::{
+    AthanorId, Class, Generation, Operation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet,
+};
 use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
@@ -31,7 +35,7 @@ use crate::core::files::{Behind, FilePath, FolderPath, Met, Path, behind, met};
 use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
-use tree::{Entry, Held, NO_FILE, Stands, Wrote};
+use tree::{Entry, Held, NO_FILE, Stands, Touched, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -188,6 +192,16 @@ fn athanor(rows: &impl ScopedRead) -> Result<AthanorId, StoreError> {
     }
 }
 
+/// Tells the Gate what the answer to `call` draws on beside the rows it
+/// reached. Whoever is answered anything of a file, that it is there or what
+/// it is called, has read by it what the file drew on: whoever wrote it may
+/// have named it for that.
+fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
+    for scope in drew_on.iter() {
+        call.drew_on(*scope);
+    }
+}
+
 /// What a write comes to, before anything is stored for it.
 enum Comes {
     /// The file is to have all this, in the place of the revision that was
@@ -230,7 +244,9 @@ impl Files<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
-            tree::list(&rows, &folder, after, most)
+            let (entries, drew_on) = tree::list(&rows, &folder, after, most)?;
+            has_read(&call, &drew_on);
+            Ok(entries)
         });
         listed.await
     }
@@ -239,11 +255,14 @@ impl Files<'_> {
     pub(crate) async fn read(&self, call: Admitted<FileRead>) -> Result<(Held, Vec<u8>), Refusal> {
         let path = FilePath::parse(&call.args().path).ok_or(PATH_INVALID)?;
         let call = Arc::new(call);
-        self.read_as(move |tx| {
-            let rows = tx.athanor(&call.enter(tx)?);
+        let at = call.clone();
+        let read = self.read_as(move |tx| {
+            let rows = tx.athanor(&at.enter(tx)?);
             tree::find(&rows, &path)?.ok_or(NO_FILE)
-        })
-        .await
+        });
+        let (held, bytes) = read.await?;
+        has_read(&call, &held.drew_on);
+        Ok((held, bytes))
     }
 
     /// Writes `given` as the file the call names, or behind what it has. The
@@ -254,9 +273,20 @@ impl Files<'_> {
         call: Admitted<FileWrite>,
         given: Vec<u8>,
     ) -> Result<Wrote, Refusal> {
+        let call = Arc::new(call);
+        let wrote = self.writes(&call, given).await?;
+        let (Wrote::Written(stands) | Wrote::Changed(stands)) = &wrote;
+        has_read(&call, &stands.drew_on);
+        Ok(wrote)
+    }
+
+    async fn writes(
+        &self,
+        call: &Arc<Admitted<FileWrite>>,
+        given: Vec<u8>,
+    ) -> Result<Wrote, Refusal> {
         let path = FilePath::parse(&call.args().path).ok_or(PATH_INVALID)?;
         tree::fits(given.len() as u64)?;
-        let call = Arc::new(call);
         for _ in 0..TRIES {
             let (at, named) = (call.clone(), path.clone());
             let found = self.opus.sanctum.store().read(move |tx| {
@@ -310,9 +340,7 @@ impl Files<'_> {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
                     let whole = tree::with(&self.opus.blobs, there, given).await?;
-                    let drew_on = there.map(|file| file.drew_on.clone());
-                    let seen = Some(stands.revision);
-                    return Ok(Comes::To(whole, seen, drew_on.unwrap_or_default()));
+                    return Ok(Comes::To(whole, Some(stands.revision), stands.drew_on));
                 }
                 false
             }
@@ -335,15 +363,18 @@ impl Files<'_> {
         let (from, to) = (Path::parse(&args.path), Path::parse(&args.to));
         let moved = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            match (from, to) {
+            let moved = match (from, to) {
                 (Some(Path::File(path)), Some(Path::File(to))) => {
-                    tree::move_file(&rows, &path, &to).map(|()| 1)
+                    tree::move_file(&rows, &path, &to)
                 }
                 (Some(Path::Folder(folder)), Some(Path::Folder(to))) => {
                     tree::move_folder(&rows, &folder, &to)
                 }
-                _ => Err(PATH_INVALID),
-            }
+                _ => return Err(PATH_INVALID),
+            };
+            let Touched { files, drew_on } = moved?;
+            has_read(&call, &drew_on);
+            Ok(files)
         });
         moved.await
     }
@@ -362,13 +393,12 @@ impl Files<'_> {
             // It gives back what the disk has too little of.
             let deleted = self.opus.sanctum.store().write(Lane::Control, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
-                match &path {
-                    Path::File(path) => {
-                        let there = tree::delete(&rows, path, at.args().seen)?;
-                        Ok((u64::from(there), false))
-                    }
-                    Path::Folder(folder) => tree::delete_in(&rows, folder),
-                }
+                let (gone, more) = match &path {
+                    Path::File(path) => (tree::delete(&rows, path, at.args().seen)?, false),
+                    Path::Folder(folder) => tree::delete_in(&rows, folder)?,
+                };
+                has_read(&at, &gone.drew_on);
+                Ok::<_, Refusal>((gone.files, more))
             });
             let (some, more) = deleted.await?;
             gone += some;

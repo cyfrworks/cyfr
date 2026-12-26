@@ -34,7 +34,8 @@ CREATE INDEX opus_files_in_a_folder ON opus_files (athanor_id, folder, path);
 
 -- One file of an offer, in the thread both of its people sit in. `digest` is
 -- of the copy made as it was offered, and `snapshot` is that copy, which
--- `holder` holds until the offer ends.
+-- `holder` holds until the offer ends. `read_scopes` is the file's as it was
+-- offered, and is told to its sender alone.
 CREATE TABLE opus_file_offers (
     shared_thread_id TEXT    NOT NULL,
     offer_id         TEXT    NOT NULL,
@@ -44,6 +45,7 @@ CREATE TABLE opus_file_offers (
     name             TEXT    NOT NULL,
     size             INTEGER NOT NULL,
     digest           TEXT    NOT NULL,
+    read_scopes      TEXT    NOT NULL,
     snapshot         TEXT,
     holder           TEXT,
     state            TEXT    NOT NULL CHECK (state IN ('offered', 'accepted', 'declined', 'withdrawn', 'ended')),
@@ -55,9 +57,9 @@ CREATE TABLE opus_file_offers (
 
 -- One file a person accepted, from when it is theirs until it is in its
 -- place. `custody` is the copy they hold meanwhile. `place` is the number of
--- the folder it goes to (`core::files::landing`), written down before
--- anything is put there. `completer` is who puts it there, until
--- `completer_until` alone.
+-- the folder it goes to (`core::files::landing`), and once it is there of the
+-- one it is in. `completer` is who puts it there, until `completer_until`
+-- alone.
 CREATE TABLE opus_file_receipts (
     athanor_id      TEXT    NOT NULL,
     offer_id        TEXT    NOT NULL,
@@ -69,11 +71,13 @@ CREATE TABLE opus_file_receipts (
     custody         TEXT,
     holder          TEXT,
     state           TEXT    NOT NULL CHECK (state IN ('received', 'published', 'completed')),
-    place           INTEGER,
+    place           INTEGER NOT NULL,
     completer       TEXT,
     completer_until INTEGER,
     PRIMARY KEY (athanor_id, offer_id, n)
 ) STRICT;
+
+CREATE INDEX opus_file_receipts_on_their_way ON opus_file_receipts (athanor_id) WHERE state = 'received';
 
 -- The offers that are open and the acceptances that are not completed, for
 -- the sweep, which has entered nobody's rows. It says whom to enter as, by

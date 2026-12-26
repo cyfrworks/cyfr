@@ -5,15 +5,16 @@
 //!
 //! They are their recipient's first: a copy in their own athanor, which
 //! nobody who leaves takes with them, in the same commit that ends the
-//! offer. Each then goes into the recipient's tree by itself, to a folder
-//! of the offer's own, where it writes over nothing.
+//! offer. That commit writes down the folder they go to, which is the
+//! offer's own, and is made only where they have a place and there may be so
+//! many files. Each then goes into the recipient's tree by itself, where it
+//! writes over nothing.
 //!
-//! Whoever puts one there claims it for a while (`claim`), and the number of
-//! its folder is written down with that. The file and the word that it is
-//! there are one commit (`publish`), so nobody has to ask what somebody who
-//! was interrupted had done, and one whose claim is another's by then
-//! commits neither. The copy is let go of last (`complete`). What nobody
-//! goes on with is the sweep's.
+//! Whoever puts one there claims it for a while (`claim`). The file and the
+//! word that it is there are one commit (`publish`), so nobody has to ask
+//! what somebody who was interrupted had done, and one whose claim has run
+//! out by then commits neither. The copy is let go of last (`complete`).
+//! What nobody goes on with is the sweep's.
 
 use std::sync::Arc;
 
@@ -32,7 +33,7 @@ use super::{
     CORRUPT, Files, KEEPS_CHANGING, OFFER_CHANGED, PATH_INVALID, TRIES, Transfers, athanor, id,
     made, natural, own, stored,
 };
-use crate::core::files::{FilePath, FolderPath, OfferState, PLACES, ReceiptState, first, landing};
+use crate::core::files::{FilePath, FolderPath, OfferState, ReceiptState, first, landing};
 use crate::locus::random;
 use crate::ops::FileAccept;
 use crate::tables::{
@@ -47,7 +48,8 @@ const PATH_TOO_LONG: Refusal = Refusal::new(
     Reason::new("file_path_too_long"),
     "One of these files would have too long a path there. Take them into another folder.",
 );
-/// Someone else is putting the file in its place, or has.
+/// Whoever says it has no claim, or one that has run out. Someone else may be
+/// putting the file in its place, or has.
 pub(super) const NOT_YOURS: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("receipt_claimed"),
@@ -56,7 +58,13 @@ pub(super) const NOT_YOURS: Refusal = Refusal::new(
 const NO_PLACE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("no_place_left"),
-    "There is something in every folder this file could go to.",
+    "There is something in every folder these files could go to. Take them into another one.",
+);
+/// What whoever accepts is told, who may have room for some of the files.
+const TOO_MANY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("files_at_cap"),
+    "With these you would have more files than this CYFR keeps for one person. Delete some first.",
 );
 
 /// One accepted file, as its row has it.
@@ -68,21 +76,11 @@ struct Receipt {
     size: u64,
     digest: Digest,
     state: ReceiptState,
-    place: Option<u64>,
-    completer: Option<String>,
-    completer_until: u64,
+    place: u64,
 }
 
 impl Record for Receipt {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let number = |name| match row.get(name)? {
-            Value::Null => Ok(None),
-            _ => natural(row, name).map(Some),
-        };
-        let completer = match row.get("completer")? {
-            Value::Null => None,
-            _ => Some(row.text("completer")?.to_owned()),
-        };
         Ok(Self {
             n: natural(row, "n")?,
             name: row.text("name")?.to_owned(),
@@ -90,9 +88,7 @@ impl Record for Receipt {
             size: natural(row, "size")?,
             digest: id(row, "digest", Digest::parse)?,
             state: ReceiptState::from_name(row.text("state")?).ok_or(CORRUPT)?,
-            place: number("place")?,
-            completer,
-            completer_until: number("completer_until")?.unwrap_or(0),
+            place: natural(row, "place")?,
         })
     }
 }
@@ -103,11 +99,6 @@ impl Receipt {
         let folder = landing(&self.folder, offer, place);
         let path = folder.and_then(|folder| folder.file(&self.name));
         path.ok_or(PATH_TOO_LONG)
-    }
-
-    /// Whether nobody else has it to themselves at `now`.
-    fn is_free(&self, now: u64) -> bool {
-        self.completer.is_none() || self.completer_until <= now
     }
 }
 
@@ -151,59 +142,63 @@ enum Claimed {
     Complete,
 }
 
-/// Claims the `n`th file of `offer` for `by`, and writes down which folder it
-/// goes to: the one another file of the offer went to, or else the first
-/// that has nothing in it. None once it is completed.
+/// The number of the folder under `folder` that the files of `offer` go to:
+/// the first at which nothing is. Whoever has none, or more files with these
+/// than there may be, does not accept them.
+fn place(rows: &impl ScopedRead, folder: &FolderPath, offer: &Offer) -> Result<u64, Refusal> {
+    if !tree::has_room_for(rows, offer.files.len())? {
+        return Err(TOO_MANY);
+    }
+    let at = |place| landing(folder, offer.id, place).ok_or(PATH_TOO_LONG);
+    let called = |place| at(place)?.as_file().ok_or(PATH_TOO_LONG);
+    // No number helps where what they would all be in is a file.
+    if !tree::may_hold(rows, &called(1)?)? {
+        return Err(TAKEN);
+    }
+    let place = first(1, |place| tree::is_free(rows, &called(place)?))?.ok_or(NO_PLACE)?;
+    let folder = at(place)?;
+    for file in &offer.files {
+        folder.file(&file.name).ok_or(PATH_TOO_LONG)?;
+    }
+    Ok(place)
+}
+
+/// Claims the `n`th file of `offer` for `by`, for a while. None once it is
+/// completed.
 fn claim(
     rows: &AthanorTx<'_, '_>,
     offer: OfferId,
     n: u64,
     by: &str,
 ) -> Result<Option<Claimed>, Refusal> {
-    let (all, now) = (receipts(rows, offer)?, rows.now().0);
-    let receipt = all.iter().find(|it| it.n == n).ok_or(NO_OFFER)?;
+    let mut all = receipts(rows, offer)?.into_iter();
+    let receipt = all.find(|it| it.n == n).ok_or(NO_OFFER)?;
     if receipt.state == ReceiptState::Completed {
         return Ok(None);
     }
-    if !receipt.is_free(now) {
-        return Err(NOT_YOURS);
-    }
-    let beside = all.iter().filter_map(|it| it.place).min();
-    let place = match receipt.place.or(beside) {
-        Some(place) => place,
-        None => {
-            let empty = |place| {
-                let folder = landing(&receipt.folder, offer, place).ok_or(PATH_TOO_LONG)?;
-                Ok::<_, Refusal>(!tree::has(rows, &folder)?)
-            };
-            first(1, empty)?.ok_or(NO_PLACE)?
-        }
-    };
-    let offer = offer.to_string();
+    let (offer, now) = (offer.to_string(), rows.now().0);
     let [id, n] = key(&offer, n);
     let claimed = [
-        ("place", stored(place)),
         ("completer", Value::Text(by)),
         ("completer_until", stored(now + CLAIM_MS)),
+        ("now", stored(now)),
         id,
         n,
     ];
-    rows.run(CLAIM_RECEIPT, claimed)?;
+    if rows.run(CLAIM_RECEIPT, claimed)?.0 != 1 {
+        return Err(NOT_YOURS);
+    }
     Ok(Some(match receipt.state {
-        ReceiptState::Received => Claimed::Publish(
-            athanor(rows)?,
-            Receipt {
-                place: Some(place),
-                ..receipt.clone()
-            },
-        ),
+        ReceiptState::Received => Claimed::Publish(athanor(rows)?, receipt),
         ReceiptState::Published | ReceiptState::Completed => Claimed::Complete,
     }))
 }
 
 /// Puts the claimed file in the tree and says so in its receipt, in one
 /// commit. Where its person has something of that name by now it goes to the
-/// next folder, and nothing is written over.
+/// next folder, and nothing is written over. It draws on nothing: it is what
+/// its person chose to take, and where its sender's runs had read is not
+/// theirs to be told.
 fn publish(
     rows: &AthanorTx<'_, '_>,
     offer: OfferId,
@@ -212,18 +207,20 @@ fn publish(
     staged: Staged,
 ) -> Result<(), Refusal> {
     let free = |place| tree::is_free(rows, &receipt.at(offer, place)?);
-    let place = first(receipt.place.unwrap_or(1), free)?.ok_or(NO_PLACE)?;
+    let place = first(receipt.place, free)?.ok_or(NO_PLACE)?;
     let text = offer.to_string();
     let [id, n] = key(&text, receipt.n);
-    let by = ("completer", Value::Text(by));
-    // Whoever's claim it is not any more puts nothing anywhere.
-    if rows
-        .run(PUBLISHED, [("place", stored(place)), id, n, by])?
-        .0
-        != 1
-    {
+    let published = [
+        ("place", stored(place)),
+        ("completer", Value::Text(by)),
+        ("now", stored(rows.now().0)),
+        id,
+        n,
+    ];
+    if rows.run(PUBLISHED, published)?.0 != 1 {
         return Err(NOT_YOURS);
     }
+    // It counts as a file from here on, and no longer as one on its way.
     tree::add(rows, &receipt.at(offer, place)?, staged, &ScopeSet::new())?;
     rows.signal(OFFER_CHANGED);
     Ok(())
@@ -240,7 +237,12 @@ fn complete(
 ) -> Result<(), Refusal> {
     let text = offer.to_string();
     let [id, number] = key(&text, n);
-    let completed = [id, number, ("completer", Value::Text(by))];
+    let completed = [
+        id,
+        number,
+        ("completer", Value::Text(by)),
+        ("now", stored(rows.now().0)),
+    ];
     if rows.run(COMPLETED, completed)?.0 != 1 {
         return Err(NOT_YOURS);
     }
@@ -275,8 +277,9 @@ impl Files<'_> {
             call.drew_on(rows.scope());
             let offer = call.args().offer;
             let landed = receipts(&rows, offer)?.into_iter().map(|receipt| {
-                let there = receipt.place.filter(|_| receipt.state.landed());
-                let path = there.map(|place| receipt.at(offer, place)).transpose()?;
+                let landed = receipt.state.landed();
+                let path = landed.then(|| receipt.at(offer, receipt.place));
+                let path = path.transpose()?;
                 Ok(Landed {
                     path: path.map(|path| path.as_str().to_owned()),
                     name: receipt.name,
@@ -341,15 +344,8 @@ impl Files<'_> {
                 }
                 ended => return Err(over(ended)),
             }
-            // Wherever each comes to lie, it has a path that is one, in a
-            // folder that may be one.
-            let farthest = landing(&folder, offer.id, PLACES).ok_or(PATH_TOO_LONG)?;
-            for file in &offer.files {
-                let path = farthest.file(&file.name).ok_or(PATH_TOO_LONG)?;
-                if !tree::may_hold(&rows, &path)? {
-                    return Err(TAKEN);
-                }
-            }
+            // Whoever cannot take them is told so before they pay for any.
+            place(&rows, &folder, &offer)?;
             Ok(Found::Open(athanor(&rows)?, offer))
         });
         found.await
@@ -399,6 +395,7 @@ impl Files<'_> {
                 // are the ones that are kept.
                 return Ok(whose);
             }
+            let place = place(&theirs, &folder, &offer)?;
             let text = offer.id.to_string();
             for (n, (file, copy)) in (1..).zip(offer.files.iter().zip(copies)) {
                 let (digest, holder) = (file.digest.to_string(), holder(offer.id, n));
@@ -413,7 +410,7 @@ impl Files<'_> {
                     ("custody", Value::Text(&digest)),
                     ("holder", Value::Text(&holder.0)),
                     ("state", Value::Text(ReceiptState::Received.name())),
-                    ("place", Value::Null),
+                    ("place", stored(place)),
                     ("completer", Value::Null),
                     ("completer_until", Value::Null),
                 ];
@@ -494,7 +491,8 @@ impl Files<'_> {
             let given_up = self.among(lane, whose, move |_, rows| {
                 let offer = offer.to_string();
                 let [id, n] = key(&offer, n);
-                rows.run(UNCLAIM, [id, n, ("completer", Value::Text(&by))])?;
+                let mine = ("completer", Value::Text(&by));
+                rows.run(UNCLAIM, [id, n, mine, ("now", stored(rows.now().0))])?;
                 Ok(())
             });
             let _ = given_up.await;

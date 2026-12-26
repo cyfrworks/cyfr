@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use sanctum::testing::athanor_of;
 
 use super::*;
+use crate::core::files::PLACES;
 use crate::files::home::{Everything, Home, home};
 use crate::ops::{FileAcceptArgs, FileWithdraw, FileWithdrawArgs};
 
@@ -55,17 +56,16 @@ impl Home {
     }
 
     /// How each file of the offer is on its way, and which folder it goes to.
-    async fn ways(&self, offer: OfferId) -> Vec<(ReceiptState, Option<u64>)> {
+    async fn ways(&self, offer: OfferId) -> Vec<(ReceiptState, u64)> {
         let receipts = self.receipts(offer).await.into_iter();
         receipts.map(|it| (it.state, it.place)).collect()
     }
 
-    /// Nothing is left on its way: each file is completed, nobody has it
-    /// claimed, and the sweep has nothing to see to.
+    /// Nothing is left on its way: each file is completed, and the sweep has
+    /// nothing to see to.
     async fn is_over(&self, offer: OfferId, whose: Transfers) {
         for receipt in self.receipts(offer).await {
             assert_eq!(receipt.state, ReceiptState::Completed);
-            assert_eq!(receipt.completer, None);
         }
         assert!(self.files().left(whose, offer).await.is_err(), "it is open");
     }
@@ -91,7 +91,7 @@ async fn an_acceptance_left_once_it_is_made_is_finished_by_the_sweep_once() {
     let home = home();
     let offer = home.offers(&[("a.txt", TEN)]).await;
     let whose = home.left_once_taken(offer).await;
-    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, None)]);
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, 1)]);
     // It is theirs, and nobody else's any more.
     assert_eq!(home.used(home.recipient).await, 10);
     assert_eq!(home.used(home.sender).await, 10);
@@ -111,24 +111,24 @@ async fn an_acceptance_left_once_it_is_made_is_finished_by_the_sweep_once() {
 
 /// V1: "an issued attempt whose read answers not_found is re-issued at the
 /// same path" and "a claimant dying mid-publication: the claim expires and
-/// the sweep resumes at the recorded path". A claim that is not used is
-/// respected for its time, and what it wrote down is gone by.
+/// the sweep resumes at the recorded path". The folder is written down as the
+/// files are accepted, and a claim that is not used is respected for its time.
 #[tokio::test]
-async fn whoever_goes_on_after_one_that_is_gone_goes_to_the_folder_it_wrote_down() {
+async fn whoever_goes_on_after_one_that_is_gone_goes_to_the_folder_that_was_written_down() {
     let home = home();
     let offer = home.offers(&[("a.txt", TEN)]).await;
-    let whose = home.left_once_taken(offer).await;
     // The offer's own folder has something in it, so the second is written
     // down. By the time anyone goes on, the first is empty again.
     let mine = at(offer, "", "mine.txt");
     home.puts(home.recipient, &mine, b"mine").await;
+    let whose = home.left_once_taken(offer).await;
+    home.deletes(home.recipient, &mine).await;
     let claimed = home.rows(home.recipient, move |rows| claim(rows, offer, 1, "gone"));
     assert!(matches!(claimed.await, Ok(Some(Claimed::Publish(..)))));
-    home.deletes(home.recipient, &mine).await;
 
     let busy = home.files().land(whose, offer).await;
     assert_eq!(busy, Err(NOT_YOURS));
-    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, Some(2))]);
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, 2)]);
     home.clock.advance_ms(CLAIM_MS);
     home.files().sweep().await.unwrap();
     let expected = landed(&[(at(offer, "-2", "a.txt"), TEN)]);
@@ -204,9 +204,9 @@ async fn whoever_lost_their_claim_puts_nothing_anywhere_and_lets_nothing_go() {
     assert!(home.everything(home.recipient).await.is_empty());
     let own_scope = ScopeId::Athanor(own);
     assert!(home.copied(own_scope, TEN).await);
-    let kept = home.receipts(offer).await.pop().unwrap();
-    assert_eq!(kept.completer.as_deref(), Some("next"));
     assert_eq!(home.used(home.recipient).await, 10);
+    // It is the next one's to go on with, and nobody else's.
+    assert_eq!(files.land(whose, offer).await, Err(NOT_YOURS));
 
     let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec())
         .await
@@ -225,6 +225,70 @@ async fn whoever_lost_their_claim_puts_nothing_anywhere_and_lets_nothing_go() {
     assert_eq!(home.used(home.recipient).await, 20);
     home.clock.advance_ms(CLAIM_MS);
     home.files().sweep().await.unwrap();
+    let expected = landed(&[(at(offer, "", "a.txt"), TEN)]);
+    assert_eq!(home.everything(home.recipient).await, expected);
+    home.is_over(offer, whose).await;
+}
+
+/// A claim is good for its time and no longer, whether or not anybody else
+/// has taken it over: whoever is late may have been gone on after already.
+#[tokio::test]
+async fn whoever_is_past_their_time_puts_nothing_anywhere_and_lets_nothing_go() {
+    let home = home();
+    let offer = home.offers(&[("a.txt", TEN)]).await;
+    let whose = home.left_once_taken(offer).await;
+    // It is told how much room there is once its time has run out.
+    let slow = home.rooms.holds_next();
+    let files = home.files();
+    let passes = async {
+        slow.came.await.unwrap();
+        home.clock.advance_ms(CLAIM_MS);
+        slow.go.send(()).unwrap();
+    };
+    let (late, ()) = tokio::join!(files.land(whose, offer), passes);
+    assert_eq!(late, Err(NOT_YOURS));
+    assert!(home.everything(home.recipient).await.is_empty());
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, 1)]);
+    assert_eq!(home.used(home.recipient).await, 10);
+
+    // One is in time to put it there, and late to let the copy go.
+    let claims = async |by: &'static str| {
+        let claimed = home.rows(home.recipient, move |rows| claim(rows, offer, 1, by));
+        claimed.await.unwrap().unwrap()
+    };
+    let Claimed::Publish(own, receipt) = claims("slow").await else {
+        panic!("it is in no place yet");
+    };
+    let staged = tree::stage(&home.opus.blobs, own, TEN.to_vec()).await;
+    let staged = staged.unwrap();
+    home.clock.advance_ms(CLAIM_MS - 1);
+    let published = home.rows(home.recipient, move |rows| {
+        publish(rows, offer, &receipt, "slow", staged)
+    });
+    published.await.unwrap();
+    let completes = async |by: &'static str| {
+        let sanctum = home.opus.sanctum.clone();
+        let done = home.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&whose.enter(&sanctum, tx)?);
+            complete(tx, &rows, offer, 1, by)
+        });
+        done.await
+    };
+    home.clock.advance_ms(1);
+    assert_eq!(completes("slow").await, Err(NOT_YOURS));
+    // Nor is it theirs to give up.
+    let gives_up = home.rows(home.recipient, move |rows| {
+        let offer = offer.to_string();
+        let [id, n] = key(&offer, 1);
+        let (by, now) = (("completer", Value::Text("slow")), rows.now().0);
+        Ok(rows.run(UNCLAIM, [id, n, by, ("now", stored(now))])?.0)
+    });
+    assert_eq!(gives_up.await, Ok(0));
+    assert_eq!(home.used(home.recipient).await, 20);
+    assert!(matches!(claims("next").await, Claimed::Complete));
+    home.clock.advance_ms(CLAIM_MS - 1);
+    completes("next").await.unwrap();
+    assert_eq!(home.used(home.recipient).await, 10);
     let expected = landed(&[(at(offer, "", "a.txt"), TEN)]);
     assert_eq!(home.everything(home.recipient).await, expected);
     home.is_over(offer, whose).await;
@@ -314,13 +378,14 @@ async fn a_file_there_is_no_room_for_yet_waits_and_keeps_its_place() {
     home.rooms.at(home.recipient, 90);
     let refused = home.files().land(whose, offer).await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "storage_quota_reached");
-    // Nobody can say how much there is room for, and nothing changes.
+    // Nobody can say how much there is room for, and nothing changes. Whoever
+    // could not go on left it to the next at once.
     home.rooms.unanswered(true);
+    let refused = home.files().land(whose, offer).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "quota_unread");
     home.clock.advance_ms(CLAIM_MS);
     home.files().sweep().await.unwrap();
-    let kept = home.receipts(offer).await.pop().unwrap();
-    assert_eq!((kept.state, kept.place), (ReceiptState::Received, Some(1)));
-    assert_eq!(kept.completer, None);
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, 1)]);
     assert_eq!(home.used(home.recipient).await, 85);
 
     // It is tried again now and then, for as long as it takes.
@@ -350,13 +415,31 @@ async fn a_file_with_nowhere_to_go_waits_and_the_first_free_folder_is_its() {
         home.puts(home.recipient, &folder(place), b"mine").await;
     }
     assert_eq!(home.files().land(whose, offer).await, Err(NO_PLACE));
-    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, None)]);
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, 1)]);
     home.deletes(home.recipient, &folder(7)).await;
     home.files().land(whose, offer).await.unwrap();
-    assert_eq!(home.ways(offer).await, [(ReceiptState::Completed, Some(7))]);
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Completed, 7)]);
     let there = home.everything(home.recipient).await;
     assert_eq!(there.len(), PLACES as usize);
     assert_eq!(there[&folder(7)], TEN);
+}
+
+/// Where the files go is written down with the commit that makes them their
+/// recipient's, by what is there then and not when they were first looked at.
+#[tokio::test]
+async fn the_folder_is_the_first_that_is_free_as_the_files_are_taken() {
+    let home = home();
+    let offer = home.offers(&[("a.txt", TEN)]).await;
+    let slow = home.rooms.holds_next();
+    let mine = at(offer, "", "mine.txt");
+    let person = async {
+        slow.came.await.unwrap();
+        home.puts(home.recipient, &mine, b"mine").await;
+        slow.go.send(()).unwrap();
+    };
+    let (accepted, ()) = tokio::join!(home.accept(offer), person);
+    let path = accepted.unwrap()[0].path.clone();
+    assert_eq!(path, Some(at(offer, "-2", "a.txt")));
 }
 
 /// Two files of one offer may be the same bytes. Their sender's copy is one,
@@ -562,5 +645,5 @@ async fn a_transfer_is_entered_as_its_own_person_s_and_only_while_it_is_open() {
     assert!(enters(whose).await.is_err());
     home.clock.advance_ms(CLAIM_MS);
     home.files().sweep().await.unwrap();
-    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, None)]);
+    assert_eq!(home.ways(offer).await, [(ReceiptState::Received, 1)]);
 }

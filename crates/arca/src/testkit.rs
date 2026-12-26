@@ -236,6 +236,13 @@ pub fn die_at(point: Point, after: bool, passes: u32) {
     ending::set(point, after, passes);
 }
 
+/// Writes down in `changes` each change that this process makes of a home's
+/// folder from here on, once it is made: a line has its place in
+/// `Point::ALL`.
+pub fn note_changes(changes: std::fs::File) {
+    ending::note(changes);
+}
+
 /// The store alone, for a test that needs no Sanctum.
 pub fn store() -> Store {
     opening(&clock()).store

@@ -6,11 +6,11 @@
 
 use arca::testkit::delivered;
 use arca::{OutboxRecord, StoreError};
-use prima::{Generation, Revision, TurnId};
+use prima::Revision;
+use sanctum::RawCall;
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{SystemSettle, SystemSettleArgs};
 use sanctum::testing::by_device;
-use sanctum::{Caller, Execution, RawCall, TurnClaim};
 
 use super::*;
 use crate::files::home::{Home, home, live_home};
@@ -211,21 +211,13 @@ async fn whoever_leaves_many_offers_behind_has_them_ended_a_part_at_a_time() {
     assert_eq!(open().await, 0);
 }
 
-/// A step of a turn of the sender's, which is open.
-fn turn(home: &Home) -> Caller {
-    let (id, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-    home.turns
-        .open(home.sender, Execution::Turn { turn: id, fence });
-    Caller::Turn(TurnClaim::new(id, fence, home.sender, None))
-}
-
 /// Nobody but its person reads in an athanor, so what a turn takes from it to
 /// a thread is always wider than who sits there. It offers what its person
 /// was shown and allowed, once, and nothing else.
 #[tokio::test]
 async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
     let home = live_home().await;
-    let caller = turn(&home);
+    let caller = home.turn(home.sender);
     home.puts(home.sender, "data/a.txt", TEN).await;
     let offer = async || {
         let call = home.offering(&caller, &["a.txt"]).await;
@@ -279,7 +271,7 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
 #[tokio::test]
 async fn a_yes_for_good_covers_no_file_that_was_written_from_elsewhere() {
     let home = live_home().await;
-    let caller = turn(&home);
+    let caller = home.turn(home.sender);
     let elsewhere = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
     for name in ["data/a.txt", "data/b.txt"] {
         home.puts(home.sender, name, TEN).await;
@@ -315,6 +307,7 @@ fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {
         name,
         size: 1,
         digest: Digest::of(b"x"),
+        drew_on: ScopeSet::new(),
     };
     let files: Vec<_> = (10..42)
         .map(|n| offered(format!("{n}{}", "é".repeat(120))))
