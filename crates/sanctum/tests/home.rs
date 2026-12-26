@@ -1407,15 +1407,13 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
     assert!(![cancelled, second].contains(&third));
     assert_eq!(home.waiting(&me).await.len(), 1);
 
-    // A signature nobody used in time is no signature.
+    // A signature nobody used in time is no signature: the call it was
+    // given for is let on by it no more, and its person is asked anew.
     answer(home.signs(&me, &alice(), third).await);
     home.clock.advance_ms(2 * MINUTE_MS);
-    home.seals();
-    let unused = why(home.put(&me, with(third, args)).await);
-    assert_eq!(
-        unused,
-        at(Class::Conflict, "confirmation_not_signed", Stage::Handler)
-    );
+    let fourth = asked(home.put(&me, with(third, args)).await);
+    assert!(![cancelled, second, third].contains(&fourth));
+    assert_eq!(testing::card_state(&home.sanctum, third).await, "settled");
 }
 
 #[tokio::test]

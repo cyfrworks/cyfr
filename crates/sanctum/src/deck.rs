@@ -659,8 +659,11 @@ pub(crate) fn fresh(
     if let Some(named) = change.confirmation {
         let row = rows.card(named).map_err(read)?.filter(of_this_call);
         if let Some(row) = row {
+            // A signature is good for a while. One that was not used in it
+            // lets nothing on: its person is asked anew. One that was used
+            // goes on to where a call that is made again is answered.
             let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
-            if signed || row.state == CardState::Spent {
+            if signed && !lapsed(&row, now) || row.state == CardState::Spent {
                 return Ok(());
             }
         }
