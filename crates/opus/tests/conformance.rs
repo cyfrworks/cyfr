@@ -412,7 +412,7 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
             CallerClass::Any
         };
         assert_eq!(decl.caller, class, "{name}");
-        assert!(!tables().administers(&name), "{name}");
+        assert!(decl.scope != ScopeClass::Home, "{name}");
         // A chat starts none of them by name, and a key each whose effect it
         // was made with.
         let may = |standing, effects: &[Effect]| tables().may_call(standing, effects, decl);

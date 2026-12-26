@@ -57,6 +57,7 @@ pub mod testing;
 mod vault;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::task::{BoxFuture, Exit, Tasks, Token};
@@ -110,10 +111,13 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         CARD_SETTLED,
         ATHANOR_PURGING,
         SHARED_THREAD_PURGING,
+        STANDING_CHANGED,
+        SEAT_CHANGED,
     ])
     .consuming(&[
         <frame_requests::FrameCalls as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
+        <consumers::EntryChanges as arca::Consumer>::SPEC,
     ]);
 
 /// What every part of Sanctum reads and mints with.
@@ -131,6 +135,8 @@ struct Core {
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How many calls and subscriptions of nobody were refused.
+    nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
     waiting: people::Waiting,
     /// What ends with each session, and with each right to read.
@@ -235,6 +241,7 @@ impl Sanctum {
             custody: ports.custody,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
             connections: Arc::default(),
@@ -256,6 +263,12 @@ impl Sanctum {
 
     pub fn gate(&self) -> &Gate {
         &self.gate
+    }
+
+    /// How many calls and subscriptions of nobody the Gate has refused since
+    /// the home opened. It writes none of them down.
+    pub fn refused_of_nobody(&self) -> u64 {
+        self.core.nobodys.load(Ordering::Relaxed)
     }
 
     pub fn cards(&self) -> cards::Cards {
@@ -367,9 +380,10 @@ impl Sanctum {
     }
 
     /// Starts Sanctum's own consumer of the records it is owed, and takes up
-    /// the calls of approved frame requests that the last opening left. It
-    /// has no sweep that runs by itself: a card, a code and a session each
-    /// end at their time when they are next looked at.
+    /// the calls of approved frame requests that the last opening left. What
+    /// nobody reads any more is looked for, and so is what the directory says
+    /// of the accounts that are here. A card, a code and a session each end at
+    /// their time when they are next looked at.
     pub fn start(&self) {
         let calls = FrameCalls::of(self);
         calls.take_up();
@@ -377,11 +391,17 @@ impl Sanctum {
         self.consumes(purge::Purge {
             core: self.core.clone(),
         });
+        self.consumes(consumers::EntryChanges::of(self));
         let core = self.core.clone();
         let sweeps = move |token| -> BoxFuture<'static, Exit> {
             Box::pin(purge::sweeps(core.clone(), token))
         };
         self.tasks.run("sanctum.retention", Box::new(sweeps));
+        let core = self.core.clone();
+        let follows = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(people::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.directory", Box::new(follows));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

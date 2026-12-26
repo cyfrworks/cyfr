@@ -229,20 +229,39 @@ pub const EMPTY_WIT: &str = "package local:empty;\nworld empty {}\n";
 /// `version`, whose manifest says `more`. Another release's has other bytes.
 /// Each call makes a folder of its own, which goes with what it answers.
 pub fn release(release: &str, name: &str, version: &str, more: &str) -> Folder {
+    let manifest =
+        format!(r#"{{"name":"{name}","publisher":"local","version":"{version}"{more}}}"#);
+    let files = [
+        ("cyfr-manifest.json", manifest.as_bytes()),
+        ("reagent.wasm", &component(&format!("{release} {version}"))),
+        ("wit/world.wit", EMPTY_WIT.as_bytes()),
+    ];
+    holding(&format!("r/{name}/{version}"), &files)
+}
+
+/// The same, holding one tincture of one page.
+pub fn tincture(name: &str, version: &str) -> Folder {
+    let manifest = format!(
+        r#"{{"name":"{name}","publisher":"local","version":"{version}","tincture":{{"entry":"index.html"}}}}"#
+    );
+    let page = format!("<!doctype html><title>{name} {version}</title>");
+    let files = [
+        ("cyfr-manifest.json", manifest.as_bytes()),
+        ("index.html", page.as_bytes()),
+    ];
+    holding(&format!("t/{name}/{version}"), &files)
+}
+
+/// A seed folder with `files` in the local entry's folder `at`.
+fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
     let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{made}"));
-    let folder = root.join("entries/local/r").join(name).join(version);
-    std::fs::create_dir_all(folder.join("wit")).unwrap();
-    let manifest =
-        format!(r#"{{"name":"{name}","publisher":"local","version":"{version}"{more}}}"#);
-    std::fs::write(folder.join("cyfr-manifest.json"), manifest).unwrap();
-    std::fs::write(
-        folder.join("reagent.wasm"),
-        component(&format!("{release} {version}")),
-    )
-    .unwrap();
-    std::fs::write(folder.join("wit/world.wit"), EMPTY_WIT).unwrap();
+    for (path, bytes) in files {
+        let file = root.join("entries/local").join(at).join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    }
     Folder(root)
 }
 

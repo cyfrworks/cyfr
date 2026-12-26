@@ -17,6 +17,7 @@ use hyper::header::{
     UPGRADE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{HeaderMap, Request, Response, StatusCode};
+use prima::op::IdempotencyKey;
 use prima::{
     AdmissionEntry, CardId, Class, FrameId, GateRejection, Ingress, OpName, Peer, Reason, Refusal,
     Stage,
@@ -35,9 +36,6 @@ use crate::{AsyncConn, Home, mcp, socket};
 /// The most a call's body spans (`emissary.md` §4.11), and a sign-in's.
 const MAX_CALL_BYTES: usize = 1024 * 1024;
 const MAX_SIGN_IN_BYTES: usize = 64 * 1024;
-/// The most a call's key holds. A key is kept with what it was called for,
-/// refused or not, by whoever calls.
-const MAX_KEY_BYTES: usize = 128;
 /// How long a body may take to come.
 const BODY_WITHIN: Duration = Duration::from_secs(30);
 
@@ -410,7 +408,12 @@ async fn call(
         value.map(|value| value.map(str::to_owned))
     };
     let idem = beside(&IDEMPOTENCY_KEY).map_err(|()| KEY_UNREADABLE)?;
-    if idem.as_deref().is_some_and(|key| !is_key(key)) {
+    // What is no key is refused here, before anything of the home has read
+    // it or written it down.
+    if idem
+        .as_deref()
+        .is_some_and(|key| IdempotencyKey::parse(key).is_none())
+    {
         return Err(KEY_UNREADABLE.into());
     }
     let confirmation = beside(&CONFIRMATION).map_err(|()| NOT_JSON)?;
@@ -426,13 +429,6 @@ async fn call(
     let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
     let answer = Box::<str>::from(answered.answer);
     Ok(json(StatusCode::OK, String::from(answer)))
-}
-
-/// Whether `key` is one a call may be made under: visible ASCII with no
-/// space in it, no longer than a key is. What is not is refused here, before anything of
-/// the home has read it or written it down.
-fn is_key(key: &str) -> bool {
-    (1..=MAX_KEY_BYTES).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// The one WebSocket. Whether a session is one is said over it, and which
@@ -483,20 +479,6 @@ fn sync<C: AsyncConn>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_key_is_short_visible_ascii_without_a_space() {
-        let longest = "k".repeat(MAX_KEY_BYTES);
-        for key in ["k", "order-17/a~!", "01a09fee-045b-770b-b745", &longest] {
-            assert!(is_key(key), "{key:?}");
-        }
-        let longer = "k".repeat(MAX_KEY_BYTES + 1);
-        for key in [
-            "", " ", "k 1", "k\tk", "k\u{7f}", "k\u{0}", "cl\u{e9}", &longer,
-        ] {
-            assert!(!is_key(key), "{key:?}");
-        }
-    }
 
     #[test]
     fn a_refusal_says_why_with_its_class_s_status_and_is_kept_nowhere() {

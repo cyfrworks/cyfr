@@ -30,6 +30,9 @@ pub struct EntryActivated {
     /// At the version that runs now.
     pub entry: EntryRef,
     pub manifest: Digest,
+    /// The manifest of the version that ran until now. None for an entry's
+    /// first, and for one whose version is no longer stored.
+    pub replaced: Option<Digest>,
 }
 
 /// What an `ENTRY_REMOVED` record says.

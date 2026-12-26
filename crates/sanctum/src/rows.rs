@@ -38,6 +38,8 @@ pub(crate) struct PersonRow {
     pub(crate) log: String,
     /// When that log was last read.
     pub(crate) read_at: u64,
+    /// Whether what they do waits until it is read again.
+    pub(crate) paused: bool,
 }
 
 /// Where an athanor stands. One that is archived opens again when its
@@ -465,8 +467,8 @@ pub(crate) struct CardRow {
     pub(crate) id: CardId,
     pub(crate) athanor: AthanorId,
     pub(crate) kind: CardKind,
-    /// Who asked: a run or a turn for a line, the operation for a
-    /// confirmation.
+    /// Who asked: an attempt of a run or a turn for a line
+    /// (`deck::asker`), the operation for a confirmation.
     pub(crate) asker: String,
     /// The asker's own number for the call. None for a confirmation.
     pub(crate) number: Option<u64>,
@@ -529,8 +531,8 @@ pub(crate) struct AnswerRow {
     /// What its person names it by to take it back.
     pub(crate) id: String,
     pub(crate) athanor: AthanorId,
-    /// The manifest of the code that asks. None for an answer to any
-    /// caller.
+    /// The manifest of the code that asks, or what a tool server or a program
+    /// is told by (`Defined::caller`). None for an answer to any caller.
     pub(crate) caller: Option<Digest>,
     /// Exactly what it answers: the line as its card kept it.
     pub(crate) line: String,
@@ -548,6 +550,9 @@ pub(crate) struct AnswerRow {
     pub(crate) named: String,
     pub(crate) about: String,
     pub(crate) until: Option<u64>,
+    /// The tool server or the program it was signed for with
+    /// (`Defined::word`). None for an answer to a card.
+    pub(crate) definition: Option<String>,
 }
 
 /// One open frame.
@@ -571,7 +576,7 @@ pub(crate) struct FrameRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
     pub(crate) id: u64,
-    pub(crate) person: Option<PersonId>,
+    pub(crate) person: PersonId,
     /// Who acted, as JSON.
     pub(crate) actor: Option<String>,
     pub(crate) named: String,
@@ -591,4 +596,7 @@ pub(crate) struct DecisionRow {
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
     pub(crate) answer_bytes: u64,
+    /// The scopes the answer was read from, as JSON: of a call that holds
+    /// its key and was answered, for whoever makes it again.
+    pub(crate) read_scopes: Option<String>,
 }

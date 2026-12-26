@@ -27,9 +27,9 @@ use prima::teller::{
     MAX_FRAME_BYTES, Sealed, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
-    Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
-    ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection,
+    Generation, Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -40,6 +40,7 @@ use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
     Reader, Reply, Rest, SOCKET_OVER, Said,
 };
+use crate::events::StandingChange;
 use crate::frame_requests::FrameCalls;
 use crate::gate::{
     Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
@@ -53,6 +54,7 @@ use crate::ports::{
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
+use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -72,19 +74,19 @@ mod standings;
 mod threads;
 mod vault;
 
-pub use account::{Account, Directory, alice, bob, request};
+pub use account::{Account, Directory, alice, bob, carol, request};
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, keys, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
+    KeptThread, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour, unseated,
 };
 
 pub use cards::{
     Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
     lets_in, makes, renews, revokes,
 };
-pub use conformance::{CODE, Decision, Made, card_state, decisions, lodger, stands};
-pub use devices::connected;
+pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
+pub use devices::{connected, has_device};
 
 pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
 pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
@@ -429,7 +431,8 @@ struct Row {
     /// Whether the Gate let it through. Only such a call holds its key: one
     /// that waited for a card is made again under the same.
     admitted: bool,
-    ended: Option<Result<(), Refusal>>,
+    /// Once it was answered, with what the answer was read from.
+    ended: Option<Result<ScopeSet, Refusal>>,
 }
 
 impl Decisions {
@@ -445,7 +448,7 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map_err(|why| why.class)),
+                    .map(|ended| ended.map(drop).map_err(|why| why.class)),
             })
             .collect()
     }
@@ -461,7 +464,7 @@ impl Decisions {
             person: met.caller.person(),
             named: met.named.clone(),
             digest: met.digest,
-            idem: met.idem.clone(),
+            idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
             admitted: false,
             ended: None,
         };
@@ -487,7 +490,13 @@ impl Decisions {
                             ..
                         },
                     )) => Err(why.clone()),
-                    Some(_) => return Ok(Recorded::Again),
+                    Some((
+                        _,
+                        Row {
+                            ended: Some(Ok(read)),
+                            ..
+                        },
+                    )) => return Ok(Recorded::Again(read.clone())),
                 }
             }
         };
@@ -510,7 +519,7 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            row.ended = Some(ended.refused.map_or(Ok(()), Err));
+            row.ended = Some(ended.refused.map_or(Ok(ended.read), Err));
         }
     }
 }
@@ -660,6 +669,16 @@ impl Judge for Allow {
             via,
             standing: REV,
         })
+    }
+
+    /// The one of `people()` who does, and nothing that stands for them.
+    fn administers(
+        &self,
+        _rows: &Rows<'_, '_>,
+        person: PersonId,
+        actor: Actor,
+    ) -> Result<bool, Refusal> {
+        Ok(person == self.people.administrator && !matches!(actor, Actor::Standing { .. }))
     }
 
     fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
@@ -814,6 +833,15 @@ impl Judge for Refuse {
         Err(self.why.clone())
     }
 
+    fn administers(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _actor: Actor,
+    ) -> Result<bool, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn stands(&self, _rows: &Rows<'_, '_>, _basis: &Basis) -> Result<StandingRev, Refusal> {
         Err(self.why.clone())
     }
@@ -954,7 +982,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
 }
 
 /// The home lets `person` in no more: what an administrator's denial does
-/// to their row, and to what they opened or started.
+/// to their row, and to what they opened or started, with the record of it.
 pub async fn deny(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let denied = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -963,11 +991,41 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
             row.admitted = false;
             row.rev += 1;
             rows.set_person(&row)?;
+            if let Some(athanor) = rows.athanor_of(person)? {
+                crate::door::place_changed(&rows, &row, athanor.id, StandingChange::Suspended)?;
+            }
         }
         core.rights.end_person(tx, person);
         Ok::<_, Refusal>(())
     });
     denied.await.expect("the person's row is written");
+}
+
+/// The athanor of `person` as a home's own rows have it.
+pub async fn athanor_kept(sanctum: &Sanctum, person: PersonId) -> AthanorId {
+    let core = sanctum.core.clone();
+    let read = sanctum.core.store.read(move |tx| {
+        let athanor = core.rows(tx).athanor_of(person)?.ok_or(ABSENT)?;
+        Ok::<_, Refusal>(athanor.id)
+    });
+    read.await.expect("the person has an athanor")
+}
+
+/// The home lets `person` in no more from here on in `tx`: all of what the
+/// door ends when it removes someone.
+pub fn departs(sanctum: &Sanctum, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
+    crate::door::depart(&sanctum.core, tx, person)
+}
+
+/// `person` administers the home from here on in `tx`, or does no more.
+pub fn administers(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    person: PersonId,
+    administers: bool,
+) -> Result<(), Refusal> {
+    let row = sanctum.core.rows(tx).person(person)?.ok_or(NOBODY)?;
+    crate::door::administers(&sanctum.core, tx, &row.account, administers).map(drop)
 }
 
 /// `person`'s athanor is archived, as it is when they are denied and when
@@ -989,22 +1047,23 @@ pub async fn archive(sanctum: &Sanctum, person: PersonId) {
 }
 
 /// `standing` acts no more: paused, or revoked when it is `for_good`. What
-/// it opened or started ends.
+/// it opened or started ends, and the record of it is owed.
 pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
     let core = sanctum.core.clone();
     let stopped = sanctum.core.store.write(Lane::Control, move |tx| {
         let rows = core.rows_mut(tx);
-        if let Some(mut row) = rows.standing(standing)? {
-            row.state = if for_good {
-                StandingState::Revoked
-            } else {
-                StandingState::Suspended("paused".to_owned())
-            };
-            row.rev += 1;
-            rows.set_standing(&row)?;
+        let turn = if for_good {
+            Turn::Revoke
+        } else {
+            Turn::Suspend(PAUSED)
+        };
+        match rows.standing(standing)? {
+            Some(row) => crate::standings::change(&core, tx, row, turn),
+            None => {
+                core.rights.end_standing(tx, standing);
+                Ok(())
+            }
         }
-        core.rights.end_standing(tx, standing);
-        Ok::<_, Refusal>(())
     });
     stopped.await.expect("the standing's row is written");
 }
@@ -1022,6 +1081,19 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
         core: sanctum.core.clone(),
     });
     sanctum.core.store.deliver(&consumer).await
+}
+
+/// Begins erasing `person`'s athanor, whoever they are.
+pub async fn purging(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let begun = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        match rows.athanor_of(person)? {
+            Some(athanor) => crate::purge::begin(&rows, athanor),
+            None => Ok(()),
+        }
+    });
+    begun.await.expect("the athanor's row is written");
 }
 
 /// `person`'s athanor has been archived since `at`: as long as a home keeps
@@ -1042,8 +1114,30 @@ pub async fn archived_since(sanctum: &Sanctum, person: PersonId, at: u64) {
 /// A reading of `person`'s whole account `log` reaches the home now, however
 /// long ago it was asked for. It answers how far the home has read after.
 pub async fn reading_arrives(sanctum: &Sanctum, person: PersonId, log: &[String]) -> u64 {
-    let arrived = crate::people::arrives(&sanctum.core, person, log).await;
+    reading_of(sanctum, person, log, sanctum.core.store.now()).await
+}
+
+/// The same of a reading that was asked for at `at`.
+pub async fn reading_of(sanctum: &Sanctum, person: PersonId, log: &[String], at: WallTime) -> u64 {
+    let arrived = crate::people::arrives(&sanctum.core, person, log, at).await;
     arrived.expect("the log is one of the account's")
+}
+
+/// When the home last read `person`'s account.
+pub async fn read_at(sanctum: &Sanctum, person: PersonId) -> WallTime {
+    let core = sanctum.core.clone();
+    let read = sanctum.core.store.read(move |tx| {
+        let row = core.rows(tx).person(person)?;
+        Ok::<_, Refusal>(row.map(|row| WallTime(row.read_at)))
+    });
+    let read = read.await.expect("the person's row is read");
+    read.expect("the home knows them")
+}
+
+/// Reads once the log of every account a session or a device goes on for.
+pub async fn follow_all(sanctum: &Sanctum) {
+    let followed = crate::people::follow_all(&sanctum.core).await;
+    followed.expect("the accounts are looked for");
 }
 
 /// Looks once for the shared threads that were kept long enough, and says

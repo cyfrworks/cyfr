@@ -21,7 +21,7 @@ use crate::rows::{
 /// call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decision {
-    pub person: Option<PersonId>,
+    pub person: PersonId,
     pub actor: Option<Actor>,
     pub named: String,
     pub stream: bool,
@@ -33,6 +33,16 @@ pub struct Decision {
     pub admitted: bool,
     pub refusal: Option<Refusal>,
     pub ended: bool,
+}
+
+/// The last decision `sanctum` has written.
+pub async fn last_decision(sanctum: &Sanctum) -> u64 {
+    let core = sanctum.core.clone();
+    let read = sanctum
+        .core
+        .store
+        .read(move |tx| core.rows(tx).last_decision().map_err(Refusal::from));
+    read.await.expect("the decisions are counted")
 }
 
 /// Every decision `sanctum` has written after its first `after`, in order.
@@ -116,6 +126,7 @@ pub async fn lodger(sanctum: &Sanctum, number: u64, administrator: bool) -> (Per
             rev: 1,
             log: a_log(),
             read_at: tx.now().0,
+            paused: false,
         })?;
         rows.add_athanor(&AthanorRow {
             id: athanor_of(id),

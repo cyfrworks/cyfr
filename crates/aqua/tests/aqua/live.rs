@@ -202,7 +202,8 @@ async fn chat(home: &Home, teller: &FakeCustody, me: &Caller) -> (StandingId, Ca
 }
 
 async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {
-    let sent = home.send(caller, body, json!({ "body": body })).await;
+    let key = body.replace(' ', "-");
+    let sent = home.send(caller, &key, json!({ "body": body })).await;
     let MessageSendAnswer::Sent { thread, .. } = sent.unwrap();
     let ThreadRef::Own(thread) = thread else {
         panic!("it is their own")

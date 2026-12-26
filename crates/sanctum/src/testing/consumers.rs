@@ -12,8 +12,12 @@ use crate::rows::DisclosureRow;
 
 /// Sanctum's own domain with every consumer it has, for a home one of whose
 /// domains emits what they hear (`Parts::own`).
-pub const HEARING: DomainSpec =
-    crate::DOMAIN.consuming(&[FrameCalls::SPEC, EntryChanges::SPEC, EndedWork::SPEC]);
+pub const HEARING: DomainSpec = crate::DOMAIN.consuming(&[
+    FrameCalls::SPEC,
+    crate::purge::Purge::SPEC,
+    EntryChanges::SPEC,
+    EndedWork::SPEC,
+]);
 
 /// Hands `sanctum.entry` the next record it is owed.
 pub async fn entry_changed(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {

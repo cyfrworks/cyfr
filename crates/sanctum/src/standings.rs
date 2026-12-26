@@ -168,7 +168,7 @@ impl Standings {
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
         id: StandingId,
-        signed: Option<Confirmed>,
+        signed: Option<Confirmed<'x>>,
     ) -> Result<(), Refusal> {
         let core = &self.core;
         let by = match signed {
@@ -400,25 +400,38 @@ pub(crate) fn change(
     row.state = state;
     row.rev += 1;
     rows.set_standing(&row)?;
-    told(core, tx, (person, row.id), turn);
-    Ok(())
+    let moved = Moved {
+        person,
+        athanor: row.athanor,
+        standing: row.id,
+        rev: row.rev,
+    };
+    told(core, tx, moved, turn)
 }
 
-/// Says that `turn` moved the standing of `whose`, and ends what it started
+/// A standing that was moved, whose it is, and its revision since.
+pub(crate) struct Moved {
+    pub(crate) person: PersonId,
+    pub(crate) athanor: AthanorId,
+    pub(crate) standing: StandingId,
+    pub(crate) rev: u64,
+}
+
+/// Owes the record that `turn` moved a standing, and ends what it started
 /// or opened, once `tx` commits.
-pub(crate) fn told(core: &Core, tx: &WriteTx<'_>, whose: (PersonId, StandingId), turn: Turn) {
-    let (person, id) = whose;
+pub(crate) fn told(core: &Core, tx: &WriteTx<'_>, moved: Moved, turn: Turn) -> Result<(), Refusal> {
     let changed = StandingChanged {
-        person,
-        standing: Some(id),
+        person: moved.person,
+        standing: Some(moved.standing),
         change: match turn {
             Turn::Suspend(_) => StandingChange::Suspended,
             Turn::GiveBack(_) => StandingChange::Reenabled,
             Turn::Revoke => StandingChange::Revoked,
         },
     };
-    events::standing_changed(&core.rows_mut(tx), changed);
-    core.rights.end_standing(tx, id);
+    events::standing_changed(&core.rows_mut(tx), moved.athanor, changed, moved.rev)?;
+    core.rights.end_standing(tx, moved.standing);
+    Ok(())
 }
 
 /// Suspends every standing of `athanor`'s for `reason`, in the commit that
@@ -517,6 +530,7 @@ impl Acting for Live {
         let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
         let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
         let found = whose(rows, athanor.person, Some(id))?;
+        crate::people::unpaused(rows, athanor.person)?;
         Ok((found, ceiling_of(&row)))
     }
 

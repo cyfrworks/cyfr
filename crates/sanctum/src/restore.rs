@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A declared restore: a home that was put back from a snapshot takes away
-//! everything in it that acts by itself, and asks each person what of theirs
-//! to give back.
+//! everything in it that acts by itself and everything that was allowed and
+//! not done, and asks each person what of theirs to give back.
 //!
 //! It is one transaction, whose last statement clears what declared it. So
 //! the home either has all of it or none, and in that case still declares
@@ -18,12 +18,13 @@ use prima::{CardId, RestoreId};
 use crate::authority::StandingKind;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
+use crate::gate::ENDED;
 use crate::rows::{
     AthanorRow, AthanorState, CardKind, CardRow, CardState, EntryState, Kept, PersonRow,
     StandingRow, StandingState,
 };
 use crate::tables::RowsMut;
-use crate::{Foundation, RestoreError, Restored, entropy};
+use crate::{Foundation, RestoreError, Restored, entropy, frame_requests};
 
 /// How long it may take: the most any transaction has. It changes whole
 /// tables, and nothing but the renewal of the lease waits for it.
@@ -71,6 +72,15 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         for mut card in rows.cards_waiting(athanor.id)? {
             card.state = CardState::Withdrawn;
             deck::close(rows, &mut card)?;
+        }
+        // What was allowed and not done is allowed no more. A card says yes
+        // for good by the answer it left, which is gone.
+        for mut card in rows.cards_allowed(athanor.id)? {
+            if card.stored_call.is_some() {
+                frame_requests::came_to(rows, card.id, Some(&ENDED))?;
+            } else {
+                deck::lapse(rows, &mut card)?;
+            }
         }
         let mut groups = suspended(rows, person, &athanor)?;
         // Whoever left after the snapshot was taken is let in again, and
@@ -159,7 +169,7 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
             standing: Some(standing.id),
             change: StandingChange::Suspended,
         };
-        events::standing_changed(rows, changed);
+        events::standing_changed(rows, athanor.id, changed, standing.rev)?;
         let group = standings
             .iter_mut()
             .find(|(kind, _)| *kind == standing.kind);

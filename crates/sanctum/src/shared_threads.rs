@@ -20,7 +20,7 @@ use crate::events::{self, SeatChanged};
 use crate::frames::{self, FRAMES};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
-use crate::rows::{SeatRow, SharedThreadRow, ThreadKind, ThreadState};
+use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
 
@@ -244,20 +244,21 @@ pub(crate) fn drawn(tx: &WriteTx<'_>) -> Result<SharedThreadId, Refusal> {
 }
 
 /// Says that `person` was given a seat in `thread`, or that theirs was taken
-/// away, in the commit that does it.
+/// away, in the commit that does it. `rev` is the thread's from then on.
 pub(crate) fn seat_changed(
     rows: &RowsMut<'_, '_>,
-    thread: SharedThreadId,
+    (thread, rev): (SharedThreadId, u64),
     person: PersonId,
     seated: bool,
-) {
+) -> Kept<()> {
     let changed = SeatChanged {
         thread,
         person,
         seated,
     };
-    events::seat_changed(rows, changed);
+    events::seat_changed(rows, changed, rev)?;
     rows.signal(SHARED_THREADS);
+    Ok(())
 }
 
 /// What is decided of seats: the judge that ships reads the home's rows, and a
@@ -411,7 +412,7 @@ fn give(
     row.rev += 1;
     (row.state, row.closed_at) = (ThreadState::Open, None);
     rows.set_thread(row)?;
-    seat_changed(&rows, row.id, person, true);
+    seat_changed(&rows, (row.id, row.rev), person, true)?;
     Ok(())
 }
 
@@ -434,7 +435,7 @@ fn take(
         (row.state, row.closed_at) = (ThreadState::Closed, Some(tx.now().0));
     }
     rows.set_thread(row)?;
-    seat_changed(&rows, row.id, person, false);
+    seat_changed(&rows, (row.id, row.rev), person, false)?;
     Ok(Unseated { open })
 }
 

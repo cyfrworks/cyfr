@@ -3,30 +3,39 @@
 
 //! How a test's gates decide of cards.
 
+use std::marker::PhantomData;
+
 use prima::identity::State;
 use prima::json;
+use prima::teller::SessionOwner;
 
 use super::*;
 use crate::authority::StandingKind;
-use crate::cards::Asking;
+use crate::cards::{Asking, Defined, Definition, EntryField, Program, ToolServer};
 use crate::custody::Reader;
 use crate::people::Curves;
 use crate::rows::{AthanorRow, PersonRow, StandingRow};
 use crate::tables::RowsMut;
 
 impl Asking for Allow {
-    fn confirmed(
+    fn confirmed<'x>(
         &self,
         _core: &Core,
-        _tx: &WriteTx<'_>,
+        _tx: &WriteTx<'x>,
         admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
+    ) -> Result<Confirmed<'x>, Refusal> {
         let (person, digest) = match &self.signatures {
             // Where nobody signs, every change is one its caller confirmed.
             None => (admission.basis.found.person, admission.digest),
             Some(signatures) => signatures.spend(admission.confirmation).ok_or(NOT_SIGNED)?,
         };
-        Ok(Confirmed { person, digest })
+        Ok(Confirmed {
+            person,
+            digest,
+            call: (admission.named.clone(), admission.digest),
+            said: BTreeSet::new(),
+            used_in: PhantomData,
+        })
     }
 
     fn line(&self, core: &Core, _tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
@@ -62,15 +71,86 @@ impl Asking for Allow {
             disclosure: None,
         })
     }
-}
 
-impl Asking for Refuse {
-    fn confirmed(
+    fn define<'x>(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'x>,
+        _athanor: AthanorId,
+        _admission: &Admission,
+        _signed: Confirmed<'x>,
+        _definition: &Definition,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    /// One bound to where the server is.
+    fn tool_server(
+        &self,
+        core: &Core,
+        _rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        server: &ToolServer,
+        method: Method,
+        line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        let at = crate::grants::target(&server.url, method).map(|at| Destination {
+            hosts: HostPattern::parse(at.host).into_iter().collect(),
+            scheme: at.scheme,
+            port: at.port,
+            methods: vec![method],
+            paths: Vec::new(),
+        });
+        let credential = attachable(core, athanor, server.entry, CredentialKind::ApiKey, at);
+        Ok(Allowed {
+            line,
+            credential: Some(Box::new(credential)),
+            disclosure: None,
+        })
+    }
+
+    fn program_session(
+        &self,
+        core: &Core,
+        _tx: &WriteTx<'_>,
+        athanor: AthanorId,
+        program: &Program,
+        to: &SessionOwner,
+    ) -> Result<Vec<Allowed>, Refusal> {
+        let shown = program
+            .environment
+            .iter()
+            .map(|EntryField { entry, field }| {
+                let mut held = attachable(core, athanor, *entry, CredentialKind::ApiKey, None);
+                held.binding.disclosable = true;
+                let to = Reader::Session(to.clone());
+                Allowed {
+                    line: Digest::of(entry.to_string().as_bytes()),
+                    credential: None,
+                    disclosure: Some(Box::new(Disclosure::unrecorded(held, field.clone(), to))),
+                }
+            });
+        Ok(shown.collect())
+    }
+
+    fn undefine(
         &self,
         _core: &Core,
         _tx: &WriteTx<'_>,
+        _athanor: AthanorId,
+        _defined: Defined<'_>,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+impl Asking for Refuse {
+    fn confirmed<'x>(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'x>,
         _admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
+    ) -> Result<Confirmed<'x>, Refusal> {
         Err(self.why.clone())
     }
 
@@ -89,6 +169,51 @@ impl Asking for Refuse {
         _athanor: AthanorId,
         _entry: EntryId,
     ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn define<'x>(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'x>,
+        _athanor: AthanorId,
+        _admission: &Admission,
+        _signed: Confirmed<'x>,
+        _definition: &Definition,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn tool_server(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _server: &ToolServer,
+        _method: Method,
+        _line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn program_session(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _athanor: AthanorId,
+        _program: &Program,
+        _to: &SessionOwner,
+    ) -> Result<Vec<Allowed>, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn undefine(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _athanor: AthanorId,
+        _defined: Defined<'_>,
+    ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
 }
@@ -122,6 +247,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             rev: 1,
             log,
             read_at: 0,
+            paused: false,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {
@@ -165,7 +291,7 @@ pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
         rows.set_entry(&row)?;
         let mut sealed = sealed.expect("its secret is sealed");
         sealed.binding.revision = row.revision;
-        rows.add_envelope(&sealed)
+        crate::vault::keep(rows, &sealed)
     });
     renewed.await;
 }
@@ -175,7 +301,8 @@ pub async fn revokes(sanctum: &Sanctum, entry: EntryId) {
     let revoked = kept(sanctum, move |rows, _| {
         let mut row = rows.entry(entry)?.expect("the credential is stored");
         row.state = crate::rows::EntryState::Revoked;
-        rows.set_entry(&row)
+        rows.set_entry(&row)?;
+        rows.drop_envelopes(entry)
     });
     revoked.await;
 }

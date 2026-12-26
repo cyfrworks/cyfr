@@ -224,9 +224,9 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
     let call = CallFields {
         attempt: Attempt {
             athanor_id: wide.athanor.to_string(),
-            execution_id: "exec_1".to_owned(),
+            execution_id: RunId::mint(1, [1; 10]).to_string(),
             attempt: "att_1".to_owned(),
-            fence: 2,
+            fence: OPENING.get(),
             generation: 7,
             service: "wrk_1".to_owned(),
         },
@@ -241,16 +241,16 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         call: Box::new(call.clone()),
     };
     let value = |held: &Held, field: &str| jobs::disclosing(OPENING, held, field, &reader());
-    let disclosed = custody.disclose(vec![value(&held, "value")], reader(), runner.clone());
+    let disclosed = custody.disclose(vec![value(&held, "value")], runner.clone());
     let sealed = disclosed.await.unwrap().sealed;
     let opened = call.open(&key, Half::Answer, &sealed).unwrap();
     assert_eq!(*opened, br#"{"v":4,"ok":"sk-canary-1"}"#);
 
     // The narrowed one is disclosed no more, and no other field is there.
-    let never = custody.disclose(vec![value(&narrowed, "value")], reader(), runner.clone());
+    let never = custody.disclose(vec![value(&narrowed, "value")], runner.clone());
     let never = refused(never.await);
     assert_eq!(never, because(Class::Forbidden, "not_disclosable"));
-    let absent = custody.disclose(vec![value(&held, "id")], reader(), runner);
+    let absent = custody.disclose(vec![value(&held, "id")], runner);
     let absent = refused(absent.await);
     assert_eq!(absent, because(Class::InvalidArgument, "field_absent"));
 
@@ -264,12 +264,9 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         epoch: 7,
         boot: "bb_1".to_owned(),
     };
-    let session = |athanor| Recipient::Session {
+    let session = |owner: &SessionOwner| Recipient::Session {
         key: RecipientKey::new(&key),
-        owner: SessionOwner {
-            athanor,
-            ..owner.clone()
-        },
+        owner: owner.clone(),
         programs: [(
             "fetch".to_owned(),
             [
@@ -280,10 +277,12 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         )]
         .into(),
     };
-    let values = || vec![value(&bundle, "key"), value(&bundle, "id")];
-    let sealed = custody
-        .disclose(values(), reader(), session(owner.athanor))
-        .await;
+    let values = |owner: &SessionOwner| {
+        let reader = Reader::Session(owner.clone());
+        let value = |field: &str| jobs::disclosing(OPENING, &bundle, field, &reader);
+        vec![value("key"), value("id")]
+    };
+    let sealed = custody.disclose(values(&owner), session(&owner)).await;
     let athanor = owner.athanor.to_string();
     let fields = [
         Field::Text(&athanor),
@@ -295,8 +294,11 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
     let sealed = sealed.unwrap().sealed;
     let opened = seal::open(&key, "cyfr-locus/v1/backends/seal", &fields, &sealed).unwrap();
     assert_eq!(*opened, br#"{"fetch":{"ID":"AKIA","KEY":"s3cr3t"}}"#);
-    let theirs = session(AthanorId::mint(1, [8; 10]));
-    let theirs = custody.disclose(values(), reader(), theirs);
+    let theirs = SessionOwner {
+        athanor: AthanorId::mint(1, [8; 10]),
+        ..owner
+    };
+    let theirs = custody.disclose(values(&theirs), session(&theirs));
     let theirs = refused(theirs.await);
     assert_eq!(theirs, because(Class::Forbidden, "recipient_refused"));
 

@@ -8,20 +8,22 @@
 //! `system.settle`, and which surface may give which verdict is decided
 //! here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, Lane, ReserveState, Tx, WriteTx};
+use arca::{Access, AthanorGrant, Lane, ReserveState, Tx, WriteTx};
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
-use prima::teller::{Binding, Envelope};
+use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, OpDecl, Operation, PersonId,
-    Reason, Refusal, Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, OpDecl, OpName, Operation,
+    PersonId, Reason, Refusal, Stage, StandingId,
 };
 
 use crate::authority::StandingKind;
@@ -263,15 +265,28 @@ impl Disclosure {
     }
 }
 
-/// A person signed for this change, and the signature is used up.
-#[derive(Debug)]
+/// A person signed for this change, and the signature is used up in the
+/// transaction `'x`: what it lets be done is done there or not at all.
 #[must_use]
-pub struct Confirmed {
+pub struct Confirmed<'x> {
     pub(crate) person: PersonId,
     pub(crate) digest: Digest,
+    /// The call it was signed for: its operation, and the digest of its
+    /// arguments.
+    pub(crate) call: (OpName, Digest),
+    /// Every text its person was shown before they signed.
+    pub(crate) said: BTreeSet<String>,
+    pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
-impl Confirmed {
+/// Who signed, and the digest of what: never what it said.
+impl fmt::Debug for Confirmed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} by {}", self.digest, self.person)
+    }
+}
+
+impl Confirmed<'_> {
     pub fn person(&self) -> PersonId {
         self.person
     }
@@ -279,6 +294,116 @@ impl Confirmed {
     /// Of what they signed.
     pub fn digest(&self) -> Digest {
         self.digest
+    }
+}
+
+/// Every text `preview` shows. An item of a list that is an object is shown
+/// as it is written, so its members' texts are among them.
+pub(crate) fn said_on(preview: &Preview) -> BTreeSet<String> {
+    let mut said = BTreeSet::new();
+    let mut waiting = Vec::new();
+    for detail in preview.details.values() {
+        match detail {
+            Detail::Text(text) => drop(said.insert(text.clone())),
+            Detail::List(items) => waiting.extend(items.iter().map(|item| {
+                let written = json::read(item.as_bytes());
+                written.unwrap_or_else(|_| Value::Text(item.clone()))
+            })),
+        }
+    }
+    while let Some(value) = waiting.pop() {
+        match value {
+            Value::Text(text) => drop(said.insert(text)),
+            Value::List(items) => waiting.extend(items),
+            Value::Object(members) => {
+                waiting.extend(members.iter().map(|(_, value)| value.clone()));
+            }
+            Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {}
+        }
+    }
+    said
+}
+
+/// A server of tools its person connected, as they signed for it: one a
+/// credential of their vault is attached to every request of.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToolServer {
+    /// What they call it. One of theirs is called so at a time.
+    pub name: String,
+    /// Of the whole definition they signed for. With another it is another
+    /// server.
+    pub definition: Digest,
+    /// Where it is, as they were shown it.
+    pub url: String,
+    pub entry: EntryId,
+}
+
+/// A program its person added, as they signed for it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Program {
+    /// What they call it.
+    pub name: String,
+    /// What its sessions name it by (`SessionOwner::server`), for as long as
+    /// it is there.
+    pub server: String,
+    /// Of the whole definition they signed for. With another it is another
+    /// program.
+    pub definition: Digest,
+    /// What of their vault its environment holds, in the order its sessions
+    /// are given it.
+    pub environment: Vec<EntryField>,
+}
+
+/// One field of one credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryField {
+    pub entry: EntryId,
+    pub field: String,
+}
+
+/// Which one, and never where it is or what it holds.
+impl fmt::Debug for ToolServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a tool server of {}", self.definition)
+    }
+}
+
+impl fmt::Debug for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a program of {}", self.definition)
+    }
+}
+
+/// What a person signs for that is given credentials of theirs
+/// (`Cards::define`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Definition {
+    ToolServer(ToolServer),
+    Program(Program),
+}
+
+/// The same by what its owner keeps it by, whatever its definition is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Defined<'a> {
+    /// `ToolServer::name`.
+    ToolServer(&'a str),
+    /// `Program::server`.
+    Program(&'a str),
+}
+
+impl Defined<'_> {
+    /// What an answer that was signed for with it names it by.
+    pub(crate) fn word(self) -> String {
+        match self {
+            Self::ToolServer(name) => format!("toolserver:{name}"),
+            Self::Program(server) => format!("program:{server}"),
+        }
+    }
+
+    /// Who asks by such an answer: this at the definition `digest`, and no
+    /// other. No manifest's digest is one of these.
+    pub(crate) fn caller(self, digest: &Digest) -> Digest {
+        Digest::of(format!("{}\n{digest}", self.word()).as_bytes())
     }
 }
 
@@ -575,6 +700,88 @@ impl Cards {
         judge.registry(&self.core, &rows, owner.athanor(), entry)
     }
 
+    /// Has what `call`'s person just signed for be given the credentials they
+    /// were shown with it, in the commit that keeps it: a tool server the one
+    /// that is attached to its requests, a program what its environment
+    /// holds. `signed` is that call's own signature, under the table's row
+    /// `program_definition`, and nothing is given that it did not show: what
+    /// is given it by its name, each credential by its id, and a server's
+    /// address as it is spelt. Each credential is the person's own, and one
+    /// that may be used so.
+    ///
+    /// It takes the place of whatever the same server or program was given
+    /// before, also where nothing is given with it. Its person finds each
+    /// among their standing answers, and takes it back there.
+    pub fn define<'x, O: Operation>(
+        &self,
+        tx: &WriteTx<'x>,
+        call: &Admitted<O>,
+        signed: Confirmed<'x>,
+        definition: &Definition,
+    ) -> Result<(), Refusal> {
+        let owner = call.enter(tx)?;
+        let judge = &self.core.judge;
+        judge.define(
+            &self.core,
+            tx,
+            owner.athanor(),
+            call.admission(),
+            signed,
+            definition,
+        )
+    }
+
+    /// Leave for one request with `method` to the tool server `server` of
+    /// `owner`'s, with the credential its person gave it attached: to the
+    /// very address they signed for, and to no other. `line` is the digest of
+    /// that request, and `Custody::send` takes the leave for no other.
+    ///
+    /// Everything it stands on is read in `tx`: the person is let in, the
+    /// credential is in use and as it was when they signed, and they have
+    /// not taken it back. Whatever is not so is one refusal, which is also
+    /// that of a server that never was.
+    pub fn tool_server<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        owner: &AthanorGrant<'x>,
+        server: &ToolServer,
+        method: Method,
+        line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let judge = &self.core.judge;
+        judge.tool_server(&self.core, &rows, athanor, server, method, line)
+    }
+
+    /// Leave to disclose what the environment of `program` of `owner`'s holds
+    /// to its session `to` (`Custody::disclose`): a leave for each of
+    /// `Program::environment`, in its order, or none at all. Each is written
+    /// down as disclosed in `tx`, which reads what it stands on as
+    /// `tool_server` does.
+    pub fn program_session<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        program: &Program,
+        to: &SessionOwner,
+    ) -> Result<Vec<Allowed>, Refusal> {
+        let judge = &self.core.judge;
+        judge.program_session(&self.core, tx, own(owner)?, program, to)
+    }
+
+    /// Takes back whatever a tool server or a program of `owner`'s was given,
+    /// in the commit that removes it, or that leaves it without a credential.
+    /// One that was given nothing stays so.
+    pub fn undefine<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        defined: Defined<'_>,
+    ) -> Result<(), Refusal> {
+        let judge = &self.core.judge;
+        judge.undefine(&self.core, tx, own(owner)?, defined)
+    }
+
     /// Ends the cards `asker` raised that still wait: the open ones when the
     /// asker has ended, since a card that was left waits for its person, and
     /// those that were left too when what they showed is superseded.
@@ -594,16 +801,31 @@ impl Cards {
     }
 }
 
+/// The athanor of `owner`, whose own person acts there. Whoever visits it by
+/// a share is given nothing of its owner's vault.
+fn own(owner: &AthanorGrant<'_>) -> Result<AthanorId, Refusal> {
+    const NOT_ITS_PERSON: Refusal = Refusal::new(
+        Class::Forbidden,
+        Reason::new("definition_not_its_person"),
+        "Only its person can do this.",
+    );
+    match owner.access() {
+        Access::Own => Ok(owner.athanor()),
+        Access::Share => Err(NOT_ITS_PERSON),
+    }
+}
+
 /// What is decided of cards: a guarded call, a card nobody watches, a
-/// credential its person uses themselves, and a signature that is used up.
+/// credential its person uses themselves or gives what they define, and a
+/// signature that is used up.
 pub(crate) trait Asking: Send + Sync {
     /// Uses up the signature `admission` was repeated with.
-    fn confirmed(
+    fn confirmed<'x>(
         &self,
         core: &Core,
-        tx: &WriteTx<'_>,
+        tx: &WriteTx<'x>,
         admission: &Admission,
-    ) -> Result<Confirmed, Refusal>;
+    ) -> Result<Confirmed<'x>, Refusal>;
 
     /// Decides a guarded call (`Cards::check`).
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
@@ -620,15 +842,59 @@ pub(crate) trait Asking: Send + Sync {
         athanor: AthanorId,
         entry: EntryId,
     ) -> Result<Allowed, Refusal>;
-}
 
-impl Asking for Live {
-    fn confirmed(
+    /// Gives what was signed for with `admission`'s call its credentials
+    /// (`Cards::define`).
+    fn define<'x>(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'x>,
+        athanor: AthanorId,
+        admission: &Admission,
+        signed: Confirmed<'x>,
+        definition: &Definition,
+    ) -> Result<(), Refusal>;
+
+    /// Leave for one request to a tool server (`Cards::tool_server`).
+    fn tool_server(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        server: &ToolServer,
+        method: Method,
+        line: Digest,
+    ) -> Result<Allowed, Refusal>;
+
+    /// Leave to disclose a program's environment to its session
+    /// (`Cards::program_session`).
+    fn program_session(
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
+        athanor: AthanorId,
+        program: &Program,
+        to: &SessionOwner,
+    ) -> Result<Vec<Allowed>, Refusal>;
+
+    /// Takes back what a tool server or a program was given
+    /// (`Cards::undefine`).
+    fn undefine(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        athanor: AthanorId,
+        defined: Defined<'_>,
+    ) -> Result<(), Refusal>;
+}
+
+impl Asking for Live {
+    fn confirmed<'x>(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'x>,
         admission: &Admission,
-    ) -> Result<Confirmed, Refusal> {
+    ) -> Result<Confirmed<'x>, Refusal> {
         deck::confirmed(core, tx, admission)
     }
 
@@ -648,5 +914,52 @@ impl Asking for Live {
         entry: EntryId,
     ) -> Result<Allowed, Refusal> {
         deck::registry(core, rows, athanor, entry)
+    }
+
+    fn define<'x>(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'x>,
+        athanor: AthanorId,
+        admission: &Admission,
+        signed: Confirmed<'x>,
+        definition: &Definition,
+    ) -> Result<(), Refusal> {
+        deck::define(core, tx, athanor, admission, &signed, definition)
+    }
+
+    fn tool_server(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        server: &ToolServer,
+        method: Method,
+        line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        deck::tool_server(core, rows, athanor, server, method, line)
+    }
+
+    fn program_session(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        athanor: AthanorId,
+        program: &Program,
+        to: &SessionOwner,
+    ) -> Result<Vec<Allowed>, Refusal> {
+        deck::program_session(core, tx, athanor, program, to)
+    }
+
+    fn undefine(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        athanor: AthanorId,
+        defined: Defined<'_>,
+    ) -> Result<(), Refusal> {
+        Ok(core
+            .rows_mut(tx)
+            .drop_answers_of(athanor, &defined.word())?)
     }
 }

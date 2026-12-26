@@ -362,9 +362,12 @@ pub(crate) fn activate(
     };
     rows.run(change, row)?;
     if before.is_none_or(|before| before.active.version != next.active.version) {
+        let ran = |listed: &Listed| before.is_some_and(|it| it.active.version == listed.version);
+        let replaced = versions(rows, &version.entry)?.into_iter().find(ran);
         let activated = EntryActivated {
             entry: version.entry.clone(),
             manifest: version.digest,
+            replaced: replaced.map(|listed| listed.manifest),
         };
         owe(
             rows,
