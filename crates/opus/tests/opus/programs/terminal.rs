@@ -328,7 +328,8 @@ async fn a_home_without_the_service_opens_nothing_and_keeps_nothing_open() {
     home.opens("shell").await.unwrap();
 }
 
-/// A program has so many at once, and a list shows the last few.
+/// A program has so many at once. A list shows each of them, so that their
+/// person can close it, and of those that ended the last few.
 #[tokio::test]
 async fn a_program_has_only_so_many_sessions() {
     let home = with_shell().await;
@@ -343,9 +344,22 @@ async fn a_program_has_only_so_many_sessions() {
     // The place of one that was closed is there again once the service says.
     home.backends.until_running(15).await;
     let last = home.opens("shell").await.unwrap();
+    let shown = async |state: &str| -> Vec<RunId> {
+        let listed = home.lists().await;
+        let its = listed[0]["sessions"].as_array().unwrap().iter();
+        let its = its.filter(|it| it["state"] == state);
+        let named = its.map(|it| serde_json::from_value(it["session"].clone()).unwrap());
+        named.collect()
+    };
+    let closed = open.remove(3);
+    open.push(last);
+    open.reverse();
+    assert_eq!(shown("open").await, open);
+    assert_eq!(shown("ended").await, [closed]);
+    for (nth, session) in open.iter().enumerate() {
+        home.closes("shell", *session).await.unwrap();
+        assert_eq!(shown("open").await, open[nth + 1..]);
+        assert_eq!(shown("ended").await.len(), (nth + 2).min(4));
+    }
     speaks.cancel();
-    let listed = home.lists().await;
-    let sessions = listed[0]["sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 4);
-    assert_eq!(sessions[0]["session"], json!(last));
 }

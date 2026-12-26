@@ -51,7 +51,8 @@ impl Told {
     }
 
     /// Plays a server with one tool, which says its arguments back. `hold`
-    /// is answered by nothing, `die` ends it, and `ask` has it ask CYFR for
+    /// is answered by nothing, `die` ends it badly and `stop` well, `leave`
+    /// ends it well once it has answered, and `ask` has it ask CYFR for
     /// something of its own first.
     pub(super) fn plays(&self, home: &Home) {
         let told = self.clone();
@@ -85,6 +86,11 @@ impl Told {
                     (Some("tools/call"), _) => match said["params"]["arguments"]["do"].as_str() {
                         Some("hold") => Vec::new(),
                         Some("die") => vec![Does::Exits(1)],
+                        Some("stop") => vec![Does::Exits(0)],
+                        Some("leave") => {
+                            let answer = json!({ "content": [said["params"]["arguments"]] });
+                            vec![answers(answer), Does::Exits(0)]
+                        }
                         Some("ask") => vec![
                             Does::line(r#"{"jsonrpc":"2.0","id":"r1","method":"roots/list"}"#),
                             answers(json!({ "content": [said["params"]["arguments"]] })),

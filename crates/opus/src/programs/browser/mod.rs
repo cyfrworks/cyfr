@@ -307,6 +307,8 @@ pub struct BrowserHears {
     live: Holds,
     written: Written,
     said: VecDeque<Heard>,
+    /// Whether it said that it runs.
+    is_ready: bool,
     unheard: u32,
     over: Option<BrowserOver>,
     is_told: bool,
@@ -367,7 +369,8 @@ impl BrowserHears {
         let taken = match next {
             Next::Wrote(bytes) => process.flies(|flight| flight.take(&bytes)),
             Next::Missed(_) => process.flies(|flight| flight.take_tail(&[])),
-            Next::Over(ended) => return self.breaks(ended).await,
+            Next::Over(ended) if self.is_ready => return self.breaks(ended).await,
+            Next::Over(ended) => return self.breaks(ended.while_asked()).await,
         };
         let Ok(taken) = taken else {
             return;
@@ -390,7 +393,10 @@ impl BrowserHears {
     async fn starts(&mut self) -> Result<(), (Over, Refusal)> {
         loop {
             match self.said.pop_front() {
-                Some(Heard::Ready) => return Ok(()),
+                Some(Heard::Ready) => {
+                    self.is_ready = true;
+                    return Ok(());
+                }
                 Some(Heard::NotStarted(why)) => {
                     let why = Refusal {
                         message: says(&why).into(),
@@ -420,7 +426,7 @@ impl BrowserHears {
         loop {
             match self.said.pop_front() {
                 // It ended by itself, and wrote what it holds.
-                Some(Heard::Bye) => self.breaks(Over::exited(None)).await,
+                Some(Heard::Bye) => self.breaks(Over::exited(Some(0))).await,
                 Some(heard) => {
                     if let Some(said) = BrowserSaid::of(heard) {
                         return Some(said);
@@ -506,6 +512,7 @@ impl Programs<'_> {
             live: holds,
             written: Written::of(opus, &live),
             said: VecDeque::new(),
+            is_ready: false,
             unheard: 0,
             over: None,
             is_told: false,

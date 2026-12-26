@@ -307,10 +307,10 @@ $defs:
         maxItems: 14
         items: { type: string, minLength: 1, maxLength: 64 }
       hosts: { $ref: "#/$defs/Hosts" }
-      # The last of them.
+      # Each that is open, and the last few that ended.
       sessions:
         type: array
-        maxItems: 4
+        maxItems: 20
         items: { $ref: "#/$defs/Session" }
   Session:
     type: object

@@ -8,22 +8,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use prima::digest::Digest;
 use prima::task::{Canceller, Token};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
-use tokio::sync::{Notify, OnceCell};
+use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
 use super::brain::Rests;
 use super::output::{Tail, Written};
 use super::server::{Slot, Talks};
+use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::Way;
 
-pub(super) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // Nothing panics while it holds one of these.
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -82,9 +83,11 @@ pub(crate) struct Live {
     pub(super) ended: Token,
     /// Cancelled once what it was opened by may act no more.
     pub(super) right: Token,
-    /// What its process writes, for one who reads at a time,
-    pub(super) reader: tokio::sync::Mutex<Option<Written>>,
-    /// and the end of it, for everyone who reads a terminal.
+    /// What its process writes, for one who reads at a time (`reads`). It has
+    /// this session itself, and a place at the teller where that is masked:
+    /// neither is there any longer than the session goes on.
+    reader: tokio::sync::Mutex<Option<Written>>,
+    /// The end of it, for everyone who reads a terminal.
     pub(super) tail: Tail,
 }
 
@@ -152,6 +155,30 @@ impl Live {
         // One that was found before stays.
         let _ = self.over.set(over);
         self.ends.cancel();
+        self.lets_go_of_reader();
+    }
+
+    /// What its process writes, for whoever reads it next. Each has it for as
+    /// long as they keep this, and leaves off where the last one did.
+    pub(super) async fn reads<'l>(self: &'l Arc<Self>, opus: &Opus) -> Reads<'l> {
+        let reader = self.reader.lock().await;
+        let written = MutexGuard::map(reader, |reader| {
+            reader.get_or_insert_with(|| Written::of(opus, self))
+        });
+        Reads {
+            written,
+            _after: AfterReading(self),
+        }
+    }
+
+    /// Nobody reads on once it is over. Where somebody still does, this is
+    /// done as they stop.
+    fn lets_go_of_reader(&self) {
+        if self.over.get().is_some()
+            && let Ok(mut reader) = self.reader.try_lock()
+        {
+            *reader = None;
+        }
     }
 
     /// How it ended, if anyone found that it did.
@@ -171,6 +198,35 @@ impl Live {
 
     pub(super) fn is_held_by(&self, generation: Generation) {
         self.generation.store(generation.get(), Ordering::Relaxed);
+    }
+}
+
+/// Whoever reads just now what the process of a session writes.
+pub(super) struct Reads<'l> {
+    // The turn is over before what comes after it: they go in this order.
+    written: MappedMutexGuard<'l, Written>,
+    _after: AfterReading<'l>,
+}
+
+struct AfterReading<'l>(&'l Live);
+
+impl Drop for AfterReading<'_> {
+    fn drop(&mut self) {
+        self.0.lets_go_of_reader();
+    }
+}
+
+impl std::ops::Deref for Reads<'_> {
+    type Target = Written;
+
+    fn deref(&self) -> &Written {
+        &self.written
+    }
+}
+
+impl std::ops::DerefMut for Reads<'_> {
+    fn deref_mut(&mut self) -> &mut Written {
+        &mut self.written
     }
 }
 
@@ -292,7 +348,7 @@ impl Default for Held {
 }
 
 impl Held {
-    fn known(&self) -> MutexGuard<'_, Known> {
+    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
         lock(&self.known)
     }
 

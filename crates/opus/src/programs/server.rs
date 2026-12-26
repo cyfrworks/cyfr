@@ -30,7 +30,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::Programs;
 use super::held::{Live, lock};
-use super::output::{Line, Written};
+use super::output::Line;
 use super::sessions::{Enter, Wants, over_by};
 use crate::Opus;
 use crate::core::session::Over;
@@ -82,6 +82,8 @@ struct Waiter {
     most: usize,
     /// It, or why it is not passed on.
     answer: oneshot::Sender<Result<Answer, Refusal>>,
+    /// Whether the program may have the request.
+    is_out: bool,
 }
 
 /// The one process of a program that is a server of tools, once it was
@@ -134,6 +136,7 @@ impl Talk {
         let waiter = Waiter {
             most,
             answer: sends,
+            is_out: false,
         };
         lock(&self.waits).insert(id, waiter);
         Waits {
@@ -146,6 +149,19 @@ impl Talk {
     /// Whether anybody but whoever asked `id` waits for an answer.
     fn others_wait(&self, id: Option<u64>) -> bool {
         lock(&self.waits).keys().any(|it| Some(*it) != id)
+    }
+
+    /// The program may have the request `id` from here on.
+    fn hands_over(&self, id: Option<u64>) {
+        let mut waits = lock(&self.waits);
+        if let Some(waiter) = id.and_then(|id| waits.get_mut(&id)) {
+            waiter.is_out = true;
+        }
+    }
+
+    /// Whether it was asked for anything that it has not answered.
+    fn is_asked(&self) -> bool {
+        lock(&self.waits).values().any(|waiter| waiter.is_out)
     }
 
     /// Passes `line` on to whoever waits for it.
@@ -248,8 +264,7 @@ impl Opus {
         let greeted = timeout_at(until, async {
             self.process(&live).await?;
             self.tells(&live, text).await?;
-            let mut reader = live.reader.lock().await;
-            let written = reader.get_or_insert_with(|| Written::of(&self, &live));
+            let mut written = live.reads(&self).await;
             loop {
                 match written.line().await {
                     Line::Said(line) => {
@@ -264,7 +279,7 @@ impl Opus {
                         }
                     }
                     Line::Over(ended) => {
-                        self.ends(&live, ended).await;
+                        self.ends(&live, ended.while_asked()).await;
                         return Err(STOPPED.into());
                     }
                 }
@@ -396,12 +411,14 @@ impl AsServer {
         }
         let (named, of) = self.opus.runs_as(live).await.map_err(Unanswered::Refused)?;
         let backends = self.opus.locus.backends().map_err(Unanswered::Refused)?;
-        // One that ended while nobody asked it anything is given nothing.
+        // One that ended while nobody asked it anything is given nothing. How
+        // it did is with what it wrote last.
         if let Ok(Given::Ended(_)) = backends.send(&of, &named, Vec::new(), false).await {
-            self.opus.ends(live, Over::exited(None)).await;
+            while !self.reads(talk).await {}
             return Err(Unanswered::Forgotten);
         }
         is_out.store(true, Ordering::Relaxed);
+        talk.hands_over(id);
         match backends.send(&of, &named, vec![line], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.
@@ -430,15 +447,19 @@ impl AsServer {
             // to give up.
             drop(self.opus.tells(&talk.live, own).await);
         }
-        let mut reader = talk.live.reader.lock().await;
-        let written = reader.get_or_insert_with(|| Written::of(&self.opus, &talk.live));
+        let mut written = talk.live.reads(&self.opus).await;
         match written.line().await {
             Line::Said(line) => {
                 talk.hears(&line);
                 false
             }
             Line::Over(ended) => {
-                drop(reader);
+                drop(written);
+                let ended = if talk.is_asked() {
+                    ended.while_asked()
+                } else {
+                    ended
+                };
                 self.opus.ends(&talk.live, ended).await;
                 true
             }

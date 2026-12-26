@@ -68,6 +68,45 @@ async fn a_program_that_ends_badly_each_time_waits_longer_before_each_start() {
     }
 }
 
+/// A program that stops by itself once it is done is started for each use.
+/// One that stops as well as it may and has not answered did not do what it
+/// was asked.
+#[tokio::test]
+async fn a_program_that_ends_well_while_nobody_asks_it_anything_is_held_back_by_nothing() {
+    let (home, told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    for nth in 1..=12 {
+        let args = json!({ "do": "leave", "nth": nth });
+        assert_eq!(home.uses(args.clone()).await.unwrap(), json!([args]));
+        assert_eq!(starts(&told), nth);
+    }
+    assert_eq!(
+        home.stands().await,
+        ("ended".into(), Some("It ended.".into()))
+    );
+    for _ in 0..2 {
+        let no = home.uses(json!({ "do": "stop" })).await.unwrap_err();
+        assert_eq!(no.class(), Class::Uncertain);
+    }
+    assert_eq!(home.waits().await, "2 seconds");
+}
+
+/// The clock is set back by a day: a program that waited for a moment waits
+/// for no day, and is held back again where it still fails.
+#[tokio::test]
+async fn a_clock_that_was_set_back_holds_no_program_back() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    for _ in 0..2 {
+        home.uses(dies()).await.unwrap_err();
+    }
+    assert_eq!(home.waits().await, "2 seconds");
+    home.clock.set_back_ms(24 * 60 * MINUTE);
+    let no = home.uses(dies()).await.unwrap_err();
+    assert_eq!(no.class(), Class::Uncertain, "it was started, and used");
+    assert_eq!(home.waits().await, "10 seconds");
+}
+
 /// Another start of the service holds nothing against it, and the home does.
 #[tokio::test]
 async fn a_program_is_held_back_over_a_restart_of_the_service_and_of_the_home() {
@@ -121,6 +160,34 @@ async fn a_program_is_held_back_no_more_once_it_is_changed_or_ran_well() {
     let before = starts(&told);
     home.uses(json!({})).await.unwrap();
     assert_eq!(starts(&told), before + 1);
+}
+
+/// Whatever ended all of a program's brains at once ended it once.
+#[tokio::test]
+async fn brains_that_end_together_are_one_fault() {
+    let home = Home::open().await;
+    let _speaks = home.speaks();
+    FakeBrain::scripted(&home.backends, brain::COMMAND, |told| {
+        (told["t"] == "post").then(|| vec![json!({ "t": "ending", "why": "unreadable" })])
+    });
+    home.creates(&thinker()).await.unwrap();
+    let mut brains = Vec::new();
+    for nth in 1..=6 {
+        let start = opus::BrainStart {
+            thread: brain::thread(nth),
+            ..starting()
+        };
+        let turn = home.turn(nth, 1);
+        brains.push(home.thinks(&turn, start).await.unwrap());
+    }
+    home.clock.advance_ms(SECOND);
+    for brain in &mut brains {
+        drop(brain.post(brain::saying("p", "Hi.")).await);
+        brain::over(brain).await;
+        home.clock.advance_ms(1);
+    }
+    // The first alone keeps nobody waiting.
+    home.thinks(&home.turn(7, 1), starting()).await.unwrap();
 }
 
 /// The same of a brain that ends as it starts. What its person ends is no

@@ -314,6 +314,9 @@ async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, O
         if tried > 0 {
             tokio::time::sleep(RETRY_EVERY).await;
         }
+        if let Some(over) = live.over() {
+            return Err(over.clone());
+        }
         let ready = pulls.opus.process(live).await;
         if let (Ok(_), Some(asked)) = (ready, live.asked()) {
             let raw = Unbroken {

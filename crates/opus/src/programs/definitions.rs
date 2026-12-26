@@ -16,7 +16,7 @@ use sanctum::cards::{self, Confirmed, Defined};
 use sanctum::{Admitted, Repeat};
 
 use super::rows::{self, Program, Session};
-use super::sessions::{PROGRAMS_CHANGED, settle, written_down};
+use super::sessions::{MAX_OVER, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
@@ -46,8 +46,6 @@ const CHANGED_SINCE: Refusal = Refusal::new(
 
 /// The most programs of one person: a list of them is one answer.
 const MAX_PROGRAMS: usize = 32;
-/// How many of a program's sessions a list shows.
-const SESSIONS_SHOWN: usize = 4;
 
 impl From<&ProgramCreateArgs> for Definition {
     fn from(args: &ProgramCreateArgs) -> Self {
@@ -217,12 +215,18 @@ impl Programs<'_> {
         Ok(made(&changed))
     }
 
-    /// The programs of `rows`, each with the last of its sessions.
+    /// The programs of `rows`, each with every session it has open and the
+    /// last of those that ended.
     pub(crate) fn listed(rows: &impl ScopedRead) -> Result<Vec<program::Program>, Refusal> {
         let programs = rows::programs(rows)?.into_iter().take(MAX_PROGRAMS);
         let listed = programs.map(|it| {
-            let sessions = rows::sessions_of(rows, &it.server)?.into_iter();
-            let sessions = sessions.take(SESSIONS_SHOWN).map(program::Session::from);
+            let mut over = 0;
+            let mut sessions = rows::sessions_of(rows, &it.server)?;
+            sessions.retain(|session| {
+                over += usize::from(session.state == State::Ended);
+                session.state != State::Ended || over <= MAX_OVER
+            });
+            let sessions = sessions.into_iter().map(program::Session::from);
             let environment = it.definition.environment.into_iter();
             Ok(program::Program {
                 program: it.name,

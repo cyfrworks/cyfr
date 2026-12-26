@@ -281,11 +281,10 @@ impl Opus {
     /// reads it, unless there is some past `place` by the time it is asked
     /// for. One that ended is written down as ended.
     async fn reads_on(&self, live: &Arc<Live>, place: u64) {
-        let mut reader = live.reader.lock().await;
+        let mut written = live.reads(self).await;
         if live.tail.after(place).is_some() {
             return;
         }
-        let written = reader.get_or_insert_with(|| super::output::Written::of(self, live));
         let next = written.next().await;
         if let super::output::Next::Over(over) = &next {
             self.ends(live, over.clone()).await;

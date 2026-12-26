@@ -23,12 +23,12 @@ use crate::locus::backends::Code;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::{Asked, Undone};
 use crate::locus::brain::command::{Command, Post, Tool};
-use crate::locus::brain::event::Event;
+use crate::locus::brain::event::{Ending, Event};
 use crate::locus::brain::session::{NotWritten, Session, Waits};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 use crate::programs::held::Holds;
-use crate::programs::output::{Line, Written};
+use crate::programs::output::Line;
 use crate::programs::rows::Session as Row;
 use crate::programs::sessions::{Enter, over};
 use crate::programs::{BROKEN, NOT_KNOWN};
@@ -269,11 +269,7 @@ impl Mind {
         let due = self.session.overdue_at(&WAITS);
         let due = due.map(|ms| self.since + Duration::from_millis(ms));
         let live = self.live.clone();
-        let line = async {
-            let mut reader = live.reader.lock().await;
-            let written = reader.get_or_insert_with(|| Written::of(opus, &live));
-            written.line().await
-        };
+        let line = async { live.reads(opus).await.line().await };
         let line = tokio::select! {
             biased;
             line = line => Some(line),
@@ -282,16 +278,23 @@ impl Mind {
                 None => std::future::pending().await,
             } } => None,
         };
+        let is_at_rest = self.session.over().is_some();
         let ended = match line {
-            None if self.session.over().is_some() => Over::IDLE,
+            None if is_at_rest => Over::IDLE,
             None => Over::SILENT,
             Some(Line::Over(ended)) => {
                 self.session.dropped();
-                ended
+                if is_at_rest {
+                    ended
+                } else {
+                    ended.while_asked()
+                }
             }
             Some(Line::Said(line)) => {
                 let now = self.now();
                 match self.session.read(&line, now) {
+                    // Nobody asked it anything, and nobody says how it did.
+                    Ok(Some(Event::Ending(Ending::Ended))) if is_at_rest => Over::GONE,
                     Ok(Some(Event::Ending(why))) => Over::driver(why.word()),
                     Ok(Some(event)) => return self.takes(event, line.len()),
                     Ok(None) => Over::driver(self.session.exited().word()),

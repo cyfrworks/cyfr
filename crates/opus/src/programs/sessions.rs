@@ -89,7 +89,7 @@ fn held_back(faults: Faults, wait_ms: u64) -> Refusal {
 /// The most sessions of one program that go on at once, as the service has
 /// it, and how many that are over are kept beside them.
 const MAX_OPEN: usize = 16;
-const MAX_OVER: usize = 4;
+pub(super) const MAX_OVER: usize = 4;
 /// How often a session is made ready for a service that starts again each
 /// time.
 const TRIES: usize = 3;
@@ -146,7 +146,7 @@ pub(super) fn over_by(code: Code) -> Option<Over> {
         Code::StaleBoot => Over::RESTARTED,
         Code::StaleEpoch => Over::CHANGED,
         Code::UnknownOwner | Code::Lapsed | Code::EpochAhead | Code::UnknownSession => Over::LET_GO,
-        Code::LifetimeOver => Over::exited(None),
+        Code::LifetimeOver => Over::GONE,
         _ => return None,
     })
 }
