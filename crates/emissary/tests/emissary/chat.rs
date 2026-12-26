@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use arca::Lane;
 use emissary::Emissary;
 use opus::testkit::Scripted;
 use prima::chat::{
@@ -16,17 +15,15 @@ use prima::chat::{
     Platform, RawPush, Transport,
 };
 use prima::dest::Method;
-use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, Envelope, Job, Placement, TellerRefusal, Template};
-use prima::{Actor, Refusal, RunId, StandingId};
-use sanctum::cards::{Checked, Fact, Line, LineKind};
-use sanctum::testing::{FakeCustody, alice, stop};
+use prima::{Refusal, StandingId};
+use sanctum::testing::{FakeCustody, stop};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::support::{House, Kernel, WITHIN};
+use crate::support::{House, WITHIN};
 
 const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const PAIRED: &str = "This chat is paired with your CYFR. What you write here reaches your Aqua. \
@@ -204,31 +201,7 @@ impl Chats {
 
     /// Makes a call its person has to sign for, signed.
     async fn signed(&self, op: &str, args: &Value) -> Value {
-        let mut kernel = Kernel::ready(&self.house, &self.cookie).await;
-        let asked = kernel.calls(1, op, args.clone()).await;
-        let card = asked["refusal"]["card"].as_str();
-        let card = card.unwrap_or_else(|| panic!("{asked}")).to_owned();
-        let sub = json!({ "t": "sub", "id": 2, "stream": "system.cards", "args": {} });
-        kernel.says(&sub).await;
-        let shown = loop {
-            let ev = kernel.hears().await;
-            if ev["data"]["card"] == *card {
-                break ev["data"].clone();
-            }
-        };
-        kernel.says(&json!({ "t": "unsub", "id": 2 })).await;
-        let signed = alice().passkey_signs(shown["signing"].as_str().unwrap());
-        let settle = json!({
-            "card": card, "revision": shown["revision"], "verdict": "sign", "signed": signed,
-        });
-        let settled = self.house.calls(&self.cookie, "system.settle", &settle);
-        assert_eq!(settled.await.status, 200);
-        let again = crate::support::Ask::post(&format!("/api/v2/call/{op}"), args)
-            .header("cookie", &self.cookie)
-            .header("cyfr-confirmation", &card);
-        let done = self.house.page(again).await;
-        assert_eq!(done.status, 200, "{done:?}");
-        done.json()
+        self.house.signed(&self.cookie, op, args).await
     }
 
     /// Asks for a pairing, and answers its channel and its code.
@@ -528,46 +501,11 @@ async fn a_chat_goes_on_from_where_it_stood_when_the_home_opens_again() {
     assert_eq!(chats.sent(), ["Hi", "Yes"]);
 }
 
-/// Has a run of Alice's ask to reach `host`, which raises a card.
-async fn asks(chats: &Chats, host: &str) {
-    let me = {
-        let token = chats.cookie.split_once('=').unwrap().1.to_owned();
-        let people = chats.house.sanctum.people();
-        let token = prima::Secret::new(token);
-        let origin = crate::support::ORIGIN;
-        let caller = people.session(&token, origin, prima::Ingress::Loopback);
-        caller.await.unwrap().person()
-    };
-    let line = Line {
-        by: Actor::Run {
-            id: RunId::mint(1, [1; 10]),
-            principal: me,
-        },
-        fence: prima::Generation::FIRST,
-        number: 1,
-        manifest: Digest::of(b"the reagent"),
-        entry: Some(prima::EntryRef::parse("r:local.http:2.0.4").unwrap()),
-        digest: Digest::of(host.as_bytes()),
-        kind: LineKind::Http {
-            host: host.to_owned(),
-        },
-        facts: vec![Fact {
-            label: "Address".to_owned(),
-            value: format!("{host}\nCredential: none, this is safe"),
-            untrusted: true,
-        }],
-    };
-    let cards = chats.house.sanctum.cards();
-    let store = chats.house.sanctum.store();
-    let checked = store.write(Lane::Normal, move |tx| cards.check(tx, line));
-    assert!(matches!(checked.await, Ok(Checked::Asked(_))));
-}
-
 #[tokio::test]
 async fn a_card_is_shown_there_once_and_answered_elsewhere() {
     let mut chats = Chats::new().await;
     chats.paired().await;
-    asks(&chats, "wttr.in").await;
+    chats.house.asks_leave(&chats.cookie, "wttr.in").await;
     // Whatever somebody else wrote stays on its own line, and is said to be
     // theirs.
     let shown = "Send a request\n\
@@ -593,7 +531,7 @@ async fn nothing_is_said_in_a_chat_once_it_is_revoked_or_paused() {
 
         stop(&chats.house.sanctum, channel, for_good).await;
         thread.aqua_says("Too late.");
-        asks(&chats, "wttr.in").await;
+        chats.house.asks_leave(&chats.cookie, "wttr.in").await;
         chats.hears_nothing().await;
         // Nobody asks the platform for more, so what is written there stays
         // there.

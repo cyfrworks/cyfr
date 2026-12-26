@@ -29,8 +29,6 @@ impl Verb {
 pub enum Door {
     /// One operation over HTTP.
     Call,
-    /// One MCP message.
-    Mcp,
     /// The one WebSocket.
     Sync,
 }
@@ -40,7 +38,6 @@ impl Door {
     pub const fn serves(self) -> &'static str {
         match self {
             Self::Call => "one operation",
-            Self::Mcp => "one MCP message",
             Self::Sync => "the one WebSocket",
         }
     }
@@ -137,7 +134,7 @@ const fn door(verb: Verb, path: &'static str, door: Door) -> Route {
     }
 }
 
-pub static ROUTES: [Route; 9] = [
+pub static ROUTES: [Route; 8] = [
     entry(Verb::Get, "/", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/login", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/_k/<hash>.js", AdmissionEntry::ShellAssets),
@@ -145,7 +142,6 @@ pub static ROUTES: [Route; 9] = [
     entry(Verb::Post, "/auth/sign-in", AdmissionEntry::SignIn),
     entry(Verb::Get, "/_t/<frame_id>/*", AdmissionEntry::FrameAssets),
     door(Verb::Post, "/api/v2/call/<name>", Door::Call),
-    door(Verb::Post, "/mcp", Door::Mcp),
     door(Verb::Get, "/sync", Door::Sync),
 ];
 
@@ -243,7 +239,8 @@ mod tests {
         }
         let call = find(&Method::POST, "/api/v2/call/message.send");
         assert!(matches!(call, Found::Route(_, held) if held == ["message.send"]));
-        assert_eq!(find(&Method::GET, "/mcp"), Found::OtherVerb("POST"));
+        let call = find(&Method::GET, "/api/v2/call/message.send");
+        assert_eq!(call, Found::OtherVerb("POST"));
         assert_eq!(find(&Method::HEAD, "/"), Found::OtherVerb("GET"));
     }
 

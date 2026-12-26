@@ -11,10 +11,10 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("emissary's `testkit` feature is for tests: a release build must not enable it");
 
+mod asking;
 mod chat;
 pub mod io;
 mod kernel;
-mod mcp;
 mod outbox;
 mod router;
 pub mod routes;
@@ -36,13 +36,14 @@ use compendium::Compendium;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
+use prima::AcceptedIngress;
 use prima::chat::ChatBridge;
 use prima::task::{Canceller, Tasks, Token};
-use prima::{AcceptedIngress, SessionId};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
+use asking::Holder;
 pub use shell::{InvalidBundle, ShellBundle};
 pub use site::Site;
 pub use socket::MAX_SYNC_FRAME_BYTES;
@@ -72,8 +73,8 @@ struct Home {
     closing: (Canceller, Token),
     /// How many connections and sockets are open, and chats carried.
     open: watch::Sender<usize>,
-    /// How many sockets each session has.
-    sockets: Mutex<BTreeMap<SessionId, usize>>,
+    /// How many sockets each session has, and each chat.
+    sockets: Mutex<BTreeMap<Holder, usize>>,
 }
 
 /// One connection, socket or chat, for as long as this is kept.
@@ -95,7 +96,7 @@ impl Home {
         Opened(self.clone())
     }
 
-    fn sockets(&self) -> MutexGuard<'_, BTreeMap<SessionId, usize>> {
+    fn sockets(&self) -> MutexGuard<'_, BTreeMap<Holder, usize>> {
         self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

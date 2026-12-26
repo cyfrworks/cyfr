@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The frames of `/sync`, each one JSON object whose `t` says what it is: a
-//! kernel's calls and their answers (`contracts/vectors/rejection.json`), its
-//! streams with their credit and cursors, and what passes between a home and
-//! an open tincture's frame.
+//! The frames of `/sync` (`contracts/vectors/sync_wire.json`), each one JSON
+//! object whose `t` says what it is: a kernel's calls and their answers
+//! (`contracts/vectors/rejection.json`), its streams with their credit and
+//! cursors, and what passes between a home and an open tincture's frame.
 
 use arca::WallTime;
 use prima::json::Value;
@@ -17,11 +17,19 @@ use serde_json::value::RawValue;
 /// The one version of this protocol.
 pub const VERSION: u64 = 1;
 
-/// What a kernel is told first, once its session is one.
+/// What a kernel is told first, once it is known who it is of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "t", rename = "ready")]
 pub struct Ready {
     pub activation: Activation,
+    /// None for whoever carries a chat, which has no session.
+    #[serde(flatten)]
+    pub session: Option<OfSession>,
+}
+
+/// What a kernel is told besides that has a session: all of it, or none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OfSession {
     /// When its session ends by itself.
     pub session_expires: WallTime,
     /// The bundle it loads the application from.
@@ -29,11 +37,14 @@ pub struct Ready {
 }
 
 impl Ready {
-    pub fn of(activation: Activation, session: &Session, app: String) -> Self {
+    pub fn of(activation: Activation, session: Option<&Session>, app: &str) -> Self {
+        let session = session.map(|session| OfSession {
+            session_expires: session.expires_at(),
+            app: app.to_owned(),
+        });
         Self {
             activation,
-            session_expires: session.expires_at(),
-            app,
+            session,
         }
     }
 }
@@ -415,18 +426,48 @@ mod tests {
     }
 
     #[test]
-    fn a_kernel_is_told_when_its_session_ends() {
+    fn a_kernel_is_told_when_its_session_ends_and_a_chat_that_it_has_none() {
         let (me, _) = sanctum::testing::signed_in(sanctum::testing::people().seated[0]);
         let activation = Activation::mint(1, [1; 10]);
         let session = me.session().unwrap();
-        let ready = Ready::of(activation, session, "abc".to_owned());
+        let expires = session.expires_at().0;
         assert_eq!(
-            serde_json::to_value(&ready).unwrap(),
-            serde_json::json!({
-                "t": "ready", "activation": activation, "app": "abc",
-                "session_expires": session.expires_at().0,
-            })
+            Ready::of(activation, Some(session), "abc").write(),
+            format!(
+                r#"{{"t":"ready","activation":"{activation}","session_expires":{expires},"app":"abc"}}"#
+            )
         );
+        assert_eq!(
+            Ready::of(activation, None, "abc").write(),
+            format!(r#"{{"t":"ready","activation":"{activation}"}}"#)
+        );
+    }
+
+    /// The first word there is of a home's on `/sync`, to a session and to a
+    /// chat, as either end is held to it.
+    #[test]
+    fn a_ready_is_written_as_the_wire_has_it() {
+        let vectors = own_vectors("sync_wire");
+        let first = r#"{"t":"ready","#;
+        let homes = vectors.cases("home").iter();
+        let homes: Vec<_> = homes
+            .filter(|case| text(&case["frame"]).starts_with(first))
+            .collect();
+        for case in &homes {
+            let reads = &case["reads"];
+            let session = reads["app"].as_str().map(|app| OfSession {
+                session_expires: WallTime(integer(&reads["session_expires"])),
+                app: app.to_owned(),
+            });
+            let activation = Activation::parse(text(&reads["activation"])).unwrap();
+            let ready = Ready {
+                activation,
+                session,
+            };
+            assert_eq!(ready.write(), text(&case["frame"]), "{}", case["why"]);
+        }
+        let chats = homes.iter().filter(|case| case["reads"]["app"].is_null());
+        assert_eq!((homes.len(), chats.count()), (3, 1));
     }
 
     #[test]

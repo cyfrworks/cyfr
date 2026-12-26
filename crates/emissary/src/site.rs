@@ -6,7 +6,7 @@
 //!
 //! A browser attaches a cookie to whatever asks for one, so what a cookie
 //! lets in has to say where it was asked from, and be the home's own page.
-//! A key is attached by whoever holds it, and has nothing to say.
+//! A token is attached by whoever holds it, and has nothing to say.
 
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
@@ -155,10 +155,13 @@ const SECURE_COOKIE_NAME: &str = "__Host-cyfr_session";
 /// What a request presents to be let in by. Only one thing of it is looked
 /// at, so that neither lends the other its rights.
 pub(crate) enum Presented {
-    /// An `Authorization` header. A cookie beside it is not read.
-    Key,
-    /// A session cookie. Only the home's own page may present one.
-    Cookie,
+    /// The token a chat calls with, in an `Authorization` header. It needs no
+    /// page, and a cookie beside it is not read.
+    Token(Secret<String>),
+    /// A session's token, in a cookie, and which of the home's own pages has
+    /// it.
+    Session(SessionToken, String),
+    /// Nothing, or what is neither of these by its look.
     Nothing,
 }
 
@@ -173,22 +176,36 @@ fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
 }
 
 impl Presented {
-    pub(crate) fn of(headers: &HeaderMap) -> Self {
-        let ours = |(name, _): (&str, &str)| name == COOKIE_NAME || name == SECURE_COOKIE_NAME;
+    /// What a request that was made to `reached` presents. One that says it
+    /// was made from any other page than the home's own is refused, whatever
+    /// it presents, and so is a cookie from what says nothing of it.
+    pub(crate) fn of(reached: &Reached, headers: &HeaderMap) -> Result<Self, Refusal> {
+        let origin = reached.origin(headers)?;
         if headers.contains_key(AUTHORIZATION) {
-            Self::Key
-        } else if cookies(headers).any(ours) {
-            Self::Cookie
-        } else {
-            Self::Nothing
+            return Ok(bearer(headers).map_or(Self::Nothing, Self::Token));
         }
+        let ours = |(name, _): (&str, &str)| name == COOKIE_NAME || name == SECURE_COOKIE_NAME;
+        if !cookies(headers).any(ours) {
+            return Ok(Self::Nothing);
+        }
+        let origin = origin.ok_or(ANOTHER_ORIGIN)?;
+        let token = session_token(headers, &origin);
+        Ok(token.map_or(Self::Nothing, |token| Self::Session(token, origin)))
     }
+}
+
+/// The token whoever bears it presents, if there is exactly one.
+fn bearer(headers: &HeaderMap) -> Option<Secret<String>> {
+    let (scheme, token) = only(headers, &AUTHORIZATION).ok()??.split_once(' ')?;
+    let token = token.trim_matches(' ');
+    let borne = scheme.eq_ignore_ascii_case("bearer") && !token.is_empty();
+    borne.then(|| Secret::new(token.to_owned()))
 }
 
 /// The session token a page at `origin` presents: that address's own cookie,
 /// if there is exactly one of the name. Which of two is the home's own
 /// nobody can say.
-pub(crate) fn session_token(headers: &HeaderMap, origin: &str) -> Option<SessionToken> {
+fn session_token(headers: &HeaderMap, origin: &str) -> Option<SessionToken> {
     let own = if is_secure(origin) {
         SECURE_COOKIE_NAME
     } else {
@@ -368,20 +385,61 @@ mod tests {
         assert_eq!(here.address(), "http://localhost");
     }
 
+    /// What the home at `localhost:4000` finds presented, in the words of
+    /// this test.
+    fn presented(pairs: &[(&str, &str)]) -> Result<String, Refusal> {
+        let at = reached(Ingress::Loopback, &[("host", "localhost:4000")]).unwrap();
+        Ok(match Presented::of(&at, &headers(pairs))? {
+            Presented::Token(token) => format!("token {}", token.expose_secret()),
+            Presented::Session(token, origin) => {
+                format!("session {} of {origin}", token.expose_secret())
+            }
+            Presented::Nothing => "nothing".to_owned(),
+        })
+    }
+
     #[test]
     fn one_credential_is_looked_at_and_never_two() {
-        let of = |pairs: &[(&str, &str)]| Presented::of(&headers(pairs));
+        let of = |pairs: &[(&str, &str)]| presented(pairs).unwrap();
+        let ours = ("origin", "http://localhost:4000");
         let cookie = ("cookie", "a=b; cyfr_session=t; c=d");
-        assert!(matches!(of(&[]), Presented::Nothing));
-        assert!(matches!(of(&[("cookie", "a=b")]), Presented::Nothing));
-        assert!(matches!(of(&[cookie]), Presented::Cookie));
-        let secure = ("cookie", "__Host-cyfr_session=t");
-        assert!(matches!(of(&[secure]), Presented::Cookie));
-        for key in ["Bearer k", "Basic a", ""] {
-            assert!(matches!(
-                of(&[cookie, ("authorization", key)]),
-                Presented::Key
-            ));
+        assert_eq!(of(&[]), "nothing");
+        assert_eq!(of(&[("cookie", "a=b")]), "nothing");
+        assert_eq!(of(&[cookie, ours]), "session t of http://localhost:4000");
+        // One of an address with TLS is no session of this page's.
+        assert_eq!(of(&[("cookie", "__Host-cyfr_session=t"), ours]), "nothing");
+        for (said, token) in [
+            ("Bearer k", "token k"),
+            ("bearer  k ", "token k"),
+            ("Bearer", "nothing"),
+            ("Bearer ", "nothing"),
+            ("Basic a", "nothing"),
+            ("k", "nothing"),
+            ("", "nothing"),
+        ] {
+            for beside in [&[cookie, ours][..], &[cookie], &[ours], &[]] {
+                let pairs = [beside, &[("authorization", said)]].concat();
+                assert_eq!(of(&pairs), token, "{said}");
+            }
+        }
+        // Which of two is meant nobody can say.
+        let twice = [("authorization", "Bearer k"), ("authorization", "Bearer k")];
+        assert_eq!(of(&twice), "nothing");
+    }
+
+    #[test]
+    fn no_other_page_presents_anything() {
+        let cookie = ("cookie", "cyfr_session=t");
+        let token = ("authorization", "Bearer k");
+        let other = ("origin", "http://evil.example");
+        for pairs in [
+            &[cookie][..],
+            &[cookie, other],
+            &[token, other],
+            &[token, cookie, other],
+            &[other],
+        ] {
+            assert_eq!(presented(pairs), Err(ANOTHER_ORIGIN), "{pairs:?}");
         }
     }
 
