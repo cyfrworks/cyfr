@@ -27,9 +27,9 @@ use prima::teller::{
     MAX_FRAME_BYTES, Sealed, WireRefusal,
 };
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection,
-    Generation, Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
-    ScopeSet, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
+    Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
+    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -672,13 +672,8 @@ impl Judge for Allow {
     }
 
     /// The one of `people()` who does, and nothing that stands for them.
-    fn administers(
-        &self,
-        _rows: &Rows<'_, '_>,
-        person: PersonId,
-        actor: Actor,
-    ) -> Result<bool, Refusal> {
-        Ok(person == self.people.administrator && !matches!(actor, Actor::Standing { .. }))
+    fn administers(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {
+        Ok(found.person == self.people.administrator && found.via.is_none())
     }
 
     fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
@@ -833,12 +828,7 @@ impl Judge for Refuse {
         Err(self.why.clone())
     }
 
-    fn administers(
-        &self,
-        _rows: &Rows<'_, '_>,
-        _person: PersonId,
-        _actor: Actor,
-    ) -> Result<bool, Refusal> {
+    fn administers(&self, _rows: &Rows<'_, '_>, _found: &Found) -> Result<bool, Refusal> {
         Err(self.why.clone())
     }
 

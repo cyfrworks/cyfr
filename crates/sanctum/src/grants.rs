@@ -618,6 +618,7 @@ impl Vault {
                     session,
                     device,
                     execution: None,
+                    reduces: false,
                 };
                 let athanor = core.enter(tx, &basis)?.athanor();
                 let waits = core.judge.waiting(&rows, athanor, &hash, tx.now().0)?;

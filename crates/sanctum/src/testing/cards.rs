@@ -33,7 +33,8 @@ impl Asking for Allow {
             person,
             digest,
             call: (admission.named.clone(), admission.digest),
-            said: BTreeSet::new(),
+            resource: None,
+            details: BTreeMap::new(),
             used_in: PhantomData,
         })
     }

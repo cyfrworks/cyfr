@@ -4,6 +4,7 @@
 //! The cards as rows: how one is raised, what it shows, who may answer it
 //! with what, and what becomes of it.
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
@@ -13,7 +14,7 @@ use prima::dest::{Method, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
-use prima::json;
+use prima::json::{self, Value};
 use prima::op::{Fresh, Reduces};
 use prima::teller::{CredentialKind, SessionOwner};
 use prima::{
@@ -28,7 +29,7 @@ use crate::authority::{self, LineName};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Defined, Definition, Disclosure,
     EntryField, Fact, Line, LineKind, Program, StorageAction, ToolServer, Withdrawal, preview,
-    said_on, unshowable,
+    unshowable,
 };
 use crate::custody::Reader;
 use crate::entropy;
@@ -864,7 +865,8 @@ pub(crate) fn confirmed<'x>(
         person: found.person,
         digest: record.digest(),
         call: (admission.named.clone(), admission.digest),
-        said: said_on(&record.preview),
+        resource: record.preview.resource,
+        details: record.preview.details,
         used_in: PhantomData,
     })
 }
@@ -1203,6 +1205,7 @@ fn named(
                 session: None,
                 device: None,
                 execution: None,
+                reduces: false,
             };
             let grant = core.enter(tx, &basis)?;
             let declared = core.tools.tool(&tx.read_athanor(&grant), server, tool);
@@ -1933,7 +1936,7 @@ pub(crate) fn registry(
 /// The confirmation a definition does not have, whatever it lacks: it was
 /// never signed for, was signed for otherwise, was taken back, or what it was
 /// given is no longer as it was then.
-const NOT_CONFIRMED: Refusal = Refusal::new(
+pub(crate) const NOT_CONFIRMED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("definition_not_confirmed"),
     "Confirm this again before it uses your credential.",
@@ -1972,10 +1975,88 @@ fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
     attached(entry) && target.is_some_and(|target| entry.destination.covers(&target))
 }
 
+/// Every text `value` holds, at any depth.
+fn texts(value: &Value, into: &mut Vec<String>) {
+    match value {
+        Value::Text(text) => into.push(text.clone()),
+        Value::List(items) => items.iter().for_each(|item| texts(item, into)),
+        Value::Object(members) => members.iter().for_each(|(_, value)| texts(value, into)),
+        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {}
+    }
+}
+
+/// An item of a list as a card shows it: one that is an object is shown as
+/// it is written, and anything else is its own line.
+fn item_shown(shown: &str) -> Value {
+    let written = json::read(shown.as_bytes()).ok();
+    let object = written.filter(|value| matches!(value, Value::Object(_)));
+    object.unwrap_or_else(|| Value::Text(shown.to_owned()))
+}
+
+/// Whether the one argument of `decl`'s call that shows `url` shows `entry`
+/// with it. An argument that holds others is shown as each of them, under
+/// names that begin with its own: a credential that is shown beside an
+/// address, under another argument, was not signed for as that address's.
+fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str) -> bool {
+    let of = |key: &str| {
+        let holds = |name: &&str| {
+            let rest = key.strip_prefix(*name);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        };
+        let names = decl.labels.iter().map(|(name, _)| *name);
+        names.filter(holds).max_by_key(|name| name.len())
+    };
+    let mut by_argument: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (key, detail) in &signed.details {
+        let Some(argument) = of(key) else { continue };
+        let said = by_argument.entry(argument).or_default();
+        match detail {
+            Detail::Text(text) => said.push(text.clone()),
+            Detail::List(items) => items.iter().for_each(|it| texts(&item_shown(it), said)),
+        }
+    }
+    let both =
+        |said: &Vec<String>| said.iter().any(|it| it == url) && said.iter().any(|it| it == entry);
+    by_argument.values().any(both)
+}
+
+/// Whether `signed` shows `entry` and `field` as one thing: an item that
+/// holds the credential's id holds the field's name beside it. One that
+/// holds the id and nothing else names no field, which is all there is to
+/// say of a credential that has one value, and not enough of a `bundle`.
+fn shown_as_one(signed: &Confirmed<'_>, entry: &EntryRow, field: &str) -> bool {
+    let id = entry.id.to_string();
+    let mut waiting: Vec<Value> = Vec::new();
+    for detail in signed.details.values() {
+        if let Detail::List(items) = detail {
+            waiting.extend(items.iter().map(|it| item_shown(it)));
+        }
+    }
+    while let Some(value) = waiting.pop() {
+        let Value::Object(members) = &value else {
+            if let Value::List(items) = value {
+                waiting.extend(items);
+            }
+            continue;
+        };
+        let own = |text: &str| {
+            let mut members = members.iter();
+            members.any(|(_, value)| matches!(value, Value::Text(held) if held == text))
+        };
+        let alone = members.iter().count() == 1 && entry.kind != CredentialKind::Bundle;
+        if own(&id) && (own(field) || alone) {
+            return true;
+        }
+        waiting.extend(members.iter().map(|(_, value)| value.clone()));
+    }
+    false
+}
+
 /// Gives what was signed for with `admission`'s call its credentials, in the
 /// place of any it had. The signature is that call's, under the row of such
-/// definitions, and it shows its name, each credential, and a server's
-/// address.
+/// definitions and for a thing of the definition's kind. It shows that thing
+/// by its name, a server's credential with its address, and each credential
+/// of a program with the field that is shown of it.
 pub(crate) fn define(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -1993,26 +2074,38 @@ pub(crate) fn define(
     if !(defines && of_this_call) {
         return Err(NOT_SIGNED);
     }
-    let (defined, digest, name, kind) = match definition {
+    let decl = decl.ok_or(NOT_SIGNED)?;
+    let (defined, digest, name, kind, family) = match definition {
         Definition::ToolServer(it) => {
             let defined = Defined::ToolServer(&it.name);
-            (defined, &it.definition, &it.name, "Tool server")
+            (
+                defined,
+                &it.definition,
+                &it.name,
+                "Tool server",
+                "toolserver",
+            )
         }
         Definition::Program(it) => {
             let defined = Defined::Program(&it.server);
-            (defined, &it.definition, &it.name, "Program")
+            (defined, &it.definition, &it.name, "Program", "program")
         }
     };
     if !is_shown(name, MAX_NAME_CHARS) {
         return Err(UNSHOWN);
     }
-    let shown = |text: &str| signed.said.contains(text).then_some(()).ok_or(NOT_SIGNED);
-    shown(name)?;
+    // A signature for a server defines no program, and it is for the thing
+    // its card names and no other.
+    let signed_for = operation.as_str().split_once('.').map(|(family, _)| family);
+    if signed_for != Some(family) || signed.resource.as_deref() != Some(name) {
+        return Err(NOT_SIGNED);
+    }
     let mut given = Vec::new();
     match definition {
         Definition::ToolServer(it) => {
-            shown(&it.entry.to_string())?;
-            shown(&it.url)?;
+            if !shown_together(signed, decl, &it.url, &it.entry.to_string()) {
+                return Err(NOT_SIGNED);
+            }
             // What is asked of a server is posted to it.
             let may = |entry: &EntryRow| attaches(entry, &it.url, Method::Post);
             let entry = own_entry(&rows, athanor, it.entry, may)?.ok_or(NO_CREDENTIAL)?;
@@ -2025,11 +2118,13 @@ pub(crate) fn define(
         }
         Definition::Program(it) => {
             for EntryField { entry, field } in &it.environment {
-                shown(&entry.to_string())?;
                 if !is_shown(field, MAX_NAME_CHARS) {
                     return Err(UNSHOWN);
                 }
                 let entry = own_entry(&rows, athanor, *entry, read)?.ok_or(NO_CREDENTIAL)?;
+                if !shown_as_one(signed, &entry, field) {
+                    return Err(NOT_SIGNED);
+                }
                 given.push(Given {
                     line: secret_line(entry.id, field),
                     about: format!("Show {field} of {}", entry.name),

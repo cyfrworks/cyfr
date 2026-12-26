@@ -1285,9 +1285,9 @@ async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
 }
 
 /// Whether whoever calls administers the home is what the rows say in the
-/// transaction that asks: true of an administrator, whatever of theirs acts
-/// by itself, and of no key of theirs, which no table lets reach the home's
-/// own.
+/// transaction that asks: true of an administrator and of what they started
+/// themselves, and of no key of theirs nor of anything a key started, which
+/// no table lets reach the home's own.
 #[tokio::test]
 async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
     let home = home();
@@ -1313,7 +1313,7 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
     assert_eq!(administers(admits(&bob).await).await, Ok(false));
 
     // A key of hers acts for her and does not administer, as the Gate has it.
-    let (_, token) = home.makes_key(&me, "all", &["read", "write"]).await;
+    let (key, token) = home.makes_key(&me, "all", &["read", "write"]).await;
     let by_key = home.by_key(&token).await.unwrap();
     assert_eq!(administers(admits(&by_key).await).await, Ok(false));
     let asked = async |caller: &Caller| {
@@ -1332,6 +1332,14 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
         ] {
             assert_eq!(administers(admits(&acting).await).await, Ok(expected));
         }
+    }
+    // One that her key started is held to the key's.
+    let (hers, first) = (person_of(&me), Generation::FIRST);
+    for started in [
+        Caller::Run(RunClaim::new(run, first, hers, Some(key))),
+        Caller::Turn(TurnClaim::new(turn, first, hers, Some(key))),
+    ] {
+        assert_eq!(administers(admits(&started).await).await, Ok(false));
     }
 
     // He is made one, and is one no more in the transaction that says so.
@@ -1357,4 +1365,85 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
     let call = admits(&bob).await;
     testing::deny(&home.sanctum, him).await;
     assert_eq!(administers(call).await, Err(ended));
+}
+
+fn unread() -> Refusal {
+    Refusal::new(
+        Class::Unavailable,
+        prima::Reason::new("directory_unread"),
+        "Your account's keys could not be read just now.",
+    )
+    .at(Stage::Whose)
+}
+
+/// Whoever waits because their account cannot be read still ends what is
+/// theirs: a key, and the session they are in. Nothing else of theirs is
+/// done meanwhile.
+#[tokio::test]
+async fn whoever_waits_for_their_account_still_takes_away_what_is_theirs() {
+    use sanctum::ops::{SessionEnd, SessionHandlers};
+    let home = home();
+    let me = home.alice().await;
+    let (key, _) = home.makes_key(&me, "all", &["read", "write"]).await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(24 * 60 * MINUTE_MS);
+    testing::follow_all(&home.sanctum).await;
+    let asked = home.probe(&me, raw(json!({}))).await;
+    assert_eq!(
+        asked.unwrap_err().refusal().reason.as_str(),
+        "directory_unread"
+    );
+    let listing = why(call!(home, &me, KeyList, KeyHandlers::list, raw(json!({}))));
+    assert_eq!(listing.1, "directory_unread");
+
+    answer(home.revokes_key(&me, key).await);
+    answer(call!(
+        home,
+        &me,
+        SessionEnd,
+        SessionHandlers::end,
+        raw(json!({}))
+    ));
+    // Both are gone for good, whenever the account is read again.
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    let again = home.alice().await;
+    let states: Vec<_> = home.keys(&again).await;
+    let states: Vec<_> = states.iter().map(|key| key["state"].clone()).collect();
+    assert_eq!(states, [json!("revoked")]);
+    let ended = home.probe(&me, raw(json!({}))).await.unwrap_err();
+    assert_eq!(ended.refusal().class, Class::Unauthenticated);
+}
+
+/// A person for whom only a key acts is followed as one in a session is:
+/// their account is read each round, and the key waits with them once it
+/// could not be for too long.
+#[tokio::test]
+async fn whoever_is_here_by_a_key_alone_is_followed_and_waits_as_anyone() {
+    use sanctum::ops::{SessionEnd, SessionHandlers};
+    let home = home();
+    let me = home.alice().await;
+    let (_, token) = home.makes_key(&me, "all", &["read", "write"]).await;
+    let by_key = home.by_key(&token).await.unwrap();
+    answer(call!(
+        home,
+        &me,
+        SessionEnd,
+        SessionHandlers::end,
+        raw(json!({}))
+    ));
+    home.directory.asked();
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(home.directory.asked(), [alice().identifier]);
+    answer(home.probe(&by_key, raw(json!({}))).await);
+
+    home.directory.reachable(false);
+    home.clock.advance_ms(24 * 60 * MINUTE_MS);
+    testing::follow_all(&home.sanctum).await;
+    let asked = home.probe(&by_key, raw(json!({}))).await;
+    assert_eq!(asked.unwrap_err().refusal().clone(), unread());
+
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    answer(home.probe(&by_key, raw(json!({}))).await);
 }

@@ -39,8 +39,13 @@ impl Bounded for Any {
     }
 }
 
-const fn defining(name: OpName, labels: &'static [(&'static str, &'static str)]) -> OpDecl {
-    let mut decl = declared(name, Effect::Write, &[Plane::External], None);
+const fn defining(
+    name: OpName,
+    (arg, kind): (&'static str, &'static str),
+    labels: &'static [(&'static str, &'static str)],
+) -> OpDecl {
+    let resource = Some(Resource { arg, kind });
+    let mut decl = declared(name, Effect::Write, &[Plane::External], resource);
     decl.fresh = Some(Fresh::ProgramDefinition);
     decl.labels = labels;
     decl
@@ -48,7 +53,11 @@ const fn defining(name: OpName, labels: &'static [(&'static str, &'static str)])
 
 impl Operation for Connect {
     const NAME: OpName = OpName::declared("toolserver.create");
-    const DECL: &'static OpDecl = &defining(Self::NAME, &[("server", "Called"), ("at", "At")]);
+    const DECL: &'static OpDecl = &defining(
+        Self::NAME,
+        ("server", "toolserver"),
+        &[("server", "Called"), ("at", "At")],
+    );
     type Args = Any;
     type Answer = ();
 
@@ -61,6 +70,7 @@ impl Operation for Add {
     const NAME: OpName = OpName::declared("program.create");
     const DECL: &'static OpDecl = &defining(
         Self::NAME,
+        ("program", "program"),
         &[("program", "Called"), ("environment", "Environment")],
     );
     type Args = Any;
@@ -74,7 +84,7 @@ impl Operation for Add {
 impl Operation for Issue {
     const NAME: OpName = OpName::declared("test.issue");
     const DECL: &'static OpDecl = &{
-        let mut decl = defining(Self::NAME, Connect::DECL.labels);
+        let mut decl = defining(Self::NAME, ("server", "toolserver"), Connect::DECL.labels);
         decl.fresh = Some(Fresh::CredentialIssuance);
         decl
     };
@@ -201,6 +211,11 @@ impl Two {
 
     /// Bob's vault keeps `entry`, bound to where the tool server is.
     async fn keeps(&self, entry: &str, name: &str, disclosable: bool) {
+        let kind = CredentialKind::ApiKey;
+        self.keeps_a(kind, entry, name, disclosable).await;
+    }
+
+    async fn keeps_a(&self, kind: CredentialKind, entry: &str, name: &str, disclosable: bool) {
         let mut said = a_key(name, "api_key", entry, 1);
         let entry = VaultEntry {
             entry: id(entry),
@@ -210,13 +225,7 @@ impl Two {
             disclosable,
             live: true,
         };
-        testing::store(
-            &self.home.sanctum,
-            self.him(),
-            CredentialKind::ApiKey,
-            entry,
-        )
-        .await;
+        testing::store(&self.home.sanctum, self.him(), kind, entry).await;
     }
 
     /// One call of `O` with `args`, which Bob signed for.
@@ -228,28 +237,27 @@ impl Two {
         call.unwrap()
     }
 
-    /// Has `definition` be given what it names, by a call with `args` that
-    /// Bob signed for.
-    async fn defines_by(&self, args: Value, definition: &Definition) -> Result<(), Refusal> {
+    /// Has `definition` be given what it names, by a call of `O` with `args`
+    /// that Bob signed for.
+    async fn defines_under<O: Operation<Args = Any, Answer = ()>>(
+        &self,
+        args: Value,
+        definition: &Definition,
+    ) -> Result<(), Refusal> {
         let (cards, definition) = (self.home.sanctum.cards(), definition.clone());
-        let store = self.home.sanctum.store();
-        match &definition {
-            Definition::ToolServer(_) => {
-                let call = self.signed::<Connect>(&args).await;
-                let defined = store.write(Lane::Normal, move |tx| {
-                    let signed = call.consume_confirmation(tx)?;
-                    cards.define(tx, &call, signed, &definition)
-                });
-                defined.await
-            }
-            Definition::Program(_) => {
-                let call = self.signed::<Add>(&args).await;
-                let defined = store.write(Lane::Normal, move |tx| {
-                    let signed = call.consume_confirmation(tx)?;
-                    cards.define(tx, &call, signed, &definition)
-                });
-                defined.await
-            }
+        let call = self.signed::<O>(&args).await;
+        let defined = self.home.sanctum.store().write(Lane::Normal, move |tx| {
+            let signed = call.consume_confirmation(tx)?;
+            cards.define(tx, &call, signed, &definition)
+        });
+        defined.await
+    }
+
+    /// The same, by the call that is signed for a thing of its kind.
+    async fn defines_by(&self, args: Value, definition: &Definition) -> Result<(), Refusal> {
+        match definition {
+            Definition::ToolServer(_) => self.defines_under::<Connect>(args, definition).await,
+            Definition::Program(_) => self.defines_under::<Add>(args, definition).await,
         }
     }
 
@@ -469,6 +477,91 @@ async fn what_is_signed_for_is_given_its_credentials() {
     assert_eq!(disclosed(&two.home.sanctum, to_later).await, []);
 }
 
+/// A signature gives what it showed as it showed it. One for a server
+/// defines no program, which would be shown what the server was only to
+/// have attached. A credential goes with the field that was shown beside it
+/// and with no other one's, a server's with the address it was shown at,
+/// and the thing is the one the card is of, whatever else it says.
+#[tokio::test]
+async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() {
+    const BUNDLE: &str = "ent_01a09fee-045b-770b-b745-a62792bb8792";
+    let two = Two::new().await;
+    two.keeps_a(CredentialKind::Bundle, BUNDLE, "App", true)
+        .await;
+    let field = |entry: &str, field: &str| EntryField {
+        entry: id(entry),
+        field: field.to_owned(),
+    };
+    let holds = |environment: Vec<EntryField>| Program {
+        environment,
+        ..coder()
+    };
+    let program = |it: Program| Definition::Program(it);
+
+    // A server's signature, and a program that would be shown its key.
+    let shown_key = program(Program {
+        name: docs().name,
+        ..holds(vec![field(KEY, "api_key")])
+    });
+    let by_a_server = two.defines_under::<Connect>(connects(&docs()), &shown_key);
+    assert_eq!(by_a_server.await, Err(not_signed()));
+    // And a program's, for a server.
+    let mut named = adds(&holds(vec![field(KEY, URL)]));
+    named["program"] = json!(docs().name);
+    let a_server = Definition::ToolServer(docs());
+    let by_a_program = two.defines_under::<Add>(named, &a_server);
+    assert_eq!(by_a_program.await, Err(not_signed()));
+
+    // One field of a bundle was shown, and another is asked for.
+    let signed = adds(&holds(vec![field(BUNDLE, "client_id")]));
+    let other_field = program(holds(vec![field(BUNDLE, "client_secret")]));
+    let refused = two.defines_by(signed, &other_field).await;
+    assert_eq!(refused, Err(not_signed()));
+    // Two were shown, each with its own field.
+    let both = vec![field(BUNDLE, "client_id"), field(OTHER, "token")];
+    let swapped = vec![field(BUNDLE, "token"), field(OTHER, "client_id")];
+    let swapped = program(holds(swapped));
+    let refused = two.defines_by(adds(&holds(both.clone())), &swapped);
+    assert_eq!(refused.await, Err(not_signed()));
+    // A bundle whose field was not shown is given none of its fields, and a
+    // credential of one value is the value it has.
+    let unnamed = |entry: &str| {
+        let shown = json!({ "name": "V0", "is": { "credential": { "entry": entry } } });
+        json!({ "program": coder().name, "environment": [shown] })
+    };
+    let of_a_bundle = program(holds(vec![field(BUNDLE, "client_secret")]));
+    let refused = two.defines_by(unnamed(BUNDLE), &of_a_bundle).await;
+    assert_eq!(refused, Err(not_signed()));
+
+    // Another text of the card is not what it is of.
+    let variable = program(Program {
+        name: "V0".to_owned(),
+        ..holds(both.clone())
+    });
+    let refused = two.defines_by(adds(&holds(both.clone())), &variable).await;
+    assert_eq!(refused, Err(not_signed()));
+    let header = Definition::ToolServer(ToolServer {
+        name: "authorization".to_owned(),
+        ..docs()
+    });
+    let refused = two.defines_by(connects(&docs()), &header).await;
+    assert_eq!(refused, Err(not_signed()));
+    // A credential that is shown beside an address is not shown at it.
+    let beside = json!({ "server": KEY, "at": { "url": { "url": URL } } });
+    let named_so = Definition::ToolServer(ToolServer {
+        name: KEY.to_owned(),
+        ..docs()
+    });
+    let refused = two.defines_by(beside, &named_so).await;
+    assert_eq!(refused, Err(not_signed()));
+    assert!(two.answers().await.is_empty());
+
+    // Each as it was shown is given.
+    assert_eq!(two.defines(&program(holds(both))).await, Ok(()));
+    let one = program(holds(vec![field(KEY, "api_key")]));
+    assert_eq!(two.defines_by(unnamed(KEY), &one).await, Ok(()));
+}
+
 /// Nothing is given that its person was not shown as they signed, by another
 /// signature than the call's own, or that could not be used so. A definition
 /// that is refused gives nothing, and its signature is not used up.
@@ -677,13 +770,9 @@ async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
             cards.undefine(tx, visits, Defined::ToolServer("docs")),
         ])
     });
-    let not_theirs = Refusal::new(
-        Class::Forbidden,
-        Reason::new("definition_not_its_person"),
-        "Only its person can do this.",
-    );
+    // What anyone is told of a definition that was given nothing.
     let refused = visited.await.unwrap();
-    assert_eq!(refused, [(); 3].map(|()| Err(not_theirs.clone())));
+    assert_eq!(refused, [(); 3].map(|()| Err(not_confirmed())));
     for definition in both() {
         assert_eq!(two.stands(&definition).await, Ok(()));
     }
