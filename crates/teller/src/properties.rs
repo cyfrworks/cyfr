@@ -174,19 +174,33 @@ proptest! {
         payloads in vec(vec(any::<u8>(), 0..160), 1..5),
         at in any::<prop::sample::Index>(),
         is_there in any::<bool>(),
+        frames in 1..40usize,
         cuts in cuts(),
     ) {
         let mask = document::forms([&bundle(&token)]);
         let mut wire = Vec::new();
+        let mut begins = usize::MAX;
         for (index, payload) in payloads.iter().enumerate() {
             let mut payload = payload.clone();
-            if is_there && index == at.index(payloads.len()) {
+            let token_at = payload.len();
+            let has_it = is_there && index == at.index(payloads.len());
+            if has_it {
                 payload.extend(token.as_bytes());
             }
-            let length = u16::try_from(payload.len()).unwrap();
-            wire.extend([0x82, 126]);
-            wire.extend(length.to_be_bytes());
-            wire.extend(payload);
+            // One message in as many frames as it takes, a ping after each.
+            let parts: Vec<_> = payload.chunks(frames).collect();
+            let count = parts.len().max(1);
+            for part in 0..count {
+                let said = parts.get(part).copied().unwrap_or_default();
+                let first = if part == 0 { 0x02 } else { 0x00 };
+                let last = if part + 1 == count { 0x80 } else { 0x00 };
+                wire.extend([first | last, u8::try_from(said.len()).unwrap()]);
+                if has_it && (part * frames..part * frames + said.len()).contains(&token_at) {
+                    begins = wire.len() + token_at - part * frames;
+                }
+                wire.extend(said);
+                wire.extend([0x89, 1, 0]);
+            }
         }
         let mut guard = Guard::new(&mask);
         let mut passed = Vec::new();
@@ -201,7 +215,8 @@ proptest! {
             }
         }
         prop_assert!(wire.starts_with(&passed));
-        prop_assert!(!holds(&passed, &token));
+        // Not so much as the token's first byte.
+        prop_assert!(passed.len() <= begins, "{} past {}", passed.len(), begins);
         prop_assert_eq!(is_ended, is_there);
         prop_assert_eq!(passed.len() == wire.len(), !is_there);
     }

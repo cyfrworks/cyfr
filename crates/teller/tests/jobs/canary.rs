@@ -18,7 +18,7 @@ use prima::teller::{
     MacScheme, Placement, Recipient, RecipientKey, RequestHead, TellerRefusal, Template,
 };
 use prima::{Secret, dest::Method};
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use crate::support::{Authority, binding_of, header, opening, path, send_job};
 use crate::{Rig, Upstream, request, run, upstream, with};
@@ -111,10 +111,13 @@ async fn repeating(authority: &Authority, seen: &Seen, tokens: [String; 2]) -> U
                 let opened = b"HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\n\
                                upgrade: websocket\r\n\r\n";
                 stream.write_all(opened).await.unwrap();
-                let mut frame = vec![0; 256];
-                let read = tokio::io::AsyncReadExt::read(&mut *stream, &mut frame).await;
-                let frame = &frame[..read.unwrap()];
-                let (key, said) = frame[2..].split_at(4);
+                // One masked text shorter than 126 bytes, however it comes:
+                // its head, and then its key and all the head says is there.
+                let mut head = [0; 2];
+                stream.read_exact(&mut head).await.unwrap();
+                let mut rest = vec![0; 4 + usize::from(head[1] & 0x7f)];
+                stream.read_exact(&mut rest).await.unwrap();
+                let (key, said) = rest.split_at(4);
                 let said = said.iter().zip(key.iter().cycle());
                 let said: Vec<_> = said.map(|(byte, key)| byte ^ key).collect();
                 seen.lock().unwrap().extend(&said);
@@ -338,7 +341,8 @@ fn no_secret_leaves_by_any_job() {
         })
         .await;
         assert_eq!(mask.hear_word().await, Control::Answer(Answer::Masking));
-        for secret in &secrets[2..7] {
+        // The account's refresh token is the one past these, and is none of them.
+        for secret in &secrets[2..6] {
             let percent = secret.replace('=', "%3D").replace('@', "%40");
             let encoded = b64::encode(secret.as_bytes());
             for said in [
@@ -354,7 +358,7 @@ fn no_secret_leaves_by_any_job() {
             }
         }
         mask.say(Flow::End).await;
-        assert_eq!(mask.hear_rest().await, b"[REDACTED]".repeat(20));
+        assert_eq!(mask.hear_rest().await, b"[REDACTED]".repeat(16));
         drop(mask);
         jobs.insert("mask");
 

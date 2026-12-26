@@ -4,7 +4,8 @@
 //! An account's grant: begun, its code traded, its tokens renewed.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use prima::b64;
 use prima::teller::{Answer, CredentialKind, Envelope, Grant, GrantCode, Held, Job, TellerRefusal};
@@ -226,6 +227,70 @@ fn a_refresh_token_is_spent_once() {
             Answer::Granted { .. }
         ));
         assert_eq!(server.connected.load(Ordering::Relaxed), 2);
+    });
+}
+
+/// Whatever envelopes are asked with, one refresh of an entry is under way
+/// at a time, and the one behind another revision's is answered as the
+/// first was.
+#[test]
+fn an_entry_is_renewed_once_at_a_time() {
+    run(async {
+        let authority = Authority::new();
+        let (under_way, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let counted = (under_way.clone(), most.clone());
+        let server = Arc::new(authority.server(HOSTS));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        // Each connection is served beside the others, unlike `upstream`'s.
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let acceptor = tokio_rustls::TlsAcceptor::from(server.clone());
+                let (under_way, most) = counted.clone();
+                let count = count.clone();
+                tokio::spawn(async move {
+                    let mut stream = acceptor.accept(stream).await.unwrap();
+                    let now = under_way.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    let at = count.fetch_add(1, Ordering::SeqCst);
+                    request(&mut stream).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    let body =
+                        format!(r#"{{"access_token":"ya29.{at}","refresh_token":"1//{at}"}}"#);
+                    under_way.fetch_sub(1, Ordering::SeqCst);
+                    stream
+                        .write_all(says("200 OK", &body).as_bytes())
+                        .await
+                        .unwrap();
+                    stream.shutdown().await.unwrap();
+                });
+            }
+        });
+        let rig = Rig::new(Some(address), &authority);
+        let client = client_of(&rig).await;
+        let mut later = account();
+        later.revision = 2;
+        let one = rig
+            .hold(
+                &account(),
+                r#"{"access_token":"ya29.a","refresh_token":"1//a"}"#,
+            )
+            .await;
+        let two = rig
+            .hold(
+                &later,
+                r#"{"access_token":"ya29.b","refresh_token":"1//b"}"#,
+            )
+            .await;
+        let ask = |held| rig.ask(refresh(&client, held));
+        let (first, second, third) = tokio::join!(ask(&one), ask(&two), ask(&one));
+        assert!(matches!(second, Answer::Granted { .. }));
+        assert_eq!(first, third, "the token of the first is spent once");
+        assert_ne!(first, second);
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert_eq!(most.load(Ordering::SeqCst), 1, "one at a time");
     });
 }
 

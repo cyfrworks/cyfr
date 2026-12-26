@@ -212,6 +212,31 @@ fn a_text_that_ended_keeps_its_end_and_one_cut_short_does_not() {
     });
 }
 
+/// What a mask holds back tells how each of its forms begins, and the home
+/// says what is masked: a refresh token, which is never disclosed, is none
+/// of them. No guess at how it begins is held, and it is not masked.
+#[test]
+fn a_mask_tells_nothing_of_a_refresh_token() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let account = binding_of(CredentialKind::Oauth, "www.example.com", true);
+        let document = r#"{"access_token":"ya29.canary","refresh_token":"1//0g-RFCANARY"}"#;
+        let held = rig.hold(&account, document).await;
+        let mut client = mask(&rig, &held).await;
+        for said in ["1", "1//0g-R", "1//0g-X", "1//0g-RF", "1//0g-RFCANARY"] {
+            client.say(Frame::Data(said.as_bytes().to_vec())).await;
+            assert_eq!(
+                piece(&mut client).await,
+                said.as_bytes(),
+                "at once and whole"
+            );
+        }
+        client.say(Frame::Data(b"ya29.c".to_vec())).await;
+        client.say(Frame::Data(b"anary.".to_vec())).await;
+        assert_eq!(piece(&mut client).await, b"[REDACTED].");
+    });
+}
+
 /// Longer than either side may have in flight, and longer masked than it
 /// was: the credit of both holds, and nothing is lost.
 #[test]
@@ -254,7 +279,7 @@ fn as_many_masks_as_may_be_open_leave_room_for_every_other_job() {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
         let mut open = Vec::new();
-        for _ in 0..96 {
+        for _ in 0..32 {
             open.push(mask(&rig, &held).await);
         }
         let one_more = || Job::Mask {

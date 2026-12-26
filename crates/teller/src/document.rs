@@ -205,10 +205,10 @@ impl Document {
         found.map(|(_, text)| text.as_str())
     }
 
-    /// Whether this is what a browser may seal: an attempt's verifier is
-    /// the teller's own to draw.
+    /// Whether this is what a browser may seal: a client's attempt is the
+    /// teller's own to draw a verifier for.
     pub(crate) fn is_a_persons(&self) -> bool {
-        self.field(CODE_VERIFIER).is_none()
+        self.kind != CredentialKind::OauthClient || self.field(CODE_VERIFIER).is_none()
     }
 
     /// The text a request is given: the one a kind has, or the field of a
@@ -236,24 +236,41 @@ impl Document {
         self.field(name).filter(|_| !is_kept)
     }
 
-    /// Every text it holds, and the last word of one that has several: a
-    /// value kept with its scheme comes back without it too.
     fn texts(&self) -> impl Iterator<Item = &str> {
-        self.fields
-            .iter()
-            .flat_map(|(_, text)| {
-                let last = text.rsplit(' ').next().unwrap_or_default();
-                let is_long = last.len() >= MIN_SESSION_VALUE_BYTES;
-                [Some(text.as_str()), is_long.then_some(last)]
-            })
-            .flatten()
+        self.fields.iter().map(|(_, text)| text.as_str())
+    }
+
+    /// The texts that are ever disclosed.
+    fn disclosed_texts(&self) -> impl Iterator<Item = &str> {
+        let names = self.fields.iter().map(|(name, _)| name.as_str());
+        names.filter_map(|name| self.disclosed(name))
     }
 }
 
-/// What to look for in what any of `documents` may come back in.
-pub(crate) fn forms<'a>(documents: impl IntoIterator<Item = &'a Document>) -> Forms {
-    let texts: Vec<_> = documents.into_iter().flat_map(Document::texts).collect();
+/// Each text, and the last word of one that has several: a value kept with
+/// its scheme comes back without it too.
+fn forms_of<'a>(texts: impl Iterator<Item = &'a str>) -> Forms {
+    let with_last_word = |text: &'a str| {
+        let last = text.rsplit(' ').next().unwrap_or_default();
+        let is_long = last.len() >= MIN_SESSION_VALUE_BYTES;
+        [Some(text), is_long.then_some(last)]
+    };
+    let texts: Vec<_> = texts.flat_map(with_last_word).flatten().collect();
     Forms::of_credentials(&texts)
+}
+
+/// What to look for in what an upstream answers that was given any of
+/// `documents`: all they hold.
+pub(crate) fn forms<'a>(documents: impl IntoIterator<Item = &'a Document>) -> Forms {
+    forms_of(documents.into_iter().flat_map(Document::texts))
+}
+
+/// What to look for in what a run or a session writes that was disclosed
+/// any of `documents`: what may be disclosed, and nothing else they hold.
+/// The home chooses what is masked, and learns from what is held back how
+/// each form begins.
+pub(crate) fn disclosed_forms(documents: &[Document]) -> Forms {
+    forms_of(documents.iter().flat_map(Document::disclosed_texts))
 }
 
 #[cfg(test)]
@@ -344,6 +361,22 @@ mod tests {
         assert!(bundle(2, 8000).is_some() && bundle(3, 8000).is_none());
     }
 
+    /// The name is a client's attempt's, and any other's own to use.
+    #[test]
+    fn a_verifier_is_drawn_here_for_a_client_alone() {
+        let document = r#"{"code_verifier":"sample"}"#;
+        assert!(
+            read(CredentialKind::Bundle, document)
+                .unwrap()
+                .is_a_persons()
+        );
+        assert!(
+            !read(CredentialKind::OauthClient, document)
+                .unwrap()
+                .is_a_persons()
+        );
+    }
+
     /// What is written is the one spelling that is read.
     #[test]
     fn what_is_written_reads_back() {
@@ -373,6 +406,8 @@ mod tests {
         assert_eq!(account.attached(None), Some("ya29.a"));
         assert_eq!(account.disclosed("access_token"), Some("ya29.a"));
         assert_eq!(account.disclosed("refresh_token"), None);
+        let masked = disclosed_forms(&[account]).whole(b"ya29.a 1//0g");
+        assert_eq!(masked, b"[REDACTED] 1//0g");
         let bundle = read(CredentialKind::Bundle, r#"{"id":"AKIA","key":"s3"}"#).unwrap();
         assert_eq!(bundle.attached(Some("key")), Some("s3"));
         assert_eq!(bundle.attached(Some("no")).or(bundle.attached(None)), None);

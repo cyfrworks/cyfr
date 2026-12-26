@@ -642,7 +642,7 @@ fn what_is_refused_is_never_sent() {
             (TellerRefusal::AddressRefused, |job| {
                 job.address = "169.254.169.254:443".parse().unwrap();
             }),
-            (TellerRefusal::DestinationMismatch, |job| {
+            (TellerRefusal::KindRefused, |job| {
                 job.placement = path();
                 job.url = "https://api.openai.com/".to_owned();
             }),
@@ -685,6 +685,11 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
                 "{document}"
             );
         }
+        // A field's name is a bundle's own to choose.
+        let bundle = binding_of(CredentialKind::Bundle, "api.example.com", false);
+        let sealed = seal_as_a_browser(&intake, &bundle, b"{\"code_verifier\":\"sample\"}");
+        let answer = rig.seal(&bundle, sealed).await;
+        assert!(matches!(answer, Answer::Sealed { .. }), "{answer:?}");
         // A verifier is the teller's own to draw.
         let client = binding_of(CredentialKind::OauthClient, "oauth2.example.com", false);
         for (document, is_kept) in [

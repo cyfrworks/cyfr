@@ -25,7 +25,7 @@ impl Teller {
         disclosed: &[Held],
         entry: &mut Entry,
     ) -> Result<(), Ended> {
-        let forms = document::forms(&self.disclosable(generation, disclosed)?);
+        let forms = document::disclosed_forms(&self.disclosable(generation, disclosed)?);
         let _open = self.session()?;
         home.say(Answer::Masking)?;
 

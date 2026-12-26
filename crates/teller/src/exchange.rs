@@ -6,9 +6,9 @@
 //! tokens are here and at the provider's token endpoint, which the client's
 //! binding names, and nowhere between.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
 use prima::dest::Method;
 use prima::json::MAX_SAFE_INTEGER;
@@ -20,7 +20,6 @@ use prima::teller::{
 use prima::{EntryId, Generation, Secret, b64};
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::OnceCell;
 use zeroize::Zeroizing;
 
 use crate::document::{self, ACCESS_TOKEN, CLIENT_SECRET, CODE_VERIFIER, Document, REFRESH_TOKEN};
@@ -33,7 +32,7 @@ use crate::teller::Teller;
 /// The most an answer with tokens in it spans.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 
-/// How many entries' last refreshes are remembered.
+/// Of how many entries they are remembered.
 const MAX_REFRESHES: usize = 256;
 
 /// An account's tokens, sealed.
@@ -44,40 +43,51 @@ struct Granted {
     scopes: Option<Vec<String>>,
 }
 
-/// The last refresh of each entry: the envelope it was asked with, and what
-/// it came to. A provider may take a refresh token once and end the grant
-/// when it sees it again, so whoever asks with the same envelope, at once
-/// or after a home that lost the answer, is answered from here.
+/// What the last refreshes of each entry came to, by the envelope each was
+/// asked with. A provider may take a refresh token once and end the grant
+/// when it sees it again, so one refresh of an entry is under way at a
+/// time, whichever envelopes are asked with, and whoever asks with one of
+/// the last again, at once or after a home that lost the answer, is
+/// answered from here.
 #[derive(Default)]
-pub(crate) struct Refreshes(Mutex<HashMap<EntryId, Refresh>>);
+pub(crate) struct Refreshes(std::sync::Mutex<HashMap<EntryId, Arc<Refreshed>>>);
 
-struct Refresh {
-    /// The envelope's digest: it is told apart from others, and not kept.
-    asked_with: [u8; 32],
-    came_to: Arc<OnceCell<Granted>>,
-}
+/// One entry's: the digest of the envelope that was asked with, and what
+/// came of it, the last one last. Held while a refresh is under way.
+type Refreshed = tokio::sync::Mutex<VecDeque<([u8; 32], Granted)>>;
+
+/// How many of an entry's are remembered: the last one, and the one before
+/// it, which who asked behind the last may still ask with.
+const REMEMBERED: usize = 2;
 
 impl Refreshes {
-    /// The one refresh of `account`'s envelope.
-    fn of(&self, account: &Held) -> Arc<OnceCell<Granted>> {
-        let asked_with = Sha256::digest(&account.envelope.0).into();
+    fn of(&self, entry: EntryId) -> Arc<Refreshed> {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(last) = all.get(&account.binding.entry)
-            && last.asked_with == asked_with
-        {
-            return last.came_to.clone();
-        }
-        if all.len() >= MAX_REFRESHES {
+        if all.len() >= MAX_REFRESHES && !all.contains_key(&entry) {
             // Those nobody waits for.
-            all.retain(|_, refresh| Arc::strong_count(&refresh.came_to) > 1);
+            all.retain(|_, refreshed| Arc::strong_count(refreshed) > 1);
         }
-        let came_to = Arc::new(OnceCell::new());
-        let refresh = Refresh {
-            asked_with,
-            came_to: came_to.clone(),
-        };
-        all.insert(account.binding.entry, refresh);
-        came_to
+        all.entry(entry).or_default().clone()
+    }
+
+    /// What `account`'s envelope came to, or comes to now by `ask`.
+    async fn once(
+        &self,
+        account: &Held,
+        ask: impl Future<Output = Result<Granted, Failed>>,
+    ) -> Result<Granted, Failed> {
+        let asked_with: [u8; 32] = Sha256::digest(&account.envelope.0).into();
+        let refreshed = self.of(account.binding.entry);
+        let mut last = refreshed.lock().await;
+        if let Some((_, granted)) = last.iter().find(|(with, _)| *with == asked_with) {
+            return Ok(granted.clone());
+        }
+        let granted = ask.await?;
+        if last.len() >= REMEMBERED {
+            last.pop_front();
+        }
+        last.push_back((asked_with, granted.clone()));
+        Ok(granted)
     }
 }
 
@@ -248,9 +258,8 @@ impl Teller {
                     secrets: [&secrets, &held],
                     address: *address,
                 };
-                let once = self.refreshes.of(account);
-                let ask = || self.ask(asked, &fields, &next, Some(refresh));
-                once.get_or_try_init(ask).await?.clone()
+                let ask = self.ask(asked, &fields, &next, Some(refresh));
+                self.refreshes.once(account, ask).await?
             }
         };
         Ok(Answer::Granted {

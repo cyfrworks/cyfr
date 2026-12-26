@@ -79,9 +79,14 @@ fn a_long_body_is_checked_whole() {
         use hmac::{Hmac, KeyInit as _, Mac as _};
         let rig = Rig::new(None, &Authority::new());
         let signing = binding_of(CredentialKind::Signing, "hooks.example.com", false);
-        let held = rig.hold(&signing, r#"{"value":"Jefe"}"#).await;
+        let mut drawn = [0; 24];
+        getrandom::fill(&mut drawn).unwrap();
+        let secret = b64::encode_url(&drawn);
+        let held = rig
+            .hold(&signing, &format!(r#"{{"value":"{secret}"}}"#))
+            .await;
         let body = vec![7; 3 * 1024 * 1024];
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(b"Jefe").unwrap();
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
         mac.update(&body);
         let signature = b64::encode_url(&mac.finalize().into_bytes());
         let pieces: Vec<_> = body.chunks(prima::teller::MAX_FRAME_BYTES).collect();

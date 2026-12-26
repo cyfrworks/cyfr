@@ -9,7 +9,9 @@
 //! heads alone (RFC 6455 §5.2), to look for the token in what a message
 //! says and not in what lies between its frames, and to know where a
 //! message ends: what could begin the token is held back until the next
-//! bytes say what it is, and at the end of a frame there are none.
+//! bytes of the message say what it is, and at its end there are none.
+
+use std::collections::VecDeque;
 
 use prima::dest::Method;
 use prima::json::{self, Value};
@@ -35,14 +37,28 @@ const IS_MASKED: u8 = 0x80;
 const IN_TWO: u8 = 126;
 const IN_EIGHT: u8 = 127;
 
-/// How many string values of `value` hold the token's place.
-fn places(value: &Value) -> usize {
+/// How often `mark` is in the string values of `value`.
+fn places(value: &Value, mark: &str) -> usize {
     match value {
-        Value::Text(text) => text.matches("{}").count(),
-        Value::List(items) => items.iter().map(places).sum(),
-        Value::Object(members) => members.iter().map(|(_, value)| places(value)).sum(),
+        Value::Text(text) => text.matches(mark).count(),
+        Value::List(items) => items.iter().map(|item| places(item, mark)).sum(),
+        Value::Object(members) => members.iter().map(|(_, value)| places(value, mark)).sum(),
         _ => 0,
     }
+}
+
+/// Whether what stands between `before` and `after` is inside a string
+/// value of the JSON they are. It is asked with a word in that place that
+/// nobody could have spelled beside it, and that ends in no escape: `{}` is
+/// itself JSON, and can be in a string by an escape while the place is in
+/// none. Nor may any string have `{}` but the one with the place.
+fn is_in_a_string(before: &str, after: &str) -> bool {
+    let word = format!("cyfr{}", prima::b64::encode_url(random::<16>().as_slice()));
+    let once = |mark: &str| {
+        let whole = [before, mark, after].concat();
+        json::read(whole.as_bytes()).is_ok_and(|value| places(&value, mark) == 1)
+    };
+    once(&word) && once("{}")
 }
 
 /// `template` with `token` in it, as the text frame a client sends: masked,
@@ -53,8 +69,7 @@ pub(crate) fn message(
     token: &str,
 ) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
     let (before, after) = template.halves();
-    let whole = [before, "{}", after].concat();
-    if json::read(whole.as_bytes()).is_ok_and(|value| places(&value) == 1) {
+    if is_in_a_string(before, after) {
         let length = before.len() + token.len() + after.len();
         if length > MAX_MESSAGE_BYTES {
             return Err(TellerRefusal::TooLarge);
@@ -80,48 +95,60 @@ pub(crate) fn message(
     }
 }
 
-/// What one message says, looked through as it comes.
+/// What a byte that waits is part of: a frame's head, or what a message or
+/// a control frame says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Head,
+    Message,
+    Control,
+}
+
+/// The most that waits: far past the longest form a token has, with the
+/// heads and control frames that came while its beginning was looked at.
+const MAX_WAITING: usize = 256 * 1024;
+
+/// What a message or a control frame says, looked through as it comes.
 struct Look<'a> {
     stream: Stream<'a>,
-    /// How many bytes the search has let go of, and how many went out: a
-    /// frame's last ones go with it, whatever the next frame brings.
-    cleared: usize,
-    sent: usize,
-    held: Vec<u8>,
+    /// How many bytes of it came that the search has not let go of.
+    unclear: usize,
+    /// How many it has let go of that still wait behind others.
+    clear: usize,
 }
 
 impl<'a> Look<'a> {
     fn new(mask: &'a Forms) -> Self {
         Self {
             stream: mask.stream(),
-            cleared: 0,
-            sent: 0,
-            held: Vec::new(),
+            unclear: 0,
+            clear: 0,
         }
     }
 
-    /// Takes `piece`, and lets out into `out` what is clear of the token.
-    fn take(&mut self, piece: &[u8], out: &mut Vec<u8>) -> Result<(), TellerRefusal> {
-        self.held.extend(piece);
-        self.cleared += self.stream.push(piece).len();
+    fn take(&mut self, piece: &[u8]) -> Result<(), TellerRefusal> {
+        let cleared = self.stream.push(piece).len();
         if self.stream.has_found() {
             return Err(TellerRefusal::CredentialEchoed);
         }
-        let clear = self.cleared.saturating_sub(self.sent);
-        self.sent += clear;
-        out.extend(self.held.drain(..clear));
+        self.unclear += piece.len();
+        self.unclear -= cleared;
+        self.clear += cleared;
         Ok(())
     }
 
-    /// Lets out the rest of a frame that is over.
-    fn end_frame(&mut self, out: &mut Vec<u8>) {
-        self.sent += self.held.len();
-        out.append(&mut self.held);
+    /// It is over: what began a form is none.
+    fn end(&mut self, mask: &'a Forms) {
+        self.clear += std::mem::take(&mut self.unclear);
+        self.stream = mask.stream();
     }
 }
 
 /// The platform's bytes, held to what may be passed on: every one of them
-/// as it came, and none once the token is among them.
+/// as it came and in its order, and none of the token once it is among
+/// them. A message's frames are looked through as one text, so what could
+/// begin the token waits past the end of a frame, and all that came after
+/// it waits behind it.
 pub(crate) struct Guard<'a> {
     mask: &'a Forms,
     /// The frame head that is coming.
@@ -129,9 +156,11 @@ pub(crate) struct Guard<'a> {
     /// How much of the frame is still to come, once its head is whole.
     left: Option<u64>,
     first: u8,
-    /// A message's frames may be many, and a control frame is one.
     message: Look<'a>,
     control: Look<'a>,
+    /// The bytes that wait, and what each run of them is part of.
+    waiting: Vec<u8>,
+    runs: VecDeque<(Part, usize)>,
 }
 
 /// How long the head beginning with `head` is, or none before that shows.
@@ -152,45 +181,78 @@ impl<'a> Guard<'a> {
             first: 0,
             message: Look::new(mask),
             control: Look::new(mask),
+            waiting: Vec::new(),
+            runs: VecDeque::new(),
         }
     }
 
     /// What of the bytes so far goes on to the home.
     pub(crate) fn push(&mut self, mut bytes: &[u8]) -> Result<Vec<u8>, TellerRefusal> {
-        let mut out = Vec::with_capacity(bytes.len());
-        loop {
+        while !bytes.is_empty() || self.left == Some(0) {
             let Some(left) = self.left else {
-                let Some((byte, rest)) = bytes.split_first() else {
-                    return Ok(out);
-                };
-                self.head.push(*byte);
+                let (byte, rest) = bytes.split_at(1);
+                self.head.extend(byte);
                 bytes = rest;
                 if head_bytes(&self.head) == Some(self.head.len()) {
                     self.begin()?;
-                    out.append(&mut self.head);
+                    let head = std::mem::take(&mut self.head);
+                    self.wait(Part::Head, &head);
                 }
                 continue;
             };
             let next = usize::try_from(left).unwrap_or(usize::MAX).min(bytes.len());
             let (piece, rest) = bytes.split_at(next);
-            let look = if self.first & IS_CONTROL == 0 {
-                &mut self.message
-            } else {
-                &mut self.control
-            };
-            look.take(piece, &mut out)?;
             bytes = rest;
+            let is_control = self.first & IS_CONTROL != 0;
+            let (part, look) = if is_control {
+                (Part::Control, &mut self.control)
+            } else {
+                (Part::Message, &mut self.message)
+            };
+            look.take(piece)?;
             let left = left - next as u64;
-            if left > 0 {
-                self.left = Some(left);
-                return Ok(out);
+            self.left = Some(left).filter(|left| *left > 0);
+            if left == 0 && self.first & IS_LAST != 0 {
+                look.end(self.mask);
             }
-            self.left = None;
-            look.end_frame(&mut out);
-            if self.first & IS_LAST != 0 {
-                *look = Look::new(self.mask);
-            }
+            self.wait(part, piece);
         }
+        let cleared = self.cleared();
+        if self.waiting.len() > MAX_WAITING {
+            return Err(TellerRefusal::TooLarge);
+        }
+        Ok(cleared)
+    }
+
+    /// Puts `bytes` behind what waits.
+    fn wait(&mut self, part: Part, bytes: &[u8]) {
+        self.waiting.extend(bytes);
+        match self.runs.back_mut() {
+            Some((last, length)) if *last == part => *length += bytes.len(),
+            _ => self.runs.push_back((part, bytes.len())),
+        }
+    }
+
+    /// Takes what no longer waits: everything before the first byte that
+    /// could still be the token's.
+    fn cleared(&mut self) -> Vec<u8> {
+        let mut cleared = 0;
+        while let Some((part, length)) = self.runs.front_mut() {
+            let clear = match part {
+                Part::Head => &mut { *length },
+                Part::Message => &mut self.message.clear,
+                Part::Control => &mut self.control.clear,
+            };
+            let goes = (*clear).min(*length);
+            *clear -= goes;
+            *length -= goes;
+            cleared += goes;
+            if *length > 0 {
+                break;
+            }
+            self.runs.pop_front();
+        }
+        self.waiting.drain(..cleared).collect()
     }
 
     /// Reads the head that is whole. A frame that is changed by an extension
@@ -269,6 +331,13 @@ mod tests {
             r#"{"token":{}}"#,
             r#"["a",{}]"#,
             "token {}",
+            // Beside a string that has the place's own text by an escape.
+            r#"{"op":2,"d":{},"x":"\u007b}"}"#,
+            r#"{"op":2,"d":{},"x":"{\u007d"}"#,
+            r#"{"op":2,"d":"{}","x":"\u007b}"}"#,
+            // Behind what would make an escape of the token's beginning.
+            r#"{"d":"\{}"}"#,
+            r#"{"d":"\u00{}"}"#,
         ] {
             assert_eq!(
                 message(&template(text), TOKEN).err(),
@@ -336,6 +405,49 @@ mod tests {
                 "in pieces of {pieces}"
             );
         }
+    }
+
+    /// Its frames each come in a read of their own, and the last one brings
+    /// the token's last byte: nothing of the token was passed on by then.
+    #[test]
+    fn a_token_cut_by_frames_is_held_back_whole() {
+        // As long as a Discord bot's, and spelled as none is.
+        let token = "a-token-as-long-as-a-bots-and-spelled-as-none-of-them-is-59";
+        assert_eq!(token.len(), 59);
+        let mask = Forms::of_credentials(&[token]);
+        for cut in 1..token.len() {
+            let (one, two) = token.as_bytes().split_at(cut);
+            let mut guard = Guard::new(&mask);
+            let before = [frame(0x01, b"you are "), vec![0x00, one.len() as u8]].concat();
+            let said = [&before, one].concat();
+            assert_eq!(guard.push(&said), Ok(before), "cut at {cut}");
+            // What comes between waits in its order behind it.
+            assert_eq!(guard.push(&frame(0x89, b"ping")), Ok(vec![]));
+            let mut other = Guard::new(&mask);
+            other.push(&said).unwrap();
+            let rest = [frame(0x89, b"ping"), frame(0x80, b"!")].concat();
+            assert_eq!(other.push(&rest), Ok([one, &rest].concat()), "cut at {cut}");
+            assert_eq!(
+                guard.push(&frame(0x80, two)),
+                Err(TellerRefusal::CredentialEchoed),
+                "cut at {cut}"
+            );
+        }
+    }
+
+    /// A platform that never ends a message whose end could begin the token
+    /// is not kept waiting for without end.
+    #[test]
+    fn what_waits_is_bounded() {
+        let mask = Forms::of_credentials(&[TOKEN]);
+        let mut guard = Guard::new(&mask);
+        guard.push(&frame(0x01, &TOKEN.as_bytes()[..3])).unwrap();
+        let pings = frame(0x89, &[0; 125]).repeat(100);
+        let passed = (0..)
+            .map(|_| guard.push(&pings))
+            .take_while(|it| *it == Ok(vec![]));
+        assert_eq!(passed.count(), MAX_WAITING / pings.len());
+        assert_eq!(guard.push(&pings), Err(TellerRefusal::TooLarge));
     }
 
     #[test]

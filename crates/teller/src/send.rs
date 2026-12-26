@@ -32,16 +32,19 @@ pub(crate) struct Send {
 
 impl Teller {
     /// Every rule a request is held to, in order: the opening, the
-    /// envelope, and then the request itself.
+    /// envelope, whether a credential of its kind goes there at all, and
+    /// then the request itself. The kind is asked first of the request's
+    /// rules: a credential placed in a path is part of what the binding is
+    /// asked about, and a home that could place any there would learn by
+    /// the refusal whether it guessed one.
     fn ready(&self, job: &Send) -> Result<(Ready, Forms), TellerRefusal> {
         let binding = &job.held.binding;
         let credential = self.opened(job.generation, &job.held)?;
-        let text = match credential.attached(job.field.as_deref()) {
-            Some(text) => text,
-            None if job.placement.takes(binding.kind) => return Err(TellerRefusal::FieldAbsent),
-            // Refused where its kind is asked about, after what comes first.
-            None => "",
-        };
+        if !job.placement.takes(binding.kind) {
+            return Err(TellerRefusal::KindRefused);
+        }
+        let text = credential.attached(job.field.as_deref());
+        let text = text.ok_or(TellerRefusal::FieldAbsent)?;
         let ready = request::ready(
             binding,
             &self.policy,

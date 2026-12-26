@@ -41,8 +41,10 @@ const HANG_UP_WITHIN: Duration = Duration::from_secs(5);
 
 /// The most masks and sockets at once. Each is held open for as long as
 /// what it is for, so the rest of the connections there may be
-/// (`process.rs`) are left to the jobs that end.
-const MAX_SESSIONS: usize = 96;
+/// (`process.rs`) are left to the jobs that end. Each may hold what is in
+/// flight one way (`MAX_IN_FLIGHT_BYTES`), and all of them have to fit
+/// beside the rest in the 64 MiB the process is given.
+const MAX_SESSIONS: usize = 32;
 
 /// What the first job reads from the folder. Until then no key is in
 /// memory.

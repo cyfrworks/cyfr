@@ -168,6 +168,8 @@ fn callers(
 /// `policy`, and places in it what it `carries`. The checks are in the
 /// order their refusals are answered in.
 ///
+/// Whether a credential of its kind goes there was asked before.
+///
 /// A credential placed in the path is the path: the URL names none of its
 /// own, and what the binding is asked about is the path as it is sent.
 pub(crate) fn ready(
@@ -177,7 +179,7 @@ pub(crate) fn ready(
     head: &RequestHead,
     address: SocketAddr,
 ) -> Result<Ready, TellerRefusal> {
-    use TellerRefusal::{AddressRefused, DestinationMismatch, HeaderRefused, KindRefused};
+    use TellerRefusal::{AddressRefused, DestinationMismatch, HeaderRefused};
 
     let url = Url::read(&head.url).ok_or(DestinationMismatch)?;
     let path = match carries {
@@ -220,11 +222,6 @@ pub(crate) fn ready(
     let is_upgrade = matches!(carries, Carries::Upgrade);
     let mut headers = callers(&head.headers, placed.as_ref(), is_upgrade).ok_or(HeaderRefused)?;
 
-    if let Carries::Credential(placement, _) = carries
-        && !placement.takes(binding.kind)
-    {
-        return Err(KindRefused);
-    }
     let query = match carries {
         Carries::Credential(Placement::Query { name, template }, credential) => Some(joined(&[
             &escaped(name),
@@ -274,8 +271,6 @@ pub(crate) fn ready(
 
 #[cfg(test)]
 mod tests {
-    use prima::teller::CredentialKind;
-
     use super::*;
     use crate::testing::{Scratch, binding, bot, header, path};
 
@@ -344,16 +339,11 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_token_is_placed_in_the_path_and_no_other_kind_is() {
+    fn a_token_placed_in_the_path_is_the_path() {
         let url = "https://api.telegram.org/?timeout=30";
         let ready = asked(&bot(), &head(url), "149.154.167.220:443", &path()).unwrap();
         assert_eq!(ready.target, "/bots3cret/sendMessage?timeout=30");
         assert!(!ready.headers.contains_key("authorization"));
-
-        let mut key = bot();
-        key.kind = CredentialKind::ApiKey;
-        let refused = asked(&key, &head(url), "149.154.167.220:443", &path());
-        assert_eq!(refused.err(), Some(TellerRefusal::KindRefused));
 
         // The path that is sent is the one that is asked about, and a URL
         // that names another says two things.
@@ -525,8 +515,7 @@ mod tests {
     /// Each of these breaks every rule after its own as well.
     #[test]
     fn the_first_rule_broken_is_the_one_named() {
-        let mut key = binding();
-        key.kind = CredentialKind::Signing;
+        let key = binding();
         let mut head = head("https://api.openai.com/v2");
         head.headers.push(("host".to_owned(), "x".to_owned()));
         let mut why = |url: &str, address: &str| {
@@ -544,9 +533,6 @@ mod tests {
             Some(TellerRefusal::AddressRefused)
         );
         assert_eq!(why("", PUBLIC), Some(TellerRefusal::HeaderRefused));
-        head.headers.pop();
-        let refused = asked(&key, &head, PUBLIC, &header());
-        assert_eq!(refused.err(), Some(TellerRefusal::KindRefused));
     }
 
     /// The head of a socket's request holds what opens one, and neither

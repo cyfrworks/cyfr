@@ -16,7 +16,7 @@
 //! seal      ──►                    ◄── sealed
 //! rewrap    ──►                    ◄── sealed
 //! send      ──► data… end          ◄── head  data… end
-//! exchange  ──►                    ◄── begun, or granted
+//! exchange  ──►                    ◄── begun, or granted for a code and a refresh
 //! disclose  ──►                    ◄── disclosed
 //! mask      ──►                    ◄── masking
 //!               data… end or cut   ◄── data… end
@@ -420,8 +420,10 @@ pub enum Grant {
         address: SocketAddr,
     },
     /// Trades the account's refresh token for new ones, sealed under the
-    /// account's binding at its next revision. Asked again with the same
-    /// envelope it is answered as it was, and nothing is sent twice.
+    /// account's binding at its next revision. An entry is renewed once at a
+    /// time, and one that is asked again with either of the last two
+    /// envelopes it was renewed with, while the teller is up, is answered as
+    /// it was and not sent again.
     Refresh { account: Held, address: SocketAddr },
 }
 
@@ -942,7 +944,10 @@ enum Asked {
     /// A `seal` or a `rewrap`.
     Seal,
     Send,
-    Exchange,
+    /// An `exchange` that begins a grant.
+    Begin,
+    /// One that asks for an account's tokens.
+    Tokens,
     Disclose,
     Mask,
     Verify,
@@ -1040,7 +1045,14 @@ impl Exchange {
             Job::Hello { .. } => Asked::Hello,
             Job::Seal { .. } | Job::Rewrap { .. } => Asked::Seal,
             Job::Send { .. } => Asked::Send,
-            Job::Exchange { .. } => Asked::Exchange,
+            Job::Exchange {
+                grant: Grant::Begin,
+                ..
+            } => Asked::Begin,
+            Job::Exchange {
+                grant: Grant::Code { .. } | Grant::Refresh { .. },
+                ..
+            } => Asked::Tokens,
             Job::Disclose { .. } => Asked::Disclose,
             Job::Mask { .. } => Asked::Mask,
             Job::Verify { .. } => Asked::Verify,
@@ -1060,7 +1072,8 @@ impl Exchange {
             (_, Answer::Refused { .. })
             | (Asked::Hello, Answer::Hello { .. })
             | (Asked::Seal, Answer::Sealed { .. })
-            | (Asked::Exchange, Answer::Begun { .. } | Answer::Granted { .. })
+            | (Asked::Begin, Answer::Begun { .. })
+            | (Asked::Tokens, Answer::Granted { .. })
             | (Asked::Disclose, Answer::Disclosed { .. }) => Asked::Done,
             // What is signed is whole before anything is said of it.
             (Asked::Verify, Answer::Verified { .. }) if !self.home.open => Asked::Done,
@@ -1645,10 +1658,11 @@ mod tests {
         };
         let to = session(text(&case["boot"]));
         let plaintext = text(&case["plaintext"]).as_bytes();
-        let sealed = to.seal(plaintext, &iv(&case["iv_hex"]));
+        let iv = iv(&case["iv_hex"]);
+        let sealed = to.seal(plaintext, &iv);
         assert_eq!(sealed.as_deref(), Ok(text(&case["sealed"])));
         // A field no seal carries, and a key that is none.
-        assert_eq!(session("a b").seal(b"x", &[0; IV_BYTES]), Err(Unsealed));
+        assert_eq!(session("a b").seal(b"x", &iv), Err(Unsealed));
         let Recipient::Session {
             owner, programs, ..
         } = to
@@ -1660,7 +1674,7 @@ mod tests {
             owner,
             programs,
         };
-        assert_eq!(keyless.seal(b"x", &[0; IV_BYTES]), Err(Unsealed));
+        assert_eq!(keyless.seal(b"x", &iv), Err(Unsealed));
     }
 
     /// What a job carries that a log must not is not in its debug form.

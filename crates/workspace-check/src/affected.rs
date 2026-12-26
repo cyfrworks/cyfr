@@ -66,6 +66,9 @@ const SUITES: [(&str, bool, &[&str]); 10] = [
         &[
             "Dockerfile.cyfrd",
             "crates/cyfrd/",
+            // The teller's wire, and what it masks by.
+            "crates/prima/src/mask.rs",
+            "crates/prima/src/teller.rs",
             "crates/teller/",
             "deploy/v2/",
             "scripts/v2/stack-smoke.sh",
@@ -211,6 +214,7 @@ mod tests {
     }
 
     const WIRED: &str = "codex keeper prism-kernel runner";
+    const WIRED_AND_STACK: &str = "codex keeper prism-kernel runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum";
 
     #[test]
@@ -262,6 +266,7 @@ mod tests {
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
             ("scripts/v2/measure/measure.py", ""),
             ("crates/teller/src/process.rs", "stack"),
+            ("crates/prima/src/teller.rs", WIRED_AND_STACK),
             ("crates/cyfrd/src/listen.rs", "stack"),
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
             ("Dockerfile.cyfrd.dockerignore", "stack"),

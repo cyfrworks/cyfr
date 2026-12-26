@@ -26,7 +26,7 @@ use crate::teller::Teller;
 use crate::{Config, Refused, Stop, log};
 
 /// The most connections at once. The rest wait to be accepted.
-const MAX_CONNECTIONS: usize = 128;
+const MAX_CONNECTIONS: usize = 64;
 
 /// How long a teller waits before it ends.
 #[derive(Debug, Clone, Copy)]

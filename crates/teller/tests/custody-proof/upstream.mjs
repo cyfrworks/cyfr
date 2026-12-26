@@ -48,16 +48,25 @@ const server = createServer(
     setTimeout(() => response.end(`${credential.slice(9)}, or ${Buffer.from(credential).toString("base64")}.`), 20);
   },
 );
-server.on("upgrade", (request, socket) => {
+server.on("upgrade", (request, socket, head) => {
   const { host, authorization } = request.headers;
   socket.write("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n");
-  socket.once("data", (frame) => {
-    // One masked text frame shorter than 126 bytes: its head, its key, its text.
+  // One masked text frame shorter than 126 bytes: its head, its key, its
+  // text. It is read once all that its head says has come, in however many
+  // pieces that is.
+  let frame = head;
+  let isRead = false;
+  const take = (piece) => {
+    frame = Buffer.concat([frame, piece]);
+    if (isRead || frame.length < 2 || frame.length < 6 + (frame[1] & 127)) return;
+    isRead = true;
     const key = frame.subarray(2, 6);
-    const text = frame.subarray(6).map((byte, at) => byte ^ key[at % 4]);
+    const text = frame.subarray(6, 6 + (frame[1] & 127)).map((byte, at) => byte ^ key[at % 4]);
     say({ host, method: request.method, path: digest(request.url), authorization: digest(authorization), body: digest(text) });
     socket.write(Buffer.concat([Buffer.from([0x81, text.length]), text]));
-  });
+  };
+  socket.on("data", take);
+  take(Buffer.alloc(0));
   socket.on("error", () => {});
 });
 server.listen(Number(port), () => say({ listening: true }));
