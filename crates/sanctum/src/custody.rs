@@ -4,23 +4,32 @@
 //! The teller's one client. What it is asked to do with a credential it
 //! takes an `Allowed` for, by value.
 //!
+//! It is three things, one on the other. A `Courier` carries one job over
+//! one connection. `dyn Courier` has a function for each job there is, which
+//! takes what that job's frame says and answers what its answer does.
+//! `Custody` is what the home asks: it takes an `Allowed`, or has the home's
+//! own rows say what a job is of (`Kept`).
+//!
 //! What crosses the socket is `prima::teller`'s and nothing of this file's:
 //! both ends pass every frame through one `Exchange`, which has the order of
 //! a job, the end of each body and the credit each side has.
 
 use std::collections::VecDeque;
+use std::future::poll_fn;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::pin::pin;
+use std::sync::{Arc, OnceLock};
+use std::task::Poll;
 
+use prima::b64;
 use prima::digest::Digest;
-use prima::secret::Secret;
 use prima::task::BoxFuture;
 use prima::teller::{
-    Answer, Binding, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
-    Grant, IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead, Sealed,
-    SendLimits, TellerRefusal, VERSION,
+    Answer, Binding, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
+    FrameKind, Grant, Held, IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead,
+    Sealed, SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
 };
 use prima::{Class, EntryId, Generation, HomeId, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
@@ -30,26 +39,64 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 use crate::cards::{Allowed, Attachable};
 use crate::source::{Items, Source};
 
+pub use prima::teller::{GrantCode, MacScheme, Recipient};
+
 /// What answers a job: the teller's socket, or a test's script. Either way
 /// the job, its body and the answer cross as frames.
 pub(crate) trait Courier: Send + Sync {
-    /// The job's answer, and the body that follows a head.
-    fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>>;
+    /// The job's answer, and what goes on once it is given.
+    fn job(&self, job: Job, body: Body) -> BoxFuture<'_, Result<Reply, Refusal>>;
+}
 
-    /// Whether `given` is the signature of `body` under the secret the
-    /// standing `of` shares with its sender.
-    fn verify<'a>(
-        &'a self,
-        of: StandingId,
-        scheme: MacScheme,
-        body: &'a [u8],
-        given: &'a PresentedMac,
-    ) -> BoxFuture<'a, Result<bool, Refusal>>;
+/// What goes out behind a job.
+pub(crate) enum Body {
+    /// Nothing, or what is said to the `Rest` of its answer.
+    None,
+    /// All of it, and its end: the job is not answered whole without.
+    Whole(Vec<u8>),
+    /// A piece at a time as there is one, once the teller has said it is
+    /// ready.
+    Comes(Source<Raw>),
 }
 
 pub(crate) struct Reply {
     pub(crate) answer: Answer,
-    pub(crate) body: Source<Result<Vec<u8>, Refusal>>,
+    pub(crate) rest: Box<dyn Rest>,
+}
+
+/// What goes on behind an answer, until either end ends it. Dropping it
+/// ends it too. Either asking may be dropped before it is answered, and
+/// loses nothing by it.
+pub(crate) trait Rest: Send {
+    /// The next of what the teller sends, or none once that has ended. A
+    /// failure comes once, behind all that came before it.
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>>;
+
+    /// Says one more thing over an open socket, behind all that was said
+    /// before, and answers once the teller has been sent it. Nothing else
+    /// that goes on takes any.
+    fn say(&mut self, said: Said) -> BoxFuture<'_, Result<(), Refusal>>;
+}
+
+/// What the home says over an open socket.
+pub(crate) enum Said {
+    Data(Vec<u8>),
+    /// The message with the token goes here.
+    Inject,
+    End,
+}
+
+/// What a `Rest` sends, read as a body and said nothing to.
+struct Incoming(Box<dyn Rest>);
+
+impl Items<Result<Vec<u8>, Refusal>> for Incoming {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
+        self.0.next()
+    }
+}
+
+fn body_of(rest: Box<dyn Rest>) -> Source<Result<Vec<u8>, Refusal>> {
+    Source::new(Incoming(rest))
 }
 
 /// The teller at the other end of its socket.
@@ -64,11 +111,13 @@ const RETRY_FOR: Duration = Duration::from_secs(5);
 const RETRY_EVERY: Duration = Duration::from_millis(50);
 
 /// How long the teller may neither say anything nor take anything before
-/// the job is given up. A `send` is given its own time on top: the teller
-/// is as quiet as the other side of the request is.
+/// the job is given up. One that asks somebody else is given that one's
+/// time on top: the teller is as quiet as the other side of the request is.
 const QUIET_FOR: Duration = Duration::from_secs(10);
 
-/// How long `job` may go on with nothing crossing the socket either way.
+/// How long `job` may go on with nothing crossing the socket either way. A
+/// mask and an open socket are held to it until they are answered, and to
+/// nothing after (`Connection::ask`).
 fn quiet_for(job: &Job) -> Duration {
     match job {
         Job::Hello { .. }
@@ -108,24 +157,18 @@ fn reaches_out(job: &Job) -> bool {
 }
 
 impl Courier for Socket {
-    fn verify<'a>(
-        &'a self,
-        of: StandingId,
-        scheme: MacScheme,
-        body: &'a [u8],
-        given: &'a PresentedMac,
-    ) -> BoxFuture<'a, Result<bool, Refusal>> {
-        todo!()
-    }
-
-    fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
+    fn job(&self, job: Job, body: Body) -> BoxFuture<'_, Result<Reply, Refusal>> {
         Box::pin(async move {
             let until = Instant::now() + RETRY_FOR;
-            let (body, quiet) = (Arc::new(body), quiet_for(&job));
-            loop {
+            let (whole, comes) = match body {
+                Body::None => (None, None),
+                Body::Whole(bytes) => (Some(Arc::new(bytes)), None),
+                Body::Comes(raw) => (None, Some(raw)),
+            };
+            let (answer, mut connection) = loop {
                 let asked = match UnixStream::connect(&self.path).await {
                     Ok(stream) => {
-                        let connection = Connection::new(stream, body.clone(), quiet);
+                        let connection = Connection::new(stream, quiet_for(&job), whole.clone());
                         connection.ask(job.clone()).await
                     }
                     Err(_) => Err(UNAVAILABLE),
@@ -137,9 +180,17 @@ impl Courier for Socket {
                     Err(why) if why == UNAVAILABLE && Instant::now() < until => {
                         sleep(RETRY_EVERY).await;
                     }
-                    asked => return asked,
+                    asked => break asked?,
                 }
+            };
+            // None of it was asked for before: a job that is asked again
+            // has lost nothing.
+            if answer == Answer::Masking {
+                connection.raw = comes.map(pull);
             }
+            let is_over = connection.exchange.done();
+            let rest = Box::new(Open((!is_over).then_some(connection)));
+            Ok(Reply { answer, rest })
         })
     }
 }
@@ -153,6 +204,26 @@ struct Coming {
     /// How many bytes have come: of the payload once there is room for one,
     /// and of the head until then.
     filled: usize,
+}
+
+/// One thing the teller is still to be sent.
+enum Piece {
+    /// These bytes, and how many of them have been passed on. A request's
+    /// are shared with another asking of its job.
+    Data(Arc<Vec<u8>>, usize),
+    Flow(Flow),
+}
+
+/// The next piece of what is to be masked, on its way, and the source it is
+/// of, which is asked for one at a time. It is kept until it is there,
+/// however often whoever reads what is masked stops waiting.
+type Pull = BoxFuture<'static, (Source<Raw>, Option<Raw>)>;
+
+fn pull(mut raw: Source<Raw>) -> Pull {
+    Box::pin(async move {
+        let next = raw.next().await;
+        (raw, next)
+    })
 }
 
 /// One connection to the teller, and the one job it carries.
@@ -173,25 +244,31 @@ struct Connection {
     /// Its refusal, which is the last thing it says, and whether some of the
     /// request may have gone out by then.
     refused: Option<(TellerRefusal, bool)>,
-    /// The response's body that has come and nobody has taken. It is not
-    /// acknowledged, so it is never more than one end may have in flight.
+    /// What the teller sent that nobody has taken. It is not acknowledged,
+    /// so it is never more than one end may have in flight.
     body: VecDeque<Vec<u8>>,
-    /// The request's body, how much of it has been passed on, and whether
-    /// its end has been.
-    request: Arc<Vec<u8>>,
-    passed: usize,
-    ended: bool,
-    /// How long nothing may cross the socket either way.
-    quiet: Duration,
+    /// What is owed the teller for what was taken.
+    owed: Owed,
+    /// What is still to be passed on, in order.
+    waiting: VecDeque<Piece>,
+    /// Where more of it comes from, for a mask.
+    raw: Option<Pull>,
+    /// Whether this is a socket the home may still say something over, and
+    /// whether its message was asked for.
+    is_open: bool,
+    is_injected: bool,
+    /// What saying something met. Whoever reads is told of it too.
+    failed: Option<Refusal>,
+    /// How long nothing may cross the socket either way, if there is a
+    /// limit to it.
+    quiet: Option<Duration>,
 }
 
 impl Connection {
-    fn new(stream: UnixStream, request: Arc<Vec<u8>>, quiet: Duration) -> Self {
+    /// One for a job with this body behind it, if it has a whole one.
+    fn new(stream: UnixStream, quiet: Duration, body: Option<Arc<Vec<u8>>>) -> Self {
+        let whole = body.map(|bytes| [Piece::Data(bytes, 0), Piece::Flow(Flow::End)]);
         Self {
-            request,
-            passed: 0,
-            ended: false,
-            quiet,
             stream,
             exchange: Exchange::new(),
             coming: Coming::default(),
@@ -201,20 +278,26 @@ impl Connection {
             answer: None,
             refused: None,
             body: VecDeque::new(),
+            owed: Owed::default(),
+            waiting: whole.into_iter().flatten().collect(),
+            raw: None,
+            is_open: false,
+            is_injected: false,
+            failed: None,
+            quiet: Some(quiet),
         }
     }
 
-    /// Asks `job`, with the request's body behind a `send`, and reads as
-    /// far as its answer. The body goes out no faster than the teller takes
-    /// it. It need not all have gone when the answer comes: a head is
-    /// answered at once, and what is left of the request goes out as its
-    /// response is read (`chunk`), so that neither waits for the other.
-    async fn ask(mut self, job: Job) -> Result<Reply, Refusal> {
-        let has_body = matches!(job, Job::Send { .. });
+    /// Asks `job`, with its body behind it, and reads as far as its answer.
+    /// The body goes out no faster than the teller takes it. It need not all
+    /// have gone when the answer comes: a head is answered at once, and what
+    /// is left of the request goes out as its response is read (`chunk`), so
+    /// that neither waits for the other.
+    async fn ask(mut self, job: Job) -> Result<(Answer, Self), Refusal> {
         let reaches_out = reaches_out(&job);
+        let is_socket = matches!(job, Job::Socket { .. });
         self.send(job.into()).await?;
         self.may_have_sent = reaches_out && !self.deaf;
-        self.ended = !has_body;
         let answer = loop {
             if let Some((why, sent)) = self.refused {
                 break Answer::Refused { why, sent };
@@ -222,61 +305,77 @@ impl Connection {
             if let Some(answer) = self.answer.take() {
                 break answer;
             }
-            self.feed()?;
-            self.step().await?;
+            self.turn().await?;
         };
-        let body = match answer {
-            Answer::Head { .. } => Response {
-                connection: Some(self),
-                owed: Owed::default(),
-            },
-            Answer::Hello { .. }
-            | Answer::Sealed { .. }
-            | Answer::Begun { .. }
-            | Answer::Granted { .. }
-            | Answer::Disclosed { .. }
-            | Answer::Masking
-            | Answer::Verified { .. }
-            | Answer::Refused { .. } => Response::default(),
-        };
-        Ok(Reply {
-            answer,
-            body: Source::new(body),
-        })
+        self.is_open =
+            is_socket && matches!(answer, Answer::Head { status, .. } if status == UPGRADED);
+        // From here on they are as quiet as what they carry, which may say
+        // nothing for hours: they last until either end ends them, or
+        // whoever asked lets go.
+        if answer == Answer::Masking || self.is_open {
+            self.quiet = None;
+        }
+        Ok((answer, self))
     }
 
-    /// Passes on as much of the request's body as the teller has room for
-    /// and nothing is going before: a frame at a time, and its end behind
-    /// the last.
+    /// Passes on as much of what is waiting as the teller has room for and
+    /// nothing is going before: a frame at a time, and in order.
     fn feed(&mut self) -> Result<(), Refusal> {
-        while self.listening() && self.going.is_empty() && !self.ended {
-            let request = self.request.clone();
-            let left = request.get(self.passed..).unwrap_or_default();
-            if left.is_empty() {
-                self.ended = true;
-                self.pass(Flow::End.into())?;
-                break;
+        while self.listening()
+            && self.going.is_empty()
+            && let Some(next) = self.waiting.front_mut()
+        {
+            let (frame, is_last) = match next {
+                Piece::Flow(flow) => (Some(Frame::from(*flow)), true),
+                Piece::Data(bytes, passed) => {
+                    let left = &bytes[*passed..];
+                    let chunk = &left[..left.len().min(MAX_FRAME_BYTES)];
+                    if self.exchange.room(End::Home) < chunk.len() {
+                        break;
+                    }
+                    *passed += chunk.len();
+                    let is_last = chunk.len() == left.len();
+                    // A piece with nothing in it is no frame.
+                    let frame = (!chunk.is_empty()).then(|| Frame::Data(chunk.to_vec()));
+                    (frame, is_last)
+                }
+            };
+            if is_last {
+                self.waiting.pop_front();
             }
-            let chunk = &left[..left.len().min(MAX_FRAME_BYTES)];
-            if self.exchange.room(End::Home) < chunk.len() {
-                break;
+            if let Some(frame) = frame {
+                self.pass(frame)?;
             }
-            self.passed += chunk.len();
-            self.pass(Frame::Data(chunk.to_vec()))?;
         }
         Ok(())
     }
 
-    /// The next of the response's body, or none once it has ended. What is
-    /// taken is acknowledged as it is owed.
-    async fn chunk(&mut self, owed: &mut Owed) -> Result<Option<Vec<u8>>, Refusal> {
+    /// Takes the next of what is to be masked, or that there is no more.
+    fn pulled(&mut self, raw: Source<Raw>, next: Option<Raw>) {
+        let piece = match next {
+            Some(Raw::Data(bytes)) => {
+                self.raw = Some(pull(raw));
+                Piece::Data(Arc::new(bytes), 0)
+            }
+            Some(Raw::Cut) => Piece::Flow(Flow::Cut),
+            None => Piece::Flow(Flow::End),
+        };
+        self.waiting.push_back(piece);
+    }
+
+    /// The next of what the teller sends, or none once that has ended. What
+    /// is taken is acknowledged as it is owed.
+    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, Refusal> {
         loop {
             if let Some(chunk) = self.body.pop_front() {
-                if let Some(ack) = owed.take(chunk.len()) {
+                if let Some(ack) = self.owed.take(chunk.len()) {
                     self.pass(ack.into())?;
                     self.write();
                 }
                 return Ok(Some(chunk));
+            }
+            if let Some(why) = self.failed.take() {
+                return Err(why);
             }
             if let Some((why, sent)) = self.refused {
                 return Err(refusal(why, sent));
@@ -284,8 +383,45 @@ impl Connection {
             if self.exchange.done() {
                 return Ok(None);
             }
-            self.feed()?;
-            self.step().await?;
+            self.turn().await?;
+        }
+    }
+
+    /// Puts what is said over an open socket behind what was said before,
+    /// and answers once all of it is written. What comes meanwhile is kept
+    /// for whoever reads, and is no more than the teller has credit for.
+    async fn say(&mut self, said: Said) -> Result<(), Refusal> {
+        if !self.is_open || self.failed.is_some() || self.exchange.done() {
+            return Err(SOCKET_OVER);
+        }
+        self.waiting.push_back(match said {
+            Said::Data(bytes) => Piece::Data(Arc::new(bytes), 0),
+            Said::Inject if self.is_injected => return Err(MESSAGE_SPENT),
+            Said::Inject => {
+                self.is_injected = true;
+                Piece::Flow(Flow::Inject)
+            }
+            Said::End => {
+                self.is_open = false;
+                Piece::Flow(Flow::End)
+            }
+        });
+        loop {
+            if let Some((why, sent)) = self.refused {
+                return Err(refusal(why, sent));
+            }
+            if self.exchange.done() {
+                return Err(SOCKET_OVER);
+            }
+            // One that reads no more is heard out: why it does not is the
+            // last thing it says.
+            if !self.deaf && self.waiting.is_empty() && self.going.is_empty() {
+                return Ok(());
+            }
+            if let Err(why) = self.turn().await {
+                self.failed = Some(why.clone());
+                return Err(why);
+            }
         }
     }
 
@@ -326,25 +462,58 @@ impl Connection {
         Ok(())
     }
 
+    /// Passes on what may go, and waits until something moves. It may be
+    /// dropped at any time: what it has moved is kept.
+    async fn turn(&mut self) -> Result<(), Refusal> {
+        self.feed()?;
+        self.step().await
+    }
+
     /// Waits until the socket has a frame's bytes or room for what is
-    /// going, and moves what it can. It may be dropped at any time: what it
-    /// has moved is kept.
+    /// going, and moves what it can, or until there is more to mask where
+    /// nothing waits to go before it. It may be dropped at any time: what
+    /// it has moved is kept.
     async fn step(&mut self) -> Result<(), Refusal> {
         let interest = if self.going.is_empty() {
             Interest::READABLE
         } else {
             Interest::READABLE | Interest::WRITABLE
         };
+        let is_wanted = self.waiting.is_empty() && self.listening();
+        let mut raw = self.raw.as_mut().filter(|_| is_wanted);
+        let moved = async {
+            let mut ready = pin!(self.stream.ready(interest));
+            poll_fn(|cx| {
+                if let Poll::Ready(ready) = ready.as_mut().poll(cx) {
+                    return Poll::Ready(Moved::Ready(ready));
+                }
+                match raw.as_mut().map(|raw| raw.as_mut().poll(cx)) {
+                    Some(Poll::Ready((raw, next))) => Poll::Ready(Moved::Pulled(raw, next)),
+                    Some(Poll::Pending) | None => Poll::Pending,
+                }
+            })
+            .await
+        };
         // A teller that neither speaks nor listens is waited for no longer
         // than a job may be quiet.
-        let ready = timeout(self.quiet, self.stream.ready(interest)).await;
-        let ready = ready.map_err(|_| self.lost())?;
-        let ready = ready.map_err(|_| self.lost())?;
-        if ready.is_readable() {
-            self.arrived()?;
-        }
-        if ready.is_writable() {
-            self.write();
+        let moved = match self.quiet {
+            Some(quiet) => timeout(quiet, moved).await.map_err(|_| self.lost())?,
+            None => moved.await,
+        };
+        match moved {
+            Moved::Pulled(raw, next) => {
+                self.raw = None;
+                self.pulled(raw, next);
+            }
+            Moved::Ready(ready) => {
+                let ready = ready.map_err(|_| self.lost())?;
+                if ready.is_readable() {
+                    self.arrived()?;
+                }
+                if ready.is_writable() {
+                    self.write();
+                }
+            }
         }
         Ok(())
     }
@@ -420,31 +589,380 @@ impl Connection {
     }
 }
 
-/// The body behind a head, read from the socket as it is asked for. Any
-/// other answer has none.
-#[derive(Default)]
-struct Response {
-    /// The connection, until the body has ended. Dropping it closes it.
-    connection: Option<Connection>,
-    owed: Owed,
+/// What a step of a connection came to.
+enum Moved {
+    Ready(std::io::Result<tokio::io::Ready>),
+    Pulled(Source<Raw>, Option<Raw>),
 }
 
-impl Items<Result<Vec<u8>, Refusal>> for Response {
+/// What goes on behind an answer: its connection, until that has ended.
+/// Dropping it closes it. Most answers have nothing behind them.
+struct Open(Option<Connection>);
+
+impl Rest for Open {
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
         Box::pin(async move {
-            let connection = self.connection.as_mut()?;
-            let next = connection.chunk(&mut self.owed).await.transpose();
+            let next = self.0.as_mut()?.chunk().await.transpose();
             if !matches!(next, Some(Ok(_))) {
-                self.connection = None;
+                self.0 = None;
             }
             next
         })
     }
+
+    fn say(&mut self, said: Said) -> BoxFuture<'_, Result<(), Refusal>> {
+        Box::pin(async move {
+            let connection = self.0.as_mut().ok_or(SOCKET_OVER)?;
+            connection.say(said).await
+        })
+    }
+}
+
+/// A step of a grant that was begun.
+pub(crate) struct Begun {
+    /// The attempt, which its code is traded with, sealed as the client's.
+    pub(crate) attempt: Envelope,
+    /// What its person is sent to the provider with (`S256`).
+    pub(crate) challenge: String,
+}
+
+/// An account's tokens, sealed for keeping.
+pub(crate) struct Tokens {
+    pub(crate) envelope: Envelope,
+    /// When the access token ends, in milliseconds of Unix time, where the
+    /// provider says.
+    pub(crate) expires_at: Option<u64>,
+    /// What was granted, where that is said: else what was asked.
+    pub(crate) scopes: Option<Vec<String>>,
+}
+
+/// Each job there is: what its frame says in, and what its answer says out.
+/// An answer to another job is a teller that broke the wire, and a refusal
+/// is what it is to the home.
+impl dyn Courier {
+    async fn asked(&self, job: Job, body: Body) -> Result<Reply, Refusal> {
+        let reply = self.job(job, body).await?;
+        match reply.answer {
+            Answer::Refused { why, sent } => Err(refusal(why, sent)),
+            _ => Ok(reply),
+        }
+    }
+
+    /// The answer of a job with nothing behind it on either side.
+    async fn answered(&self, job: Job) -> Result<Answer, Refusal> {
+        Ok(self.asked(job, Body::None).await?.answer)
+    }
+
+    pub(crate) async fn hello(
+        &self,
+        home: HomeId,
+        opening: Option<Opening>,
+    ) -> Result<Floor, Refusal> {
+        let job = Job::Hello {
+            v: VERSION.to_owned(),
+            home,
+            opening,
+        };
+        match self.answered(job).await? {
+            Answer::Hello { v, floor, intake } if v == VERSION => Ok(Floor { floor, intake }),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    pub(crate) async fn seal(
+        &self,
+        generation: Generation,
+        binding: Binding,
+        sealed: Sealed,
+    ) -> Result<Envelope, Refusal> {
+        let job = Job::Seal {
+            generation,
+            binding,
+            sealed,
+        };
+        match self.answered(job).await? {
+            Answer::Sealed { envelope } => Ok(envelope),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    pub(crate) async fn rewrap(
+        &self,
+        generation: Generation,
+        held: Held,
+        narrower: Box<Binding>,
+    ) -> Result<Envelope, Refusal> {
+        let job = Job::Rewrap {
+            generation,
+            binding: held.binding,
+            envelope: held.envelope,
+            narrower,
+        };
+        match self.answered(job).await? {
+            Answer::Sealed { envelope } => Ok(envelope),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    /// Sends one request, with the field of a bundle it names placed in it,
+    /// or the one value of any other kind.
+    pub(crate) async fn send(
+        &self,
+        generation: Generation,
+        held: Held,
+        request: Attach,
+    ) -> Result<Attached, Refusal> {
+        let job = Job::Send {
+            generation,
+            binding: held.binding,
+            envelope: held.envelope,
+            head: request.head,
+            address: request.address,
+            placement: request.placement,
+            field: request.field,
+            limits: request.limits,
+        };
+        let Reply { answer, rest } = self.asked(job, Body::Whole(request.body)).await?;
+        match answer {
+            Answer::Head { status, headers } => Ok(Attached {
+                status,
+                headers,
+                body: body_of(rest),
+            }),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    /// Draws an attempt at a grant as `client`. Nothing is sent.
+    pub(crate) async fn begin(
+        &self,
+        generation: Generation,
+        client: Held,
+    ) -> Result<Begun, Refusal> {
+        let job = Job::Exchange {
+            generation,
+            client,
+            grant: Grant::Begin,
+            timeout_ms: PROVIDER_WITHIN_MS,
+        };
+        match self.answered(job).await? {
+            Answer::Begun { attempt, challenge } => Ok(Begun { attempt, challenge }),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    /// Trades `code` for the tokens of the account `attempt` is for.
+    pub(crate) async fn code(
+        &self,
+        generation: Generation,
+        attempt: Attempt,
+        code: GrantCode,
+        address: SocketAddr,
+    ) -> Result<Tokens, Refusal> {
+        let grant = Grant::Code {
+            code,
+            attempt: attempt.envelope,
+            redirect_uri: attempt.redirect_uri,
+            account: attempt.account,
+            address,
+        };
+        self.tokens(generation, attempt.client, grant).await
+    }
+
+    /// Trades `account`'s refresh token for new ones, sealed under its
+    /// binding at the next revision. One that was lost is asked again with
+    /// the same envelope: the teller remembers what it came to for as long
+    /// as it lives.
+    pub(crate) async fn refresh(
+        &self,
+        generation: Generation,
+        client: Held,
+        account: Held,
+        address: SocketAddr,
+    ) -> Result<Tokens, Refusal> {
+        let grant = Grant::Refresh { account, address };
+        self.tokens(generation, client, grant).await
+    }
+
+    async fn tokens(
+        &self,
+        generation: Generation,
+        client: Held,
+        grant: Grant,
+    ) -> Result<Tokens, Refusal> {
+        let job = Job::Exchange {
+            generation,
+            client,
+            grant,
+            timeout_ms: PROVIDER_WITHIN_MS,
+        };
+        match self.answered(job).await? {
+            Answer::Granted {
+                envelope,
+                expires_at,
+                scopes,
+            } => Ok(Tokens {
+                envelope,
+                expires_at,
+                scopes,
+            }),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    pub(crate) async fn disclose(
+        &self,
+        generation: Generation,
+        values: Vec<Disclosing>,
+        to: Recipient,
+    ) -> Result<String, Refusal> {
+        let job = Job::Disclose {
+            generation,
+            values,
+            to,
+        };
+        match self.answered(job).await? {
+            Answer::Disclosed { sealed } => Ok(sealed),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    /// Masks `raw` as it comes, of all that was `disclosed`. The first of it
+    /// is asked for once the teller is ready.
+    pub(crate) async fn mask(
+        &self,
+        generation: Generation,
+        disclosed: Vec<Held>,
+        raw: Source<Raw>,
+    ) -> Result<Source<Result<Vec<u8>, Refusal>>, Refusal> {
+        let job = Job::Mask {
+            generation,
+            disclosed,
+        };
+        let Reply { answer, rest } = self.asked(job, Body::Comes(raw)).await?;
+        match answer {
+            Answer::Masking => Ok(body_of(rest)),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    /// Whether `given` is the MAC of `body` under the secret `held` is.
+    pub(crate) async fn verify(
+        &self,
+        generation: Generation,
+        held: Held,
+        scheme: MacScheme,
+        body: Vec<u8>,
+        given: &PresentedMac,
+    ) -> Result<bool, Refusal> {
+        let job = Job::Verify {
+            generation,
+            binding: held.binding,
+            envelope: held.envelope,
+            scheme,
+            signature: b64::encode_url(&given.0),
+        };
+        match self.asked(job, Body::Whole(body)).await?.answer {
+            Answer::Verified { valid } => Ok(valid),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+
+    pub(crate) async fn socket(
+        &self,
+        generation: Generation,
+        held: Held,
+        request: Upgrade,
+    ) -> Result<Relayed, Refusal> {
+        let job = Job::Socket {
+            generation,
+            binding: held.binding,
+            envelope: held.envelope,
+            head: request.head,
+            address: request.address,
+            message: request.message,
+            timeout_ms: request.timeout_ms,
+        };
+        let Reply { answer, rest } = self.asked(job, Body::None).await?;
+        match answer {
+            Answer::Head { status, headers } => Ok(Relayed {
+                status,
+                headers,
+                rest,
+            }),
+            _ => Err(NOT_ITS_ANSWER),
+        }
+    }
+}
+
+/// How long an account's provider may take over one step of its grant, in
+/// milliseconds.
+const PROVIDER_WITHIN_MS: u64 = 30_000;
+
+/// What only the home's own rows say of a job: which envelopes it is of.
+/// Nothing here opens one. A home binds its own once it has its rows
+/// (`Custody::keeps`), and each asking reads them again.
+///
+/// A refusal is answered as it is to whoever asked `Custody`.
+pub(crate) trait Kept: Send + Sync {
+    /// The opening that asks.
+    fn generation(&self) -> Generation;
+
+    /// The secret the standing `of` shares with its sender. Of one that has
+    /// none, or acts no more, `NOT_SIGNED`: a sender learns nothing else.
+    fn signing(&self, of: StandingId) -> BoxFuture<'_, Result<Held, Refusal>>;
+
+    /// Every credential any field of which `to` was disclosed, each once.
+    fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>>;
+
+    /// The client the account `of` is authorized as at its provider, or `of`
+    /// itself where it is a client: a grant is begun before its account is
+    /// there.
+    fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
+
+    /// Spends the attempt at authorizing `of` that was begun with `state`,
+    /// and answers it. One that was spent before, or is past its time, is
+    /// none.
+    fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
+
+    /// The tokens the account `of` has now.
+    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
+}
+
+/// An attempt at an account's grant, as it was begun.
+pub(crate) struct Attempt {
+    /// The client it was begun as.
+    pub(crate) client: Held,
+    /// As `Begun` answered it, under the client's binding.
+    pub(crate) envelope: Envelope,
+    /// The one its person was sent to the provider with.
+    pub(crate) redirect_uri: String,
+    /// What the account's tokens are sealed for.
+    pub(crate) account: Box<Binding>,
+}
+
+/// What a step of a grant came to, for whoever keeps it.
+pub(crate) enum Exchanged {
+    /// The attempt is to be kept until its code comes, and its person sent
+    /// to the provider with the challenge.
+    Begun(Begun),
+    /// The account's tokens, to be kept before anything is done with them.
+    Granted(Granted),
+}
+
+/// An account's new tokens and what they are sealed for.
+pub(crate) struct Granted {
+    pub(crate) account: Held,
+    pub(crate) expires_at: Option<u64>,
+    /// What was granted, where the provider says: else what was asked.
+    pub(crate) scopes: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
 pub struct Custody {
     pub(crate) courier: Arc<dyn Courier>,
+    /// The home's own rows, once it has them: the teller is greeted before.
+    kept: Arc<OnceLock<Arc<dyn Kept>>>,
 }
 
 /// What the teller said when it was greeted.
@@ -458,10 +976,16 @@ pub struct Floor {
 /// One request to send with a credential placed in it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attach {
+    /// The line this request was allowed as: the digest whoever sends it
+    /// asked leave under. A leave given for another is not used for it.
+    pub line: Digest,
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
     pub address: SocketAddr,
     pub placement: Placement,
+    /// Which field of a bundle is placed. A credential of any other kind
+    /// has the one, and names none.
+    pub field: Option<String>,
     pub limits: SendLimits,
     pub body: Vec<u8>,
 }
@@ -480,36 +1004,71 @@ pub struct Attached {
     pub body: Source<Result<Vec<u8>, Refusal>>,
 }
 
-/// Who may read a disclosed value: one attempt of a run, with its fence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Recipient {
-    pub run: RunId,
-    pub attempt: Generation,
-}
-
-/// A value sealed for its recipient, which alone opens it.
+/// Values sealed together for their recipient, which alone opens them: the
+/// answer to its host call, or the environment of its programs.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Disclosed {
-    pub sealed: Vec<u8>,
+    pub sealed: String,
 }
 
-/// How many bytes are sealed, and never which.
+/// How much is sealed, and never what.
 impl std::fmt::Debug for Disclosed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "a disclosed value of {} sealed bytes", self.sealed.len())
+        write!(
+            f,
+            "a disclosed value of {} sealed characters",
+            self.sealed.len()
+        )
     }
 }
 
-/// What a recipient wrote, masked.
-pub struct Masked {
-    pub masked: Source<Result<Vec<u8>, Refusal>>,
+/// Who was disclosed something, and is masked for as long as they write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reader {
+    /// One attempt of a run, by its fence.
+    Attempt { run: RunId, attempt: Generation },
+    /// The programs of one owner version, in one lifetime of their service.
+    Session(SessionOwner),
 }
 
-/// How a sender signs a body with the secret it shares with a standing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MacScheme {
-    /// HMAC-SHA-256 over the body as it came.
-    HmacSha256,
+impl Reader {
+    /// Whoever opens what is sealed to `to`: the attempt whose call it
+    /// answers, or the session it is the environment of. None where the call
+    /// names no run's attempt.
+    fn of(to: &Recipient) -> Option<Self> {
+        Some(match to {
+            Recipient::Runner { call, .. } => Self::Attempt {
+                run: RunId::parse(&call.attempt.execution_id).ok()?,
+                attempt: Generation::new(call.attempt.fence)?,
+            },
+            Recipient::Session { owner, .. } => Self::Session(owner.clone()),
+        })
+    }
+}
+
+/// One piece of what a reader writes.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Raw {
+    Data(Vec<u8>),
+    /// It stopped short, as a program's output does when the program is
+    /// ended, and nothing follows. What could have begun a secret at its
+    /// end is masked; at the end of what is whole it is passed on.
+    Cut,
+}
+
+/// How much was written, and never what.
+impl std::fmt::Debug for Raw {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Data(bytes) => write!(f, "{} raw bytes", bytes.len()),
+            Self::Cut => f.write_str("cut"),
+        }
+    }
+}
+
+/// What a reader wrote, masked.
+pub struct Masked {
+    pub masked: Source<Result<Vec<u8>, Refusal>>,
 }
 
 /// The signature a sender presented, as it came. Nothing here compares it:
@@ -520,10 +1079,6 @@ pub struct PresentedMac(Vec<u8>);
 impl PresentedMac {
     pub fn new(presented: Vec<u8>) -> Self {
         Self(presented)
-    }
-
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.0
     }
 }
 
@@ -557,122 +1112,184 @@ impl Verified {
 
 /// One step of an account's grant at its provider.
 pub enum GrantStep {
-    /// The page its person is sent to, for these scopes.
-    Begin {
-        scopes: Vec<String>,
-    },
+    /// What its person is sent to the provider's page with.
+    Begin,
     /// What they came back with.
     Code {
-        code: Secret<String>,
+        code: GrantCode,
         state: String,
+        /// The address the caller pinned for the host of the provider's
+        /// token endpoint.
+        address: SocketAddr,
     },
-    Refresh,
+    Refresh {
+        /// The same.
+        address: SocketAddr,
+    },
 }
 
 /// Which step, and nothing a provider handed over.
 impl std::fmt::Debug for GrantStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Begin { .. } => "begin",
+            Self::Begin => "begin",
             Self::Code { .. } => "code",
-            Self::Refresh => "refresh",
+            Self::Refresh { .. } => "refresh",
         })
     }
 }
 
-/// What a step of a grant came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Granted {
-    /// Where its person goes to allow it.
-    Begun { url: String, expires_at: u64 },
-    /// The account is connected: its tokens are sealed and kept, good
-    /// until `expires_at` for these scopes.
-    Kept {
-        expires_at: Option<u64>,
-        scopes: Vec<String>,
-    },
+/// A WebSocket to open, and the one message its token goes in.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Upgrade {
+    /// The request that asks for it, which holds no credential.
+    pub head: RequestHead,
+    /// The address the caller pinned for the URL's host.
+    pub address: SocketAddr,
+    /// A JSON text with `{}` inside one string value.
+    pub message: Template,
+    /// How long the platform may take to answer.
+    pub timeout_ms: u64,
 }
 
-/// A connection the teller keeps open and passes through.
+/// What is asked for, and never what it says.
+impl std::fmt::Debug for Upgrade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} for a socket", self.head)
+    }
+}
+
+/// A connection the teller keeps open and passes through, for as long as
+/// neither end ends it. Dropping it closes it.
+///
+/// One task holds it, and reads while it has nothing to say: either asking
+/// may be dropped for the other, and nothing is lost.
 pub struct Relayed {
+    /// 101 where the platform opened it. After any other nothing comes, and
+    /// nothing can be said.
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    /// What the platform sends, with the token masked wherever it is.
-    pub incoming: Source<Result<Vec<u8>, Refusal>>,
+    rest: Box<dyn Rest>,
+}
+
+impl Relayed {
+    /// The next bytes the platform sent, or none once it has hung up. A
+    /// platform that sends the token back is hung up on, since nothing can
+    /// be masked out of a WebSocket.
+    pub async fn next(&mut self) -> Option<Result<Vec<u8>, Refusal>> {
+        self.rest.next().await
+    }
+
+    /// Sends `bytes` behind all that was sent before them, and answers once
+    /// the teller has them. A platform that takes nothing is waited for: no
+    /// more is on its way than one end may have in flight. Dropped before
+    /// it answers, the bytes still go out, as the connection is next used.
+    pub async fn send(&mut self, bytes: Vec<u8>) -> Result<(), Refusal> {
+        self.rest.say(Said::Data(bytes)).await
+    }
+
+    /// Has the message with the token in it go out here, behind what was
+    /// sent before and before what is sent next. It goes once, and within
+    /// 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
+    pub async fn inject(&mut self) -> Result<(), Refusal> {
+        self.rest.say(Said::Inject).await
+    }
+
+    /// Says that nothing more is sent. What the platform still says is read
+    /// as before.
+    pub async fn end(&mut self) -> Result<(), Refusal> {
+        self.rest.say(Said::End).await
+    }
 }
 
 impl Custody {
     /// The client of the teller that listens at `socket`.
     pub fn new(socket: &Path) -> Self {
+        Self::over(Arc::new(Socket {
+            path: socket.to_owned(),
+        }))
+    }
+
+    /// The client of whoever answers what `courier` carries.
+    pub(crate) fn over(courier: Arc<dyn Courier>) -> Self {
         Self {
-            courier: Arc::new(Socket {
-                path: socket.to_owned(),
-            }),
+            courier,
+            kept: Arc::default(),
         }
+    }
+
+    /// Has `kept` say from now on what the home's rows hold, to every copy
+    /// of this client. The first that is bound stays. One that holds this
+    /// client itself keeps both alive for good.
+    pub(crate) fn keeps(&self, kept: Arc<dyn Kept>) {
+        let _ = self.kept.set(kept);
+    }
+
+    fn kept(&self) -> Result<&dyn Kept, Refusal> {
+        Ok(self.kept.get().ok_or(NOTHING_KEPT)?.as_ref())
     }
 
     /// Greets the teller. With an `opening` it raises the floor, and serves
     /// nothing older again; without one it only answers.
     pub async fn hello(&self, home: HomeId, opening: Option<Opening>) -> Result<Floor, Refusal> {
-        let job = Job::Hello {
-            v: VERSION.to_owned(),
-            home,
-            opening,
-        };
-        match self.ask(job, Vec::new()).await?.answer {
-            Answer::Hello { v, floor, intake } if v == VERSION => Ok(Floor { floor, intake }),
-            _ => Err(NOT_ITS_ANSWER),
-        }
+        self.courier.hello(home, opening).await
     }
 
-    /// Sends one request with the credential `allowed` names.
+    /// Sends one request with the credential `allowed` names. The leave is
+    /// for one line, and is used for no request that was asked under
+    /// another.
     pub async fn send(&self, allowed: Allowed, request: Attach) -> Result<Attached, Refusal> {
-        let Attachable {
-            generation,
-            binding,
-            envelope,
-        } = *allowed.credential.ok_or(NOTHING_TO_ATTACH)?;
-        let Attach {
-            head,
-            address,
-            placement,
-            limits,
-            body,
-        } = request;
-        let binding = Box::new(binding);
-        let job = Job::Send {
-            generation,
-            binding,
-            envelope,
-            head,
-            address,
-            placement,
-            field: None,
-            limits,
-        };
-        let Reply { answer, body } = self.ask(job, body).await?;
-        match answer {
-            Answer::Head { status, headers } => Ok(Attached {
-                status,
-                headers,
-                body,
-            }),
-            _ => Err(NOT_ITS_ANSWER),
+        if allowed.line != request.line {
+            return Err(NOT_THIS_REQUEST);
         }
+        let (generation, held) = held(allowed)?;
+        self.courier.send(generation, held, request).await
     }
 
-    /// Has a field of a credential sealed for the one attempt or session
-    /// that may read it. The row that says so was committed first, and the
-    /// value comes back sealed to its reader: the home is shown none of it.
-    pub async fn disclose(&self, allowed: Allowed, to: Recipient) -> Result<Disclosed, Refusal> {
-        todo!()
+    /// Has fields of credentials sealed for the one attempt or session that
+    /// may read them: a runner's one value, or all of a session's
+    /// environment. The values come back sealed to `to`, which says itself
+    /// whose they are: each leave says its field and names that very reader,
+    /// and the row that says so was committed with it. The home is shown
+    /// none.
+    pub async fn disclose(
+        &self,
+        values: Vec<Allowed>,
+        to: Recipient,
+    ) -> Result<Disclosed, Refusal> {
+        let reader = Reader::of(&to).ok_or(NOTHING_TO_DISCLOSE)?;
+        let mut oldest = None;
+        let mut disclosing = Vec::with_capacity(values.len());
+        for allowed in values {
+            let leave = allowed.disclosure.ok_or(NOTHING_TO_DISCLOSE)?;
+            let (held, field) = leave.take(&reader).ok_or(NOTHING_TO_DISCLOSE)?;
+            let generation = held.generation;
+            // The teller asks of one opening: the first there was a value of.
+            oldest = Some(oldest.map_or(generation, |oldest: Generation| oldest.min(generation)));
+            disclosing.push(Disclosing {
+                binding: Box::new(held.binding),
+                envelope: held.envelope,
+                field,
+            });
+        }
+        let generation = oldest.ok_or(NOTHING_TO_DISCLOSE)?;
+        let sealed = self.courier.disclose(generation, disclosing, to).await?;
+        Ok(Disclosed { sealed })
     }
 
     /// Opens the stream that masks what one attempt or session writes: raw
     /// bytes in, the same out with every credential it was disclosed
-    /// masked wherever it is.
-    pub async fn mask(&self, of: Recipient, raw: Source<Vec<u8>>) -> Result<Masked, Refusal> {
-        todo!()
+    /// masked wherever it is. It is as long as `raw` is, however long that
+    /// says nothing. `raw` is asked for more as what is masked is read, and
+    /// no faster than the teller takes it.
+    pub async fn mask(&self, of: Reader, raw: Source<Raw>) -> Result<Masked, Refusal> {
+        let kept = self.kept()?;
+        let disclosed = kept.disclosed(of).await?;
+        if disclosed.is_empty() {
+            return Err(NOTHING_DISCLOSED);
+        }
+        let masked = self.courier.mask(kept.generation(), disclosed, raw).await?;
+        Ok(Masked { masked })
     }
 
     /// Is this body signed with this standing's shared secret? Asked
@@ -686,7 +1303,12 @@ impl Custody {
         body: &[u8],
         given: &PresentedMac,
     ) -> Result<Verified, Refusal> {
-        if self.courier.verify(of, scheme, body, given).await? {
+        let kept = self.kept()?;
+        let (held, generation) = (kept.signing(of).await?, kept.generation());
+        let verified = self
+            .courier
+            .verify(generation, held, scheme, body.to_vec(), given);
+        if verified.await? {
             Ok(Verified {
                 standing: of,
                 digest: Digest::of(body),
@@ -696,19 +1318,60 @@ impl Custody {
         }
     }
 
-    /// Takes one step of an account's grant at its provider: begins it,
-    /// trades the code its person came back with, or renews what it holds.
+    /// Takes one step of an account's grant at its provider: begins it as
+    /// the client `entry`, trades the code the person of the account `entry`
+    /// came back with, or renews what that account holds.
     /// The tokens stay with the teller, which answers their envelope, when
-    /// they end and what they were granted.
-    pub async fn exchange(&self, entry: EntryId, step: GrantStep) -> Result<Granted, Refusal> {
-        todo!()
+    /// they end and what they were granted. Nothing of it is kept here:
+    /// whoever asks writes it down before it is used.
+    pub(crate) async fn exchange(
+        &self,
+        entry: EntryId,
+        step: GrantStep,
+    ) -> Result<Exchanged, Refusal> {
+        let kept = self.kept()?;
+        let generation = kept.generation();
+        let (tokens, binding) = match step {
+            GrantStep::Begin => {
+                let client = kept.client(entry).await?;
+                let begun = self.courier.begin(generation, client).await?;
+                return Ok(Exchanged::Begun(begun));
+            }
+            GrantStep::Code {
+                code,
+                state,
+                address,
+            } => {
+                let attempt = kept.attempt(entry, state).await?;
+                let binding = attempt.account.clone();
+                let tokens = self.courier.code(generation, attempt, code, address);
+                (tokens.await?, binding)
+            }
+            GrantStep::Refresh { address } => {
+                let client = kept.client(entry).await?;
+                let account = kept.account(entry).await?;
+                let mut binding = account.binding.clone();
+                binding.revision += 1;
+                let tokens = self.courier.refresh(generation, client, account, address);
+                (tokens.await?, binding)
+            }
+        };
+        Ok(Exchanged::Granted(Granted {
+            account: Held {
+                binding,
+                envelope: tokens.envelope,
+            },
+            expires_at: tokens.expires_at,
+            scopes: tokens.scopes,
+        }))
     }
 
     /// Opens a connection a chat platform keeps open, with the bot's token
     /// placed once in the one message that carries it. Everything else is
     /// passed through as it is.
-    pub async fn socket(&self, allowed: Allowed, request: Attach) -> Result<Relayed, Refusal> {
-        todo!()
+    pub async fn socket(&self, allowed: Allowed, request: Upgrade) -> Result<Relayed, Refusal> {
+        let (generation, held) = held(allowed)?;
+        self.courier.socket(generation, held, request).await
     }
 
     /// Seals a secret for keeping, under what the call itself said of it.
@@ -718,34 +1381,35 @@ impl Custody {
         binding: Binding,
         sealed: Sealed,
     ) -> Result<Envelope, Refusal> {
-        match self
-            .ask(
-                Job::Seal {
-                    generation,
-                    binding,
-                    sealed,
-                },
-                Vec::new(),
-            )
-            .await?
-            .answer
-        {
-            Answer::Sealed { envelope } => Ok(envelope),
-            _ => Err(NOT_ITS_ANSWER),
-        }
+        self.courier.seal(generation, binding, sealed).await
     }
 
-    async fn ask(&self, job: Job, body: Vec<u8>) -> Result<Reply, Refusal> {
-        let reply = self.courier.job(job, body).await?;
-        match reply.answer {
-            Answer::Refused { why, sent } => Err(refusal(why, sent)),
-            _ => Ok(reply),
-        }
+    /// Seals a stored secret again for no more than it was sealed for.
+    pub(crate) async fn rewrap(
+        &self,
+        generation: Generation,
+        held: Held,
+        narrower: Binding,
+    ) -> Result<Envelope, Refusal> {
+        let narrower = Box::new(narrower);
+        self.courier.rewrap(generation, held, narrower).await
     }
 }
 
+/// The credential `allowed` names as the teller is handed it, and the
+/// opening that asks.
+fn held(allowed: Allowed) -> Result<(Generation, Held), Refusal> {
+    let Attachable {
+        generation,
+        binding,
+        envelope,
+    } = *allowed.credential.ok_or(NOTHING_TO_ATTACH)?;
+    let binding = Box::new(binding);
+    Ok((generation, Held { binding, envelope }))
+}
+
 /// The body is not signed with the standing's secret.
-const NOT_SIGNED: Refusal = Refusal::new(
+pub(crate) const NOT_SIGNED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
     "This was not signed by whoever it says it is from.",
@@ -770,26 +1434,119 @@ const UNCERTAIN: Refusal = Refusal::new(
     Reason::new("send_uncertain"),
     "The request may or may not have been sent.",
 );
+/// A leave is used for the request it was given for.
+const NOT_THIS_REQUEST: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("allowed_for_another"),
+    "This request is not the one that was allowed.",
+);
 const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("no_credential_allowed"),
     "This request was not allowed a credential.",
+);
+/// Nothing is disclosed but by a leave to show one field to this reader.
+const NOTHING_TO_DISCLOSE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("no_disclosure_allowed"),
+    "This was not allowed to be shown a credential.",
+);
+/// The home's rows are not bound yet (`Custody::keeps`).
+const NOTHING_KEPT: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("credentials_not_kept"),
+    "Credentials cannot be used just now.",
+);
+/// A mask is asked for whoever was disclosed something, and for no other.
+const NOTHING_DISCLOSED: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("nothing_disclosed"),
+    "Nothing was shown that has to be hidden.",
+);
+/// Something was said over a socket that never opened, or has ended.
+pub(crate) const SOCKET_OVER: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("connection_over"),
+    "The connection has ended.",
+);
+/// A socket takes its one message once.
+pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("message_spent"),
+    "The bot has already signed in on this connection.",
 );
 
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
 /// own answer: its provider refused the grant.
-fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
+pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
     if sent && why != Why::GrantRefused {
         return UNCERTAIN;
     }
     let (class, reason, message) = match why {
+        // The home asked what this wire has no place for, or of another
+        // teller than its own: no caller can do anything about it.
+        Why::Malformed => (
+            Class::Internal,
+            "teller_job_malformed",
+            "Credentials cannot be used just now.",
+        ),
+        Why::UnknownVersion => (
+            Class::Internal,
+            "teller_version_unknown",
+            "Part of CYFR was not updated with the rest. Update it again.",
+        ),
+        Why::OtherHome => (
+            Class::Internal,
+            "teller_of_another_home",
+            "The credentials kept here are another home's.",
+        ),
+        Why::Internal => (
+            Class::Internal,
+            "teller_failed",
+            "Credentials cannot be used just now.",
+        ),
+        Why::StaleGeneration => (
+            Class::NotOwner,
+            "stale_generation",
+            "This home was opened again. Try once more.",
+        ),
         Why::BindingMismatch => (
             Class::InvalidArgument,
             "binding_mismatch",
             "The secret was sealed for something else. Enter it again.",
+        ),
+        Why::BindingWidened => (
+            Class::Forbidden,
+            "binding_widened",
+            "A saved credential can only be allowed less. To allow it more, enter it again.",
+        ),
+        Why::KindRefused => (
+            Class::Forbidden,
+            "kind_refused",
+            "This kind of credential is not used that way.",
+        ),
+        Why::NotDisclosable => (
+            Class::Forbidden,
+            "not_disclosable",
+            "This credential is never shown to code.",
+        ),
+        Why::FieldAbsent => (
+            Class::InvalidArgument,
+            "field_absent",
+            "The credential has no such part, or needs one named.",
+        ),
+        Why::RecipientRefused => (
+            Class::Forbidden,
+            "recipient_refused",
+            "The credential is not shown to whoever asked for it.",
+        ),
+        Why::TemplateRefused => (
+            Class::InvalidArgument,
+            "template_refused",
+            "The message needs exactly one place for the credential.",
         ),
         Why::DestinationMismatch => (
             Class::Forbidden,
@@ -806,11 +1563,6 @@ fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
             "header_refused",
             "The request sets a header it may not set.",
         ),
-        Why::KindRefused => (
-            Class::Forbidden,
-            "kind_refused",
-            "This kind of credential is not used that way.",
-        ),
         Why::TooLarge => (
             Class::InvalidArgument,
             "too_large",
@@ -821,38 +1573,42 @@ fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
             "send_timeout",
             "The other side took too long.",
         ),
-        Why::TlsFailed | Why::ConnectFailed => (
+        Why::ConnectFailed => (
             Class::Unavailable,
             "connect_failed",
             "The other side could not be reached.",
+        ),
+        Why::TlsFailed => (
+            Class::Unavailable,
+            "tls_failed",
+            "The other side could not show that it is who it should be.",
         ),
         Why::Unmaskable => (
             Class::Internal,
             "unmaskable",
             "The answer came back in a form a credential could hide in.",
         ),
-        Why::StaleGeneration => (
-            Class::NotOwner,
-            "stale_generation",
-            "This home was opened again. Try once more.",
-        ),
-        // The rest are of jobs nothing asks here.
-        Why::Malformed
-        | Why::UnknownVersion
-        | Why::OtherHome
-        | Why::Internal
-        | Why::BindingWidened
-        | Why::NotDisclosable
-        | Why::FieldAbsent
-        | Why::RecipientRefused
-        | Why::TemplateRefused
-        | Why::CredentialEchoed
-        | Why::GrantRefused
-        | Why::GrantFailed
-        | Why::Busy => (
+        Why::CredentialEchoed => (
             Class::Internal,
-            "teller_refused",
-            "Credentials cannot be used just now.",
+            "credential_echoed",
+            "The other side sent the credential back, so the connection was closed.",
+        ),
+        // Its person can do something about the first, and time about the
+        // second.
+        Why::GrantRefused => (
+            Class::SetupRequired,
+            "grant_refused",
+            "The account no longer allows this. Connect it again.",
+        ),
+        Why::GrantFailed => (
+            Class::Unavailable,
+            "grant_failed",
+            "The account's provider did not answer as it should. Try again later.",
+        ),
+        Why::Busy => (
+            Class::RateLimited,
+            "teller_busy",
+            "Too many connections are open. Try again when one has ended.",
         ),
     };
     Refusal::new(class, Reason::new(reason), message)
@@ -861,12 +1617,100 @@ fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::collections::BTreeMap;
 
     use prima::testkit::{own_vectors, text, unhex};
     use tokio::io::AsyncReadExt;
     use tokio::net::UnixListener;
 
     use super::*;
+
+    /// The refusal behind `why`, in the order `TellerRefusal` has them: one
+    /// that is added there has no place here, and does not compile.
+    fn after(why: TellerRefusal) -> Option<TellerRefusal> {
+        use TellerRefusal as Why;
+        Some(match why {
+            Why::Malformed => Why::UnknownVersion,
+            Why::UnknownVersion => Why::StaleGeneration,
+            Why::StaleGeneration => Why::OtherHome,
+            Why::OtherHome => Why::BindingMismatch,
+            Why::BindingMismatch => Why::BindingWidened,
+            Why::BindingWidened => Why::KindRefused,
+            Why::KindRefused => Why::NotDisclosable,
+            Why::NotDisclosable => Why::FieldAbsent,
+            Why::FieldAbsent => Why::RecipientRefused,
+            Why::RecipientRefused => Why::TemplateRefused,
+            Why::TemplateRefused => Why::DestinationMismatch,
+            Why::DestinationMismatch => Why::AddressRefused,
+            Why::AddressRefused => Why::HeaderRefused,
+            Why::HeaderRefused => Why::TooLarge,
+            Why::TooLarge => Why::Timeout,
+            Why::Timeout => Why::TlsFailed,
+            Why::TlsFailed => Why::ConnectFailed,
+            Why::ConnectFailed => Why::Unmaskable,
+            Why::Unmaskable => Why::CredentialEchoed,
+            Why::CredentialEchoed => Why::GrantRefused,
+            Why::GrantRefused => Why::GrantFailed,
+            Why::GrantFailed => Why::Busy,
+            Why::Busy => Why::Internal,
+            Why::Internal => return None,
+        })
+    }
+
+    #[test]
+    fn every_refusal_of_the_tellers_has_a_reason_of_its_own_and_plain_words() {
+        // What this client says by itself is told from what the teller does.
+        let own = [
+            NOT_SIGNED,
+            NOT_ITS_ANSWER,
+            UNAVAILABLE,
+            UNCERTAIN,
+            NOT_THIS_REQUEST,
+            NOTHING_TO_ATTACH,
+            NOTHING_TO_DISCLOSE,
+            NOTHING_KEPT,
+            NOTHING_DISCLOSED,
+            SOCKET_OVER,
+            MESSAGE_SPENT,
+        ];
+        let theirs = std::iter::successors(Some(TellerRefusal::Malformed), |why| after(*why));
+        let theirs: Vec<_> = theirs.map(|why| refusal(why, false)).collect();
+        assert_eq!(theirs.len(), 24);
+        let mut said = BTreeMap::new();
+        for refusal in own.into_iter().chain(theirs) {
+            let (reason, message) = (refusal.reason.as_str(), refusal.message.to_string());
+            assert!((10..=90).contains(&message.len()), "{reason}: {message}");
+            assert!(message.ends_with('.'), "{reason}: {message}");
+            let words = message.to_lowercase();
+            for jargon in [
+                "teller",
+                "envelope",
+                "binding",
+                "generation",
+                "template",
+                "tls",
+            ] {
+                assert!(!words.contains(jargon), "{reason}: {message}");
+            }
+            assert_eq!(said.insert(reason.to_owned(), message), None, "{reason}");
+        }
+    }
+
+    #[test]
+    fn what_may_be_asked_again_is_told_by_its_class() {
+        use TellerRefusal as Why;
+        let class = |why| refusal(why, false).class;
+        assert_eq!(class(Why::StaleGeneration), Class::NotOwner);
+        assert_eq!(class(Why::Timeout), Class::Timeout);
+        // Nothing of these went out, or nothing came of it.
+        for why in [Why::ConnectFailed, Why::TlsFailed, Why::GrantFailed] {
+            assert_eq!(class(why), Class::Unavailable);
+        }
+        assert_eq!(
+            (UNAVAILABLE.class, UNCERTAIN.class),
+            (Class::Unavailable, Class::Uncertain)
+        );
+    }
 
     /// The job of `teller_wire.json`'s frame that is there for `why`.
     fn job(why: &str) -> Job {
@@ -906,7 +1750,7 @@ mod tests {
         };
         let socket = Socket { path: path.clone() };
         let refused = tokio::select! {
-            answered = socket.job(job, Vec::new()) => answered.map(drop).unwrap_err(),
+            answered = socket.job(job, Body::None) => answered.map(drop).unwrap_err(),
             () = goes_away => unreachable!(),
         };
         std::fs::remove_file(&path).unwrap();

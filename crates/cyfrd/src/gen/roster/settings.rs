@@ -19,9 +19,20 @@ pub(super) mod settings {
                     Box::pin(async move { owner.get(call).await })
                 }
             });
+        table
+            .operation::<
+                ::sanctum::ops::SettingsUpdate,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.update(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::SettingsGet>().await;
+        held.operation::<::sanctum::ops::SettingsUpdate>().await;
     }
 }

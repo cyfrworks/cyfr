@@ -9,11 +9,8 @@
 //! person's rows only after reading again, in the handler's own
 //! transaction, that the right still stands.
 #![forbid(unsafe_code)]
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "a signature whose body is `todo!()` uses neither its arguments nor its fields"
-)]
+// The table of statements is read one statement to a level.
+#![recursion_limit = "1024"]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("sanctum's `testkit` feature is for tests: a release build must not enable it");
@@ -22,24 +19,34 @@ compile_error!("sanctum's `testkit` feature is for tests: a release build must n
 extern crate self as sanctum;
 
 pub mod authority;
-mod awaited;
 pub mod cards;
 mod channels;
+mod consumers;
 mod custody;
 mod deck;
+pub mod device;
+mod devices;
+mod door;
 mod entropy;
 mod events;
 mod flow;
+mod frame_requests;
 mod frames;
 mod gate;
+mod grants;
 mod handlers;
 mod live;
 #[path = "gen.rs"]
 pub mod ops;
 mod people;
 mod ports;
+mod purge;
+mod rates;
 mod reactions;
+mod restore;
+mod room;
 mod rows;
+mod settings;
 mod shared_threads;
 mod shares;
 mod source;
@@ -50,27 +57,37 @@ pub mod testing;
 mod vault;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
+pub use consumers::{
+    ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
+    ProgramSessionEnded, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
+};
 pub use custody::{
-    Attach, Attached, Custody, Disclosed, Floor, GrantStep, Granted, MacScheme, Masked,
-    PresentedMac, Recipient, Relayed, Verified,
+    Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,
+    PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
+pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Waits};
 pub use events::{
     ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged,
     StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
+use frame_requests::FrameCalls;
+pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
-    Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
-    RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
+    Admitted, Answered, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller,
+    RawCall, RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim,
+    unrepeatable,
 };
+pub use grants::{Addresses, CameBack};
 pub use people::{ATHANOR_MADE, Challenge, NewSession, People, SessionToken, SignInAnswer};
 pub use ports::{
     DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
@@ -78,8 +95,9 @@ pub use ports::{
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
+pub use rates::Client;
 pub use reactions::{Entered, Reactions};
-pub use shared_threads::{SharedThreads, Unseated};
+pub use shared_threads::{SHARED_THREADS, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{Ceiling, StandingLive, Standings};
@@ -88,26 +106,47 @@ pub use vault::{Vault, VaultEntry};
 /// Sanctum's tables, the records its commits owe and its own consumer of
 /// them, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>()
-    .emitting(&[ATHANOR_MADE, CARD_SETTLED])
-    .consuming(&[<deck::FrameCalls as arca::Consumer>::SPEC]);
+    .emitting(&[
+        ATHANOR_MADE,
+        CARD_SETTLED,
+        ATHANOR_PURGING,
+        SHARED_THREAD_PURGING,
+        STANDING_CHANGED,
+        SEAT_CHANGED,
+    ])
+    .consuming(&[
+        <frame_requests::FrameCalls as arca::Consumer>::SPEC,
+        <purge::Purge as arca::Consumer>::SPEC,
+        <consumers::EntryChanges as arca::Consumer>::SPEC,
+    ]);
 
 /// What every part of Sanctum reads and mints with.
 struct Core {
     store: Store,
-    cap: SecurityCap,
+    cap: Arc<SecurityCap>,
     /// Every operation and stream of the home, with what each is called.
     catalog: Arc<prima::Catalog>,
     judge: Box<dyn gate::Judge>,
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
+    tools: Arc<dyn ToolProxy>,
     directory: Arc<dyn DirectoryTransport>,
     custody: Custody,
+    /// The accounts whose tokens are being changed now.
+    renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How many calls and subscriptions of nobody were refused.
+    nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
     waiting: people::Waiting,
     /// What ends with each session, and with each right to read.
     sessions: Arc<people::Sessions>,
     rights: Arc<live::Rights>,
+    /// The devices that are connected, what of an unlock waits, and what
+    /// the devices' certificates are signed with.
+    connections: Arc<devices::Connections>,
+    unlocking: devices::Unlocking,
+    installation: devices::Installation,
 }
 
 impl Core {
@@ -126,7 +165,7 @@ impl Core {
 /// restore runs here, before anything exists that it could take from.
 pub struct Foundation {
     store: Store,
-    cap: SecurityCap,
+    cap: Arc<SecurityCap>,
 }
 
 /// What a restore did.
@@ -149,19 +188,23 @@ pub enum RestoreError {
 
 impl Foundation {
     pub fn new(store: Store, cap: SecurityCap) -> Self {
-        Self { store, cap }
+        Self {
+            store,
+            cap: Arc::new(cap),
+        }
     }
 
     /// How much each person may store.
     pub fn quota(&self) -> Arc<dyn arca::Quota> {
         Arc::new(people::StorageQuota {
             store: self.store.clone(),
+            cap: self.cap.clone(),
         })
     }
 
     /// Takes away, in one transaction, every authority that acts by itself.
     pub async fn restore(&self, id: RestoreId) -> Result<Restored, RestoreError> {
-        todo!()
+        restore::restore(self, id).await
     }
 
     /// The second stage. It takes the foundation whole, so the capability
@@ -175,12 +218,16 @@ impl Foundation {
 pub struct Sanctum {
     core: Arc<Core>,
     gate: Gate,
-    tools: Arc<dyn ToolProxy>,
     tasks: Arc<dyn Tasks>,
 }
 
 impl Sanctum {
     fn assemble(base: Foundation, judge: Box<dyn gate::Judge>, ports: Ports) -> Self {
+        // What the teller is asked of is what the home's rows keep.
+        let (store, cap) = (base.store.clone(), base.cap.clone());
+        ports
+            .custody
+            .keeps(Arc::new(grants::KeptRows { store, cap }));
         let core = Arc::new(Core {
             sessions: Arc::new(people::Sessions::new(base.store.clone())),
             store: base.store,
@@ -189,17 +236,22 @@ impl Sanctum {
             judge,
             fences: ports.fences,
             entries: ports.entries,
+            tools: ports.tools,
             directory: ports.directory,
             custody: ports.custody,
+            renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
+            connections: Arc::default(),
+            unlocking: devices::Unlocking::default(),
+            installation: devices::Installation::default(),
         });
         let gate = Gate::new(core.clone(), ports.handlers);
         Self {
             core,
             gate,
-            tools: ports.tools,
             tasks: ports.tasks,
         }
     }
@@ -213,6 +265,12 @@ impl Sanctum {
         &self.gate
     }
 
+    /// How many calls and subscriptions of nobody the Gate has refused since
+    /// the home opened. It writes none of them down.
+    pub fn refused_of_nobody(&self) -> u64 {
+        self.core.nobodys.load(Ordering::Relaxed)
+    }
+
     pub fn cards(&self) -> cards::Cards {
         cards::Cards::new(self.core.clone())
     }
@@ -224,6 +282,11 @@ impl Sanctum {
     /// The teller's one client.
     pub fn custody(&self) -> &Custody {
         &self.core.custody
+    }
+
+    /// A person's devices, for whoever has their channels.
+    pub fn devices(&self) -> Devices {
+        Devices::new(self.core.clone())
     }
 
     pub fn flow(&self) -> Flow {
@@ -316,11 +379,29 @@ impl Sanctum {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts Sanctum's own consumer of the records it is owed. It has no
-    /// sweep that runs by itself: a card, a code and a session each end at
+    /// Starts Sanctum's own consumer of the records it is owed, and takes up
+    /// the calls of approved frame requests that the last opening left. What
+    /// nobody reads any more is looked for, and so is what the directory says
+    /// of the accounts that are here. A card, a code and a session each end at
     /// their time when they are next looked at.
     pub fn start(&self) {
-        self.consumes(deck::FrameCalls);
+        let calls = FrameCalls::of(self);
+        calls.take_up();
+        self.consumes(calls);
+        self.consumes(purge::Purge {
+            core: self.core.clone(),
+        });
+        self.consumes(consumers::EntryChanges::of(self));
+        let core = self.core.clone();
+        let sweeps = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(purge::sweeps(core.clone(), token))
+        };
+        self.tasks.run("sanctum.retention", Box::new(sweeps));
+        let core = self.core.clone();
+        let follows = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(people::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.directory", Box::new(follows));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

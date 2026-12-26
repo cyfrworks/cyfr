@@ -23,7 +23,7 @@ export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number; framed?: boolean };
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
-export const ONCE: ReadonlySet<string> = new Set(["channel.pair", "invitation.create", "key.create", "vault.authorize"]);
+export const ONCE: ReadonlySet<string> = new Set(["channel.pair", "invitation.create", "key.create", "session.unlock", "vault.authorize"]);
 
 /**
  * The origin of the account's pages a kernel document names as its directory,

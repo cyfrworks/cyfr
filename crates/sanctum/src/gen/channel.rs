@@ -69,6 +69,146 @@ pub mod channel {
             None
         }
     }
+    /// End a chat for good.
+    pub struct ChannelRevoke;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ChannelRevokeArgs {
+        pub channel: ::prima::StandingId,
+    }
+    ::prima::object_only!(ChannelRevokeArgs);
+    impl ::std::fmt::Debug for ChannelRevokeArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ChannelRevokeArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ChannelRevokeArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("channel", &self.channel, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ChannelRevokeAnswer {
+        #[serde(rename = "revoked")]
+        Revoked { channel: ::prima::StandingId },
+    }
+    ::prima::object_only!(ChannelRevokeAnswer);
+    impl ::std::fmt::Debug for ChannelRevokeAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ChannelRevokeAnswer")
+        }
+    }
+    impl ::prima::Operation for ChannelRevoke {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("channel.revoke");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Destructive,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Any,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::Yes,
+            recorded: true,
+            cli: true,
+            mcp: true,
+            resource: Some(::prima::op::Resource {
+                arg: "channel",
+                kind: "channel",
+            }),
+            labels: &[("channel", "Chat")],
+            title: "End this chat",
+            sentence: None,
+        };
+        type Args = ChannelRevokeArgs;
+        type Answer = ChannelRevokeAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// Set whether a chat may allow something once, and pause it or have it go on.
+    pub struct ChannelUpdate;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ChannelUpdateArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub allow_once: Option<bool>,
+        pub channel: ::prima::StandingId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub paused: Option<bool>,
+    }
+    ::prima::object_only!(ChannelUpdateArgs);
+    impl ::std::fmt::Debug for ChannelUpdateArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ChannelUpdateArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ChannelUpdateArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("channel", &self.channel, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ChannelUpdateAnswer {
+        #[serde(rename = "updated")]
+        Updated { allow_once: bool, channel: ::prima::StandingId, paused: bool },
+    }
+    ::prima::object_only!(ChannelUpdateAnswer);
+    impl ::std::fmt::Debug for ChannelUpdateAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ChannelUpdateAnswer")
+        }
+    }
+    impl ::prima::Operation for ChannelUpdate {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("channel.update");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: Some(::prima::op::Resource {
+                arg: "channel",
+                kind: "channel",
+            }),
+            labels: &[
+                ("allow_once", "May allow something once"),
+                ("channel", "Chat"),
+                ("paused", "Paused"),
+            ],
+            title: "Change this chat",
+            sentence: None,
+        };
+        type Args = ChannelUpdateArgs;
+        type Answer = ChannelUpdateAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     #[derive(
         Clone,
         Copy,
@@ -91,10 +231,24 @@ pub mod channel {
             &self,
             call: ::sanctum::Admitted<ChannelPair>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
+        /// End a chat for good.
+        fn revoke(
+            &self,
+            call: ::sanctum::Admitted<ChannelRevoke>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ChannelRevokeAnswer, ::prima::Refusal>>;
+        /// Set whether a chat may allow something once, and pause it or have it go on.
+        fn update(
+            &self,
+            call: ::sanctum::Admitted<ChannelUpdate>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ChannelUpdateAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `channel`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<ChannelPair>()
+        catalog.with::<ChannelPair>().with::<ChannelRevoke>().with::<ChannelUpdate>()
     }
 }
-pub use channel::{ChannelHandlers, ChannelPair, ChannelPairAnswer, ChannelPairArgs};
+pub use channel::{
+    ChannelHandlers, ChannelPair, ChannelPairAnswer, ChannelPairArgs, ChannelRevoke,
+    ChannelRevokeAnswer, ChannelRevokeArgs, ChannelUpdate, ChannelUpdateAnswer,
+    ChannelUpdateArgs,
+};

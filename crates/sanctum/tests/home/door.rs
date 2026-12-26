@@ -1,0 +1,1303 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The door of a home: who may come in, who is in it, and what ends when someone leaves.
+
+use sanctum::ops::{
+    AthanorErase, AthanorGet, AthanorHandlers, DecisionHandlers, DecisionList, DoorAllow,
+    DoorDemote, DoorDeny, DoorHandlers, DoorList, DoorPromote, InvitationCreate,
+    InvitationHandlers, InvitationRevoke, SettingsGet, SettingsHandlers, SettingsUpdate,
+    ShareCreateArgs, ShareHandlers, ShareList, SharedThreadHandlers, SharedThreadPair,
+    SystemHandlers, SystemReenable,
+};
+
+/// How long the home keeps what nobody reads any more.
+const KEPT_MS: u64 = 30 * 24 * 60 * MINUTE_MS;
+
+use arca::testkit::read_by_hand;
+use prima::SharedThreadId;
+use prima::task::Exit;
+use sanctum::testing::{Inline, carol};
+
+use super::restore::{Row, kept};
+use super::*;
+
+/// Makes one call of `$op` as `$caller`, answered by the home's own handler.
+macro_rules! call {
+    ($home:expr, $caller:expr, $op:ty, $handlers:ident::$first:ident, $args:expr) => {{
+        let first = $home.sanctum.clone();
+        let gate = $home.sanctum.gate();
+        gate.answer::<$op>(
+            $caller,
+            $args,
+            move |call| Box::pin(async move { $handlers::$first(&*first, call).await }),
+            sanctum::unrepeatable,
+        )
+        .await
+    }};
+    ($home:expr, $caller:expr, $op:ty, $handlers:ident::$first:ident / $again:ident, $args:expr) => {{
+        let (first, again) = ($home.sanctum.clone(), $home.sanctum.clone());
+        let gate = $home.sanctum.gate();
+        gate.answer::<$op>(
+            $caller,
+            $args,
+            move |call| Box::pin(async move { $handlers::$first(&*first, call).await }),
+            move |call| Box::pin(async move { $handlers::$again(&*again, call).await }),
+        )
+        .await
+    }};
+}
+
+/// What an account that signs in at the test's address hands over.
+async fn signed(home: &Home, account: &Account) -> SignInAnswer {
+    let asked = home.sanctum.people().challenge(ORIGIN).await.unwrap();
+    SignInAnswer {
+        signed: account.passkey_signs(&asked.request),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::Loopback,
+    }
+}
+
+/// The caller of a session that was just opened.
+async fn caller_of(home: &Home, opened: sanctum::NewSession) -> Caller {
+    let people = home.sanctum.people();
+    let caller = people.session(&opened.token, ORIGIN, Ingress::Loopback);
+    caller.await.unwrap().into()
+}
+
+/// Invites someone as `admin`, and says the invitation and its code.
+async fn invites(home: &Home, admin: &Caller) -> (String, String) {
+    let args = raw(json!({ "label": "Bob" }));
+    let invited = answer(call!(
+        home,
+        admin,
+        InvitationCreate,
+        InvitationHandlers::create,
+        args
+    ));
+    let invited = &invited["invited"];
+    let said = |name: &str| invited[name].as_str().unwrap().to_owned();
+    (said("invitation"), said("code"))
+}
+
+/// Bob comes in by an invitation of `admin`'s.
+async fn bob_joins(home: &Home, admin: &Caller) -> Caller {
+    let (_, code) = invites(home, admin).await;
+    let people = home.sanctum.people();
+    let code = Secret::new(code);
+    let opened = people.join(signed(home, &bob()).await, &code);
+    caller_of(home, opened.await.unwrap()).await
+}
+
+fn not_admitted() -> (Class, String) {
+    (Class::Forbidden, "not_admitted".to_owned())
+}
+
+/// Why a sign-in was refused.
+fn refused(opened: Result<sanctum::NewSession, Refusal>) -> (Class, String) {
+    let why = opened.map(drop).unwrap_err();
+    (why.class, why.reason.as_str().to_owned())
+}
+
+/// One page of the door, as `admin` is shown it.
+async fn door(home: &Home, admin: &Caller, show: &str) -> Value {
+    let args = raw(json!({ "show": show }));
+    let page = answer(call!(home, admin, DoorList, DoorHandlers::list, args));
+    assert_eq!(page[show]["more"], false);
+    page[show][show].clone()
+}
+
+#[tokio::test]
+async fn an_invitation_lets_one_account_in_once_and_until_its_time() {
+    let home = home();
+    let admin = home.alice().await;
+    let people = home.sanctum.people();
+    // Nobody the home has not met comes in by signing alone, or by a code
+    // nobody was given.
+    let alone = people.sign_in(signed(&home, &bob()).await).await;
+    assert_eq!(refused(alone), not_admitted());
+    let guessed = Secret::new("no-such-code-was-ever-said".to_owned());
+    let by_guess = people.join(signed(&home, &bob()).await, &guessed).await;
+    assert_eq!(refused(by_guess), not_admitted());
+
+    // One whose time is up lets nobody in, and is shown to nobody.
+    let (late, code) = invites(&home, &admin).await;
+    let shown = door(&home, &admin, "invitations").await;
+    assert_eq!(shown[0]["invitation"], late);
+    assert_eq!(shown[0]["label"], "Bob");
+    assert_eq!(shown[0].as_object().unwrap().len(), 3, "no code is shown");
+    home.clock.advance_ms(7 * 24 * 60 * MINUTE_MS);
+    let code = Secret::new(code);
+    let too_late = people.join(signed(&home, &bob()).await, &code);
+    assert_eq!(refused(too_late.await), not_admitted());
+    assert_eq!(door(&home, &admin, "invitations").await, json!([]));
+
+    // One that is taken back lets nobody in either.
+    let (taken, code) = invites(&home, &admin).await;
+    let back = raw(json!({ "invitation": taken }));
+    answer(call!(
+        home,
+        &admin,
+        InvitationRevoke,
+        InvitationHandlers::revoke,
+        back.clone()
+    ));
+    let unknown = at(Class::NotFound, "invitation_not_found", Stage::Handler);
+    let again = call!(
+        home,
+        &admin,
+        InvitationRevoke,
+        InvitationHandlers::revoke,
+        back
+    );
+    assert_eq!(why(again), unknown);
+    let code = Secret::new(code);
+    let by_taken = people.join(signed(&home, &bob()).await, &code);
+    assert_eq!(refused(by_taken.await), not_admitted());
+
+    // Whoever brings one that waits comes in, has an athanor of their own
+    // and administers nothing. The code is good once.
+    let (_, code) = invites(&home, &admin).await;
+    let code = Secret::new(code.clone());
+    let opened = people.join(signed(&home, &bob()).await, &code);
+    let bob_here = caller_of(&home, opened.await.unwrap()).await;
+    let args = raw(json!({}));
+    let who = answer(call!(
+        home,
+        &bob_here,
+        AthanorGet,
+        AthanorHandlers::get,
+        args
+    ));
+    let who = &who["athanor"];
+    assert_eq!(who["person"], json!(person_of(&bob_here)));
+    assert_eq!(
+        (&who["administrator"], &who["state"]),
+        (&json!(false), &json!("live"))
+    );
+    assert_ne!(who["athanor"], json!(null));
+    assert_eq!(door(&home, &admin, "invitations").await, json!([]));
+    assert_eq!(
+        door(&home, &admin, "people")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // He signs in again with no code, since the home knows him now.
+    assert!(people.sign_in(signed(&home, &bob()).await).await.is_ok());
+}
+
+/// A home whose storage is full is still signed in to by whom it knows, who
+/// alone can take away what fills it. It lets in nobody new.
+#[tokio::test]
+async fn a_depleted_home_lets_in_whom_it_knows_and_nobody_new() {
+    let home = home();
+    let admin = home.alice().await;
+    let (_, code) = invites(&home, &admin).await;
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    assert_eq!(home.sanctum.store().reserve(), arca::ReserveState::Depleted);
+
+    let people = home.sanctum.people();
+    let opened = people.sign_in(signed(&home, &alice()).await).await.unwrap();
+    let again = caller_of(&home, opened).await;
+    assert_eq!(person_of(&again), person_of(&admin));
+    // What she does there takes away: she removes someone, and invites
+    // nobody.
+    let named = raw(json!({ "account": bob().identifier }));
+    answer(call!(home, &again, DoorDeny, DoorHandlers::deny, named));
+    let code = Secret::new(code);
+    let joined = people.join(signed(&home, &bob()).await, &code).await;
+    let depleted = (Class::Unavailable, "storage_depleted".to_owned());
+    assert_eq!(refused(joined), depleted);
+}
+
+#[tokio::test]
+async fn the_door_lets_in_whom_a_rule_allows_and_nobody_a_rule_denies() {
+    let home = home();
+    let admin = home.alice().await;
+    let people = home.sanctum.people();
+    let bob_account = bob().identifier;
+    let named = || raw(json!({ "account": bob_account }));
+
+    // A rule that denies an account keeps it out though it brings a code.
+    let denied = answer(call!(home, &admin, DoorDeny, DoorHandlers::deny, named()));
+    assert_eq!(denied, json!({ "denied": { "account": bob_account } }));
+    let (_, code) = invites(&home, &admin).await;
+    let code = Secret::new(code);
+    let by_code = people.join(signed(&home, &bob()).await, &code);
+    assert_eq!(refused(by_code.await), not_admitted());
+    let rules = json!([{ "account": bob_account, "rule": "deny" }]);
+    assert_eq!(door(&home, &admin, "rules").await, rules);
+
+    // One that allows it lets it in when it next signs in.
+    let allowed = answer(call!(home, &admin, DoorAllow, DoorHandlers::allow, named()));
+    assert_eq!(allowed, json!({ "allowed": { "account": bob_account } }));
+    let rules = json!([{ "account": bob_account, "rule": "allow" }]);
+    assert_eq!(door(&home, &admin, "rules").await, rules);
+    assert!(people.sign_in(signed(&home, &bob()).await).await.is_ok());
+
+    // What is no account is no rule.
+    let nobody = raw(json!({ "account": "bob" }));
+    let no_account = at(Class::InvalidArgument, "not_an_account", Stage::Handler);
+    assert_eq!(
+        why(call!(
+            home,
+            &admin,
+            DoorAllow,
+            DoorHandlers::allow,
+            nobody.clone()
+        )),
+        no_account
+    );
+    assert_eq!(
+        why(call!(home, &admin, DoorDeny, DoorHandlers::deny, nobody)),
+        no_account
+    );
+}
+
+#[tokio::test]
+async fn removing_someone_ends_what_they_had_and_letting_them_in_again_gives_none_of_it_back() {
+    let home = home();
+    let admin = home.alice().await;
+    let bob_here = bob_joins(&home, &admin).await;
+    let person = person_of(&bob_here);
+    let session = bob_here.session().unwrap().clone();
+    let working = home.sanctum.watch_execution(person, None);
+    let held = home
+        .sanctum
+        .gate()
+        .admit::<Probe>(&bob_here, raw(json!({})));
+    let held = Arc::new(held.await.unwrap());
+    assert_eq!(enters(&home, &held).await, Ok(()));
+
+    let named = || raw(json!({ "account": bob().identifier }));
+    let denied = answer(call!(home, &admin, DoorDeny, DoorHandlers::deny, named()));
+    assert_eq!(denied["denied"]["person"], json!(person));
+    // His session ended, what he started is told, and nothing of his enters
+    // a transaction any more.
+    assert!(session.revoked().is_cancelled() && working.is_cancelled());
+    assert_eq!(enters(&home, &held).await, Err("right_ended".to_owned()));
+    assert_eq!(
+        why(home.probe(&bob_here, raw(json!({}))).await).0,
+        Class::Unauthenticated
+    );
+    let people = home.sanctum.people();
+    let again = people.sign_in(signed(&home, &bob()).await).await;
+    assert_eq!(refused(again), not_admitted());
+    // His athanor is archived, and administers nothing.
+    let shown = door(&home, &admin, "people").await;
+    let his = shown
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["person"] == json!(person));
+    let his = his.unwrap();
+    assert_eq!(
+        (&his["state"], &his["administrator"]),
+        (&json!("archived"), &json!(false))
+    );
+
+    // Let in again, he signs in to the athanor he had. Nothing that ended
+    // with him goes on.
+    let allowed = answer(call!(home, &admin, DoorAllow, DoorHandlers::allow, named()));
+    assert_eq!(allowed["allowed"]["person"], json!(person));
+    assert_eq!(enters(&home, &held).await, Err("right_ended".to_owned()));
+    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
+    let back = caller_of(&home, opened).await;
+    assert_eq!(person_of(&back), person);
+    let who = answer(call!(
+        home,
+        &back,
+        AthanorGet,
+        AthanorHandlers::get,
+        raw(json!({}))
+    ));
+    assert_eq!(who["athanor"]["state"], "live");
+    assert!(home.probe(&back, raw(json!({}))).await.is_ok());
+}
+
+/// The pair `caller` has with `other`, made or opened again.
+async fn pairs_with(home: &Home, caller: &Caller, other: PersonId) -> SharedThreadId {
+    let args = raw(json!({ "person": other }));
+    let paired = call!(
+        home,
+        caller,
+        SharedThreadPair,
+        SharedThreadHandlers::pair,
+        args
+    );
+    serde_json::from_value(answer(paired)["paired"]["thread"].clone()).unwrap()
+}
+
+/// Has `caller` sign for `item` to be in use again, and asks for it.
+pub(super) async fn gives_back(
+    home: &Home,
+    caller: &Caller,
+    account: &Account,
+    item: String,
+) -> Outcome {
+    let args = || json!({ "item": item });
+    let asked_for = call!(
+        home,
+        caller,
+        SystemReenable,
+        SystemHandlers::reenable / reenable_repeat,
+        raw(args())
+    );
+    let card = asked(asked_for);
+    answer(home.signs(caller, account, card).await);
+    call!(
+        home,
+        caller,
+        SystemReenable,
+        SystemHandlers::reenable / reenable_repeat,
+        with(card, args())
+    )
+}
+
+#[tokio::test]
+async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_removed() {
+    let home = home();
+    let admin = home.alice().await;
+    let bob_here = bob_joins(&home, &admin).await;
+    let (me, him) = (person_of(&admin), person_of(&bob_here));
+    let sanctum = &home.sanctum;
+    // He sits in a group with her and in one alone, and the two have a pair.
+    let [both, alone] = [1, 2].map(|n| SharedThreadId::mint(1, [n; 10]));
+    testing::sits(sanctum, both, &[me, him]).await;
+    testing::sits(sanctum, alone, &[him]).await;
+    let pair = pairs_with(&home, &admin, him).await;
+    // A key acts for him, he shares a tincture with everyone, and a card
+    // waits for him.
+    let key = testing::key_of(sanctum, him).await;
+    let shared = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
+    let shared: ShareCreateArgs = serde_json::from_value(shared).unwrap();
+    let share = testing::lend(sanctum, him, shared).await;
+    let run = RunId::mint(1, [7; 10]);
+    asked_card(home.checks(http(run, him, 1, "a manifest")).await);
+    let acting = sanctum.watch_execution(him, Some(key));
+
+    let named = || raw(json!({ "account": bob().identifier }));
+    answer(call!(home, &admin, DoorDeny, DoorHandlers::deny, named()));
+    let threads = || testing::kept_threads(sanctum, vec![both, alone, pair]);
+    let kept = threads().await;
+    let seats = |id| {
+        kept[&id]
+            .seats
+            .iter()
+            .map(|seat| seat.0)
+            .collect::<Vec<_>>()
+    };
+    // She still sits where others do. A group nobody is left in closes, and
+    // so does the pair: nobody sits in either.
+    assert_eq!((kept[&both].open, seats(both)), (true, vec![me]));
+    assert_eq!((kept[&alone].open, seats(alone)), (false, vec![]));
+    assert_eq!((kept[&pair].open, seats(pair)), (false, vec![]));
+    let facts = testing::standing(sanctum, key).await.unwrap();
+    let suspended = ("suspended", Some("person_denied".to_owned()));
+    assert_eq!((facts.state, facts.reason), suspended);
+    assert!(acting.is_cancelled());
+
+    // Let in again, he has none of it back by that: no seat, no share, no
+    // card, and nothing acts for him.
+    answer(call!(home, &admin, DoorAllow, DoorHandlers::allow, named()));
+    let people = sanctum.people();
+    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
+    let back = caller_of(&home, opened).await;
+    assert_eq!(threads().await, kept);
+    assert!(home.waiting(&back).await.is_empty());
+    let listed = call!(home, &back, ShareList, ShareHandlers::list, raw(json!({})));
+    let listed = answer(listed);
+    let his = listed["shares"]["yours"].as_array().unwrap();
+    let states: Vec<_> = his.iter().map(|it| (&it["share"], &it["state"])).collect();
+    assert_eq!(states, [(&json!(share), &json!("revoked"))]);
+    let facts = testing::standing(sanctum, key).await.unwrap();
+    assert_eq!((facts.state, facts.reason), suspended);
+
+    // What acted for him does again once he signs for it, and for nobody
+    // else's asking.
+    let hers = gives_back(&home, &admin, &alice(), key.to_string()).await;
+    let nothing = at(Class::NotFound, "nothing_suspended", Stage::Handler);
+    assert_eq!(why(hers), nothing);
+    let given = gives_back(&home, &back, &bob(), key.to_string()).await;
+    assert_eq!(answer(given), json!({ "reenabled": { "item": key } }));
+    assert_eq!(
+        testing::standing(sanctum, key).await.unwrap().state,
+        "active"
+    );
+    // It is in use: there is nothing of that name to give back.
+    let again = gives_back(&home, &back, &bob(), key.to_string()).await;
+    assert_eq!(why(again), nothing);
+
+    // The two pair again in the thread they had.
+    assert_eq!(pairs_with(&home, &admin, him).await, pair);
+    assert!(threads().await[&pair].open);
+}
+
+#[tokio::test]
+async fn a_thread_nobody_sits_in_is_erased_once_it_was_kept_long_enough() {
+    let home = home();
+    let admin = home.alice().await;
+    let bob_here = bob_joins(&home, &admin).await;
+    let (me, him) = (person_of(&admin), person_of(&bob_here));
+    let sanctum = &home.sanctum;
+    let [open, empty] = [1, 2].map(|n| SharedThreadId::mint(1, [n; 10]));
+    testing::sits(sanctum, open, &[me]).await;
+    testing::sits(sanctum, empty, &[him]).await;
+    let pair = pairs_with(&home, &admin, him).await;
+    let named = || raw(json!({ "account": bob().identifier }));
+    answer(call!(home, &admin, DoorDeny, DoorHandlers::deny, named()));
+    let kept = || async {
+        let threads = testing::kept_threads(sanctum, vec![open, empty, pair]);
+        threads.await.into_keys().collect::<Vec<_>>()
+    };
+    let mut all = vec![open, empty, pair];
+    all.sort();
+
+    // Before its time nothing is erased.
+    home.clock.advance_ms(KEPT_MS - MINUTE_MS);
+    assert_eq!(testing::sweep(sanctum).await, 0);
+    // At its time the group nobody sits in is, by Sanctum last. The pair
+    // stays while one of its two is let in: it opens again when both are.
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(testing::sweep(sanctum).await, 1);
+    assert_eq!(kept().await, all);
+    while testing::erase(sanctum).await.unwrap() != Delivery::Idle {}
+    all.retain(|id| *id != empty);
+    assert_eq!(kept().await, all);
+    // It is looked for again, and nothing is found.
+    assert_eq!(testing::sweep(sanctum).await, 0);
+}
+
+/// However many closed pairs there are that stay, a thread that was kept
+/// long enough is found behind them.
+#[tokio::test]
+async fn closed_pairs_that_stay_hide_no_thread_that_goes() {
+    let home = home();
+    let admin = home.alice().await;
+    let sanctum = &home.sanctum;
+    let (gone, account) = testing::lodger(sanctum, 1, false).await;
+    let stay = testing::closed_pairs(sanctum, person_of(&admin), 0..120).await;
+    let over = testing::closed_pairs(sanctum, gone, 120..121).await;
+    let group = SharedThreadId::mint(1, [1; 10]);
+    testing::sits(sanctum, group, &[gone]).await;
+    let denied = raw(json!({ "account": account }));
+    answer(home.asks(&admin, "door.deny", denied).await);
+    home.clock.advance_ms(KEPT_MS);
+
+    // Neither of the last pair's two is let in, and nobody sits in the group.
+    assert_eq!(testing::sweep(sanctum).await, 2);
+    while testing::erase(sanctum).await.unwrap() != Delivery::Idle {}
+    let all: Vec<_> = stay.iter().copied().chain(over).chain([group]).collect();
+    let kept = testing::kept_threads(sanctum, all).await;
+    assert_eq!(kept.into_keys().collect::<Vec<_>>(), stay);
+    assert_eq!(testing::sweep(sanctum).await, 0);
+}
+
+#[tokio::test]
+async fn a_home_keeps_one_administrator() {
+    let home = home();
+    let admin = home.alice().await;
+    let bob_here = bob_joins(&home, &admin).await;
+    let (alices, bobs) = (alice().identifier, bob().identifier);
+    let named = |account: &str| raw(json!({ "account": account }));
+    let last = at(Class::Conflict, "last_administrator", Stage::Handler);
+
+    // The only one can neither step down nor be removed.
+    let demoted = call!(
+        home,
+        &admin,
+        DoorDemote,
+        DoorHandlers::demote,
+        named(&alices)
+    );
+    assert_eq!(why(demoted), last);
+    assert_eq!(
+        why(call!(
+            home,
+            &admin,
+            DoorDeny,
+            DoorHandlers::deny,
+            named(&alices)
+        )),
+        last
+    );
+
+    // Making another is signed for.
+    let promote = call!(
+        home,
+        &admin,
+        DoorPromote,
+        DoorHandlers::promote / promote_repeat,
+        named(&bobs)
+    );
+    let card = asked(promote);
+    assert_eq!(
+        home.card(&admin, card).await.verdicts,
+        [Verdict::Cancel, Verdict::Sign]
+    );
+    answer(home.signs(&admin, &alice(), card).await);
+    let promoted = call!(
+        home,
+        &admin,
+        DoorPromote,
+        DoorHandlers::promote / promote_repeat,
+        with(card, json!({ "account": bobs }))
+    );
+    let person = json!(person_of(&bob_here));
+    assert_eq!(
+        answer(promoted),
+        json!({ "promoted": { "account": bobs, "person": person } })
+    );
+
+    // His session was opened before: he signs in again, and administers.
+    let people = home.sanctum.people();
+    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
+    let bob_admin = caller_of(&home, opened).await;
+    assert_eq!(
+        door(&home, &bob_admin, "people")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // Now she may step down, and then he is the last.
+    let demoted = answer(call!(
+        home,
+        &bob_admin,
+        DoorDemote,
+        DoorHandlers::demote,
+        named(&alices)
+    ));
+    assert_eq!(demoted["demoted"]["account"], alices);
+    assert_eq!(
+        why(call!(
+            home,
+            &bob_admin,
+            DoorDemote,
+            DoorHandlers::demote,
+            named(&bobs)
+        )),
+        last
+    );
+    // Nobody of an account the home has not met is made anything.
+    let nobody = format!("per_{}", "0".repeat(64));
+    let unknown = at(Class::NotFound, "person_not_found", Stage::Handler);
+    assert_eq!(
+        why(call!(
+            home,
+            &bob_admin,
+            DoorDemote,
+            DoorHandlers::demote,
+            named(&nobody)
+        )),
+        unknown
+    );
+}
+
+#[tokio::test]
+async fn whoever_does_not_administer_the_home_finds_nothing_of_it() {
+    let home = home();
+    let admin = home.alice().await;
+    let member = bob_joins(&home, &admin).await;
+    let account = json!({ "account": alice().identifier });
+    let nothing = at(Class::NotFound, "not_found", Stage::Where);
+    let refusals = [
+        why(call!(
+            home,
+            &member,
+            DoorList,
+            DoorHandlers::list,
+            raw(json!({ "show": "people" }))
+        )),
+        why(call!(
+            home,
+            &member,
+            DoorDeny,
+            DoorHandlers::deny,
+            raw(account.clone())
+        )),
+        why(call!(
+            home,
+            &member,
+            DoorAllow,
+            DoorHandlers::allow,
+            raw(account.clone())
+        )),
+        why(call!(
+            home,
+            &member,
+            DoorDemote,
+            DoorHandlers::demote,
+            raw(account.clone())
+        )),
+        why(call!(
+            home,
+            &member,
+            DoorPromote,
+            DoorHandlers::promote / promote_repeat,
+            raw(account.clone())
+        )),
+        why(call!(
+            home,
+            &member,
+            InvitationCreate,
+            InvitationHandlers::create,
+            raw(json!({ "label": "x" }))
+        )),
+        why(call!(
+            home,
+            &member,
+            InvitationRevoke,
+            InvitationHandlers::revoke,
+            raw(json!({ "invitation": "inv_x" }))
+        )),
+        why(call!(
+            home,
+            &member,
+            SettingsGet,
+            SettingsHandlers::get,
+            raw(json!({}))
+        )),
+        why(call!(
+            home,
+            &member,
+            SettingsUpdate,
+            SettingsHandlers::update,
+            raw(json!({ "revision": 0, "caps": {} }))
+        )),
+        why(call!(
+            home,
+            &member,
+            AthanorErase,
+            AthanorHandlers::erase / erase_repeat,
+            raw(account)
+        )),
+    ];
+    for refused in refusals {
+        assert_eq!(refused, nothing);
+    }
+    // Nothing was raised for any of it, and nothing changed.
+    assert!(home.waiting(&member).await.is_empty());
+    assert_eq!(door(&home, &admin, "rules").await, json!([]));
+    assert_eq!(door(&home, &admin, "invitations").await, json!([]));
+}
+
+/// The home's settings, as `admin` reads them.
+async fn settings(home: &Home, admin: &Caller) -> Value {
+    let args = raw(json!({}));
+    let read = call!(home, admin, SettingsGet, SettingsHandlers::get, args);
+    answer(read)["settings"].clone()
+}
+
+async fn updates(home: &Home, admin: &Caller, revision: u64, caps: Value) -> Outcome {
+    let args = raw(json!({ "revision": revision, "caps": caps }));
+    call!(home, admin, SettingsUpdate, SettingsHandlers::update, args)
+}
+
+#[tokio::test]
+async fn the_homes_settings_change_one_revision_at_a_time() {
+    let home = home();
+    let admin = home.alice().await;
+    let read = || settings(&home, &admin);
+    // A home nobody set anything in caps nothing.
+    assert_eq!(read().await, json!({ "revision": 0, "caps": {} }));
+    let caps = json!({ "seats_per_thread": 8, "athanor_bytes": 1_000_000 });
+    let update = |revision: u64, caps: &Value| updates(&home, &admin, revision, caps.clone());
+    assert_eq!(
+        answer(update(0, &caps).await),
+        json!({ "updated": { "revision": 1 } })
+    );
+    assert_eq!(read().await, json!({ "revision": 1, "caps": caps }));
+    // Whoever read them before they changed changes nothing.
+    let stale = at(Class::Conflict, "settings_changed", Stage::Handler);
+    assert_eq!(why(update(0, &json!({})).await), stale);
+    assert_eq!(read().await, json!({ "revision": 1, "caps": caps }));
+    // A cap that is left out is no cap any more.
+    let fewer = json!({ "seats_per_thread": 8 });
+    assert_eq!(
+        answer(update(1, &fewer).await),
+        json!({ "updated": { "revision": 2 } })
+    );
+    assert_eq!(read().await, json!({ "revision": 2, "caps": fewer }));
+}
+
+/// What was decided of `caller`'s calls, as they are shown it.
+async fn decisions(home: &Home, caller: Caller, args: Value) -> Vec<Value> {
+    let listed = call!(
+        home,
+        &caller,
+        DecisionList,
+        DecisionHandlers::list,
+        raw(args)
+    );
+    answer(listed)["decisions"]["decisions"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn a_person_reads_what_was_decided_of_their_calls_and_nothing_that_was_asked() {
+    let home = home();
+    let admin = home.alice().await;
+    let member = bob_joins(&home, &admin).await;
+    let secret_text = "nobody-is-to-read-this-back";
+    assert!(
+        home.probe(&member, raw(json!({ "said": secret_text })))
+            .await
+            .is_ok()
+    );
+    let refused = call!(
+        home,
+        &member,
+        DoorList,
+        DoorHandlers::list,
+        raw(json!({ "show": "people" }))
+    );
+    assert!(refused.is_err());
+
+    let list = |caller: &Caller, args: Value| decisions(&home, caller.clone(), args);
+    let all = list(&member, json!({})).await;
+    let named: Vec<_> = all
+        .iter()
+        .map(|it| it["operation"].as_str().unwrap())
+        .collect();
+    // The newest first: what was refused, and what was let through.
+    assert_eq!(named, ["door.list", "test.probe"]);
+    assert_eq!(all[0]["admitted"], false);
+    assert_eq!(all[0]["class"], "not_found");
+    assert_eq!(
+        (&all[1]["admitted"], &all[1]["actor"]),
+        (&json!(true), &json!("person"))
+    );
+    assert!(all[1]["ended_at"].is_u64() && all[1].get("class").is_none());
+    assert!(!serde_json::to_string(&all).unwrap().contains(secret_text));
+
+    // By what was asked for, by how it came out, and before a place.
+    let probes = list(&member, json!({ "operation": "test.probe" })).await;
+    assert_eq!(probes, [all[1].clone()]);
+    let refused = list(&member, json!({ "outcome": "refused" })).await;
+    assert_eq!(refused, [all[0].clone()]);
+    let before = list(&member, json!({ "before": all[0]["decision"], "limit": 1 })).await;
+    assert_eq!(before, [all[1].clone()]);
+    // Nobody reads another person's.
+    let hers = list(&admin, json!({})).await;
+    assert!(hers.iter().all(|it| it["operation"] != "test.probe"));
+}
+
+/// An unproven sign-in that names an account the home knows leaves no trace
+/// in the home's reading of it: what it read before is what stands.
+#[tokio::test]
+async fn nothing_is_kept_of_an_account_before_its_key_has_signed() {
+    let home = home();
+    let me = home.alice().await;
+    let card = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let hour = 60 * MINUTE_MS;
+    home.clock.advance_ms(23 * hour);
+    // Someone who is not her asks to sign in as her, at an address of
+    // theirs: the directory is read, and the answer is not believed.
+    let people = home.sanctum.people();
+    let asked_for = people.challenge(ORIGIN).await.unwrap();
+    let forged = SignInAnswer {
+        signed: alice().passkey_signs_at(&asked_for.request, "https://evil.example"),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::Proxy,
+    };
+    let unproven = people.sign_in(forged).await;
+    assert_eq!(refused(unproven).1, "signature_refused");
+
+    // The directory goes away. What the home read when she last signed is
+    // a day old by now, and no key of hers is believed at an address others
+    // reach, as it would be had the attempt been kept as a reading.
+    home.directory.reachable(false);
+    home.clock.advance_ms(2 * hour);
+    let again = asked(home.put(&me, raw(a_key("Other", "api_key", KEY, 1))).await);
+    let unread = at(Class::Unavailable, "directory_unread", Stage::Handler);
+    assert_eq!(why(home.signs(&me, &alice(), again).await), unread);
+    let _ = card;
+}
+
+async fn erases(home: &Home, admin: &Caller, args: RawCall) -> Outcome {
+    call!(
+        home,
+        admin,
+        AthanorErase,
+        AthanorHandlers::erase / erase_repeat,
+        args
+    )
+}
+
+/// Two readings of an account may be on their way at once. Whichever comes
+/// last, the home keeps the one that read further: a key that was taken
+/// from the account does not sign again because an older reading was slow.
+#[tokio::test]
+async fn a_slower_reading_of_an_account_never_replaces_one_that_read_further() {
+    let home = home();
+    let me = home.alice().await;
+    let (person, session) = (person_of(&me), me.session().unwrap().clone());
+    let (older, newer) = (alice().log.clone(), alice().without_its_passkey());
+    let far = newer.len() as u64 - 1;
+    assert_eq!(
+        testing::reading_arrives(&home.sanctum, person, &newer).await,
+        far
+    );
+    assert!(session.revoked().is_cancelled());
+    // The one that was asked for before it arrives after, and changes
+    // nothing.
+    assert_eq!(
+        testing::reading_arrives(&home.sanctum, person, &older).await,
+        far
+    );
+    home.directory.serve(&alice().identifier, newer);
+    let people = home.sanctum.people();
+    let gone = people.sign_in(signed(&home, &alice()).await).await;
+    assert_eq!(refused(gone).1, "signature_refused");
+}
+
+#[tokio::test]
+async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begin_again() {
+    let home = home();
+    let admin = home.alice().await;
+    let member = bob_joins(&home, &admin).await;
+    let person = person_of(&member);
+    let named = || json!({ "account": bob().identifier });
+    let erase = |args: RawCall| erases(&home, &admin, args);
+
+    // Nothing of someone the home lets in is erased.
+    let card = asked(erase(raw(named())).await);
+    answer(home.signs(&admin, &alice(), card).await);
+    let here = at(Class::Conflict, "athanor_not_archived", Stage::Handler);
+    assert_eq!(why(erase(with(card, named())).await), here);
+
+    answer(call!(
+        home,
+        &admin,
+        DoorDeny,
+        DoorHandlers::deny,
+        raw(named())
+    ));
+    // What someone left is kept for a time before anyone may erase it. By
+    // then she has signed in anew.
+    home.clock.advance_ms(KEPT_MS - MINUTE_MS);
+    let people = home.sanctum.people();
+    let opened = people.sign_in(signed(&home, &alice()).await).await.unwrap();
+    let admin = caller_of(&home, opened).await;
+    let erase = |args: RawCall| erases(&home, &admin, args);
+    let card = asked(erase(raw(named())).await);
+    answer(home.signs(&admin, &alice(), card).await);
+    let kept = at(Class::Conflict, "athanor_kept", Stage::Handler);
+    assert_eq!(why(erase(with(card, named())).await), kept);
+    home.clock.advance_ms(MINUTE_MS);
+    // What she signed stands: the call that was refused used none of it up.
+    let erasing = json!({ "erasing": { "account": bob().identifier } });
+    assert_eq!(answer(erase(with(card, named())).await), erasing);
+    let shown = door(&home, &admin, "people").await;
+    let his = |shown: &Value| {
+        let mut people = shown.as_array().unwrap().iter();
+        people.find(|it| it["person"] == json!(person)).cloned()
+    };
+    assert_eq!(his(&shown).unwrap()["state"], "purging");
+    // While it is being erased he is not let in again.
+    let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
+    assert_eq!(
+        why(call!(
+            home,
+            &admin,
+            DoorAllow,
+            DoorHandlers::allow,
+            raw(named())
+        )),
+        busy
+    );
+
+    // Sanctum deletes its own rows of it last, and the athanor with them.
+    while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+    let shown = door(&home, &admin, "people").await;
+    assert_eq!(his(&shown).unwrap()["bytes"], 0);
+    // Let in again, he has an athanor that is another, and nothing in it.
+    answer(call!(
+        home,
+        &admin,
+        DoorAllow,
+        DoorHandlers::allow,
+        raw(named())
+    ));
+    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
+    let back = caller_of(&home, opened).await;
+    let who = answer(call!(
+        home,
+        &back,
+        AthanorGet,
+        AthanorHandlers::get,
+        raw(json!({}))
+    ));
+    assert_eq!(who["athanor"]["state"], "live");
+    assert_eq!(person_of(&back), person);
+}
+
+/// Every row of every table that is an athanor's, or its person's by what
+/// they signed in with, goes with it, and nothing else does. A table that
+/// refers to an athanor and has no row of one here fails this.
+#[tokio::test]
+async fn all_that_is_kept_of_an_athanor_goes_with_it_and_nothing_else() {
+    let home = home_in_a_file();
+    home.alice().await;
+    let filled = testing::fill(&home.sanctum, &bob()).await;
+    let folder = home.file.as_ref().unwrap().0.0.clone();
+    let referring = read_by_hand(
+        &folder,
+        "SELECT t.name AS name, k.\"from\" AS by FROM sqlite_schema t
+         JOIN pragma_foreign_key_list(t.name) k
+         WHERE t.type = 'table' AND k.\"table\" = 'sanctum_athanors'",
+    );
+    let referring: Vec<Row> = referring
+        .into_iter()
+        .map(|row| row.into_iter().collect())
+        .collect();
+    assert!(referring.iter().any(|it| it["name"] == "sanctum_frames"));
+    // The one who has something of everything, and one who visited them.
+    for person in [filled.administrator, filled.other] {
+        let mut expected = kept(&folder);
+        let person_is = person.to_string();
+        let mut athanors = expected["sanctum_athanors"].iter();
+        let own = athanors.find(|row| row["person_id"] == person_is).unwrap();
+        let own = own["athanor_id"].clone();
+        if person == filled.administrator {
+            for it in &referring {
+                let mut rows = expected[&it["name"]].iter();
+                assert!(rows.any(|row| row[&it["by"]] == own), "{it:?}");
+            }
+        }
+        testing::purging(&home.sanctum, person).await;
+        while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+        let now = kept(&folder);
+        for (table, rows) in &mut expected {
+            let of_person = ["sanctum_sessions", "sanctum_devices", "sanctum_frames"];
+            let of_person = of_person.contains(&table.as_str());
+            rows.retain(|row| {
+                let theirs = of_person && row["person_id"] == person_is;
+                !theirs && row.get("athanor_id") != Some(&own)
+            });
+        }
+        // The record of it was owed, and Sanctum's place is past it.
+        for moves in ["outbox", "sanctum_cursors"] {
+            expected.remove(moves);
+        }
+        for (table, rows) in &expected {
+            assert_eq!(&now[table], rows, "{table}");
+        }
+    }
+}
+/// An account every home of these tests can read beside Alice's and Bob's.
+fn home_of_three(folder: Option<Folder>) -> Home {
+    let directory = Directory::holding(&[&alice(), &bob(), &carol()]);
+    home_with(folder, directory, &[])
+}
+
+/// Bob, whom `admin` invited, as an administrator beside her.
+async fn bob_administers(home: &Home, admin: &Caller) -> Caller {
+    let bob_admin = bob_joins(home, admin).await;
+    let (sanctum, him) = (home.sanctum.clone(), person_of(&bob_admin));
+    let promoted = move |tx: &arca::WriteTx<'_>| testing::administers(&sanctum, tx, him, true);
+    let store = home.sanctum.store();
+    store.write(Lane::Normal, promoted).await.unwrap();
+    bob_admin
+}
+
+/// The whole of what Carol, whom the home has not met, is refused with when
+/// she brings `code`.
+async fn brings(home: &Home, code: &str) -> Refusal {
+    let people = home.sanctum.people();
+    let code = Secret::new(code.to_owned());
+    let joined = people.join(signed(home, &carol()).await, &code).await;
+    joined.map(drop).unwrap_err()
+}
+
+/// The ids of the invitations that wait, as `admin` is shown them.
+async fn waiting_invitations(home: &Home, admin: &Caller) -> Vec<String> {
+    let shown = door(home, admin, "invitations").await;
+    let shown = shown.as_array().unwrap().iter();
+    let id = |it: &Value| it["invitation"].as_str().unwrap().to_owned();
+    shown.map(id).collect()
+}
+
+/// What an administrator who is one no more invited is taken back by the
+/// commit that says so, however it came about, and nobody else's is.
+#[tokio::test]
+async fn an_invitation_ends_with_its_givers_right_to_give_it() {
+    let named = || raw(json!({ "account": bob().identifier }));
+    for ends in ["denied", "demoted", "left"] {
+        let home = home_of_three(None);
+        let admin = home.alice().await;
+        let bob_admin = bob_administers(&home, &admin).await;
+        let (hers, by_her) = invites(&home, &admin).await;
+        let (_, by_him) = invites(&home, &bob_admin).await;
+        invites(&home, &bob_admin).await;
+        assert_eq!(waiting_invitations(&home, &admin).await.len(), 3);
+
+        match ends {
+            "denied" => {
+                let denied = call!(home, &admin, DoorDeny, DoorHandlers::deny, named());
+                answer(denied);
+            }
+            "demoted" => {
+                let demoted = call!(home, &admin, DoorDemote, DoorHandlers::demote, named());
+                answer(demoted);
+            }
+            _ => {
+                let (sanctum, him) = (home.sanctum.clone(), person_of(&bob_admin));
+                let left = move |tx: &arca::WriteTx<'_>| testing::departs(&sanctum, tx, him);
+                let store = home.sanctum.store();
+                store.write(Lane::Control, left).await.unwrap();
+            }
+        }
+        let left = waiting_invitations(&home, &admin).await;
+        assert_eq!(left, std::slice::from_ref(&hers), "{ends}");
+        // It is refused as one that its giver took back is.
+        let back = raw(json!({ "invitation": hers }));
+        answer(call!(
+            home,
+            &admin,
+            InvitationRevoke,
+            InvitationHandlers::revoke,
+            back
+        ));
+        let revoked = brings(&home, &by_her).await;
+        assert_eq!(brings(&home, &by_him).await, revoked, "{ends}");
+    }
+}
+
+/// Whoever brings an invitation is let in by the right its giver has then,
+/// whatever its own row says.
+#[tokio::test]
+async fn an_invitation_that_is_still_there_lets_nobody_in_once_its_giver_has_no_right() {
+    let home = home_of_three(Some(Folder::new()));
+    let admin = home.alice().await;
+    let bob_admin = bob_administers(&home, &admin).await;
+    let (hers, by_her) = invites(&home, &admin).await;
+    let (his, code) = invites(&home, &bob_admin).await;
+    let back = raw(json!({ "invitation": hers }));
+    answer(call!(
+        home,
+        &admin,
+        InvitationRevoke,
+        InvitationHandlers::revoke,
+        back
+    ));
+    let revoked = brings(&home, &by_her).await;
+    let (folder, _) = home.file.as_ref().unwrap();
+    let by_hand = |change: &str| {
+        let bobs = bob().identifier;
+        let sql = format!("UPDATE sanctum_people SET {change} WHERE account = '{bobs}'");
+        arca::testkit::by_hand(&folder.0, &sql);
+    };
+    let whole = "administrator = 1, state = 'admitted'";
+    for lost in ["administrator = 0", "state = 'denied'"] {
+        by_hand(lost);
+        let waiting = waiting_invitations(&home, &admin).await;
+        assert_eq!(waiting, std::slice::from_ref(&his));
+        assert_eq!(brings(&home, &code).await, revoked, "{lost}");
+        by_hand(whole);
+    }
+    // It was refused for that alone.
+    let people = home.sanctum.people();
+    let code = Secret::new(code);
+    let joined = people.join(signed(&home, &carol()).await, &code).await;
+    assert!(joined.is_ok());
+}
+
+/// Two readings of the same log may be on their way at once. Whichever comes
+/// last, the account was read when the later of them was.
+#[tokio::test]
+async fn a_slower_reading_of_the_same_log_makes_an_account_no_older() {
+    let home = home();
+    let person = person_of(&home.alice().await);
+    let (sanctum, log) = (&home.sanctum, alice().log);
+    let first = home.clock.now();
+    home.clock.advance_ms(MINUTE_MS);
+    let second = home.clock.now();
+    home.clock.advance_ms(MINUTE_MS);
+    let mut read = Vec::new();
+    for at in [second, first] {
+        let far = testing::reading_of(sanctum, person, &log, at).await;
+        read.push((far, testing::read_at(sanctum, person).await));
+    }
+    let far = log.len() as u64 - 1;
+    assert_eq!(read, [(far, second), (far, second)]);
+}
+
+/// The caller of a session `account` opens at `origin`, by `code` where it
+/// brings one.
+pub(super) async fn comes_at(
+    home: &Home,
+    account: &Account,
+    origin: &str,
+    code: Option<String>,
+) -> Caller {
+    let people = home.sanctum.people();
+    let asked = people.challenge(origin).await.unwrap();
+    let answer = SignInAnswer {
+        signed: account.passkey_signs(&asked.request),
+        origin: origin.to_owned(),
+        ingress: Ingress::Loopback,
+    };
+    let opened = match code {
+        Some(code) => people.join(answer, &Secret::new(code)).await,
+        None => people.sign_in(answer).await,
+    };
+    let token = opened.unwrap().token;
+    let caller = people.session(&token, origin, Ingress::Loopback);
+    caller.await.unwrap().into()
+}
+
+/// What `caller` is answered as they ask for something.
+async fn asks(home: &Home, caller: &Caller) -> Result<(), Refusal> {
+    let asked = home.probe(caller, raw(json!({}))).await;
+    asked.map(drop).map_err(|why| why.refusal().clone())
+}
+
+/// A key that is gone at the directory ends what it had opened here by the
+/// home's next reading, though nobody signs in or signs anything.
+#[tokio::test]
+async fn a_key_that_is_gone_at_the_directory_ends_what_it_opened_though_nobody_signs() {
+    let home = home();
+    let admin = home.alice().await;
+    let again = home.alice().await;
+    let let_in = home.lets_device_in(&admin, &alice()).await;
+    let device = sessions::device_of(&let_in);
+    let bob_here = bob_joins(&home, &admin).await;
+    let hers = [&admin, &again, &device];
+    let newer = alice().without_its_passkey();
+    home.directory.serve(&alice().identifier, newer);
+    for caller in hers {
+        assert_eq!(asks(&home, caller).await, Ok(()));
+    }
+
+    // Each account is asked for once, however much of theirs goes on.
+    home.directory.asked();
+    testing::follow_all(&home.sanctum).await;
+    let mut asked = home.directory.asked();
+    asked.sort();
+    let mut both = [alice().identifier, bob().identifier];
+    both.sort();
+    assert_eq!(asked, both);
+    // Each of hers is refused as what ended is, and told.
+    let ended = |caller: &Caller| {
+        let over = caller.session().map(|it| it.revoked().is_cancelled());
+        over.or(caller.device().map(|it| it.revoked().is_cancelled()))
+    };
+    for caller in hers {
+        let why = asks(&home, caller).await.unwrap_err();
+        let why = (why.class, why.reason.as_str(), why.stage);
+        assert_eq!(why, (Class::Unauthenticated, "right_ended", Stage::Whose));
+        assert_eq!(ended(caller), Some(true));
+    }
+    // His log says what it did, and he goes on.
+    assert_eq!(asks(&home, &bob_here).await, Ok(()));
+    assert_eq!(ended(&bob_here), Some(false));
+    // Nobody is here for her any more, and her log is not read.
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(home.directory.asked(), [bob().identifier]);
+}
+
+/// While the directory cannot be read for too long, whoever is here at an
+/// address others reach, in a session or by a device, waits with everything
+/// that acts for them, and whoever is on the home's own machine goes on.
+/// Nothing of anyone's ends.
+#[tokio::test]
+async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
+    const LOCAL: &str = "http://127.0.0.1:4000";
+    for by_device in [false, true] {
+        let home = home();
+        let origin = if by_device { LOCAL } else { ORIGIN };
+        let admin = comes_at(&home, &alice(), origin, None).await;
+        if by_device {
+            home.lets_device_in(&admin, &alice()).await;
+        }
+        let (_, code) = invites(&home, &admin).await;
+        let local = comes_at(&home, &bob(), LOCAL, Some(code)).await;
+        let me = person_of(&admin);
+        let key = testing::key_of(&home.sanctum, me).await;
+        let by_key = testing::channel(key, me);
+        let watched = home.sanctum.watch_execution(me, Some(key));
+        // Whoever claims work for the key holds it so.
+        let holds = || {
+            let standings = home.sanctum.standings();
+            home.sanctum.store().write(Lane::Normal, move |tx| {
+                standings.hold(tx, key).map(|live| live.person())
+            })
+        };
+        let everyone = [&admin, &by_key, &local];
+
+        home.directory.reachable(false);
+        home.clock.advance_ms(24 * 60 * MINUTE_MS - 1);
+        testing::follow_all(&home.sanctum).await;
+        for caller in everyone {
+            assert_eq!(asks(&home, caller).await, Ok(()), "{by_device}");
+        }
+        assert_eq!(holds().await, Ok(me));
+
+        home.clock.advance_ms(1);
+        testing::follow_all(&home.sanctum).await;
+        let unread = asks(&home, &admin).await.unwrap_err();
+        assert_eq!(
+            (unread.class, unread.reason.as_str(), unread.stage),
+            (Class::Unavailable, "directory_unread", Stage::Whose)
+        );
+        assert_eq!(asks(&home, &by_key).await, Err(unread.clone()));
+        assert_eq!(holds().await, Err(unread));
+        assert_eq!(asks(&home, &local).await, Ok(()));
+        // Nothing of hers was told that it is over.
+        assert!(!watched.is_cancelled());
+        assert!(!admin.session().unwrap().revoked().is_cancelled());
+
+        // Read again, all of it goes on.
+        home.directory.reachable(true);
+        testing::follow_all(&home.sanctum).await;
+        for caller in everyone {
+            assert_eq!(asks(&home, caller).await, Ok(()), "{by_device}");
+        }
+        assert_eq!(holds().await, Ok(me));
+    }
+}
+
+/// A home that starts follows the accounts that are here by itself, until it
+/// closes.
+#[tokio::test]
+async fn a_home_follows_its_peoples_accounts_from_its_start_to_its_close() {
+    let (inline, directory) = (Arc::new(Inline::default()), Directory::holding(&[&alice()]));
+    let directory = Arc::new(directory);
+    let sanctum = LiveGate.sanctum(Parts {
+        directory: directory.clone(),
+        tasks: inline.clone(),
+        ..Parts::default()
+    });
+    let people = sanctum.people();
+    let asked = people.challenge(ORIGIN).await.unwrap();
+    let signed = SignInAnswer {
+        signed: alice().passkey_signs(&asked.request),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::Loopback,
+    };
+    let token = people.sign_in(signed).await.unwrap().token;
+    let here = async || {
+        people
+            .session(&token, ORIGIN, Ingress::Loopback)
+            .await
+            .is_ok()
+    };
+    directory.serve(&alice().identifier, alice().without_its_passkey());
+    assert!(here().await);
+
+    sanctum.start();
+    let (canceller, mut follows) = inline.take("sanctum.directory").unwrap();
+    assert_eq!(ready(follows.as_mut()), None);
+    assert!(!here().await);
+    canceller.cancel();
+    assert_eq!(ready(follows.as_mut()), Some(Exit::Done));
+}

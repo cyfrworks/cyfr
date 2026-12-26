@@ -38,6 +38,79 @@
         }
       ]
     },
+    "session.list": {
+      "answers": {
+        "listed": {
+          "least": {
+            "listed": {
+              "devices": [],
+              "sessions": []
+            }
+          },
+          "most": {
+            "listed": {
+              "devices": {
+                "$repeat": [
+                  [
+                    {
+                      "at": 9007199254740991,
+                      "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "state": "removed"
+                    }
+                  ],
+                  64
+                ]
+              },
+              "sessions": {
+                "$repeat": [
+                  [
+                    {
+                      "address": {
+                        "$repeat": [
+                          "a",
+                          300
+                        ]
+                      },
+                      "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "expires_at": 9007199254740991,
+                      "here": true,
+                      "opened_at": 9007199254740991,
+                      "session": "ses_01a09fee-045b-770b-b745-a62792bb8798"
+                    }
+                  ],
+                  64
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
+        }
+      ]
+    },
     "session.lock": {
       "answers": {
         "locked": {
@@ -52,26 +125,21 @@
       "calls": [
         {
           "args": {
-            "proof": "a"
+            "proof": {}
           },
           "expect": "accepted",
           "why": "well formed"
         },
         {
           "args": {
-            "proof": {
-              "$repeat": [
-                "a",
-                4096
-              ]
-            }
+            "proof": {}
           },
           "expect": "accepted",
           "why": "every argument at its most"
         },
         {
           "args": {
-            "proof": "a",
+            "proof": {},
             "x_unknown": 1
           },
           "expect": "refused",
@@ -79,12 +147,7 @@
         },
         {
           "args": [
-            {
-              "$repeat": [
-                "a",
-                4096
-              ]
-            }
+            {}
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -103,41 +166,152 @@
         },
         {
           "args": {
-            "proof": ""
+            "proof": "{}"
           },
           "expect": "refused",
-          "why": "proof empty"
+          "why": "proof a text"
+        },
+        {
+          "args": {
+            "proof": []
+          },
+          "expect": "refused",
+          "why": "proof a list"
         },
         {
           "args": {
             "proof": {
-              "$repeat": [
-                "a",
-                4097
-              ]
+              "a": {
+                "$repeat": [
+                  "a",
+                  4096
+                ]
+              }
             }
           },
           "expect": "refused",
-          "why": "proof one character past its most"
+          "why": "proof a member given its most"
+        }
+      ]
+    },
+    "session.unlock": {
+      "answers": {
+        "challenge": {
+          "least": {
+            "challenge": {
+              "athanor": "a",
+              "client_id": "a",
+              "device_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expires_at": 0,
+              "home": "a",
+              "nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "protocol": "a",
+              "purpose": "unlock",
+              "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8798"
+            }
+          },
+          "most": {
+            "challenge": {
+              "athanor": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "client_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "device_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expires_at": 9007199254740991,
+              "home": {
+                "$repeat": [
+                  "a",
+                  300
+                ]
+              },
+              "nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "protocol": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "purpose": "unlock",
+              "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8798"
+            }
+          }
+        },
+        "ticketed": {
+          "least": {
+            "ticketed": {
+              "expires_at": 0,
+              "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8798",
+              "ticket": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "most": {
+            "ticketed": {
+              "expires_at": 9007199254740991,
+              "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8798",
+              "ticket": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
         },
         {
           "args": {
-            "proof": {
-              "$repeat": [
-                "a",
-                4096
-              ]
-            }
+            "proof": {}
           },
           "expect": "accepted",
-          "why": "proof at its most"
+          "why": "every argument at its most"
         },
         {
           "args": {
-            "proof": 1
+            "x_unknown": 1
           },
           "expect": "refused",
-          "why": "proof a number"
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            {}
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "proof left out"
+        },
+        {
+          "args": {
+            "proof": null
+          },
+          "expect": "refused",
+          "why": "proof null"
+        },
+        {
+          "args": {
+            "proof": "{}"
+          },
+          "expect": "refused",
+          "why": "proof a text"
+        },
+        {
+          "args": {
+            "proof": []
+          },
+          "expect": "refused",
+          "why": "proof a list"
+        },
+        {
+          "args": {
+            "proof": {
+              "a": {
+                "$repeat": [
+                  "a",
+                  4096
+                ]
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "proof a member given its most"
         }
       ]
     }

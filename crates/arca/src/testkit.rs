@@ -184,6 +184,32 @@ pub fn by_hand(folder: &Path, sql: &str) {
     written.expect("the file is a home's");
 }
 
+/// What the file of the home in `folder` answers `sql` with, each value of a
+/// row by its column's name and as SQLite writes it: for a test that holds
+/// every column of a table to what it should be.
+pub fn read_by_hand(folder: &Path, sql: &str) -> Vec<Vec<(String, String)>> {
+    let file = rusqlite::Connection::open(folder.join("home.db")).expect("the file is a home's");
+    let mut asked = file.prepare(sql).expect("the file has what it names");
+    let names: Vec<_> = asked.column_names().map(str::to_owned).collect();
+    let rows = asked.query_map([], |row| {
+        let value = |(at, name): (usize, &String)| {
+            use rusqlite::types::ValueRef;
+            let value = match row.get_ref(at)? {
+                ValueRef::Null => "NULL".to_owned(),
+                ValueRef::Integer(value) => value.to_string(),
+                ValueRef::Real(value) => value.to_string(),
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                    String::from_utf8_lossy(bytes).into_owned()
+                }
+            };
+            Ok((name.clone(), value))
+        };
+        names.iter().enumerate().map(value).collect()
+    });
+    let rows: rusqlite::Result<Vec<_>> = rows.and_then(Iterator::collect);
+    rows.expect("the file is a home's")
+}
+
 /// Has the home look at its disk, as it does every few seconds by itself.
 pub fn look_at_disk(store: &Store) {
     let workers = &store.0.workers;

@@ -19,9 +19,31 @@ pub(super) mod channel {
                     Box::pin(async move { owner.pair(call).await })
                 }
             });
+        table
+            .operation::<
+                ::sanctum::ops::ChannelRevoke,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.revoke(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::sanctum::ops::ChannelUpdate,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.update(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::ChannelPair>().await;
+        held.operation::<::sanctum::ops::ChannelRevoke>().await;
+        held.operation::<::sanctum::ops::ChannelUpdate>().await;
     }
 }

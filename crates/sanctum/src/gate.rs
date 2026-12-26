@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{
@@ -13,11 +13,11 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::json;
-use prima::op::{Bounded, Replay, ScopeClass};
+use prima::op::{Bounded, IdempotencyKey, Misread, Reduces, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, FrameId, GateRejection, Generation, Ingress,
-    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, ShareId,
+    Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
+    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, SessionId,
     SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
 };
 use serde::Serialize;
@@ -25,10 +25,12 @@ use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 
 use crate::Core;
-use crate::cards::{Allowed, Arguments, Checked, Confirmed, Line};
+use crate::cards::{Arguments, Confirmed};
+use crate::devices::Connection;
 use crate::ports::{Dispatch, Handlers, Subscribe};
+use crate::rates::{Counting, Tried};
+use crate::room::room;
 use crate::source::{Event, Source, as_json};
-use crate::standings::Ceiling;
 use crate::tables::Rows;
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
@@ -40,7 +42,7 @@ pub enum Caller {
     Anonymous(Ingress),
     /// A session or a device, with its person present.
     Person(PersonCaller),
-    /// What acts for a person who is not there: a paired chat.
+    /// What acts for a person who is not there: a key or a paired chat.
     Standing(StandingCaller),
     /// An open attempt of a run.
     Run(RunClaim),
@@ -56,6 +58,8 @@ pub struct PersonCaller {
     pub(crate) ingress: Ingress,
     /// None for a device's own call.
     pub(crate) session: Option<Session>,
+    /// The device that calls over a connection of its own.
+    pub(crate) device: Option<Connection>,
     /// The frame whose message this is. Its caller is held to what that
     /// frame may do, whatever the call says of itself.
     pub(crate) frame: Option<FrameId>,
@@ -74,6 +78,11 @@ impl PersonCaller {
     /// and what the frames it opens end with.
     pub fn session(&self) -> Option<&Session> {
         self.session.as_ref()
+    }
+
+    /// The device that calls, for one that does.
+    pub fn device(&self) -> Option<&Connection> {
+        self.device.as_ref()
     }
 
     /// The frame the caller is one of, for a frame's own message.
@@ -96,9 +105,11 @@ pub struct Session {
     pub(crate) going: Arc<Going>,
 }
 
-/// How long one session goes on: the same for everyone who holds it.
+/// How long one session, or one connection of a device, goes on: the same
+/// for everyone who holds it.
 pub(crate) struct Going {
-    pub(crate) expires_at: WallTime,
+    /// When it ends by itself, in Unix milliseconds.
+    pub(crate) until: AtomicU64,
     pub(crate) over: Canceller,
     pub(crate) revoked: Token,
 }
@@ -107,17 +118,27 @@ impl Going {
     pub(crate) fn until(expires_at: WallTime) -> Self {
         let (over, revoked) = Token::new();
         Self {
-            expires_at,
+            until: AtomicU64::new(expires_at.0),
             over,
             revoked,
         }
+    }
+
+    pub(crate) fn expires_at(&self) -> WallTime {
+        WallTime(self.until.load(Ordering::SeqCst))
+    }
+
+    /// Has it go on until `later`, if it would have ended before. One that
+    /// is over stays over.
+    pub(crate) fn extend(&self, later: WallTime) {
+        self.until.fetch_max(later.0, Ordering::SeqCst);
     }
 
     /// Whether it is over at `now`. One that is found past its time is over
     /// for good, for everyone who holds it, though the clock be set back.
     /// Whoever has a session and a clock asks this, and compares neither.
     pub(crate) fn is_over(&self, now: WallTime) -> bool {
-        if now >= self.expires_at {
+        if now >= self.expires_at() {
             self.over.cancel();
         }
         self.revoked.is_cancelled()
@@ -129,8 +150,10 @@ impl Session {
         self.id
     }
 
+    /// When it ends by itself. One that a device unlocked goes on for as
+    /// long as the device is seen to stand, so this moves while it is held.
     pub fn expires_at(&self) -> WallTime {
-        self.going.expires_at
+        self.going.expires_at()
     }
 
     /// Cancelled once the session has ended before its time: its person
@@ -148,10 +171,20 @@ impl Session {
     }
 }
 
+/// A key or a paired chat, as `Standings::key` or `Channels` found it.
 #[derive(Clone)]
 pub struct StandingCaller {
     pub(crate) standing: StandingId,
     pub(crate) person: PersonId,
+    pub(crate) ingress: Option<Ingress>,
+}
+
+impl StandingCaller {
+    /// Where a key was presented. None for a chat, whose messages the home
+    /// brings itself.
+    pub fn ingress(&self) -> Option<Ingress> {
+        self.ingress
+    }
 }
 
 /// An attempt of a run, as Opus says one calls. The Gate believes none of it
@@ -249,6 +282,14 @@ impl Caller {
         }
     }
 
+    /// The device that calls over its own connection, for one that does.
+    pub fn device(&self) -> Option<&Connection> {
+        match self {
+            Self::Person(caller) => caller.device(),
+            Self::Anonymous(_) | Self::Standing(_) | Self::Run(_) | Self::Turn(_) => None,
+        }
+    }
+
     pub fn plane(&self) -> Plane {
         match self {
             Self::Anonymous(_) | Self::Person(_) | Self::Standing(_) => Plane::External,
@@ -268,7 +309,7 @@ impl Caller {
         }
     }
 
-    /// The standing the caller acts by: a paired chat's own, or the one that
+    /// The standing the caller acts by: a key's or a chat's own, or the one that
     /// started the attempt or the step. None for what a person does, or
     /// started, themselves.
     pub fn standing(&self) -> Option<StandingId> {
@@ -305,7 +346,8 @@ impl Caller {
 pub struct RawCall {
     /// The arguments, as JSON text.
     pub args: Arc<RawValue>,
-    /// The caller's own key for this call: the same call twice is one.
+    /// The caller's own key for this call: the same call twice is one. It
+    /// is an `IdempotencyKey`, or the call is refused.
     pub idem: Option<String>,
     /// The card whose signature the call was repeated with.
     pub confirmation: Option<CardId>,
@@ -333,9 +375,36 @@ impl RawCall {
 #[derive(Clone)]
 pub struct RawSubject(pub Arc<RawValue>);
 
-/// What a call made by name is answered: the declared answer, as JSON, or
-/// why there is none and which card would change that.
-pub type Outcome = Result<Box<RawValue>, GateRejection>;
+/// What a call made by name is answered: the declared answer, as JSON, with
+/// every scope it drew on, or why there is none and which card would change
+/// that.
+pub type Outcome = Result<Answered, GateRejection>;
+
+/// A call's answer, and whose rows it was read from. Whoever passes the
+/// answer on has read each of those scopes.
+#[derive(Debug, Clone)]
+pub struct Answered {
+    pub answer: Box<RawValue>,
+    /// The athanor or the shared thread the call reached, and whatever its
+    /// owner said it drew on besides. Empty for a call that reached the
+    /// home's own rows or nobody's.
+    pub read: ScopeSet,
+}
+
+impl Answered {
+    /// The answer's text.
+    pub fn get(&self) -> &str {
+        self.answer.get()
+    }
+}
+
+/// An answer that drew on nobody's rows.
+impl From<Box<RawValue>> for Answered {
+    fn from(answer: Box<RawValue>) -> Self {
+        let read = ScopeSet::new();
+        Self { answer, read }
+    }
+}
 
 /// Whose rows a call or a subscription reaches: what its declaration says of
 /// its scope, with the thread its arguments name.
@@ -356,18 +425,36 @@ pub(crate) const NOWHERE: Refusal = Refusal::new(
 )
 .at(Stage::Where);
 
+/// A declaration says its rows are its caller's own, the home's or nobody's,
+/// and its arguments name a shared thread: nothing says whose seat would be
+/// read, so nothing is reached.
+const MISDECLARED: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("scope_misdeclared"),
+    "Something went wrong.",
+)
+.at(Stage::Where);
+
 impl Reach {
-    /// Naming no thread, a call reaches its caller's own.
+    /// Naming no thread, a call reaches its caller's own. A shared thread is
+    /// reached only by what is declared to reach one: it is never taken for
+    /// the caller's own rows, or for nobody's.
     fn of(scope: ScopeClass, thread: Option<ThreadRef>) -> Result<Self, Refusal> {
         match (scope, thread) {
-            (ScopeClass::Athanor, _) | (ScopeClass::Thread, None | Some(ThreadRef::Own(_))) => {
+            (ScopeClass::Athanor | ScopeClass::Thread, None | Some(ThreadRef::Own(_))) => {
                 Ok(Self::Own)
             }
             (ScopeClass::Thread | ScopeClass::Shared, Some(ThreadRef::Shared(thread))) => {
                 Ok(Self::Shared(thread))
             }
             (ScopeClass::Shared, None | Some(ThreadRef::Own(_))) => Err(NOWHERE),
-            (ScopeClass::Home | ScopeClass::None, _) => Ok(Self::Unscoped),
+            (ScopeClass::Home | ScopeClass::None, None | Some(ThreadRef::Own(_))) => {
+                Ok(Self::Unscoped)
+            }
+            (
+                ScopeClass::Athanor | ScopeClass::Home | ScopeClass::None,
+                Some(ThreadRef::Shared(_)),
+            ) => Err(MISDECLARED),
         }
     }
 }
@@ -393,23 +480,27 @@ pub(crate) struct Met {
     /// Of the arguments' canonical form: the same call is one of the same
     /// name and digest.
     pub(crate) digest: Digest,
-    pub(crate) idem: Option<String>,
+    /// None also of a call whose key is none (`KEY_UNREADABLE`).
+    pub(crate) idem: Option<IdempotencyKey>,
     /// Whether its key is one call's: not for a call that may be made again
     /// as often as anyone likes.
     pub(crate) once: bool,
     /// Whether an admitted call of it has a row: not a read its catalog
-    /// entry says is not recorded. A refusal always has one.
+    /// entry says is not recorded.
     pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
     pub(crate) frame: Option<FrameId>,
     /// What the call acts on, as its arguments name it: the argument its
     /// declaration says is its resource. None before the arguments read.
     pub(crate) resource: Option<String>,
+    /// What the call is counted as. None for one that is not counted: a
+    /// subscription, and a read that is not written down.
+    pub(crate) tried: Option<Tried>,
 }
 
 /// The digest of a call's arguments. A text with no canonical form is
 /// refused before it is a call, and written down by its bytes.
-fn digest(args: &RawValue) -> Digest {
+pub(crate) fn digest(args: &RawValue) -> Digest {
     let text = args.get().as_bytes();
     let canonical = json::read(text)
         .ok()
@@ -420,7 +511,7 @@ fn digest(args: &RawValue) -> Digest {
 impl Met {
     fn call(caller: &Caller, name: OpName, raw: &RawCall) -> Self {
         Self {
-            idem: raw.idem.clone(),
+            idem: raw.idem.as_deref().and_then(IdempotencyKey::parse),
             confirmation: raw.confirmation,
             frame: raw.frame,
             ..Self::of(caller, Named::Operation(name), &raw.args)
@@ -444,6 +535,7 @@ impl Met {
             confirmation: None,
             frame: None,
             resource: None,
+            tried: None,
         }
     }
 }
@@ -468,7 +560,7 @@ pub(crate) struct Found {
 
 /// What was decided of a call, for its record.
 pub(crate) enum Decided<'a> {
-    Admitted(&'a Found),
+    Admitted,
     Refused(&'a GateRejection),
 }
 
@@ -519,8 +611,9 @@ pub(crate) enum Recorded {
     /// It is the first of its key, or has none. A read that is not recorded
     /// has no row.
     First(Option<Working>),
-    /// The same call under the same key was answered before, and well.
-    Again,
+    /// The same call under the same key was answered before, and well, from
+    /// what was read in these scopes.
+    Again(ScopeSet),
 }
 
 /// The same call is still being answered.
@@ -537,6 +630,14 @@ pub(crate) const NOT_KNOWN: Refusal = Refusal::new(
     "What was asked may or may not have happened.",
 )
 .at(Stage::Once);
+/// What a call came with for its key is no `IdempotencyKey`. Nothing of it
+/// is kept.
+const KEY_UNREADABLE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("idempotency_key_unreadable"),
+    "The idempotency key is not one.",
+)
+.at(Stage::Known);
 /// The call's key is another call's.
 pub(crate) const KEY_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
@@ -545,7 +646,7 @@ pub(crate) const KEY_TAKEN: Refusal = Refusal::new(
 )
 .at(Stage::Once);
 /// The same call was answered, and whoever asks cannot be told what.
-const ANSWERED: Refusal = Refusal::new(
+pub(crate) const ANSWERED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("already_answered"),
     "This was done already.",
@@ -559,6 +660,8 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
+    /// What the answer was read from.
+    pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
     pub(crate) shut_out: bool,
@@ -580,6 +683,8 @@ impl Ended {
 pub(crate) struct Footing {
     entered: AtomicBool,
     refused: AtomicBool,
+    /// What the call's owner said it drew on beside the rows it reached.
+    drawn: Mutex<ScopeSet>,
 }
 
 impl Footing {
@@ -595,16 +700,43 @@ impl Footing {
     fn shut_out(&self) -> bool {
         self.refused.load(Ordering::Relaxed) && !self.entered.load(Ordering::Relaxed)
     }
+
+    /// Everything an answer drew on: the rows `reach` names in `athanor`'s
+    /// person's reach, and what its owner added.
+    fn read(&self, reach: Reach, athanor: AthanorId) -> ScopeSet {
+        let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut read = drawn.clone();
+        match reach {
+            Reach::Own => read.insert(ScopeId::Athanor(athanor)),
+            Reach::Shared(thread) => read.insert(ScopeId::Shared(thread)),
+            Reach::Unscoped => {}
+        }
+        read
+    }
 }
 
 /// What a right to a person's rows stands on: the rows that were found, the
-/// session it was asked for in and the attempt or the step that asked. All
-/// of it is held to what is so in every transaction that uses the right.
+/// session or the device's connection it was asked for in and the attempt or
+/// the step that asked. All of it is held to what is so in every transaction
+/// that uses the right.
 #[derive(Clone)]
 pub(crate) struct Basis {
     pub(crate) found: Found,
     pub(crate) session: Option<Session>,
+    pub(crate) device: Option<Connection>,
     pub(crate) execution: Option<Execution>,
+    /// Whether it is a right to something that only takes authority away.
+    /// Whoever is paused while their account cannot be read still has that:
+    /// nothing keeps a person from ending what is theirs.
+    pub(crate) reduces: bool,
+}
+
+impl Basis {
+    /// How long what it was asked for in goes on.
+    fn going(&self) -> Option<&Arc<Going>> {
+        let device = self.device.as_ref().map(|it| &it.going);
+        self.session.as_ref().map(|it| &it.going).or(device)
+    }
 }
 
 /// What an admitted call stands on.
@@ -624,7 +756,7 @@ pub(crate) struct Admission {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallKey {
     person: PersonId,
-    key: String,
+    key: IdempotencyKey,
 }
 
 impl CallKey {
@@ -633,25 +765,31 @@ impl CallKey {
     }
 
     pub fn key(&self) -> &str {
-        &self.key
+        self.key.as_str()
     }
 }
 
 /// Decides. The one that ships reads the home's rows; `testing` has one that
 /// answers what a test tells it.
 ///
-/// Whatever is decided, and by whom, is written by the one `record`: a call
-/// that names nothing, one that does not read, one refused by a row, one
-/// admitted and one repeated alike.
-pub(crate) trait Judge: Send + Sync {
-    /// Known: whether the home answers the operation of this name, which
-    /// its catalog has. One it keeps no rows for is not offered, and nobody
-    /// is asked to sign for it.
-    fn answers(&self, name: &OpName) -> bool;
+/// Whatever is decided of somebody's call is written by the one `record`: a
+/// call that names nothing, one that does not read, one refused by a row, one
+/// admitted and one repeated alike. Nobody's call is refused and counted, and
+/// comes to no `record` (`Gate::refuse_recorded`).
+use crate::cards::Asking;
+use crate::flow::Speaking;
+use crate::reactions::Reacting;
+use crate::shared_threads::Seats;
+use crate::shares::Sharing;
+use crate::standings::Acting;
+use crate::vault::Keeping;
 
-    /// Who, whose, where, may and room, as `tx` has them. The Gate holds
-    /// what is found to the caller's session and to the fence of its
-    /// attempt or step on that same snapshot.
+pub(crate) trait Judge:
+    Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Counting + Send + Sync
+{
+    /// Who, whose, where and may, as `tx` has them. The Gate holds what is
+    /// found to the caller's session and to the fence of its attempt or step
+    /// on that same snapshot, and asks there whether the home has room.
     fn admit(
         &self,
         core: &Core,
@@ -708,8 +846,12 @@ pub(crate) trait Judge: Send + Sync {
     /// is `KEY_TAKEN`. One whose first has no ending is `STILL_AT_WORK` while
     /// that is being answered and `NOT_KNOWN` after. One whose first was
     /// refused by its owner is refused so again, and one whose first was
-    /// answered is `Recorded::Again`. A decision that cannot be written is
-    /// not made.
+    /// answered is `Recorded::Again`, with what that was read from. A
+    /// decision that cannot be written is not made.
+    ///
+    /// A call the home had room for is counted in the same write
+    /// (`Counting`), also where it waits for a card. One whose caller made
+    /// the last they may of this minute meanwhile is refused.
     fn record<'a>(
         &'a self,
         core: &'a Arc<Core>,
@@ -737,68 +879,27 @@ pub(crate) trait Judge: Send + Sync {
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
+    /// Whether whoever was `found` is let ask for what is the home's own
+    /// (`Admitted::administers`): their person, and the standing they act
+    /// by or were started by.
+    fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal>;
+
     /// Whether what `basis` stood on still stands, as `rows` have it: the
     /// rows it was found by, and its session's own. That its owner holds an
     /// attempt or a step open is the Gate's to ask.
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal>;
-
-    /// Whether `person` sits in `thread`, as `rows` have it.
-    fn seated(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        thread: SharedThreadId,
-    ) -> Result<StandingRev, Refusal>;
-
-    /// Uses up the signature `admission` was repeated with.
-    fn confirmed(
-        &self,
-        core: &Core,
-        tx: &WriteTx<'_>,
-        admission: &Admission,
-    ) -> Result<Confirmed, Refusal>;
-
-    /// Decides a guarded call (`Cards::check`).
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
-
-    /// Leaves a card nobody watches for its person (`Cards::leave`).
-    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
-
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
-    fn registry(
-        &self,
-        core: &Core,
-        rows: &Rows<'_, '_>,
-        athanor: AthanorId,
-        entry: EntryId,
-    ) -> Result<Allowed, Refusal>;
-
-    /// The standing `id`, if it acts as `rows` have it: whose it is, as
-    /// found now, and the most it does (`Standings::hold`).
-    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal>;
-
-    /// The owner of `share`, as found now, if `person` is of its audience
-    /// as `rows` have it and its owner still stands (`Shares::enter`).
-    fn shared(
-        &self,
-        rows: &Rows<'_, '_>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<Found, Refusal>;
 }
 
 impl Core {
     /// The person's own athanor, if all the right stands on is so in `tx`:
-    /// the session goes on, the rows it was found by are the same, and the
+    /// the session or the connection goes on, the rows it was found by are the same, and the
     /// attempt or the step is the one its owner holds open.
     pub(crate) fn enter<'x>(
         &self,
         tx: &impl Tx<'x>,
         basis: &Basis,
     ) -> Result<AthanorGrant<'x>, Refusal> {
-        let over = |session: &Session| session.is_over(tx.now());
-        if basis.session.as_ref().is_some_and(over) {
+        if basis.going().is_some_and(|it| it.is_over(tx.now())) {
             return Err(ENDED);
         }
         let found = &basis.found;
@@ -833,11 +934,19 @@ impl Core {
     /// What `caller`'s right stands on, which is so in `tx`: the rows that
     /// were found there, the session it calls in and the attempt or the
     /// step it is.
-    fn stands(&self, tx: &ReadTx<'_>, caller: &Caller, found: Found) -> Result<Basis, Refusal> {
+    fn stands(
+        &self,
+        tx: &ReadTx<'_>,
+        caller: &Caller,
+        found: Found,
+        reduces: Reduces,
+    ) -> Result<Basis, Refusal> {
         let basis = Basis {
             found,
             session: caller.session().cloned(),
+            device: caller.device().cloned(),
             execution: caller.execution(),
+            reduces: reduces == Reduces::Yes,
         };
         self.enter(tx, &basis).map(drop)?;
         Ok(basis)
@@ -857,7 +966,9 @@ impl Core {
         Ok(Basis {
             found,
             session: None,
+            device: None,
             execution: Some(claim),
+            reduces: false,
         })
     }
 
@@ -902,7 +1013,7 @@ pub(crate) const NOBODY: Refusal = Refusal::new(
 const MALFORMED: Reason = Reason::new("arguments_malformed");
 const OUT_OF_BOUNDS: Reason = Reason::new("argument_out_of_bounds");
 
-const fn malformed() -> Refusal {
+pub(crate) const fn malformed() -> Refusal {
     Refusal::new(
         Class::InvalidArgument,
         MALFORMED,
@@ -911,17 +1022,23 @@ const fn malformed() -> Refusal {
     .at(Stage::Shaped)
 }
 
-/// The arguments `text` spells, held to their schema's bounds. What is said
-/// of a refusal names a member and never its value.
+/// What a call is refused with whose arguments are none of its operation's:
+/// it names a member and never its value.
+pub(crate) fn misread(why: Misread) -> Refusal {
+    match why {
+        Misread::Malformed => malformed(),
+        Misread::OutOfBounds(out) => Refusal {
+            class: Class::InvalidArgument,
+            reason: OUT_OF_BOUNDS,
+            message: format!("{} is outside what it may be.", out.field).into(),
+            stage: Stage::Shaped,
+        },
+    }
+}
+
+/// The arguments `text` spells, held to their schema's bounds.
 fn shaped<A: DeserializeOwned + Bounded>(text: &RawValue) -> Result<A, Refusal> {
-    let args: A = serde_json::from_str(text.get()).map_err(|_| malformed())?;
-    args.check().map_err(|out| Refusal {
-        class: Class::InvalidArgument,
-        reason: OUT_OF_BOUNDS,
-        message: format!("{} is outside what it may be.", out.field).into(),
-        stage: Stage::Shaped,
-    })?;
-    Ok(args)
+    prima::op::read(text.get()).map_err(misread)
 }
 
 /// Whether the home's catalog has it, answers it, and offers it where the
@@ -959,9 +1076,11 @@ impl Gate {
         caller: &Caller,
         raw: RawCall,
     ) -> Result<Admitted<O>, GateRejection> {
+        let met = Met::call(caller, O::NAME, &raw);
         match self.pass(caller, raw).await? {
             Passed::First(call) => Ok(call),
-            Passed::Repeat(_) => Err(ANSWERED.into()),
+            // Nobody is here to say what the first was answered.
+            Passed::Repeat(..) => self.refuse_recorded(&met, Err(ANSWERED.into())).await,
         }
     }
 
@@ -973,29 +1092,36 @@ impl Gate {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.once = met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.recorded = O::DECL.recorded;
+        if met.recorded || met.once {
+            met.tried = Tried::call(caller, met.frame, O::DECL);
+        }
         let decided = self.decide::<O>(&mut met, &raw).await;
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
         let judge = &self.core.judge;
-        let recorded = judge
-            .record(&self.core, &met, Decided::Admitted(&basis.found))
-            .await?;
+        let recorded = judge.record(&self.core, &met, Decided::Admitted).await?;
         let key = met.idem.clone().map(|key| CallKey {
             person: basis.found.person,
             key,
         });
         let core = self.core.clone();
         Ok(match (recorded, key) {
-            (Recorded::Again, Some(key)) => Passed::Repeat(Repeat {
-                args,
-                basis,
-                reach,
-                key,
-                core,
-            }),
+            (Recorded::Again(read), Some(key)) => {
+                let call = Repeat {
+                    args,
+                    basis,
+                    reach,
+                    key,
+                    core,
+                };
+                Passed::Repeat(call, read)
+            }
             // Without a key there is nothing it repeats.
-            (Recorded::Again, None) => return Err(ANSWERED.into()),
+            (Recorded::Again(_), None) => {
+                return self.refuse_recorded(&met, Err(ANSWERED.into())).await;
+            }
             (Recorded::First(working), key) => Passed::First(Admitted {
                 args,
+                reach,
                 admission: Admission {
                     basis,
                     named: O::NAME,
@@ -1017,8 +1143,10 @@ impl Gate {
         met: &mut Met,
         raw: &RawCall,
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
-        let answered = self.catalog.holds::<O>() && self.core.judge.answers(&O::NAME);
-        known(answered, O::DECL.planes, &met.caller)?;
+        known(self.catalog.holds::<O>(), O::DECL.planes, &met.caller)?;
+        if raw.idem.is_some() && met.idem.is_none() {
+            return Err(KEY_UNREADABLE.into());
+        }
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);
@@ -1027,7 +1155,10 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
-            core.stands(tx, &asked.caller, found)
+            let reduces = O::DECL.reduces_authority;
+            let basis = core.stands(tx, &asked.caller, found, reduces)?;
+            room(&core, tx, O::DECL, &asked)?;
+            Ok::<_, Refusal>(basis)
         });
         let basis = found.await?;
         let actor = met.caller.actor().ok_or(NOBODY)?;
@@ -1044,14 +1175,22 @@ impl Gate {
 
     /// Writes a refusal down and answers it, whichever step made it. One
     /// that cannot be written stands all the same.
+    ///
+    /// One of nobody's call is counted and never written: whoever reaches
+    /// the home at all can be refused as often as they like, and takes none
+    /// of its storage by it.
     async fn refuse_recorded<T>(
         &self,
         met: &Met,
         decided: Result<T, GateRejection>,
     ) -> Result<T, GateRejection> {
         if let Err(why) = &decided {
-            let judge = &self.core.judge;
-            let _ = judge.record(&self.core, met, Decided::Refused(why)).await;
+            if met.caller.person().is_none() {
+                self.core.nobodys.fetch_add(1, Ordering::Relaxed);
+            } else {
+                let judge = &self.core.judge;
+                let _ = judge.record(&self.core, met, Decided::Refused(why)).await;
+            }
         }
         decided
     }
@@ -1067,28 +1206,41 @@ impl Gate {
         first: impl FnOnce(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
         repeat: impl FnOnce(Repeat<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
     ) -> Outcome {
+        let met = Met::call(caller, O::NAME, &raw);
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
-            // Its record is the first call's, which has ended.
-            Passed::Repeat(call) => return Ok(as_json(&repeat(call).await?)?),
+            // What it is answered is the first call's record, which has
+            // ended, and so is what that was read from. One that is refused
+            // is written down as any refusal is.
+            Passed::Repeat(call, read) => {
+                let again = repeat(call).await.map_err(GateRejection::from);
+                let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
+                return Ok(Answered { answer, read });
+            }
         };
         // Kept here and not by the handler, so that the call is at work
         // until its ending is written or this is dropped without one.
         let (working, footing) = (call.working.take(), call.footing.clone());
+        let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
+        let read = footing.read(reach, athanor);
         if let Some(working) = &working {
             let ended = Ended {
                 refused: outcome.as_ref().err().cloned(),
                 shut_out: footing.shut_out(),
                 bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
+                read: read.clone(),
             };
             self.core
                 .judge
                 .finish(&self.core, working.record, ended)
                 .await;
         }
-        Ok(outcome?)
+        Ok(Answered {
+            answer: outcome?,
+            read,
+        })
     }
 
     /// Decides one subscription, by what its subject names. It stands until
@@ -1107,16 +1259,16 @@ impl Gate {
             self.refuse_recorded(&met, decided).await.map_err(refusal)?;
         let judge = &self.core.judge;
         judge
-            .record(&self.core, &met, Decided::Admitted(&basis.found))
+            .record(&self.core, &met, Decided::Admitted)
             .await
             .map_err(refusal)?;
-        let session = basis.session.as_ref();
+        let going = basis.going();
         let ends = Ends {
-            // Signing out ends what was opened in that session, as losing the
-            // right does.
-            revoked: session.map_or(revoked.clone(), |it| revoked.or(it.revoked())),
-            at: session.map(Session::expires_at),
-            session: session.map(|it| (it.clone(), self.core.store.clone())),
+            // Signing out ends what was opened in that session, and so does
+            // the end of a device's connection, as losing the right does.
+            revoked: going.map_or(revoked.clone(), |it| revoked.or(&it.revoked)),
+            at: going.map(|it| it.expires_at()),
+            going: going.map(|it| (it.clone(), self.core.store.clone())),
         };
         Ok(Grant {
             subject,
@@ -1153,7 +1305,7 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.open(&core, tx, S::DECL, &asked)?;
-            core.stands(tx, &asked.caller, found)
+            core.stands(tx, &asked.caller, found, Reduces::No)
         });
         let basis = found.await?;
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
@@ -1212,6 +1364,7 @@ impl Gate {
 pub struct Admitted<O: Operation> {
     args: O::Args,
     admission: Admission,
+    reach: Reach,
     /// Its row, until its ending is written.
     working: Option<Working>,
     footing: Arc<Footing>,
@@ -1221,7 +1374,8 @@ pub struct Admitted<O: Operation> {
 /// What a call that passed every step is.
 enum Passed<O: Operation> {
     First(Admitted<O>),
-    Repeat(Repeat<O>),
+    /// With what its first answer was read from.
+    Repeat(Repeat<O>, ScopeSet),
 }
 
 impl<O: Operation> Admitted<O> {
@@ -1237,6 +1391,11 @@ impl<O: Operation> Admitted<O> {
     /// The rows the call was admitted by.
     pub(crate) fn found(&self) -> Found {
         self.admission.basis.found
+    }
+
+    /// What the call was admitted as.
+    pub(crate) fn admission(&self) -> &Admission {
+        &self.admission
     }
 
     /// Who to write down as having acted.
@@ -1263,6 +1422,11 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.session.as_ref()
     }
 
+    /// The device that called over its own connection, for one that did.
+    pub(crate) fn device(&self) -> Option<&Connection> {
+        self.admission.basis.device.as_ref()
+    }
+
     /// The caller's own key for this call, if it has one. Its owner writes
     /// it beside what the call did, in the same transaction, and finds the
     /// answer by it when the call is repeated (`Repeat`).
@@ -1278,6 +1442,18 @@ impl<O: Operation> Admitted<O> {
         entered
     }
 
+    /// Whether the caller administers the home, as `tx` has it, if the right
+    /// still stands there: whether what is the home's own is theirs to ask
+    /// for. A key and a chat of an administrator's do not, whatever their
+    /// person may, and neither does a run or a turn that one of them
+    /// started. It says nothing of anyone else, and it is asked again in
+    /// each transaction that goes by it.
+    pub fn administers<'x>(&self, tx: &impl Tx<'x>) -> Result<bool, Refusal> {
+        drop(self.enter(tx)?);
+        let judge = &self.core.judge;
+        judge.administers(&self.core.rows(tx), &self.admission.basis.found)
+    }
+
     /// The caller's seat in an open shared thread, if they have one in `tx`
     /// and the right still stands in it.
     pub fn seat<'x>(
@@ -1290,10 +1466,20 @@ impl<O: Operation> Admitted<O> {
         seated
     }
 
+    /// Says that the answer draws on `scope` beside the rows the call
+    /// reached: whoever is answered has read it too.
+    pub fn drew_on(&self, scope: ScopeId) {
+        let mut drawn = self.footing.drawn.lock();
+        drawn
+            .as_mut()
+            .unwrap_or_else(|held| held.get_mut())
+            .insert(scope);
+    }
+
     /// Uses up the signature the call was repeated with, in the transaction
     /// that makes the change it was given for, if the right still stands in
     /// it.
-    pub fn consume_confirmation(&self, tx: &WriteTx<'_>) -> Result<Confirmed, Refusal> {
+    pub fn consume_confirmation<'x>(&self, tx: &WriteTx<'x>) -> Result<Confirmed<'x>, Refusal> {
         drop(self.enter(tx)?);
         let judge = &self.core.judge;
         judge.confirmed(&self.core, tx, &self.admission)
@@ -1323,7 +1509,8 @@ const NO_ROWS: Refusal = Refusal::new(
 /// ```
 ///
 /// An owner whose rows do not say any more answers `unanswerable`. The
-/// decision's own record says only that the first call was answered.
+/// decision's own record says only that the first call was answered, and
+/// from whose rows.
 #[must_use]
 pub struct Repeat<O: Operation> {
     args: O::Args,
@@ -1353,6 +1540,12 @@ impl<O: Operation> Repeat<O> {
         self.core.read(tx, &self.basis, self.reach)
     }
 
+    /// Whether the right the first call stood on stands in `tx`, for a call
+    /// that reaches nobody's rows: one that administers the home.
+    pub(crate) fn stands<'x>(&self, tx: &impl Tx<'x>) -> Result<(), Refusal> {
+        self.core.enter(tx, &self.basis).map(drop)
+    }
+
     /// The refusal of a repeat whose first answer is nowhere any more. It was
     /// done, and what came of it is not known.
     pub const fn unanswerable() -> Refusal {
@@ -1373,17 +1566,18 @@ pub fn unrepeatable<O: Operation>(
 pub struct Ends {
     /// Cancelled once the right is gone or its session has ended early.
     pub revoked: Token,
-    /// When its session ends by itself. None for one that has no session.
+    /// When its session or its device's connection ends by itself, as it
+    /// stood when this was opened. None for one that has neither.
     pub at: Option<WallTime>,
-    /// That session, and the home whose time it goes by.
-    session: Option<(Session, Store)>,
+    /// How long that goes on, and the home whose time it goes by.
+    going: Option<(Arc<Going>, Store)>,
 }
 
 impl Ends {
     /// Whether either has come.
     pub(crate) fn have_come(&self) -> bool {
-        let session = self.session.as_ref();
-        self.revoked.is_cancelled() || session.is_some_and(|(it, clock)| it.is_over(clock.now()))
+        let going = self.going.as_ref();
+        self.revoked.is_cancelled() || going.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }
 }
 
@@ -1462,6 +1656,42 @@ impl Subscription {
             decl,
             items: items.until(ends.clone()),
             ends,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::ThreadId;
+
+    use super::*;
+
+    /// A shared thread is reached by what is declared to reach one, and is
+    /// never taken for the caller's own rows or for nobody's.
+    #[test]
+    fn a_call_reaches_what_its_declaration_says_and_no_shared_thread_besides() {
+        let own = Some(ThreadRef::Own(ThreadId::mint(1, [1; 10])));
+        let shared = SharedThreadId::mint(1, [2; 10]);
+        let there = Some(ThreadRef::Shared(shared));
+        let cases = [
+            (ScopeClass::Athanor, None, Ok(Reach::Own)),
+            (ScopeClass::Athanor, own, Ok(Reach::Own)),
+            (ScopeClass::Athanor, there, Err(MISDECLARED)),
+            (ScopeClass::Thread, None, Ok(Reach::Own)),
+            (ScopeClass::Thread, own, Ok(Reach::Own)),
+            (ScopeClass::Thread, there, Ok(Reach::Shared(shared))),
+            (ScopeClass::Shared, None, Err(NOWHERE)),
+            (ScopeClass::Shared, own, Err(NOWHERE)),
+            (ScopeClass::Shared, there, Ok(Reach::Shared(shared))),
+            (ScopeClass::Home, None, Ok(Reach::Unscoped)),
+            (ScopeClass::Home, own, Ok(Reach::Unscoped)),
+            (ScopeClass::Home, there, Err(MISDECLARED)),
+            (ScopeClass::None, None, Ok(Reach::Unscoped)),
+            (ScopeClass::None, own, Ok(Reach::Unscoped)),
+            (ScopeClass::None, there, Err(MISDECLARED)),
+        ];
+        for (scope, thread, expected) in cases {
+            assert_eq!(Reach::of(scope, thread), expected, "{scope:?} {thread:?}");
         }
     }
 }

@@ -23,7 +23,7 @@
     {"standing": "webhook", "operations": [], "streams": [], "effects": [], "home": false},
     {"standing": "feed", "operations": [], "streams": [], "effects": [], "home": false}
   ],
-  "administered": ["door", "invitation", "registry.defaults", "settings"],
+  "administered": ["athanor.erase", "door", "invitation", "registry.defaults", "settings"],
   "refusals": {
     "known": "not_found",
     "shaped": "invalid_argument",
@@ -127,7 +127,7 @@
     ]}
   ],
   "kernel_only": {
-    "operations": ["pairing.settle", "session.end", "session.lock", "session.unlock", "system.answers", "system.forget", "system.settle", "vault.intake"],
+    "operations": ["channel.update", "pairing.settle", "session.end", "session.lock", "session.unlock", "system.answers", "system.forget", "system.settle", "vault.intake"],
     "streams": ["system.cards"],
     "admitting": {"families": ["channel", "invitation", "key", "pairing"], "verbs": ["create", "pair", "readmit"]}
   },

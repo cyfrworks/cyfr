@@ -662,7 +662,7 @@ impl Opus {
         tx: &WriteTx<'_>,
         of: &Of,
         live: &Live<'_, '_>,
-        manifest: Digest,
+        runnable: &Runnable,
         ask_no: u64,
         digest: Digest,
         kind: LineKind,
@@ -676,13 +676,18 @@ impl Opus {
         if let Standing::Allowed(pin) = standing {
             return Ok((None, pin));
         }
+        let Some(fence) = Generation::new(live.attempt.fence) else {
+            return answered(by_number("line_denied", ask_no));
+        };
         let line = Line {
             by: Actor::Run {
                 id: of.run,
                 principal: live.attempt.person,
             },
+            fence,
             number: ask_no,
-            manifest,
+            manifest: runnable.manifest,
+            entry: Some(runnable.entry.clone()),
             digest,
             kind,
             facts,
@@ -761,8 +766,7 @@ impl Opus {
                 value: asked.host.clone(),
                 untrusted: true,
             }];
-            let manifest = runnable.manifest;
-            Self::decide(tx, &at, &live, manifest, ask_no, digest, kind, facts)
+            Self::decide(tx, &at, &live, &runnable, ask_no, digest, kind, facts)
         });
         let held = match decided.await {
             // The permission of a request that carries nothing is used here.
@@ -925,8 +929,7 @@ impl Opus {
                 fact("Credential", &need.name, false),
                 fact("Address", &asked.host, true),
             ];
-            let manifest = runnable.manifest;
-            let decided = Self::decide(tx, &at, &live, manifest, ask_no, digest, kind, facts)?;
+            let decided = Self::decide(tx, &at, &live, &runnable, ask_no, digest, kind, facts)?;
             // A permission is not kept from one call to the next.
             let (Some(allowed), _) = decided else {
                 return answered(by_number("spent", ask_no));
@@ -973,6 +976,7 @@ impl Opus {
             let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
             let timeout_ms = timeout.unwrap_or(30_000);
             let attach = Attach {
+                line: digest,
                 head: RequestHead {
                     method: request.method,
                     url: url.form(),
@@ -980,6 +984,7 @@ impl Opus {
                 },
                 address: SocketAddr::new(address, url.port),
                 placement,
+                field: None,
                 limits: SendLimits {
                     request_bytes: limits.max_request_size,
                     response_bytes: limits.max_response_size,

@@ -7,6 +7,13 @@
 export type SettingsGetArgs = Record<string, never>;
 export type SettingsGetAnswer = { settings: { caps: Caps; revision: number } };
 
+/** Change the most this CYFR lets anyone have. */
+export interface SettingsUpdateArgs {
+  caps: Caps;
+  revision: number;
+}
+export type SettingsUpdateAnswer = { updated: { revision: number } };
+
 export interface Caps {
   athanor_bytes?: number;
   pairs_per_person?: number;
@@ -16,6 +23,7 @@ export interface Caps {
 
 export interface Operations {
   "settings.get": { args: SettingsGetArgs; answer: SettingsGetAnswer };
+  "settings.update": { args: SettingsUpdateArgs; answer: SettingsUpdateAnswer };
 }
 
 export interface Streams {
@@ -27,6 +35,15 @@ export const operations = {
     "words": {
       "labels": {},
       "title": "Settings"
+    }
+  },
+  "settings.update": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "caps": "The most anyone may have"
+      },
+      "title": "Change settings"
     }
   }
 } as const;

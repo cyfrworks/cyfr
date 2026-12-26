@@ -9,10 +9,21 @@ export interface PairingRemoveArgs {
 }
 export type PairingRemoveAnswer = { removed: { device: DeviceKey } };
 
+/** Your devices that ask to be let in here. */
+export type PairingWaitingArgs = Record<string, never>;
+export type PairingWaitingAnswer = { waiting: { devices: Array<Waiting> } };
+
 export type DeviceKey = string;
+
+export interface Waiting {
+  at: number;
+  device: DeviceKey;
+  name: string;
+}
 
 export interface Operations {
   "pairing.remove": { args: PairingRemoveArgs; answer: PairingRemoveAnswer };
+  "pairing.waiting": { args: PairingWaitingArgs; answer: PairingWaitingAnswer };
 }
 
 export interface Streams {
@@ -27,6 +38,13 @@ export const operations = {
       },
       "sentence": "It is signed out here, and can confirm nothing for you until you let it back in.",
       "title": "Remove this device"
+    }
+  },
+  "pairing.waiting": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Devices that wait"
     }
   }
 } as const;

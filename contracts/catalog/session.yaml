@@ -25,8 +25,37 @@ operations:
     words:
       title: Sign out
 
+  # The person's sessions that go on, the newest first, and the devices they
+  # let in or removed here, the last of each that one frame holds. A device that waits is in `pairing.waiting`. No
+  # part of a session's token is said.
+  session.list:
+    summary: Where you are signed in, and your devices here.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: false
+    mcp: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      listed:
+        type: object
+        additionalProperties: false
+        required: [devices, sessions]
+        properties:
+          devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Device" } }
+          sessions: { type: array, maxItems: 64, items: { $ref: "#/$defs/Session" } }
+    words:
+      title: Where you are signed in
+
   # A device locks the session it unlocked. It signed the lock when it
-  # unlocked, so that whoever holds the device can end what it began.
+  # unlocked, so that whoever holds the device can end what it began. It is
+  # answered alike whether or not the session was still there.
   session.lock:
     summary: Lock the session a device of yours unlocked.
     effect: write
@@ -45,9 +74,97 @@ operations:
       additionalProperties: false
       required: [proof]
       properties:
-        # The lock the device signed when it unlocked the session.
-        proof: { type: string, minLength: 1, maxLength: 4096 }
+        # The lock the device signed when it unlocked the session, as
+        # `cyfr-device-proof/v1` writes one (tests/fixtures/device_unlock.json).
+        proof: { x-document: { maxBytes: 4096 } }
     answers:
       locked: { type: object, additionalProperties: false, properties: {} }
     words:
       title: Lock
+
+  # A device unlocks the browser beside it, in two calls. Without a proof it
+  # is given a challenge, which names the session to be. With the proof of
+  # that challenge it is given a ticket, which its browser posts once for the
+  # session's cookie. Both are `cyfr-device-proof/v1`'s
+  # (tests/fixtures/device_unlock.json).
+  session.unlock:
+    summary: Open a session in the browser beside a device of yours.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: never
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        proof: { x-document: { maxBytes: 4096 } }
+    answers:
+      challenge: { $ref: "#/$defs/Challenge" }
+      ticketed:
+        type: object
+        additionalProperties: false
+        required: [expires_at, session_id, ticket]
+        properties:
+          expires_at: { $ref: "#/$defs/Time" }
+          session_id: { $ref: "#/$defs/SessionId" }
+          ticket: { type: string, minLength: 43, maxLength: 43 }
+    words:
+      title: Unlock
+
+$defs:
+  Challenge:
+    type: object
+    additionalProperties: false
+    required:
+      [protocol, purpose, home, athanor, client_id, device_key, nonce, expires_at, session_id]
+    properties:
+      protocol: { type: string, minLength: 1, maxLength: 32 }
+      purpose: { type: string, enum: [unlock] }
+      home: { type: string, minLength: 1, maxLength: 300 }
+      athanor: { type: string, minLength: 1, maxLength: 128 }
+      client_id: { type: string, minLength: 1, maxLength: 128 }
+      device_key: { type: string, minLength: 43, maxLength: 43 }
+      nonce: { type: string, minLength: 43, maxLength: 43 }
+      expires_at: { $ref: "#/$defs/Time" }
+      session_id: { $ref: "#/$defs/SessionId" }
+  Device:
+    type: object
+    additionalProperties: false
+    required: [at, device, name, state]
+    properties:
+      # When it came to stand as it does.
+      at: { $ref: "#/$defs/Time" }
+      device: { $ref: "#/$defs/DeviceKey" }
+      name: { type: string, minLength: 1, maxLength: 64 }
+      state: { type: string, enum: [admitted, removed] }
+  # The id of the device's key, as the account's log names it.
+  DeviceKey: { type: string, minLength: 1, maxLength: 71 }
+  Session:
+    type: object
+    additionalProperties: false
+    required: [address, expires_at, here, opened_at, session]
+    properties:
+      # Where the browser reached this CYFR.
+      address: { type: string, minLength: 1, maxLength: 300 }
+      # The device that unlocked it.
+      device: { $ref: "#/$defs/DeviceKey" }
+      expires_at: { $ref: "#/$defs/Time" }
+      # Whether it is the one that asks.
+      here: { type: boolean }
+      opened_at: { $ref: "#/$defs/Time" }
+      session: { $ref: "#/$defs/SessionId" }
+  SessionId:
+    type: string
+    x-rust: prima::SessionId
+    minLength: 40
+    maxLength: 40
+    examples: [ses_01a09fee-045b-770b-b745-a62792bb8798]
+  # Milliseconds since the Unix epoch.
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }

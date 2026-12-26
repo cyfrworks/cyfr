@@ -10,6 +10,7 @@ fn forge(line: Digest) -> Allowed {
     Allowed {
         line,
         credential: None,
+        disclosure: None,
     }
 }
 

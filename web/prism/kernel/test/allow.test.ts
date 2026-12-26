@@ -33,23 +33,28 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
     names.filter(({ kernelOnly }) => kernelOnly).map(({ name }) => name).sort(),
     [
       "channel.pair",
+      "channel.update",
       "invitation.create",
       "key.create",
       "pairing.readmit",
+      "pairing.settle",
       "session.end",
       "session.lock",
+      "session.unlock",
       "share.audience",
       "share.create",
       "system.answers",
+      "system.broaden",
       "system.cards",
       "system.forget",
+      "system.reenable",
       "system.settle",
       "vault.authorize",
       "vault.intake",
       "vault.put",
     ],
   );
-  assert.equal(names.length, 55);
+  assert.equal(names.length, 70);
   for (const { name, stream, kernelOnly } of names) {
     assert.equal(stream ? mayRead(name) : mayCall(name), !kernelOnly, name);
     // A stream is no operation, and an operation no stream.

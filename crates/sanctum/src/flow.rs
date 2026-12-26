@@ -4,20 +4,36 @@
 //! Whether something may be said where others read, decided in the
 //! transaction that says it.
 
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::SharedTx;
+use arca::{ScopedRead, SharedTx, StoreError};
 use prima::digest::Digest;
-use prima::flow::Widening;
-use prima::{Actor, Refusal, ScopeSet, SharedThreadId};
+use prima::flow::{Reader, Widening, wider};
+use prima::{
+    Actor, AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet,
+    SharedThreadId,
+};
 
 use crate::Core;
+use crate::cards::{Fact, Line, LineKind};
+use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
+use crate::gate::NOWHERE;
+use crate::live::Live;
+use crate::rows::{AnswerRow, CardRow, CardState, SharedThreadRow, ThreadState};
+use crate::tables::{Rows, RowsMut};
 
 /// What a run or a turn is about to write into a shared thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     pub by: Actor,
+    /// The fence of the attempt or the step that says it: what a run was
+    /// allowed once is one attempt's.
+    pub fence: Generation,
+    /// The code that says it, as the line that asks for it names it: a
+    /// standing answer is to one caller.
+    pub manifest: Digest,
     /// Everything it drew on.
     pub read_scopes: ScopeSet,
     /// Of exactly what is written.
@@ -61,8 +77,284 @@ impl Flow {
         Self { core }
     }
 
-    /// Decides against whoever sits there in `tx`.
+    /// Decides against whoever sits there in `tx`, which is the transaction
+    /// that writes. What everyone seated could have read themselves is
+    /// cleared. So is what its person allowed: these very words in this
+    /// thread, drawing on no more than they were shown, to nobody seated
+    /// since. An answer given for once is to the code and the attempt or the
+    /// turn that asked, lapses as a signature does, and is used up by the
+    /// clearance. One given for good stands for that caller and that
+    /// audience until it is taken back.
+    ///
+    /// What is wider is asked about with a line of `LineKind::Aloud` that
+    /// has the same digest (`Cards::check`), under a number of its own: words
+    /// that were asked about before and have another audience are another
+    /// question.
+    ///
+    /// What a person writes there themselves is not asked about, and neither
+    /// is what is written into their own athanor.
     pub fn clear<'x>(&self, tx: &SharedTx<'_, 'x>, said: &Said) -> Result<Clearance<'x>, Refusal> {
-        todo!()
+        let ScopeId::Shared(thread) = tx.scope() else {
+            return Err(NOWHERE);
+        };
+        let person = match said.by {
+            Actor::Run { principal, .. } => principal,
+            Actor::Turn { person, .. } => person,
+            Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Err(NOT_A_LINE),
+        };
+        // The seat it is said from is its own person's.
+        if person != tx.person() {
+            return Err(NOWHERE);
+        }
+        let rows = RowsMut::of(tx.security(&self.core.cap));
+        let spoken = Spoken {
+            person,
+            thread,
+            said,
+            now: tx.now().0,
+        };
+        Ok(match self.core.judge.wider(&rows, &spoken)? {
+            Some(widening) => Clearance::Wider(widening),
+            None => Clearance::Cleared(Cleared {
+                thread,
+                digest: said.digest,
+                _brand: PhantomData,
+            }),
+        })
     }
+}
+
+/// What is said, by whose rights, where and when.
+pub(crate) struct Spoken<'a> {
+    pub(crate) person: PersonId,
+    pub(crate) thread: SharedThreadId,
+    pub(crate) said: &'a Said,
+    pub(crate) now: u64,
+}
+
+/// What is decided of what is said where others read.
+pub(crate) trait Speaking: Send + Sync {
+    /// What it would tell someone seated there that they could not have read
+    /// and that its person did not allow. None when it may be said, and an
+    /// answer that was for once is used up then.
+    fn wider(
+        &self,
+        rows: &RowsMut<'_, '_>,
+        spoken: &Spoken<'_>,
+    ) -> Result<Option<Widening>, Refusal>;
+}
+
+impl Speaking for Live {
+    fn wider(
+        &self,
+        rows: &RowsMut<'_, '_>,
+        spoken: &Spoken<'_>,
+    ) -> Result<Option<Widening>, Refusal> {
+        let Spoken {
+            person,
+            thread,
+            said,
+            now,
+        } = *spoken;
+        let audience_rev = open(rows, thread)?.ok_or(NOWHERE)?.audience_rev;
+        let readers = readers(rows, thread, &said.read_scopes)?;
+        let sources = wider(&said.read_scopes, thread, &readers);
+        if sources.is_empty() {
+            return Ok(None);
+        }
+        let athanor = rows.athanor_of(person)?.ok_or(NOWHERE)?.id;
+
+        let answers = rows.answers_aloud(athanor, &said.manifest, thread)?;
+        let stands = |answer: &AnswerRow| {
+            answer.allow
+                && answer.audience_rev == Some(audience_rev)
+                && answer.until.is_none_or(|until| now < until)
+        };
+        let mut allowed = ScopeSet::new();
+        for answer in answers.iter().filter(|answer| stands(answer)) {
+            allowed.absorb(&drawn_on(&answer.line)?);
+        }
+        if holds(&allowed, &sources) {
+            return Ok(None);
+        }
+
+        let asker = deck::asker(said.by, said.fence).ok_or(NOT_A_LINE)?;
+        let given = |card: &CardRow| {
+            deck::allows_once(card, now)
+                && card.asker == asker
+                && card.manifest == Some(said.manifest)
+                && card.digest == said.digest
+                && card.thread == Some(thread)
+                && card.audience_rev == Some(audience_rev)
+        };
+        for mut card in rows.cards_allowed(athanor)?.into_iter().filter(given) {
+            let shown = drawn_on(card.line.as_deref().unwrap_or_default())?;
+            if holds(&shown, &sources) {
+                card.state = CardState::Spent;
+                deck::keep(rows, &mut card)?;
+                return Ok(None);
+            }
+        }
+        Ok(Some(Widening {
+            thread,
+            sources,
+            audience_rev: Revision(audience_rev),
+        }))
+    }
+}
+
+/// The shared thread `id`, if anyone may read there.
+fn open(rows: &Rows<'_, '_>, id: SharedThreadId) -> Result<Option<SharedThreadRow>, Refusal> {
+    let thread = rows.thread(id)?;
+    Ok(thread.filter(|thread| thread.state == ThreadState::Open))
+}
+
+fn holds(all: &ScopeSet, some: &ScopeSet) -> bool {
+    some.iter().all(|scope| all.contains(scope))
+}
+
+/// Everyone seated in `thread`, each with what of `read` they could open.
+fn readers(
+    rows: &Rows<'_, '_>,
+    thread: SharedThreadId,
+    read: &ScopeSet,
+) -> Result<Vec<Reader>, Refusal> {
+    let mut places = BTreeSet::new();
+    for scope in read.iter() {
+        if let ScopeId::Shared(source) = scope
+            && open(rows, *source)?.is_some()
+        {
+            places.insert(*source);
+        }
+    }
+    let mut readers = Vec::new();
+    for seat in rows.seats(thread)? {
+        let athanor = rows.athanor_of(seat.person)?;
+        let athanor = athanor.ok_or(StoreError::Corrupt { statement: "SEATS" })?;
+        let seats = rows.seats_of(seat.person)?.into_iter();
+        readers.push(Reader {
+            athanor: athanor.id,
+            seats: seats
+                .map(|seat| seat.thread)
+                .filter(|thread| places.contains(thread))
+                .collect(),
+        });
+    }
+    Ok(readers)
+}
+
+/// The thread changed under what was about to be said.
+const MOVED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("audience_changed"),
+    "Someone else reads there now. Look again before you say it.",
+);
+
+/// How a card and a standing answer name what they are about: the thread,
+/// how its audience stood, and every source. Another audience is another
+/// line, so an answer for good is to this one alone.
+fn named(widening: &Widening) -> String {
+    let sources: Vec<_> = widening.sources.iter().map(ToString::to_string).collect();
+    let Revision(audience) = widening.audience_rev;
+    format!("aloud:{}:{audience}:{}", widening.thread, sources.join(","))
+}
+
+/// The sources a line that `named` wrote names.
+fn drawn_on(line: &str) -> Result<ScopeSet, Refusal> {
+    const UNREAD: StoreError = StoreError::Corrupt { statement: "ALOUD" };
+    let sources = line.rsplit(':').next().unwrap_or_default().split(',');
+    let sources: Result<ScopeSet, _> = sources.map(ScopeId::parse).collect();
+    Ok(sources.map_err(|_| UNREAD)?)
+}
+
+/// What a line that asks to say something aloud is named, for the card it is
+/// asked on: it asks about the audience there is, from a seat among it.
+pub(crate) fn asked(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    widening: &Widening,
+) -> Result<String, Refusal> {
+    let person = rows.athanor(athanor)?.ok_or(NOWHERE)?.person;
+    let thread = open(rows, widening.thread)?.ok_or(NOWHERE)?;
+    if rows.seat(widening.thread, person)?.is_none() {
+        return Err(NOWHERE);
+    }
+    if Revision(thread.audience_rev) != widening.audience_rev || widening.sources.is_empty() {
+        return Err(MOVED);
+    }
+    Ok(named(widening))
+}
+
+/// Where a line would speak, and how its audience stood when it asked.
+pub(crate) fn audience(kind: &LineKind) -> Option<(SharedThreadId, u64)> {
+    match kind {
+        LineKind::Aloud { widening } => Some((widening.thread, widening.audience_rev.0)),
+        LineKind::Http { .. }
+        | LineKind::Credential { .. }
+        | LineKind::Storage { .. }
+        | LineKind::Secret { .. }
+        | LineKind::Ask { .. }
+        | LineKind::Tool { .. } => None,
+    }
+}
+
+/// `line` with what the home itself knows of what it would say aloud, before
+/// whatever its asker shows of the words: where, who reads there, and what
+/// was drawn on that some of them could not have read. Any other line is as
+/// it was.
+pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal> {
+    let LineKind::Aloud { widening } = &line.kind else {
+        return Ok(line);
+    };
+    // Whoever sits in a thread names it.
+    let place = |label: &str, thread: SharedThreadId| {
+        let title = rows.thread(thread)?.map(|thread| thread.title);
+        Ok::<_, Refusal>(Fact {
+            label: label.to_owned(),
+            untrusted: title.is_some(),
+            value: title.unwrap_or_else(|| "A thread that is gone".to_owned()),
+        })
+    };
+    let mut facts = vec![place("In", widening.thread)?];
+    let mut readers = Vec::new();
+    for seat in rows.seats(widening.thread)? {
+        readers.extend(rows.person(seat.person)?.map(|person| person.account));
+    }
+    facts.extend(listed("Read by", &readers));
+    for scope in widening.sources.iter() {
+        facts.push(match scope {
+            ScopeId::Shared(thread) => place("Draws on", *thread)?,
+            ScopeId::Athanor(athanor) => Fact {
+                label: "Draws on".to_owned(),
+                value: rows
+                    .athanor(*athanor)?
+                    .map_or_else(|| "An athanor that is gone".to_owned(), |it| it.name),
+                untrusted: false,
+            },
+        });
+    }
+    facts.append(&mut line.facts);
+    line.facts = facts;
+    Ok(line)
+}
+
+/// `items` as facts of one label, as many to each as one holds.
+fn listed(label: &str, items: &[String]) -> Vec<Fact> {
+    let mut facts: Vec<Fact> = Vec::new();
+    for item in items {
+        match facts.last_mut() {
+            Some(last)
+                if last.value.chars().count() + 2 + item.chars().count() <= MAX_VALUE_CHARS =>
+            {
+                last.value.push_str(", ");
+                last.value.push_str(item);
+            }
+            _ => facts.push(Fact {
+                label: label.to_owned(),
+                value: item.clone(),
+                untrusted: false,
+            }),
+        }
+    }
+    facts
 }

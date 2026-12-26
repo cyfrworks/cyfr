@@ -11,14 +11,14 @@ use arca::{Lane, ScopedRead};
 use prima::op::{Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass};
 use prima::task::{BoxFuture, Token};
 use prima::{
-    Catalog, Class, GateRejection, Generation, OpDecl, OpName, Operation, PersonId, Plane, Reason,
-    Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId, Stream, ThreadRef, TurnId,
+    Catalog, Class, Generation, OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId,
+    ScopeId, ScopeSet, SharedThreadId, Stage, StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::ops::{SystemCards, VaultPut};
 use sanctum::testing::{self, AllowGate, Decisions, Fences, Parts, Rights, Signatures, people};
 use sanctum::{
-    Admitted, CallKey, Caller, Event, Grant, Items, RawCall, RawSubject, Repeat, RunClaim, Sanctum,
-    Source, Subscription, TurnClaim, unrepeatable,
+    Admitted, CallKey, Caller, Event, Grant, Items, Outcome, RawCall, RawSubject, Repeat, RunClaim,
+    Sanctum, Source, Subscription, TurnClaim, unrepeatable,
 };
 use serde_json::json;
 use serde_json::value::{RawValue, to_raw_value};
@@ -120,12 +120,7 @@ impl Notes {
         }
     }
 
-    async fn note(
-        &self,
-        sanctum: &Sanctum,
-        caller: &Caller,
-        call: RawCall,
-    ) -> Result<Box<RawValue>, GateRejection> {
+    async fn note(&self, sanctum: &Sanctum, caller: &Caller, call: RawCall) -> Outcome {
         let (first, again) = (self.first(), self.again());
         sanctum
             .gate()
@@ -145,7 +140,7 @@ fn keyed(key: &str, said: &str) -> RawCall {
     }
 }
 
-fn why(answered: Result<Box<RawValue>, GateRejection>) -> (Class, String, Stage) {
+fn why(answered: Outcome) -> (Class, String, Stage) {
     let why = answered.map(drop).unwrap_err();
     assert_eq!(why.card(), None);
     let refusal = why.refusal();
@@ -205,6 +200,58 @@ async fn a_call_made_again_is_answered_what_it_was_and_does_nothing() {
     let refused = admitted.map(drop).unwrap_err();
     assert_eq!(refused.refusal().reason.as_str(), "already_answered");
     assert_eq!(notes.all().len(), 2);
+}
+
+#[tokio::test]
+async fn an_answer_names_whose_rows_it_was_read_from() {
+    let (sanctum, notes) = (home(AllowGate::default()), Notes::default());
+    let [whose, another, _] = people().seated;
+    let (me, own) = (
+        testing::person(whose),
+        ScopeId::Athanor(testing::athanor_of(whose)),
+    );
+    // A call that reached its caller's own rows read those, made the first
+    // time or again.
+    for _ in 0..2 {
+        let answered = notes.note(&sanctum, &me, keyed("k1", "one")).await;
+        assert_eq!(answered.unwrap().read, ScopeSet::from_iter([own]));
+    }
+    // What its owner drew on besides is read with them.
+    let lent = ScopeId::Athanor(testing::athanor_of(another));
+    let first = |call: Admitted<Safe>| -> Answer {
+        call.drew_on(lent);
+        Box::pin(async { Ok(0) })
+    };
+    let answered = sanctum
+        .gate()
+        .answer::<Safe>(&me, text("two"), first, unrepeatable);
+    let read = answered.await.unwrap().read;
+    assert_eq!(read, ScopeSet::from_iter([own, lent]));
+}
+
+/// Whoever is told an answer a second time has read what the first read.
+#[tokio::test]
+async fn a_repeat_names_every_scope_its_first_was_read_from() {
+    let (sanctum, notes) = (home(AllowGate::default()), Notes::default());
+    let [whose, another, _] = people().seated;
+    let (me, lent) = (
+        testing::person(whose),
+        ScopeId::Athanor(testing::athanor_of(another)),
+    );
+    let mut read = Vec::new();
+    for _ in 0..3 {
+        let writes = notes.first();
+        let first = |call: Admitted<Note>| {
+            call.drew_on(lent);
+            writes(call)
+        };
+        let gate = sanctum.gate();
+        let answered = gate.answer::<Note>(&me, keyed("k1", "one"), first, notes.again());
+        read.push(answered.await.unwrap().read);
+    }
+    let own = ScopeId::Athanor(testing::athanor_of(whose));
+    assert_eq!(read, vec![ScopeSet::from_iter([own, lent]); 3]);
+    assert_eq!(notes.all().len(), 1);
 }
 
 #[tokio::test]
@@ -749,4 +796,87 @@ async fn what_is_left_to_send_when_a_session_ends_is_not_sent() {
     assert!(open.items.next().await.is_some());
     clock.advance_ms(1);
     assert!(open.items.next().await.is_none());
+}
+
+/// A test's gate has a definition be given what it names, and hands out leave
+/// for a server's requests and a session's environment as a home's does, each
+/// bound to what it is for.
+#[tokio::test]
+async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
+    use prima::EntryId;
+    use prima::dest::Method;
+    use prima::digest::Digest;
+    use prima::teller::SessionOwner;
+    use sanctum::Reader;
+    use sanctum::cards::{Defined, Definition, EntryField, Program, ToolServer};
+    use sanctum::ops::ChannelPair;
+    use sanctum::testing::Admittance;
+
+    let me = people().seated[0];
+    let args = serde_json::from_value(super::pair()).unwrap();
+    let admitted = AllowGate::admit::<ChannelPair>(&testing::person(me), &args).await;
+    let Admittance { sanctum, call } = admitted;
+    let line = Digest::of(b"a request");
+    let server = ToolServer {
+        name: "docs".to_owned(),
+        definition: Digest::of(b"docs"),
+        url: "https://mcp.example/mcp".to_owned(),
+        entry: EntryId::mint(1, [3; 10]),
+    };
+    let held = |n: u8, field: &str| EntryField {
+        entry: EntryId::mint(1, [n; 10]),
+        field: field.to_owned(),
+    };
+    let program = Program {
+        name: "coder".to_owned(),
+        server: "srv_1".to_owned(),
+        definition: Digest::of(b"coder"),
+        environment: vec![held(5, "token"), held(4, "api_key")],
+    };
+    let to = SessionOwner {
+        athanor: testing::athanor_of(me),
+        server: "srv_1".to_owned(),
+        generation: 1,
+        epoch: 1,
+        boot: "boot".to_owned(),
+    };
+    let (cards, session, attached) = (sanctum.cards(), to.clone(), server.entry);
+    let given = sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = call.enter(tx)?;
+        for definition in [
+            Definition::ToolServer(server.clone()),
+            Definition::Program(program.clone()),
+        ] {
+            let signed = call.consume_confirmation(tx)?;
+            cards.define(tx, &call, signed, &definition)?;
+        }
+        let request = cards.tool_server(tx, &grant, &server, Method::Post, line)?;
+        let shown = cards.program_session(tx, &grant, &program, &session)?;
+        cards.undefine(tx, &grant, Defined::ToolServer("docs"))?;
+        cards.undefine(tx, &grant, Defined::Program("srv_1"))?;
+        // Who administers the home is the one of `people()` who does.
+        assert!(!call.administers(tx)?);
+        Ok::<_, Refusal>((request, shown))
+    });
+    let (request, shown) = given.await.unwrap();
+    assert_eq!(request.line(), line);
+    let reader = || Reader::Session(to.clone());
+    assert_eq!(testing::lets(request, reader()), (Some(attached), None));
+    let shown: Vec<_> = shown
+        .into_iter()
+        .map(|leave| testing::lets(leave, reader()))
+        .collect();
+    let expected = [(5, "token"), (4, "api_key")].map(|(n, field)| {
+        let shown = (EntryId::mint(1, [n; 10]), 1, field.to_owned());
+        (None, Some(shown))
+    });
+    assert_eq!(shown, expected);
+
+    let caller = testing::person(people().administrator);
+    let args = serde_json::from_value(super::pair()).unwrap();
+    let admitted = AllowGate::admit::<ChannelPair>(&caller, &args).await;
+    let call = admitted.call;
+    let asked = admitted.sanctum.store();
+    let asked = asked.read(move |tx| call.administers(tx));
+    assert_eq!(asked.await, Ok(true));
 }

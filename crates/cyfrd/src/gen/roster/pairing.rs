@@ -47,10 +47,41 @@ pub(super) mod pairing {
                     }
                 },
             );
+        table
+            .keyed::<
+                ::sanctum::ops::PairingSettle,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.settle(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.settle_repeat(call).await })
+                    }
+                },
+            );
+        table
+            .operation::<
+                ::sanctum::ops::PairingWaiting,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.waiting(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::PairingReadmit>().await;
         held.operation::<::sanctum::ops::PairingRemove>().await;
+        held.operation::<::sanctum::ops::PairingSettle>().await;
+        held.operation::<::sanctum::ops::PairingWaiting>().await;
     }
 }

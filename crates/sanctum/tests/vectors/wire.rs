@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `device.json`.
+
+use std::collections::BTreeSet;
+
+use prima::Secret;
+use prima::identity::Key;
+use prima::identity::sign_in::{DeviceAnswer, Purpose};
+use prima::json::Value;
+use prima::testkit::{integer, text, vectors};
+
+use super::{Json, Said, key, refusal, said, value};
+use crate::device::Signer as _;
+use crate::device::wire::{
+    Admission, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
+    MAX_ARGS_BYTES, PROTOCOL, Unread,
+};
+
+/// Reads what `sender` sent, and answers its type and what it writes back to.
+fn read(sender: &Json, message: &Value) -> Result<(&'static str, Value), Unread> {
+    match text(sender) {
+        "glass" => FromDevice::read(message).map(|read| {
+            let shown = |code: &Secret<String>| code.expose_secret().clone();
+            (read.kind(), read.to_json(&shown))
+        }),
+        "home" => FromHome::read(message).map(|read| (read.kind(), read.to_json())),
+        other => panic!("{other}"),
+    }
+}
+
+/// The message of its type, the first there is.
+fn first(kind: &str) -> Value {
+    let cases = vectors("device").cases("messages").iter();
+    let mut of = cases.filter(|case| case["message"]["type"] == kind);
+    value(&of.next().unwrap()["message"])
+}
+
+#[test]
+fn the_protocol_its_types_and_its_closes() {
+    let vectors = vectors("device");
+    vectors.assert_sections(
+        &[
+            "protocol",
+            "types",
+            "continuous_fields",
+            "close_codes",
+            "keys",
+            "messages",
+            "refusals",
+        ],
+        &[],
+    );
+    assert_eq!(vectors.section("protocol"), PROTOCOL);
+    let types = vectors.section("types");
+    assert_eq!(types.as_object().unwrap().len(), 2);
+    assert_eq!(types["glass"], Json::from(DEVICE_TYPES.to_vec()));
+    assert_eq!(types["home"], Json::from(HOME_TYPES.to_vec()));
+    assert_eq!(vectors.texts("continuous_fields"), CONTINUOUS_FIELDS);
+
+    let closes = vectors.cases("close_codes");
+    assert_eq!(closes.len(), 6);
+    let named: Vec<(&str, u64)> = closes
+        .iter()
+        .map(|case| {
+            // What the device does after it, `glass`, is the device's to do.
+            assert_eq!(case.as_object().unwrap().len(), 3);
+            (text(&case["name"]), integer(&case["code"]))
+        })
+        .collect();
+    assert_eq!(
+        Close::ALL.map(|it| (it.name(), u64::from(it.code()))),
+        *named
+    );
+    let codes: BTreeSet<u16> = Close::ALL.map(Close::code).into();
+    assert_eq!(codes.len(), 6);
+}
+
+#[test]
+fn a_message_reads_and_writes_back_to_itself() {
+    let vectors = vectors("device");
+    let cases = vectors.cases("messages");
+    assert_eq!(cases.len(), 27);
+    let mut seen = BTreeSet::new();
+    for case in cases {
+        let message = value(&case["message"]);
+        let read = read(&case["sender"], &message);
+        let (kind, written) = read.unwrap_or_else(|why| panic!("{}: {why:?}", case["name"]));
+        assert_eq!(kind, text(&case["message"]["type"]), "{}", case["name"]);
+        assert_eq!(written, message, "{}", case["name"]);
+        seen.insert(kind);
+    }
+    let all: BTreeSet<&str> = DEVICE_TYPES.into_iter().chain(HOME_TYPES).collect();
+    assert_eq!(seen, all);
+}
+
+#[test]
+fn what_is_no_message_of_its_sender_is_refused() {
+    let vectors = vectors("device");
+    let cases = vectors.cases("refusals");
+    assert_eq!(cases.len(), 53);
+    let mut filled = 0;
+    for case in cases {
+        let (sender, message) = match case.get("args_filler_length") {
+            None => (case["sender"].clone(), value(&case["message"])),
+            Some(length) => {
+                filled += 1;
+                let length = usize::try_from(integer(length)).unwrap();
+                ("glass".into(), with_args("a".repeat(length)))
+            }
+        };
+        let why = read(&sender, &message).map(drop).unwrap_err();
+        let came: Said = match &why {
+            Unread::Invalid(why) => said(why),
+            // Each of these names the message's own type.
+            Unread::UnknownType(kind) => {
+                assert_eq!(case["message"]["type"], kind.as_str());
+                (why.name().to_owned(), None)
+            }
+            Unread::WrongSender(kind) => {
+                assert_eq!(case["message"]["type"], *kind);
+                (why.name().to_owned(), None)
+            }
+            Unread::ContinuousPayload => (why.name().to_owned(), None),
+        };
+        assert_eq!(came, refusal(case), "{}", case["name"]);
+    }
+    assert_eq!(filled, 1);
+}
+
+/// The valid intent, with these arguments.
+fn with_args(blob: String) -> Value {
+    let Value::Object(mut intent) = first("intent") else {
+        panic!("an intent is an object");
+    };
+    let args = prima::json::object([("blob", Value::Text(blob))]);
+    intent.insert("args".to_owned(), args);
+    Value::Object(intent)
+}
+
+#[test]
+fn an_intents_arguments_end_at_their_most() {
+    let around = r#"{"blob":""}"#.len();
+    let most = "a".repeat(MAX_ARGS_BYTES - around);
+    assert!(FromDevice::read(&with_args(most.clone())).is_ok());
+    let why = FromDevice::read(&with_args(most + "a")).unwrap_err();
+    assert_eq!(why.name(), "too_large");
+}
+
+#[test]
+fn every_continuous_field_is_refused_in_an_intent() {
+    for field in CONTINUOUS_FIELDS {
+        let Value::Object(mut intent) = first("intent") else {
+            panic!("an intent is an object");
+        };
+        intent.insert(field.to_owned(), Value::Null);
+        let why = FromDevice::read(&Value::Object(intent)).unwrap_err();
+        assert_eq!(why, Unread::ContinuousPayload, "{field}");
+    }
+}
+
+#[test]
+fn an_admission_says_no_code_of_itself() {
+    let vectors = vectors("device");
+    let hellos = vectors.cases("messages").iter();
+    let hellos = hellos.filter(|case| case["message"]["type"] == "hello");
+    let mut brought = Vec::new();
+    for case in hellos {
+        let read = FromDevice::read(&value(&case["message"])).unwrap();
+        let shown = format!("{read:?}");
+        let FromDevice::Hello(hello) = read else {
+            panic!("{read:?}");
+        };
+        let given = &case["message"]["admission"];
+        let (name, code) = match &hello.admission {
+            Some(Admission::Setup(code)) => ("setup", code),
+            Some(Admission::Invitation(code)) => ("invitation", code),
+            None => {
+                assert!(given.is_null());
+                brought.push("none");
+                continue;
+            }
+        };
+        assert_eq!(code.expose_secret(), text(&given[name]));
+        assert!(!shown.contains(text(&given[name])), "{shown}");
+        brought.push(name);
+    }
+    assert_eq!(brought, ["setup", "invitation", "none"]);
+}
+
+#[test]
+fn a_first_connection_is_one_devices() {
+    let vectors = vectors("device");
+    assert_eq!(vectors.section("keys").as_object().unwrap().len(), 1);
+    let device = key(&vectors.section("keys")["device_1"]);
+    let public = device.verifying_key().to_bytes();
+    let kid = Key::Device { public }.kid();
+
+    let Ok(FromDevice::Hello(hello)) = FromDevice::read(&first("hello")) else {
+        panic!("a hello");
+    };
+    let Ok(FromHome::SignInRequest(request)) = FromHome::read(&first("sign_in_request")) else {
+        panic!("a request");
+    };
+    let Ok(FromDevice::SignInAnswer(answer)) = FromDevice::read(&first("sign_in_answer")) else {
+        panic!("an answer");
+    };
+    assert_eq!(hello.kid, kid);
+    assert_eq!(request.purpose, Purpose::SignIn);
+    // The request is sign_in.json's own.
+    let requests = prima::testkit::vectors("sign_in").section("requests");
+    assert_eq!(request.to_json(), value(&requests["sign_in"]["request"]));
+    let signed = DeviceAnswer {
+        challenge: request.challenge,
+        kid,
+        signature: device.sign(request.digest().as_bytes()),
+    };
+    assert_eq!(*answer, signed);
+
+    let Ok(FromHome::Admitted {
+        client_id,
+        certificate,
+        standing,
+    }) = FromHome::read(&first("admitted"))
+    else {
+        panic!("an admission");
+    };
+    // The certificate is device_cert.json's own.
+    let issued = prima::testkit::vectors("device_cert").section("certificates");
+    assert_eq!(
+        certificate.to_json(),
+        value(&issued["issued"]["certificate"])
+    );
+    let terms = certificate.terms();
+    assert_eq!((terms.kid, terms.identifier), (kid, hello.identifier));
+    assert_eq!(client_id, terms.client_id);
+    assert_eq!(standing.client_id, terms.client_id);
+    assert_eq!(standing.athanor, terms.athanor);
+    assert_eq!(standing.expires_at, terms.expires_at);
+    assert_eq!(
+        FromHome::read(&first("standing")),
+        Ok(FromHome::Standing(standing))
+    );
+}

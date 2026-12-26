@@ -4,13 +4,15 @@
 //! The records Sanctum owes the other domains, beside `ATHANOR_MADE` and
 //! `CARD_SETTLED`: each by its kind and what it says.
 //!
-//! A home is built only of records somebody consumes, so a kind joins
-//! `DOMAIN` with the commit that owes it. Everything else Sanctum changes
-//! rises as a signal: nobody owes a reaction to it.
+//! `DOMAIN` lists every kind. Everything else Sanctum changes rises as a
+//! signal: nobody owes a reaction to it.
 
-use arca::RecordKind;
-use prima::{PersonId, SharedThreadId, StandingId};
+use arca::{OutboxRecord, RecordKind, StoreError};
+use prima::{AthanorId, PersonId, Revision, SharedThreadId, StandingId};
 use serde::{Deserialize, Serialize};
+
+use crate::rows::Kept;
+use crate::tables::RowsMut;
 
 /// Owed when an archived athanor is to be erased, in its own scope. Every
 /// domain deletes what it keeps there, and Sanctum the athanor last.
@@ -21,10 +23,12 @@ pub const ATHANOR_PURGING: RecordKind = RecordKind::new("sanctum.athanor.purging
 pub const SHARED_THREAD_PURGING: RecordKind = RecordKind::new("sanctum.shared_thread.purging");
 
 /// Owed when a person's own place in the home, or one of the standings
-/// that act for them, is suspended, given back or revoked.
+/// that act for them, is suspended, given back or revoked, in the scope of
+/// their athanor. One that takes the place away finds the athanor shut.
 pub const STANDING_CHANGED: RecordKind = RecordKind::new("sanctum.standing.changed");
 
-/// Owed when a seat in a shared thread is given or taken away.
+/// Owed when a seat in a shared thread is given or taken away, in the
+/// thread's scope.
 pub const SEAT_CHANGED: RecordKind = RecordKind::new("sanctum.seat.changed");
 
 /// What became of a right to act.
@@ -53,4 +57,37 @@ pub struct SeatChanged {
     pub person: PersonId,
     /// Whether they sit there now.
     pub seated: bool,
+}
+
+/// Owes the record that a right to act changed, in the commit that changes
+/// it and in the scope of its person's `athanor`. `rev` is the revision of the
+/// row that says so, the standing's own or its person's: each change is one
+/// record.
+pub(crate) fn standing_changed(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    changed: StandingChanged,
+    rev: u64,
+) -> Kept<()> {
+    let source = changed.standing.map(|standing| standing.to_string());
+    let record = OutboxRecord {
+        kind: STANDING_CHANGED,
+        source_id: source.unwrap_or_else(|| changed.person.to_string()),
+        source_revision: Revision(rev),
+        payload: serde_json::to_value(changed).map_err(|_| StoreError::Internal)?,
+    };
+    rows.emit(athanor, record)
+}
+
+/// Owes the record that a seat was given or taken away, in the commit that
+/// does it and in the scope of its thread. `rev` is the thread's revision with
+/// that seat changed: each change is one record.
+pub(crate) fn seat_changed(rows: &RowsMut<'_, '_>, changed: SeatChanged, rev: u64) -> Kept<()> {
+    let record = OutboxRecord {
+        kind: SEAT_CHANGED,
+        source_id: changed.thread.to_string(),
+        source_revision: Revision(rev),
+        payload: serde_json::to_value(changed).map_err(|_| StoreError::Internal)?,
+    };
+    rows.emit_shared(changed.thread, record)
 }

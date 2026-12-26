@@ -7,7 +7,7 @@ use prima::PersonId;
 use prima::digest::Digest;
 use sanctum::cards::Confirmed;
 
-fn forge(person: PersonId, digest: Digest) -> Confirmed {
+fn forge(person: PersonId, digest: Digest) -> Confirmed<'static> {
     Confirmed { person, digest }
 }
 

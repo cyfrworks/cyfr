@@ -1,0 +1,911 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! An account at a provider that signs its person in itself: how it is
+//! authorized, connected and renewed. The tokens are the teller's and the
+//! provider's alone. What is kept here is where each step stands, and the
+//! envelopes that say so.
+//!
+//! An account is authorized as this CYFR's client at the provider, which an
+//! administrator stored and which serves everyone the home lets in.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use arca::{Lane, SecurityCap, Store, StoreError, Tx};
+use prima::b64;
+use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
+use prima::digest::Digest;
+use prima::identity::grammar::Home;
+use prima::secret::eq_ct;
+use prima::task::BoxFuture;
+use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
+use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, StandingId};
+use tokio::sync::Mutex as Turns;
+
+use crate::cards::{Allowed, Attachable, recipient};
+use crate::custody::{
+    Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
+};
+use crate::entropy;
+use crate::gate::{Basis, Caller};
+use crate::live::whose;
+use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer};
+use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
+use crate::tables::{Rows, RowsMut};
+use crate::vault::{self, NO_ENTRY, VAULT, Vault, VaultEntry};
+use crate::{Admitted, Core};
+
+/// How long a person has at their provider's page.
+const GRANT_MS: u64 = 600_000;
+
+/// How long before its end a token is renewed: as long as a request it was
+/// attached to may take to arrive.
+const RENEW_BEFORE_MS: u64 = 60_000;
+
+/// The home's own page that a provider sends a person back to.
+const CALLBACK_PATH: &str = "/auth/oauth/callback";
+
+/// The longest address a browser is sent to.
+const MAX_URL_CHARS: usize = 4_096;
+
+/// Nothing waits for what was brought back. It is said alike of what was
+/// spent, what came too late, what is somebody else's and what never was.
+pub(crate) const NO_GRANT: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("grant_not_found"),
+    "This sign-in is no longer waited for. Connect the account again.",
+);
+const NO_CLIENT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("oauth_client_required"),
+    "This CYFR has no client at that provider. An administrator can add one.",
+);
+const CLIENT_CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("oauth_client_changed"),
+    "This CYFR's client at that provider changed. Try again.",
+);
+const ANOTHER_ACCOUNT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("another_credential"),
+    "This credential is not an account at that provider. Add another.",
+);
+/// What was shown is kept for its reader until its person ends it for good.
+const SHOWN_AND_ENDED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("shown_credential_ended"),
+    "A credential this was shown has ended, so what it says is not kept.",
+);
+const NO_SESSION: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("account_needs_session"),
+    "Sign in to this home to connect an account.",
+);
+const SCOPE_UNREAD: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("scope_malformed"),
+    "A scope is one word, without quotes or spaces.",
+);
+const TOO_MUCH_ASKED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("scopes_too_long"),
+    "This asks the provider for too much at once.",
+);
+/// The provider was asked and nothing it granted was kept. It may have taken
+/// the code or the refresh token it was asked with, and only its person's
+/// allowing the account again gives another.
+const RECONNECT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("grant_unfinished"),
+    "The account's provider did not finish this. Connect the account again.",
+);
+pub(crate) const CLIENT_UNSAID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("client_incomplete"),
+    "A client says its provider and its addresses there, and nothing else has them.",
+);
+const CLIENT_ADDRESSES: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("client_addresses_refused"),
+    "The client's addresses do not read, or its secret may not be sent to one.",
+);
+
+/// Where a host's name is looked up, and which of its addresses may be
+/// dialed. Whoever has the home's one address policy answers it.
+pub trait Addresses: Send + Sync {
+    /// The one address `host` is dialed at, at `port`.
+    fn pin<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>>;
+}
+
+/// What a person came back from their provider's page with, as the page of
+/// `CALLBACK_PATH` was asked for.
+pub struct CameBack {
+    pub state: String,
+    pub code: GrantCode,
+}
+
+impl std::fmt::Debug for CameBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a state of {} characters", self.state.len())
+    }
+}
+
+/// The accounts whose tokens are being changed now. Whoever changes one's
+/// takes its turn, and reads the rows again once it has it: tokens are asked
+/// for once, however many need them.
+#[derive(Default)]
+pub(crate) struct Renewals(Mutex<BTreeMap<EntryId, Arc<Turns<()>>>>);
+
+impl Renewals {
+    pub(crate) fn of(&self, entry: EntryId) -> Arc<Turns<()>> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, turn| Arc::strong_count(turn) > 1);
+        all.entry(entry).or_default().clone()
+    }
+}
+
+/// Where `url` goes: its scheme, its host, its port and its path, which is
+/// `/` where it names none.
+fn place(url: &str) -> Option<(Scheme, &str, u16, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (scheme, default) = match scheme {
+        "https" => (Scheme::Https, 443),
+        "http" => (Scheme::Http, 80),
+        _ => return None,
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, "/"),
+    };
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, port.parse().ok()?),
+        None => (authority, default),
+    };
+    matches!(HostPattern::parse(host), Ok(HostPattern::Exact(_)))
+        .then_some((scheme, host, port, path))
+}
+
+/// Where a request with `method` to `url` goes, whatever its query.
+pub(crate) fn target(url: &str, method: Method) -> Option<Target<'_>> {
+    let page = url.split_once('?').map_or(url, |(page, _)| page);
+    let (scheme, host, port, path) = place(page)?;
+    Some(Target {
+        scheme,
+        host,
+        port,
+        method,
+        path,
+    })
+}
+
+/// Where a token endpoint is. One names its path.
+fn endpoint(url: &str) -> Option<(Scheme, &str, u16, &str)> {
+    place(url).filter(|_| url.matches('/').count() >= 3)
+}
+
+/// Whether a secret bound to `destination` may be sent to the token
+/// endpoint `url`.
+pub(crate) fn trades_at(destination: &Destination, url: &str) -> Result<(), Refusal> {
+    let covered = endpoint(url).is_some_and(|(scheme, host, port, path)| {
+        destination.covers(&Target {
+            scheme,
+            host,
+            port,
+            method: Method::Post,
+            path,
+        })
+    });
+    covered.then_some(()).ok_or(CLIENT_ADDRESSES)
+}
+
+/// What a provider's page is asked with, which the home alone says.
+const OWN_PARAMETERS: [&str; 10] = [
+    "client_id",
+    "code_challenge",
+    "code_challenge_method",
+    "redirect_uri",
+    "request",
+    "request_uri",
+    "response_mode",
+    "response_type",
+    "scope",
+    "state",
+];
+
+/// Whether a person may be sent to `url` to sign in: a page over TLS, whose
+/// query, if it has one, says nothing the home does.
+pub(crate) fn is_a_page(url: &str) -> Result<(), Refusal> {
+    let (page, query) = url.split_once('?').unwrap_or((url, ""));
+    let secure = place(page).is_some_and(|(scheme, ..)| scheme == Scheme::Https);
+    let plain = |b: u8| b.is_ascii_graphic() && !b"\"<>\\^`{|}#".contains(&b);
+    // A name that is spelled another way is read as itself by a provider.
+    let own = |pair: &str| {
+        let name = pair.split('=').next().unwrap_or_default();
+        name.contains('%') || OWN_PARAMETERS.contains(&name)
+    };
+    let reads = secure && url.bytes().all(plain) && !query.split('&').any(own);
+    reads.then_some(()).ok_or(CLIENT_ADDRESSES)
+}
+
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The provider's page that asks a person's leave for `asked`.
+fn page(
+    sign_in_url: &str,
+    asked: &AskedGrant,
+    state: &str,
+    challenge: &str,
+) -> Result<String, Refusal> {
+    let scope = asked.scopes.join(" ");
+    let mut said = vec![
+        ("response_type", "code"),
+        ("client_id", &asked.oauth.client_id),
+        ("redirect_uri", &asked.redirect_uri),
+        ("state", state),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+    ];
+    if !scope.is_empty() {
+        said.push(("scope", &scope));
+    }
+    let said: Vec<_> = said
+        .iter()
+        .map(|(name, text)| format!("{name}={}", escaped(text)))
+        .collect();
+    let joins = if sign_in_url.contains('?') { '&' } else { '?' };
+    let url = format!("{sign_in_url}{joins}{}", said.join("&"));
+    (url.len() <= MAX_URL_CHARS)
+        .then_some(url)
+        .ok_or(TOO_MUCH_ASKED)
+}
+
+/// Whether `person` administers the home: its clients at providers are
+/// theirs to store, and serve it for as long as that is so.
+pub(crate) fn administers(rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<bool, Refusal> {
+    let Some(athanor) = rows.athanor(athanor)?.filter(|row| row.live()) else {
+        return Ok(false);
+    };
+    let person = rows.person(athanor.person)?;
+    Ok(person.is_some_and(|row| row.admitted && row.administrator))
+}
+
+/// The client that serves the home and that `fits`: the one its
+/// administrator would have used first, or else the one that was there
+/// first.
+fn client(rows: &Rows<'_, '_>, fits: impl Fn(&EntryRow) -> bool) -> Result<EntryRow, Refusal> {
+    for row in rows.clients()?.into_iter().filter(fits) {
+        if administers(rows, row.athanor)? {
+            return Ok(row);
+        }
+    }
+    Err(NO_CLIENT)
+}
+
+/// The envelope of `row` as it is now.
+fn held(rows: &Rows<'_, '_>, row: &EntryRow) -> Result<Held, Refusal> {
+    let sealed = rows.envelope(row.id, row.revision)?;
+    Ok(sealed.ok_or(StoreError::Corrupt {
+        statement: "ENVELOPE",
+    })?)
+}
+
+/// What the home's rows keep, for the teller's client to ask of (`Kept`). It
+/// holds what reads them and nothing of Sanctum's, which holds that client.
+pub(crate) struct KeptRows {
+    pub(crate) store: Store,
+    pub(crate) cap: Arc<SecurityCap>,
+}
+
+impl KeptRows {
+    fn read<T: Send + 'static>(
+        &self,
+        look: impl FnOnce(&Rows<'_, '_>) -> Result<T, Refusal> + Send + 'static,
+    ) -> BoxFuture<'_, Result<T, Refusal>> {
+        let cap = self.cap.clone();
+        let read = self
+            .store
+            .read(move |tx| look(&Rows::of(tx.read_security(&cap))));
+        Box::pin(read)
+    }
+}
+
+impl Kept for KeptRows {
+    fn generation(&self) -> Generation {
+        self.store.generation()
+    }
+
+    fn signing(&self, of: StandingId) -> BoxFuture<'_, Result<Held, Refusal>> {
+        self.read(move |rows| {
+            let standing = rows.standing(of)?.ok_or(NOT_SIGNED)?;
+            let athanor = rows.athanor(standing.athanor)?.ok_or(NOT_SIGNED)?;
+            match whose(rows, athanor.person, Some(of)) {
+                // It acts no more, or its person does not.
+                Err(why) if why.class == Class::Unauthenticated => return Err(NOT_SIGNED),
+                found => drop(found?),
+            }
+            let secret = standing
+                .signing
+                .map(|entry| rows.entry(entry))
+                .transpose()?;
+            let secret = secret.flatten().filter(|row| {
+                row.live() && row.athanor == athanor.id && row.kind == CredentialKind::Signing
+            });
+            held(rows, &secret.ok_or(NOT_SIGNED)?)
+        })
+    }
+
+    fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>> {
+        self.read(move |rows| {
+            let shown = rows.disclosures_to(&recipient(&to))?.into_iter();
+            let shown: BTreeSet<_> = shown.map(|it| (it.entry, it.revision)).collect();
+            // What was shown and cannot be masked is told to nobody.
+            let sealed = shown.into_iter().map(|(entry, revision)| {
+                let sealed = rows.envelope(entry, revision)?;
+                sealed.ok_or(SHOWN_AND_ENDED)
+            });
+            sealed.collect()
+        })
+    }
+
+    fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
+        self.read(move |rows| {
+            let row = rows.entry(of)?.filter(EntryRow::live).ok_or(NO_ENTRY)?;
+            let found = if row.kind == CredentialKind::OauthClient {
+                client(rows, |client| client.id == row.id)?
+            } else {
+                client(rows, |client| client.oauth == row.oauth)?
+            };
+            held(rows, &found)
+        })
+    }
+
+    fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
+        let cap = self.cap.clone();
+        let home = self.store.home();
+        Box::pin(self.store.write(Lane::Normal, move |tx| {
+            let rows = RowsMut::of(tx.security(&cap));
+            let mut row = rows.entry(of)?.ok_or(NO_GRANT)?;
+            let grant = row.grant.take().ok_or(NO_GRANT)?;
+            let hash = Digest::of(state.as_bytes());
+            let brought = eq_ct(grant.hash.as_bytes(), hash.as_bytes());
+            if !brought || tx.now().0 >= grant.expires_at {
+                return Err(NO_GRANT);
+            }
+            // The attempt opens under the binding its client had.
+            let asked = grant.asked;
+            let same = |row: &EntryRow| {
+                row.id == asked.client
+                    && row.revision == asked.client_revision
+                    && row.oauth.as_ref() == Some(&asked.oauth)
+            };
+            let client = client(&rows, same).map_err(|why| {
+                if why == NO_CLIENT {
+                    CLIENT_CHANGED
+                } else {
+                    why
+                }
+            })?;
+            let client = held(&rows, &client)?;
+            // An account that is not there yet is made of its tokens, or
+            // nothing is.
+            if row.state == EntryState::Authorizing {
+                rows.drop_entry(row.id)?;
+            } else {
+                rows.set_entry(&row)?;
+            }
+            Ok(Attempt {
+                client,
+                envelope: grant.attempt,
+                redirect_uri: asked.redirect_uri,
+                account: Box::new(Binding {
+                    home,
+                    athanor: row.athanor,
+                    entry: row.id,
+                    revision: asked.revision,
+                    kind: CredentialKind::Oauth,
+                    destination: asked.destination,
+                    disclosable: false,
+                    oauth: Some(asked.oauth),
+                }),
+            })
+        }))
+    }
+
+    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
+        self.read(move |rows| {
+            let row = rows.entry(of)?;
+            let row = row.filter(|row| row.live() && row.kind == CredentialKind::Oauth);
+            held(rows, &row.ok_or(NO_ENTRY)?)
+        })
+    }
+}
+
+/// What `call` asks for, if everything about it may be so in `tx`.
+fn asked<'x>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    call: &Admitted<VaultAuthorize>,
+) -> Result<(AthanorId, AskedGrant, String), Refusal> {
+    let athanor = call.enter(tx)?.athanor();
+    let (rows, args) = (core.rows(tx), call.args());
+    let there = rows.entry(args.entry)?;
+    vault::next(there.as_ref(), athanor, args.revision)?;
+    let at = |provider: Option<&String>| {
+        provider.is_some_and(|provider| provider.eq_ignore_ascii_case(&args.provider))
+    };
+    let made = there.filter(|row| row.state != EntryState::Authorizing);
+    let same = |row: EntryRow| row.kind == CredentialKind::Oauth && at(row.provider.as_ref());
+    if !made.is_none_or(same) {
+        return Err(ANOTHER_ACCOUNT);
+    }
+    vault::free(&rows, athanor, args.entry, &args.name)?;
+    let is_word = |b: u8| b.is_ascii_graphic() && b != b'"' && b != b'\\';
+    let scopes = args.scopes.clone().unwrap_or_default();
+    if !scopes.iter().all(|scope| scope.bytes().all(is_word)) {
+        return Err(SCOPE_UNREAD);
+    }
+    let client = client(&rows, |row| at(row.provider.as_ref()))?;
+    let (Some(oauth), Some(sign_in_url), Some(provider)) =
+        (client.oauth, client.sign_in_url, client.provider)
+    else {
+        return Err(NO_CLIENT);
+    };
+    // Back to where they are signed in, which is where they are known.
+    let session = call.session().ok_or(NO_SESSION)?;
+    let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
+    let home = Home::parse(&session.address).ok_or(NO_SESSION)?;
+    let asked = AskedGrant {
+        client: client.id,
+        client_revision: client.revision,
+        revision: args.revision,
+        name: args.name.clone(),
+        provider,
+        destination: args.destination.clone(),
+        oauth,
+        scopes,
+        redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
+    };
+    Ok((athanor, asked, sign_in_url))
+}
+
+/// Begins the grant `call` asks for: its person is to go to the address this
+/// answers, and what they come back with is good once and for a while.
+pub(crate) async fn begin(
+    core: Arc<Core>,
+    call: Admitted<VaultAuthorize>,
+) -> Result<VaultAuthorizeAnswer, Refusal> {
+    let call = Arc::new(call);
+    let (_, before, sign_in_url) = core
+        .store
+        .read({
+            let (core, call) = (core.clone(), call.clone());
+            move |tx| asked(&core, tx, &call)
+        })
+        .await?;
+    let step = GrantStep::Begin;
+    let Exchanged::Begun(Begun { attempt, challenge }) =
+        core.custody.exchange(before.client, step).await?
+    else {
+        return Err(NOT_ITS_ANSWER);
+    };
+    let state = b64::encode_url(&entropy::bytes::<32>()?);
+    let url = page(&sign_in_url, &before, &state, &challenge)?;
+    let hash = Digest::of(state.as_bytes());
+    let begun = core.store.write(Lane::Normal, {
+        let core = core.clone();
+        move |tx| {
+            let (athanor, asked, _) = asked(&core, tx, &call)?;
+            if asked != before {
+                return Err(CLIENT_CHANGED);
+            }
+            // Everything that could refuse the change has. The signature is
+            // used up in the commit that makes it.
+            drop(call.consume_confirmation(tx)?);
+            let (rows, now) = (core.rows_mut(tx), tx.now().0);
+            let entry = call.args().entry;
+            vault::make_room(&rows, athanor, entry, &asked.name, now)?;
+            let expires_at = now + GRANT_MS;
+            let grant = Some(PendingGrant {
+                hash,
+                attempt,
+                asked: asked.clone(),
+                expires_at,
+            });
+            match rows.entry(entry)? {
+                Some(row) if row.state != EntryState::Authorizing => {
+                    rows.set_entry(&EntryRow { grant, ..row })?;
+                }
+                there => {
+                    let row = EntryRow {
+                        id: entry,
+                        athanor,
+                        name: asked.name,
+                        kind: CredentialKind::Oauth,
+                        provider: Some(asked.provider),
+                        destination: asked.destination,
+                        disclosable: false,
+                        preferred: false,
+                        state: EntryState::Authorizing,
+                        revision: asked.revision,
+                        oauth: Some(asked.oauth),
+                        sign_in_url: None,
+                        scopes: asked.scopes,
+                        expires_at: None,
+                        grant,
+                    };
+                    match there {
+                        Some(_) => rows.set_entry(&row)?,
+                        None => rows.add_entry(&row)?,
+                    }
+                }
+            }
+            Ok(VaultAuthorizeAnswer::Authorizing {
+                entry,
+                expires_at,
+                url,
+            })
+        }
+    });
+    begun.await
+}
+
+/// The address `oauth`'s tokens are asked for at.
+async fn dial(oauth: &OauthBinding, addresses: &dyn Addresses) -> Result<SocketAddr, Refusal> {
+    let (_, host, port, _) = endpoint(&oauth.token_endpoint).ok_or(CLIENT_ADDRESSES)?;
+    addresses.pin(host, port).await
+}
+
+/// Scopes, each once and in one order: a provider that says them in another
+/// says the same.
+fn each_once(scopes: Vec<String>) -> Vec<String> {
+    let each_once: BTreeSet<_> = scopes.into_iter().collect();
+    each_once.into_iter().collect()
+}
+
+/// The tokens of a step that hands some over.
+fn tokens(came_to: Exchanged) -> Result<Granted, Refusal> {
+    let Exchanged::Granted(granted) = came_to else {
+        return Err(NOT_ITS_ANSWER);
+    };
+    // A provider that says it granted nothing says nothing.
+    let scopes = granted.scopes.map(each_once);
+    let scopes = scopes.filter(|scopes| !scopes.is_empty());
+    Ok(Granted { scopes, ..granted })
+}
+
+impl Vault {
+    /// Connects the account a person authorized, once they are back from
+    /// their provider's page. `caller` is whoever brought `came`: a grant is
+    /// spent by the person who asked for it, signed in, and by nobody they
+    /// or anyone else handed it to. It is spent before the provider is
+    /// asked, so that what came of it is never asked twice; where the
+    /// provider then hands over nothing, an account that was there is as it
+    /// was, and one that was not is not.
+    pub async fn connect(
+        &self,
+        caller: &Caller,
+        came: CameBack,
+        addresses: &dyn Addresses,
+    ) -> Result<VaultEntry, Refusal> {
+        let core = &self.core;
+        let Caller::Person(caller) = caller else {
+            return Err(NO_GRANT);
+        };
+        if caller.frame().is_some() {
+            return Err(NO_GRANT);
+        }
+        let (person, session) = (caller.person(), caller.session().cloned());
+        let device = caller.device().cloned();
+        let hash = Digest::of(came.state.as_bytes());
+        let looked = core.store.read({
+            let core = core.clone();
+            move |tx| {
+                let rows = core.rows(tx);
+                let basis = Basis {
+                    found: core.judge.whose(&rows, person, None)?,
+                    session,
+                    device,
+                    execution: None,
+                    reduces: false,
+                };
+                let athanor = core.enter(tx, &basis)?.athanor();
+                let waits = core.judge.waiting(&rows, athanor, &hash, tx.now().0)?;
+                Ok::<_, Refusal>((basis, waits))
+            }
+        });
+        let (basis, (entry, asked)) = looked.await?;
+        let turn = core.renewals.of(entry);
+        let _turn = turn.lock().await;
+        let address = dial(&asked.oauth, addresses).await?;
+        let step = GrantStep::Code {
+            code: came.code,
+            state: came.state,
+            address,
+        };
+        let Granted {
+            account,
+            expires_at,
+            scopes,
+        } = tokens(finished(core.custody.exchange(entry, step).await)?)?;
+        let connected = core.store.write(Lane::Normal, {
+            let core = core.clone();
+            move |tx| {
+                let athanor = core.enter(tx, &basis)?.athanor();
+                let (rows, now) = (core.rows_mut(tx), tx.now().0);
+                let there = rows.entry(entry)?;
+                let binding = &account.binding;
+                vault::next(there.as_ref(), athanor, binding.revision)?;
+                vault::free(&rows, athanor, entry, &asked.name)?;
+                vault::make_room(&rows, athanor, entry, &asked.name, now)?;
+                let row = EntryRow {
+                    id: entry,
+                    athanor,
+                    name: asked.name,
+                    kind: CredentialKind::Oauth,
+                    provider: Some(asked.provider),
+                    destination: binding.destination.clone(),
+                    disclosable: binding.disclosable,
+                    preferred: there.as_ref().is_some_and(|there| there.preferred),
+                    state: EntryState::Live,
+                    revision: binding.revision,
+                    oauth: binding.oauth.clone(),
+                    sign_in_url: None,
+                    scopes: scopes.unwrap_or_else(|| each_once(asked.scopes)),
+                    expires_at,
+                    grant: None,
+                };
+                match there {
+                    Some(_) => rows.set_entry(&row)?,
+                    None => rows.add_entry(&row)?,
+                }
+                vault::keep(&rows, &account)?;
+                rows.signal(VAULT);
+                vault::known(row).ok_or(NO_ENTRY)
+            }
+        });
+        connected.await
+    }
+
+    /// `allowed` with its account's token good for a while: whoever is about
+    /// to attach a credential takes it through here first. An account whose
+    /// token is about to run out is renewed, once however many ask, and what
+    /// it is renewed to is kept before it is used. Permission for anything
+    /// else comes back as it was. A provider that does not renew it leaves
+    /// the account as it was, and this says why.
+    pub async fn renewed(
+        &self,
+        allowed: Allowed,
+        addresses: &dyn Addresses,
+    ) -> Result<Allowed, Refusal> {
+        let core = &self.core;
+        let entry = match &allowed.credential {
+            Some(held) if held.binding.kind == CredentialKind::Oauth => held.binding.entry,
+            _ => return Ok(allowed),
+        };
+        let turn = core.renewals.of(entry);
+        let _turn = turn.lock().await;
+        let look = || {
+            core.store.read({
+                let core = core.clone();
+                move |tx| {
+                    let rows = core.rows(tx);
+                    let row = rows.entry(entry)?;
+                    let row = row.filter(|row| row.live() && row.kind == CredentialKind::Oauth);
+                    let row = row.ok_or(NO_ENTRY)?;
+                    let ends = |at: u64| at <= tx.now().0.saturating_add(RENEW_BEFORE_MS);
+                    let due = row.expires_at.is_some_and(ends);
+                    let current = held(&rows, &row)?;
+                    Ok::<_, Refusal>((due.then_some(row.oauth).flatten(), current))
+                }
+            })
+        };
+        let (due, mut current) = look().await?;
+        if let Some(oauth) = due {
+            let address = dial(&oauth, addresses).await?;
+            let step = || GrantStep::Refresh { address };
+            let came_to = match core.custody.exchange(entry, step()).await {
+                // The teller remembers what it came to, and says it again.
+                Err(why) if why.class == Class::Uncertain => {
+                    core.custody.exchange(entry, step()).await
+                }
+                came_to => came_to,
+            };
+            current = self.keep_renewed(tokens(finished(came_to)?)?).await?;
+        }
+        Ok(Allowed {
+            credential: Some(Box::new(Attachable {
+                generation: core.store.generation(),
+                binding: *current.binding,
+                envelope: current.envelope,
+            })),
+            ..allowed
+        })
+    }
+
+    /// Keeps an account's new tokens as its next revision, and answers them.
+    async fn keep_renewed(&self, granted: Granted) -> Result<Held, Refusal> {
+        let Granted {
+            account,
+            expires_at,
+            scopes,
+        } = granted;
+        let core = self.core.clone();
+        let kept = self.core.store.write(Lane::Normal, move |tx| {
+            let rows = core.rows_mut(tx);
+            let binding = &account.binding;
+            let row = rows.entry(binding.entry)?.filter(EntryRow::live);
+            let mut row = row.ok_or(NO_ENTRY)?;
+            vault::next(Some(&row), binding.athanor, binding.revision)?;
+            row.revision = binding.revision;
+            row.expires_at = expires_at;
+            row.scopes = scopes.unwrap_or(row.scopes);
+            // Its person may be at the provider's page meanwhile, for the
+            // revision after.
+            if let Some(grant) = &mut row.grant {
+                grant.asked.revision = row.revision + 1;
+            }
+            rows.set_entry(&row)?;
+            vault::keep(&rows, &account)?;
+            rows.signal(VAULT);
+            Ok::<_, Refusal>(account)
+        });
+        kept.await
+    }
+}
+
+/// What an exchange came to for whoever waits on it. One that may have
+/// reached the provider and brought nothing back is not asked again with
+/// what it was asked with: its person connects the account anew.
+fn finished<T>(came_to: Result<T, Refusal>) -> Result<T, Refusal> {
+    came_to.map_err(|why| match why.class {
+        Class::Uncertain => RECONNECT,
+        _ => why,
+    })
+}
+
+/// The account of `athanor` whose person is back with what hashes to
+/// `brought`, and what they asked for, if it waits for them at `now`
+/// (`Keeping::waiting`).
+pub(crate) fn waiting(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    brought: &Digest,
+    now: u64,
+) -> Result<(EntryId, AskedGrant), Refusal> {
+    let row = rows.entry_of_grant(brought)?;
+    let row = row.filter(|row| row.athanor == athanor).ok_or(NO_GRANT)?;
+    let grant = row.grant.filter(|grant| now < grant.expires_at);
+    let grant = grant.ok_or(NO_GRANT)?;
+    // Said before the grant is spent on it.
+    vault::free(rows, athanor, row.id, &grant.asked.name)?;
+    Ok((row.id, grant.asked))
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::dest::PathPrefix;
+
+    use super::*;
+
+    const PAGE: &str = "https://id.example/o/authorize";
+
+    #[test]
+    fn a_page_is_one_over_tls_that_says_nothing_the_home_says() {
+        for url in [
+            PAGE,
+            "https://id.example",
+            "https://id.example?prompt=consent",
+            "https://id.example:8443/a?access_type=offline&prompt=consent",
+        ] {
+            assert_eq!(is_a_page(url), Ok(()), "{url}");
+        }
+        for url in [
+            "",
+            "id.example/o",
+            "http://id.example/o",
+            "javascript:alert(1)",
+            "https://me@id.example/o",
+            "https://ID.example/o",
+            "https://id.example/o#part",
+            "https://id.example/o o",
+            "https://id.example/o?state=mine",
+            "https://id.example/o?a=b&redirect_uri=https://else.example",
+            "https://id.example/o?st%61te=mine",
+        ] {
+            assert_eq!(is_a_page(url), Err(CLIENT_ADDRESSES), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_clients_secret_covers_where_it_is_traded() {
+        let destination = Destination {
+            hosts: vec![HostPattern::parse("id.example").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Post],
+            paths: vec![PathPrefix::parse("/token").unwrap()],
+        };
+        assert_eq!(trades_at(&destination, "https://id.example/token"), Ok(()));
+        for url in [
+            "https://id.example/other",
+            "https://else.example/token",
+            "http://id.example/token",
+            "https://id.example:8443/token",
+            "https://id.example/token?a=b",
+            "https://id.example",
+            "/token",
+        ] {
+            let traded = trades_at(&destination, url);
+            assert_eq!(traded, Err(CLIENT_ADDRESSES), "{url}");
+        }
+        let read = Destination {
+            methods: vec![Method::Get],
+            ..destination
+        };
+        let traded = trades_at(&read, "https://id.example/token");
+        assert_eq!(traded, Err(CLIENT_ADDRESSES));
+    }
+
+    #[test]
+    fn a_page_is_asked_with_everything_escaped_and_once() {
+        let asked = |scopes: &[&str]| AskedGrant {
+            client: EntryId::mint(1, [1; 10]),
+            client_revision: 1,
+            revision: 1,
+            name: "Mail".to_owned(),
+            provider: "Example".to_owned(),
+            destination: Destination {
+                hosts: Vec::new(),
+                scheme: Scheme::Https,
+                port: 443,
+                methods: Vec::new(),
+                paths: Vec::new(),
+            },
+            oauth: OauthBinding {
+                token_endpoint: "https://id.example/token".to_owned(),
+                client_id: "a client&id".to_owned(),
+            },
+            scopes: scopes.iter().map(ToString::to_string).collect(),
+            redirect_uri: "https://home.example/auth/oauth/callback".to_owned(),
+        };
+        let own = "response_type=code&client_id=a%20client%26id\
+                   &redirect_uri=https%3A%2F%2Fhome.example%2Fauth%2Foauth%2Fcallback\
+                   &state=st&code_challenge=ch&code_challenge_method=S256";
+        assert_eq!(
+            page(PAGE, &asked(&["mail.read", "x"]), "st", "ch"),
+            Ok(format!("{PAGE}?{own}&scope=mail.read%20x"))
+        );
+        let offline = format!("{PAGE}?access_type=offline");
+        assert_eq!(
+            page(&offline, &asked(&[]), "st", "ch"),
+            Ok(format!("{offline}&{own}"))
+        );
+        let long = "s".repeat(255);
+        let many = page(PAGE, &asked(&[long.as_str(); 20]), "st", "ch");
+        assert_eq!(many, Err(TOO_MUCH_ASKED));
+    }
+
+    #[test]
+    fn an_account_nobody_changes_keeps_no_turn() {
+        let renewals = Renewals::default();
+        let entry = |n| EntryId::mint(1, [n; 10]);
+        let first = renewals.of(entry(1));
+        assert!(Arc::ptr_eq(&first, &renewals.of(entry(1))));
+        renewals.of(entry(2));
+        renewals.of(entry(3));
+        assert_eq!(renewals.0.lock().unwrap().len(), 2);
+        assert!(Arc::ptr_eq(&first, &renewals.of(entry(1))));
+    }
+}
