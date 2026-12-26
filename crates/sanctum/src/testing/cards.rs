@@ -122,6 +122,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             rev: 1,
             log,
             read_at: 0,
+            paused: false,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {

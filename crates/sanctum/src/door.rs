@@ -177,7 +177,8 @@ pub(crate) fn deny(
 /// Ends, in the caller's transaction, everything `person` had in the home:
 /// their sessions with the frames opened in them, their devices, their
 /// seats, their open cards and their shares, and suspends every standing of
-/// theirs. A pair they were of closes, and so does a group left empty.
+/// theirs. The invitations they gave that nobody has used are taken back. A
+/// pair they were of closes, and so does a group left empty.
 /// Their athanor is archived and stays as it is, unread. What they said in
 /// shared threads stays there.
 pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result<(), Refusal> {
@@ -189,6 +190,7 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.administrator = false;
     person.rev += 1;
     rows.set_person(&person)?;
+    rows.drop_invitations_of(id)?;
     crate::people::end_sessions(core, tx, id)?;
     crate::devices::end_where(core, tx, id, |_| true)?;
     // Their seats go before what they opened by them does.
@@ -219,8 +221,9 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     Ok(())
 }
 
-/// Makes the person of `named` an administrator, or one no more. The home
-/// keeps one at least.
+/// Makes the person of `named` an administrator, or one no more: the
+/// invitations they gave that nobody has used are taken back with it. The
+/// home keeps one at least.
 pub(crate) fn administers(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -239,6 +242,7 @@ pub(crate) fn administers(
         person.rev += 1;
         rows.set_person(&person)?;
         if !administers {
+            rows.drop_invitations_of(person.id)?;
             core.rights.end_person(tx, person.id);
         }
     }

@@ -68,13 +68,14 @@ arca::domain! {
 }
 
 arca::statements! { SanctumTables;
-    PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at FROM sanctum_people WHERE person_id = :person_id";
-    PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at FROM sanctum_people WHERE account = :account";
+    PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE person_id = :person_id";
+    PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account = :account";
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted'";
-    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at);
-    SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at" where "person_id = :person_id";
+    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
+    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused = 1 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed')) ORDER BY person_id";
+    ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused);
+    SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused" where "person_id = :person_id";
 
     ATHANOR = query "SELECT athanor_id, person_id, name, state, security_rev, archived_at FROM sanctum_athanors WHERE athanor_id = :athanor_id";
     ATHANOR_OF = query "SELECT athanor_id, person_id, name, state, security_rev, archived_at FROM sanctum_athanors WHERE person_id = :person_id";
@@ -125,6 +126,7 @@ arca::statements! { SanctumTables;
     DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND door_id > :after ORDER BY door_id LIMIT 101";
     ADD_DOOR = insert sanctum_door (door_id, kind, token_hash, label, expires_at, by_person, at);
     DROP_DOOR = delete sanctum_door where "door_id = :door_id";
+    DROP_INVITATIONS_OF = delete sanctum_door where "kind = 'invitation' AND by_person = :by_person";
 
     SESSION = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE session_id = :session_id";
     SESSION_BY = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE token_hash = :token_hash";
@@ -607,6 +609,7 @@ impl Record for PersonRow {
             rev: read.number("security_rev")?,
             log: read.text("account_log")?.to_owned(),
             read_at: read.number("read_at")?,
+            paused: read.flag("paused")?,
         })
     }
 }
@@ -621,6 +624,7 @@ fn person(row: &PersonRow) -> Binds {
         ("security_rev", number(row.rev)),
         ("account_log", text(&row.log)),
         ("read_at", number(row.read_at)),
+        ("paused", flag(row.paused)),
     ])
 }
 
@@ -1465,6 +1469,13 @@ impl Rows<'_, '_> {
         self.counted::<COUNT>(PEOPLE)
     }
 
+    /// Everyone the home lets in for whom something goes on at `now` that
+    /// stands on a key of their account, a session or a device, and whoever
+    /// is paused.
+    pub(crate) fn people_here(&self, now: u64) -> Kept<Vec<PersonRow>> {
+        self.many(PEOPLE_HERE, Binds(vec![("now", number(now))]))
+    }
+
     /// How many of those the home lets in administer it.
     pub(crate) fn administrators(&self) -> Kept<u64> {
         self.counted::<COUNT>(ADMINISTRATORS)
@@ -1907,6 +1918,7 @@ impl RowsMut<'_, '_> {
             "security_rev",
             "account_log",
             "read_at",
+            "paused",
         ];
         self.run(SET_PERSON, person(row).only(&names))
     }
@@ -1999,6 +2011,11 @@ impl RowsMut<'_, '_> {
 
     pub(crate) fn drop_door(&self, id: &str) -> Kept<()> {
         self.run(DROP_DOOR, Binds(vec![("door_id", text(id))]))
+    }
+
+    /// Drops every invitation of `by`'s that nobody has used.
+    pub(crate) fn drop_invitations_of(&self, by: PersonId) -> Kept<()> {
+        self.run(DROP_INVITATIONS_OF, Binds(vec![("by_person", text(by))]))
     }
 
     pub(crate) fn add_device(&self, row: &DeviceRow) -> Kept<()> {

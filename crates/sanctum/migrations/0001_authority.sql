@@ -14,7 +14,9 @@ CREATE TABLE sanctum_people (
     state TEXT NOT NULL CHECK (state IN ('admitted', 'denied')),
     security_rev INTEGER NOT NULL,
     account_log TEXT NOT NULL,
-    read_at INTEGER NOT NULL
+    read_at INTEGER NOT NULL,
+    -- Whether what they do waits until their account's log is read again.
+    paused INTEGER NOT NULL CHECK (paused IN (0, 1))
 ) STRICT;
 
 CREATE TABLE sanctum_athanors (

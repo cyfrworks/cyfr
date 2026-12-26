@@ -413,13 +413,8 @@ fn certify(
     Ok(certificate)
 }
 
-/// The certificate `device` has, if it is good at `home` now.
-fn good_at(
-    core: &Core,
-    device: &DeviceRow,
-    home: &Home,
-    now: u64,
-) -> Result<Option<Certificate>, Refusal> {
+/// The certificate `device` was last issued, good or not.
+fn issued(device: &DeviceRow) -> Result<Option<Certificate>, Refusal> {
     let Some(kept) = &device.certificate else {
         return Ok(None);
     };
@@ -428,7 +423,24 @@ fn good_at(
     let corrupt = arca::StoreError::Corrupt {
         statement: "DEVICE",
     };
-    let certificate = certificate.ok_or(corrupt)?;
+    Ok(Some(certificate.ok_or(corrupt)?))
+}
+
+/// Where `device` last reached the home, if it is let in.
+pub(crate) fn last_at(device: &DeviceRow) -> Result<Option<Home>, Refusal> {
+    Ok(issued(device)?.map(|certificate| certificate.terms().audience.clone()))
+}
+
+/// The certificate `device` has, if it is good at `home` now.
+fn good_at(
+    core: &Core,
+    device: &DeviceRow,
+    home: &Home,
+    now: u64,
+) -> Result<Option<Certificate>, Refusal> {
+    let Some(certificate) = issued(device)? else {
+        return Ok(None);
+    };
     let held = Held {
         home,
         head: certificate.terms().head,

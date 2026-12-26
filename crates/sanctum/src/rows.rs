@@ -38,6 +38,8 @@ pub(crate) struct PersonRow {
     pub(crate) log: String,
     /// When that log was last read.
     pub(crate) read_at: u64,
+    /// Whether what they do waits until it is read again.
+    pub(crate) paused: bool,
 }
 
 /// Where an athanor stands. One that is archived opens again when its

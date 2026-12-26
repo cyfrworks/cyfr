@@ -11,6 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use ed25519_dalek::Signer as _;
 use prima::b64;
 use prima::digest::Digest;
+use prima::identity::grammar::Address;
 use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, fragment, parse_fragment};
 use prima::identity::web_authn::Assertion;
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
@@ -95,12 +96,39 @@ fn make_alice() -> Account {
 /// The vectors' Bob, with a passkey his recovery key added.
 pub fn bob() -> Account {
     static MADE: OnceLock<Account> = OnceLock::new();
-    MADE.get_or_init(make_bob).clone()
+    let make = || with_a_passkey(entry("genesis-bob"), "bob-recovery");
+    MADE.get_or_init(make).clone()
 }
 
-fn make_bob() -> Account {
-    let genesis = entry("genesis-bob");
-    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("bob-recovery"));
+/// Somebody else, whose account began with a key of the vectors' that no
+/// account there has.
+pub fn carol() -> Account {
+    static MADE: OnceLock<Account> = OnceLock::new();
+    MADE.get_or_init(make_carol).clone()
+}
+
+fn make_carol() -> Account {
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("page-key-00"));
+    let mut genesis = Entry {
+        prev: None,
+        seq: 0,
+        at: 1_790_000_000_000,
+        signer: Signer::Recovery(Digest::of(recovery.verifying_key().as_bytes())),
+        change: Change::Genesis {
+            directory: Address::parse(DIRECTORY).unwrap(),
+            recovery: vec![recovery.verifying_key().to_bytes()],
+        },
+        signature: None,
+    };
+    let signed = recovery.sign(genesis.signing_bytes().as_bytes());
+    genesis.signature = Some(Signature::Ed25519(signed.to_bytes()));
+    with_a_passkey(json::write(&genesis.to_json()), "page-key-00")
+}
+
+/// The account `genesis` begins, with a passkey that its recovery key, as
+/// the vectors name it, added.
+fn with_a_passkey(genesis: String, recovery: &str) -> Account {
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed(recovery));
     let (passkey, credential_id, point) = passkey();
     let mut added = Entry {
         prev: Some(hash_of(&genesis)),
@@ -211,6 +239,8 @@ pub struct Directory {
     down: AtomicBool,
     /// The most entries of one page, or none for a page of them all.
     page: Option<usize>,
+    /// Whose log was asked for, page by page.
+    asked: Mutex<Vec<String>>,
 }
 
 impl Directory {
@@ -235,6 +265,11 @@ impl Directory {
         self.logs.lock().unwrap().insert(account.to_owned(), log);
     }
 
+    /// Whose log was asked for since this was last called, page by page.
+    pub fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+
     /// Whether it answers at all.
     pub fn reachable(&self, up: bool) {
         self.down.store(!up, Ordering::Relaxed);
@@ -253,6 +288,7 @@ impl DirectoryTransport for Directory {
             Reason::new("account_unknown"),
             "There is no such account.",
         );
+        self.asked.lock().unwrap().push(account.to_owned());
         let answer = if self.down.load(Ordering::Relaxed) {
             Err(DOWN)
         } else {
