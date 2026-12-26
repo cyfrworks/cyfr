@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/shared_state_needs_who_writes.rs:12:30
+   |
+12 |     let _ = frames.write(tx, tx.person(), key, &Value::Null, Revision(0));
+   |                    -----     ^^^^^^^^^^^ expected `Writer<'_>`, found `PersonId`
+   |                    |
+   |                    arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/frames.rs
+   |
+   |     pub fn write(
+   |            ^^^^^

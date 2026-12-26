@@ -1,50 +1,179 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 CYFR Works Inc.
 
--- The versions the home holds, and which of them each athanor holds and
--- runs.
+-- The entries each athanor holds, their versions and which one runs; what
+-- its person writes entries from and what is built of it; and what its
+-- frames keep.
 
--- One version, the same bytes for whoever holds it: its row is written once
--- and never changed. `reagent` is a reagent's component.
-CREATE TABLE compendium_versions (
-    entry           TEXT NOT NULL PRIMARY KEY,
-    manifest        TEXT NOT NULL,
-    manifest_digest TEXT NOT NULL,
-    artifact_digest TEXT NOT NULL,
-    reagent         BLOB
-) STRICT;
-
--- One file of a tincture's version, by its path below the version's root.
-CREATE TABLE compendium_files (
-    entry        TEXT NOT NULL REFERENCES compendium_versions (entry),
-    path         TEXT NOT NULL,
-    content_type TEXT NOT NULL,
-    bytes        BLOB NOT NULL,
-    PRIMARY KEY (entry, path)
-) STRICT;
-
--- A version an athanor holds. `name` is the entry without its version, and
--- one version of a name at most is the one the athanor runs.
-CREATE TABLE compendium_athanor_entries (
+-- An entry, by its reference without a version.
+CREATE TABLE compendium_entries (
     athanor_id TEXT    NOT NULL,
     entry      TEXT    NOT NULL,
-    name       TEXT    NOT NULL,
-    active     INTEGER NOT NULL CHECK (active IN (0, 1)),
+    origin     TEXT    NOT NULL CHECK (origin IN ('seed', 'built', 'pulled', 'forked')),
+    revision   INTEGER NOT NULL,
     PRIMARY KEY (athanor_id, entry)
 ) STRICT;
 
--- The frame a keyed call opened, for the same call made again.
-CREATE TABLE compendium_opened (
-    athanor_id TEXT NOT NULL,
-    call_key   TEXT NOT NULL,
-    entry      TEXT NOT NULL,
-    frame_id   TEXT NOT NULL,
-    PRIMARY KEY (athanor_id, call_key, entry)
+-- One version. Its row is written once and never changed. `wit` and
+-- `functions` are a reagent's: its WIT by path, and its functions document.
+CREATE TABLE compendium_versions (
+    athanor_id      TEXT    NOT NULL,
+    entry           TEXT    NOT NULL,
+    version         TEXT    NOT NULL,
+    manifest        TEXT    NOT NULL,
+    manifest_digest TEXT    NOT NULL,
+    artifact_digest TEXT    NOT NULL,
+    artifact_holder TEXT    NOT NULL,
+    artifact_bytes  INTEGER NOT NULL,
+    wit             TEXT,
+    functions       TEXT,
+    provenance      TEXT    NOT NULL,
+    stored_at       INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, entry, version),
+    FOREIGN KEY (athanor_id, entry) REFERENCES compendium_entries (athanor_id, entry)
 ) STRICT;
 
--- Where Compendium's consumer of records stands, and what it gave up on. The
--- store writes both.
-CREATE TABLE compendium_cursors (
+-- The one version of an entry the athanor runs. `changes` is what its person
+-- changed of the defaults, which every later version keeps.
+CREATE TABLE compendium_activations (
+    athanor_id TEXT    NOT NULL,
+    entry      TEXT    NOT NULL,
+    version    TEXT    NOT NULL,
+    follows    TEXT    NOT NULL CHECK (follows IN ('release', 'pinned')),
+    changes    TEXT,
+    revision   INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, entry),
+    FOREIGN KEY (athanor_id, entry, version)
+        REFERENCES compendium_versions (athanor_id, entry, version)
+) STRICT;
+
+-- A source tree its person edits. `forked_from` is the version it began as.
+CREATE TABLE compendium_sources (
+    athanor_id   TEXT    NOT NULL,
+    entry        TEXT    NOT NULL,
+    revision     INTEGER NOT NULL,
+    files_digest TEXT    NOT NULL,
+    files_holder TEXT    NOT NULL,
+    files_bytes  INTEGER NOT NULL,
+    forked_from  TEXT,
+    PRIMARY KEY (athanor_id, entry)
+) STRICT;
+
+-- One build order. It keeps its own copy of the sources it is of, so the
+-- same order can be run again, and `generation` is the opening that runs it.
+CREATE TABLE compendium_builds (
+    athanor_id      TEXT    NOT NULL,
+    build           TEXT    NOT NULL,
+    entry           TEXT    NOT NULL,
+    version         TEXT    NOT NULL,
+    source_revision INTEGER NOT NULL,
+    sources_digest  TEXT    NOT NULL,
+    sources_holder  TEXT    NOT NULL,
+    sources_bytes   INTEGER NOT NULL,
+    toolchain       TEXT    NOT NULL,
+    libraries       TEXT    NOT NULL,
+    state           TEXT    NOT NULL CHECK (state IN ('queued', 'running', 'ended')),
+    generation      INTEGER NOT NULL,
+    outcome         TEXT,
+    artifact_digest TEXT,
+    log_digest      TEXT,
+    log_holder      TEXT,
+    log_bytes       INTEGER,
+    ordered_by      TEXT    NOT NULL,
+    call_key        TEXT,
+    ordered_at      INTEGER NOT NULL,
+    ended_at        INTEGER,
+    PRIMARY KEY (athanor_id, build)
+) STRICT;
+
+-- The build orders that have not ended, whoever's they are: what the next
+-- opening goes on with. Its athanor's own rows say the rest.
+CREATE TABLE compendium_orders (
+    build      TEXT    NOT NULL PRIMARY KEY,
+    person     TEXT    NOT NULL,
+    standing   TEXT,
+    generation INTEGER NOT NULL
+) STRICT;
+
+-- The registries an athanor uses and which of its namespaces come from
+-- where: a document, with the id of the credential for each and no
+-- credential. An athanor has one row, at the revision it stands at.
+CREATE TABLE compendium_registries (
+    athanor_id TEXT    NOT NULL,
+    revision   INTEGER NOT NULL,
+    document   TEXT    NOT NULL,
+    PRIMARY KEY (athanor_id, revision)
+) STRICT;
+
+-- The same for whoever chose nothing, as the home's administrator set it:
+-- one row for the home.
+CREATE TABLE compendium_registry_defaults (
+    revision INTEGER NOT NULL PRIMARY KEY,
+    document TEXT    NOT NULL
+) STRICT;
+
+-- What frames keep, a key at a time. `scope_id` is an athanor, for its
+-- person's own threads and its tinctures, or a shared thread. `revision` is
+-- the binding's, risen with each write, and a key that was removed keeps its
+-- row without a value for as long as somebody may have to hear of it. The key
+-- of no name is the binding's own row: its revision, and as its value the one
+-- up to which keys that were removed are forgotten.
+-- `source_scopes` is what a run or a turn drew the value from.
+CREATE TABLE compendium_frame_state (
+    scope_id      TEXT    NOT NULL,
+    binding       TEXT    NOT NULL,
+    key           TEXT    NOT NULL,
+    value         TEXT,
+    revision      INTEGER NOT NULL,
+    source_scopes TEXT    NOT NULL,
+    PRIMARY KEY (scope_id, binding, key)
+) STRICT;
+
+-- A shared thread's own copy of the canvas that draws it: one row, at the
+-- revision it stands at.
+CREATE TABLE compendium_pages (
+    shared_thread_id TEXT    NOT NULL,
+    revision         INTEGER NOT NULL,
+    entry            TEXT    NOT NULL,
+    manifest         TEXT    NOT NULL,
+    manifest_digest  TEXT    NOT NULL,
+    files_digest     TEXT    NOT NULL,
+    files_holder     TEXT    NOT NULL,
+    files_bytes      INTEGER NOT NULL,
+    PRIMARY KEY (shared_thread_id, revision)
+) STRICT;
+
+-- A person's layout: one row, at the revision it stands at.
+CREATE TABLE compendium_layouts (
+    athanor_id TEXT    NOT NULL,
+    revision   INTEGER NOT NULL,
+    document   TEXT    NOT NULL,
+    PRIMARY KEY (athanor_id, revision)
+) STRICT;
+
+-- The frame a keyed call opened, for the same call made again. `call_key` is
+-- of the person who called and their own key.
+CREATE TABLE compendium_opened (
+    scope_id TEXT NOT NULL,
+    call_key TEXT NOT NULL,
+    frame_id TEXT NOT NULL,
+    PRIMARY KEY (scope_id, call_key)
+) STRICT;
+
+-- What each open frame is served: a frame's address is all that asks for its
+-- files, and says nothing of whose athanor they are in.
+CREATE TABLE compendium_served (
+    frame_id     TEXT    NOT NULL PRIMARY KEY,
+    entry        TEXT    NOT NULL,
+    manifest     TEXT    NOT NULL,
+    files_scope  TEXT    NOT NULL,
+    files_digest TEXT    NOT NULL,
+    files_bytes  INTEGER NOT NULL
+) STRICT;
+
+-- Where Compendium's consumers of records stand, and what they gave up on.
+-- The store writes both.
+CREATE TABLE compendium_outbox_cursors (
     consumer TEXT    NOT NULL PRIMARY KEY,
     seq      INTEGER NOT NULL
 ) STRICT;

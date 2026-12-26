@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/activate_needs_an_admitted_call.rs:10:30
+   |
+10 |     let _ = entries.activate(args);
+   |                     -------- ^^^^ expected `Admitted<EntryActivate>`, found `EntryActivateArgs`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected struct `sanctum::gate::Admitted<EntryActivate>`
+              found struct `EntryActivateArgs`
+note: method defined here
+  --> src/entries.rs
+   |
+   |     pub async fn activate(&self, op: Admitted<EntryActivate>) -> Result<Activation, Refusal> {
+   |                  ^^^^^^^^

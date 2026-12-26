@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A home whose Gate lets everyone of `people()` do what they ask, and what
+//! another domain hears of what Compendium did there.
+
+use std::sync::{Arc, Mutex};
+
+use arca::{
+    Consumer, ConsumerSpec, Delivered, Delivery, Domain, DomainSpec, Migration, Reaction,
+    RecordKind, SearchIndex, Statement, Statements, Table, TableScope, WriteTx,
+};
+use compendium::ops::source::Content;
+use compendium::ops::{
+    EntryActivate, EntryActivateArgs, EntryHandlers, SourceHandlers, SourceWrite,
+    SourceWriteAnswer, SourceWriteArgs,
+};
+use compendium::ports::{Facts, Fences};
+use compendium::testkit::{FakeBuilds, fill, seed_folder};
+use compendium::{BUILD_ENDED, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped};
+use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
+use sanctum::testing::{
+    AllowGate, FakeCustody, Inline, NoQuota, Parts, athanor_of, people, person,
+};
+use sanctum::{Admitted, Caller, RawCall, Sanctum};
+use serde::Serialize;
+
+pub fn entry(text: &str) -> EntryRef {
+    EntryRef::parse(text).unwrap()
+}
+
+/// Whoever asks, unless a test says otherwise.
+pub fn me() -> PersonId {
+    people().seated[0]
+}
+
+pub struct Home {
+    pub sanctum: Arc<Sanctum>,
+    pub compendium: Arc<Compendium>,
+    pub tasks: Arc<Inline>,
+}
+
+impl Home {
+    pub fn new() -> Self {
+        Self::with(FakeBuilds::default(), &FakeCustody::default())
+    }
+
+    pub fn with(builds: FakeBuilds, custody: &FakeCustody) -> Self {
+        let tasks = Arc::new(Inline::default());
+        let parts = Parts {
+            catalog: compendium::ops::declare(prima::Catalog::default()),
+            entries: Arc::new(Facts),
+            fences: Arc::new(Fences),
+            tasks: tasks.clone(),
+            custody: custody.custody(),
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
+        let sanctum = Arc::new(AllowGate::default().sanctum(parts));
+        let quota = Arc::new(NoQuota);
+        let compendium = Compendium::new(sanctum.clone(), Arc::new(builds), quota, Vec::new());
+        Self {
+            sanctum,
+            compendium: Arc::new(compendium),
+            tasks,
+        }
+    }
+
+    /// The same home, holding what the release fills an athanor with.
+    pub async fn filled() -> Self {
+        let home = Self::new();
+        let shipped = Shipped::all(&seed_folder()).unwrap();
+        home.fill(athanor_of(me()), &shipped).await.unwrap();
+        home
+    }
+
+    pub async fn fill(&self, athanor: AthanorId, shipped: &[Shipped]) -> Result<usize, Refusal> {
+        let filled = fill(&self.compendium, athanor, shipped).await;
+        filled.map(|filled| filled.len())
+    }
+
+    /// A call of `O` the Gate let `me` make.
+    pub async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
+        self.admit_as(&person(me()), args).await
+    }
+
+    pub async fn admit_as<O: Operation<Args: Serialize>>(
+        &self,
+        caller: &Caller,
+        args: O::Args,
+    ) -> Admitted<O> {
+        let raw = RawCall::of(&args).unwrap();
+        let admitted = self.sanctum.gate().admit(caller, raw).await;
+        admitted.unwrap_or_else(|why| panic!("{}: {why}", O::NAME))
+    }
+
+    /// `f` over the rows of `athanor`.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        athanor: AthanorId,
+        f: impl FnOnce(&Compendium, &arca::AthanorRead<'_, '_>) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        let compendium = self.compendium.clone();
+        let read = self.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            f(&compendium, &tx.athanor(&grant))
+        });
+        read.await
+    }
+
+    pub async fn activate(&self, named: &str) -> Result<u64, Refusal> {
+        let args = EntryActivateArgs {
+            entry: entry(named),
+            changes: None,
+        };
+        let call = self.admit::<EntryActivate>(args).await;
+        let answer = EntryHandlers::activate(&*self.compendium, call).await?;
+        let compendium::ops::EntryActivateAnswer::Activated { revision, .. } = answer;
+        Ok(revision)
+    }
+
+    /// Writes text files of a source, the first at the revision `at`, and
+    /// answers what the last came to.
+    pub async fn write(
+        &self,
+        named: &str,
+        at: u64,
+        files: &[(&str, &str)],
+    ) -> Result<SourceWriteAnswer, Refusal> {
+        let mut answer = SourceWriteAnswer::Changed { revision: at };
+        for (at, (path, text)) in (at..).zip(files) {
+            let content = Some(Content::Text((*text).to_owned()));
+            answer = self.write_one(named, at, path, content).await?;
+        }
+        Ok(answer)
+    }
+
+    /// Writes one file of a source, or removes it where it has no content.
+    pub async fn write_one(
+        &self,
+        named: &str,
+        at: u64,
+        path: &str,
+        content: Option<Content>,
+    ) -> Result<SourceWriteAnswer, Refusal> {
+        let args = SourceWriteArgs {
+            entry: entry(named),
+            at,
+            path: path.to_owned(),
+            remove: content.is_none().then_some(true),
+            content,
+        };
+        let call = self.admit::<SourceWrite>(args).await;
+        SourceHandlers::write(&*self.compendium, call).await
+    }
+
+    /// Every record another domain has been owed since it last looked: its
+    /// kind and what it says.
+    pub async fn heard(&self) -> Vec<(String, serde_json::Value)> {
+        let consumer = Arc::new(Hears(Mutex::default()));
+        loop {
+            match self.sanctum.store().deliver(&consumer).await.unwrap() {
+                Delivery::Passed(_) => {}
+                Delivery::Idle => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        let mut heard = consumer.0.lock().unwrap();
+        std::mem::take(&mut heard)
+    }
+}
+
+/// A domain above Compendium that hears all it says, as Sanctum, Opus and
+/// Aqua each hear some of it.
+enum Heard {}
+
+impl Domain for Heard {
+    const PREFIX: &'static str = "heard_";
+    const AFTER: &'static [&'static str] = &["compendium_"];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_places",
+        sql: "CREATE TABLE heard_cursors (consumer TEXT NOT NULL PRIMARY KEY, \
+              seq INTEGER NOT NULL) STRICT; \
+              CREATE TABLE heard_parked (consumer TEXT NOT NULL, seq INTEGER NOT NULL, \
+              at INTEGER NOT NULL, PRIMARY KEY (consumer, seq)) STRICT",
+    }];
+    const TABLES: &'static [Table] = &[
+        Table {
+            name: "heard_cursors",
+            scope: TableScope::Home,
+        },
+        Table {
+            name: "heard_parked",
+            scope: TableScope::Home,
+        },
+    ];
+    const SEARCH: &'static [SearchIndex] = &[];
+}
+
+impl Statements for Heard {
+    const ALL: &'static [Statement] = &[];
+}
+
+const HEARD: DomainSpec = DomainSpec::of::<Heard>().consuming(&[Hears::SPEC]);
+
+struct Hears(Mutex<Vec<(String, serde_json::Value)>>);
+
+const KINDS: [RecordKind; 3] = [ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED];
+
+impl Consumer for Hears {
+    type Domain = Heard;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "heard.all",
+        subscribes: &KINDS,
+        cursors: "heard_cursors",
+        parked: "heard_parked",
+    };
+
+    fn react<'x>(&self, _tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let kind = KINDS.into_iter().find(|kind| record.is(*kind)).unwrap();
+        let mut heard = self.0.lock().unwrap();
+        heard.push((kind.name().to_owned(), record.read()?));
+        Ok(Reaction::Done)
+    }
+}

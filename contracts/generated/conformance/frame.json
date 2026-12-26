@@ -38,7 +38,8 @@
         },
         {
           "args": {
-            "entry": "t:local.weather-lookup"
+            "entry": "t:local.weather-lookup",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -53,7 +54,8 @@
         },
         {
           "args": [
-            "t:local.weather-lookup"
+            "t:local.weather-lookup",
+            "thr_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -104,9 +106,611 @@
           },
           "expect": "refused",
           "why": "entry a number"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup"
+          },
+          "expect": "accepted",
+          "why": "thread left out"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "thread": null
+          },
+          "expect": "refused",
+          "why": "thread null"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "thread": ""
+          },
+          "expect": "refused",
+          "why": "thread empty"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "thread": "x"
+          },
+          "expect": "refused",
+          "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
+        }
+      ]
+    },
+    "frame.put": {
+      "answers": {
+        "changed": {
+          "least": {
+            "changed": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "changed": {
+              "revision": 9007199254740991,
+              "value": {
+                "$repeat": [
+                  "a",
+                  3072
+                ]
+              }
+            }
+          }
+        },
+        "written": {
+          "least": {
+            "written": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "written": {
+              "revision": 9007199254740991
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "at": 9007199254740991,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798",
+            "value": {
+              "$repeat": [
+                "a",
+                3072
+              ]
+            }
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            9007199254740991,
+            "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thr_01a09fee-045b-770b-b745-a62792bb8798",
+            {
+              "$repeat": [
+                "a",
+                3072
+              ]
+            }
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "at left out"
+        },
+        {
+          "args": {
+            "at": null,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "at null"
+        },
+        {
+          "args": {
+            "at": -1,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "at one below its least"
+        },
+        {
+          "args": {
+            "at": 9007199254740992,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "at one past its most"
+        },
+        {
+          "args": {
+            "at": 0.5,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "at a fraction"
+        },
+        {
+          "args": {
+            "at": "0",
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "at a text"
+        },
+        {
+          "args": {
+            "at": 0,
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": null,
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798a",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame its example drawn out past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "x",
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame of another kind"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": 1,
+            "key": "a"
+          },
+          "expect": "refused",
+          "why": "frame a number"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "key left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": null
+          },
+          "expect": "refused",
+          "why": "key null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": ""
+          },
+          "expect": "refused",
+          "why": "key empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "key one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "key at its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": 1
+          },
+          "expect": "refused",
+          "why": "key a number"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "accepted",
+          "why": "thread left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "thread": null
+          },
+          "expect": "refused",
+          "why": "thread null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "thread": ""
+          },
+          "expect": "refused",
+          "why": "thread empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "thread": "x"
+          },
+          "expect": "refused",
+          "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "accepted",
+          "why": "value left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "value": null
+          },
+          "expect": "refused",
+          "why": "value null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "value": ""
+          },
+          "expect": "refused",
+          "why": "value empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "value": {
+              "$repeat": [
+                "a",
+                3073
+              ]
+            }
+          },
+          "expect": "refused",
+          "why": "value one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "value": {
+              "$repeat": [
+                "a",
+                3072
+              ]
+            }
+          },
+          "expect": "accepted",
+          "why": "value at its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "value": 1
+          },
+          "expect": "refused",
+          "why": "value a number"
         }
       ]
     }
   },
-  "streams": {}
+  "streams": {
+    "frame.state": {
+      "items": {
+        "least": {
+          "key": "a",
+          "revision": 0
+        },
+        "most": {
+          "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "revision": 9007199254740991,
+          "value": {
+            "$repeat": [
+              "a",
+              3072
+            ]
+          }
+        }
+      },
+      "subjects": [
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "frame left out"
+        },
+        {
+          "args": {
+            "frame": null
+          },
+          "expect": "refused",
+          "why": "frame null"
+        },
+        {
+          "args": {
+            "frame": ""
+          },
+          "expect": "refused",
+          "why": "frame empty"
+        },
+        {
+          "args": {
+            "frame": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "frame one character past its most"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "frame its example drawn out past its most"
+        },
+        {
+          "args": {
+            "frame": "x"
+          },
+          "expect": "refused",
+          "why": "frame of another kind"
+        },
+        {
+          "args": {
+            "frame": 1
+          },
+          "expect": "refused",
+          "why": "frame a number"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "thread left out"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": null
+          },
+          "expect": "refused",
+          "why": "thread null"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": ""
+          },
+          "expect": "refused",
+          "why": "thread empty"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": "x"
+          },
+          "expect": "refused",
+          "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
+        }
+      ]
+    }
+  }
 }

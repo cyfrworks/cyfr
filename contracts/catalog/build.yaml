@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: build
+owner: compendium
+
+operations:
+  # The build goes on after it is answered. The same call again under its key
+  # is answered how it stands, and so is entry.inspect.
+  build.compile:
+    summary: Build a version of an entry from its source.
+    effect: execute
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # Without a version: its source's manifest says which it makes.
+        entry: { $ref: "#/$defs/Entry" }
+        # The reagents to build into it, each at a version you have.
+        libraries:
+          type: array
+          maxItems: 2
+          items: { $ref: "#/$defs/Entry" }
+    answers:
+      build: { $ref: "#/$defs/Build" }
+    words:
+      title: Build this
+      sentence: The new version is stored and does not run until you choose it.
+      labels: { entry: Entry, libraries: Built in }
+
+  build.validate:
+    summary: Whether an entry's source can be built.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        entry: { $ref: "#/$defs/Entry" }
+    answers:
+      valid:
+        type: object
+        additionalProperties: false
+        required: [entry, toolchain]
+        properties:
+          # At the version it would make.
+          entry: { $ref: "#/$defs/Entry" }
+          toolchain: { $ref: "#/$defs/Toolchain" }
+      invalid:
+        type: object
+        additionalProperties: false
+        required: [reason, message]
+        properties:
+          reason: { type: string, minLength: 1, maxLength: 64 }
+          message: { type: string, minLength: 1, maxLength: 300 }
+    words:
+      title: Check this source
+      labels: { entry: Entry }
+
+  build.toolchains:
+    summary: What this CYFR can build with.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      toolchains:
+        type: object
+        additionalProperties: false
+        required: [toolchains]
+        properties:
+          toolchains:
+            type: array
+            maxItems: 16
+            items: { $ref: "#/$defs/Offered" }
+    words:
+      title: Toolchains
+
+$defs:
+  Entry:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["r:local.weather"]
+  BuildId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  Toolchain: { type: string, minLength: 1, maxLength: 64 }
+  Offered:
+    type: object
+    additionalProperties: false
+    required: [name, digest]
+    properties:
+      name: { $ref: "#/$defs/Toolchain" }
+      digest: { type: string, minLength: 71, maxLength: 71 }
+  Build:
+    type: object
+    additionalProperties: false
+    required: [build, entry, state]
+    properties:
+      build: { $ref: "#/$defs/BuildId" }
+      # The version it makes.
+      entry: { $ref: "#/$defs/Entry" }
+      state: { type: string, enum: [queued, running, built, refused] }
+      # Why there is no version, by its name.
+      reason: { type: string, minLength: 1, maxLength: 64 }

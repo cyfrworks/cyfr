@@ -1,0 +1,22 @@
+error[E0277]: the trait bound `AthanorTx<'_, '_>: SeatedRead` is not satisfied
+ --> tests/ui/shared_page_needs_a_seat.rs:8:25
+  |
+8 |     let _ = frames.page(rows);
+  |                    ---- ^^^^ the trait `SeatedRead` is not implemented for `AthanorTx<'_, '_>`
+  |                    |
+  |                    required by a bound introduced by this call
+  |
+help: the following other types implement trait `SeatedRead`
+ --> src/frames.rs
+  |
+  | impl SeatedRead for SharedTx<'_, '_> {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SharedTx<'_, '_>`
+  | impl SeatedRead for SharedRead<'_, '_> {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SharedRead<'_, '_>`
+note: required by a bound in `Frames::page`
+ --> src/frames.rs
+  |
+  | impl Frames {
+...
+  |     pub fn page(&self, rows: &impl SeatedRead) -> Result<Option<(EntryRef, Revision)>, Refusal> {
+  |                                    ^^^^^^^^^^ required by this bound in `Frames::page`

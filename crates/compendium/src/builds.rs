@@ -2,41 +2,221 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Build orders, and the port one is run through.
+//!
+//! ```text
+//! queued -> running -> ended: a version, or why there is none
+//! ```
+//!
+//! An order is a row before anything runs, and it runs outside every
+//! transaction. Whoever ordered it need not be there when it ends: it is let
+//! back into their athanor as an attempt they started, for as long as they
+//! may be there and its row says it is open (`ports::Fences`). One the last
+//! opening left running is run again, which comes to the same.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
+use arca::{
+    BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError, Tx,
+    Value, WriteTx,
+};
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::task::BoxFuture;
+use prima::{
+    Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
+    ScopeId, StandingId,
+};
+use sanctum::{Admitted, Execution, Repeat};
 
-/// One build: sources in, one artifact out. The same order twice is the
-/// same build.
+use crate::Core;
+use crate::bundle::{Bounds, Files, is_path};
+use crate::component::WIT_BOUNDS;
+use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
+use crate::manifest::{MANIFEST, Manifest};
+use crate::ops::BuildCompile;
+use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::sources::{self, Sources, TREE_BOUNDS};
+use crate::tables::{
+    ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
+    ENDED_BUILDS, HOLDS_BUILD, LAST_BUILD, OPEN_BUILDS, ORDERS, RUN_BUILD, SET_ORDER,
+};
+use crate::version::{Content, Embedded, Provenance, Version, served, wit_files};
+
+/// The most of a build's outputs (`tests/fixtures/locus_builds.json`).
+const OUTPUT_BOUNDS: Bounds = Bounds {
+    files: 500,
+    file_bytes: 64 * 1024 * 1024,
+    bytes: 64 * 1024 * 1024,
+};
+const MAX_LIBRARIES: usize = 2;
+/// The most a kept log spans. The end of one says how the build ended.
+const MAX_LOG_BYTES: usize = 1024 * 1024;
+/// The builds of one athanor that may be open at once.
+const MAX_OPEN: u64 = 4;
+/// The builds of one entry whose logs are kept once they ended.
+const KEPT: usize = 5;
+
+/// What builds a reagent and what builds a tincture's pages, by the names
+/// the builds service knows them by.
+const RUST: &str = "rust";
+const JAVASCRIPT: &str = "javascript";
+/// A tincture that nothing makes: its source is what a frame is served.
+const STATIC: &str = "static";
+
+/// A reagent build's component, its lockfile and its WIT's folder.
+const COMPONENT: &str = "reagent.wasm";
+const LOCKFILE: &str = "Cargo.lock";
+const WIT: &str = "wit/";
+
+const BUILT: &str = "built";
+
+const NO_MANIFEST: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("manifest_missing"),
+    "The source has no cyfr-manifest.json.",
+);
+const NOT_ITS_SOURCE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("manifest_misnamed"),
+    "The source's manifest names another entry.",
+);
+const VERSIONED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("source_versioned"),
+    "A source has no version of its own: name the entry without one.",
+);
+const LIBRARY_INVALID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("library_invalid"),
+    "A library is a reagent you have, at its version, and each is named once.",
+);
+const TOO_MANY: Refusal = Refusal::new(
+    Class::RateLimited,
+    Reason::new("builds_open"),
+    "Several builds are still running. Wait for one to end.",
+);
+const SOURCE_CHANGED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("source_changed"),
+    "The source changed meanwhile. Build it again.",
+);
+const VERSION_STORED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("version_exists"),
+    "This version is already stored. Give the source's manifest a new one.",
+);
+const STILL_BUILDING: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("entry_building"),
+    "A build of it is still running.",
+);
+const OUTPUT_INVALID: Refusal = Refusal::new(
+    Class::Corrupt,
+    Reason::new("output_invalid"),
+    "The build answered something it was not asked for.",
+);
+
+/// A reagent to build into another.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Library {
+    /// At its version.
+    pub entry: EntryRef,
+    pub digest: Digest,
+    pub component: Vec<u8>,
+    /// Its WIT, by path.
+    pub wit: Vec<(String, Vec<u8>)>,
+}
+
+/// One build: sources in, one version out. The same order twice is the same
+/// build.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BuildOrder {
+    pub build: RunId,
+    /// Whose it is, which decides nothing about what is built.
+    pub athanor: AthanorId,
+    /// Which is what the build is of: a component, or a tincture's pages.
+    pub kind: EntryKind,
+    pub toolchain: String,
     /// Of the source tree.
     pub sources: Digest,
-    pub toolchain: String,
     pub files: Vec<(String, Vec<u8>)>,
+    pub libraries: Vec<Library>,
+}
+
+/// One file a build made, and what its builder said it hashes to.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Output {
+    pub path: String,
+    pub digest: Digest,
+    pub bytes: Vec<u8>,
 }
 
 /// What a build made. It is checked like anything else a stranger sends.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BuildOutput {
-    pub artifact: Vec<u8>,
-    /// As the builder reported it.
-    pub digest: Digest,
+    pub outputs: Vec<Output>,
+    /// What its builder says it built in.
+    pub libraries: Vec<Embedded>,
+    /// Of what made it, where the builder says so.
+    pub toolchain: Option<Digest>,
     pub log: String,
 }
 
+/// Why there is no output: each refusal of the builds service, by its own
+/// name.
 #[derive(Clone, PartialEq, Eq)]
 pub enum BuildRefusal {
     /// The sources do not build. The log says why.
-    Failed { log: String },
-    /// Nothing builds just now.
+    Failed {
+        log: String,
+    },
+    /// The service does not read the order.
+    Malformed,
+    Unauthorized,
+    /// It has no room for one more just now.
+    Capacity,
+    Timeout,
+    /// The build used more memory than it may.
+    Memory,
+    /// The service has none to give it.
+    NoMemory,
+    /// Nothing builds just now, or not with that toolchain.
     Unavailable,
-    /// There is no such toolchain.
-    UnknownToolchain,
-    /// It ran past its time or its size.
-    PastLimit,
+    ProtocolMismatch,
+}
+
+impl BuildRefusal {
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Failed { .. } => "failed",
+            Self::Malformed => "malformed",
+            Self::Unauthorized => "unauthorized",
+            Self::Capacity => "capacity",
+            Self::Timeout => "timeout",
+            Self::Memory => "memory",
+            Self::NoMemory => "no_memory",
+            Self::Unavailable => "unavailable",
+            Self::ProtocolMismatch => "protocol_mismatch",
+        }
+    }
+
+    /// The refusal of that word, with an empty log where it has one.
+    pub fn of(word: &str) -> Option<Self> {
+        let all = [
+            Self::Failed { log: String::new() },
+            Self::Malformed,
+            Self::Unauthorized,
+            Self::Capacity,
+            Self::Timeout,
+            Self::Memory,
+            Self::NoMemory,
+            Self::Unavailable,
+            Self::ProtocolMismatch,
+        ];
+        all.into_iter().find(|refusal| refusal.word() == word)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,8 +226,10 @@ pub struct Toolchain {
 }
 
 prima::lengths_only! {
-    BuildOrder { files }
-    BuildOutput { artifact, log }
+    BuildOrder { files, libraries }
+    BuildOutput { outputs, log }
+    Library { component, wit }
+    Output { path, bytes }
 }
 
 /// Which refusal it is. A log can hold the sources.
@@ -55,9 +237,7 @@ impl fmt::Debug for BuildRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Failed { log } => write!(f, "failed with a log of {} bytes", log.len()),
-            Self::Unavailable => f.write_str("unavailable"),
-            Self::UnknownToolchain => f.write_str("unknown toolchain"),
-            Self::PastLimit => f.write_str("past its limit"),
+            _ => f.write_str(self.word()),
         }
     }
 }
@@ -66,4 +246,855 @@ impl fmt::Debug for BuildRefusal {
 pub trait BuildRunner: Send + Sync {
     fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>>;
     fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>>;
+}
+
+/// What a source makes, and with what.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub(crate) manifest: Manifest,
+    pub toolchain: &'static str,
+}
+
+impl Plan {
+    /// At the version it makes.
+    pub fn entry(&self) -> &EntryRef {
+        &self.manifest.entry
+    }
+}
+
+/// Reads what the source of `entry` makes.
+fn plan(entry: &EntryRef, files: &Files) -> Result<Plan, Refusal> {
+    TREE_BOUNDS.hold(files)?;
+    let manifest = Manifest::named(entry.kind, files.get(MANIFEST).ok_or(NO_MANIFEST)?)?;
+    if manifest.entry.unversioned() != *entry {
+        return Err(NOT_ITS_SOURCE);
+    }
+    let toolchain = match &manifest.page {
+        None => RUST,
+        Some(page) if page.tool.is_some() => JAVASCRIPT,
+        Some(_) => STATIC,
+    };
+    Ok(Plan {
+        manifest,
+        toolchain,
+    })
+}
+
+/// Where a build order stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuildState {
+    Queued,
+    Running,
+    /// Its version is stored.
+    Built,
+    /// There is none, by the name of why.
+    Refused(String),
+}
+
+/// One build order, as its row has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildView {
+    pub build: RunId,
+    /// At the version it makes.
+    pub entry: EntryRef,
+    pub state: BuildState,
+}
+
+pub(crate) struct BuildRow {
+    pub(crate) view: BuildView,
+    pub(crate) log: Option<BlobRef>,
+    source_revision: u64,
+    sources: (Digest, u64),
+    toolchain: String,
+    libraries: Vec<Embedded>,
+    ordered_by: Actor,
+}
+
+/// What `Record` reads, before it is known whose rows it is of.
+struct Unplaced(BuildRow, Option<(Digest, u64)>);
+
+impl Record for Unplaced {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let entry = format!("{}:{}", row.text("entry")?, row.text("version")?);
+        let outcome = row.maybe("outcome")?;
+        let state = match (row.text("state")?, outcome.as_deref()) {
+            ("queued", _) => BuildState::Queued,
+            ("running", _) => BuildState::Running,
+            ("ended", Some(BUILT)) => BuildState::Built,
+            ("ended", Some(why)) => BuildState::Refused(why.to_owned()),
+            _ => return Err(CORRUPT),
+        };
+        let log = match row.maybe("log_digest")? {
+            Some(digest) => {
+                let digest = Digest::parse(&digest).map_err(|_| CORRUPT)?;
+                Some((digest, row.count("log_bytes")?))
+            }
+            None => None,
+        };
+        let row = BuildRow {
+            view: BuildView {
+                build: RunId::parse(row.text("build")?).map_err(|_| CORRUPT)?,
+                entry: EntryRef::parse(&entry).map_err(|_| CORRUPT)?,
+                state,
+            },
+            log: None,
+            source_revision: row.count("source_revision")?,
+            sources: (row.digest("sources_digest")?, row.count("sources_bytes")?),
+            toolchain: row.text("toolchain")?.to_owned(),
+            libraries: serde_json::from_str(row.text("libraries")?).map_err(|_| CORRUPT)?,
+            ordered_by: serde_json::from_str(row.text("ordered_by")?).map_err(|_| CORRUPT)?,
+        };
+        Ok(Self(row, log))
+    }
+}
+
+fn placed(rows: &impl ScopedRead, found: Option<Unplaced>) -> Option<BuildRow> {
+    found.map(|Unplaced(row, log)| BuildRow {
+        log: log.map(|(digest, size)| BlobRef {
+            scope: rows.scope(),
+            digest,
+            size,
+        }),
+        ..row
+    })
+}
+
+pub(crate) fn build(rows: &impl ScopedRead, build: RunId) -> Result<Option<BuildRow>, Refusal> {
+    let build = build.to_string();
+    Ok(placed(
+        rows,
+        rows.one(BUILD, [("build", Value::Text(&build))])?,
+    ))
+}
+
+/// The build of `entry` that was ordered last.
+pub(crate) fn last(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<BuildRow>, Refusal> {
+    let name = entry.unversioned().to_string();
+    Ok(placed(
+        rows,
+        rows.one(LAST_BUILD, [("entry", Value::Text(&name))])?,
+    ))
+}
+
+/// Whether `build` is one of `rows` that is open, and `generation` is the
+/// opening that runs it.
+pub(crate) fn is_open(
+    rows: &impl ScopedRead,
+    build: RunId,
+    generation: Generation,
+) -> Result<bool, Refusal> {
+    let build = build.to_string();
+    let at = [
+        ("build", Value::Text(&build)),
+        ("generation", Value::Integer(number(generation.get())?)),
+    ];
+    let open: Option<Count> = rows.one(HOLDS_BUILD, at)?;
+    Ok(open.is_some_and(|open| open.0 > 0))
+}
+
+fn sources_holder(build: RunId) -> HolderId {
+    HolderId(format!("build:{build}:sources"))
+}
+
+fn log_holder(build: RunId) -> HolderId {
+    HolderId(format!("build:{build}:log"))
+}
+
+struct BuildId(RunId);
+
+impl Record for BuildId {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let build = RunId::parse(row.text("build")?);
+        build.map(Self).map_err(|_| CORRUPT)
+    }
+}
+
+/// Deletes the builds of `entry` that ended, but for the last `keep`.
+fn forget_ended(rows: &impl ScopedTx, entry: &EntryRef, keep: usize) -> Result<(), Refusal> {
+    let name = entry.unversioned().to_string();
+    let ended: Vec<BuildId> = rows.many(ENDED_BUILDS, [("entry", Value::Text(&name))])?;
+    for BuildId(build) in ended.into_iter().skip(keep) {
+        rows.release_blob(sources_holder(build))?;
+        rows.release_blob(log_holder(build))?;
+        let build = build.to_string();
+        rows.run(DROP_BUILD, [("build", Value::Text(&build))])?;
+    }
+    Ok(())
+}
+
+/// Deletes every build of an entry that is removed, unless one still runs.
+pub(crate) fn forget(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
+    let open = last(rows, entry)?
+        .is_some_and(|row| matches!(row.view.state, BuildState::Queued | BuildState::Running));
+    if open {
+        return Err(STILL_BUILDING);
+    }
+    forget_ended(rows, entry, 0)
+}
+
+/// A build order that has not ended, as the home keeps it.
+#[derive(Clone, Copy)]
+struct Order {
+    build: RunId,
+    person: PersonId,
+    standing: Option<StandingId>,
+    /// The opening that runs it.
+    generation: Generation,
+}
+
+impl Record for Order {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let standing = row.maybe("standing")?;
+        let standing = standing.map(|text| StandingId::parse(&text).map_err(|_| CORRUPT));
+        Ok(Self {
+            build: RunId::parse(row.text("build")?).map_err(|_| CORRUPT)?,
+            person: PersonId::parse(row.text("person")?).map_err(|_| CORRUPT)?,
+            standing: standing.transpose()?,
+            generation: Generation::new(row.count("generation")?).ok_or(CORRUPT)?,
+        })
+    }
+}
+
+impl Order {
+    /// The rows of whoever ordered it, if they may still be there and it is
+    /// open.
+    fn enter<'x>(&self, core: &Core, tx: &impl Tx<'x>) -> Result<arca::AthanorGrant<'x>, Refusal> {
+        let claim = Execution::Run {
+            run: self.build,
+            attempt: self.generation,
+        };
+        core.sanctum
+            .enter_execution(tx, self.person, claim, self.standing)
+    }
+
+    fn drop(&self, tx: &WriteTx<'_>) -> Result<(), StoreError> {
+        let build = self.build.to_string();
+        let home = tx.home::<CompendiumTables>();
+        home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
+        Ok(())
+    }
+}
+
+/// An order that was let in and has what it takes.
+struct Begun {
+    order: Order,
+    athanor: AthanorId,
+    row: BuildRow,
+    /// Each library's component, and its WIT.
+    libraries: Vec<(Embedded, BlobRef, Files)>,
+}
+
+/// What a build came to, before it is written.
+enum Came {
+    Version(Box<Version>, Option<Digest>, String),
+    /// Why there is none, by its name, and what the build said.
+    Nothing(String, String),
+}
+
+pub struct Builds {
+    core: Arc<Core>,
+}
+
+impl Builds {
+    pub(crate) fn new(core: Arc<Core>) -> Self {
+        Self { core }
+    }
+
+    pub async fn toolchains(&self) -> Result<Vec<Toolchain>, BuildRefusal> {
+        self.core.builds.toolchains().await
+    }
+
+    /// Whether the source of `entry` can be built, as far as reading it
+    /// tells, by a caller who is shown its `tree`.
+    pub(crate) async fn validate(&self, entry: &EntryRef, tree: &BlobRef) -> Result<Plan, Refusal> {
+        plan(entry, &Sources::files(&self.core, tree).await?)
+    }
+
+    /// Orders a build of an entry's source as it stands, and answers before
+    /// it runs.
+    pub async fn compile(&self, op: Admitted<BuildCompile>) -> Result<BuildView, Refusal> {
+        let op = Arc::new(op);
+        let entry = op.args().entry.clone();
+        if entry.version().is_some() {
+            return Err(VERSIONED);
+        }
+        let named = op.args().libraries.clone().unwrap_or_default();
+        let read = self.core.store().read({
+            let (op, core, entry) = (op.clone(), self.core.clone(), entry.clone());
+            move |tx| {
+                let rows = tx.athanor(&op.enter(tx)?);
+                let libraries = libraries(&core, &rows, &named)?;
+                Ok::<_, Refusal>((sources::needed(&rows, &entry)?, libraries))
+            }
+        });
+        let (tree, libraries) = read.await?;
+        let files = Sources::files(&self.core, &tree.files).await?;
+        let planned = plan(&entry, &files)?;
+        if entry.kind != EntryKind::Reagent && !libraries.is_empty() {
+            return Err(LIBRARY_INVALID);
+        }
+        let copy = crate::bundle::write(&files);
+        let payer = sources::payer(tree.files.scope)?;
+        let copy = self.core.stage(tree.files.scope, payer, copy).await?;
+        let build = RunId::mint(self.core.store().now().0, random()?);
+        let order = Order {
+            build,
+            person: op.person(),
+            standing: op.standing(),
+            generation: self.core.store().generation(),
+        };
+        let view = BuildView {
+            build,
+            entry: planned.manifest.entry.clone(),
+            state: BuildState::Queued,
+        };
+        let ordered = view.clone();
+        let queued = self.core.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            // What is built is the source its person reads as they order it.
+            if sources::needed(&rows, &entry)?.revision != tree.revision {
+                return Err(SOURCE_CHANGED);
+            }
+            if rows::find(&rows, &ordered.entry)?.is_some() {
+                return Err(VERSION_STORED);
+            }
+            let open: Option<Count> = rows.one(OPEN_BUILDS, ())?;
+            if open.is_some_and(|open| open.0 >= MAX_OPEN) {
+                return Err(TOO_MANY);
+            }
+            queue(
+                &rows,
+                tx,
+                &order,
+                &ordered,
+                &op,
+                (&planned, &tree),
+                &libraries,
+                copy,
+            )
+        });
+        queued.await?;
+        carry(&self.core, order);
+        Ok(view)
+    }
+
+    /// Where the build that the same call ordered before stands now.
+    pub(crate) fn ordered(
+        rows: &impl ScopedRead,
+        call: &Repeat<BuildCompile>,
+    ) -> Result<BuildView, Refusal> {
+        let at = [("call_key", Value::Text(call.key().key()))];
+        let found = placed(rows, rows.one(BUILD_CALLED, at)?);
+        let found = found.ok_or(Repeat::<BuildCompile>::unanswerable())?;
+        Ok(found.view)
+    }
+
+    /// Runs again every order the last opening did not end.
+    pub(crate) fn recover(&self) {
+        let core = self.core.clone();
+        let recovers = async move {
+            let orders = core
+                .store()
+                .read(|tx| tx.home::<CompendiumTables>().many(ORDERS, ()));
+            // A home that cannot be read runs nothing, and its next opening
+            // finds the same orders.
+            for order in orders.await.unwrap_or_default() {
+                carry(&core, order);
+            }
+        };
+        let tasks = self.core.sanctum.tasks();
+        tasks.effect("compendium.recover", Box::pin(recovers));
+    }
+}
+
+/// Finds each library in its caller's own rows.
+fn libraries(
+    core: &Core,
+    rows: &impl ScopedRead,
+    named: &[EntryRef],
+) -> Result<Vec<Embedded>, Refusal> {
+    let mut found: Vec<Embedded> = Vec::new();
+    for entry in named {
+        let once = !found.iter().any(|it| it.entry == *entry);
+        if entry.kind != EntryKind::Reagent || entry.version().is_none() || !once {
+            return Err(LIBRARY_INVALID);
+        }
+        let held = core.held(rows, entry)?;
+        found.push(Embedded {
+            entry: entry.clone(),
+            digest: held.artifact,
+        });
+    }
+    (found.len() <= MAX_LIBRARIES)
+        .then_some(found)
+        .ok_or(LIBRARY_INVALID)
+}
+
+#[expect(clippy::too_many_arguments, reason = "one order, whole")]
+fn queue(
+    rows: &impl ScopedTx,
+    tx: &WriteTx<'_>,
+    order: &Order,
+    view: &BuildView,
+    op: &Admitted<BuildCompile>,
+    (planned, tree): (&Plan, &sources::Tree),
+    libraries: &[Embedded],
+    (staged, charge): (StagedBlob, Charge),
+) -> Result<(), Refusal> {
+    let build = order.build.to_string();
+    let (name, holder) = (
+        view.entry.unversioned().to_string(),
+        sources_holder(order.build),
+    );
+    let (blob, generation) = (staged.blob(), number(order.generation.get())?);
+    let digest = blob.digest.to_string();
+    let written = |value: serde_json::Result<String>| value.map_err(|_| CORRUPT);
+    let libraries = written(serde_json::to_string(libraries))?;
+    let by = written(serde_json::to_string(&op.actor()))?;
+    rows.run(
+        ADD_BUILD,
+        [
+            ("build", Value::Text(&build)),
+            ("entry", Value::Text(&name)),
+            (
+                "version",
+                Value::Text(view.entry.version().unwrap_or_default()),
+            ),
+            ("source_revision", Value::Integer(number(tree.revision.0)?)),
+            ("sources_digest", Value::Text(&digest)),
+            ("sources_holder", Value::Text(&holder.0)),
+            ("sources_bytes", Value::Integer(number(blob.size)?)),
+            ("toolchain", Value::Text(planned.toolchain)),
+            ("libraries", Value::Text(&libraries)),
+            ("state", Value::Text("queued")),
+            ("generation", Value::Integer(generation)),
+            ("ordered_by", Value::Text(&by)),
+            ("call_key", text_or_null(op.key().map(|key| key.key()))),
+            ("ordered_at", Value::Integer(number(rows.now().0)?)),
+        ],
+    )?;
+    rows.publish_blob(staged, holder, charge)?;
+    let (person, standing) = (
+        order.person.to_string(),
+        order.standing.map(|it| it.to_string()),
+    );
+    tx.home::<CompendiumTables>().run(
+        ADD_ORDER,
+        [
+            ("build", Value::Text(&build)),
+            ("person", Value::Text(&person)),
+            ("standing", text_or_null(standing.as_deref())),
+            ("generation", Value::Integer(generation)),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Runs an order to its end, whoever waits for it.
+fn carry(core: &Arc<Core>, order: Order) {
+    let work = {
+        let core = core.clone();
+        async move {
+            // What stops it here is the home's own trouble: its row stays
+            // open, and the next opening runs it again.
+            let _ = carried(&core, order).await;
+        }
+    };
+    let tasks = core.sanctum.tasks();
+    tasks.effect("compendium.build", Box::pin(work));
+}
+
+async fn carried(core: &Arc<Core>, order: Order) -> Result<(), Refusal> {
+    let Some(begun) = begin(core, order).await? else {
+        return Ok(());
+    };
+    let came = match made(core, &begun).await {
+        Ok(came) => came,
+        // What the build answered is refused as a stranger's bytes are, and
+        // a home that could not read its own is no answer at all.
+        Err(why) if matches!(why.class, Class::Unavailable | Class::NotOwner) => return Err(why),
+        Err(why) => Came::Nothing(why.reason.as_str().to_owned(), why.message.to_string()),
+    };
+    end(core, begun, came).await
+}
+
+/// Takes the order up in this opening, or lets go of it: one that ended, and
+/// one whose person may not be here any more.
+async fn begin(core: &Arc<Core>, order: Order) -> Result<Option<Begun>, Refusal> {
+    let (this, of) = (core.store().generation(), core.clone());
+    let begun = core.store().write(Lane::Normal, move |tx| {
+        let grant = match order.enter(&of, tx) {
+            Ok(grant) => grant,
+            Err(why) if why.class == Class::Unavailable => return Err(why),
+            Err(_) => {
+                order.drop(tx)?;
+                return Ok(None);
+            }
+        };
+        let rows = tx.athanor(&grant);
+        let build = order.build.to_string();
+        let now = [
+            ("build", Value::Text(&build)),
+            ("generation", Value::Integer(number(this.get())?)),
+        ];
+        rows.run(RUN_BUILD, now)?;
+        tx.home::<CompendiumTables>().run(SET_ORDER, now)?;
+        let row = self::build(&rows, order.build)?.ok_or(CORRUPT)?;
+        let mut libraries = Vec::new();
+        for embedded in &row.libraries {
+            // One that was removed meanwhile is not built in.
+            let held = of.held(&rows, &embedded.entry).ok();
+            let held = held.filter(|held| held.artifact == embedded.digest);
+            let Some(held) = held else { continue };
+            let wit = held.wit.as_deref().and_then(wit_files).unwrap_or_default();
+            libraries.push((embedded.clone(), held.blob(&rows), wit));
+        }
+        Ok(Some(Begun {
+            order: Order {
+                generation: this,
+                ..order
+            },
+            athanor: grant.athanor(),
+            row,
+            libraries,
+        }))
+    });
+    begun.await
+}
+
+/// Has the order run, and checks what came of it as anything else that is
+/// to be stored.
+async fn made(core: &Core, begun: &Begun) -> Result<Came, Refusal> {
+    let Begun { row, athanor, .. } = begun;
+    if begun.libraries.len() != row.libraries.len() {
+        return Err(LIBRARY_INVALID);
+    }
+    let sources = BlobRef {
+        scope: ScopeId::Athanor(*athanor),
+        digest: row.sources.0,
+        size: row.sources.1,
+    };
+    let files = Sources::files(core, &sources).await?;
+    let entry = &row.view.entry;
+    let planned = plan(&entry.unversioned(), &files)?;
+    if planned.toolchain == STATIC {
+        let content = Content::Tincture(files);
+        let version = Version::of(planned.manifest, content)?;
+        return Ok(Came::Version(Box::new(version), None, String::new()));
+    }
+    let mut libraries = Vec::new();
+    for (embedded, blob, wit) in &begun.libraries {
+        libraries.push(Library {
+            entry: embedded.entry.clone(),
+            digest: embedded.digest,
+            component: core.bytes(blob).await?,
+            wit: wit.clone().into_iter().collect(),
+        });
+    }
+    let order = BuildOrder {
+        build: row.view.build,
+        athanor: *athanor,
+        kind: entry.kind,
+        toolchain: planned.toolchain.to_owned(),
+        sources: row.sources.0,
+        files: files.clone().into_iter().collect(),
+        libraries,
+    };
+    match core.builds.run(order).await {
+        Err(BuildRefusal::Failed { log }) => Ok(Came::Nothing("failed".to_owned(), log)),
+        Err(why) => Ok(Came::Nothing(why.word().to_owned(), String::new())),
+        Ok(output) => {
+            let (toolchain, log) = (output.toolchain, output.log.clone());
+            let content = content(entry.kind, files, output, &row.libraries);
+            match content.and_then(|content| Version::of(planned.manifest, content)) {
+                Ok(version) => Ok(Came::Version(Box::new(version), toolchain, log)),
+                Err(why) => Ok(Came::Nothing(why.reason.as_str().to_owned(), log)),
+            }
+        }
+    }
+}
+
+/// What a build's outputs make of an entry, once each is what its builder
+/// said and all of them are what was asked for.
+fn content(
+    kind: EntryKind,
+    sources: Files,
+    output: BuildOutput,
+    ordered: &[Embedded],
+) -> Result<Content, Refusal> {
+    let mut outputs: Files = BTreeMap::new();
+    for Output {
+        path,
+        digest,
+        bytes,
+    } in output.outputs
+    {
+        if digest != Digest::of(&bytes) || !is_path(&path) || outputs.insert(path, bytes).is_some()
+        {
+            return Err(OUTPUT_INVALID);
+        }
+    }
+    OUTPUT_BOUNDS.hold(&outputs)?;
+    let named = |mut libraries: Vec<Embedded>| {
+        libraries.sort_by(|a, b| a.entry.cmp(&b.entry));
+        libraries
+    };
+    if named(output.libraries) != named(ordered.to_vec()) {
+        return Err(OUTPUT_INVALID);
+    }
+    match kind {
+        EntryKind::Tincture => {
+            let mut files = served(sources);
+            files.extend(outputs);
+            Ok(Content::Tincture(files))
+        }
+        EntryKind::Reagent => {
+            let component = outputs.remove(COMPONENT).ok_or(OUTPUT_INVALID)?;
+            outputs.remove(LOCKFILE);
+            let below = |(path, bytes): (String, Vec<u8>)| {
+                let path = path.strip_prefix(WIT)?.to_owned();
+                path.ends_with(".wit").then_some((path, bytes))
+            };
+            let wit: Option<Files> = outputs.into_iter().map(below).collect();
+            let wit = wit.ok_or(OUTPUT_INVALID)?;
+            WIT_BOUNDS.hold(&wit)?;
+            Ok(Content::Reagent { component, wit })
+        }
+    }
+}
+
+/// The last of a log, cut between characters.
+fn tail(log: &str) -> &str {
+    let mut from = log.len().saturating_sub(MAX_LOG_BYTES);
+    while !log.is_char_boundary(from) {
+        from += 1;
+    }
+    &log[from..]
+}
+
+/// Writes what the order came to, with its version where it made one, and
+/// owes word of it.
+async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> {
+    let Begun {
+        order,
+        athanor,
+        row,
+        ..
+    } = begun;
+    let scope = ScopeId::Athanor(athanor);
+    let (version, log, why) = match came {
+        Came::Version(version, toolchain, log) => (Some((version, toolchain)), log, None),
+        Came::Nothing(why, log) => (None, log, Some(why)),
+    };
+    let staged = match &version {
+        Some((version, _)) => {
+            let staged = core.stage(scope, athanor, version.artifact.clone());
+            Some(staged.await)
+        }
+        None => None,
+    };
+    let log = match tail(&log) {
+        "" => None,
+        // A log there is no room for is not why a build is lost.
+        log => core
+            .stage(scope, athanor, log.as_bytes().to_vec())
+            .await
+            .ok(),
+    };
+    let of = core.clone();
+    let ended = core.store().write(Lane::Normal, move |tx| {
+        let grant = match order.enter(&of, tx) {
+            Ok(grant) => grant,
+            Err(why) if why.class == Class::Unavailable => return Err(why),
+            // Whoever ordered it may not be here any more, and neither may
+            // what it made.
+            Err(_) => return Ok(order.drop(tx)?),
+        };
+        let rows = tx.athanor(&grant);
+        let stored = match (version, staged) {
+            (Some((version, toolchain)), Some(Ok(staged))) => {
+                let provenance = Provenance::Built {
+                    build: order.build,
+                    source_revision: row.source_revision,
+                    toolchain: row.toolchain,
+                    toolchain_digest: toolchain,
+                    libraries: row.libraries,
+                };
+                // Refused before anything of it is written.
+                rows::holds(&rows, &version)
+                    .and_then(|_| rows::store(&rows, &version, staged, &provenance))
+                    .map(|()| version.digest)
+            }
+            (_, Some(Err(why))) => Err(why),
+            _ => Err(NOT_FOUND),
+        };
+        let (outcome, artifact) = match (stored, why) {
+            (Ok(artifact), _) => (BUILT.to_owned(), Some(artifact.to_string())),
+            (Err(_), Some(why)) => (why, None),
+            (Err(why), None) if why.class == Class::Unavailable => return Err(why),
+            (Err(why), None) => (why.reason.as_str().to_owned(), None),
+        };
+        let build = order.build.to_string();
+        let holder = log_holder(order.build);
+        let blob = log.as_ref().map(|(staged, _)| staged.blob());
+        let digest = blob.map(|blob| blob.digest.to_string());
+        let size = blob.map(|blob| number(blob.size)).transpose()?;
+        rows.run(
+            END_BUILD,
+            [
+                ("build", Value::Text(&build)),
+                ("outcome", Value::Text(&outcome)),
+                ("artifact_digest", text_or_null(artifact.as_deref())),
+                ("log_digest", text_or_null(digest.as_deref())),
+                (
+                    "log_holder",
+                    text_or_null(digest.as_ref().map(|_| &*holder.0)),
+                ),
+                ("log_bytes", size.map_or(Value::Null, Value::Integer)),
+                ("ended_at", Value::Integer(number(tx.now().0)?)),
+            ],
+        )?;
+        if let Some((staged, charge)) = log {
+            rows.publish_blob(staged, holder, charge)?;
+        }
+        order.drop(tx)?;
+        forget_ended(&rows, &row.view.entry, KEPT)?;
+        let ended = BuildEnded {
+            build: order.build,
+            entry: row.view.entry.clone(),
+            by: row.ordered_by,
+            built: outcome == BUILT,
+        };
+        owe(&rows, BUILD_ENDED, &build, Revision(1), &ended)
+    });
+    ended.await
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::testkit::vectors;
+
+    use super::*;
+
+    fn entry(text: &str) -> EntryRef {
+        EntryRef::parse(text).unwrap()
+    }
+
+    fn tree(files: &[(&str, &str)]) -> Files {
+        let file = |(path, text): &(&str, &str)| ((*path).to_owned(), text.as_bytes().to_vec());
+        files.iter().map(file).collect()
+    }
+
+    #[test]
+    fn a_source_says_what_it_makes_and_with_what() {
+        let manifest =
+            |more: &str| format!(r#"{{"name":"a","publisher":"local","version":"1.0.0"{more}}}"#);
+        let page = r#","tincture":{"entry":"index.html"}"#;
+        let built = r#","tincture":{"entry":"dist/index.html","build":{"tool":"vite"}}"#;
+        for (kind, more, toolchain) in [
+            ("r", "", RUST),
+            ("t", page, STATIC),
+            ("t", built, JAVASCRIPT),
+        ] {
+            let named = entry(&format!("{kind}:local.a"));
+            let planned = plan(&named, &tree(&[(MANIFEST, &manifest(more))])).unwrap();
+            assert_eq!(planned.toolchain, toolchain);
+            assert_eq!(planned.entry().version(), Some("1.0.0"));
+        }
+        let files = tree(&[(MANIFEST, &manifest(""))]);
+        assert_eq!(plan(&entry("r:local.b"), &files), Err(NOT_ITS_SOURCE));
+        assert_eq!(plan(&entry("r:local.a"), &Files::new()), Err(NO_MANIFEST));
+        // The builds service knows the two by the same names.
+        let known = vectors("locus_builds").texts("languages");
+        assert_eq!(known, [RUST, JAVASCRIPT]);
+    }
+
+    #[test]
+    fn the_bounds_and_the_refusals_are_the_builds_services() {
+        let vectors = vectors("locus_builds");
+        let bounds = vectors.section("bounds");
+        let bound = |name: &str| usize::try_from(bounds[name].as_u64().unwrap()).unwrap();
+        assert_eq!(bound("max_source_files"), TREE_BOUNDS.files);
+        assert_eq!(bound("max_source_bytes"), TREE_BOUNDS.bytes);
+        assert_eq!(bound("max_output_files"), OUTPUT_BOUNDS.files);
+        assert_eq!(bound("max_output_bytes"), OUTPUT_BOUNDS.bytes);
+        assert_eq!(bound("max_library_wit_files"), WIT_BOUNDS.files);
+        assert_eq!(vectors.section("reagent_wasm"), COMPONENT);
+        assert_eq!(vectors.section("reagent_lockfile"), LOCKFILE);
+        assert_eq!(
+            vectors.section("reagent_wit").as_str().unwrap().to_owned() + "/",
+            WIT
+        );
+        let statuses = vectors.section("statuses").as_object().unwrap();
+        for word in statuses.keys() {
+            assert_eq!(BuildRefusal::of(word).unwrap().word(), word);
+        }
+        assert_eq!(statuses.len(), 9);
+        assert_eq!(BuildRefusal::of("built"), None);
+    }
+
+    #[test]
+    fn an_output_is_held_to_what_its_builder_said_and_to_what_was_asked() {
+        let output = |path: &str, bytes: &[u8]| Output {
+            path: path.to_owned(),
+            digest: Digest::of(bytes),
+            bytes: bytes.to_vec(),
+        };
+        let library = Embedded {
+            entry: entry("r:local.lib:1.0.0"),
+            digest: Digest::of(b"lib"),
+        };
+        let came = |outputs: Vec<Output>, libraries: Vec<Embedded>| BuildOutput {
+            outputs,
+            libraries,
+            toolchain: None,
+            log: String::new(),
+        };
+        let check = |kind, came| {
+            content(kind, Files::new(), came, std::slice::from_ref(&library)).map(drop)
+        };
+        let whole = || {
+            vec![
+                output(COMPONENT, b"wasm"),
+                output(LOCKFILE, b"lock"),
+                output("wit/world.wit", b"world"),
+            ]
+        };
+        let named = || vec![library.clone()];
+        assert_eq!(check(EntryKind::Reagent, came(whole(), named())), Ok(()));
+        let lies = {
+            let mut outputs = whole();
+            outputs[0].digest = Digest::of(b"another");
+            came(outputs, named())
+        };
+        let more = {
+            let mut outputs = whole();
+            outputs.push(output("target/debug/a", b"x"));
+            came(outputs, named())
+        };
+        let twice = {
+            let mut outputs = whole();
+            outputs.push(output(COMPONENT, b"wasm"));
+            came(outputs, named())
+        };
+        let none = came(vec![output(LOCKFILE, b"lock")], named());
+        let up = came(
+            vec![output(COMPONENT, b""), output("wit/../a.wit", b"")],
+            named(),
+        );
+        let unasked = came(whole(), Vec::new());
+        let mut other = library.clone();
+        other.digest = Digest::of(b"another");
+        let swapped = came(whole(), vec![other]);
+        for wrong in [lies, more, twice, none, up, unasked, swapped] {
+            assert_eq!(check(EntryKind::Reagent, wrong), Err(OUTPUT_INVALID));
+        }
+    }
+
+    #[test]
+    fn a_long_log_keeps_its_end() {
+        let log = format!("é{}", "x".repeat(MAX_LOG_BYTES - 1));
+        assert_eq!(tail(&log).len(), MAX_LOG_BYTES - 1);
+        assert_eq!(tail("short"), "short");
+    }
 }

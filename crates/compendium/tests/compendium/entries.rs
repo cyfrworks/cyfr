@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person does with the entries they hold.
+
+use compendium::ops::entry::{Content, Follows, Kind, Origin};
+use compendium::ops::source::Content as Written;
+use compendium::ops::{
+    EntryActivate, EntryActivateArgs, EntryFork, EntryForkAnswer, EntryForkArgs, EntryHandlers,
+    EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryRemove, EntryRemoveArgs, EntrySearch,
+    EntrySearchAnswer, EntrySearchArgs, SourceWriteAnswer,
+};
+use compendium::testkit::{fill, seed_folder};
+use compendium::{Shipped, VersionId};
+use prima::json::Document;
+use prima::{Class, Refusal};
+use sanctum::testing::{athanor_of, people, person};
+use serde_json::json;
+
+use crate::seed::release;
+use crate::support::{Home, entry, me};
+
+fn whole(named: &str) -> EntryInspectArgs {
+    EntryInspectArgs {
+        entry: entry(named),
+        after: None,
+        file: None,
+        from: None,
+        functions: None,
+        log: None,
+    }
+}
+
+async fn asks(home: &Home, args: EntryInspectArgs) -> Result<EntryInspectAnswer, Refusal> {
+    let call = home.admit::<EntryInspect>(args).await;
+    EntryHandlers::inspect(&*home.compendium, call).await
+}
+
+async fn inspect(home: &Home, named: &str) -> Result<EntryInspectAnswer, Refusal> {
+    asks(home, whole(named)).await
+}
+
+async fn remove(home: &Home, named: &str) -> Result<(), Refusal> {
+    let args = EntryRemoveArgs {
+        entry: entry(named),
+    };
+    let call = home.admit::<EntryRemove>(args).await;
+    EntryHandlers::remove(&*home.compendium, call)
+        .await
+        .map(drop)
+}
+
+async fn fork(home: &Home, from: &str, into: &str) -> Result<EntryForkAnswer, Refusal> {
+    let args = EntryForkArgs {
+        entry: entry(from),
+        into: entry(into),
+    };
+    let call = home.admit::<EntryFork>(args).await;
+    EntryHandlers::fork(&*home.compendium, call).await
+}
+
+async fn search(home: &Home, text: Option<&str>, kind: Option<Kind>) -> Vec<String> {
+    let args = EntrySearchArgs {
+        after: None,
+        kind,
+        text: text.map(str::to_owned),
+    };
+    let call = home.admit::<EntrySearch>(args).await;
+    let answer = EntryHandlers::search(&*home.compendium, call)
+        .await
+        .unwrap();
+    let EntrySearchAnswer::Entries { entries, more } = answer;
+    assert!(!more);
+    entries.into_iter().map(|it| it.entry.to_string()).collect()
+}
+
+/// A reagent of a test's own at `version`, in the athanor of `me`.
+async fn holds(home: &Home, name: &str, version: &str, more: &str) {
+    let root = release("entries", name, version, more);
+    let named = entry(&format!("r:local.{name}:{version}"));
+    let shipped = Shipped::read(&root, &named).unwrap();
+    fill(&home.compendium, athanor_of(me()), &[shipped])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
+    let home = Home::filled().await;
+    let all = ["r:local.http", "r:local.openai", "t:local.weather-lookup"];
+    assert_eq!(search(&home, None, None).await, all);
+    assert_eq!(search(&home, Some("WEATHER city"), None).await, [all[2]]);
+    assert_eq!(search(&home, None, Some(Kind::Reagent)).await, all[..2]);
+    assert!(
+        search(&home, Some("weather"), Some(Kind::Reagent))
+            .await
+            .is_empty()
+    );
+
+    // Somebody else's athanor has none of them, and says so as of an entry
+    // that never was.
+    let other = person(people().seated[1]);
+    let mut told = Vec::new();
+    for named in ["r:local.http", "r:local.never"] {
+        let call = home.admit_as::<EntryInspect>(&other, whole(named)).await;
+        told.push(
+            EntryHandlers::inspect(&*home.compendium, call)
+                .await
+                .unwrap_err(),
+        );
+    }
+    assert_eq!(told[0], told[1]);
+    assert_eq!(told[0].class, Class::NotFound);
+}
+
+#[tokio::test]
+async fn an_entry_says_its_versions_its_functions_and_which_one_runs() {
+    let home = Home::filled().await;
+    let answer = inspect(&home, "r:local.http").await.unwrap();
+    let EntryInspectAnswer::Entry {
+        active,
+        described,
+        follows,
+        origin,
+        versions,
+        offered,
+        source,
+        build,
+        ..
+    } = answer
+    else {
+        panic!("an entry")
+    };
+    assert_eq!(active.as_deref(), Some("2.0.4"));
+    assert_eq!(
+        (follows, origin),
+        (Some(Follows::Release), Some(Origin::Seed))
+    );
+    assert_eq!(versions.len(), 1);
+    assert!(offered.is_none() && source.is_none() && build.is_none());
+    let described = described.unwrap();
+    assert_eq!(described.version, "2.0.4");
+    let args = EntryInspectArgs {
+        functions: Some(true),
+        ..whole("r:local.http")
+    };
+    let EntryInspectAnswer::Functions { version, document } = asks(&home, args).await.unwrap()
+    else {
+        panic!("its functions")
+    };
+    assert_eq!(version, "2.0.4");
+    let functions = document
+        .value()
+        .get("functions")
+        .unwrap()
+        .as_list()
+        .unwrap();
+    let names: Vec<_> = functions
+        .iter()
+        .map(|it| it.get("name").unwrap().as_text().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "api#fetch",
+            "api#head",
+            "api#links",
+            "api#metadata",
+            "api#read"
+        ]
+    );
+    assert_eq!(described.digest, versions[0].digest);
+}
+
+#[tokio::test]
+async fn a_chosen_version_runs_from_then_on_and_the_others_are_told_once() {
+    let home = Home::new();
+    for version in ["1.0.0", "1.1.0"] {
+        holds(&home, "kept", version, "").await;
+    }
+    home.heard().await;
+    let runs = async |home: &Home| {
+        let read = home.read(athanor_of(me()), |compendium, rows| {
+            let version = compendium.entries().version(rows, &entry("r:local.kept"))?;
+            Ok(version.version().to_owned())
+        });
+        read.await.unwrap()
+    };
+    // The first is what it was filled with, and the second was held for it.
+    assert_eq!(runs(&home).await, "1.0.0");
+    let EntryInspectAnswer::Entry { offered, .. } = inspect(&home, "r:local.kept").await.unwrap()
+    else {
+        panic!("an entry")
+    };
+    assert_eq!(offered.as_deref(), Some("1.1.0"));
+
+    assert_eq!(home.activate("r:local.kept:1.1.0").await, Ok(2));
+    assert_eq!(runs(&home).await, "1.1.0");
+    // Asked again, it is the same choice, and nobody is told twice.
+    assert_eq!(home.activate("r:local.kept:1.1.0").await, Ok(2));
+    let heard = home.heard().await;
+    let [(kind, said)] = heard.as_slice() else {
+        panic!("{heard:?}")
+    };
+    assert_eq!(kind, "compendium.entry.activated");
+    assert_eq!(said["entry"], "r:local.kept:1.1.0");
+
+    let refused = home.activate("r:local.kept:9.9.9").await.unwrap_err();
+    assert_eq!(refused.class, Class::NotFound);
+    let refused = home.activate("r:local.kept").await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_missing");
+}
+
+#[tokio::test]
+async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
+    let home = Home::new();
+    let defaults = r#","defaults":{"days":3}"#;
+    for name in ["left", "chosen", "changed", "forked"] {
+        holds(&home, name, "1.0.0", defaults).await;
+    }
+    home.activate("r:local.chosen:1.0.0").await.unwrap();
+    let args = EntryActivateArgs {
+        entry: entry("r:local.changed:1.0.0"),
+        changes: Some(Document::parse(r#"{"days":5}"#).unwrap()),
+    };
+    let call = home.admit::<EntryActivate>(args).await;
+    EntryHandlers::activate(&*home.compendium, call)
+        .await
+        .unwrap();
+    home.heard().await;
+
+    // The next release ships a newer version of each.
+    let mut shipped = Vec::new();
+    for name in ["left", "chosen", "changed"] {
+        let root = release("entries", name, "1.1.0", defaults);
+        shipped.push(Shipped::read(&root, &entry(&format!("r:local.{name}:1.1.0"))).unwrap());
+    }
+    let athanor = athanor_of(me());
+    let filling = home
+        .compendium
+        .seed()
+        .stage(athanor, &shipped)
+        .await
+        .unwrap();
+    let compendium = home.compendium.clone();
+    let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        compendium.seed().follow(&tx.athanor(&grant), filling)
+    });
+    assert_eq!(followed.await.unwrap().len(), 3);
+    let mut stands = Vec::new();
+    for name in ["left", "chosen", "changed"] {
+        let answer = inspect(&home, &format!("r:local.{name}")).await.unwrap();
+        let EntryInspectAnswer::Entry {
+            active,
+            offered,
+            changes,
+            ..
+        } = answer
+        else {
+            panic!("an entry")
+        };
+        stands.push((active.unwrap(), offered, changes.is_some()));
+    }
+    let offered = Some("1.1.0".to_owned());
+    assert_eq!(
+        stands,
+        [
+            ("1.1.0".to_owned(), None, false),
+            ("1.0.0".to_owned(), offered.clone(), false),
+            ("1.0.0".to_owned(), offered, true),
+        ]
+    );
+    let heard = home.heard().await;
+    assert_eq!(heard.len(), 1, "{heard:?}");
+
+    // What was changed of the defaults is kept by every later version.
+    home.activate("r:local.changed:1.1.0").await.unwrap();
+    let answer = inspect(&home, "r:local.changed").await.unwrap();
+    let EntryInspectAnswer::Entry { changes, .. } = answer else {
+        panic!("an entry")
+    };
+    assert_eq!(
+        changes.unwrap().value().get("days").unwrap().as_integer(),
+        Some(5)
+    );
+}
+
+#[tokio::test]
+async fn a_default_the_version_does_not_have_is_not_changed() {
+    let home = Home::filled().await;
+    let args = EntryActivateArgs {
+        entry: entry("r:local.http:2.0.4"),
+        changes: Some(Document::parse(r#"{"days":5}"#).unwrap()),
+    };
+    let call = home.admit::<EntryActivate>(args).await;
+    let refused = EntryHandlers::activate(&*home.compendium, call)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.reason.as_str(), "default_unknown");
+}
+
+#[tokio::test]
+async fn a_removed_entry_is_gone_whole_and_can_come_back() {
+    let home = Home::filled().await;
+    let manifest = home.read(athanor_of(me()), |compendium, rows| {
+        Ok(compendium
+            .entries()
+            .inspect(rows, &entry("r:local.http"))?
+            .manifest)
+    });
+    let manifest = manifest.await.unwrap().to_string();
+    home.heard().await;
+    let refused = remove(&home, "r:local.http:2.0.4").await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_not_wanted");
+    remove(&home, "r:local.http").await.unwrap();
+    assert_eq!(
+        home.heard().await,
+        [(
+            "compendium.entry.removed".to_owned(),
+            json!({ "entry": "r:local.http", "manifests": [manifest] })
+        )]
+    );
+    for named in ["r:local.http", "r:local.http:2.0.4"] {
+        assert_eq!(
+            inspect(&home, named).await.unwrap_err().class,
+            Class::NotFound
+        );
+    }
+    assert_eq!(
+        remove(&home, "r:local.http").await.unwrap_err().class,
+        Class::NotFound
+    );
+    // Its bytes are nobody's any more, and nothing else's went.
+    home.sanctum.store().collect().await.unwrap();
+    assert_eq!(
+        search(&home, None, None).await,
+        ["r:local.openai", "t:local.weather-lookup"]
+    );
+
+    let shipped = Shipped::read(&seed_folder(), &entry("r:local.http:2.0.4")).unwrap();
+    assert_eq!(home.fill(athanor_of(me()), &[shipped]).await, Ok(1));
+    assert_eq!(home.heard().await.len(), 1);
+    assert!(inspect(&home, "r:local.http:2.0.4").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_fork_is_its_persons_own_and_a_tinctures_can_be_changed() {
+    let home = Home::filled().await;
+    let made = fork(&home, "t:local.weather-lookup", "t:local.sky")
+        .await
+        .unwrap();
+    let forked = EntryForkAnswer::Forked {
+        entry: entry("t:local.sky:0.5.0"),
+        source: Some(1),
+    };
+    assert!(made == forked);
+    // The same again is the one that was made, and another's name is taken.
+    assert!(
+        fork(&home, "t:local.weather-lookup", "t:local.sky")
+            .await
+            .unwrap()
+            == forked
+    );
+    let taken = fork(&home, "r:local.http", "r:local.openai")
+        .await
+        .unwrap_err();
+    assert_eq!(taken.reason.as_str(), "entry_exists");
+    for wrong in ["r:local.sky", "t:local.sky:1.0.0", "t:local.weather-lookup"] {
+        let refused = fork(&home, "t:local.weather-lookup", wrong)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.reason.as_str(), "fork_name_wrong", "{wrong}");
+    }
+    let policy = home.read(athanor_of(me()), |compendium, rows| {
+        let version = VersionId::of(&entry("t:local.sky:0.5.0")).unwrap();
+        compendium.entries().frame_policy(rows, &version)
+    });
+    assert_eq!(policy.await.unwrap().title(), "sky");
+
+    let args = EntryInspectArgs {
+        functions: Some(true),
+        ..whole("t:local.sky:0.5.0")
+    };
+    let refused = asks(&home, args).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "no_functions");
+    let args = EntryInspectArgs {
+        file: Some("cyfr-manifest.json".to_owned()),
+        ..whole("t:local.sky")
+    };
+    let EntryInspectAnswer::File {
+        content: Content::Text(text),
+        revision: 1,
+        next: None,
+        ..
+    } = asks(&home, args).await.unwrap()
+    else {
+        panic!("a file")
+    };
+    assert!(text.contains(r#""name":"sky""#));
+
+    // A reagent's bytes are the same, under another name, and nothing of it
+    // is changed here.
+    let made = fork(&home, "r:local.http:2.0.4", "r:local.web")
+        .await
+        .unwrap();
+    let EntryForkAnswer::Forked { source, .. } = made;
+    assert_eq!(source, None);
+    let artifacts = home.read(athanor_of(me()), |compendium, rows| {
+        let entries = compendium.entries();
+        let of = |named| entries.runnable(rows, &entry(named)).map(|it| it.artifact);
+        Ok((of("r:local.web:2.0.4")?, of("r:local.http")?))
+    });
+    let (mine, theirs) = artifacts.await.unwrap();
+    assert_eq!(mine, theirs);
+    remove(&home, "r:local.http").await.unwrap();
+    home.sanctum.store().collect().await.unwrap();
+    assert!(home.compendium.entries().artifact(&mine).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_source_is_written_at_the_revision_that_was_read() {
+    let home = Home::new();
+    let written = |revision| SourceWriteAnswer::Written { revision };
+    let first = home.write("r:local.mine", 0, &[("a.txt", "one"), ("b.txt", "b")]);
+    assert!(first.await.unwrap() == written(2));
+    // The answer was lost and it is asked again, and somebody was behind.
+    for _ in 0..2 {
+        let next = home.write("r:local.mine", 2, &[("a.txt", "two")]);
+        assert!(next.await.unwrap() == written(3));
+    }
+    let behind = home.write("r:local.mine", 2, &[("a.txt", "three")]);
+    assert!(behind.await.unwrap() == SourceWriteAnswer::Changed { revision: 3 });
+    // A file goes, once; one that never was does not.
+    let more = home.write("r:local.mine", 3, &[("c.txt", "")]);
+    assert!(more.await.unwrap() == written(4));
+    for _ in 0..2 {
+        let gone = home.write_one("r:local.mine", 4, "c.txt", None);
+        assert!(gone.await.unwrap() == written(5));
+    }
+    let never = home.write_one("r:local.mine", 5, "c.txt", None).await;
+    assert_eq!(never.unwrap_err().reason.as_str(), "file_not_found");
+    let EntryInspectAnswer::Entry {
+        source, versions, ..
+    } = inspect(&home, "r:local.mine").await.unwrap()
+    else {
+        panic!("an entry")
+    };
+    let source = source.unwrap();
+    let files: Vec<_> = source
+        .files
+        .iter()
+        .map(|it| (it.path.as_str(), it.bytes))
+        .collect();
+    assert_eq!(
+        (source.revision, files),
+        (5, vec![("a.txt", 3), ("b.txt", 1)])
+    );
+    assert!(versions.is_empty());
+    let versioned = home.write("r:local.mine:1.0.0", 0, &[("a.txt", "")]);
+    let refused = versioned.await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "source_versioned");
+    remove(&home, "r:local.mine").await.unwrap();
+    // Nobody runs what was never built.
+    assert!(home.heard().await.is_empty());
+}
+
+#[tokio::test]
+async fn what_one_answer_has_no_room_for_comes_in_pieces() {
+    let home = Home::new();
+    // A character is never cut in two, and what is no text is still whole.
+    let text = "é".repeat(40_000) + "end";
+    let bytes: Vec<u8> = (0..70_000_u32).map(|at| at.to_le_bytes()[0]).collect();
+    let files = [
+        ("a", Written::Text(text.clone())),
+        ("b", Written::Base64(prima::b64::encode(&bytes))),
+        ("c", Written::Text(String::new())),
+    ];
+    for (at, (path, content)) in (0..).zip(files) {
+        let written = home.write_one("t:local.mine", at, path, Some(content));
+        written.await.unwrap();
+    }
+    for (path, expected) in [("a", text.as_bytes()), ("b", &bytes), ("c", b"")] {
+        let (mut read, mut from) = (Vec::new(), None);
+        loop {
+            let args = EntryInspectArgs {
+                file: Some(path.to_owned()),
+                from,
+                ..whole("t:local.mine")
+            };
+            let EntryInspectAnswer::File { content, next, .. } = asks(&home, args).await.unwrap()
+            else {
+                panic!("a piece of a file")
+            };
+            match content {
+                Content::Text(text) => read.extend(text.into_bytes()),
+                Content::Base64(text) => read.extend(prima::b64::decode(&text).unwrap()),
+            }
+            let Some(next) = next else { break };
+            from = Some(next);
+        }
+        assert!(read == expected, "{path}");
+    }
+    // The first is within a character, and the others past the end.
+    for (path, from) in [("a", 1), ("a", 80_003), ("b", 70_000), ("c", 1)] {
+        let args = EntryInspectArgs {
+            file: Some(path.to_owned()),
+            from: Some(from),
+            ..whole("t:local.mine")
+        };
+        let refused = asks(&home, args).await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "piece_invalid", "{path} {from}");
+    }
+
+    let names: Vec<String> = (0..70).map(|at| format!("d/{at:02}")).collect();
+    let more: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
+    home.write("t:local.mine", 3, &more).await.unwrap();
+    let (mut listed, mut after) = (Vec::new(), None);
+    loop {
+        let args = EntryInspectArgs {
+            after,
+            ..whole("t:local.mine")
+        };
+        let EntryInspectAnswer::Entry { source, .. } = asks(&home, args).await.unwrap() else {
+            panic!("an entry")
+        };
+        let source = source.unwrap();
+        listed.extend(source.files.into_iter().map(|it| it.path));
+        if !source.more {
+            break;
+        }
+        assert_eq!(listed.len(), 64);
+        after = listed.last().cloned();
+    }
+    assert_eq!(listed[..3], ["a", "b", "c"]);
+    assert_eq!(listed[3..], names);
+}

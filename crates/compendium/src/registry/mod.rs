@@ -1,0 +1,437 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The registries entries are pulled from and published to: which one a
+//! namespace comes from, and who has to have signed it.
+//!
+//! A person chooses for themselves, and the home's administrator for whoever
+//! chose nothing. No token is here: a registry's credential is an entry of
+//! the vault, and the teller attaches it.
+
+mod client;
+mod oci;
+mod signature;
+
+use std::sync::Arc;
+
+use arca::{HomeRead, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use prima::{Class, EntryId, EntryRef, Reason, Refusal, Revision};
+use sanctum::Admitted;
+use serde::{Deserialize, Serialize};
+
+pub(crate) use client::{Names, SystemNames, publish, pull};
+pub use client::{Published, Pulled, Unpublished};
+use signature::Signer;
+
+use crate::Core;
+use crate::ops::registry::{Defaults, Namespace, Registry};
+use crate::ops::{RegistryDefaults, RegistrySet};
+use crate::rows::{CORRUPT, Columns, number};
+use crate::tables::{
+    ADD_DEFAULTS, ADD_REGISTRIES, CompendiumTables, DEFAULTS, DROP_DEFAULTS, DROP_REGISTRIES,
+    REGISTRIES,
+};
+
+/// The namespace that never leaves a home and is never pulled into one.
+pub(crate) const LOCAL: &str = "local";
+
+const ADDRESS_INVALID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("registry_address_invalid"),
+    "A registry's address is like https://registry.example, and nothing after it.",
+);
+const NAMESPACE_INVALID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("namespace_invalid"),
+    "That is not a namespace a registry can have, or it is named twice.",
+);
+const NAMED_TWICE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("registry_named_twice"),
+    "Name each registry once.",
+);
+const NO_REGISTRY: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_missing"),
+    "No registry is chosen for this namespace.",
+);
+const NO_CREDENTIAL: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_credential_missing"),
+    "Choose the credential to use at this registry first.",
+);
+
+/// Where a registry answers: its scheme, its host and its port, in one
+/// spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Address {
+    host: String,
+    port: u16,
+    https: bool,
+}
+
+impl Address {
+    /// `http` is for a registry on this machine and for no other: what is
+    /// sent to one carries a credential.
+    pub(crate) fn parse(text: &str) -> Result<Self, Refusal> {
+        let (scheme, rest) = text.split_once("://").ok_or(ADDRESS_INVALID)?;
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let https = scheme == "https";
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                (host, Some(port.parse().map_err(|_| ADDRESS_INVALID)?))
+            }
+            _ => (rest, None),
+        };
+        let host = host.to_ascii_lowercase();
+        let label = |label: &str| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        };
+        let named = host.len() <= 253 && host.split('.').all(label);
+        let here = host == "localhost" || host == "127.0.0.1";
+        let known = https || (scheme == "http" && here);
+        let port = port.unwrap_or(if https { 443 } else { 80 });
+        (named && known && port != 0)
+            .then_some(Self { host, port, https })
+            .ok_or(ADDRESS_INVALID)
+    }
+
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (scheme, own) = if self.https {
+            ("https", 443)
+        } else {
+            ("http", 80)
+        };
+        write!(f, "{scheme}://{}", self.host)?;
+        if self.port == own {
+            Ok(())
+        } else {
+            write!(f, ":{}", self.port)
+        }
+    }
+}
+
+/// Which registries are used and which namespaces come from each, as a row
+/// keeps it.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Settings {
+    pub(crate) registries: Vec<Registry>,
+    pub(crate) namespaces: Vec<Namespace>,
+}
+
+impl Settings {
+    /// The same in one spelling, or why it is refused.
+    fn checked(mut self) -> Result<Self, Refusal> {
+        let mut met = Vec::new();
+        for registry in &mut self.registries {
+            registry.address = Address::parse(&registry.address)?.to_string();
+            if met.contains(&registry.address) {
+                return Err(NAMED_TWICE);
+            }
+            met.push(registry.address.clone());
+        }
+        let mut met: Vec<String> = Vec::new();
+        for of in &mut self.namespaces {
+            of.registry = Address::parse(&of.registry)?.to_string();
+            let named = EntryRef::parse(&format!("r:{}.a", of.namespace));
+            let is_one = named.is_ok_and(|entry| entry.namespace() == of.namespace);
+            if !is_one || of.namespace == LOCAL || met.contains(&of.namespace) {
+                return Err(NAMESPACE_INVALID);
+            }
+            of.signer.as_deref().map(Signer::parse).transpose()?;
+            met.push(of.namespace.clone());
+        }
+        Ok(self)
+    }
+
+    fn of(&self, namespace: &str) -> Option<&Namespace> {
+        self.namespaces.iter().find(|of| of.namespace == namespace)
+    }
+
+    /// What `changes` leaves of it: what they leave out stays.
+    fn with(&self, registries: Option<Vec<Registry>>, namespaces: Option<Vec<Namespace>>) -> Self {
+        Self {
+            registries: registries.unwrap_or_else(|| self.registries.clone()),
+            namespaces: namespaces.unwrap_or_else(|| self.namespaces.clone()),
+        }
+    }
+
+    fn defaults(self) -> Defaults {
+        Defaults {
+            registries: self.registries.into_iter().map(|it| it.address).collect(),
+            namespaces: self.namespaces,
+        }
+    }
+}
+
+/// Where one call goes, and who has to have signed what comes from there.
+pub(crate) struct Place {
+    pub(crate) address: Address,
+    pub(crate) credential: EntryId,
+    pub(crate) signer: Option<Signer>,
+}
+
+/// Where `namespace` comes from: the registry `asked` for, the person's own
+/// choice, the home's, or whichever of the two is named first. What the home
+/// says has to be signed has to be, whatever the person chose.
+pub(crate) fn place(
+    own: &Settings,
+    home: &Settings,
+    namespace: &str,
+    asked: Option<&str>,
+) -> Result<Place, Refusal> {
+    let (mine, theirs) = (own.of(namespace), home.of(namespace));
+    let chosen = asked
+        .or(mine.map(|of| of.registry.as_str()))
+        .or(theirs.map(|of| of.registry.as_str()))
+        .or(own.registries.first().map(|it| it.address.as_str()))
+        .or(home.registries.first().map(|it| it.address.as_str()));
+    let address = Address::parse(chosen.ok_or(NO_REGISTRY)?)?;
+    let named = address.to_string();
+    let used = own.registries.iter().find(|it| it.address == named);
+    let signer = |of: Option<&Namespace>| of.and_then(|of| of.signer.clone());
+    let signer = signer(theirs).or(signer(mine));
+    Ok(Place {
+        address,
+        credential: used.and_then(|it| it.credential).ok_or(NO_CREDENTIAL)?,
+        signer: signer.as_deref().map(Signer::parse).transpose()?,
+    })
+}
+
+/// A row of settings, and the revision it is at.
+struct Kept(Settings, Revision);
+
+impl Record for Kept {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let settings = serde_json::from_str(row.text("document")?).map_err(|_| CORRUPT)?;
+        Ok(Self(settings, Revision(row.count("revision")?)))
+    }
+}
+
+/// What the person of `rows` chose, and where it stands.
+pub(crate) fn own(rows: &impl ScopedRead) -> Result<(Settings, Revision), Refusal> {
+    let kept: Option<Kept> = rows.one(REGISTRIES, ())?;
+    Ok(kept.map_or_else(Default::default, |Kept(settings, at)| (settings, at)))
+}
+
+/// What holds for whoever chose nothing.
+pub(crate) fn defaults(home: &HomeRead<'_, '_, CompendiumTables>) -> Result<Settings, Refusal> {
+    let kept: Option<Kept> = home.one(DEFAULTS, ())?;
+    Ok(kept.map_or_else(Settings::default, |Kept(settings, _)| settings))
+}
+
+pub struct Registries {
+    core: Arc<Core>,
+}
+
+impl Registries {
+    pub(crate) fn new(core: Arc<Core>) -> Self {
+        Self { core }
+    }
+
+    /// Changes which registries the caller uses, and answers what stands
+    /// with what holds where they chose nothing.
+    pub(crate) async fn set(
+        &self,
+        op: Admitted<RegistrySet>,
+    ) -> Result<(Settings, Defaults), Refusal> {
+        let set = self.core.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let (before, at) = own(&rows)?;
+            let args = op.args();
+            let next = before.with(args.registries.clone(), args.namespaces.clone());
+            let next = next.checked()?;
+            if next != before {
+                let document = serde_json::to_string(&next).map_err(|_| CORRUPT)?;
+                let document = ("document", Value::Text(&document));
+                let revision = ("revision", Value::Integer(number(at.0 + 1)?));
+                rows.run(ADD_REGISTRIES, [document, revision])?;
+                rows.run(DROP_REGISTRIES, [revision])?;
+            }
+            let home: Option<Kept> = tx.home::<CompendiumTables>().one(DEFAULTS, ())?;
+            let home = home.map_or_else(Settings::default, |Kept(settings, _)| settings);
+            Ok::<_, Refusal>((next, home.defaults()))
+        });
+        set.await
+    }
+
+    /// Changes what holds for everyone who chose nothing. The Gate lets the
+    /// home's administrator through and nobody else.
+    pub(crate) async fn set_defaults(
+        &self,
+        op: Admitted<RegistryDefaults>,
+    ) -> Result<Defaults, Refusal> {
+        let set = self.core.store().write(Lane::Normal, move |tx| {
+            // The right they were let through by still stands.
+            drop(op.enter(tx)?);
+            let home = tx.home::<CompendiumTables>();
+            let kept: Option<Kept> = home.one(DEFAULTS, ())?;
+            let Kept(before, at) = kept.unwrap_or(Kept(Settings::default(), Revision(0)));
+            let args = op.args();
+            let registry = |address: &String| Registry {
+                address: address.clone(),
+                credential: None,
+            };
+            let registries = args.registries.as_ref();
+            let registries = registries.map(|them| them.iter().map(registry).collect());
+            let next = before.with(registries, args.namespaces.clone()).checked()?;
+            if next != before {
+                let document = serde_json::to_string(&next).map_err(|_| CORRUPT)?;
+                let document = ("document", Value::Text(&document));
+                let revision = ("revision", Value::Integer(number(at.0 + 1)?));
+                home.run(ADD_DEFAULTS, [document, revision])?;
+                home.run(DROP_DEFAULTS, [revision])?;
+            }
+            Ok::<_, Refusal>(next.defaults())
+        });
+        set.await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn registry(address: &str, credential: Option<u8>) -> Registry {
+        Registry {
+            address: address.to_owned(),
+            credential: credential.map(|n| EntryId::mint(1, [n; 10])),
+        }
+    }
+
+    fn namespace(name: &str, registry: &str, signer: Option<&str>) -> Namespace {
+        Namespace {
+            namespace: name.to_owned(),
+            registry: registry.to_owned(),
+            signer: signer.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn an_address_has_one_spelling_and_goes_nowhere_else() {
+        for (text, read) in [
+            ("https://Registry.Example/", "https://registry.example"),
+            ("https://registry.example:443", "https://registry.example"),
+            (
+                "https://registry.example:5000",
+                "https://registry.example:5000",
+            ),
+            ("http://localhost:5000", "http://localhost:5000"),
+            ("https://203.0.113.7", "https://203.0.113.7"),
+        ] {
+            assert_eq!(Address::parse(text).unwrap().to_string(), read);
+        }
+        for wrong in [
+            "registry.example",
+            "http://registry.example",
+            "https://registry.example/v2",
+            "https://user@registry.example",
+            "https://registry.example:0",
+            "https://registry.example:99999",
+            "https://a..b",
+            "https://",
+            "ftp://registry.example",
+            "https://registry.example?x",
+        ] {
+            assert_eq!(Address::parse(wrong), Err(ADDRESS_INVALID), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_namespace_comes_from_where_its_person_or_the_home_says() {
+        let own = Settings {
+            registries: vec![
+                registry("https://mine.example", Some(1)),
+                registry("https://work.example", Some(2)),
+                registry("https://bare.example", None),
+            ],
+            namespaces: vec![namespace("acme.com", "https://work.example", None)],
+        };
+        let home = Settings {
+            registries: vec![registry("https://cyfr.run", None)],
+            namespaces: vec![
+                namespace("alice", "https://work.example", None),
+                namespace("bob", "https://cyfr.run", None),
+            ],
+        };
+        let at = |own: &Settings, of: &str, asked| {
+            place(own, &home, of, asked).map(|it| it.address.to_string())
+        };
+        assert_eq!(at(&own, "acme.com", None).unwrap(), "https://work.example");
+        assert_eq!(at(&own, "alice", None).unwrap(), "https://work.example");
+        assert_eq!(at(&own, "carol", None).unwrap(), "https://mine.example");
+        let asked = Some("https://mine.example");
+        assert_eq!(at(&own, "acme.com", asked).unwrap(), "https://mine.example");
+        // Chosen by the home, and its person keeps no credential for it.
+        assert_eq!(at(&own, "bob", None), Err(NO_CREDENTIAL));
+        assert_eq!(
+            at(&own, "carol", Some("https://bare.example")),
+            Err(NO_CREDENTIAL)
+        );
+        let nothing = Settings::default();
+        assert!(place(&nothing, &nothing, "carol", None).is_err_and(|why| why == NO_REGISTRY));
+    }
+
+    #[test]
+    fn what_the_home_wants_signed_is_wanted_whatever_its_person_chose() {
+        let own = Settings {
+            registries: vec![registry("https://mine.example", Some(1))],
+            namespaces: vec![namespace("acme.com", "https://mine.example", None)],
+        };
+        let key = signature::tests::signer(7);
+        let home = Settings {
+            registries: Vec::new(),
+            namespaces: vec![namespace("acme.com", "https://cyfr.run", Some(&key))],
+        };
+        let found = place(&own, &home, "acme.com", None).unwrap();
+        assert_eq!(found.address.to_string(), "https://mine.example");
+        assert!(found.signer.is_some());
+        assert!(place(&own, &home, "other", None).unwrap().signer.is_none());
+    }
+
+    #[test]
+    fn settings_that_say_a_thing_twice_or_place_the_homes_own_are_refused() {
+        let registries = |registries| Settings {
+            registries,
+            namespaces: Vec::new(),
+        };
+        let namespaces = |namespaces| Settings {
+            registries: Vec::new(),
+            namespaces,
+        };
+        let twice = registries(vec![
+            registry("https://a.example", None),
+            registry("https://A.example:443/", None),
+        ]);
+        assert!(twice.checked().is_err_and(|why| why == NAMED_TWICE));
+        for wrong in ["local", "a..b", "A", "a b", ""] {
+            let settings = namespaces(vec![namespace(wrong, "https://a.example", None)]);
+            assert!(
+                settings
+                    .checked()
+                    .is_err_and(|why| why == NAMESPACE_INVALID),
+                "{wrong}"
+            );
+        }
+        let one = || namespace("alice", "https://a.example", None);
+        assert!(namespaces(vec![one(), one()]).checked().is_err());
+        let unsigned = namespaces(vec![namespace("alice", "https://a.example", Some("a key"))]);
+        assert!(unsigned.checked().is_err());
+    }
+}

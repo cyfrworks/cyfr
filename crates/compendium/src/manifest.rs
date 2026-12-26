@@ -6,7 +6,8 @@
 //!
 //! A manifest is a stranger's bytes. Every size and count is bounded, a
 //! member nobody reads is refused, and a limit past the platform's ceiling
-//! is refused and never lowered.
+//! is refused and never lowered. It says what a run may try to reach, and
+//! grants none of it.
 
 use prima::dest::HostPattern;
 use prima::digest::Digest;
@@ -14,24 +15,40 @@ use prima::entry::EntryKind;
 use prima::json::{self, Members, Value};
 use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::teller::{Placement, Template};
-use prima::{Class, EntryRef, Reason, Refusal, jcs};
+use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs, net};
 
-use crate::entries::Need;
+use crate::shape;
 
 /// The most bytes a manifest spans.
-pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+/// Its name beside an entry's other files.
+pub const MANIFEST: &str = "cyfr-manifest.json";
 
 /// What no manifest's limits pass (`authority_wire.json`'s `ceiling`).
-pub(crate) const CEILING_TIMEOUT_MS: i64 = 30 * 60 * 1_000;
-pub(crate) const CEILING_MEMORY_BYTES: u64 = 268_435_456;
-pub(crate) const CEILING_REQUEST_BYTES: u64 = 10_485_760;
-pub(crate) const CEILING_RESPONSE_BYTES: u64 = 52_428_800;
-pub(crate) const CEILING_RATE_REQUESTS: u64 = 10_000;
+const CEILING_TIMEOUT_MS: i64 = 30 * 60 * 1_000;
+const CEILING_MEMORY_BYTES: u64 = 268_435_456;
+const CEILING_REQUEST_BYTES: u64 = 10_485_760;
+const CEILING_RESPONSE_BYTES: u64 = 52_428_800;
+const CEILING_RATE_REQUESTS: u64 = 10_000;
 
 const MAX_LIST: usize = 64;
 const MAX_NEEDS: usize = 16;
+const MAX_ASKS: usize = 16;
 const MAX_TEXT_BYTES: usize = 2_048;
 const MAX_NAME_BYTES: usize = 64;
+/// A function's canonical name.
+const MAX_FUNCTION_BYTES: usize = 512;
+/// The streams or the widgets one canvas names, and the fields of a widget.
+const MAX_CANVAS_NAMES: usize = 32;
+const MAX_FIELDS: usize = 16;
+const MAX_WINDOW: u64 = 16_384;
+
+const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const STORAGE: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
+/// What a canvas may do to a card of its thread.
+pub(crate) const ACTS: [&str; 4] = ["answer.words", "dismiss", "change.words", "change.params"];
+/// Where the cards an act is on are read from.
+pub(crate) const CARDS: &str = "cards.changes";
 
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -53,18 +70,73 @@ const PAST_CEILING: Refusal = Refusal::new(
     Reason::new("limit_past_ceiling"),
     "The manifest asks for more than any entry may have.",
 );
+const NO_DEFAULT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("default_unknown"),
+    "This changes a default the version does not have.",
+);
+
+/// A credential an entry's manifest asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub name: String,
+    /// What kind of credential, as its author names it: `api_key:x.com`.
+    pub kind: String,
+    /// Why, for whoever is asked for it.
+    pub reason: String,
+    pub required: bool,
+    /// The values it has, by the names the entry reads them by.
+    pub fields: Vec<String>,
+    /// Where the credential may go.
+    pub hosts: Vec<String>,
+    /// How it is attached, for a need the reagent never sees the value of.
+    pub attach: Option<Placement>,
+}
+
+/// The files a run may try to reach, and what it may do to them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Storage {
+    pub paths: Vec<String>,
+    pub actions: Vec<String>,
+}
+
+/// How large a tincture asks its window to be.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Window {
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub resizable: Option<bool>,
+}
+
+/// What makes a tincture a canvas: what it draws of its thread, and what it
+/// may do there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Canvas {
+    /// The streams it reads.
+    pub data: Vec<String>,
+    /// What it may do to a card, of `answer.words`, `dismiss`,
+    /// `change.words` and `change.params`.
+    pub acts: Vec<String>,
+    /// Whether it keeps anything for its person.
+    pub prefs: bool,
+}
 
 /// What a tincture's manifest says of its page.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Page {
+pub struct Page {
     /// The file a frame opens with.
-    pub(crate) entry: String,
-    pub(crate) title: String,
+    pub entry: String,
+    pub icon: Option<String>,
+    pub tagline: Option<String>,
+    pub window: Window,
+    /// What makes its files, for one that is built.
+    pub tool: Option<String>,
+    pub canvas: Option<Canvas>,
 }
 
 /// One version's manifest, read whole.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Manifest {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manifest {
     /// At its version.
     pub(crate) entry: EntryRef,
     /// Of the canonical text.
@@ -74,9 +146,12 @@ pub(crate) struct Manifest {
     pub(crate) description: String,
     pub(crate) limits: Limits,
     pub(crate) egress: Egress,
+    pub(crate) storage: Storage,
     pub(crate) needs: Vec<Need>,
+    pub(crate) asks: Vec<String>,
     /// `dependencies.static`: each at a version.
     pub(crate) invokes: Vec<EntryRef>,
+    pub(crate) defaults: Members,
     /// For a tincture alone.
     pub(crate) page: Option<Page>,
 }
@@ -184,13 +259,82 @@ fn egress(value: &Value) -> Result<Egress, Refusal> {
         private_ips: Vec::new(),
     };
     reading.done()?;
-    let known = |scheme: &String| scheme == "https" || scheme == "http";
-    egress
+    let domain = |domain: &String| domain == "*" || HostPattern::parse(domain).is_ok();
+    let known = egress
         .schemes
         .iter()
-        .all(known)
-        .then_some(egress)
+        .all(|it| it == "https" || it == "http")
+        && egress.methods.iter().all(|it| METHODS.contains(&&**it))
+        && egress.domains.iter().all(domain);
+    known.then_some(egress).ok_or(INVALID)
+}
+
+/// Folders and files below a root the storage gives a run, each spelt as
+/// the storage reaches it.
+fn storage(value: &Value) -> Result<Storage, Refusal> {
+    let mut reading = Reading::of(value)?;
+    let mut list = |name| match reading.may(name) {
+        Some(value) => texts(value, 256),
+        None => Ok(Vec::new()),
+    };
+    let storage = Storage {
+        paths: list("paths")?,
+        actions: list("actions")?,
+    };
+    reading.done()?;
+    let path = |path: &String| {
+        path == "*" || crate::bundle::is_path(path.strip_suffix('/').unwrap_or(path))
+    };
+    let known =
+        storage.paths.iter().all(path) && storage.actions.iter().all(|it| STORAGE.contains(&&**it));
+    known.then_some(storage).ok_or(INVALID)
+}
+
+/// A lowercase letter, then letters, digits and `_`.
+fn is_word(text: &str) -> bool {
+    let rest = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    (1..=MAX_NAME_BYTES).contains(&text.len())
+        && text.as_bytes()[0].is_ascii_lowercase()
+        && text.bytes().all(rest)
+}
+
+/// Whether nothing is in `items` twice.
+fn distinct(items: &[String]) -> bool {
+    let mut met = std::collections::BTreeSet::new();
+    items.iter().all(|item| met.insert(item))
+}
+
+/// The actions an entry asks its person about. A tincture's may also be
+/// operations of the home, by their names: what it may request of them.
+fn asks(kind: EntryKind, value: &Value) -> Result<Vec<String>, Refusal> {
+    let asks = texts(value, prima::op::MAX_NAME_BYTES)?;
+    let named = |ask: &String| {
+        is_word(ask) || (kind == EntryKind::Tincture && OpName::parse(ask).is_some())
+    };
+    (asks.len() <= MAX_ASKS && distinct(&asks) && asks.iter().all(named))
+        .then_some(asks)
         .ok_or(INVALID)
+}
+
+/// Calls to show a caller, by the function each is of.
+fn examples(value: &Value) -> Result<(), Refusal> {
+    let functions = value.as_object().filter(|it| it.len() <= MAX_LIST);
+    for (function, calls) in functions.ok_or(INVALID)?.iter() {
+        if !(1..=MAX_FUNCTION_BYTES).contains(&function.len()) {
+            return Err(INVALID);
+        }
+        let calls = calls.as_list().filter(|calls| calls.len() <= MAX_LIST);
+        for call in calls.ok_or(INVALID)? {
+            let mut call = Reading::of(call)?;
+            text(call.need("name")?, MAX_TEXT_BYTES)?;
+            if let Some(said) = call.may("description") {
+                text(said, MAX_TEXT_BYTES)?;
+            }
+            call.need("args")?.as_object().ok_or(INVALID)?;
+            call.done()?;
+        }
+    }
+    Ok(())
 }
 
 /// A need's name: a lowercase letter, then up to 31 of `a-z0-9_-`.
@@ -225,15 +369,16 @@ fn need(name: &str, value: &Value) -> Result<Need, Refusal> {
         return Err(INVALID);
     }
     let mut reading = Reading::of(value)?;
-    text(reading.need("type")?, 256)?;
-    text(reading.need("reason")?, MAX_TEXT_BYTES)?;
+    let kind = text(reading.need("type")?, 256)?;
+    let reason = text(reading.need("reason")?, MAX_TEXT_BYTES)?;
     let required = match reading.may("required") {
         Some(value) => value.as_bool().ok_or(INVALID)?,
         None => true,
     };
-    if let Some(fields) = reading.may("fields") {
-        texts(fields, MAX_NAME_BYTES)?;
-    }
+    let fields = match reading.may("fields") {
+        Some(fields) => texts(fields, MAX_NAME_BYTES)?,
+        None => Vec::new(),
+    };
     let hosts = match reading.may("hosts") {
         Some(hosts) => texts(hosts, 255)?,
         None => Vec::new(),
@@ -249,7 +394,10 @@ fn need(name: &str, value: &Value) -> Result<Need, Refusal> {
     }
     Ok(Need {
         name: name.to_owned(),
+        kind: kind.to_owned(),
+        reason: reason.to_owned(),
         required,
+        fields,
         hosts,
         attach,
     })
@@ -293,55 +441,184 @@ pub(crate) fn is_page_path(path: &str) -> bool {
     path.len() <= 256 && path.split('/').all(part)
 }
 
-fn page(name: &str, value: &Value) -> Result<Page, Refusal> {
+fn page(value: &Value) -> Result<Page, Refusal> {
     let mut reading = Reading::of(value)?;
     let entry = text(reading.need("entry")?, 256)?;
-    for shown in ["icon", "tagline"] {
-        if let Some(value) = reading.may(shown) {
-            text(value, MAX_TEXT_BYTES)?;
+    let mut shown = |name| {
+        let said = reading.may(name).map(|it| text(it, MAX_TEXT_BYTES));
+        Ok::<_, Refusal>(said.transpose()?.map(str::to_owned))
+    };
+    let (icon, tagline) = (shown("icon")?, shown("tagline")?);
+    let window = reading.may("window").map(window).transpose()?;
+    let tool = match reading.may("build") {
+        Some(build) => {
+            let mut build = Reading::of(build)?;
+            let tool = text(build.need("tool")?, MAX_NAME_BYTES)?;
+            build.done()?;
+            Some(tool.to_owned())
         }
+        None => None,
+    };
+    let canvas = reading.may("canvas").map(canvas).transpose()?;
+    reading.done()?;
+    let known = is_page_path(entry) && tool.as_deref().is_none_or(is_word);
+    let page = Page {
+        entry: entry.to_owned(),
+        icon,
+        tagline,
+        window: window.unwrap_or_default(),
+        tool,
+        canvas,
+    };
+    known.then_some(page).ok_or(INVALID)
+}
+
+fn window(value: &Value) -> Result<Window, Refusal> {
+    let mut reading = Reading::of(value)?;
+    let mut side = |name| {
+        let size = reading.may(name).map(|size| count(size, MAX_WINDOW));
+        size.transpose()
+    };
+    let (width, height) = (side("width")?, side("height")?);
+    let resizable = reading
+        .may("resizable")
+        .map(|it| it.as_bool().ok_or(INVALID));
+    let window = Window {
+        width,
+        height,
+        resizable: resizable.transpose()?,
+    };
+    reading.done()?;
+    Ok(window)
+}
+
+/// Two or more words with dots between: a stream's name.
+fn is_stream(name: &str) -> bool {
+    name.contains('.') && name.len() <= 128 && name.split('.').all(is_word)
+}
+
+fn canvas(value: &Value) -> Result<Canvas, Refusal> {
+    let mut reading = Reading::of(value)?;
+    let mut list = |name| match reading.may(name) {
+        Some(value) => texts(value, 128).and_then(|items| {
+            let bounded = items.len() <= MAX_CANVAS_NAMES && distinct(&items);
+            bounded.then_some(items).ok_or(INVALID)
+        }),
+        None => Ok(Vec::new()),
+    };
+    let (data, acts) = (list("data")?, list("acts")?);
+    if let Some(params) = reading.may("params") {
+        shape::normal(params).map_err(|_| INVALID)?;
     }
-    if let Some(window) = reading.may("window") {
-        let mut window = Reading::of(window)?;
-        for side in ["width", "height"] {
-            if let Some(size) = window.may(side) {
-                count(size, 16_384)?;
-            }
-        }
-        if let Some(resizable) = window.may("resizable") {
-            resizable.as_bool().ok_or(INVALID)?;
-        }
-        window.done()?;
-    }
-    for held in ["build", "canvas"] {
-        if let Some(value) = reading.may(held) {
-            value.as_object().ok_or(INVALID)?;
+    let kept = reading.may("prefs");
+    kept.map(prefs).transpose()?;
+    if let Some(chrome) = reading.may("chrome") {
+        let path = text(chrome, 256)?;
+        if !is_page_path(path) || !path.ends_with(".css") {
+            return Err(INVALID);
         }
     }
     reading.done()?;
-    is_page_path(entry)
-        .then(|| Page {
-            entry: entry.to_owned(),
-            title: name.to_owned(),
-        })
-        .ok_or(INVALID)
+    let known = data.iter().all(|it| is_stream(it))
+        && acts.iter().all(|it| ACTS.contains(&&**it))
+        // An act is on a card the canvas was shown.
+        && (acts.is_empty() || data.iter().any(|it| it == CARDS));
+    let canvas = Canvas {
+        data,
+        acts,
+        prefs: kept.is_some(),
+    };
+    known.then_some(canvas).ok_or(INVALID)
+}
+
+/// What a canvas keeps for its person: for each widget, and for itself, the
+/// fields it has and what each may be.
+fn prefs(value: &Value) -> Result<(), Refusal> {
+    let mut reading = Reading::of(value)?;
+    if let Some(widgets) = reading.may("widgets") {
+        let widgets = widgets
+            .as_object()
+            .filter(|it| it.len() <= MAX_CANVAS_NAMES);
+        for (name, widget) in widgets.ok_or(INVALID)?.iter() {
+            // Whether it is shown and where is every widget's.
+            if !is_need(name) || fields(widget)?.iter().any(|it| ["on", "rect"].contains(it)) {
+                return Err(INVALID);
+            }
+        }
+    }
+    if let Some(own) = reading.may("canvas") {
+        fields(own)?;
+    }
+    reading.done()
+}
+
+/// The names of the fields a part of a canvas's preferences has.
+fn fields(value: &Value) -> Result<Vec<&str>, Refusal> {
+    let mut reading = Reading::of(value)?;
+    let held = reading.may("fields");
+    reading.done()?;
+    let Some(held) = held else {
+        return Ok(Vec::new());
+    };
+    let held = held.as_object().filter(|it| it.len() <= MAX_FIELDS);
+    let held = held.ok_or(INVALID)?;
+    for (name, field) in held.iter() {
+        let kind = field.get("type").and_then(Value::as_text);
+        let members = field.as_object().ok_or(INVALID)?;
+        // A shape says each of these, and more than a preference may be.
+        let simple = match kind.ok_or(INVALID)? {
+            "boolean" | "integer" => members.len() == 1,
+            "string" => {
+                let max = members.get("max").map_or(Some(256), Value::as_integer);
+                members.len() <= 2 && max.is_some_and(|max| max <= 256)
+            }
+            "enum" => members.len() == 2,
+            _ => false,
+        };
+        text(&name.into(), MAX_NAME_BYTES)?;
+        if !simple || shape::normal(field).is_err() {
+            return Err(INVALID);
+        }
+    }
+    Ok(held.names().collect())
 }
 
 impl Manifest {
-    /// The rules of a frame of it, for a tincture.
-    pub(crate) fn frame_policy(&self) -> Option<crate::FramePolicy> {
-        let page = self.page.as_ref()?;
-        Some(crate::FramePolicy::derived(
-            self.entry.clone(),
-            self.digest,
-            page.entry.clone(),
-            page.title.clone(),
-            self.invokes.clone(),
-        ))
+    /// At its version.
+    pub fn entry(&self) -> &EntryRef {
+        &self.entry
+    }
+
+    /// What a consent is given to: of the canonical text.
+    pub fn digest(&self) -> Digest {
+        self.digest
+    }
+
+    /// RFC 8785, as it is stored.
+    pub fn canonical(&self) -> &str {
+        &self.canonical
+    }
+
+    pub fn page(&self) -> Option<&Page> {
+        self.page.as_ref()
+    }
+
+    /// The manifest of a source tree, which names itself: the entry it is
+    /// built as, at its version.
+    pub(crate) fn named(kind: EntryKind, bytes: &[u8]) -> Result<Self, Refusal> {
+        if bytes.len() > MAX_MANIFEST_BYTES {
+            return Err(TOO_LARGE);
+        }
+        let value = json::read(bytes).map_err(|_| INVALID)?;
+        let part = |name| value.get(name).and_then(Value::as_text).ok_or(INVALID);
+        let (publisher, name, version) = (part("publisher")?, part("name")?, part("version")?);
+        let named = format!("{}:{publisher}.{name}:{version}", kind.letter());
+        let entry = EntryRef::parse(&named).map_err(|_| INVALID)?;
+        Self::read(&entry, bytes)
     }
 
     /// The manifest `bytes` spell for the version `stored_as` names.
-    pub(crate) fn read(stored_as: &EntryRef, bytes: &[u8]) -> Result<Self, Refusal> {
+    pub fn read(stored_as: &EntryRef, bytes: &[u8]) -> Result<Self, Refusal> {
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(TOO_LARGE);
         }
@@ -366,43 +643,40 @@ impl Manifest {
         if let Some(category) = reading.may("category") {
             text(category, MAX_NAME_BYTES)?;
         }
-        for held in ["examples", "defaults"] {
-            if let Some(value) = reading.may(held) {
-                value.as_object().ok_or(INVALID)?;
-            }
-        }
-        if let Some(asks) = reading.may("asks") {
-            texts(asks, MAX_NAME_BYTES)?;
-        }
-        let (mut held_limits, mut held_egress) = (Limits::default(), Egress::default());
+        reading.may("examples").map(examples).transpose()?;
+        let asks = reading.may("asks").map(|it| asks(stored_as.kind, it));
+        let (mut limits, mut egress) = (Limits::default(), Egress::default());
+        let mut storage = Storage::default();
         if let Some(caps) = reading.may("caps") {
             let mut caps = Reading::of(caps)?;
             if let Some(value) = caps.may("limits") {
-                held_limits = limits(value)?;
+                limits = self::limits(value)?;
             }
             if let Some(value) = caps.may("egress") {
-                held_egress = egress(value)?;
+                egress = self::egress(value)?;
             }
-            if let Some(storage) = caps.may("storage") {
-                let mut storage = Reading::of(storage)?;
-                for list in ["paths", "actions"] {
-                    if let Some(value) = storage.may(list) {
-                        texts(value, 256)?;
-                    }
-                }
-                storage.done()?;
+            if let Some(value) = caps.may("storage") {
+                storage = self::storage(value)?;
             }
             caps.done()?;
         }
         let needs = reading.may("needs").map(needs).transpose()?;
+        let needs = needs.unwrap_or_default();
         let invokes = reading.may("dependencies").map(invokes).transpose()?;
-        let page = reading
-            .may("tincture")
-            .map(|value| page(name, value))
-            .transpose()?;
+        let defaults = match reading.may("defaults") {
+            Some(value) => value.as_object().filter(|it| it.len() <= MAX_LIST).cloned(),
+            None => Some(Members::new()),
+        };
+        let page = reading.may("tincture").map(page).transpose()?;
         reading.done()?;
-        // A tincture has a page and a reagent has none.
-        if page.is_some() != (stored_as.kind == EntryKind::Tincture) {
+        // A tincture has a page and a reagent has none, and a credential
+        // goes nowhere its entry does not.
+        let reached = |host: &String| match host.strip_prefix("*.") {
+            Some(base) => net::domain_allowed(&format!("any.{base}"), &egress.domains),
+            None => net::domain_allowed(host, &egress.domains),
+        };
+        let within = needs.iter().flat_map(|need| &need.hosts).all(reached);
+        if page.is_some() != (stored_as.kind == EntryKind::Tincture) || !within {
             return Err(INVALID);
         }
         let canonical = jcs::canonical(&value).map_err(|_| INVALID)?;
@@ -411,12 +685,38 @@ impl Manifest {
             digest: Digest::of(canonical.as_bytes()),
             canonical,
             description,
-            limits: held_limits,
-            egress: held_egress,
-            needs: needs.unwrap_or_default(),
+            limits,
+            egress,
+            storage,
+            needs,
+            asks: asks.transpose()?.unwrap_or_default(),
             invokes: invokes.unwrap_or_default(),
+            defaults: defaults.ok_or(INVALID)?,
             page,
         })
+    }
+
+    /// What a person changed of the version's defaults, held to them: each
+    /// is one the version has, and a value of the same kind.
+    pub(crate) fn customized(&self, changes: &Value) -> Result<String, Refusal> {
+        let kind = |value: &Value| match value {
+            Value::Null => 0,
+            Value::Bool(_) => 1,
+            Value::Integer(_) | Value::Float(_) => 2,
+            Value::Text(_) => 3,
+            Value::List(_) => 4,
+            Value::Object(_) => 5,
+        };
+        for (name, value) in changes.as_object().ok_or(NO_DEFAULT)?.iter() {
+            let shipped = self.defaults.get(name).ok_or(NO_DEFAULT)?;
+            if kind(shipped) != kind(value) {
+                return Err(NO_DEFAULT);
+            }
+        }
+        let canonical = jcs::canonical(changes).map_err(|_| NO_DEFAULT)?;
+        (canonical.len() <= MAX_MANIFEST_BYTES)
+            .then_some(canonical)
+            .ok_or(TOO_LARGE)
     }
 }
 
@@ -468,6 +768,8 @@ mod tests {
             r#","caps":{"limits":{"cpus":4}}"#,
             r#","needs":{"k":{"type":"t","reason":"r","more":1}}"#,
             r#","dependencies":{"dynamic":[]}"#,
+            r#","results":{}"#,
+            r#","examples":{"api#a":[{"name":"n","args":{},"why":1}]}"#,
         ] {
             let refused = read("r:local.a:1.0.0", &format!("{SMALL}{more}}}")).unwrap_err();
             assert_eq!(refused.reason.as_str(), "manifest_invalid", "{more}");
@@ -510,7 +812,7 @@ mod tests {
 
     #[test]
     fn a_need_is_attached_where_its_manifest_says() {
-        let need = r#","needs":{"api_key":{"type":"api_key:x","reason":"r","hosts":["api.example.com"],
+        let need = r#","caps":{"egress":{"domains":["*.example.com"]}},"needs":{"api_key":{"type":"api_key:x","reason":"r","hosts":["api.example.com"],
             "attach":{"in":"header","name":"Authorization","template":"Bearer {value}"}}}"#;
         let manifest = read("r:local.a:1.0.0", &format!("{SMALL}{need}}}")).unwrap();
         let [need] = manifest.needs.as_slice() else {
@@ -525,7 +827,12 @@ mod tests {
         // Attached nowhere said, it is refused.
         let nowhere = r#","needs":{"k":{"type":"t","reason":"r",
             "attach":{"in":"header","name":"A","template":"{value}"}}}"#;
-        assert!(read("r:local.a:1.0.0", &format!("{SMALL}{nowhere}}}")).is_err());
+        // And so it is where the entry itself does not go.
+        let elsewhere = r#","caps":{"egress":{"domains":["a.example"]}},
+            "needs":{"k":{"type":"t","reason":"r","hosts":["b.example"]}}"#;
+        for need in [nowhere, elsewhere] {
+            assert!(read("r:local.a:1.0.0", &format!("{SMALL}{need}}}")).is_err());
+        }
     }
 
     #[test]
@@ -537,6 +844,126 @@ mod tests {
         assert!(read("t:local.a:1.0.0", &format!("{SMALL}}}")).is_err());
         let outside = r#","tincture":{"entry":"../index.html"}"#;
         assert!(read("t:local.a:1.0.0", &format!("{SMALL}{outside}}}")).is_err());
+    }
+
+    /// Every version the release ships, by its folder.
+    fn shipped() -> Vec<(EntryRef, Vec<u8>)> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../seed/entries/local");
+        let below = |path: std::path::PathBuf| {
+            let mut found: Vec<_> = std::fs::read_dir(path)
+                .unwrap()
+                .map(|it| it.unwrap())
+                .collect();
+            found.sort_by_key(std::fs::DirEntry::file_name);
+            let named = |it: std::fs::DirEntry| (it.file_name().into_string().unwrap(), it.path());
+            found.into_iter().map(named)
+        };
+        let mut shipped = Vec::new();
+        for (kind, folder) in below(root.into()) {
+            for (name, folder) in below(folder) {
+                for (version, folder) in below(folder) {
+                    let entry = entry(&format!("{kind}:local.{name}:{version}"));
+                    shipped.push((entry, std::fs::read(folder.join(MANIFEST)).unwrap()));
+                }
+            }
+        }
+        shipped
+    }
+
+    #[test]
+    fn every_shipped_manifest_reads() {
+        let mut read = Vec::new();
+        for (entry, bytes) in shipped() {
+            let manifest = Manifest::read(&entry, &bytes);
+            let manifest = manifest.unwrap_or_else(|why| panic!("{entry}: {why:?}"));
+            assert_eq!(Manifest::named(entry.kind, &bytes), Ok(manifest.clone()));
+            assert_eq!(
+                Manifest::read(&entry, manifest.canonical.as_bytes()),
+                Ok(manifest)
+            );
+            read.push(entry.unversioned().to_string());
+        }
+        let named = [
+            "r:local.files",
+            "r:local.github-actions",
+            "r:local.http",
+            "r:local.openai",
+            "r:local.openrouter",
+            "t:local.canvas",
+            "t:local.kanban",
+            "t:local.overview",
+            "t:local.village",
+            "t:local.weather-lookup",
+        ];
+        assert_eq!(read, named);
+    }
+
+    #[test]
+    fn a_canvas_acts_on_the_cards_it_was_shown() {
+        let canvas = |canvas: &str| {
+            let page = format!(r#","tincture":{{"entry":"index.html","canvas":{canvas}}}"#);
+            read("t:local.a:1.0.0", &format!("{SMALL}{page}}}"))
+        };
+        let whole = canvas(
+            r#"{"data":["cards.changes"],"acts":["dismiss"],"chrome":"chrome.css",
+                "params":{"type":"object","fields":{}},
+                "prefs":{"widgets":{"runs":{"fields":{"wide":{"type":"boolean"}}}}}}"#,
+        );
+        let page = whole.unwrap().page.unwrap();
+        let expected = Canvas {
+            data: vec![CARDS.to_owned()],
+            acts: vec!["dismiss".to_owned()],
+            prefs: true,
+        };
+        assert_eq!(page.canvas, Some(expected));
+        for wrong in [
+            r#"{"acts":["dismiss"]}"#,
+            r#"{"data":["cards.changes"],"acts":["erase"]}"#,
+            r#"{"data":["cards"]}"#,
+            r#"{"data":["a.b","a.b"]}"#,
+            r#"{"feeds":["f"]}"#,
+            r#"{"chrome":"../chrome.css"}"#,
+            r#"{"params":{"type":"card"}}"#,
+            r#"{"prefs":{"widgets":{"runs":{"fields":{"on":{"type":"boolean"}}}}}}"#,
+            r#"{"prefs":{"canvas":{"fields":{"at":{"type":"time"}}}}}"#,
+        ] {
+            assert!(canvas(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn what_an_entry_asks_is_a_name_and_a_tinctures_may_be_an_operations() {
+        let asks = |kind: &str, asks: &str| {
+            let page = match kind {
+                "t" => r#","tincture":{"entry":"index.html"}"#,
+                _ => "",
+            };
+            let manifest = format!("{SMALL}{page},\"asks\":{asks}}}");
+            read(&format!("{kind}:local.a:1.0.0"), &manifest)
+        };
+        assert_eq!(
+            asks("r", r#"["delete_table"]"#).unwrap().asks,
+            ["delete_table"]
+        );
+        assert!(asks("t", r#"["refresh","schedule.create"]"#).is_ok());
+        assert!(asks("r", r#"["schedule.create"]"#).is_err());
+        assert!(asks("r", r#"["a","a"]"#).is_err());
+        assert!(asks("r", r#"["Delete it"]"#).is_err());
+    }
+
+    #[test]
+    fn a_person_changes_the_defaults_a_version_has_and_no_other() {
+        let manifest =
+            format!(r#"{SMALL},"defaults":{{"base_url":"https://a.example","days":3}}}}"#);
+        let manifest = read("r:local.a:1.0.0", &manifest).unwrap();
+        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap());
+        assert_eq!(changed(r#"{ "days": 5 }"#).unwrap(), r#"{"days":5}"#);
+        for wrong in [r#"{"days":"5"}"#, r#"{"weeks":1}"#, "[]"] {
+            assert_eq!(
+                changed(wrong).unwrap_err().reason.as_str(),
+                "default_unknown"
+            );
+        }
     }
 
     #[test]
