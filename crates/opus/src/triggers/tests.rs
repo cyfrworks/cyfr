@@ -504,6 +504,20 @@ async fn a_fire_whose_run_was_not_given_out_is_not_fired_again() {
     assert_eq!(home.runs().await.len(), 2);
 }
 
+/// A schedule fires each time it is due, though what it started last still
+/// goes on: none waits for another, and none is passed over for it.
+#[tokio::test]
+async fn a_schedule_fires_though_its_last_run_still_goes_on() {
+    let home = Home::open().await;
+    let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
+    assert_eq!(minutes(&home, 2).await, 2);
+    let runs = home.runs().await;
+    let of_it = |run: &RunView| run.standing == Some(id) && run.origin == Origin::Schedule;
+    assert!(runs.len() == 2 && runs.iter().all(of_it));
+    let open = home.among(move |rows| Ok(rows::open(rows, Some(id))?.len()));
+    assert_eq!(open.await, 2);
+}
+
 /// How many of the next `minutes` each start a run.
 async fn minutes(home: &Home, minutes: u64) -> usize {
     let mut started = 0;

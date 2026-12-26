@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Schedules: what starts something at its time.
+//! Schedules: what starts something at its time, every time, though what it
+//! started before still goes on.
 
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WallTime};
 use prima::op::Effect;
@@ -92,7 +93,9 @@ pub(crate) fn find(
     rows.one(SCHEDULE, [("standing_id", Value::Text(&id))])
 }
 
-/// Fires the schedule of `acts` for `due_at`, once.
+/// Fires the schedule of `acts` for `due_at`, once. It fires each time it is
+/// due, whether or not the run it started last still goes on: nothing is
+/// passed over because two would run at once.
 pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Refusal> {
     let (rows, id) = (&acts.rows, acts.id);
     let Some(schedule) = find(rows, id)? else {
