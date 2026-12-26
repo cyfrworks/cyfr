@@ -141,6 +141,73 @@ fn a_session_reads_its_environment_in_its_lifetime_alone() {
     });
 }
 
+/// The most address space this process has had, in KiB: a buffer is in it
+/// once it is made, written to or not.
+fn most_taken() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find_map(|line| line.strip_prefix("VmPeak:"));
+    let taken = line.unwrap().trim().trim_end_matches(" kB");
+    taken.parse().unwrap()
+}
+
+/// One value of 7 KiB in 3,000 places, which one frame can ask for: 21 MB
+/// of values, and 129 MB if every byte were an escape.
+#[test]
+fn an_environment_past_its_frame_is_refused_before_a_buffer_is_made_for_it() {
+    const ALONE: &str = "CYFR_TELLER_TEST_ALONE";
+    // What is measured is the whole process, so it is one with no other test.
+    if std::env::var_os(ALONE).is_none() {
+        let name = "disclosing::\
+                    an_environment_past_its_frame_is_refused_before_a_buffer_is_made_for_it";
+        let alone = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&alone.stdout);
+        assert!(alone.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let api_key = binding_of(CredentialKind::ApiKey, "a.example", true);
+        let document = format!("{{\"value\":\"{}\"}}", "k".repeat(7 * 1024));
+        let held = rig.hold(&api_key, &document).await;
+        let in_places = |places: usize| {
+            let variables = (0..places).map(|at| (format!("{at:x}"), Variable::Value(0)));
+            Job::Disclose {
+                generation: opening(1),
+                values: vec![value(&held, "value")],
+                to: Recipient::Session {
+                    key: RecipientKey::new(&key()),
+                    owner: SessionOwner {
+                        athanor: api_key.athanor,
+                        server: "s".to_owned(),
+                        generation: 1,
+                        epoch: 1,
+                        boot: "b".to_owned(),
+                    },
+                    programs: BTreeMap::from([("p".to_owned(), variables.collect())]),
+                },
+            }
+        };
+        // As much as there is room for, and then one more.
+        let answer = rig.ask(in_places(6)).await;
+        assert!(matches!(answer, Answer::Disclosed { .. }), "{answer:?}");
+        let refused = Answer::Refused {
+            why: TellerRefusal::TooLarge,
+            sent: false,
+        };
+        assert_eq!(rig.ask(in_places(7)).await, refused);
+
+        let before = most_taken();
+        assert_eq!(rig.ask(in_places(3_000)).await, refused);
+        let more = most_taken() - before;
+        assert!(more < 8 * 1024, "{more} KiB more");
+    });
+}
+
 async fn mask(rig: &Rig, held: &Held) -> Client {
     let mut client = rig.connect();
     client
