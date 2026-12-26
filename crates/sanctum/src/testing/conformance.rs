@@ -21,7 +21,7 @@ use crate::rows::{
 /// call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decision {
-    pub person: Option<PersonId>,
+    pub person: PersonId,
     pub actor: Option<Actor>,
     pub named: String,
     pub stream: bool,

@@ -57,6 +57,7 @@ pub mod testing;
 mod vault;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::task::{BoxFuture, Exit, Tasks, Token};
@@ -132,6 +133,8 @@ struct Core {
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How many calls and subscriptions of nobody were refused.
+    nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
     waiting: people::Waiting,
     /// What ends with each session, and with each right to read.
@@ -236,6 +239,7 @@ impl Sanctum {
             custody: ports.custody,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
             connections: Arc::default(),
@@ -257,6 +261,12 @@ impl Sanctum {
 
     pub fn gate(&self) -> &Gate {
         &self.gate
+    }
+
+    /// How many calls and subscriptions of nobody the Gate has refused since
+    /// the home opened. It writes none of them down.
+    pub fn refused_of_nobody(&self) -> u64 {
+        self.core.nobodys.load(Ordering::Relaxed)
     }
 
     pub fn cards(&self) -> cards::Cards {

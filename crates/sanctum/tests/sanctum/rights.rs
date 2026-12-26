@@ -229,6 +229,31 @@ async fn an_answer_names_whose_rows_it_was_read_from() {
     assert_eq!(read, ScopeSet::from_iter([own, lent]));
 }
 
+/// Whoever is told an answer a second time has read what the first read.
+#[tokio::test]
+async fn a_repeat_names_every_scope_its_first_was_read_from() {
+    let (sanctum, notes) = (home(AllowGate::default()), Notes::default());
+    let [whose, another, _] = people().seated;
+    let (me, lent) = (
+        testing::person(whose),
+        ScopeId::Athanor(testing::athanor_of(another)),
+    );
+    let mut read = Vec::new();
+    for _ in 0..3 {
+        let writes = notes.first();
+        let first = |call: Admitted<Note>| {
+            call.drew_on(lent);
+            writes(call)
+        };
+        let gate = sanctum.gate();
+        let answered = gate.answer::<Note>(&me, keyed("k1", "one"), first, notes.again());
+        read.push(answered.await.unwrap().read);
+    }
+    let own = ScopeId::Athanor(testing::athanor_of(whose));
+    assert_eq!(read, vec![ScopeSet::from_iter([own, lent]); 3]);
+    assert_eq!(notes.all().len(), 1);
+}
+
 #[tokio::test]
 async fn a_repeat_reads_its_callers_own_rows_while_the_right_stands() {
     let me = people().seated[0];

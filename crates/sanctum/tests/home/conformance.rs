@@ -1296,8 +1296,8 @@ fn offered(home: &Home) -> Vec<(Declared, Asks)> {
 
 /// Every operation and stream, as every caller, naming the thread some sit
 /// in, one that is not there and none: each is let in, waits for a signature
-/// or is refused as the tables say, and that is what is written down of it,
-/// whole, with nothing of what was asked.
+/// or is refused as the tables say, and that is what is written down of
+/// somebody's, whole, with nothing of what was asked.
 #[tokio::test]
 async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
     let (home, rules) = (a_home(), Rules::read());
@@ -1397,13 +1397,15 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                     let of_call = waits.entry((person, decl.name.clone())).or_default();
                     of_call.insert(card);
                 }
-                if refusal.is_some() || decl.recorded {
+                // Nobody's call is written down nowhere.
+                let somebody = who.caller.person();
+                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.recorded) {
                     let early = [Stage::Known, Stage::Shaped];
                     let met = refusal
                         .as_ref()
                         .is_none_or(|why| !early.contains(&why.stage));
                     written.push(Decision {
-                        person: who.caller.person(),
+                        person,
                         actor: who.caller.actor(),
                         named: decl.name.clone(),
                         stream: decl.stream,
@@ -1584,7 +1586,7 @@ async fn every_operation_is_done_once_by_its_key_and_by_its_signature() {
         let name = decl.name.as_str();
         let things = home.things(&me, &me, number).await;
         let args = args(name, &things);
-        let (taken, own) = (format!("{name} taken"), format!("{name} own"));
+        let (taken, own) = (format!("{name}/taken"), format!("{name}/own"));
         assert!(home.probe(&me, keyed(&taken, json!({}))).await.is_ok());
 
         let mut card = None;
@@ -1831,7 +1833,7 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
                 }
             });
             let since = decisions(sanctum, 0).await.len() as u64;
-            let call = under("one call", card, &args);
+            let call = under("one-call", card, &args);
             let came = home.asks_between(&caller, name, call, between).await;
             let should = if way == Way::Unseated {
                 &nowhere
@@ -2622,7 +2624,7 @@ async fn a_repeat_of_what_administers_the_home_is_answered_as_its_first() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// SECURITY.md §4: every refusal is recorded. One that a repeat is refused
+/// Every refusal of somebody's call is recorded. One that a repeat is refused
 /// with is one.
 #[tokio::test]
 async fn a_repeat_that_is_refused_is_written_down() {

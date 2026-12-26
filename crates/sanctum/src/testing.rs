@@ -28,8 +28,8 @@ use prima::teller::{
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
-    Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
-    ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
+    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -429,7 +429,8 @@ struct Row {
     /// Whether the Gate let it through. Only such a call holds its key: one
     /// that waited for a card is made again under the same.
     admitted: bool,
-    ended: Option<Result<(), Refusal>>,
+    /// Once it was answered, with what the answer was read from.
+    ended: Option<Result<ScopeSet, Refusal>>,
 }
 
 impl Decisions {
@@ -445,7 +446,7 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map_err(|why| why.class)),
+                    .map(|ended| ended.map(drop).map_err(|why| why.class)),
             })
             .collect()
     }
@@ -461,7 +462,7 @@ impl Decisions {
             person: met.caller.person(),
             named: met.named.clone(),
             digest: met.digest,
-            idem: met.idem.clone(),
+            idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
             admitted: false,
             ended: None,
         };
@@ -487,7 +488,13 @@ impl Decisions {
                             ..
                         },
                     )) => Err(why.clone()),
-                    Some(_) => return Ok(Recorded::Again),
+                    Some((
+                        _,
+                        Row {
+                            ended: Some(Ok(read)),
+                            ..
+                        },
+                    )) => return Ok(Recorded::Again(read.clone())),
                 }
             }
         };
@@ -510,7 +517,7 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            row.ended = Some(ended.refused.map_or(Ok(()), Err));
+            row.ended = Some(ended.refused.map_or(Ok(ended.read), Err));
         }
     }
 }

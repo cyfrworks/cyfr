@@ -571,7 +571,7 @@ pub(crate) struct FrameRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
     pub(crate) id: u64,
-    pub(crate) person: Option<PersonId>,
+    pub(crate) person: PersonId,
     /// Who acted, as JSON.
     pub(crate) actor: Option<String>,
     pub(crate) named: String,
@@ -591,4 +591,7 @@ pub(crate) struct DecisionRow {
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
     pub(crate) answer_bytes: u64,
+    /// The scopes the answer was read from, as JSON: of a call that holds
+    /// its key and was answered, for whoever makes it again.
+    pub(crate) read_scopes: Option<String>,
 }

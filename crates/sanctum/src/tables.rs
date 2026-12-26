@@ -227,12 +227,12 @@ arca::statements! { SanctumTables;
     FRAMES_OF = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE person_id = :person_id AND state = 'open' ORDER BY frame_id";
     FRAMES_IN = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE athanor_id = :athanor_id AND state = 'open' ORDER BY frame_id";
 
-    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE decision_id = :decision_id";
-    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
-    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
+    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE decision_id = :decision_id";
+    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
     LAST_DECISION = query "SELECT coalesce(max(decision_id), 0) AS decision_id FROM sanctum_decisions";
-    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes);
-    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes" where "decision_id = :decision_id";
+    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes);
+    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, read_scopes = :read_scopes" where "decision_id = :decision_id";
 
     RATE = query "SELECT caller, bucket, began_at, count FROM sanctum_rates WHERE caller = :caller AND bucket = :bucket";
     ADD_RATE = insert sanctum_rates (caller, bucket, began_at, count);
@@ -1039,7 +1039,7 @@ impl Record for DecisionRow {
         };
         Ok(Self {
             id: read.number("decision_id")?,
-            person: read.maybe_parsed("person_id", PersonId::parse)?,
+            person: read.parsed("person_id", PersonId::parse)?,
             actor: read.maybe_text("actor")?.map(str::to_owned),
             named: read.text("named")?.to_owned(),
             stream: read.flag("stream")?,
@@ -1053,6 +1053,7 @@ impl Record for DecisionRow {
             at: read.number("at")?,
             ended_at: read.maybe_number("ended_at")?,
             answer_bytes: read.number("answer_bytes")?,
+            read_scopes: read.maybe_text("read_scopes")?.map(str::to_owned),
         })
     }
 }
@@ -1060,7 +1061,7 @@ impl Record for DecisionRow {
 fn decision(row: &DecisionRow) -> Binds {
     Binds(vec![
         ("decision_id", number(row.id)),
-        ("person_id", maybe(row.person, text)),
+        ("person_id", text(row.person)),
         ("actor", maybe(row.actor.as_ref(), text)),
         ("named", text(&row.named)),
         ("stream", flag(row.stream)),
@@ -1074,6 +1075,7 @@ fn decision(row: &DecisionRow) -> Binds {
         ("at", number(row.at)),
         ("ended_at", maybe(row.ended_at, number)),
         ("answer_bytes", number(row.answer_bytes)),
+        ("read_scopes", maybe(row.read_scopes.as_ref(), text)),
     ])
 }
 
@@ -2336,6 +2338,7 @@ impl RowsMut<'_, '_> {
             "refusal",
             "ended_at",
             "answer_bytes",
+            "read_scopes",
         ];
         self.run(SET_DECISION, decision(row).only(&names))
     }

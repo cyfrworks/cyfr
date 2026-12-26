@@ -355,8 +355,8 @@ impl Asked {
     }
 }
 
-/// A decision's row, before it has a place.
-fn row(met: &Met) -> DecisionRow {
+/// A decision's row, before it has a place. Nobody's call has none.
+fn row(met: &Met) -> Result<DecisionRow, Refusal> {
     let (named, stream) = match &met.named {
         Named::Operation(name) => (name.to_string(), false),
         Named::Stream(name) => (name.to_string(), true),
@@ -365,24 +365,25 @@ fn row(met: &Met) -> DecisionRow {
         Some(Reach::Shared(thread)) => Some(thread.to_string()),
         Some(Reach::Own | Reach::Unscoped) | None => None,
     };
-    let actor = met.caller.actor();
-    DecisionRow {
+    let actor = met.caller.actor().ok_or(NOBODY)?;
+    Ok(DecisionRow {
         id: 0,
-        person: met.caller.person(),
-        actor: actor.and_then(|actor| serde_json::to_string(&actor).ok()),
+        person: met.caller.person().ok_or(NOBODY)?,
+        actor: serde_json::to_string(&actor).ok(),
         named,
         stream,
         scope,
         digest: met.digest,
         bytes: met.bytes as u64,
-        idem: met.idem.clone(),
+        idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
         keyed: false,
         admitted: false,
         refusal: None,
         at: 0,
         ended_at: None,
         answer_bytes: 0,
-    }
+        read_scopes: None,
+    })
 }
 
 fn written(why: &Refusal) -> Option<String> {
@@ -399,7 +400,11 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
         return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN });
     }
     match &earlier.refusal {
-        None => Ok(Recorded::Again),
+        None => {
+            let read = earlier.read_scopes.as_deref();
+            let read = read.and_then(|text| serde_json::from_str(text).ok());
+            Ok(Recorded::Again(read.ok_or(NOT_KNOWN)?))
+        }
         // Its owner refused it, and refuses it so again.
         Some(why) => Err(serde_json::from_str(why).unwrap_or(NOT_KNOWN)),
     }
@@ -428,8 +433,8 @@ fn record(
         None => Ok(()),
     };
     let refused = refused.or(counted.err());
-    let held = match (&refused, row.person, &row.idem) {
-        (None, Some(person), Some(idem)) if once => rows.decision_of(person, idem)?,
+    let held = match (&refused, &row.idem) {
+        (None, Some(idem)) if once => rows.decision_of(row.person, idem)?,
         _ => None,
     };
     let decided = match (refused, held) {
@@ -443,8 +448,8 @@ fn record(
     match decided {
         Err(why) => {
             // A call that was refused holds no key, and none is kept of it:
-            // whoever is nobody here writes nothing of their own choosing
-            // into the home.
+            // whoever is refused writes no text of their own choosing into
+            // the home.
             row.idem = None;
             row.refusal = written(&why);
             row.ended_at = Some(now);
@@ -559,6 +564,7 @@ impl Judge for Live {
             if unwritten {
                 return Ok(Recorded::First(None));
             }
+            let row = row?;
             let asked_again = refused.clone();
             let written = core
                 .store
@@ -591,6 +597,11 @@ impl Judge for Live {
                 row.refusal = ended.refused.as_ref().and_then(written);
                 row.ended_at = Some(tx.now().0);
                 row.answer_bytes = ended.bytes as u64;
+                // Told to whoever makes the call again.
+                let repeats = row.keyed && ended.refused.is_none();
+                row.read_scopes = repeats
+                    .then(|| serde_json::to_string(&ended.read).ok())
+                    .flatten();
                 rows.set_decision(&row).map_err(Refusal::from)
             });
             // An ending that is not written is what `uncertain` is said of.
