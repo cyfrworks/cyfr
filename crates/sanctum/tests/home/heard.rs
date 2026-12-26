@@ -71,6 +71,39 @@ impl Consumer for Ear {
 
 const HEARD: DomainSpec = DomainSpec::of::<Heard>().consuming(&[Ear::SPEC]);
 
+/// One record as the home's file keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Owed {
+    pub(super) scope: String,
+    pub(super) source: String,
+    pub(super) revision: u64,
+    pub(super) said: Value,
+}
+
+impl Home {
+    /// Every record of `kind` the home owes since `earlier` of them, in their
+    /// order. The home is in a file.
+    pub(super) fn records(&self, kind: RecordKind, earlier: usize) -> Vec<Owed> {
+        let (folder, _) = self.file.as_ref().expect("the home is in a file");
+        let sql = format!(
+            "SELECT scope_id, source_id, source_revision, payload FROM outbox \
+             WHERE kind = '{}' ORDER BY seq LIMIT -1 OFFSET {earlier}",
+            kind.name()
+        );
+        let rows = arca::testkit::read_by_hand(&folder.0, &sql).into_iter();
+        rows.map(|row| {
+            let [scope, source, revision, said] = [0, 1, 2, 3].map(|at| row[at].1.clone());
+            Owed {
+                scope,
+                source,
+                revision: revision.parse().unwrap(),
+                said: serde_json::from_str(&said).unwrap(),
+            }
+        })
+        .collect()
+    }
+}
+
 /// A home and an ear in it, with everything said to it so far.
 async fn hears(home: &Home, ear: &Arc<Ear>) -> Vec<(AthanorId, Option<CardSettled>)> {
     while home.sanctum.store().deliver(ear).await != Ok(Delivery::Idle) {}

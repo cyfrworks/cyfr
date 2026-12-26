@@ -10,13 +10,15 @@
 use super::*;
 use crate::authority::StandingKind;
 use crate::rows::{ApiKeyRow, EntryRow, EntryState, StandingRow};
-use crate::standings::{self as acting, Acting, Ceiling, Turn};
+use crate::standings::{self as acting, Acting, Ceiling, Moved, Turn};
 
 /// One standing of a test's gate.
 pub(super) struct Stood {
     person: PersonId,
     ceiling: Ceiling,
     state: StandingState,
+    /// Rises with every change to it.
+    rev: u64,
 }
 
 impl Rights {
@@ -24,13 +26,15 @@ impl Rights {
     /// finds it live for as long as the home lets them in, and until a
     /// test ends it or its person suspends it.
     pub fn stand(&self, standing: StandingId, person: PersonId, ceiling: Ceiling) {
-        let state = StandingState::Active;
+        let standings = &mut lock(&self.0).standings;
+        let rev = standings.get(&standing).map_or(0, |held| held.rev) + 1;
         let stood = Stood {
             person,
             ceiling,
-            state,
+            state: StandingState::Active,
+            rev,
         };
-        lock(&self.0).standings.insert(standing, stood);
+        standings.insert(standing, stood);
     }
 
     /// Has `token` be that of the key `standing`, which a test has act:
@@ -90,7 +94,7 @@ impl Acting for Allow {
         id: StandingId,
         turn: Turn,
     ) -> Result<(), Refusal> {
-        let person = {
+        let moved = {
             let mut taken = lock(&self.rights.0);
             let held = taken.standings.get_mut(&id);
             let held = held.filter(|held| athanor_of(held.person) == owner);
@@ -99,10 +103,15 @@ impl Acting for Allow {
                 return Ok(());
             };
             held.state = state;
-            held.person
+            held.rev += 1;
+            Moved {
+                person: held.person,
+                athanor: owner,
+                standing: id,
+                rev: held.rev,
+            }
         };
-        acting::told(core, tx, (person, id), turn);
-        Ok(())
+        acting::told(core, tx, moved, turn)
     }
 
     /// A test's vault holds whatever signing credential a call names.

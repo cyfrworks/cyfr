@@ -427,6 +427,7 @@ fn things(
             named: "run".to_owned(),
             about: "Send a request".to_owned(),
             until: None,
+            definition: (at == 3).then(|| "program:local".to_owned()),
         })?;
     }
 

@@ -333,7 +333,12 @@ async fn pairs_with(home: &Home, caller: &Caller, other: PersonId) -> SharedThre
 }
 
 /// Has `caller` sign for `item` to be in use again, and asks for it.
-async fn gives_back(home: &Home, caller: &Caller, account: &Account, item: String) -> Outcome {
+pub(super) async fn gives_back(
+    home: &Home,
+    caller: &Caller,
+    account: &Account,
+    item: String,
+) -> Outcome {
     let args = || json!({ "item": item });
     let asked_for = call!(
         home,
@@ -997,7 +1002,10 @@ fn home_of_three(folder: Option<Folder>) -> Home {
 /// Bob, whom `admin` invited, as an administrator beside her.
 async fn bob_administers(home: &Home, admin: &Caller) -> Caller {
     let bob_admin = bob_joins(home, admin).await;
-    testing::administers(&home.sanctum, &bob()).await;
+    let (sanctum, him) = (home.sanctum.clone(), person_of(&bob_admin));
+    let promoted = move |tx: &arca::WriteTx<'_>| testing::administers(&sanctum, tx, him, true);
+    let store = home.sanctum.store();
+    store.write(Lane::Normal, promoted).await.unwrap();
     bob_admin
 }
 
@@ -1041,7 +1049,12 @@ async fn an_invitation_ends_with_its_givers_right_to_give_it() {
                 let demoted = call!(home, &admin, DoorDemote, DoorHandlers::demote, named());
                 answer(demoted);
             }
-            _ => testing::departs(&home.sanctum, person_of(&bob_admin)).await,
+            _ => {
+                let (sanctum, him) = (home.sanctum.clone(), person_of(&bob_admin));
+                let left = move |tx: &arca::WriteTx<'_>| testing::departs(&sanctum, tx, him);
+                let store = home.sanctum.store();
+                store.write(Lane::Control, left).await.unwrap();
+            }
         }
         let left = waiting_invitations(&home, &admin).await;
         assert_eq!(left, std::slice::from_ref(&hers), "{ends}");

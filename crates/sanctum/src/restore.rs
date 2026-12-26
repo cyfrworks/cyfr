@@ -169,7 +169,7 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
             standing: Some(standing.id),
             change: StandingChange::Suspended,
         };
-        events::standing_changed(rows, changed);
+        events::standing_changed(rows, athanor.id, changed, standing.rev)?;
         let group = standings
             .iter_mut()
             .find(|(kind, _)| *kind == standing.kind);

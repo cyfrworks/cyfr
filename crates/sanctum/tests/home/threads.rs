@@ -17,6 +17,7 @@ use sanctum::testing::{
 };
 use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, Unseated};
 
+use super::heard::Owed;
 use super::*;
 
 /// What is said in a shared thread, as whoever keeps it streams it.
@@ -755,6 +756,102 @@ async fn each_change_tells_whoever_watches() {
     assert_eq!(rose(), [false; 2]);
     unseated(&home.sanctum, b).await;
     assert_eq!(rose(), [true; 2]);
+}
+
+/// Each seat that is given or taken away is owed once to whoever reacts to
+/// it, in the scope of its thread, whatever took it away. Every other change
+/// owes none, and neither does a commit that fails.
+#[tokio::test]
+async fn each_seat_that_changes_owes_one_record() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let [(bob, b), (_, c)] = two(&home).await;
+    let a = person_of(&me);
+    let mut earlier = 0;
+    let mut owed = || {
+        let owed = home.records(SEAT_CHANGED, earlier);
+        earlier += owed.len();
+        owed
+    };
+    let changed = |thread: SharedThreadId, revision: u64, person: PersonId, seated: bool| Owed {
+        scope: thread.to_string(),
+        source: thread.to_string(),
+        revision,
+        said: json!({ "thread": thread, "person": person, "seated": seated }),
+    };
+
+    let group = home.makes(&me, "Studio").await;
+    assert_eq!(owed(), [changed(group, 1, a, true)]);
+    answer(home.adds(&me, group, b).await);
+    answer(home.adds(&me, group, b).await);
+    assert_eq!(owed(), [changed(group, 2, b, true)]);
+    let named = json!({ "thread": group, "title": "Garden", "archived": true });
+    answer(home.thread(&me, "update", raw(named)).await);
+    assert_eq!(owed(), []);
+    let before = home.kept(group).await.rev;
+
+    // It is owed by the commit that takes the seat, and by no other.
+    let call = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+    let (call, threads) = (call.await.unwrap(), home.sanctum.shared_threads());
+    let undone = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let seat = call.seat(tx, group)?;
+        threads.add(tx, &seat, c)?;
+        Err::<(), _>(Refusal::new(
+            Class::Conflict,
+            prima::Reason::new("undone"),
+            "",
+        ))
+    });
+    assert_eq!(undone.await.unwrap_err().reason.as_str(), "undone");
+    assert_eq!(owed(), []);
+
+    // The last who leaves closes it.
+    answer(home.removes(&bob, group, a).await);
+    answer(home.removes(&bob, group, a).await);
+    assert_eq!(owed(), [changed(group, before + 1, a, false)]);
+    answer(home.removes(&bob, group, b).await);
+    assert!(!home.kept(group).await.open);
+    assert_eq!(owed(), [changed(group, before + 2, b, false)]);
+
+    // Someone the home lets in no more leaves each thread, and both leave a
+    // pair, all in one commit.
+    let mut sits: Vec<_> = Vec::new();
+    for other in [b, c] {
+        sits.push(home.pairs_up(&me, other).await);
+        home.pairs_up(&me, other).await;
+    }
+    let studio = home.group(&me, &[b, c]).await;
+    let (with_b, with_c) = (sits[0], sits[1]);
+    let mut seated = owed();
+    let mut expected: Vec<_> = [(with_b, b), (with_c, c)]
+        .into_iter()
+        .flat_map(|(pair, other)| [changed(pair, 1, a, true), changed(pair, 2, other, true)])
+        .collect();
+    expected.extend([
+        changed(studio, 1, a, true),
+        changed(studio, 2, b, true),
+        changed(studio, 3, c, true),
+    ]);
+    let by = |owed: &mut Vec<Owed>| owed.sort_by_key(|it| (it.source.clone(), it.revision));
+    by(&mut seated);
+    by(&mut expected);
+    assert_eq!(seated, expected);
+
+    let sanctum = home.sanctum.clone();
+    let gone = home
+        .sanctum
+        .store()
+        .write(Lane::Control, move |tx| testing::departs(&sanctum, tx, b));
+    gone.await.unwrap();
+    let mut left = owed();
+    let mut expected = vec![
+        changed(with_b, 3, b, false),
+        changed(with_b, 4, a, false),
+        changed(studio, 4, b, false),
+    ];
+    by(&mut left);
+    by(&mut expected);
+    assert_eq!(left, expected);
 }
 
 #[tokio::test]

@@ -424,6 +424,12 @@ impl Tables {
             && (ceiling.home || decl.scope != ScopeClass::Home)
     }
 
+    /// Whether a standing of `kind` reaches the home's own scope, where its
+    /// person administers the home.
+    pub fn reaches_home(&self, kind: StandingKind) -> bool {
+        self.ceiling(kind).is_some_and(|ceiling| ceiling.home)
+    }
+
     /// The most effects a standing of `kind` may hold.
     pub fn effects(&self, kind: StandingKind) -> Vec<Effect> {
         let held = self.ceiling(kind).map(|row| &row.effects);

@@ -193,15 +193,17 @@ arca::statements! { SanctumTables;
     ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq);
     SET_CARD = update sanctum_cards set "entry = :entry, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
 
-    ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
-    ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE answer_id = :answer_id";
-    ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT 101";
-    ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
+    ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
+    ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
+    ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT 101";
+    ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
     DROP_ANSWERS_TO = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
+    DROP_ANSWERS_OF = delete sanctum_answers where "athanor_id = :athanor_id AND definition = :definition";
+    DROP_ANSWERS_SIGNED = delete sanctum_answers where "athanor_id = :athanor_id AND definition IS NOT NULL";
     DROP_ANSWERS_BY_ENTRY = delete sanctum_answers where "entry = :entry";
     DROP_ANSWERS_BY_SHARE = delete sanctum_answers where "share = :share";
-    ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until);
+    ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition);
 
     DISCLOSURES_TO = query "SELECT athanor_id, recipient, entry_id, revision, field, at FROM sanctum_disclosures WHERE recipient = :recipient ORDER BY entry_id, field";
     DISCLOSURES = query "SELECT athanor_id, recipient, entry_id, revision, field, at FROM sanctum_disclosures WHERE athanor_id = :athanor_id ORDER BY recipient, entry_id, field";
@@ -996,6 +998,7 @@ impl Record for AnswerRow {
             named: read.text("named")?.to_owned(),
             about: read.text("about")?.to_owned(),
             until: read.maybe_number("until")?,
+            definition: read.maybe_text("definition")?.map(str::to_owned),
         })
     }
 }
@@ -2278,6 +2281,7 @@ impl RowsMut<'_, '_> {
             ("named", text(&row.named)),
             ("about", text(&row.about)),
             ("until", maybe(row.until, number)),
+            ("definition", maybe(row.definition.as_ref(), text)),
         ]);
         self.run(ADD_ANSWER, Binds(binds))
     }
@@ -2289,6 +2293,22 @@ impl RowsMut<'_, '_> {
             ("caller", text(caller)),
         ]);
         self.run(DROP_ANSWERS_TO, binds)
+    }
+
+    /// Drops every standing answer that was signed for with `definition`.
+    pub(crate) fn drop_answers_of(&self, athanor: AthanorId, definition: &str) -> Kept<()> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("definition", text(definition)),
+        ]);
+        self.run(DROP_ANSWERS_OF, binds)
+    }
+
+    /// Drops every standing answer that was signed for with a tool server or
+    /// a program of `athanor`'s.
+    pub(crate) fn drop_answers_signed(&self, athanor: AthanorId) -> Kept<()> {
+        let binds = Binds(vec![("athanor_id", text(athanor))]);
+        self.run(DROP_ANSWERS_SIGNED, binds)
     }
 
     pub(crate) fn drop_answer(&self, row: &AnswerRow) -> Kept<()> {

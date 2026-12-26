@@ -111,6 +111,8 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         CARD_SETTLED,
         ATHANOR_PURGING,
         SHARED_THREAD_PURGING,
+        STANDING_CHANGED,
+        SEAT_CHANGED,
     ])
     .consuming(&[
         <frame_requests::FrameCalls as arca::Consumer>::SPEC,

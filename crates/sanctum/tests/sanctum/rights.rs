@@ -797,3 +797,86 @@ async fn what_is_left_to_send_when_a_session_ends_is_not_sent() {
     clock.advance_ms(1);
     assert!(open.items.next().await.is_none());
 }
+
+/// A test's gate has a definition be given what it names, and hands out leave
+/// for a server's requests and a session's environment as a home's does, each
+/// bound to what it is for.
+#[tokio::test]
+async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
+    use prima::EntryId;
+    use prima::dest::Method;
+    use prima::digest::Digest;
+    use prima::teller::SessionOwner;
+    use sanctum::Reader;
+    use sanctum::cards::{Defined, Definition, EntryField, Program, ToolServer};
+    use sanctum::ops::ChannelPair;
+    use sanctum::testing::Admittance;
+
+    let me = people().seated[0];
+    let args = serde_json::from_value(super::pair()).unwrap();
+    let admitted = AllowGate::admit::<ChannelPair>(&testing::person(me), &args).await;
+    let Admittance { sanctum, call } = admitted;
+    let line = Digest::of(b"a request");
+    let server = ToolServer {
+        name: "docs".to_owned(),
+        definition: Digest::of(b"docs"),
+        url: "https://mcp.example/mcp".to_owned(),
+        entry: EntryId::mint(1, [3; 10]),
+    };
+    let held = |n: u8, field: &str| EntryField {
+        entry: EntryId::mint(1, [n; 10]),
+        field: field.to_owned(),
+    };
+    let program = Program {
+        name: "coder".to_owned(),
+        server: "srv_1".to_owned(),
+        definition: Digest::of(b"coder"),
+        environment: vec![held(5, "token"), held(4, "api_key")],
+    };
+    let to = SessionOwner {
+        athanor: testing::athanor_of(me),
+        server: "srv_1".to_owned(),
+        generation: 1,
+        epoch: 1,
+        boot: "boot".to_owned(),
+    };
+    let (cards, session, attached) = (sanctum.cards(), to.clone(), server.entry);
+    let given = sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = call.enter(tx)?;
+        for definition in [
+            Definition::ToolServer(server.clone()),
+            Definition::Program(program.clone()),
+        ] {
+            let signed = call.consume_confirmation(tx)?;
+            cards.define(tx, &call, signed, &definition)?;
+        }
+        let request = cards.tool_server(tx, &grant, &server, Method::Post, line)?;
+        let shown = cards.program_session(tx, &grant, &program, &session)?;
+        cards.undefine(tx, &grant, Defined::ToolServer("docs"))?;
+        cards.undefine(tx, &grant, Defined::Program("srv_1"))?;
+        // Who administers the home is the one of `people()` who does.
+        assert!(!call.administers(tx)?);
+        Ok::<_, Refusal>((request, shown))
+    });
+    let (request, shown) = given.await.unwrap();
+    assert_eq!(request.line(), line);
+    let reader = || Reader::Session(to.clone());
+    assert_eq!(testing::lets(request, reader()), (Some(attached), None));
+    let shown: Vec<_> = shown
+        .into_iter()
+        .map(|leave| testing::lets(leave, reader()))
+        .collect();
+    let expected = [(5, "token"), (4, "api_key")].map(|(n, field)| {
+        let shown = (EntryId::mint(1, [n; 10]), 1, field.to_owned());
+        (None, Some(shown))
+    });
+    assert_eq!(shown, expected);
+
+    let caller = testing::person(people().administrator);
+    let args = serde_json::from_value(super::pair()).unwrap();
+    let admitted = AllowGate::admit::<ChannelPair>(&caller, &args).await;
+    let call = admitted.call;
+    let asked = admitted.sanctum.store();
+    let asked = asked.read(move |tx| call.administers(tx));
+    assert_eq!(asked.await, Ok(true));
+}
