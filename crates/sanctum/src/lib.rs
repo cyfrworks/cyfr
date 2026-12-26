@@ -25,12 +25,14 @@ pub mod authority;
 mod awaited;
 pub mod cards;
 mod channels;
+mod consumers;
 mod custody;
 mod deck;
 pub mod device;
 mod entropy;
 mod events;
 mod flow;
+mod frame_requests;
 mod frames;
 mod gate;
 mod handlers;
@@ -58,6 +60,10 @@ use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
+pub use consumers::{
+    ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
+    ProgramSessionEnded, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
+};
 pub use custody::{
     Attach, Attached, Custody, Disclosed, Floor, GrantStep, Granted, MacScheme, Masked,
     PresentedMac, Recipient, Relayed, Verified,
@@ -68,6 +74,8 @@ pub use events::{
     StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
+use frame_requests::FrameCalls;
+pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
     Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
@@ -91,7 +99,7 @@ pub use vault::{Vault, VaultEntry};
 /// them, for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>()
     .emitting(&[ATHANOR_MADE, CARD_SETTLED])
-    .consuming(&[<deck::FrameCalls as arca::Consumer>::SPEC]);
+    .consuming(&[<frame_requests::FrameCalls as arca::Consumer>::SPEC]);
 
 /// What every part of Sanctum reads and mints with.
 struct Core {
@@ -318,11 +326,14 @@ impl Sanctum {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts Sanctum's own consumer of the records it is owed. It has no
-    /// sweep that runs by itself: a card, a code and a session each end at
-    /// their time when they are next looked at.
+    /// Starts Sanctum's own consumer of the records it is owed, and takes up
+    /// the calls of approved frame requests that the last opening left. It
+    /// has no sweep that runs by itself: a card, a code and a session each
+    /// end at their time when they are next looked at.
     pub fn start(&self) {
-        self.consumes(deck::FrameCalls);
+        let calls = FrameCalls::of(self);
+        calls.take_up();
+        self.consumes(calls);
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

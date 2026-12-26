@@ -129,6 +129,8 @@ arca::statements! { SanctumTables;
     SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, oauth = :oauth, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
 
     ENVELOPE = query "SELECT sealed FROM sanctum_vault_envelopes WHERE entry_id = :entry_id AND revision = :revision";
+    ENVELOPES = query "SELECT entry_id, revision FROM sanctum_vault_envelopes WHERE athanor_id = :athanor_id ORDER BY entry_id, revision";
+    DROP_ENVELOPE = delete sanctum_vault_envelopes where "entry_id = :entry_id AND revision = :revision";
     ADD_ENVELOPE = insert sanctum_vault_envelopes (entry_id, revision, athanor_id, sealed);
 
     SHARE = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
@@ -144,6 +146,10 @@ arca::statements! { SanctumTables;
     CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE card_id = :card_id";
     CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
     CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
+    CARDS_SAID = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND digest = :digest AND thread = :thread AND state = 'settled' ORDER BY seq";
+    CARDS_TO_CALL = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE stored_call IS NOT NULL AND came_to IS NULL AND state IN ('settled', 'spent') ORDER BY seq";
+    CARD_CAME_TO = query "SELECT came_to FROM sanctum_cards WHERE card_id = :card_id AND came_to IS NOT NULL";
+    SET_CARD_CAME_TO = update sanctum_cards set "came_to = :came_to" where "card_id = :card_id";
     CARD_EVENTS_AFTER = query "SELECT seq, athanor_id, card_id, revision, state, verdict, deadline FROM sanctum_card_events WHERE athanor_id = :athanor_id AND seq > :seq ORDER BY seq LIMIT 500";
     LAST_CARD_SEQ = query "SELECT coalesce(max(seq), 0) AS seq FROM sanctum_card_events";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
@@ -152,16 +158,22 @@ arca::statements! { SanctumTables;
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE answer_id = :answer_id";
+    ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
+    DROP_ANSWERS_TO = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until);
 
     DISCLOSURES_TO = query "SELECT athanor_id, recipient, entry_id, revision, field, at FROM sanctum_disclosures WHERE recipient = :recipient ORDER BY entry_id, field";
+    DISCLOSURES = query "SELECT athanor_id, recipient, entry_id, revision, field, at FROM sanctum_disclosures WHERE athanor_id = :athanor_id ORDER BY recipient, entry_id, field";
+    DROP_DISCLOSURES = delete sanctum_disclosures where "athanor_id = :athanor_id AND recipient = :recipient";
     ADD_DISCLOSURE = insert sanctum_disclosures (athanor_id, recipient, entry_id, revision, field, at);
 
     FRAME = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE frame_id = :frame_id";
     ADD_FRAME = insert sanctum_frames (frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state);
     SET_FRAME = update sanctum_frames set "expires_at = :expires_at, state = :state" where "frame_id = :frame_id";
-    END_FRAMES = update sanctum_frames set "state = 'ended'" where "session_id = :session_id";
+    FRAMES_OF_SESSION = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE session_id = :session_id AND state = 'open' ORDER BY frame_id";
+    FRAMES_OF = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE person_id = :person_id AND state = 'open' ORDER BY frame_id";
+    FRAMES_IN = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE athanor_id = :athanor_id AND state = 'open' ORDER BY frame_id";
 
     DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
@@ -784,6 +796,34 @@ struct Sealed(Envelope);
 impl Record for Sealed {
     fn read(row: &Row<'_>) -> Kept<Self> {
         Ok(Self(Envelope(row.text("sealed")?.to_owned())))
+    }
+}
+
+/// Which credential and which revision of it an envelope is of.
+struct SealedAt {
+    entry: EntryId,
+    revision: u64,
+}
+
+impl Record for SealedAt {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_vault_envelopes",
+        };
+        Ok(Self {
+            entry: read.parsed("entry_id", EntryId::parse)?,
+            revision: read.number("revision")?,
+        })
+    }
+}
+
+/// What a card's kept call came to, alone.
+struct CameTo(String);
+
+impl Record for CameTo {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        Ok(Self(row.text("came_to")?.to_owned()))
     }
 }
 
@@ -1499,6 +1539,23 @@ impl Rows<'_, '_> {
         self.many(SHARE_USES, binds)
     }
 
+    /// Every envelope of `athanor`'s credentials, by its entry and its
+    /// revision.
+    pub(crate) fn envelopes(&self, athanor: AthanorId) -> Kept<Vec<(EntryId, u64)>> {
+        let binds = Binds(vec![("athanor_id", text(athanor))]);
+        let sealed: Vec<SealedAt> = self.many(ENVELOPES, binds)?;
+        Ok(sealed
+            .into_iter()
+            .map(|it| (it.entry, it.revision))
+            .collect())
+    }
+
+    /// Everything of `athanor`'s that was disclosed to who may still read
+    /// it.
+    pub(crate) fn disclosures(&self, athanor: AthanorId) -> Kept<Vec<DisclosureRow>> {
+        self.many(DISCLOSURES, Binds(vec![("athanor_id", text(athanor))]))
+    }
+
     /// What was disclosed to `recipient`.
     pub(crate) fn disclosures_to(&self, recipient: &str) -> Kept<Vec<DisclosureRow>> {
         self.many(DISCLOSURES_TO, Binds(vec![("recipient", text(recipient))]))
@@ -1550,6 +1607,36 @@ impl Rows<'_, '_> {
         self.one(CARD_ASKED, binds)
     }
 
+    /// The cards `athanor`'s person answered and nothing used, of words that
+    /// hash to `digest` and were to be said in `thread`.
+    pub(crate) fn cards_said(
+        &self,
+        athanor: AthanorId,
+        digest: &Digest,
+        thread: SharedThreadId,
+    ) -> Kept<Vec<CardRow>> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("digest", text(digest)),
+            ("thread", text(thread)),
+        ]);
+        self.many(CARDS_SAID, binds)
+    }
+
+    /// The answered cards that keep a frame's call which has come to
+    /// nothing yet.
+    pub(crate) fn cards_to_call(&self) -> Kept<Vec<CardRow>> {
+        self.many(CARDS_TO_CALL, Binds(Vec::new()))
+    }
+
+    /// What the call `card` keeps came to, as JSON. None while it has come
+    /// to nothing yet.
+    pub(crate) fn card_came_to(&self, card: CardId) -> Kept<Option<String>> {
+        let binds = Binds(vec![("card_id", text(card))]);
+        let came: Option<CameTo> = self.one(CARD_CAME_TO, binds)?;
+        Ok(came.map(|came| came.0))
+    }
+
     pub(crate) fn last_card_seq(&self) -> Kept<u64> {
         self.counted::<SEQ>(LAST_CARD_SEQ)
     }
@@ -1570,6 +1657,21 @@ impl Rows<'_, '_> {
         self.one(ANSWER, binds)
     }
 
+    /// The standing answers to what `caller` says aloud in `thread`.
+    pub(crate) fn answers_aloud(
+        &self,
+        athanor: AthanorId,
+        caller: &Digest,
+        thread: SharedThreadId,
+    ) -> Kept<Vec<AnswerRow>> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("caller", text(caller)),
+            ("thread", text(thread)),
+        ]);
+        self.many(ANSWERS_ALOUD, binds)
+    }
+
     /// The standing answer its person names `id`.
     pub(crate) fn answer_named(&self, id: &str) -> Kept<Option<AnswerRow>> {
         self.one(ANSWER_NAMED, Binds(vec![("answer_id", text(id))]))
@@ -1577,6 +1679,22 @@ impl Rows<'_, '_> {
 
     pub(crate) fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>> {
         self.one(FRAME, Binds(vec![("frame_id", text(id))]))
+    }
+
+    /// The open frames of `session`.
+    pub(crate) fn frames_of_session(&self, session: SessionId) -> Kept<Vec<FrameRow>> {
+        let binds = Binds(vec![("session_id", text(session))]);
+        self.many(FRAMES_OF_SESSION, binds)
+    }
+
+    /// The open frames of `person`, whosever athanor each is in.
+    pub(crate) fn frames_of(&self, person: PersonId) -> Kept<Vec<FrameRow>> {
+        self.many(FRAMES_OF, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// The open frames in `athanor`, whoever opened each.
+    pub(crate) fn frames_in(&self, athanor: AthanorId) -> Kept<Vec<FrameRow>> {
+        self.many(FRAMES_IN, Binds(vec![("athanor_id", text(athanor))]))
     }
 
     pub(crate) fn decision_of(&self, person: PersonId, idem: &str) -> Kept<Option<DecisionRow>> {
@@ -1742,6 +1860,15 @@ impl RowsMut<'_, '_> {
         self.run(ADD_DISCLOSURE, binds)
     }
 
+    /// Forgets what was disclosed to `recipient`, who reads it no more.
+    pub(crate) fn drop_disclosures(&self, athanor: AthanorId, recipient: &str) -> Kept<()> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("recipient", text(recipient)),
+        ]);
+        self.run(DROP_DISCLOSURES, binds)
+    }
+
     /// Keeps `row` in the place of what was counted for the same caller and
     /// bucket before.
     pub(crate) fn put_rate(&self, row: &RateRow) -> Kept<()> {
@@ -1850,6 +1977,14 @@ impl RowsMut<'_, '_> {
         self.run(ADD_ENVELOPE, binds)
     }
 
+    pub(crate) fn drop_envelope(&self, entry: EntryId, revision: u64) -> Kept<()> {
+        let binds = Binds(vec![
+            ("entry_id", text(entry)),
+            ("revision", number(revision)),
+        ]);
+        self.run(DROP_ENVELOPE, binds)
+    }
+
     pub(crate) fn add_card(&self, row: &CardRow) -> Kept<()> {
         self.run(ADD_CARD, card(row))
     }
@@ -1859,6 +1994,12 @@ impl RowsMut<'_, '_> {
             "card_id", "entry", "revision", "state", "verdict", "deadline", "seq",
         ];
         self.run(SET_CARD, card(row).only(&names))
+    }
+
+    /// Keeps what the call `card` keeps came to.
+    pub(crate) fn set_card_came_to(&self, card: CardId, came_to: &str) -> Kept<()> {
+        let binds = Binds(vec![("card_id", text(card)), ("came_to", text(came_to))]);
+        self.run(SET_CARD_CAME_TO, binds)
     }
 
     pub(crate) fn add_card_event(&self, event: &CardEvent) -> Kept<()> {
@@ -1893,6 +2034,15 @@ impl RowsMut<'_, '_> {
         self.run(ADD_ANSWER, Binds(binds))
     }
 
+    /// Drops every standing answer to what `caller` asks.
+    pub(crate) fn drop_answers_to(&self, athanor: AthanorId, caller: &Digest) -> Kept<()> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("caller", text(caller)),
+        ]);
+        self.run(DROP_ANSWERS_TO, binds)
+    }
+
     pub(crate) fn drop_answer(&self, row: &AnswerRow) -> Kept<()> {
         self.run(DROP_ANSWER, Binds(answer_key(row)))
     }
@@ -1904,10 +2054,6 @@ impl RowsMut<'_, '_> {
     pub(crate) fn set_frame(&self, row: &FrameRow) -> Kept<()> {
         let names = ["frame_id", "expires_at", "state"];
         self.run(SET_FRAME, frame(row).only(&names))
-    }
-
-    pub(crate) fn end_frames(&self, session: SessionId) -> Kept<()> {
-        self.run(END_FRAMES, Binds(vec![("session_id", text(session))]))
     }
 
     pub(crate) fn add_decision(&self, row: &DecisionRow) -> Kept<()> {
@@ -1943,8 +2089,11 @@ impl RowsMut<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use arca::testkit::check_consumer;
+
     use super::SanctumTables;
-    use crate::deck::FrameCalls;
+    use crate::consumers::{EndedWork, EntryChanges};
+    use crate::frame_requests::FrameCalls;
 
     #[test]
     fn a_home_opens_with_sanctums_tables_and_runs_every_statement() {
@@ -1952,7 +2101,9 @@ mod tests {
     }
 
     #[test]
-    fn the_consumer_keeps_its_place_in_the_homes_own_tables() {
-        arca::testkit::check_consumer::<FrameCalls>();
+    fn each_consumer_keeps_its_place_in_the_homes_own_tables() {
+        check_consumer::<FrameCalls>();
+        check_consumer::<EntryChanges>();
+        check_consumer::<EndedWork>();
     }
 }

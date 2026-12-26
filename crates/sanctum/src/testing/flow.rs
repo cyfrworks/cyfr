@@ -3,9 +3,29 @@
 
 //! How a test's gates decide of what is said aloud.
 
+use prima::flow::Widening;
+
 use super::*;
-use crate::flow::Speaking;
+use crate::flow::{Speaking, Spoken};
+use crate::tables::RowsMut;
 
-impl Speaking for Allow {}
+/// Whatever is said there may be.
+impl Speaking for Allow {
+    fn wider(
+        &self,
+        _rows: &RowsMut<'_, '_>,
+        _spoken: &Spoken<'_>,
+    ) -> Result<Option<Widening>, Refusal> {
+        Ok(None)
+    }
+}
 
-impl Speaking for Refuse {}
+impl Speaking for Refuse {
+    fn wider(
+        &self,
+        _rows: &RowsMut<'_, '_>,
+        _spoken: &Spoken<'_>,
+    ) -> Result<Option<Widening>, Refusal> {
+        Err(self.why.clone())
+    }
+}

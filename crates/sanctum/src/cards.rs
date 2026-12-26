@@ -20,14 +20,13 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, Generation, OpDecl, OpName, Operation, PersonId,
-    Reason, Refusal, Stage, StandingId,
+    Actor, AthanorId, CardId, Class, EntryId, Generation, OpDecl, Operation, PersonId, Reason,
+    Refusal, Stage, StandingId,
 };
 
 use crate::authority::StandingKind;
 use crate::deck::{self, Settlement};
-use crate::frames::FrameContext;
-use crate::gate::{Admission, RawCall};
+use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
@@ -339,23 +338,6 @@ impl Cards {
     /// answered to this very question, or by raising a card in `tx`.
     pub fn check(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         self.core.judge.line(&self.core, tx, line)
-    }
-
-    /// Raises the one card a frame's request is asked on: a confirmation
-    /// for an operation that is signed for, and a frame request for any
-    /// other, never both. The card keeps the very call, which is made once
-    /// when its person approves it. A request is refused, and no card is
-    /// raised, when the frame is not open, the operation is not one a frame
-    /// may ask for, the frame's release does not declare it, or the
-    /// arguments do not read.
-    pub fn raise(
-        &self,
-        tx: &WriteTx<'_>,
-        frame: &FrameContext,
-        name: OpName,
-        raw: RawCall,
-    ) -> Result<CardId, Refusal> {
-        todo!()
     }
 
     /// Settles a card as `system.settle` was called: with a verdict the

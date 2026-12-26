@@ -2,3 +2,296 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What may be said where others read.
+
+use arca::testkit::seated;
+use prima::flow::Widening;
+use prima::{Revision, ScopeId, ScopeSet, SharedThreadId};
+use sanctum::testing::{RefuseGate, athanor_of, closes, known, people, person, sits};
+use sanctum::{Clearance, Said};
+
+use super::*;
+
+const WORDS: &str = "I looked at my notes: Tuesday.";
+
+fn thread(n: u8) -> SharedThreadId {
+    SharedThreadId::mint(1, [n; 10])
+}
+
+fn turn(n: u8) -> TurnId {
+    TurnId::mint(1, [n; 10])
+}
+
+/// Alice's Aqua about to speak in a thread, having read `read`.
+fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
+    Said {
+        by: Actor::Turn {
+            id: turn(1),
+            person: me,
+        },
+        manifest: Digest::of(b"her Aqua's soul"),
+        read_scopes: ScopeSet::from_iter(read.iter().copied()),
+        digest: Digest::of(words.as_bytes()),
+    }
+}
+
+/// The line that asks to say it.
+fn asks(said: &Said, number: u64, widening: Widening) -> Line {
+    Line {
+        by: said.by,
+        number,
+        manifest: said.manifest,
+        digest: said.digest,
+        kind: LineKind::Aloud { widening },
+        facts: vec![Fact {
+            label: "Words".to_owned(),
+            value: WORDS.to_owned(),
+            untrusted: true,
+        }],
+    }
+}
+
+/// What is decided of `said` in `place`, in a commit of its own: none when it
+/// is cleared, and what it would widen otherwise.
+async fn clears(
+    sanctum: &Sanctum,
+    (place, seat): (SharedThreadId, PersonId),
+    said: &Said,
+) -> Result<Option<Widening>, Refusal> {
+    let (flow, said) = (sanctum.flow(), said.clone());
+    let decided = sanctum.store().write(Lane::Normal, move |tx| {
+        let seat = seated(tx, place, seat);
+        Ok::<_, Refusal>(match flow.clear(&tx.shared(&seat), &said)? {
+            Clearance::Wider(widening) => Some(widening),
+            Clearance::Cleared(cleared) => {
+                assert_eq!((cleared.thread(), cleared.digest()), (place, said.digest));
+                None
+            }
+        })
+    });
+    decided.await
+}
+
+/// A home with Alice in it, and three others it knows, and Alice's own
+/// athanor.
+async fn studio() -> (Home, Caller, ScopeId, [PersonId; 3]) {
+    let home = home();
+    let me = home.alice().await;
+    let others = people().seated;
+    let callers = others.map(person);
+    known(&home.sanctum, &callers.each_ref()).await;
+    let call = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+    let call = call.await.unwrap();
+    let store = home.sanctum.store();
+    let own = store.read(move |tx| Ok::<_, Refusal>(call.enter(tx)?.athanor()));
+    let own = ScopeId::Athanor(own.await.unwrap());
+    (home, me, own, others)
+}
+
+#[tokio::test]
+async fn what_everyone_seated_could_have_read_is_said_and_nothing_wider() {
+    let (home, me, own, [bea, cy, _]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&me));
+    let [here, both, some, left, closed] = [1, 2, 3, 4, 5].map(thread);
+    sits(sanctum, here, &[me, bea, cy]).await;
+    sits(sanctum, both, &[me, bea, cy]).await;
+    sits(sanctum, some, &[me, bea]).await;
+    // Everyone sat here once, and only Alice does now.
+    sits(sanctum, left, &[me, bea, cy]).await;
+    sits(sanctum, left, &[me]).await;
+    // And they all still have a seat in one that nobody reads any more.
+    sits(sanctum, closed, &[me, bea, cy]).await;
+    closes(sanctum, closed).await;
+    let never = thread(9);
+    let theirs = ScopeId::Athanor(athanor_of(bea));
+    let shared = |of| ScopeId::Shared(of);
+
+    for (read, wider) in [
+        (vec![], vec![]),
+        (vec![shared(here)], vec![]),
+        (vec![shared(here), shared(both)], vec![]),
+        (vec![own], vec![own]),
+        (vec![theirs], vec![theirs]),
+        (vec![shared(both), shared(some)], vec![shared(some)]),
+        (vec![shared(left), own], vec![own, shared(left)]),
+        (vec![shared(closed)], vec![shared(closed)]),
+        (vec![shared(never)], vec![shared(never)]),
+    ] {
+        let expected = (!wider.is_empty()).then(|| Widening {
+            thread: here,
+            sources: wider.iter().copied().collect(),
+            audience_rev: Revision(3),
+        });
+        let decided = clears(sanctum, (here, me), &says(me, &read, WORDS)).await;
+        assert_eq!(decided, Ok(expected), "{read:?}");
+    }
+    // Alone there, she tells nobody anything.
+    let alone = clears(sanctum, (left, me), &says(me, &[own], WORDS)).await;
+    assert_eq!(alone, Ok(None));
+
+    // It is a run's or a turn's own question, asked from its person's seat in
+    // a thread that is there.
+    let said = says(me, &[], WORDS);
+    let refused = |by, at: (SharedThreadId, PersonId)| {
+        let said = Said { by, ..said.clone() };
+        async move { clears(sanctum, at, &said).await.unwrap_err().reason }
+    };
+    let direct = refused(Actor::Person(me), (here, me)).await;
+    assert_eq!(direct.as_str(), "line_without_asker");
+    assert_eq!(refused(said.by, (here, bea)).await.as_str(), "not_found");
+    for nowhere in [never, closed] {
+        let refused = refused(said.by, (nowhere, me)).await;
+        assert_eq!(refused.as_str(), "not_found");
+    }
+}
+
+#[tokio::test]
+async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() {
+    let (home, caller, own, [bea, cy, dot]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let [here, some] = [1, 2].map(thread);
+    sits(sanctum, here, &[me, bea, cy]).await;
+    sits(sanctum, some, &[me, bea]).await;
+    let read = [own, ScopeId::Shared(some)];
+    let said = says(me, &read, WORDS);
+    let at = (here, me);
+
+    let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+    let card = asked_card(home.checks(asks(&said, 1, wider.clone())).await);
+    let shown = home.card(&caller, card).await;
+    assert_eq!(
+        (shown.kind, shown.line),
+        (CardKind::Line, Some(sanctum::ops::system::CardLine::Aloud))
+    );
+    // Everyone as their account is known, in the order of their ids.
+    let mut readers = [me, bea, cy].map(|id| {
+        let account = (id == me).then(|| alice().identifier.clone());
+        (id.to_string(), account.unwrap_or_else(|| format!("@{id}")))
+    });
+    readers.sort();
+    let readers = readers.map(|(_, account)| account).join(", ");
+    let facts: Vec<_> = shown
+        .facts
+        .iter()
+        .map(|fact| (&*fact.label, &*fact.value, fact.untrusted))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("In", "Studio", true),
+            ("Read by", &*readers, false),
+            ("Draws on", "Athanor", false),
+            ("Draws on", "Studio", true),
+            ("Words", WORDS, true),
+        ]
+    );
+    // Nothing is said while it waits, nor once it is denied.
+    assert_eq!(
+        clears(sanctum, at, &said).await,
+        Ok(Some(wider.clone())),
+        "it waits"
+    );
+    answer(home.says(&caller, card, "deny").await);
+    assert_eq!(clears(sanctum, at, &said).await, Ok(Some(wider.clone())));
+
+    let card = asked_card(home.checks(asks(&said, 2, wider.clone())).await);
+    answer(home.says(&caller, card, "allow_once").await);
+    // Other words, a source they were not shown, and another thread are none
+    // of what was allowed.
+    let others = [
+        (here, says(me, &read, "Something else.")),
+        (
+            here,
+            says(
+                me,
+                &[own, ScopeId::Shared(some), ScopeId::Shared(thread(9))],
+                WORDS,
+            ),
+        ),
+        (some, says(me, &[own], WORDS)),
+    ];
+    for (place, other) in others {
+        let decided = clears(sanctum, (place, me), &other).await;
+        assert!(decided.unwrap().is_some(), "{other:?}");
+    }
+    assert_eq!(clears(sanctum, at, &said).await, Ok(None));
+    // The answer was for once.
+    assert_eq!(clears(sanctum, at, &said).await, Ok(Some(wider.clone())));
+
+    // Someone leaves before it is said: fewer read it than were shown.
+    let card = asked_card(home.checks(asks(&said, 3, wider.clone())).await);
+    answer(home.says(&caller, card, "allow_once").await);
+    sits(sanctum, here, &[me, bea]).await;
+    assert_eq!(clears(sanctum, at, &said).await, Ok(None));
+
+    // Someone is seated before it is said: they are another audience, though
+    // they sat there before, and are asked about anew.
+    let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+    let card = asked_card(home.checks(asks(&said, 4, wider.clone())).await);
+    answer(home.says(&caller, card, "allow_once").await);
+    sits(sanctum, here, &[me, bea, dot]).await;
+    let anew = clears(sanctum, at, &said).await.unwrap().unwrap();
+    assert_eq!(anew.audience_rev, Revision(wider.audience_rev.0 + 1));
+    // Nobody is asked about an audience that is gone, or from no seat.
+    let stale = refused(home.checks(asks(&said, 5, wider)).await);
+    assert_eq!(stale, "audience_changed");
+    let card = asked_card(home.checks(asks(&said, 5, anew.clone())).await);
+    answer(home.says(&caller, card, "allow_once").await);
+    assert_eq!(clears(sanctum, at, &said).await, Ok(None));
+    sits(sanctum, here, &[bea, dot]).await;
+    let unseated = refused(home.checks(asks(&said, 6, anew)).await);
+    assert_eq!(unseated, "not_found");
+}
+
+#[tokio::test]
+async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
+    let (home, caller, own, [bea, cy, _]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let [here, some] = [1, 2].map(thread);
+    sits(sanctum, here, &[me, bea, cy]).await;
+    sits(sanctum, some, &[me, bea]).await;
+    let at = (here, me);
+    let said = says(me, &[own], WORDS);
+    let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+    let card = asked_card(home.checks(asks(&said, 1, wider.clone())).await);
+    answer(home.says(&caller, card, "allow_always").await);
+
+    // Whatever it says from there, as often as it says it.
+    for words in [WORDS, "Something else.", "Something else."] {
+        let decided = clears(sanctum, at, &says(me, &[own], words)).await;
+        assert_eq!(decided, Ok(None));
+    }
+    let more = says(me, &[own, ScopeId::Shared(some)], "Of both.");
+    assert!(clears(sanctum, at, &more).await.unwrap().is_some());
+    let another = Said {
+        manifest: Digest::of(b"another soul"),
+        ..says(me, &[own], "Something else.")
+    };
+    assert!(clears(sanctum, at, &another).await.unwrap().is_some());
+
+    // Two answers for good cover what draws on both.
+    let of_some = says(me, &[ScopeId::Shared(some)], "Of the other.");
+    let widens = clears(sanctum, at, &of_some).await.unwrap().unwrap();
+    let card = asked_card(home.checks(asks(&of_some, 2, widens)).await);
+    answer(home.says(&caller, card, "allow_always").await);
+    assert_eq!(clears(sanctum, at, &more).await, Ok(None));
+
+    // Whoever is seated now was not among those it was given for.
+    sits(sanctum, here, &[me, bea]).await;
+    assert_eq!(clears(sanctum, at, &more).await, Ok(None));
+    sits(sanctum, here, &[me, bea, cy]).await;
+    let anew = clears(sanctum, at, &said).await.unwrap().unwrap();
+    assert!(anew.audience_rev > wider.audience_rev);
+    asked_card(home.checks(asks(&said, 3, anew)).await);
+}
+
+#[tokio::test]
+async fn a_tests_gate_clears_everything_or_refuses_it() {
+    let me = people().seated[0];
+    let read = [ScopeId::Athanor(athanor_of(me))];
+    let (at, said) = ((people().thread, me), says(me, &read, WORDS));
+    let allows = AllowGate::default().sanctum(Parts::default());
+    assert_eq!(clears(&allows, at, &said).await, Ok(None));
+    let why = Refusal::new(Class::Forbidden, prima::Reason::new("as_told"), "No.");
+    let refuses = RefuseGate(why.clone()).sanctum(Parts::default());
+    assert_eq!(clears(&refuses, at, &said).await, Err(why));
+}

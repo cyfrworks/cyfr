@@ -21,6 +21,7 @@ use crate::awaited::awaits;
 use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
+use crate::frames::{self, names};
 use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
     Named, Reach, RecordId, Recorded, STILL_AT_WORK,
@@ -48,7 +49,7 @@ const NO_FRAME: Refusal = Refusal::new(
     "There is no such frame.",
 )
 .at(Stage::May);
-const NOT_A_FRAMES: Refusal = Refusal::new(
+pub(crate) const NOT_A_FRAMES: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_a_frames_to_ask"),
     "A frame cannot do this.",
@@ -253,7 +254,7 @@ impl Asked {
         match (of_caller, self.frame) {
             (None, None) => {}
             (Some(one), Some(other)) if one != other => return Err(NO_FRAME),
-            (frame, said) => self.framed(core, tx, &rows, &found, frame.or(said))?,
+            (frame, said) => self.framed(core, tx, &found, frame.or(said))?,
         }
         Ok(found)
     }
@@ -264,40 +265,29 @@ impl Asked {
         &self,
         core: &Core,
         tx: &ReadTx<'_>,
-        rows: &Rows<'_, '_>,
         found: &Found,
         frame: Option<FrameId>,
     ) -> Result<(), Refusal> {
-        let session = self.caller.session();
-        let session = session.filter(|session| !session.is_over(tx.now()));
-        let session = session.ok_or(NO_FRAME)?;
-        let row = frame.map(|frame| rows.frame(frame)).transpose()?.flatten();
-        let row = row
-            .filter(|row| {
-                row.open
-                    && tx.now().0 < row.expires_at
-                    && row.session == session.id()
-                    && row.person == found.person
-            })
-            .ok_or(NO_FRAME)?;
+        let (Some(session), Some(frame)) = (self.caller.session(), frame) else {
+            return Err(NO_FRAME);
+        };
+        let entered = frames::own(core, tx, frame, Some(session));
+        let (row, grant) = entered.map_err(|why| why.at(Stage::May))?;
+        if row.person != found.person {
+            return Err(NO_FRAME);
+        }
         let asked = self.resource.as_deref().map(EntryRef::parse);
-        let (false, true, Some(Ok(asked))) = (self.kernel_only, self.invokes, asked) else {
+        // What a visit runs would run as the share's owner, and this caller
+        // is the visitor.
+        let asks = !self.kernel_only && self.invokes && row.share.is_none();
+        let (true, Some(Ok(asked))) = (asks, asked) else {
             return Err(NOT_A_FRAMES);
         };
-        let basis = Basis {
-            found: *found,
-            session: Some(session.clone()),
-            execution: None,
-        };
-        let grant = core.enter(tx, &basis)?;
         // A page that was replaced is another page: its frames are over.
         let facts = core.entries.frame(&tx.athanor(&grant), &row.entry)?;
         let facts = facts.filter(|facts| facts.manifest == row.manifest);
         let facts = facts.ok_or(NO_FRAME)?;
-        let declared = |entry: &EntryRef| {
-            *entry == asked || (asked.version().is_none() && entry.unversioned() == asked)
-        };
-        if facts.invokes.iter().any(declared) {
+        if facts.invokes.iter().any(|entry| names(&asked, entry)) {
             Ok(())
         } else {
             Err(UNDECLARED)

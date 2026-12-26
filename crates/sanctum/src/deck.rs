@@ -4,10 +4,7 @@
 //! The cards as rows: how one is raised, what it shows, who may answer it
 //! with what, and what becomes of it.
 
-use arca::{
-    Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, ReserveState,
-    StoreError, WriteTx,
-};
+use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, WriteTx};
 use prima::chat::Platform;
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::Target;
@@ -30,6 +27,7 @@ use crate::cards::{
     unshowable,
 };
 use crate::entropy;
+use crate::flow;
 use crate::gate::{Admission, Found};
 use crate::live::whose;
 use crate::ops::system::{self, Verdict};
@@ -37,7 +35,7 @@ use crate::people::RETURN_PATH;
 use crate::rows::{
     AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, StandingState,
 };
-use crate::tables::{Rows, RowsMut, SanctumTables};
+use crate::tables::{Rows, RowsMut};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -55,37 +53,18 @@ pub struct CardSettled {
     pub allowed: bool,
 }
 
-/// What is owed a frame whose request its person answered: the call the
-/// card holds, made once. No card of this home holds one, since no frame
-/// asks its person for anything yet, so every record is passed.
-pub(crate) struct FrameCalls;
-
-impl Consumer for FrameCalls {
-    type Domain = SanctumTables;
-    const SPEC: ConsumerSpec = ConsumerSpec {
-        name: "sanctum.frame_call",
-        subscribes: &[CARD_SETTLED],
-        cursors: "sanctum_cursors",
-        parked: "sanctum_parked",
-    };
-
-    fn react<'x>(&self, _tx: &WriteTx<'x>, _record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        Ok(Reaction::Done)
-    }
-}
-
 /// How long a confirmation waits for its signature.
-const SIGN_MS: u64 = LIFETIME_MS;
+pub(crate) const SIGN_MS: u64 = LIFETIME_MS;
 /// How long a signature waits for the change it was given for.
 const USE_MS: u64 = 120_000;
 
 /// The most characters of what a surface is handed to have signed.
-const MAX_SIGNING_CHARS: usize = 16_384;
+pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
-const MAX_VALUE_CHARS: usize = 512;
+pub(crate) const MAX_VALUE_CHARS: usize = 512;
 
-const NOT_FOUND: Refusal = Refusal::new(
+pub(crate) const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("card_not_found"),
     "There is no such card.",
@@ -119,7 +98,7 @@ const USED: Refusal = Refusal::new(
 // it. A card's request is addressed to the session's home, and one is made
 // for a session only: a key or a chat that makes such a call is refused with
 // this, which is a part not built and no rule of the tables.
-const NO_SESSION: Refusal = Refusal::new(
+pub(crate) const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
     "Sign in to this home to confirm this.",
@@ -135,7 +114,7 @@ const ANOTHER: Refusal = Refusal::new(
     Reason::new("line_number_reused"),
     "This call's number was used for another.",
 );
-const NOT_A_LINE: Refusal = Refusal::new(
+pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
@@ -158,16 +137,16 @@ const UNSHOWN: Refusal = Refusal::new(
 
 /// What a card of a line shows.
 #[derive(Serialize, Deserialize)]
-struct Shown {
-    title: String,
-    facts: Vec<ShownFact>,
+pub(crate) struct Shown {
+    pub(crate) title: String,
+    pub(crate) facts: Vec<ShownFact>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct ShownFact {
-    label: String,
-    value: String,
-    untrusted: bool,
+pub(crate) struct ShownFact {
+    pub(crate) label: String,
+    pub(crate) value: String,
+    pub(crate) untrusted: bool,
 }
 
 /// From where a card is answered, and what is so there.
@@ -264,11 +243,12 @@ fn line_of(named: &str) -> Option<system::CardLine> {
     match named.split(':').next()? {
         "http" => Some(system::CardLine::Http),
         "credential" => Some(system::CardLine::Credential),
+        "aloud" => Some(system::CardLine::Aloud),
         _ => None,
     }
 }
 
-fn waits(row: &CardRow) -> bool {
+pub(crate) fn waits(row: &CardRow) -> bool {
     matches!(row.state, CardState::Open | CardState::Left)
 }
 
@@ -280,12 +260,12 @@ fn lapsed(row: &CardRow, now: u64) -> bool {
 
 /// Whether an open card has waited past its time. One that was left for its
 /// person waits for them, and no deadline ends it.
-fn late(row: &CardRow, now: u64) -> bool {
+pub(crate) fn late(row: &CardRow, now: u64) -> bool {
     row.state == CardState::Open && lapsed(row, now)
 }
 
 /// Keeps a new card, and its raising as the first change to it.
-fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+pub(crate) fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.seq = rows.last_card_seq()? + 1;
     rows.add_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
@@ -296,7 +276,7 @@ fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// Keeps a change to `row`, at the next place among all of them. What it
 /// was before stays where it was: whoever reads on from an earlier place
 /// is told each change in its order.
-fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.revision += 1;
     row.seq = rows.last_card_seq()? + 1;
     rows.set_card(row)?;
@@ -307,7 +287,7 @@ fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 
 /// Keeps a change that ends `row`'s waiting, and owes whoever asked a
 /// reaction to it.
-fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)?;
     let answered = matches!(row.state, CardState::Settled | CardState::Spent);
     let settled = CardSettled {
@@ -329,7 +309,7 @@ fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 
 /// `row` as it is at `now`: one that waited past its time has expired, and
 /// the rows say so from here on.
-fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kept<CardRow> {
+pub(crate) fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kept<CardRow> {
     if late(&row, now) {
         row.state = CardState::Expired;
         close(rows, &mut row)?;
@@ -372,7 +352,7 @@ fn fact(label: &str, value: String) -> system::Fact {
 /// What a confirmation shows: the resource and every labelled detail of
 /// its preview, in the order the catalog gives them. A list that is longer
 /// than one fact holds is shown item by item.
-fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
+pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
     let mut facts = Vec::new();
     if let Some(resource) = &preview.resource {
         facts.push(fact("On", resource.clone()));
@@ -396,7 +376,7 @@ fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 
 /// Whether a card can show `facts`: no more of them, and none longer, than
 /// a card holds.
-fn shows(facts: &[system::Fact]) -> bool {
+pub(crate) fn shows(facts: &[system::Fact]) -> bool {
     let bounded = |fact: &system::Fact| {
         (1..=MAX_LABEL_CHARS).contains(&fact.label.chars().count())
             && fact.value.chars().count() <= MAX_VALUE_CHARS
@@ -727,8 +707,8 @@ fn named(
         LineKind::Storage { .. }
         | LineKind::Secret { .. }
         | LineKind::Ask { .. }
-        | LineKind::Tool { .. }
-        | LineKind::Aloud { .. } => Err(NOT_ASKED),
+        | LineKind::Tool { .. } => Err(NOT_ASKED),
+        LineKind::Aloud { widening } => Ok((flow::asked(rows, athanor, widening)?, None)),
         LineKind::Http { host } => Ok((format!("http:{host}"), None)),
         LineKind::Credential {
             need,
@@ -800,8 +780,8 @@ fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
         LineKind::Storage { .. }
         | LineKind::Secret { .. }
         | LineKind::Ask { .. }
-        | LineKind::Tool { .. }
-        | LineKind::Aloud { .. } => return Err(NOT_ASKED),
+        | LineKind::Tool { .. } => return Err(NOT_ASKED),
+        LineKind::Aloud { .. } => "Say this where others read",
     };
     let of = |fact: &Fact| ShownFact {
         label: fact.label.clone(),
@@ -836,6 +816,7 @@ fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
 /// the request the call is refused, whatever else would.
 pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    let line = flow::told(&rows, line)?;
     let asker = match line.by {
         Actor::Run { id, .. } => format!("run:{id}"),
         Actor::Turn { id, .. } => format!("turn:{id}"),
@@ -893,6 +874,7 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         Ok(shown) => shown,
         Err(why) => return Ok(Checked::Refused(why)),
     };
+    let (thread, audience_rev) = flow::audience(&line.kind).unzip();
     let mut row = CardRow {
         id: CardId::mint(now, entropy::bytes()?),
         athanor: found.athanor,
@@ -906,8 +888,8 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
         shown,
         stored_call: None,
         frame: None,
-        thread: None,
-        audience_rev: None,
+        thread,
+        audience_rev,
         revision: 0,
         state: CardState::Open,
         verdict: None,

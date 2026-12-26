@@ -13,7 +13,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::json;
-use prima::op::{Bounded, Replay, ScopeClass};
+use prima::op::{Bounded, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
@@ -408,7 +408,7 @@ pub(crate) struct Met {
 
 /// The digest of a call's arguments. A text with no canonical form is
 /// refused before it is a call, and written down by its bytes.
-fn digest(args: &RawValue) -> Digest {
+pub(crate) fn digest(args: &RawValue) -> Digest {
     let text = args.get().as_bytes();
     let canonical = json::read(text)
         .ok()
@@ -544,7 +544,7 @@ pub(crate) const KEY_TAKEN: Refusal = Refusal::new(
 )
 .at(Stage::Once);
 /// The same call was answered, and whoever asks cannot be told what.
-const ANSWERED: Refusal = Refusal::new(
+pub(crate) const ANSWERED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("already_answered"),
     "This was done already.",
@@ -866,7 +866,7 @@ pub(crate) const NOBODY: Refusal = Refusal::new(
 const MALFORMED: Reason = Reason::new("arguments_malformed");
 const OUT_OF_BOUNDS: Reason = Reason::new("argument_out_of_bounds");
 
-const fn malformed() -> Refusal {
+pub(crate) const fn malformed() -> Refusal {
     Refusal::new(
         Class::InvalidArgument,
         MALFORMED,
@@ -875,17 +875,23 @@ const fn malformed() -> Refusal {
     .at(Stage::Shaped)
 }
 
-/// The arguments `text` spells, held to their schema's bounds. What is said
-/// of a refusal names a member and never its value.
+/// What a call is refused with whose arguments are none of its operation's:
+/// it names a member and never its value.
+pub(crate) fn misread(why: Misread) -> Refusal {
+    match why {
+        Misread::Malformed => malformed(),
+        Misread::OutOfBounds(out) => Refusal {
+            class: Class::InvalidArgument,
+            reason: OUT_OF_BOUNDS,
+            message: format!("{} is outside what it may be.", out.field).into(),
+            stage: Stage::Shaped,
+        },
+    }
+}
+
+/// The arguments `text` spells, held to their schema's bounds.
 fn shaped<A: DeserializeOwned + Bounded>(text: &RawValue) -> Result<A, Refusal> {
-    let args: A = serde_json::from_str(text.get()).map_err(|_| malformed())?;
-    args.check().map_err(|out| Refusal {
-        class: Class::InvalidArgument,
-        reason: OUT_OF_BOUNDS,
-        message: format!("{} is outside what it may be.", out.field).into(),
-        stage: Stage::Shaped,
-    })?;
-    Ok(args)
+    prima::op::read(text.get()).map_err(misread)
 }
 
 /// Whether the home's catalog has it, answers it, and offers it where the
