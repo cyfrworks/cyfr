@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { mayCall, mayRead } from "../src/allow.ts";
 import { ONCE } from "../src/confirm.ts";
+import { families, files } from "./gathered.ts";
 
 const catalog = new URL("../../../../contracts/catalog/", import.meta.url);
 
@@ -30,9 +31,25 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
   const names = declared();
   assert.deepEqual(
     names.filter(({ kernelOnly }) => kernelOnly).map(({ name }) => name).sort(),
-    ["channel.pair", "system.cards", "system.settle", "vault.intake", "vault.put"],
+    [
+      "channel.pair",
+      "invitation.create",
+      "key.create",
+      "pairing.readmit",
+      "session.end",
+      "session.lock",
+      "share.audience",
+      "share.create",
+      "system.answers",
+      "system.cards",
+      "system.forget",
+      "system.settle",
+      "vault.authorize",
+      "vault.intake",
+      "vault.put",
+    ],
   );
-  assert.equal(names.length, 10);
+  assert.equal(names.length, 38);
   for (const { name, stream, kernelOnly } of names) {
     assert.equal(stream ? mayRead(name) : mayCall(name), !kernelOnly, name);
     // A stream is no operation, and an operation no stream.
@@ -41,19 +58,24 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
 });
 
 test("a name the catalog has none of is refused", () => {
-  for (const name of ["", "vault", "vault.list", "system.settle ", "SYSTEM.SETTLE", "constructor", "__proto__", "toString"]) {
+  for (const name of ["", "vault", "vault.read", "system.settle ", "SYSTEM.SETTLE", "constructor", "__proto__", "toString"]) {
     assert.equal(mayCall(name), false, name);
     assert.equal(mayRead(name), false, name);
   }
 });
 
-test("every generated list is read", () => {
-  const source = readFileSync(new URL("../src/allow.ts", import.meta.url), "utf8");
-  for (const file of readdirSync(new URL("../src/gen/allow/", import.meta.url))) {
-    const family = file.replace(/\.ts$/, "");
-    assert.ok(source.includes(`import * as ${family} from "./gen/allow/${file}";`), file);
-    assert.match(source, new RegExp(`const families = \\[[^\\]]*\\b${family}\\b`), file);
-  }
+test("every family's list is gathered, and nothing is forwarded before they are", async () => {
+  // One list for each file of the catalog, by its name.
+  assert.deepEqual(files, readdirSync(catalog).map((file) => file.replace(/\.yaml$/, ".ts")).sort());
+  assert.equal(families.length, files.length);
+  const listed = families.flatMap((family) => [...family.operations, ...family.streams]);
+  assert.deepEqual(listed.toSorted(), declared().filter(({ kernelOnly }) => !kernelOnly).map(({ name }) => name).sort());
+
+  // A kernel that was handed no list yet forwards nothing at all.
+  const fresh: typeof import("../src/allow.ts") = await import(`${new URL("../src/allow.ts", import.meta.url).href}?before`);
+  for (const name of listed) assert.equal(fresh.mayCall(name) || fresh.mayRead(name), false, name);
+  fresh.gather(families);
+  assert.ok(listed.every((name) => fresh.mayCall(name) || fresh.mayRead(name)));
 });
 
 test("every operation the catalog says is never replayed is sent once by the kernel", () => {
@@ -61,7 +83,8 @@ test("every operation the catalog says is never replayed is sent once by the ker
     let name: string | undefined;
     for (const line of readFileSync(new URL(file, catalog), "utf8").split("\n")) {
       name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
-      if (name && /^ {4}replay: never$/.test(line)) assert.ok(ONCE.has(name), name);
+      // And no frame is forwarded one: its answer holds what is said once.
+      if (name && /^ {4}replay: never$/.test(line)) assert.ok(ONCE.has(name) && !mayCall(name), name);
     }
   }
   // A pairing's code is drawn once, whatever this checkout's catalog says of it yet.

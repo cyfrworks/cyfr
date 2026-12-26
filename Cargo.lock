@@ -1625,6 +1625,7 @@ dependencies = [
  "serde_json",
  "static_assertions",
  "tokio",
+ "trybuild",
 ]
 
 [[package]]

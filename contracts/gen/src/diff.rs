@@ -14,7 +14,7 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use crate::emit;
-use crate::load::{self, ADMISSION, CATALOG, yaml};
+use crate::load::{self, ADMISSION, AUTHORITY, CATALOG, yaml};
 
 /// The fields of an operation and of a stream that decide who may call.
 const FIELDS: [&str; 5] = ["owner", "planes", "caller", "scope", "kernel_only"];
@@ -34,13 +34,15 @@ fn operation_fields() -> [(&'static str, Value); 7] {
 }
 
 /// Every operation, stream, admission entry and door of one catalog, by
-/// name. A door is its route, and what it serves is all there is of it.
+/// name, and every table of authority. A door is its route, and what it
+/// serves is all there is of it.
 type Entries = BTreeMap<String, Value>;
 
-/// What the name of an admission entry, of a door and of a whole file begins
-/// with.
+/// What the name of an admission entry, of a door, of a table of authority
+/// and of a whole file begins with.
 const ENTRY: &str = "admission ";
 const DOOR: &str = "door ";
+const RULES: &str = "table ";
 const FILE: &str = "file ";
 
 /// Lists what the catalog in the tree changes since `revision`. A catalog that
@@ -53,7 +55,8 @@ pub fn run(root: &Path, revision: &str) -> Result<String, String> {
     Ok(report(&then, &now))
 }
 
-/// A catalog file's or the admission table's name, and its text.
+/// The name of a catalog file, of the admission table or of the tables of
+/// authority, and its text.
 type Files = Vec<(String, String)>;
 
 fn worktree(root: &Path) -> Result<Files, String> {
@@ -70,6 +73,11 @@ fn worktree(root: &Path) -> Result<Files, String> {
         ));
     }
     files.push((ADMISSION.to_owned(), String::new()));
+    // A tree that has no tables of its own is held to the generator's, and
+    // has none to compare.
+    if root.join(AUTHORITY).is_file() {
+        files.push((AUTHORITY.to_owned(), String::new()));
+    }
     for (name, text) in &mut files {
         *text =
             std::fs::read_to_string(root.join(&*name)).map_err(|why| format!("{name}: {why}"))?;
@@ -98,6 +106,7 @@ fn at_revision(root: &Path, revision: &str) -> Result<Files, String> {
             commit,
             CATALOG,
             ADMISSION,
+            AUTHORITY,
         ],
     )?;
     listed
@@ -137,6 +146,17 @@ fn entries(files: &[(String, String)]) -> Result<Entries, String> {
                 for entry in file[list].as_array().into_iter().flatten() {
                     let name = entry[key].as_str().unwrap_or_default();
                     entries.insert(format!("{kind}{name}"), entry.clone());
+                }
+            }
+            continue;
+        }
+        if name == AUTHORITY {
+            // Every table of it decides, and so does whatever else of the
+            // file a change touches.
+            entries.insert(format!("{FILE}{name}"), json!(text));
+            for (table, rules) in file.as_object().into_iter().flatten() {
+                if !table.starts_with('$') {
+                    entries.insert(format!("{RULES}{table}"), rules.clone());
                 }
             }
             continue;
@@ -224,7 +244,7 @@ fn report(then: &Entries, now: &Entries) -> String {
     let names: BTreeSet<&String> = then.keys().chain(now.keys()).collect();
     for name in names {
         match (then.get(name), now.get(name)) {
-            (then, now) if name.starts_with(FILE) => {
+            (then, now) if name.starts_with(FILE) || name.starts_with(RULES) => {
                 let how = match (then, now) {
                     (None, _) => "added    ",
                     (_, None) => "removed  ",
@@ -461,6 +481,68 @@ $defs:
                 "authority  changed  file contracts/admission.json",
             ]
         );
+    }
+
+    /// The tables of authority decide whole, as the admission table does:
+    /// a change of one is said of the table it is in, and of the file.
+    #[test]
+    fn a_table_of_authority_decides_whole() {
+        let tables = load::TABLES;
+        let with = |tables: &str| {
+            let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+            let files = [
+                file("contracts/catalog/thread.yaml", THREAD),
+                file(ADMISSION, TABLE),
+                file(AUTHORITY, tables),
+            ];
+            entries(&files).unwrap()
+        };
+        let then = with(tables);
+        assert_eq!(
+            since(&then, &with(tables)),
+            ["no operation, stream, admission entry or door changed"]
+        );
+        // A chat allowed to answer what discloses a secret.
+        let secret = r#"{"card": "line_secret", "surface": "channel", "verdict": "deny", "when": null, "depleted": "always"}"#;
+        assert_eq!(tables.matches(secret).count(), 1);
+        let wider = tables.replace(secret, &secret.replace("deny", "allow_always"));
+        assert_eq!(
+            since(&then, &with(&wider)),
+            [
+                "authority  changed  file contracts/authority.json",
+                "authority  changed  table settlements",
+            ]
+        );
+        // A chat given every operation.
+        let ceiling = r#""operations": ["message.send", "system.settle", "thread.stop"]"#;
+        assert_eq!(tables.matches(ceiling).count(), 1);
+        let every = tables.replace(ceiling, r#""operations": "any""#);
+        assert_eq!(
+            since(&then, &with(&every)),
+            [
+                "authority  changed  file contracts/authority.json",
+                "authority  changed  table ceilings",
+            ]
+        );
+        // What says nothing of authority is a change of the file all the
+        // same, and a file that comes or goes is said table for table.
+        assert_eq!(
+            since(&then, &with(&format!("{tables}\n"))),
+            ["authority  changed  file contracts/authority.json"]
+        );
+        let none = of(THREAD, TABLE);
+        let added = since(&none, &then);
+        assert_eq!(
+            added[0],
+            "authority  added    file contracts/authority.json"
+        );
+        assert!(
+            added.contains(&"authority  added    table fresh".to_owned()),
+            "{added:?}"
+        );
+        assert_eq!(added.len(), 15);
+        let removed = since(&then, &none);
+        assert!(removed.contains(&"authority  removed  table settlements".to_owned()));
     }
 
     /// A bound is changed wherever it is written: behind one name, behind

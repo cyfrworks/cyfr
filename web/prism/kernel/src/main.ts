@@ -4,9 +4,14 @@
 // The kernel document: the one page at a home's own address, and what its
 // script has of the browser it runs in.
 
+import families from "gathered:gen/allow";
+
+import { gather } from "./allow.ts";
 import { pagesOf } from "./confirm.ts";
 import style from "./kernel.css";
 import { boot } from "./shell.ts";
+
+gather(families);
 
 const sheet = new CSSStyleSheet();
 sheet.replaceSync(style);

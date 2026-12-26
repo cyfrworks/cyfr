@@ -4,7 +4,10 @@
 //! The cards as rows: how one is raised, what it shows, who may answer it
 //! with what, and what becomes of it.
 
-use arca::{Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, WriteTx};
+use arca::{
+    Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, ReserveState,
+    StoreError, WriteTx,
+};
 use prima::chat::Platform;
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::Target;
@@ -12,15 +15,16 @@ use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json;
-use prima::op::Fresh;
+use prima::op::Reduces;
 use prima::teller::{Binding, CredentialKind};
 use prima::{
-    Actor, AthanorId, CardId, Class, EntryId, GateRejection, OpDecl, Reason, Refusal, Revision,
-    SessionId, Stage, StandingId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, OpName, Reason,
+    Refusal, Revision, SessionId, Stage, StandingId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
+use crate::authority;
 use crate::cards::{
     Allowed, Arguments, Attachable, Checked, Confirmed, Fact, Line, LineKind, Withdrawal, preview,
     unshowable,
@@ -79,7 +83,7 @@ const USE_MS: u64 = 120_000;
 const MAX_SIGNING_CHARS: usize = 16_384;
 const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
-const MAX_VALUE_CHARS: usize = 8_192;
+const MAX_VALUE_CHARS: usize = 512;
 
 const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
@@ -111,6 +115,10 @@ const USED: Refusal = Refusal::new(
     Reason::new("confirmation_used"),
     "This confirmation was already used.",
 );
+// The rules have a call that needs a signature wait on a card whoever made
+// it. A card's request is addressed to the session's home, and one is made
+// for a session only: a key or a chat that makes such a call is refused with
+// this, which is a part not built and no rule of the tables.
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
@@ -137,6 +145,11 @@ const NO_CREDENTIAL: Refusal = Refusal::new(
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
 );
+const NOT_ASKED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("line_not_asked_here"),
+    "This CYFR cannot ask about that yet.",
+);
 const UNSHOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("line_not_shown"),
@@ -157,59 +170,67 @@ struct ShownFact {
     untrusted: bool,
 }
 
-/// From where a card is answered.
+/// From where a card is answered, and what is so there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Surface {
-    /// The home's own kernel, with its person signed in.
-    Kernel,
-    /// A paired chat. `allow_once` is what its person enabled for it.
-    Channel { allow_once: bool },
+pub(crate) struct Surface {
+    pub(crate) of: authority::Surface,
+    /// Whether a chat's person enabled it to allow once.
+    pub(crate) allows_once: bool,
 }
 
 impl Surface {
-    /// The surface a caller found by these rows answers from.
+    /// The home's own kernel, with its person signed in.
+    pub(crate) const KERNEL: Self = Self {
+        of: authority::Surface::Kernel,
+        allows_once: false,
+    };
+
+    /// The surface a caller found by these rows answers from. Every
+    /// standing this home makes is a paired chat.
     pub(crate) fn of(rows: &Rows<'_, '_>, via: Option<StandingId>) -> Kept<Self> {
         let Some(standing) = via else {
-            return Ok(Self::Kernel);
+            return Ok(Self::KERNEL);
         };
         let channel = rows.channel(standing)?;
-        let allow_once = channel.is_some_and(|channel| channel.allow_once);
-        Ok(Self::Channel { allow_once })
+        Ok(Self {
+            of: authority::Surface::Channel,
+            allows_once: channel.is_some_and(|channel| channel.allow_once),
+        })
     }
 }
 
-/// Every verdict `surface` may give a waiting card of `kind`. One that is
-/// not here is refused, whoever sends it.
-pub(crate) const fn verdicts(kind: CardKind, surface: Surface) -> &'static [Verdict] {
-    match (kind, surface) {
-        (CardKind::Line, Surface::Kernel) => {
-            &[Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
-        }
-        (CardKind::Line, Surface::Channel { allow_once: true }) => {
-            &[Verdict::Deny, Verdict::AllowOnce]
-        }
-        (CardKind::Line, Surface::Channel { allow_once: false }) => &[Verdict::Deny],
-        (CardKind::Fresh, Surface::Kernel) => &[Verdict::Cancel, Verdict::Sign],
-        (CardKind::Fresh, Surface::Channel { .. }) => &[Verdict::Cancel],
+/// The card of the settlement tables that a card of `kind` is answered as.
+/// No line this home asks discloses a secret.
+const fn answered_as(kind: CardKind) -> authority::Card {
+    match kind {
+        CardKind::Line => authority::Card::Line,
+        CardKind::Fresh => authority::Card::FreshConfirmation,
     }
 }
 
-/// What a change that waits for a signature is called, by its row of the
-/// confirmation table: the word a record names it by, its title and what
-/// its person is told of it.
-const fn words(fresh: Fresh) -> (&'static str, &'static str, &'static str) {
-    match fresh {
-        Fresh::CredentialEntry => (
-            "credential_entry",
-            "Store this credential",
-            "It is sent only to the addresses below, and nobody can read it back.",
-        ),
-        Fresh::ChannelPairing => (
-            "channel_pairing",
-            "Pair a chat",
-            "Whoever sends this code to your bot can talk to your Aqua as you.",
-        ),
+/// Whether the change a card waits for only takes authority away: a
+/// confirmation of an operation its catalog file says so of.
+fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
+    let asked = OpName::parse(&row.asker).and_then(|name| catalog.operation(&name));
+    row.kind == CardKind::Fresh && asked.is_some_and(|decl| decl.reduces_authority == Reduces::Yes)
+}
+
+/// What is so as `surface` answers `row`, with the home's storage as it was
+/// last found.
+fn circumstances(core: &Core, row: &CardRow, surface: Surface) -> authority::Circumstances {
+    authority::Circumstances {
+        channel_allows_once: surface.allows_once,
+        depleted: core.store.reserve() == ReserveState::Depleted,
+        reduces_authority: reduces(&core.catalog, row),
     }
+}
+
+/// Every verdict `surface` may give the waiting card `row` now, as
+/// `contracts/authority.json` lists them. One that is not here is refused,
+/// whoever sends it.
+pub(crate) fn verdicts(core: &Core, row: &CardRow, surface: Surface) -> Vec<Verdict> {
+    let now = circumstances(core, row, surface);
+    authority::tables().verdicts(answered_as(row.kind), surface.of, now)
 }
 
 /// What a chat app is called to a person, by the word a call names it with.
@@ -220,35 +241,44 @@ fn platform_name(word: &str) -> Option<&'static str> {
     }
 }
 
-/// What a signed record's own word for its change says of it. A pairing
-/// also says, by the chat app's own name, that the app reads what passes
-/// through it.
-fn sentence_of(record: &Record) -> Option<String> {
-    let (_, _, sentence) = [Fresh::CredentialEntry, Fresh::ChannelPairing]
-        .into_iter()
-        .map(words)
-        .find(|(word, ..)| *word == record.action)?;
-    let (pairing, ..) = words(Fresh::ChannelPairing);
-    if record.action != pairing {
-        return Some(sentence.to_owned());
-    }
+/// What a person is told of the change a signed record is for: its
+/// operation's own sentence. A pairing's names the chat app that reads what
+/// passes through it.
+fn sentence_of(catalog: &Catalog, record: &Record) -> Option<String> {
+    const THE_APP: &str = "The chat app";
+    let decl = catalog.operation(&record.operation)?;
+    let sentence = decl.sentence?;
     let app = match record.preview.details.get("platform") {
         Some(Detail::Text(word)) => platform_name(word),
         Some(Detail::List(_)) | None => None,
     };
-    let app = app.unwrap_or("The chat app");
-    Some(format!(
-        "{sentence} {app} can read every message you and your Aqua send there."
-    ))
+    Some(sentence.replacen(THE_APP, app.unwrap_or(THE_APP), 1))
+}
+
+/// Which of the lines a card of a line is, by the word its row begins
+/// with.
+fn line_of(named: &str) -> Option<system::CardLine> {
+    match named.split(':').next()? {
+        "http" => Some(system::CardLine::Http),
+        "credential" => Some(system::CardLine::Credential),
+        _ => None,
+    }
 }
 
 fn waits(row: &CardRow) -> bool {
     matches!(row.state, CardState::Open | CardState::Left)
 }
 
-/// Whether a card that waits has waited past its time.
+/// Whether `row`'s time is up: a card's to be answered in, and a
+/// signature's to be used in.
 fn lapsed(row: &CardRow, now: u64) -> bool {
     row.deadline.is_some_and(|deadline| now >= deadline)
+}
+
+/// Whether an open card has waited past its time. One that was left for its
+/// person waits for them, and no deadline ends it.
+fn late(row: &CardRow, now: u64) -> bool {
+    row.state == CardState::Open && lapsed(row, now)
 }
 
 /// Keeps a new card, and its raising as the first change to it.
@@ -282,7 +312,7 @@ fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         allowed: answered
             && matches!(
                 row.verdict,
-                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
+                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Approve | Verdict::Sign)
             ),
     };
     let record = OutboxRecord {
@@ -297,7 +327,7 @@ fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// `row` as it is at `now`: one that waited past its time has expired, and
 /// the rows say so from here on.
 fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kept<CardRow> {
-    if waits(&row) && lapsed(&row, now) {
+    if late(&row, now) {
         row.state = CardState::Expired;
         close(rows, &mut row)?;
     }
@@ -337,21 +367,38 @@ fn fact(label: &str, value: String) -> system::Fact {
 }
 
 /// What a confirmation shows: the resource and every labelled detail of
-/// its preview, in the order the catalog gives them.
+/// its preview, in the order the catalog gives them. A list that is longer
+/// than one fact holds is shown item by item.
 fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
     let mut facts = Vec::new();
     if let Some(resource) = &preview.resource {
         facts.push(fact("On", resource.clone()));
     }
     for (name, label) in &preview.labels {
-        let value = match preview.details.get(name) {
-            Some(Detail::Text(text)) => text.clone(),
-            Some(Detail::List(items)) => items.join(", "),
-            None => continue,
-        };
-        facts.push(fact(label, value));
+        match preview.details.get(name) {
+            Some(Detail::Text(text)) => facts.push(fact(label, text.clone())),
+            Some(Detail::List(items)) => {
+                let joined = items.join(", ");
+                if joined.chars().count() <= MAX_VALUE_CHARS {
+                    facts.push(fact(label, joined));
+                } else {
+                    facts.extend(items.iter().map(|item| fact(label, item.clone())));
+                }
+            }
+            None => {}
+        }
     }
     facts
+}
+
+/// Whether a card can show `facts`: no more of them, and none longer, than
+/// a card holds.
+fn shows(facts: &[system::Fact]) -> bool {
+    let bounded = |fact: &system::Fact| {
+        (1..=MAX_LABEL_CHARS).contains(&fact.label.chars().count())
+            && fact.value.chars().count() <= MAX_VALUE_CHARS
+    };
+    facts.len() <= MAX_FACTS && facts.iter().all(bounded)
 }
 
 /// Ends every card of `athanor` that has waited past its time, as a change
@@ -373,9 +420,10 @@ pub(crate) fn times(
     now: u64,
 ) -> Result<(bool, Option<u64>), Refusal> {
     let waiting = rows.cards_waiting(athanor)?;
-    let late = waiting.iter().any(|row| lapsed(row, now));
-    let next = waiting.iter().filter_map(|row| row.deadline).min();
-    Ok((late, next))
+    let open = || waiting.iter().filter(|row| row.state == CardState::Open);
+    let overdue = open().any(|row| late(row, now));
+    let next = open().filter_map(|row| row.deadline).min();
+    Ok((overdue, next))
 }
 
 /// The card of `event` as `surface` is shown that change. What may be
@@ -383,6 +431,7 @@ pub(crate) fn times(
 /// was, and nobody answers it. Whoever shows a card read, on the same
 /// snapshot, that none that waits has waited past its time (`times`).
 pub(crate) fn item(
+    core: &Core,
     card: &CardRow,
     event: &CardEvent,
     surface: Surface,
@@ -404,10 +453,11 @@ pub(crate) fn item(
         CardState::Withdrawn => system::CardState::Withdrawn,
     };
     let may = if waiting {
-        verdicts(row.kind, surface)
+        verdicts(core, row, surface)
     } else {
-        &[]
+        Vec::new()
     };
+    let catalog = &core.catalog;
     let (kind, title, sentence, facts, signing) = match row.kind {
         CardKind::Line => {
             let unread = |_| Refusal::from(arca::StoreError::Corrupt { statement: "CARD" });
@@ -437,24 +487,29 @@ pub(crate) fn item(
             (
                 system::CardKind::FreshConfirmation,
                 title,
-                sentence_of(&record),
+                sentence_of(catalog, &record),
                 confirmation_facts(&record.preview),
                 signs.then(|| fragment(&request.to_json())),
             )
         }
     };
     Ok(system::Card {
+        app: None,
         card: row.id,
         deadline: row.deadline,
         facts,
         kind,
+        line: row.line.as_deref().and_then(line_of),
+        link: None,
+        operation: None,
+        payload: None,
         revision: row.revision,
         sentence,
         signing,
         state,
         title,
         verdict: row.verdict,
-        verdicts: may.to_vec(),
+        verdicts: may,
     })
 }
 
@@ -525,9 +580,15 @@ pub(crate) fn fresh(
     let home = Home::parse(&session.address).ok_or(NO_SESSION)?;
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
-    let shown = preview(home.clone(), athanor.name, decl, asked).map_err(|why| unshowable(&why))?;
+    let also = crate::handlers::shown_too(core, found, decl, asked)?;
+    let shown =
+        preview(home.clone(), athanor.name, decl, asked, also).map_err(|why| unshowable(&why))?;
+    if !shows(&confirmation_facts(&shown)) {
+        let too_long = prima::confirm::Unconfirmable::TooLong(None);
+        return Err(unshowable(&too_long).into());
+    }
     let card = CardId::mint(now, change.drawn.card);
-    let (action, title, _) = words(fresh);
+    let (action, title) = (fresh.word(), decl.title);
     let deadline = now + SIGN_MS;
     let record = Record {
         id: Reference::of(&card.to_string()),
@@ -625,6 +686,13 @@ fn named(
     shown: Option<EntryId>,
 ) -> Result<(String, Option<EntryRow>), Refusal> {
     match kind {
+        // What this home asks no card about yet is refused, and the call
+        // with it.
+        LineKind::Storage { .. }
+        | LineKind::Secret { .. }
+        | LineKind::Ask { .. }
+        | LineKind::Tool { .. }
+        | LineKind::Aloud { .. } => Err(NOT_ASKED),
         LineKind::Http { host } => Ok((format!("http:{host}"), None)),
         LineKind::Credential {
             need,
@@ -693,6 +761,11 @@ fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
     let title = match line.kind {
         LineKind::Http { .. } => "Send a request",
         LineKind::Credential { .. } => "Use a credential",
+        LineKind::Storage { .. }
+        | LineKind::Secret { .. }
+        | LineKind::Ask { .. }
+        | LineKind::Tool { .. }
+        | LineKind::Aloud { .. } => return Err(NOT_ASKED),
     };
     let of = |fact: &Fact| ShownFact {
         label: fact.label.clone(),
@@ -818,8 +891,10 @@ const fn verdict_word(verdict: Verdict) -> &'static str {
         Verdict::Deny => "deny",
         Verdict::AllowOnce => "allow_once",
         Verdict::AllowAlways => "allow_always",
+        Verdict::Approve => "approve",
         Verdict::Cancel => "cancel",
         Verdict::Sign => "sign",
+        Verdict::Dismiss => "dismiss",
     }
 }
 
@@ -852,7 +927,7 @@ pub(crate) fn waiting(
     if !waits(&row) {
         return Err(answered(&row));
     }
-    if lapsed(&row, now) {
+    if late(&row, now) {
         return Err(answered(&CardRow {
             state: CardState::Expired,
             ..row
@@ -884,8 +959,21 @@ pub(crate) fn settle(
         Err(why) => return Ok(Err(why)),
     };
     let surface = Surface::of(&rows, found.via)?;
-    if !verdicts(row.kind, surface).contains(&settlement.verdict) {
-        return Ok(Err(NOT_HERE));
+    let so = circumstances(core, &row, surface);
+    let (tables, card) = (authority::tables(), answered_as(row.kind));
+    if !tables.settles(card, surface.of, settlement.verdict, so) {
+        // What the surface may give and a depleted home does not take is
+        // refused as anything is that would take more on.
+        let room = authority::Circumstances {
+            depleted: false,
+            ..so
+        };
+        let taken = tables.settles(card, surface.of, settlement.verdict, room);
+        return Ok(Err(if taken {
+            StoreError::Depleted.into()
+        } else {
+            NOT_HERE
+        }));
     }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
@@ -904,18 +992,66 @@ pub(crate) fn settle(
                 until: None,
             })?;
         }
-        Verdict::Deny | Verdict::AllowOnce | Verdict::Cancel => {}
+        Verdict::Deny
+        | Verdict::AllowOnce
+        | Verdict::Approve
+        | Verdict::Cancel
+        | Verdict::Dismiss => {}
     }
     close(&rows, &mut row)?;
     Ok(Ok(row.revision))
 }
 
-/// Ends every card `asker` raised that still waits.
+/// Leaves the open card `id` for its person: it waits for them, and no
+/// deadline ends it. Only what a run or a turn asked is left: a
+/// confirmation is its caller's own to wait for, and ends at its time. One
+/// that waits no more, and one that never was, are left as they are.
+pub(crate) fn leave(core: &Core, tx: &WriteTx<'_>, id: CardId) -> Result<(), Refusal> {
+    let rows = core.rows_mut(tx);
+    let left = |row: &CardRow| {
+        let asked = match row.kind {
+            CardKind::Line => true,
+            CardKind::Fresh => false,
+        };
+        asked && row.state == CardState::Open
+    };
+    let Some(mut row) = rows.card(id)?.filter(left) else {
+        return Ok(());
+    };
+    row.state = CardState::Left;
+    row.deadline = None;
+    Ok(keep(&rows, &mut row)?)
+}
+
+/// What a person's own pull or push allows: the credential they keep for
+/// a registry, attached to one request to it.
+pub(crate) fn registry(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+) -> Result<Allowed, Refusal> {
+    let kept = rows
+        .entry(entry)?
+        .filter(|row| row.live && row.athanor == athanor && row.kind == CredentialKind::Registry);
+    let kept = kept.ok_or(NO_CREDENTIAL)?;
+    allow(
+        core,
+        rows,
+        Digest::of(entry.to_string().as_bytes()),
+        Some(&kept),
+    )
+}
+
+/// Ends the cards `asker` raised that still wait. When the asker has ended,
+/// those are the open ones: a card that was left waits for its person, who
+/// answers it with nobody there to go on. When what a card showed is no
+/// longer what would be done, one that was left ends with the others.
 pub(crate) fn withdraw(
     core: &Core,
     tx: &WriteTx<'_>,
     asker: Actor,
-    _why: Withdrawal,
+    why: Withdrawal,
 ) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     let (name, person) = match asker {
@@ -926,8 +1062,15 @@ pub(crate) fn withdraw(
     let Some(athanor) = rows.athanor_of(person)? else {
         return Ok(());
     };
+    let ends = |row: &CardRow| match why {
+        Withdrawal::AskerEnded => row.state == CardState::Open,
+        Withdrawal::Superseded => true,
+    };
     let raised = rows.cards_waiting(athanor.id)?;
-    for mut row in raised.into_iter().filter(|row| row.asker == name) {
+    for mut row in raised
+        .into_iter()
+        .filter(|row| row.asker == name && ends(row))
+    {
         row.state = CardState::Withdrawn;
         close(&rows, &mut row)?;
     }

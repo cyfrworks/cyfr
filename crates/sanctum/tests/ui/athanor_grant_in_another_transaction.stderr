@@ -1,0 +1,39 @@
+error: lifetime may not live long enough
+  --> tests/ui/athanor_grant_in_another_transaction.rs:13:17
+   |
+ 8 | fn sibling<'x, 'y>(
+   |            --  -- lifetime `'y` defined here
+   |            |
+   |            lifetime `'x` defined here
+...
+13 |     let grant = call.enter(one).unwrap();
+   |                 ^^^^^^^^^^^^^^^ argument requires that `'y` must outlive `'x`
+   |
+   = help: consider adding the following bound: `'y: 'x`
+   = note: requirement occurs because of the type `WriteTx<'_>`, which makes the generic argument `'_` invariant
+   = note: the struct `WriteTx<'x>` is invariant over the parameter `'x`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+  --> tests/ui/athanor_grant_in_another_transaction.rs:14:13
+   |
+ 8 | fn sibling<'x, 'y>(
+   |            --  -- lifetime `'y` defined here
+   |            |
+   |            lifetime `'x` defined here
+...
+14 |     let _ = other.athanor(&grant);
+   |             ^^^^^^^^^^^^^^^^^^^^^ argument requires that `'x` must outlive `'y`
+   |
+   = help: consider adding the following bound: `'x: 'y`
+   = note: requirement occurs because of the type `WriteTx<'_>`, which makes the generic argument `'_` invariant
+   = note: the struct `WriteTx<'x>` is invariant over the parameter `'x`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: one or more lifetime errors were found in this item
+ --> tests/ui/athanor_grant_in_another_transaction.rs:8:4
+  |
+8 | fn sibling<'x, 'y>(
+  |    ^^^^^^^
+  |
+  = help: `'x` and `'y` must be the same: replace one with the other

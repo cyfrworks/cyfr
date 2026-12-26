@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: invitation
+owner: sanctum
+
+operations:
+  invitation.create:
+    summary: Invite someone to this CYFR.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: true
+    requestable: false
+    replay: never
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        # Who it is for, as the one who invites remembers them.
+        label: { type: string, minLength: 1, maxLength: 80 }
+    answers:
+      # The code is said here and never again: the home keeps its hash.
+      invited:
+        type: object
+        additionalProperties: false
+        required: [invitation, code, expires_at]
+        properties:
+          invitation: { $ref: "#/$defs/InvitationId" }
+          code: { type: string, minLength: 22, maxLength: 64 }
+          expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    words:
+      title: Invite someone
+      sentence: Whoever opens the link first joins this CYFR.
+      labels: { label: For }
+
+$defs:
+  InvitationId: { type: string, minLength: 1, maxLength: 64 }

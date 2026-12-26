@@ -18,8 +18,8 @@ operations:
     replay: keyed
     reduces_authority: by_card
     recorded: true
-    cli: false
-    mcp: false
+    cli: true
+    mcp: true
     resource: { arg: card, kind: card }
     args:
       type: object
@@ -45,6 +45,73 @@ operations:
     words:
       title: Answer
 
+  # What a person answered for good: each allows or denies one kind of
+  # call, by one caller, without asking again.
+  system.answers:
+    summary: What you allowed or denied for good.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last answer of the page before.
+        after: { $ref: "#/$defs/AnswerId" }
+    answers:
+      answers:
+        type: object
+        additionalProperties: false
+        required: [answers, more]
+        properties:
+          answers:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Answer" }
+          more: { type: boolean }
+    words:
+      title: Standing answers
+
+  # The next such call asks again.
+  system.forget:
+    summary: Take back something you allowed or denied for good.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: answer, kind: standing_answer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [answer]
+      properties:
+        answer: { $ref: "#/$defs/AnswerId" }
+    answers:
+      forgotten:
+        type: object
+        additionalProperties: false
+        required: [answer]
+        properties:
+          answer: { $ref: "#/$defs/AnswerId" }
+    words:
+      title: Forget this answer
+      labels: { answer: Answer }
+
 streams:
   system.cards:
     summary: The cards that wait for you, and what became of them.
@@ -65,7 +132,14 @@ $defs:
     maxLength: 41
     x-rust: prima::CardId
     examples: [card_01a09fee-045b-770b-b745-a62792bb8798]
-  Verdict: { type: string, enum: [deny, allow_once, allow_always, cancel, sign] }
+  # Which of these a surface may give a card is `contracts/authority.json`'s
+  # to say: a card names the ones its reader may give it.
+  Verdict:
+    type: string
+    enum: [deny, allow_once, allow_always, approve, cancel, sign, dismiss]
+  # No card is longer than a frame of `/sync` carries, whatever it shows:
+  # with every character of every text written in six bytes, the most JSON
+  # writes one in, a card is under 262,144 bytes.
   Card:
     type: object
     additionalProperties: false
@@ -73,10 +147,12 @@ $defs:
     properties:
       card: { $ref: "#/$defs/CardId" }
       revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      kind: { type: string, enum: [line, fresh_confirmation] }
+      kind:
+        type: string
+        enum: [line, ask, frame_request, fresh_confirmation, restore_checklist]
       state: { type: string, enum: [open, left, settled, expired, withdrawn] }
-      title: { type: string, minLength: 1, maxLength: 200 }
-      sentence: { type: string, maxLength: 1000 }
+      title: { type: string, minLength: 1, maxLength: 300 }
+      sentence: { type: string, maxLength: 400 }
       facts:
         type: array
         maxItems: 32
@@ -84,20 +160,47 @@ $defs:
       # What this surface may answer. A verdict that is not here is refused.
       verdicts:
         type: array
-        maxItems: 5
+        maxItems: 7
         items: { $ref: "#/$defs/Verdict" }
       deadline: { type: integer, minimum: 0, maximum: 9007199254740991 }
       # What a settled card was answered.
       verdict: { $ref: "#/$defs/Verdict" }
       # With `sign` among the verdicts: the record the account's key signs.
-      signing: { type: string, maxLength: 16384 }
+      signing: { type: string, minLength: 1, maxLength: 16384 }
+      # Where its person answers it, for a surface that may not.
+      link: { type: string, minLength: 1, maxLength: 512 }
+      # Which of the lines a line is: one of `secret` asks to disclose one.
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, aloud] }
+      # The tincture whose app asks: on every frame request, and on a
+      # confirmation one raised.
+      app: { type: string, minLength: 1, maxLength: 200 }
+      # The operation a frame request asks for.
+      operation: { type: string, minLength: 3, maxLength: 64 }
+      # What exactly would be done, as it would be sent: on an ask and on a
+      # frame request, for as long as either waits. An outsider's text.
+      payload: { type: string, minLength: 1, maxLength: 4096 }
   Fact:
     type: object
     additionalProperties: false
     required: [label, value, untrusted]
     properties:
       label: { type: string, minLength: 1, maxLength: 80 }
-      value: { type: string, maxLength: 8192 }
+      value: { type: string, maxLength: 512 }
       # Written by a reagent, a model or an outsider: shown as text that may
       # say anything.
       untrusted: { type: boolean }
+  AnswerId: { type: string, minLength: 1, maxLength: 64 }
+  Answer:
+    type: object
+    additionalProperties: false
+    required: [answer, line, verdict, caller, about]
+    properties:
+      answer: { $ref: "#/$defs/AnswerId" }
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, aloud] }
+      verdict: { type: string, enum: [allow, deny] }
+      # Who asks: a reagent or a tincture by its reference, or your Aqua.
+      caller: { type: string, minLength: 1, maxLength: 200 }
+      # What it is an answer about, in one line.
+      about: { type: string, minLength: 1, maxLength: 255 }
+      # When it ends by itself. One without is good until it is forgotten.
+      until: { type: integer, minimum: 0, maximum: 9007199254740991 }

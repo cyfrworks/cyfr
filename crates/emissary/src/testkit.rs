@@ -62,6 +62,8 @@ impl ScriptedRoster {
             mcp: true,
             resource: None,
             labels: &[],
+            title: "Act",
+            sentence: None,
         };
         let named = self.answers.keys().fold(Catalog::default(), |all, name| {
             all.listing(Box::leak(Box::new(decl(name))))

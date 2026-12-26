@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::authority::Authority;
 use crate::model::Family;
 use crate::refuse;
 
@@ -16,6 +17,12 @@ pub const SCHEMA: &str = "contracts/schema/catalog.schema.json";
 pub const CATALOG: &str = "contracts/catalog";
 /// How a request may be answered before the Gate.
 pub const ADMISSION: &str = "contracts/admission.json";
+/// Who may do what: the tables the catalog is held to.
+pub const AUTHORITY: &str = "contracts/authority.json";
+/// That file, as this was built with it. A catalog is held to the tables
+/// its generator was built with, wherever it is read from, as a home is to
+/// those it was built with.
+pub const TABLES: &str = include_str!("../../authority.json");
 
 /// The workspace this is run in: the nearest folder up that holds the
 /// catalog's schema.
@@ -60,7 +67,9 @@ pub fn catalog(root: &Path) -> Result<Vec<Family>, String> {
             .ok_or_else(|| format!("{CATALOG}/{name}: not a family's file"))?;
         files.push((family.to_owned(), yaml(name, &text(&folder.join(name))?)?));
     }
-    let families = read(&schema, &files)?;
+    let authority: Value =
+        serde_json::from_str(TABLES).map_err(|why| format!("{AUTHORITY}: {why}"))?;
+    let families = read(&schema, &authority, &files)?;
 
     let admission: Value = serde_json::from_str(&text(&root.join(ADMISSION))?)
         .map_err(|why| format!("{ADMISSION}: {why}"))?;
@@ -70,11 +79,32 @@ pub fn catalog(root: &Path) -> Result<Vec<Family>, String> {
     Ok(families)
 }
 
-/// The families `files` declare, each a name and its document.
-pub fn read(schema: &Value, files: &[(String, Value)]) -> Result<Vec<Family>, String> {
+/// The tables `value` spells, if it is what the schema says and says
+/// nothing twice.
+pub fn authority(schema: &Value, value: &Value) -> Result<Authority, String> {
+    refused(against(schema, "Authority", AUTHORITY, value)?)?;
+    let authority = Authority::read(value).map_err(|why| format!("{AUTHORITY}: {why}"))?;
+    let rows = schema["$defs"]["Fresh"]["enum"].as_array();
+    let rows: Vec<&str> = rows
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    refused(refuse::authority(&authority, &rows))?;
+    Ok(authority)
+}
+
+/// The families `files` declare, each a name and its document, held to what
+/// `authority` says of their operations and streams.
+pub fn read(
+    schema: &Value,
+    authority: &Value,
+    files: &[(String, Value)],
+) -> Result<Vec<Family>, String> {
     if files.is_empty() {
         return Err(format!("{CATALOG} holds no family"));
     }
+    let authority = self::authority(schema, authority)?;
     let mut problems = Vec::new();
     for (family, value) in files {
         let file = format!("{family}.yaml");
@@ -89,7 +119,7 @@ pub fn read(schema: &Value, files: &[(String, Value)]) -> Result<Vec<Family>, St
     }
     refused(problems)?;
     let families: Vec<Family> = files.iter().map(|(_, value)| Family::read(value)).collect();
-    refused(refuse::catalog(&families))?;
+    refused(refuse::catalog(&families, &authority))?;
     Ok(families)
 }
 

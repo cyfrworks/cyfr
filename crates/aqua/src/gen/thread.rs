@@ -59,6 +59,8 @@ pub mod thread {
                 kind: "thread",
             }),
             labels: &[("thread", "Thread")],
+            title: "Stop",
+            sentence: None,
         };
         type Args = ThreadStopArgs;
         type Answer = ThreadStopAnswer;

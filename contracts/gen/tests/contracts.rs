@@ -2,9 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What `contracts/` holds, held to itself: the catalog's examples through
-//! every surface of a home, the frames of `/sync`, what is generated in each
-//! language, and the vectors carried from where they are.
+//! every surface of a home, who may call each by the tables of authority,
+//! the frames of `/sync`, what is generated in each language, and the
+//! vectors carried from where they are.
 
+#[path = "contracts/authority.rs"]
+mod authority;
 #[path = "contracts/carried.rs"]
 mod carried;
 #[path = "contracts/conformance.rs"]

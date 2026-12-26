@@ -547,15 +547,9 @@ impl StubHome {
         admits(&op.caller, caller)?;
         let digest = sha1::hex(format!("{}\n{}", op.name, made.args).as_bytes());
         if op.fresh.is_some() {
-            if caller != Caller::Person {
-                return Err(Rejection::new(
-                    "forbidden",
-                    "fresh",
-                    "confirmation_needs_session",
-                    "Sign in to this home to confirm this.",
-                ));
-            }
-            // The card its person signed for this very call lets it on.
+            // The card its person signed for this very call lets it on,
+            // whoever makes it: one that cannot sign is told of the card
+            // like anyone.
             let card = card_of(&digest);
             if made.confirmation != Some(card.as_str()) {
                 return Err(Rejection::confirm(card));

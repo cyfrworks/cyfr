@@ -14,13 +14,15 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use prima::digest::Digest;
+use prima::secret::Secret;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
     IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead, Sealed, SendLimits,
     TellerRefusal, VERSION,
 };
-use prima::{Class, Generation, HomeId, Reason, Refusal};
+use prima::{Class, EntryId, Generation, HomeId, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
 use tokio::net::UnixStream;
 use tokio::time::{Duration, Instant, sleep, timeout};
@@ -33,6 +35,16 @@ use crate::source::{Items, Source};
 pub(crate) trait Courier: Send + Sync {
     /// The job's answer, and the body that follows a head.
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>>;
+
+    /// Whether `given` is the signature of `body` under the secret the
+    /// standing `of` shares with its sender.
+    fn verify<'a>(
+        &'a self,
+        of: StandingId,
+        scheme: MacScheme,
+        body: &'a [u8],
+        given: &'a PresentedMac,
+    ) -> BoxFuture<'a, Result<bool, Refusal>>;
 }
 
 pub(crate) struct Reply {
@@ -65,6 +77,16 @@ fn quiet_for(job: &Job) -> Duration {
 }
 
 impl Courier for Socket {
+    fn verify<'a>(
+        &'a self,
+        of: StandingId,
+        scheme: MacScheme,
+        body: &'a [u8],
+        given: &'a PresentedMac,
+    ) -> BoxFuture<'a, Result<bool, Refusal>> {
+        todo!()
+    }
+
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
         Box::pin(async move {
             let until = Instant::now() + RETRY_FOR;
@@ -420,6 +442,127 @@ pub struct Attached {
     pub body: Source<Result<Vec<u8>, Refusal>>,
 }
 
+/// Who may read a disclosed value: one attempt of a run, with its fence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recipient {
+    pub run: RunId,
+    pub attempt: Generation,
+}
+
+/// A value sealed for its recipient, which alone opens it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Disclosed {
+    pub sealed: Vec<u8>,
+}
+
+/// How many bytes are sealed, and never which.
+impl std::fmt::Debug for Disclosed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a disclosed value of {} sealed bytes", self.sealed.len())
+    }
+}
+
+/// What a recipient wrote, masked.
+pub struct Masked {
+    pub masked: Source<Result<Vec<u8>, Refusal>>,
+}
+
+/// How a sender signs a body with the secret it shares with a standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacScheme {
+    /// HMAC-SHA-256 over the body as it came.
+    HmacSha256,
+}
+
+/// The signature a sender presented, as it came. Nothing here compares it:
+/// the teller, which holds the secret, does.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PresentedMac(Vec<u8>);
+
+impl PresentedMac {
+    pub fn new(presented: Vec<u8>) -> Self {
+        Self(presented)
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for PresentedMac {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a signature of {} bytes", self.0.len())
+    }
+}
+
+/// A body that its standing's shared secret signed. Whoever records the
+/// delivery holds it to the standing that is live in their transaction.
+/// Only the teller's answer makes one, and it is not copied.
+#[derive(Debug)]
+#[must_use]
+pub struct Verified {
+    standing: StandingId,
+    digest: Digest,
+}
+
+impl Verified {
+    /// The standing whose secret signed it.
+    pub fn standing(&self) -> StandingId {
+        self.standing
+    }
+
+    /// Of the body that was signed.
+    pub fn digest(&self) -> Digest {
+        self.digest
+    }
+}
+
+/// One step of an account's grant at its provider.
+pub enum GrantStep {
+    /// The page its person is sent to, for these scopes.
+    Begin {
+        scopes: Vec<String>,
+    },
+    /// What they came back with.
+    Code {
+        code: Secret<String>,
+        state: String,
+    },
+    Refresh,
+}
+
+/// Which step, and nothing a provider handed over.
+impl std::fmt::Debug for GrantStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Begin { .. } => "begin",
+            Self::Code { .. } => "code",
+            Self::Refresh => "refresh",
+        })
+    }
+}
+
+/// What a step of a grant came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Granted {
+    /// Where its person goes to allow it.
+    Begun { url: String, expires_at: u64 },
+    /// The account is connected: its tokens are sealed and kept, good
+    /// until `expires_at` for these scopes.
+    Kept {
+        expires_at: Option<u64>,
+        scopes: Vec<String>,
+    },
+}
+
+/// A connection the teller keeps open and passes through.
+pub struct Relayed {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    /// What the platform sends, with the token masked wherever it is.
+    pub incoming: Source<Result<Vec<u8>, Refusal>>,
+}
+
 impl Custody {
     /// The client of the teller that listens at `socket`.
     pub fn new(socket: &Path) -> Self {
@@ -479,6 +622,56 @@ impl Custody {
         }
     }
 
+    /// Has a field of a credential sealed for the one attempt or session
+    /// that may read it. The row that says so was committed first, and the
+    /// value comes back sealed to its reader: the home is shown none of it.
+    pub async fn disclose(&self, allowed: Allowed, to: Recipient) -> Result<Disclosed, Refusal> {
+        todo!()
+    }
+
+    /// Opens the stream that masks what one attempt or session writes: raw
+    /// bytes in, the same out with every credential it was disclosed
+    /// masked wherever it is.
+    pub async fn mask(&self, of: Recipient, raw: Source<Vec<u8>>) -> Result<Masked, Refusal> {
+        todo!()
+    }
+
+    /// Is this body signed with this standing's shared secret? Asked
+    /// before any transaction. A signature that is not the secret's is
+    /// `unauthenticated`, and a teller that cannot be asked is
+    /// `unavailable`, so that the sender tries again.
+    pub async fn verify(
+        &self,
+        of: StandingId,
+        scheme: MacScheme,
+        body: &[u8],
+        given: &PresentedMac,
+    ) -> Result<Verified, Refusal> {
+        if self.courier.verify(of, scheme, body, given).await? {
+            Ok(Verified {
+                standing: of,
+                digest: Digest::of(body),
+            })
+        } else {
+            Err(NOT_SIGNED)
+        }
+    }
+
+    /// Takes one step of an account's grant at its provider: begins it,
+    /// trades the code its person came back with, or renews what it holds.
+    /// The tokens stay with the teller, which answers their envelope, when
+    /// they end and what they were granted.
+    pub async fn exchange(&self, entry: EntryId, step: GrantStep) -> Result<Granted, Refusal> {
+        todo!()
+    }
+
+    /// Opens a connection a chat platform keeps open, with the bot's token
+    /// placed once in the one message that carries it. Everything else is
+    /// passed through as it is.
+    pub async fn socket(&self, allowed: Allowed, request: Attach) -> Result<Relayed, Refusal> {
+        todo!()
+    }
+
     /// Seals a secret for keeping, under what the call itself said of it.
     pub(crate) async fn seal(
         &self,
@@ -512,6 +705,12 @@ impl Custody {
     }
 }
 
+/// The body is not signed with the standing's secret.
+const NOT_SIGNED: Refusal = Refusal::new(
+    Class::Unauthenticated,
+    Reason::new("signature_refused"),
+    "This was not signed by whoever it says it is from.",
+);
 pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("teller_answer_unknown"),

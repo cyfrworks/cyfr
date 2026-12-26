@@ -364,6 +364,25 @@ test("cards are asked one at a time in the stream's order, and one that ended is
   assert.deepEqual([dialog.open, states.at(-1)], [false, [false, 0]]);
 });
 
+test("the cards the catalog lets a home show are cards here, and what it refuses is none", () => {
+  const shared = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_cards.json", import.meta.url), "utf8"));
+  const kinds = new Set<string>();
+  const waiting = new Set<string>();
+  for (const { why, card } of shared.shown) {
+    assert.deepEqual(readCard(card), card, why);
+    kinds.add(card.kind);
+    if (card.state === "open" || card.state === "left") waiting.add(card.kind);
+    const { layer, dialog } = layered();
+    layer.take(card);
+    assert.equal(dialog.open, (card.state === "open" || card.state === "left") && card.verdicts.length > 0, why);
+  }
+  // Each kind is among them while it still waits: an ask with what it would do, a request with its app and its call.
+  assert.deepEqual([...kinds].sort(), ["ask", "frame_request", "fresh_confirmation", "line", "restore_checklist"]);
+  assert.deepEqual([...waiting].sort(), [...kinds].sort());
+  assert.ok(shared.refused.length > 0);
+  for (const { why, card } of shared.refused) assert.equal(readCard(card), undefined, why);
+});
+
 test("what is no card is not shown", () => {
   const { layer, dialog } = layered();
   for (const item of [

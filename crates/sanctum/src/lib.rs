@@ -21,11 +21,14 @@ compile_error!("sanctum's `testkit` feature is for tests: a release build must n
 // Generated code names this crate as every other crate does.
 extern crate self as sanctum;
 
+pub mod authority;
+mod awaited;
 pub mod cards;
 mod channels;
 mod custody;
 mod deck;
 mod entropy;
+mod events;
 mod flow;
 mod frames;
 mod gate;
@@ -37,11 +40,14 @@ mod people;
 mod ports;
 mod reactions;
 mod rows;
+mod shared_threads;
+mod shares;
 mod source;
 mod standings;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testing;
+mod vault;
 
 use std::sync::Arc;
 
@@ -50,8 +56,15 @@ use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
-pub use custody::{Attach, Attached, Custody, Floor};
+pub use custody::{
+    Attach, Attached, Custody, Disclosed, Floor, GrantStep, Granted, MacScheme, Masked,
+    PresentedMac, Recipient, Relayed, Verified,
+};
 pub use deck::{CARD_SETTLED, CardSettled};
+pub use events::{
+    ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged,
+    StandingChange, StandingChanged,
+};
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
@@ -66,8 +79,11 @@ pub use ports::{
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use reactions::{Entered, Reactions};
+pub use shared_threads::{SharedThreads, Unseated};
+pub use shares::{SharedUse, Shares};
 pub use source::{Event, Items, Source};
-pub use standings::{StandingLive, Standings};
+pub use standings::{Ceiling, StandingLive, Standings};
+pub use vault::{Vault, VaultEntry};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
 /// them, for `Store::open`.
@@ -79,6 +95,8 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
 struct Core {
     store: Store,
     cap: SecurityCap,
+    /// Every operation and stream of the home, with what each is called.
+    catalog: Arc<prima::Catalog>,
     judge: Box<dyn gate::Judge>,
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
@@ -167,6 +185,7 @@ impl Sanctum {
             sessions: Arc::new(people::Sessions::new(base.store.clone())),
             store: base.store,
             cap: base.cap,
+            catalog: Arc::new(ports.catalog),
             judge,
             fences: ports.fences,
             entries: ports.entries,
@@ -176,7 +195,7 @@ impl Sanctum {
             waiting: people::Waiting::default(),
             rights: Arc::default(),
         });
-        let gate = Gate::new(core.clone(), Arc::new(ports.catalog), ports.handlers);
+        let gate = Gate::new(core.clone(), ports.handlers);
         Self {
             core,
             gate,
@@ -223,8 +242,20 @@ impl Sanctum {
         Reactions::new(self.core.clone())
     }
 
+    pub fn shared_threads(&self) -> SharedThreads {
+        SharedThreads::new(self.core.clone())
+    }
+
+    pub fn shares(&self) -> Shares {
+        Shares::new(self.core.clone())
+    }
+
     pub fn standings(&self) -> Standings {
         Standings::new(self.core.clone())
+    }
+
+    pub fn vault(&self) -> Vault {
+        Vault::new(self.core.clone())
     }
 
     /// `person`'s own athanor, for an attempt of a run or a step of a turn

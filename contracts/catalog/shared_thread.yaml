@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: shared_thread
+owner: sanctum
+
+# Everyone seated in a shared thread is equal there: anyone renames it, seats
+# someone of the home, or takes a seat away. Nobody closes it for the others.
+# What is said in one is its thread's (`thread.yaml`, `message.yaml`).
+operations:
+  shared_thread.create:
+    summary: Start a shared thread, with you in it.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { $ref: "#/$defs/Title" }
+    answers:
+      created:
+        type: object
+        additionalProperties: false
+        required: [thread]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+    words:
+      title: New shared thread
+      labels: { title: Title }
+
+  # Two people have one pair, and asking again finds it.
+  shared_thread.pair:
+    summary: Open the thread you and one other person have between you.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: person, kind: person }
+    args:
+      type: object
+      additionalProperties: false
+      required: [person]
+      properties:
+        person: { $ref: "#/$defs/PersonId" }
+    answers:
+      paired:
+        type: object
+        additionalProperties: false
+        required: [thread]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+    words:
+      title: Talk with someone
+      labels: { person: Person }
+
+  # The title is everyone's. The other two are of the caller's own seat.
+  shared_thread.update:
+    summary: Rename a shared thread, or change how you sit in it.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        title: { $ref: "#/$defs/Title" }
+        # Whether what is said there reaches your Aqua.
+        aqua_listens: { type: boolean }
+        # Whether you have put the thread away, for yourself alone.
+        archived: { type: boolean }
+    answers:
+      updated:
+        type: object
+        additionalProperties: false
+        required: [thread]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+    words:
+      title: Change this thread
+      labels: { thread: Thread, title: Title, aqua_listens: Your Aqua listens, archived: Put away }
+
+  shared_thread.add:
+    summary: Seat someone of this CYFR in a shared thread.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, person]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        person: { $ref: "#/$defs/PersonId" }
+    answers:
+      seated:
+        type: object
+        additionalProperties: false
+        required: [thread, person]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+          person: { $ref: "#/$defs/PersonId" }
+    words:
+      title: Add someone
+      sentence: They can read everything said there from now on.
+      labels: { thread: Thread, person: Person }
+
+  # Naming yourself is leaving. A thread nobody sits in any more closes.
+  shared_thread.remove:
+    summary: Take a seat away in a shared thread, or leave it.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, person]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        person: { $ref: "#/$defs/PersonId" }
+    answers:
+      unseated:
+        type: object
+        additionalProperties: false
+        required: [thread, person, open]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+          person: { $ref: "#/$defs/PersonId" }
+          # Whether anyone still sits there.
+          open: { type: boolean }
+    words:
+      title: Remove from this thread
+      sentence: They read nothing said there after this. What they said stays.
+      labels: { thread: Thread, person: Person }
+
+$defs:
+  SharedThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::SharedThreadId
+    examples: [sth_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  Title: { type: string, minLength: 1, maxLength: 120 }

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use crate::authority::Authority;
 use crate::model::{Case, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::{shape, written};
 
@@ -35,7 +36,7 @@ const OWNERS: [(&str, &[&str], usize); 5] = [
             "invitation",
             "settings",
         ],
-        32,
+        52,
     ),
     (
         "compendium",
@@ -76,51 +77,6 @@ const ATHANOR_TYPE: &str = "prima::AthanorId";
 /// What each of its ids begins with.
 const ATHANOR_PREFIX: &str = "ath_";
 
-/// What the kernel alone sends: whatever settles or reads a card, carries a
-/// secret, chooses who something is shared with or ends the session. A
-/// session cannot tell the kernel from a frame, so the kernel is told what
-/// never to forward (contracts.md §3.2).
-const KERNELS: [&str; 11] = [
-    "session.end",
-    "session.lock",
-    "share.audience",
-    "share.create",
-    "system.answers",
-    "system.cards",
-    "system.forget",
-    "system.settle",
-    "vault.authorize",
-    "vault.intake",
-    "vault.put",
-];
-/// The families whose every operation that creates, pairs or readmits is the
-/// kernel's too: by its verb, or by the row it is signed for under.
-const ADMITTING: [&str; 3] = ["channel", "key", "pairing"];
-const ADMITTING_VERBS: [&str; 3] = ["create", "pair", "readmit"];
-const ADMITTING_ROWS: [&str; 3] = [
-    "channel_pairing",
-    "credential_issuance",
-    "pairing_readmission",
-];
-
-/// The row of the confirmation table each operation is signed for under, for
-/// every change of SECURITY.md §6.2 that has an operation's name: a family,
-/// its verbs and the row. Without its row a change would go through on a
-/// session alone, and under another its card would say what it is not. That
-/// every other operation has the row it should is `contracts/authority.json`'s
-/// to say.
-const SIGNED: [(&str, &[&str], &str); 9] = [
-    ("channel", &["pair"], "channel_pairing"),
-    ("key", &["create"], "credential_issuance"),
-    ("pairing", &["readmit"], "pairing_readmission"),
-    ("pairing", &["remove", "revoke"], "pairing_revocation"),
-    ("program", &["create", "update"], "program_definition"),
-    ("share", &["audience", "create"], "credential_sharing"),
-    ("toolserver", &["create", "update"], "program_definition"),
-    ("vault", &["authorize", "put"], "credential_entry"),
-    ("webhook", &["create"], "credential_issuance"),
-];
-
 /// Those whose answer holds a secret that is kept as a hash alone: nobody
 /// can say it again.
 const SAID_ONCE: [&str; 3] = ["channel.pair", "invitation.create", "key.create"];
@@ -146,7 +102,7 @@ const TAKEN_TYPES: [&str; 14] = [
 /// Why a declaration is refused, and what it is refused for.
 type Rule<T> = (&'static str, fn(&Family, &T) -> bool);
 
-const OF_OPERATIONS: [Rule<Operation>; 31] = [
+const OF_OPERATIONS: [Rule<Operation>; 32] = [
     (
         "cli needs mcp: the command line speaks nothing else",
         |_, op| op.cli && !op.mcp,
@@ -154,6 +110,13 @@ const OF_OPERATIONS: [Rule<Operation>; 31] = [
     (
         "cli and mcp need a caller that may be a key: neither presents a person",
         |_, op| (op.cli || op.mcp) && !may_be_key(op),
+    ),
+    // Whoever calls by either presents a standing, and no standing's ceiling
+    // reaches the home's own scope (SECURITY.md §2.1): what administers a
+    // home is offered where its administrator is, and nowhere else.
+    (
+        "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
+        |_, op| (op.cli || op.mcp) && op.scope == "home",
     ),
     (
         "mcp needs the external plane: an agent calls from no other",
@@ -183,10 +146,6 @@ const OF_OPERATIONS: [Rule<Operation>; 31] = [
         |family, op| !op.kernel_only && takes_secret(family, op),
     ),
     (
-        "the kernel alone sends this: it needs kernel_only: true",
-        |_, op| is_kernels(op) && !op.kernel_only,
-    ),
-    (
         "its answer holds a secret that is said once: it needs replay: never",
         |_, op| SAID_ONCE.contains(&&*op.name) && op.replay != "never",
     ),
@@ -200,16 +159,18 @@ const OF_OPERATIONS: [Rule<Operation>; 31] = [
         "reduces_authority: by_card is system.settle's alone",
         |_, op| op.reduces_authority == "by_card" && op.name != "system.settle",
     ),
+    // Whether an answer takes authority away is its card's and its verdict's
+    // to say, and never the same for every one.
+    (
+        "system.settle is judged by its card: it needs reduces_authority: by_card",
+        |_, op| op.name == "system.settle" && op.reduces_authority != "by_card",
+    ),
     ("a read needs no confirmation", |_, op| {
         op.fresh.is_some() && is_read(op)
     }),
     (
         "fresh needs the external plane: nobody else can sign",
         |_, op| op.fresh.is_some() && !is_external(&op.planes),
-    ),
-    (
-        "this is signed for: fresh needs its row of the confirmation table",
-        |_, op| row_of(&op.name).is_some_and(|row| op.fresh.as_deref() != Some(row)),
     ),
     // A key is its caller's own, and what it stands for is a row of theirs
     // (`Keyed`): the owner answers a repeat from it. A read leaves no such
@@ -235,6 +196,12 @@ const OF_OPERATIONS: [Rule<Operation>; 31] = [
     (
         "a call reaches one thread, and two arguments name one",
         |family, op| names_two_threads(family, &op.args),
+    ),
+    // Whoever acts on a shared thread sits in it. Under any other scope
+    // nobody would have looked.
+    (
+        "an argument it requires names a shared thread: it needs scope: shared or thread",
+        |family, op| !matches!(op.scope.as_str(), "shared" | "thread") && sits(family, &op.args),
     ),
     (
         "an argument names an athanor: a call reaches its caller's own and no other",
@@ -293,14 +260,10 @@ const OF_OPERATIONS: [Rule<Operation>; 31] = [
     ),
 ];
 
-const OF_STREAMS: [Rule<Stream>; 10] = [
+const OF_STREAMS: [Rule<Stream>; 9] = [
     ("kernel_only needs the external plane", |_, stream| {
         stream.kernel_only && !is_external(&stream.planes)
     }),
-    (
-        "the kernel alone reads this: it needs kernel_only: true",
-        |_, stream| KERNELS.contains(&&*stream.name) && !stream.kernel_only,
-    ),
     (
         "its subject is a type of Prima's: it is its own",
         |_, stream| stream.subject.rust.is_some(),
@@ -334,24 +297,49 @@ const OF_STREAMS: [Rule<Stream>; 10] = [
     ),
 ];
 
+/// Why a declaration is refused by what `contracts/authority.json` says of
+/// its name.
+type Held<T> = (&'static str, fn(&Authority, &T) -> bool);
+
+/// What the kernel alone sends, and what is signed for: SECURITY.md §6.2 and
+/// contracts.md §3.2, as the tables have them. Without its row a change
+/// would go through on a session alone, and under a row the tables do not
+/// sign it for its card would say what it is not.
+const OF_NAMED_OPERATIONS: [Held<Operation>; 4] = [
+    (
+        "the kernel alone sends this: it needs kernel_only: true",
+        |authority, op| authority.is_kernels(op) && !op.kernel_only,
+    ),
+    (
+        "this is signed for: fresh needs its row of the confirmation table",
+        |authority, op| {
+            let row = authority.row_of(&op.name);
+            row.is_some_and(|row| op.fresh.as_deref() != Some(row))
+        },
+    ),
+    (
+        "fresh names a row, and contracts/authority.json signs this for under none",
+        |authority, op| op.fresh.is_some() && authority.row_of(&op.name).is_none(),
+    ),
+    (
+        "its family is the home's own to administer: it needs scope: home",
+        |authority, op| authority.administers(&op.name) && op.scope != "home",
+    ),
+];
+
+const OF_NAMED_STREAMS: [Held<Stream>; 2] = [
+    (
+        "the kernel alone reads this: it needs kernel_only: true",
+        |authority, stream| authority.reads_alone(&stream.name) && !stream.kernel_only,
+    ),
+    (
+        "its family is the home's own to administer: it needs scope: home",
+        |authority, stream| authority.administers(&stream.name) && stream.scope != "home",
+    ),
+];
+
 fn is_external(planes: &[String]) -> bool {
     planes.iter().any(|plane| plane == "external")
-}
-
-fn is_kernels(op: &Operation) -> bool {
-    let (family, action) = halves(&op.name);
-    let verb = action.split('_').next().unwrap_or_default();
-    let row = op.fresh.as_deref().unwrap_or_default();
-    KERNELS.contains(&&*op.name)
-        || ADMITTING.contains(&family)
-            && (ADMITTING_VERBS.contains(&verb) || ADMITTING_ROWS.contains(&row))
-}
-
-/// The row that the operation of this name is signed for under.
-fn row_of(name: &str) -> Option<&'static str> {
-    let (family, action) = halves(name);
-    let named = |(of, verbs, _): &&(&str, &[&str], &str)| *of == family && verbs.contains(&action);
-    SIGNED.iter().find(named).map(|(_, _, row)| *row)
 }
 
 fn is_read(op: &Operation) -> bool {
@@ -384,6 +372,13 @@ fn has_refused_case(family: &Family, args: &Object, cases: &[Case]) -> bool {
 /// The rules `declared` breaks.
 fn broken<T>(rules: &[Rule<T>], family: &Family, declared: &T) -> Vec<&'static str> {
     let broken = rules.iter().filter(|(_, breaks)| breaks(family, declared));
+    broken.map(|(why, _)| *why).collect()
+}
+
+/// The same of what the tables say of its name.
+fn unheld<T>(rules: &[Held<T>], authority: &Authority, declared: &T) -> Vec<&'static str> {
+    let broken = rules.iter();
+    let broken = broken.filter(|(_, breaks)| breaks(authority, declared));
     broken.map(|(why, _)| *why).collect()
 }
 
@@ -446,12 +441,12 @@ fn repeated_cases(schema: &Members) -> Vec<&String> {
         .collect()
 }
 
-pub fn catalog(families: &[Family]) -> Vec<String> {
+pub fn catalog(families: &[Family], authority: &Authority) -> Vec<String> {
     let mut problems = Vec::new();
     let mut held: BTreeMap<&str, usize> = BTreeMap::new();
     for family in families {
         *held.entry(&family.owner).or_default() += family.operations.len();
-        of_family(family, &mut problems);
+        of_family(family, authority, &mut problems);
     }
     for (owner, families, ceiling) in OWNERS {
         let count = held.get(owner).copied().unwrap_or(0);
@@ -465,7 +460,7 @@ pub fn catalog(families: &[Family]) -> Vec<String> {
     problems
 }
 
-fn of_family(family: &Family, problems: &mut Vec<String>) {
+fn of_family(family: &Family, authority: &Authority, problems: &mut Vec<String>) {
     let file = format!("{}.yaml", family.name);
     let owned = OWNERS
         .iter()
@@ -507,11 +502,13 @@ fn of_family(family: &Family, problems: &mut Vec<String>) {
     for op in &family.operations {
         let held = op.answers.iter().flat_map(|(_, kind)| of_type(kind));
         let mut whys = broken(&OF_OPERATIONS, family, op);
+        whys.extend(unheld(&OF_NAMED_OPERATIONS, authority, op));
         whys.extend(of_object(&op.args).into_iter().chain(held));
         say(&op.name, whys);
     }
     for stream in &family.streams {
         let mut whys = broken(&OF_STREAMS, family, stream);
+        whys.extend(unheld(&OF_NAMED_STREAMS, authority, stream));
         whys.extend(of_object(&stream.subject));
         say(&stream.name, whys);
     }
@@ -613,6 +610,11 @@ fn is_unplaced(family: &Family, scope: &str, object: &Object) -> bool {
         "shared" => !threads.any(|(field, kind)| field.required && kind != "prima::ThreadId"),
         _ => false,
     }
+}
+
+/// Whether a call cannot be made without naming a shared thread.
+fn sits(family: &Family, object: &Object) -> bool {
+    threads(family, object).any(|(field, kind)| field.required && kind == "prima::SharedThreadId")
 }
 
 fn names_two_threads(family: &Family, object: &Object) -> bool {
@@ -722,6 +724,114 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
         Type::OneOf(cases) => cases.iter().flat_map(|(_, kind)| of_type(kind)).collect(),
         Type::Ref(_) | Type::Enum(_) | Type::Boolean | Type::Document { .. } => Vec::new(),
     }
+}
+
+/// What the tables say twice, and what one of them names that another does
+/// not have. `rows` are those of the confirmation table, as the schema
+/// lists them: each has its row here, and no other is one.
+pub fn authority(table: &Authority, rows: &[&str]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut say = |why: String| problems.push(format!("{}: {why}", crate::load::AUTHORITY));
+    let twice = |names: Vec<String>| -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let again = names.into_iter().filter(|name| !seen.insert(name.clone()));
+        again.collect()
+    };
+    let named = |of: &str, names: Vec<String>, say: &mut dyn FnMut(String)| {
+        for name in twice(names) {
+            say(format!("{of} {name} is named twice"));
+        }
+    };
+
+    let kinds = table.callers.iter().map(|it| it.kind.clone()).collect();
+    named("the caller", kinds, &mut say);
+    let scopes = table.scopes.iter().map(|it| it.scope.clone()).collect();
+    named("the scope", scopes, &mut say);
+    let standings = table.ceilings.iter().map(|it| it.standing.clone());
+    named("the standing", standings.collect(), &mut say);
+    let lines = table.lines.iter().map(|it| it.line.clone()).collect();
+    named("the line", lines, &mut say);
+    let cards: Vec<String> = table.cards.iter().map(|it| it.card.clone()).collect();
+    named("the card", cards.clone(), &mut say);
+    for caller in &table.callers {
+        let standing = caller.standing.as_deref();
+        if standing.is_some_and(|it| table.ceiling(it).is_none()) {
+            say(format!("the caller {} has no ceiling", caller.kind));
+        }
+        let surface = caller.surface.as_ref();
+        if surface.is_some_and(|it| !table.surfaces.contains(it)) {
+            say(format!(
+                "the caller {} answers from no surface",
+                caller.kind
+            ));
+        }
+    }
+
+    let is_card = |card: &String| cards.contains(card);
+    for line in &table.lines {
+        if !is_card(&line.card) {
+            say(format!("the line {} is asked on no card", line.line));
+        }
+    }
+    let requests = &table.frame_requests;
+    if !is_card(&requests.with_fresh) || !is_card(&requests.without_fresh) {
+        say("a frame's request is asked on no card".to_owned());
+    }
+    let triple = |it: &crate::authority::Settlement| {
+        format!("{} from {} with {}", it.card, it.surface, it.verdict)
+    };
+    named(
+        "the settlement of",
+        table.settlements.iter().map(triple).collect(),
+        &mut say,
+    );
+    for settlement in &table.settlements {
+        let known = is_card(&settlement.card)
+            && table.surfaces.contains(&settlement.surface)
+            && table.verdicts.contains(&settlement.verdict);
+        if !known {
+            let triple = triple(settlement);
+            say(format!(
+                "the settlement of {triple} names what no table has"
+            ));
+        }
+    }
+
+    let listed: Vec<&str> = table.fresh.iter().map(|row| row.row.as_str()).collect();
+    if listed != rows {
+        say("fresh is not the confirmation table, row for row and in its order".to_owned());
+    }
+    let signed: Vec<String> = table.signed().map(|(_, it)| it.name.clone()).collect();
+    named("the signed operation", signed.clone(), &mut say);
+    let kernels = &table.kernel_only.operations;
+    for name in kernels.iter().filter(|name| signed.contains(name)) {
+        say(format!(
+            "{name} is signed for, and its row says whose it is"
+        ));
+    }
+
+    let machines = &table.machines;
+    for (of, states, moves) in [
+        (
+            "standing",
+            &machines.standing.states,
+            &machines.standing.moves,
+        ),
+        ("share", &machines.share.states, &machines.share.moves),
+        ("card", &machines.card.states, &machines.card.moves),
+    ] {
+        let steps = moves.iter().map(|it| format!("{} on {}", it.from, it.on));
+        named(
+            &format!("the move of a {of} from"),
+            steps.collect(),
+            &mut say,
+        );
+        let mut ends = moves.iter().flat_map(|it| [&it.from, &it.to]);
+        if ends.any(|state| !states.contains(state)) {
+            say(format!("a move of a {of} is between states it has none of"));
+        }
+    }
+    problems
 }
 
 /// Entries and routes named twice.

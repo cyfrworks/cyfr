@@ -421,6 +421,244 @@
         }
       }
     },
+    "Authority": {
+      "description": "contracts/authority.json: who may do what, as tables. What a table does not list is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$comment", "callers", "scopes", "administered", "ceilings", "refusals", "lines", "cards", "surfaces", "verdicts", "settlements", "frame_requests", "fresh", "kernel_only", "machines"],
+      "properties": {
+        "$comment": { "type": "string" },
+        "callers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "plane", "classes", "standing", "surface"],
+            "properties": {
+              "kind": { "enum": ["anonymous", "session", "device", "key", "channel", "run", "turn"] },
+              "plane": { "enum": ["external", "run", "turn"] },
+              "classes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Caller" } },
+              "standing": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/StandingKind" }] },
+              "surface": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Surface" }] }
+            }
+          }
+        },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scope", "reaches", "needs", "without"],
+            "properties": {
+              "scope": { "$ref": "#/$defs/Scope" },
+              "reaches": { "enum": ["own", "shared_thread", "own_or_shared_thread", "home", "nothing"] },
+              "needs": { "enum": [null, "seat", "seat_where_shared", "administrator"] },
+              "without": { "enum": [null, "not_found", "forbidden"] }
+            }
+          }
+        },
+        "administered": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
+        "ceilings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["standing", "operations", "streams", "effects", "home"],
+            "properties": {
+              "standing": { "$ref": "#/$defs/StandingKind" },
+              "operations": { "$ref": "#/$defs/NamesOrAny" },
+              "streams": { "$ref": "#/$defs/NamesOrAny" },
+              "effects": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "enum": ["read", "write", "execute", "destructive", "external"] }
+              },
+              "home": { "type": "boolean" }
+            }
+          }
+        },
+        "refusals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["known", "shaped", "who_nobody", "who", "whose", "may", "fresh", "verdict"],
+          "properties": {
+            "known": { "$ref": "#/$defs/Word" },
+            "shaped": { "$ref": "#/$defs/Word" },
+            "who_nobody": { "$ref": "#/$defs/Word" },
+            "who": { "$ref": "#/$defs/Word" },
+            "whose": { "$ref": "#/$defs/Word" },
+            "may": { "$ref": "#/$defs/Word" },
+            "fresh": { "$ref": "#/$defs/Word" },
+            "verdict": { "$ref": "#/$defs/Word" }
+          }
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["line", "card", "standing_answer", "any_caller"],
+            "properties": {
+              "line": { "enum": ["aloud", "ask", "credential", "http", "secret", "storage", "tool"] },
+              "card": { "$ref": "#/$defs/Card" },
+              "standing_answer": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
+              "any_caller": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Fresh" }] }
+            }
+          }
+        },
+        "cards": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["card", "kind", "raised_by"],
+            "properties": {
+              "card": { "$ref": "#/$defs/Card" },
+              "kind": { "enum": ["line", "ask", "frame_request", "fresh_confirmation", "restore_checklist"] },
+              "raised_by": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "enum": ["sanctum", "opus", "aqua", "emissary"] }
+              }
+            }
+          }
+        },
+        "surfaces": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Surface" } },
+        "verdicts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Verdict" } },
+        "settlements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["card", "surface", "verdict", "when", "depleted"],
+            "properties": {
+              "card": { "$ref": "#/$defs/Card" },
+              "surface": { "$ref": "#/$defs/Surface" },
+              "verdict": { "$ref": "#/$defs/Verdict" },
+              "when": { "enum": [null, "channel_allows_once"] },
+              "depleted": { "enum": ["always", "never", "reducing"] }
+            }
+          }
+        },
+        "frame_requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["needs", "with_fresh", "without_fresh"],
+          "properties": {
+            "needs": { "const": ["frame_live", "requestable", "declared", "shaped"] },
+            "with_fresh": { "$ref": "#/$defs/Card" },
+            "without_fresh": { "$ref": "#/$defs/Card" }
+          }
+        },
+        "fresh": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["row", "guards", "operations"],
+            "properties": {
+              "row": { "$ref": "#/$defs/Fresh" },
+              "guards": { "$ref": "#/$defs/Text" },
+              "operations": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "kernel_only"],
+                  "properties": { "name": { "$ref": "#/$defs/Name" }, "kernel_only": { "type": "boolean" } }
+                }
+              }
+            }
+          }
+        },
+        "kernel_only": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operations", "streams", "admitting"],
+          "properties": {
+            "operations": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } },
+            "streams": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } },
+            "admitting": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["families", "verbs"],
+              "properties": {
+                "families": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
+                "verbs": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } }
+              }
+            }
+          }
+        },
+        "machines": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["standing", "share", "card"],
+          "properties": {
+            "standing": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["states", "moves", "suspended_by"],
+              "properties": {
+                "states": { "$ref": "#/$defs/States" },
+                "moves": { "$ref": "#/$defs/Moves" },
+                "suspended_by": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["reason", "reenable"],
+                    "properties": {
+                      "reason": { "$ref": "#/$defs/Word" },
+                      "reenable": { "anyOf": [{ "enum": ["person", "redeemed"] }, { "$ref": "#/$defs/Fresh" }] }
+                    }
+                  }
+                }
+              }
+            },
+            "share": { "$ref": "#/$defs/Machine" },
+            "card": { "$ref": "#/$defs/Machine" }
+          }
+        }
+      }
+    },
+    "StandingKind": { "enum": ["key", "channel", "schedule", "webhook", "feed"] },
+    "Surface": { "enum": ["kernel", "channel", "key"] },
+    "Card": { "enum": ["line", "line_secret", "ask", "frame_request", "fresh_confirmation", "restore_checklist"] },
+    "Verdict": { "enum": ["deny", "allow_once", "allow_always", "approve", "cancel", "sign", "dismiss"] },
+    "NamesOrAny": {
+      "anyOf": [{ "const": "any" }, { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } }]
+    },
+    "States": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
+    "Moves": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "on", "to"],
+        "properties": {
+          "from": { "$ref": "#/$defs/Word" },
+          "on": { "$ref": "#/$defs/Word" },
+          "to": { "$ref": "#/$defs/Word" }
+        }
+      }
+    },
+    "Machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["states", "moves"],
+      "properties": { "states": { "$ref": "#/$defs/States" }, "moves": { "$ref": "#/$defs/Moves" } }
+    },
     "Admission": {
       "description": "contracts/admission.json: how a request may be answered before the Gate.",
       "type": "object",

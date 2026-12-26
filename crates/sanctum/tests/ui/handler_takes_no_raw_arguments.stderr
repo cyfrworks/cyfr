@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/handler_takes_no_raw_arguments.rs:9:23
+  |
+9 |     let _ = home.pair(args);
+  |                  ---- ^^^^ expected `Admitted<ChannelPair>`, found `ChannelPairArgs`
+  |                  |
+  |                  arguments to this method are incorrect
+  |
+  = note: expected struct `sanctum::Admitted<ChannelPair>`
+             found struct `ChannelPairArgs`
+note: method defined here
+ --> src/gen/channel.rs
+  |
+  |         fn pair(
+  |            ^^^^

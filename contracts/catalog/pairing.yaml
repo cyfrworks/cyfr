@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: pairing
+owner: sanctum
+
+operations:
+  pairing.readmit:
+    summary: Let a device of yours back in.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: pairing_readmission
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: device, kind: device }
+    args:
+      type: object
+      additionalProperties: false
+      required: [device]
+      properties:
+        device: { $ref: "#/$defs/DeviceKey" }
+    answers:
+      readmitted:
+        type: object
+        additionalProperties: false
+        required: [device]
+        properties:
+          device: { $ref: "#/$defs/DeviceKey" }
+    words:
+      title: Let this device back in
+      sentence: It can sign in as you again, and what it confirms counts as confirmed by you.
+      labels: { device: Device }
+
+  pairing.remove:
+    summary: Remove a device of yours.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: pairing_revocation
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: device, kind: device }
+    args:
+      type: object
+      additionalProperties: false
+      required: [device]
+      properties:
+        device: { $ref: "#/$defs/DeviceKey" }
+    answers:
+      removed:
+        type: object
+        additionalProperties: false
+        required: [device]
+        properties:
+          device: { $ref: "#/$defs/DeviceKey" }
+    words:
+      title: Remove this device
+      sentence: It is signed out here, and can confirm nothing for you until you let it back in.
+      labels: { device: Device }
+
+$defs:
+  # The id of the device's key, as the account's log names it.
+  DeviceKey: { type: string, minLength: 1, maxLength: 64 }

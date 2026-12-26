@@ -16,7 +16,7 @@ Run from `web/prism/`, after `npm ci`.
 
 | Command | Does |
 |---|---|
-| `npm run build` | Builds `dist/`, and fails over a budget: the kernel under 20,000 bytes gzipped and at most 2,000 source lines, the SDK at most 10 kB gzipped. |
+| `npm run build` | Builds `dist/`, and fails over a budget: the kernel under 20,000 bytes gzipped, generated lists and all, and at most 2,000 lines of source written by hand (the lists in `kernel/src/gen/allow/` are generated, and not counted), the SDK at most 10 kB gzipped. |
 | `npm run check` | `tsc --noEmit` over every package and test. |
 | `npm test` | Each package's tests, then the rings together against the stub home (`test/rings.test.ts`). Plain Node. |
 | `npm run proof` | The slice in this machine's Chrome against the stub home (`test/proof.mjs`), then the rings kept apart (`test/isolation.mjs`). Each ends its home and its browser however it goes: done, failed, told to stop, or out of time. |

@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: door
+owner: sanctum
+
+operations:
+  # An administrator sees who is here and how much each keeps, and nothing
+  # of what that is.
+  door.list:
+    summary: Who may come into this CYFR, and who is in it.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [show]
+      properties:
+        show: { type: string, enum: [people, rules, invitations] }
+        # The last one of the page before: an account, or an invitation.
+        after: { type: string, minLength: 1, maxLength: 255 }
+    answers:
+      # Each page is in the order of what `after` names, and `more` says
+      # whether another follows.
+      people:
+        type: object
+        additionalProperties: false
+        required: [people, more]
+        properties:
+          people:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Member" }
+          more: { type: boolean }
+      rules:
+        type: object
+        additionalProperties: false
+        required: [rules, more]
+        properties:
+          rules:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Rule" }
+          more: { type: boolean }
+      invitations:
+        type: object
+        additionalProperties: false
+        required: [invitations, more]
+        properties:
+          invitations:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Invitation" }
+          more: { type: boolean }
+    words:
+      title: People
+
+  # One commit ends everything the person had here: sessions, devices,
+  # frames, seats, cards and shares, and suspends what acted for them.
+  door.deny:
+    summary: Let an account into this CYFR no more.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: account, kind: account }
+    args:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        account: { $ref: "#/$defs/Account" }
+    answers:
+      denied:
+        type: object
+        additionalProperties: false
+        required: [account]
+        properties:
+          account: { $ref: "#/$defs/Account" }
+          # The person it was, if it had come in.
+          person: { $ref: "#/$defs/PersonId" }
+    words:
+      title: Remove from this CYFR
+      sentence: They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.
+      labels: { account: Account }
+
+$defs:
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  # An account's identifier, as its directory names it.
+  Account: { type: string, minLength: 1, maxLength: 255 }
+  Member:
+    type: object
+    additionalProperties: false
+    required: [person, account, administrator, state, bytes]
+    properties:
+      person: { $ref: "#/$defs/PersonId" }
+      account: { $ref: "#/$defs/Account" }
+      administrator: { type: boolean }
+      # Of their athanor.
+      state: { type: string, enum: [live, archived, purging] }
+      bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Rule:
+    type: object
+    additionalProperties: false
+    required: [account, rule]
+    properties:
+      account: { $ref: "#/$defs/Account" }
+      rule: { type: string, enum: [allow, deny] }
+  Invitation:
+    type: object
+    additionalProperties: false
+    required: [invitation, label, expires_at]
+    properties:
+      invitation: { type: string, minLength: 1, maxLength: 64 }
+      label: { type: string, minLength: 1, maxLength: 80 }
+      expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

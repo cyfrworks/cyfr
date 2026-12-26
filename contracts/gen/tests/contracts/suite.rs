@@ -11,10 +11,12 @@ use contracts_gen::stub_home::{EXAMPLES, StubHome, TOOLS};
 use contracts_gen::{emit, load};
 use serde_json::Value;
 
-use crate::support::{As, files, read, text};
+use crate::support::{As, authority, files, read, text};
 
 /// The golden family's folder.
 pub const GOLDEN: &str = "contracts/gen/tests/golden";
+/// What the golden family signs for, which no home's tables name.
+pub const GOLDEN_SIGNED: [(&str, &str); 1] = [("note.publish", "credential_sharing")];
 
 pub struct Suite {
     pub name: &'static str,
@@ -40,7 +42,7 @@ impl Suite {
             names.map(move |name| format!("{folder}/{name}"))
         });
         let generated = paths.map(|path| (path.clone(), text(&path))).collect();
-        Self::of("the catalog", written.collect(), |_| generated)
+        Self::of("the catalog", written.collect(), &[], |_| generated)
     }
 
     /// The family of every shape a contract may have: callers, planes and
@@ -48,7 +50,7 @@ impl Suite {
     pub fn golden() -> Self {
         let yaml = load::yaml("note.yaml", &text(&format!("{GOLDEN}/note.yaml")));
         let written = BTreeMap::from([("note".to_owned(), yaml.unwrap())]);
-        Self::of("the golden family", written, |families| {
+        Self::of("the golden family", written, &GOLDEN_SIGNED, |families| {
             emit::all(families).unwrap_or_else(|why| panic!("{why}"))
         })
     }
@@ -56,10 +58,11 @@ impl Suite {
     fn of(
         name: &'static str,
         written: BTreeMap<String, Value>,
+        signed: &[(&str, &str)],
         generate: impl FnOnce(&[Family]) -> BTreeMap<String, String>,
     ) -> Self {
         let files: Vec<_> = written.clone().into_iter().collect();
-        let families = load::read(&read(load::SCHEMA), &files);
+        let families = load::read(&read(load::SCHEMA), &authority(signed), &files);
         let families = families.unwrap_or_else(|why| panic!("{name}: {why}"));
         let generated = generate(&families);
         let home = StubHome::of(families, |path| {

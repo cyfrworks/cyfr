@@ -8,22 +8,27 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::chat::Platform;
-use prima::identity::grammar::Home;
+use prima::confirm::Unconfirmable;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Sealed};
-use prima::{AthanorId, Class, Reason, Refusal, Seq};
+use prima::{AthanorId, Class, HomeId, OpDecl, Operation, Reason, Refusal, Seq, json};
 use tokio::sync::watch;
 use tokio::time::{Duration, timeout};
 
+use crate::awaited::unanswered;
+use crate::cards::{Also, Arguments};
 use crate::channels;
-use crate::deck::{self, Settlement, Surface};
-use crate::ops::system::{Card, Verdict};
+use crate::deck::{self, Surface};
+use crate::gate::Found;
+use crate::ops::system::Card;
 use crate::ops::{
-    ChannelHandlers, ChannelPair, ChannelPairAnswer, SystemCards, SystemHandlers, SystemSettle,
-    SystemSettleAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultPut, VaultPutAnswer,
+    ChannelHandlers, ChannelPair, ChannelPairAnswer, SystemAnswers, SystemAnswersAnswer,
+    SystemCards, SystemForget, SystemForgetAnswer, SystemHandlers, SystemSettle,
+    SystemSettleAnswer, VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake,
+    VaultIntakeAnswer, VaultList, VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs,
+    VaultRevoke, VaultRevokeAnswer, VaultUpdate, VaultUpdateAnswer,
 };
-use crate::people::signed_by;
-use crate::rows::{CardEvent, CardKind, CardState, EntryRow};
+use crate::rows::{CardEvent, CardState, EntryRow};
 use crate::source::Items;
 use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 
@@ -37,25 +42,81 @@ const NOT_NEXT: Refusal = Refusal::new(
     Reason::new("revision_not_next"),
     "This credential changed. Look at it again.",
 );
-const UNSIGNED: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("signature_missing"),
-    "This is confirmed with a signature, and none came.",
-);
-const NO_SESSION: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("confirmation_needs_session"),
-    "Sign in to this home to confirm this.",
-);
 
 const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
     match kind {
         ops::vault::CredentialKind::ApiKey => CredentialKind::ApiKey,
         ops::vault::CredentialKind::Chat => CredentialKind::Chat,
+        ops::vault::CredentialKind::Registry => CredentialKind::Registry,
     }
 }
 
+/// What a secret of these arguments is bound to. The binding is what the
+/// call itself says: the teller opens the secret only if it was sealed for
+/// exactly that, and its person signs for its digest.
+fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Binding {
+    Binding {
+        home,
+        athanor,
+        entry: args.entry,
+        revision: args.revision,
+        kind: kind_of(args.kind),
+        destination: args.destination.clone(),
+        disclosable: args.disclosable,
+        oauth: None,
+    }
+}
+
+/// What a confirmation of `decl` shows beside the arguments it labels: for
+/// a credential, the digest of what its secret is bound to, so that what
+/// its person signs, what they saw and what is kept are one.
+pub(crate) fn shown_too(
+    core: &Core,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    if decl.name != VaultPut::NAME {
+        return Ok(Vec::new());
+    }
+    let unread = || crate::cards::unshowable(&Unconfirmable::PreviewMismatch);
+    let written = json::write(&json::Value::Object(asked.0.clone()));
+    let args: VaultPutArgs = serde_json::from_str(&written).map_err(|_| unread())?;
+    let bound = binding(core.store.home(), found.athanor, &args);
+    let digest = bound.digest().map_err(|_| unread())?;
+    Ok(vec![Also {
+        name: "binding",
+        label: "Bound as",
+        value: digest.to_string(),
+    }])
+}
+
 impl VaultHandlers for Sanctum {
+    fn authorize(
+        &self,
+        _call: Admitted<VaultAuthorize>,
+    ) -> BoxFuture<'_, Result<VaultAuthorizeAnswer, Refusal>> {
+        unanswered()
+    }
+
+    fn list(&self, _call: Admitted<VaultList>) -> BoxFuture<'_, Result<VaultListAnswer, Refusal>> {
+        unanswered()
+    }
+
+    fn revoke(
+        &self,
+        _call: Admitted<VaultRevoke>,
+    ) -> BoxFuture<'_, Result<VaultRevokeAnswer, Refusal>> {
+        unanswered()
+    }
+
+    fn update(
+        &self,
+        _call: Admitted<VaultUpdate>,
+    ) -> BoxFuture<'_, Result<VaultUpdateAnswer, Refusal>> {
+        unanswered()
+    }
+
     fn intake(
         &self,
         call: Admitted<VaultIntake>,
@@ -93,16 +154,7 @@ impl VaultHandlers for Sanctum {
             let args = call.args();
             // The binding is what the call itself says. The teller opens
             // the secret only if it was sealed for exactly that.
-            let binding = Binding {
-                home: store.home(),
-                athanor: athanor.await?,
-                entry: args.entry,
-                revision: args.revision,
-                kind: kind_of(args.kind),
-                destination: args.destination.clone(),
-                disclosable: args.disclosable,
-                oauth: None,
-            };
+            let binding = binding(store.home(), athanor.await?, args);
             let sealed = Sealed {
                 kid: args.sealed.kid.clone(),
                 enc: args.sealed.enc.clone(),
@@ -243,7 +295,7 @@ enum Look {
         next_expiry: Option<u64>,
     },
     /// One change, as its card is now. None for a card that is gone.
-    Shown(Option<Event<Card>>),
+    Shown(Option<Box<Event<Card>>>),
 }
 
 /// The most changes one listing takes: as far back as the stream is read.
@@ -271,10 +323,10 @@ impl Deck {
                 let Some(card) = rows.card(change.card)? else {
                     return Ok(Look::Shown(None));
                 };
-                return Ok(Look::Shown(Some(Event {
+                return Ok(Look::Shown(Some(Box::new(Event {
                     seq: Seq(change.seq),
-                    data: deck::item(&card, &change, surface)?,
-                })));
+                    data: deck::item(&core, &card, &change, surface)?,
+                }))));
             }
             let last = rows.last_card_seq()?;
             let changes: Vec<_> = match after {
@@ -307,11 +359,14 @@ impl Deck {
         loop {
             match self.look(change.cloned()).await.ok()? {
                 Look::Late(athanor) => {
+                    // A card that ends takes nothing on: it ends while the
+                    // home's storage is depleted too, and what still waits
+                    // is listed after it.
                     let core = self.core.clone();
                     let swept = self
                         .core
                         .store
-                        .write(Lane::Normal, move |tx| deck::sweep(&core, tx, athanor));
+                        .write(Lane::Control, move |tx| deck::sweep(&core, tx, athanor));
                     swept.await.ok()?;
                 }
                 found => return Some(found),
@@ -353,7 +408,7 @@ impl Items<Event<Card>> for Deck {
                     };
                     self.listed.pop_front();
                     match shown {
-                        Some(event) => return Some(event),
+                        Some(event) => return Some(*event),
                         None => continue,
                     }
                 }
@@ -380,65 +435,25 @@ impl Items<Event<Card>> for Deck {
 }
 
 impl SystemHandlers for Sanctum {
+    fn answers(
+        &self,
+        _call: Admitted<SystemAnswers>,
+    ) -> BoxFuture<'_, Result<SystemAnswersAnswer, Refusal>> {
+        unanswered()
+    }
+
+    fn forget(
+        &self,
+        _call: Admitted<SystemForget>,
+    ) -> BoxFuture<'_, Result<SystemForgetAnswer, Refusal>> {
+        unanswered()
+    }
+
     fn settle(
         &self,
         call: Admitted<SystemSettle>,
     ) -> BoxFuture<'_, Result<SystemSettleAnswer, Refusal>> {
-        Box::pin(async move {
-            let core = self.core.clone();
-            let args = call.args();
-            let settlement = Settlement {
-                card: args.card,
-                revision: args.revision,
-                verdict: args.verdict,
-            };
-            let found = call.found();
-            if args.verdict == Verdict::Sign {
-                let signed = args.signed.clone().ok_or(UNSIGNED)?;
-                let session = call.session().map(|session| session.id());
-                let session = session.ok_or(NO_SESSION)?;
-                let looked = self.core.store.read({
-                    let core = core.clone();
-                    move |tx| {
-                        let rows = core.rows(tx);
-                        let row = deck::waiting(&rows, found.athanor, &settlement, tx.now().0);
-                        let address = rows.session(session)?.map(|row| row.address);
-                        let home = address.as_deref().and_then(Home::parse);
-                        Ok::<_, Refusal>((row, home.ok_or(NO_SESSION)?))
-                    }
-                });
-                let (row, home) = match looked.await? {
-                    (Ok(row), home) => (row, home),
-                    // Nothing is verified for a card that waits no more. One
-                    // whose time is up ends here, and the answer is refused.
-                    (Err(why), _) => {
-                        let core = core.clone();
-                        let swept = self.core.store.write(Lane::Normal, move |tx| {
-                            deck::sweep(&core, tx, found.athanor)
-                        });
-                        swept.await?;
-                        return Err(why);
-                    }
-                };
-                if row.kind != CardKind::Fresh {
-                    return Err(UNSIGNED);
-                }
-                // The account's own key signed the very record the card
-                // holds, at the address the card was raised at.
-                let (request, _) = deck::signing(&row)?;
-                signed_by(&core, found.person, &home, &request, &signed).await?;
-            }
-            let (card, verdict) = (settlement.card, settlement.verdict);
-            let settled = self.core.store.write(Lane::Normal, move |tx| {
-                drop(call.enter(tx)?);
-                deck::settle(&core, tx, &found, &settlement)
-            });
-            Ok(SystemSettleAnswer::Settled {
-                card,
-                revision: settled.await??,
-                verdict,
-            })
-        })
+        Box::pin(async move { self.cards().settle(call).await })
     }
 
     fn settle_repeat(

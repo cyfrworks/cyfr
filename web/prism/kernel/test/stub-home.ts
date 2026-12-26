@@ -337,8 +337,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000 } } };
       }
       case "share.create": {
-        const [[kind, who] = ["everyone", "this CYFR"]] = typeof args.audience === "object" ? Object.entries(args.audience) : [];
-        const waits = fresh(frame, "Share this", "They can use it and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${who}`)]);
+        const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
+        const whom = kind === "everyone" ? "this CYFR" : who;
+        const waits = fresh(frame, "Share this", "They can use it and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }

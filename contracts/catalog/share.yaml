@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: share
+owner: sanctum
+
+# A share is one owner's leave for others to use one thing of theirs. It is
+# the only way anything in one person's athanor is used by another.
+operations:
+  # The submit of the kernel's share form.
+  share.create:
+    summary: Let someone else use something of yours.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: credential_sharing
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: subject, kind: share_subject }
+    args:
+      type: object
+      additionalProperties: false
+      required: [subject, audience]
+      properties:
+        subject: { $ref: "#/$defs/Subject" }
+        audience: { $ref: "#/$defs/Audience" }
+        caps: { $ref: "#/$defs/Caps" }
+    answers:
+      shared:
+        type: object
+        additionalProperties: false
+        required: [share]
+        properties:
+          share: { $ref: "#/$defs/ShareId" }
+    words:
+      title: Share this
+      sentence: They can use it. It stays yours, and you can stop sharing at any time.
+      labels: { subject: What, audience: Shared with, caps: Uses a day }
+
+  share.audience:
+    summary: Change who something of yours is shared with.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: credential_sharing
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: share, kind: share }
+    args:
+      type: object
+      additionalProperties: false
+      required: [share, audience]
+      properties:
+        share: { $ref: "#/$defs/ShareId" }
+        audience: { $ref: "#/$defs/Audience" }
+    answers:
+      shared:
+        type: object
+        additionalProperties: false
+        required: [share]
+        properties:
+          share: { $ref: "#/$defs/ShareId" }
+    words:
+      title: Change who this is shared with
+      sentence: They can use it. It stays yours, and you can stop sharing at any time.
+      labels: { share: Share, audience: Shared with }
+
+  share.revoke:
+    summary: Stop sharing something of yours.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: share, kind: share }
+    args:
+      type: object
+      additionalProperties: false
+      required: [share]
+      properties:
+        share: { $ref: "#/$defs/ShareId" }
+    answers:
+      revoked:
+        type: object
+        additionalProperties: false
+        required: [share]
+        properties:
+          share: { $ref: "#/$defs/ShareId" }
+    words:
+      title: Stop sharing
+      labels: { share: Share }
+
+  # An owner sees how often each person used a share, and never what for.
+  share.list:
+    summary: What you share, and what is shared with you.
+    effect: read
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # With one of yours: who used it today, and how often.
+        share: { $ref: "#/$defs/ShareId" }
+        # The last share of the page before.
+        after: { $ref: "#/$defs/ShareId" }
+    answers:
+      shares:
+        type: object
+        additionalProperties: false
+        required: [yours, offered, more]
+        properties:
+          yours:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Share" }
+          # What others share with you. Whose it is, and nothing of its use.
+          offered:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Offered" }
+          more: { type: boolean }
+      uses:
+        type: object
+        additionalProperties: false
+        required: [share, uses]
+        properties:
+          share: { $ref: "#/$defs/ShareId" }
+          uses:
+            type: array
+            maxItems: 1000
+            items:
+              type: object
+              additionalProperties: false
+              required: [person, count]
+              properties:
+                person: { $ref: "#/$defs/PersonId" }
+                count: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    words:
+      title: Shares
+
+$defs:
+  ShareId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ShareId
+    examples: [shr_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  SharedThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::SharedThreadId
+    examples: [sth_01a09fee-045b-770b-b745-a62792bb8798]
+  # One thing of the owner's, in one line: a vault entry by its id, or a
+  # tincture or a reagent by its reference.
+  Subject: { type: string, minLength: 5, maxLength: 200 }
+  # One person, those seated in one shared thread as they are at each use, or
+  # everyone this CYFR lets in.
+  Audience:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [person]
+        properties: { person: { $ref: "#/$defs/PersonId" } }
+      - type: object
+        additionalProperties: false
+        required: [thread]
+        properties: { thread: { $ref: "#/$defs/SharedThreadId" } }
+      - type: object
+        additionalProperties: false
+        required: [everyone]
+        properties:
+          everyone: { type: object, additionalProperties: false, properties: {} }
+  # The most uses a day. One that is left out is not capped, and nothing is
+  # used under one of zero.
+  Caps:
+    type: object
+    additionalProperties: false
+    properties:
+      each_person: { type: integer, minimum: 0, maximum: 1000000 }
+      everyone: { type: integer, minimum: 0, maximum: 1000000 }
+  Share:
+    type: object
+    additionalProperties: false
+    required: [share, subject, audience, caps, state, used_today]
+    properties:
+      share: { $ref: "#/$defs/ShareId" }
+      subject: { $ref: "#/$defs/Subject" }
+      audience: { $ref: "#/$defs/Audience" }
+      caps: { $ref: "#/$defs/Caps" }
+      state: { type: string, enum: [live, revoked] }
+      # By everyone together.
+      used_today: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Offered:
+    type: object
+    additionalProperties: false
+    required: [share, subject, owner]
+    properties:
+      share: { $ref: "#/$defs/ShareId" }
+      subject: { $ref: "#/$defs/Subject" }
+      owner: { $ref: "#/$defs/PersonId" }

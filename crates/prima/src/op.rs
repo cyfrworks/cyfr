@@ -139,13 +139,70 @@ pub enum Reduces {
 }
 
 /// A row of the confirmation table: why a change needs its person's
-/// signature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// signature. No home turns a row off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Fresh {
-    /// Entering, replacing or authorizing a credential.
-    CredentialEntry,
     /// Pairing a chat channel.
     ChannelPairing,
+    /// Entering, replacing or authorizing a credential.
+    CredentialEntry,
+    /// Making a key or a webhook: what acts with nobody there.
+    CredentialIssuance,
+    /// Sharing something, or changing who it is shared with.
+    CredentialSharing,
+    /// Erasing an archived athanor, or what it keeps on disk.
+    DiskRemoval,
+    /// Letting a device back in.
+    PairingReadmission,
+    /// Removing a device.
+    PairingRevocation,
+    /// Making a person an administrator of the home.
+    PlatformAdminMarking,
+    /// Adding or changing a program or an outside tool server.
+    ProgramDefinition,
+    /// Letting a standing answer cover any caller.
+    QuestionAlwaysAny,
+    /// Giving back what a declared restore suspended.
+    RestoreReenable,
+}
+
+impl Fresh {
+    /// Every row, in the order of their words.
+    pub const ALL: [Self; 11] = [
+        Self::ChannelPairing,
+        Self::CredentialEntry,
+        Self::CredentialIssuance,
+        Self::CredentialSharing,
+        Self::DiskRemoval,
+        Self::PairingReadmission,
+        Self::PairingRevocation,
+        Self::PlatformAdminMarking,
+        Self::ProgramDefinition,
+        Self::QuestionAlwaysAny,
+        Self::RestoreReenable,
+    ];
+
+    /// The word a catalog file and a signed record name the row by.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::ChannelPairing => "channel_pairing",
+            Self::CredentialEntry => "credential_entry",
+            Self::CredentialIssuance => "credential_issuance",
+            Self::CredentialSharing => "credential_sharing",
+            Self::DiskRemoval => "disk_removal",
+            Self::PairingReadmission => "pairing_readmission",
+            Self::PairingRevocation => "pairing_revocation",
+            Self::PlatformAdminMarking => "platform_admin_marking",
+            Self::ProgramDefinition => "program_definition",
+            Self::QuestionAlwaysAny => "question_always_any",
+            Self::RestoreReenable => "restore_reenable",
+        }
+    }
+
+    /// The row of that word, or none.
+    pub fn of(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|row| row.word() == word)
+    }
 }
 
 /// The argument that names what a call acts on.
@@ -195,6 +252,10 @@ pub struct OpDecl {
     /// What each argument a person is shown is called to them, by its name.
     /// One that is not here is shown to nobody.
     pub labels: &'static [(&'static str, &'static str)],
+    /// What a person is told the operation is, on a card and beside one,
+    /// and what it means for them.
+    pub title: &'static str,
+    pub sentence: Option<&'static str>,
 }
 
 /// A stream as its catalog file declares it.
@@ -508,6 +569,8 @@ mod tests {
             mcp: false,
             resource: None,
             labels: &[],
+            title: "Act",
+            sentence: None,
         }
     );
     // The same name and the very same declaration.
@@ -529,6 +592,19 @@ mod tests {
     #[should_panic(expected = "test.act is declared twice")]
     fn a_name_has_one_type() {
         let _ = Catalog::default().with::<Real>().with::<Posing>();
+    }
+
+    #[test]
+    fn a_row_of_the_confirmation_table_has_one_word() {
+        let words: Vec<_> = Fresh::ALL.into_iter().map(Fresh::word).collect();
+        let mut sorted = words.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(words, sorted);
+        for row in Fresh::ALL {
+            assert_eq!(Fresh::of(row.word()), Some(row));
+        }
+        assert_eq!(Fresh::of("credential"), None);
     }
 
     #[test]

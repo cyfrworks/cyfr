@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: decision
+owner: sanctum
+
+operations:
+  # What the Gate wrote of each call: who, what, the outcome, sizes and
+  # digests. No argument, message or secret is in one.
+  decision.list:
+    summary: What was asked of this CYFR as you, and what came of it.
+    effect: read
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those before this one, the newest first.
+        before: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        limit: { type: integer, minimum: 1, maximum: 200 }
+        operation: { type: string, minLength: 3, maxLength: 64 }
+        outcome: { type: string, enum: [admitted, refused] }
+    answers:
+      decisions:
+        type: object
+        additionalProperties: false
+        required: [decisions]
+        properties:
+          decisions:
+            type: array
+            maxItems: 200
+            items: { $ref: "#/$defs/Decision" }
+    words:
+      title: Decisions
+
+$defs:
+  Decision:
+    type: object
+    additionalProperties: false
+    required: [decision, operation, actor, admitted, at]
+    properties:
+      decision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      operation: { type: string, minLength: 3, maxLength: 64 }
+      # Who acted: you, a key, a chat, a run or a turn.
+      actor: { type: string, enum: [person, standing, run, turn] }
+      admitted: { type: boolean }
+      # Of the refusal, for one that was refused or ended in one.
+      class: { type: string, minLength: 1, maxLength: 64 }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # None for a call whose ending was never written.
+      ended_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

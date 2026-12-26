@@ -12,12 +12,13 @@ use contracts_gen::stub_home::{TOOLS, spelled};
 use contracts_gen::{emit, load, model::Family, shape};
 use serde_json::Value;
 
-use crate::suite::GOLDEN;
-use crate::support::{read, text};
+use crate::suite::{GOLDEN, GOLDEN_SIGNED};
+use crate::support::{authority, read, text};
 
 fn family() -> Family {
     let file = load::yaml("note.yaml", &text(&format!("{GOLDEN}/note.yaml"))).unwrap();
-    let families = load::read(&read(load::SCHEMA), &[("note".to_owned(), file)]);
+    let tables = authority(&GOLDEN_SIGNED);
+    let families = load::read(&read(load::SCHEMA), &tables, &[("note".to_owned(), file)]);
     families.unwrap_or_else(|why| panic!("{why}")).remove(0)
 }
 
@@ -91,7 +92,8 @@ fn written_with(
         whole = whole.replace(change, into);
     }
     let file = load::yaml("note.yaml", &whole)?;
-    let families = load::read(&read(load::SCHEMA), &[("note".to_owned(), file)])?;
+    let tables = authority(&GOLDEN_SIGNED);
+    let families = load::read(&read(load::SCHEMA), &tables, &[("note".to_owned(), file)])?;
     emit::all(&families)
 }
 

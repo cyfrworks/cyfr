@@ -338,7 +338,11 @@ async fn account(core: &Arc<Core>, person: PersonRow) -> Result<State, Refusal> 
         Err(why) => return Err(why),
     };
     let (held, log, listed) = (core.clone(), json::write(&state.to_json()), state.clone());
-    let kept = core.store.write(Lane::Normal, move |tx| {
+    // The home's reading of an account takes nothing on: it replaces the
+    // one before it, and ends what a key that is gone had opened. A home
+    // whose storage is depleted keeps it too, so that what its person signs
+    // to take authority away is still believed there.
+    let kept = core.store.write(Lane::Control, move |tx| {
         let rows = held.rows_mut(tx);
         let Some(mut row) = rows.person(person.id)? else {
             return Ok(());

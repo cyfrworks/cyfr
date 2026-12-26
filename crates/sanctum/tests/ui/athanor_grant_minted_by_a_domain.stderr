@@ -1,0 +1,5 @@
+error[E0616]: field `core` of struct `Sanctum` is private
+  --> tests/ui/athanor_grant_minted_by_a_domain.rs:11:30
+   |
+11 |     AthanorGrant::mint(&home.core.cap, tx, athanor, Access::Own, standing)
+   |                              ^^^^ private field
