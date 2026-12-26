@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
-use arca::{FileStanding, Lane, LeaseKeeper};
+use arca::{FileStanding, Lane, LeaseKeeper, Quota};
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
@@ -398,6 +398,12 @@ impl Home {
     /// The same home, whose runs reach its people's files as it keeps them.
     pub fn on_its_own_files(self) -> Self {
         let opus = Arc::new(self.bare.clone());
+        Self { opus, ..self }
+    }
+
+    /// The same, where each person stores no more than `quota` says.
+    pub fn held_to(self, quota: Arc<dyn Quota>) -> Self {
+        let opus = Arc::new(opus::testkit::held_to(&self.bare, quota));
         Self { opus, ..self }
     }
 
