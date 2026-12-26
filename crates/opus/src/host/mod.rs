@@ -46,7 +46,7 @@ use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
 use crate::locus::host::{Answer, Call};
 use crate::locus::read_attempt_id;
-use crate::places::{CALL_WAITS, Place, Use};
+use crate::places::{BUSY, CALL_WAITS, Place, Use};
 use crate::runs::{
     EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
 };
@@ -459,6 +459,16 @@ fn once(
     let state = Asked::Spent;
     rows::decide(&live.rows, of.run, ask_no, &core::Line { digest, state })?;
     Ok(allowed)
+}
+
+/// What a call is answered that has no place at the teller: `busy` where
+/// none was free in its time.
+fn unplaced(why: &Refusal, busy: Answer) -> Answer {
+    match why.class {
+        _ if *why == BUSY => busy,
+        Class::Stale => Answer::refused(LOST),
+        _ => Answer::refused("unavailable"),
+    }
 }
 
 /// What a guest is told where its person has no credential that fits.

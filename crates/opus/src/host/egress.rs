@@ -24,7 +24,7 @@ use sanctum::cards::{Allowed, Fact, LineKind, To};
 
 use super::{
     CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
-    standing_answer, unread,
+    standing_answer, unplaced, unread,
 };
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
@@ -490,7 +490,10 @@ impl Opus {
             // Its place is there before anyone is asked: a permission is
             // given once, and is not used up by a home that is busy.
             let place = self.place_of(of.run, Use::Ask).await;
-            let place = place.map_err(|why| Answer::guest("rate_limited", &why.message))?;
+            let place = place.map_err(|why| {
+                let busy = Answer::guest("rate_limited", &why.message);
+                unplaced(&why, busy)
+            })?;
             let Admitted {
                 allowed,
                 placement,

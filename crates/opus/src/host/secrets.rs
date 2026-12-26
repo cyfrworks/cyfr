@@ -21,7 +21,9 @@ use prima::teller::{Recipient, RecipientKey};
 use sanctum::cards::{Allowed, LineKind};
 
 use super::egress::{NAMED, fact, unrenewed};
-use super::{Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unread};
+use super::{
+    Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unplaced, unread,
+};
 use crate::locus::calls::{read_oauth_token, read_secret_get};
 use crate::locus::host::Answer;
 use crate::places::Use;
@@ -144,8 +146,9 @@ impl Opus {
         let Ok(keys) = endpoint.root.attempt_keys(&of.call.attempt) else {
             return Answer::refused("unavailable");
         };
-        let Ok(place) = self.place_of(of.run, Use::Ask).await else {
-            return Answer::refused("unavailable");
+        let place = match self.place_of(of.run, Use::Ask).await {
+            Ok(place) => place,
+            Err(why) => return unplaced(&why, Answer::refused("unavailable")),
         };
         let (at, callback, named) = (of.clone(), wanted.callback, wanted.named.clone());
         let ask_no = wanted.ask_no;

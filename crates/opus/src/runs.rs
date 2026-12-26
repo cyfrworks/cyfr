@@ -1532,8 +1532,8 @@ mod tests {
         let ends = home.among(move |rows| settle(rows, last, &RunEnd::Stopped, Ending::HERE));
         assert!(!ends.await, "it had ended");
         assert_eq!(unwritten().await, MANY - 65);
-        assert!(home.among(|rows| written_down(rows)).await, "there is more");
-        assert!(!home.among(|rows| written_down(rows)).await);
+        assert!(home.among(written_down).await, "there is more");
+        assert!(!home.among(written_down).await);
         assert_eq!(unwritten().await, 0);
         for some in runs.chunks(50).map(<[RunId]>::to_vec) {
             let read = |rows: &AthanorTx<'_, '_>, run: &RunId| rows::view(rows, *run);
