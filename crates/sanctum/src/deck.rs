@@ -1493,12 +1493,14 @@ fn entry_of(line: &str) -> Option<&str> {
     is_one.then_some(entry)
 }
 
-/// Drops the standing answers about `entry`, which is removed, and withdraws
-/// the cards that wait about it.
+/// Drops the standing answers about `entry`, which is removed, withdraws the
+/// cards that wait about it, and ends what was allowed once of it and is not
+/// used yet.
 pub(crate) fn forgets(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     entry: &EntryRef,
+    now: u64,
 ) -> Result<(), Refusal> {
     let entry = entry.unversioned().to_string();
     let is_of_it = |line: &str| entry_of(line) == Some(entry.as_str());
@@ -1511,6 +1513,11 @@ pub(crate) fn forgets(
         if row.line.as_deref().is_some_and(is_of_it) {
             row.state = CardState::Withdrawn;
             close(rows, &mut row)?;
+        }
+    }
+    for mut row in rows.cards_allowed(athanor)? {
+        if allows_once(&row, now) && row.line.as_deref().is_some_and(is_of_it) {
+            lapse(rows, &mut row)?;
         }
     }
     Ok(())

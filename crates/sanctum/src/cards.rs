@@ -861,16 +861,18 @@ impl Cards {
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
 
-    /// Takes back every standing answer about `entry` of `owner`'s, which is
-    /// removed in `tx`, and withdraws what waits to be answered about it.
-    /// Another entry may be made by that name, and is asked about as any.
+    /// Takes back all that was allowed of `entry` of `owner`'s, which is
+    /// removed in `tx`: every standing answer, and what was allowed once and
+    /// is not done yet. What waits to be answered about it is withdrawn.
+    /// Another entry may be made by that name, and is asked about as any,
+    /// though it is the same to the byte.
     pub fn forgets<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
         entry: &EntryRef,
     ) -> Result<(), Refusal> {
-        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry)
+        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry, tx.now().0)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if

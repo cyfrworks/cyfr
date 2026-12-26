@@ -639,6 +639,38 @@ async fn nothing_that_was_allowed_of_an_entry_outlives_it() {
     home.goes(others.0, &others.1).await;
 }
 
+/// So was what they allowed once and nobody did yet. What is made by the name
+/// of the one that was removed is asked about, though it is the same to the
+/// byte, and what they allowed of another entry is still theirs to have done.
+#[tokio::test]
+async fn a_yes_nobody_used_yet_ends_with_the_entry_it_was_of() {
+    let home = Turned::new().await;
+    let removes = |entry: &str| ("entry.remove", json!({ "entry": entry }));
+    let writes = |entry: &str| {
+        let content = json!({ "text": "one" });
+        let args = json!({ "entry": entry, "at": 1, "path": "a.txt", "content": content });
+        ("source.write", args)
+    };
+    let of_it = [removes("r:local.made"), writes("r:local.made")];
+    let of_another = writes("r:local.more");
+    let mut cards = Vec::new();
+    for (named, args) in of_it.iter().chain([&of_another]) {
+        let card = home.asked(named, args).await;
+        home.says(card, "allow_once").await.unwrap();
+        cards.push(card);
+    }
+
+    let (named, args) = removes("r:local.made");
+    home.does(named, args).await;
+    home.writes_manifest("made", 0, "1.0.0").await;
+    let there = home.stands().await;
+    for ((named, args), card) in of_it.iter().zip(&cards) {
+        assert_ne!(home.asked(named, args).await, *card, "{named}");
+        assert_eq!(home.stands().await, there, "{named}");
+    }
+    home.goes(of_another.0, &of_another.1).await;
+}
+
 /// Nobody allows for good what cannot be taken back.
 #[tokio::test]
 async fn what_is_removed_or_made_public_is_asked_about_each_time() {
