@@ -8,3 +8,7 @@
 pub mod backends;
 pub mod builds;
 pub mod pool;
+mod whole;
+pub mod worker;
+
+pub use whole::{FakeLocus, Guest};
