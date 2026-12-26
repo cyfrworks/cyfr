@@ -9,16 +9,29 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "jobs/canary.rs"]
+mod canary;
+#[path = "jobs/disclosing.rs"]
+mod disclosing;
+#[path = "jobs/exchange.rs"]
+mod exchange;
+#[path = "jobs/rules.rs"]
+mod rules;
+#[path = "jobs/socket.rs"]
+mod socket;
 mod support;
+#[path = "jobs/verify.rs"]
+mod verify;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use prima::teller::{
-    Answer, Binding, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
-    IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, Sealed, TellerRefusal, VERSION,
+    Answer, Binding, Control, CredentialKind, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow,
+    Frame, FrameKind, Held, IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, Sealed,
+    TellerRefusal, VERSION,
 };
 use prima::{Activation, Generation, HomeId};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -26,7 +39,9 @@ use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
-use support::{Authority, Scratch, binding, bot, home, opening, path, seal_as_a_browser, send_job};
+use support::{
+    Authority, Scratch, binding, binding_of, bot, home, opening, path, seal_as_a_browser, send_job,
+};
 use teller::testkit::Handed;
 
 const KEY: &str = "sk-canary/0123+456789";
@@ -35,12 +50,17 @@ const OPENAI: &str = "https://api.openai.com/v1/chat/completions";
 
 /// Runs a test, which ends well before this does.
 fn run(test: impl Future<Output = ()>) {
+    run_within(Duration::from_secs(30), test);
+}
+
+/// Runs a test that moves the clock itself.
+fn run_within(within: Duration, test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
         .block_on(async {
-            tokio::time::timeout(Duration::from_secs(30), test)
+            tokio::time::timeout(within, test)
                 .await
                 .expect("the test ends");
         });
@@ -51,6 +71,20 @@ struct Client {
     stream: UnixStream,
     exchange: Exchange,
     owed: Owed,
+    /// The payload of every frame it was sent, one after another.
+    heard: Vec<u8>,
+    /// Where that is kept once this connection is over.
+    all: Kept,
+}
+
+/// What each connection was sent, of those that are over.
+type Kept = Arc<Mutex<Vec<Vec<u8>>>>;
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let heard = std::mem::take(&mut self.heard);
+        self.all.lock().unwrap().push(heard);
+    }
 }
 
 /// How a job ended, as the home has it.
@@ -69,6 +103,47 @@ struct Reply {
 }
 
 impl Client {
+    /// The next frame, which is a control frame.
+    async fn hear_word(&mut self) -> Control {
+        match self.hear().await {
+            Some(Frame::Control(control)) => *control,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// What the teller refuses the job for, whatever it said before.
+    async fn hear_refusal(&mut self) -> TellerRefusal {
+        loop {
+            match self.hear().await {
+                Some(Frame::Control(control)) => {
+                    if let Control::Answer(Answer::Refused { why }) = *control {
+                        return why;
+                    }
+                }
+                Some(Frame::Data(_)) => {}
+                None => panic!("no refusal"),
+            }
+        }
+    }
+
+    /// Everything until the other body is whole, as far as `hear` goes.
+    async fn hear_rest(&mut self) -> Vec<u8> {
+        let mut body = Vec::new();
+        while !self.exchange.done() {
+            match self.hear().await {
+                Some(Frame::Data(bytes)) => {
+                    body.extend(&bytes);
+                    if let Some(ack) = self.owed.take(bytes.len()) {
+                        self.say(ack).await;
+                    }
+                }
+                Some(Frame::Control(_)) => {}
+                None => panic!("the connection ended first"),
+            }
+        }
+        body
+    }
+
     async fn say(&mut self, frame: impl Into<Frame>) {
         let frame = frame.into();
         self.exchange.pass(End::Home, &frame).unwrap();
@@ -84,6 +159,7 @@ impl Client {
         let (kind, length) = FrameKind::read(head).unwrap();
         let mut payload = vec![0; length];
         self.stream.read_exact(&mut payload).await.ok()?;
+        self.heard.extend(&payload);
         let frame = Frame::read(kind, payload).unwrap();
         self.exchange.pass(End::Teller, &frame).unwrap();
         Some(frame)
@@ -142,15 +218,45 @@ impl Client {
 struct Rig {
     scratch: Scratch,
     teller: Handed,
+    heard: Kept,
 }
 
 impl Rig {
     fn new(upstream: Option<SocketAddr>, trusts: &Authority) -> Self {
-        let scratch = Scratch::new();
+        Self::of(Scratch::new(), upstream, trusts)
+    }
+
+    /// The teller of what `scratch` holds.
+    fn of(scratch: Scratch, upstream: Option<SocketAddr>, trusts: &Authority) -> Self {
         let policy = serde_json::json!({ "certificate_roots": [trusts.pem()] });
         std::fs::write(scratch.path().join("policy.json"), policy.to_string()).unwrap();
         let teller = Handed::open(scratch.path(), upstream).unwrap();
-        Self { scratch, teller }
+        Self {
+            scratch,
+            teller,
+            heard: Kept::default(),
+        }
+    }
+
+    /// Another process of the same folder's, as a supervisor starts one.
+    async fn started_again(self) -> Self {
+        let Self {
+            scratch,
+            teller,
+            heard,
+        } = self;
+        drop(teller);
+        // The folder is held until the last connection has ended.
+        loop {
+            if let Ok(teller) = Handed::open(scratch.path(), None) {
+                return Self {
+                    scratch,
+                    teller,
+                    heard,
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
 
     fn connect(&self) -> Client {
@@ -161,17 +267,16 @@ impl Rig {
             stream,
             exchange: Exchange::new(),
             owed: Owed::default(),
+            heard: Vec::new(),
+            all: self.heard.clone(),
         }
     }
 
     async fn ask(&self, job: Job) -> Answer {
         let mut client = self.connect();
         client.say(job).await;
-        match client.hear().await {
-            Some(Frame::Control(control)) => match *control {
-                Control::Answer(answer) => answer,
-                other => panic!("{other:?}"),
-            },
+        match client.hear_word().await {
+            Control::Answer(answer) => answer,
             other => panic!("{other:?}"),
         }
     }
@@ -190,6 +295,14 @@ impl Rig {
             sealed,
         })
         .await
+    }
+
+    /// The same, as a job names it.
+    async fn hold(&self, binding: &Binding, document: &str) -> Held {
+        Held {
+            binding: Box::new(binding.clone()),
+            envelope: self.keep(binding, document).await,
+        }
     }
 
     /// Opens the home and puts a secret in its keeping.
@@ -240,6 +353,7 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         mut head,
         address,
         placement,
+        field,
         limits,
     } = job
     else {
@@ -263,6 +377,7 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         head,
         address: parts.address,
         placement: parts.placement,
+        field,
         limits: parts.limits,
     }
 }
@@ -289,7 +404,7 @@ struct Upstream<T> {
     did: oneshot::Receiver<T>,
 }
 
-/// An upstream that is `name` and does `answer` with each connection.
+/// An upstream that is each host `name` spells and does `answer` with each connection.
 async fn upstream<T, F>(
     authority: &Authority,
     name: &str,
@@ -570,13 +685,20 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
                 "{document}"
             );
         }
-        let mut signing = binding();
-        signing.kind = prima::teller::CredentialKind::Signing;
-        let sealed = seal_as_a_browser(&intake, &signing, b"{\"value\":\"sk-1\"}");
-        assert_eq!(
-            rig.seal(&signing, sealed).await,
-            refused(TellerRefusal::KindRefused)
-        );
+        // A verifier is the teller's own to draw.
+        let client = binding_of(CredentialKind::OauthClient, "oauth2.example.com", false);
+        for (document, is_kept) in [
+            ("{\"client_secret\":\"s\"}", true),
+            ("{\"code_verifier\":\"s\"}", false),
+        ] {
+            let sealed = seal_as_a_browser(&intake, &client, document.as_bytes());
+            let answer = rig.seal(&client, sealed).await;
+            assert_eq!(
+                matches!(answer, Answer::Sealed { .. }),
+                is_kept,
+                "{document}"
+            );
+        }
     });
 }
 

@@ -7,7 +7,7 @@
 
 use std::net::SocketAddr;
 
-use hyper::header::{ACCEPT_ENCODING, HOST, HeaderName, HeaderValue};
+use hyper::header::{ACCEPT_ENCODING, CONNECTION, HOST, HeaderName, HeaderValue, UPGRADE};
 use hyper::{HeaderMap, Method, Uri};
 use prima::dest::{self, HostPattern, Scheme, Target};
 use prima::net::{self, Reach, Verdict};
@@ -76,10 +76,29 @@ impl<'a> Url<'a> {
     }
 }
 
-/// The host `head` names, for the log: a name and nothing else, or none.
-pub(crate) fn host(head: &RequestHead) -> Option<&str> {
-    Url::read(&head.url).map(|url| url.host)
+/// The host `url` names, for the log: a name and nothing else, or none.
+pub(crate) fn host(url: &str) -> Option<&str> {
+    Url::read(url).map(|url| url.host)
 }
+
+/// Whether a request carries the credential, and where, or opens a socket.
+#[derive(Clone, Copy)]
+pub(crate) enum Carries<'a> {
+    Credential(&'a Placement, &'a str),
+    /// No credential in its head: what it sends has one, or its body.
+    Nothing,
+    /// None either, and it asks for a WebSocket. The caller made the key
+    /// that is answered, and speaks what is said over it.
+    Upgrade,
+}
+
+/// What of a WebSocket's opening the caller says. An extension is not:
+/// what one changes, a compression above all, no credential is found in.
+const SOCKET_HEADERS: [&str; 3] = [
+    "sec-websocket-key",
+    "sec-websocket-protocol",
+    "sec-websocket-version",
+];
 
 /// Text the credential is part of. Each is made in a buffer of its own
 /// length, so none leaves a part of itself behind.
@@ -94,8 +113,8 @@ fn filled(template: &Template, credential: &str) -> Filled {
     joined(&[before, credential, after])
 }
 
-/// A query's own spelling of `text`.
-fn escaped(text: &str) -> Filled {
+/// `text` as a query and a form spell it.
+pub(crate) fn escaped(text: &str) -> Filled {
     let mut out = Zeroizing::new(String::with_capacity(text.len() * 3));
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -124,14 +143,20 @@ const fn method(method: dest::Method) -> Method {
 
 /// The caller's own headers, none of which may frame the request, send it
 /// elsewhere or carry a credential.
-fn callers(headers: &[(String, String)], placed: Option<&HeaderName>) -> Option<HeaderMap> {
+fn callers(
+    headers: &[(String, String)],
+    placed: Option<&HeaderName>,
+    is_upgrade: bool,
+) -> Option<HeaderMap> {
     let mut all = HeaderMap::new();
     for (name, value) in headers {
         let name = HeaderName::from_bytes(name.as_bytes()).ok()?;
-        if net::is_credential(name.as_str())
-            || net::is_framing_or_override(name.as_str())
-            || placed == Some(&name)
-        {
+        let is_theirs = if name.as_str().starts_with("sec-websocket-") {
+            is_upgrade && SOCKET_HEADERS.contains(&name.as_str())
+        } else {
+            !net::is_credential(name.as_str()) && !net::is_framing_or_override(name.as_str())
+        };
+        if !is_theirs || placed == Some(&name) {
             return None;
         }
         all.append(name, HeaderValue::from_str(value).ok()?);
@@ -140,26 +165,29 @@ fn callers(headers: &[(String, String)], placed: Option<&HeaderName>) -> Option<
 }
 
 /// Holds one request to its credential's `binding` and to the operator's
-/// `policy`, and places `credential` in it. The checks are in the order
-/// their refusals are answered in.
+/// `policy`, and places in it what it `carries`. The checks are in the
+/// order their refusals are answered in.
 ///
 /// A credential placed in the path is the path: the URL names none of its
 /// own, and what the binding is asked about is the path as it is sent.
 pub(crate) fn ready(
     binding: &Binding,
     policy: &Policy,
-    credential: &str,
+    carries: Carries<'_>,
     head: &RequestHead,
     address: SocketAddr,
-    placement: &Placement,
 ) -> Result<Ready, TellerRefusal> {
     use TellerRefusal::{AddressRefused, DestinationMismatch, HeaderRefused, KindRefused};
 
     let url = Url::read(&head.url).ok_or(DestinationMismatch)?;
-    let path = match placement {
-        Placement::Path { template } if url.path == "/" => filled(template, credential),
-        Placement::Path { .. } => return Err(DestinationMismatch),
-        Placement::Header { .. } | Placement::Query { .. } => joined(&[url.path]),
+    let path = match carries {
+        Carries::Credential(Placement::Path { template }, credential) if url.path == "/" => {
+            filled(template, credential)
+        }
+        Carries::Credential(Placement::Path { .. }, _) => return Err(DestinationMismatch),
+        Carries::Credential(Placement::Header { .. } | Placement::Query { .. }, _)
+        | Carries::Nothing
+        | Carries::Upgrade => joined(&[url.path]),
     };
     // The scheme is one of the things covered: plain HTTP goes out only
     // under a binding that says so itself.
@@ -183,24 +211,27 @@ pub(crate) fn ready(
         return Err(AddressRefused);
     }
 
-    let placed = match placement {
-        Placement::Header { name, .. } => {
+    let placed = match carries {
+        Carries::Credential(Placement::Header { name, .. }, _) => {
             Some(HeaderName::from_bytes(name.as_bytes()).map_err(|_| HeaderRefused)?)
         }
-        Placement::Query { .. } | Placement::Path { .. } => None,
+        _ => None,
     };
-    let mut headers = callers(&head.headers, placed.as_ref()).ok_or(HeaderRefused)?;
+    let is_upgrade = matches!(carries, Carries::Upgrade);
+    let mut headers = callers(&head.headers, placed.as_ref(), is_upgrade).ok_or(HeaderRefused)?;
 
-    if !placement.takes(binding.kind) {
+    if let Carries::Credential(placement, _) = carries
+        && !placement.takes(binding.kind)
+    {
         return Err(KindRefused);
     }
-    let query = match placement {
-        Placement::Query { name, template } => Some(joined(&[
+    let query = match carries {
+        Carries::Credential(Placement::Query { name, template }, credential) => Some(joined(&[
             &escaped(name),
             "=",
             &escaped(&filled(template, credential)),
         ])),
-        Placement::Header { .. } | Placement::Path { .. } => None,
+        _ => None,
     };
     let target = match (url.query, query) {
         (None, None) => path,
@@ -208,17 +239,18 @@ pub(crate) fn ready(
         (None, Some(ours)) => joined(&[&path, "?", &ours]),
         (Some(theirs), Some(ours)) => joined(&[&path, "?", theirs, "&", &ours]),
     };
-    match placement {
-        Placement::Header { template, .. } => {
-            let mut value =
-                HeaderValue::from_str(&filled(template, credential)).map_err(|_| HeaderRefused)?;
-            value.set_sensitive(true);
-            let name = placed
-                .filter(|name| !net::is_framing_or_override(name.as_str()))
-                .ok_or(HeaderRefused)?;
-            headers.insert(name, value);
-        }
-        Placement::Query { .. } | Placement::Path { .. } => {}
+    if let Carries::Credential(Placement::Header { template, .. }, credential) = carries {
+        let mut value =
+            HeaderValue::from_str(&filled(template, credential)).map_err(|_| HeaderRefused)?;
+        value.set_sensitive(true);
+        let name = placed
+            .filter(|name| !net::is_framing_or_override(name.as_str()))
+            .ok_or(HeaderRefused)?;
+        headers.insert(name, value);
+    }
+    if is_upgrade {
+        headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+        headers.insert(UPGRADE, HeaderValue::from_static("websocket"));
     }
     // An encoded response is one the credential cannot be found in.
     headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
@@ -277,10 +309,9 @@ mod tests {
         ready(
             binding,
             &policy,
-            "s3cret",
+            Carries::Credential(placement, "s3cret"),
             head,
             address.parse().unwrap(),
-            placement,
         )
     }
 
@@ -516,5 +547,61 @@ mod tests {
         head.headers.pop();
         let refused = asked(&key, &head, PUBLIC, &header());
         assert_eq!(refused.err(), Some(TellerRefusal::KindRefused));
+    }
+
+    /// The head of a socket's request holds what opens one, and neither
+    /// the token nor an extension.
+    #[test]
+    fn an_upgrade_is_the_callers_and_carries_no_credential() {
+        let mut gateway = bot();
+        gateway.destination.hosts = vec![HostPattern::parse("gateway.discord.gg").unwrap()];
+        gateway.destination.methods = vec![dest::Method::Get];
+        let asked = |headers: &[(&str, &str)]| {
+            let head = RequestHead {
+                method: dest::Method::Get,
+                url: "https://gateway.discord.gg/?v=10".to_owned(),
+                headers: headers
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                    .collect(),
+            };
+            ready(
+                &gateway,
+                &policy("{}"),
+                Carries::Upgrade,
+                &head,
+                "162.159.135.234:443".parse().unwrap(),
+            )
+        };
+        let opening = [("sec-websocket-key", "a"), ("sec-websocket-version", "13")];
+        let ready = asked(&opening).unwrap();
+        assert_eq!(ready.target, "/?v=10");
+        for (name, value) in opening
+            .into_iter()
+            .chain([("connection", "upgrade"), ("upgrade", "websocket")])
+        {
+            assert_eq!(ready.headers[name], value);
+        }
+        for name in [
+            "sec-websocket-extensions",
+            "authorization",
+            "upgrade",
+            "x-token",
+        ] {
+            assert_eq!(
+                asked(&[(name, "x")]).err(),
+                Some(TellerRefusal::HeaderRefused),
+                "{name}"
+            );
+        }
+        // Nor does any other request say what a socket's does.
+        let mut plain = head(OPENAI);
+        plain
+            .headers
+            .push(("sec-websocket-key".to_owned(), "a".to_owned()));
+        assert_eq!(
+            refused(&plain, PUBLIC, &header()),
+            Some(TellerRefusal::HeaderRefused)
+        );
     }
 }

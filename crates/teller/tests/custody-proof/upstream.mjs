@@ -8,6 +8,10 @@
 // method and the SHA-256 of where the credential was. It never writes the
 // credential itself.
 //
+// `POST /token` is a provider's token endpoint: it grants tokens made of the
+// refresh token it is given (`granted`), and says that one back as a scope.
+// An upgrade opens a WebSocket, whose first message is said back.
+//
 //   node upstream.mjs <folder of <name>.crt and <name>.key> <port>
 
 import { createHash } from "node:crypto";
@@ -28,6 +32,14 @@ const server = createServer(
     let body = "";
     for await (const piece of request) body += piece;
     const { host, authorization } = request.headers;
+    if (request.url === "/token") {
+      say({ host, method: request.method, path: digest(request.url), authorization: digest(authorization), body: digest(body) });
+      const given = new URLSearchParams(body).get("refresh_token");
+      const granted = (name) => `${name}-${digest(`${name} ${given}`)}`;
+      const tokens = { access_token: granted("access"), refresh_token: granted("refresh"), expires_in: 3600, scope: `mail ${given}` };
+      response.writeHead(200, { "content-type": "application/json" });
+      return response.end(JSON.stringify(tokens));
+    }
     say({ host, method: request.method, path: digest(request.url), authorization: digest(authorization), body });
     const credential = authorization ? authorization.replace("Bearer ", "") : request.url.split("/")[1].slice(3);
     response.writeHead(200, { "content-type": "text/plain", "x-seen": `it was ${credential}` });
@@ -36,4 +48,16 @@ const server = createServer(
     setTimeout(() => response.end(`${credential.slice(9)}, or ${Buffer.from(credential).toString("base64")}.`), 20);
   },
 );
+server.on("upgrade", (request, socket) => {
+  const { host, authorization } = request.headers;
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n");
+  socket.once("data", (frame) => {
+    // One masked text frame shorter than 126 bytes: its head, its key, its text.
+    const key = frame.subarray(2, 6);
+    const text = frame.subarray(6).map((byte, at) => byte ^ key[at % 4]);
+    say({ host, method: request.method, path: digest(request.url), authorization: digest(authorization), body: digest(text) });
+    socket.write(Buffer.concat([Buffer.from([0x81, text.length]), text]));
+  });
+  socket.on("error", () => {});
+});
 server.listen(Number(port), () => say({ listening: true }));

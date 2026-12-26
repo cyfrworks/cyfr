@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a credential is made of: named texts, in the canonical JSON (RFC
+//! 8785) of one object. It is read here and nowhere else, one spelling and
+//! no other, and each text it holds is zeroed with it.
+//!
+//! | Kind | Fields |
+//! |---|---|
+//! | `api_key`, `registry`, `chat`, `signing` | `value` |
+//! | `bundle` | 1 to 32, of any names |
+//! | `oauth` | `access_token`, and `refresh_token` where there is one |
+//! | `oauth_client` | `client_secret`, or none for a client that has no secret |
+//! | an `oauth_client`'s attempt | `code_verifier` |
+
+use prima::Secret;
+use prima::mask::{Forms, MIN_SESSION_VALUE_BYTES};
+use prima::teller::{Binding, CredentialKind};
+use zeroize::Zeroizing;
+
+/// The longest text of a credential: one a request's head has room for.
+const MAX_VALUE_BYTES: usize = 8 * 1024;
+
+/// The longest credential: one two of which fit in a job.
+const MAX_DOCUMENT_BYTES: usize = 16 * 1024;
+
+const MAX_FIELDS: usize = 32;
+
+/// The longest name a runner may ask a field by.
+const MAX_NAME_BYTES: usize = 256;
+
+const VALUE: &str = "value";
+pub(crate) const ACCESS_TOKEN: &str = "access_token";
+pub(crate) const REFRESH_TOKEN: &str = "refresh_token";
+pub(crate) const CLIENT_SECRET: &str = "client_secret";
+pub(crate) const CODE_VERIFIER: &str = "code_verifier";
+
+/// One credential, read.
+pub(crate) struct Document {
+    kind: CredentialKind,
+    fields: Vec<(String, Zeroizing<String>)>,
+}
+
+/// What a header takes, and what no JSON escapes.
+const fn is_visible(b: u8) -> bool {
+    b.is_ascii_graphic() && b != b'"' && b != b'\\'
+}
+
+const fn is_printable(b: u8) -> bool {
+    matches!(b, 0x20..=0x7e)
+}
+
+/// What one segment of a path takes.
+fn is_in_segment(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@".contains(&b)
+}
+
+/// Whether a credential of `kind` may be disclosed at all.
+const fn is_disclosed(kind: CredentialKind) -> bool {
+    match kind {
+        CredentialKind::ApiKey | CredentialKind::Bundle | CredentialKind::Oauth => true,
+        CredentialKind::OauthClient
+        | CredentialKind::Registry
+        | CredentialKind::Chat
+        | CredentialKind::Signing => false,
+    }
+}
+
+/// Whether what `binding` is of may be disclosed.
+pub(crate) const fn is_disclosable(binding: &Binding) -> bool {
+    binding.disclosable && is_disclosed(binding.kind)
+}
+
+/// The character an escape spells, if it is the only spelling the canonical
+/// form has of it.
+fn escaped(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
+    let short = |c| match c {
+        '"' | '\\' => Some(c),
+        'b' => Some('\u{8}'),
+        't' => Some('\t'),
+        'n' => Some('\n'),
+        'f' => Some('\u{c}'),
+        'r' => Some('\r'),
+        _ => None,
+    };
+    let (_, c) = chars.next()?;
+    if c != 'u' {
+        return short(c);
+    }
+    let mut code = 0;
+    for _ in 0..4 {
+        let (_, digit) = chars.next()?;
+        if digit.is_ascii_uppercase() {
+            return None;
+        }
+        code = code * 16 + digit.to_digit(16)?;
+    }
+    let has_short = matches!(code, 0x08..=0x0a | 0x0c | 0x0d);
+    char::from_u32(code).filter(|c| *c < ' ' && !has_short)
+}
+
+/// The text `rest` begins with, and `rest` after it.
+fn text(rest: &mut &str) -> Option<Zeroizing<String>> {
+    let body = rest.strip_prefix('"')?;
+    // Room for all of it, so that no part is left where it grew from.
+    let mut out = Zeroizing::new(String::with_capacity(body.len()));
+    let mut chars = body.char_indices();
+    loop {
+        match chars.next()? {
+            (at, '"') => {
+                *rest = &body[at + 1..];
+                return Some(out);
+            }
+            (_, '\\') => out.push(escaped(&mut chars)?),
+            (_, '\0'..='\u{1f}') => return None,
+            (_, c) => out.push(c),
+        }
+    }
+}
+
+/// The fields `document` spells, each name once and in order.
+fn fields(document: &str) -> Option<Vec<(String, Zeroizing<String>)>> {
+    let mut rest = document.strip_prefix('{')?;
+    let mut fields: Vec<(String, Zeroizing<String>)> = Vec::new();
+    while rest != "}" {
+        if !fields.is_empty() {
+            rest = rest.strip_prefix(',')?;
+        }
+        let name = std::mem::take(&mut *text(&mut rest)?);
+        let follows = |(last, _): &(String, _)| last.encode_utf16().lt(name.encode_utf16());
+        if !fields.last().is_none_or(follows) {
+            return None;
+        }
+        rest = rest.strip_prefix(':')?;
+        fields.push((name, text(&mut rest)?));
+    }
+    Some(fields)
+}
+
+/// `text` as a document spells it.
+fn write(text: &str, out: &mut Vec<u8>) {
+    serde_json::to_writer(out, text).expect("a text is written to memory");
+}
+
+/// The canonical document of `fields`, given in their order.
+pub(crate) fn written(fields: &[(&str, &str)]) -> Secret<Vec<u8>> {
+    let length: usize = fields
+        .iter()
+        .map(|(name, text)| name.len() + text.len())
+        .sum();
+    // The most an escape takes of one byte, and the marks around a field.
+    let mut out = Vec::with_capacity(6 * length + 8 * fields.len() + 2);
+    out.push(b'{');
+    for (at, (name, text)) in fields.iter().enumerate() {
+        if at > 0 {
+            out.push(b',');
+        }
+        write(name, &mut out);
+        out.push(b':');
+        write(text, &mut out);
+    }
+    out.push(b'}');
+    Secret::new(out)
+}
+
+impl Document {
+    /// The credential in `document`, if it has the fields of `kind` and in
+    /// them what a credential of that kind can be.
+    pub(crate) fn read(kind: CredentialKind, document: &Secret<Vec<u8>>) -> Option<Self> {
+        let bytes = document.expose_secret();
+        if bytes.len() > MAX_DOCUMENT_BYTES {
+            return None;
+        }
+        let fields = fields(std::str::from_utf8(bytes).ok()?)?;
+        let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        let is_one_of = match (kind, names.as_slice()) {
+            (CredentialKind::ApiKey | CredentialKind::Registry, [VALUE])
+            | (CredentialKind::Oauth, [ACCESS_TOKEN] | [ACCESS_TOKEN, REFRESH_TOKEN])
+            | (CredentialKind::OauthClient, [CODE_VERIFIER]) => is_visible,
+            (CredentialKind::Chat, [VALUE]) => is_in_segment,
+            (CredentialKind::Signing, [VALUE])
+            | (CredentialKind::OauthClient, [] | [CLIENT_SECRET]) => is_printable,
+            (CredentialKind::Bundle, [_, ..]) if names.len() <= MAX_FIELDS => {
+                let is_name = |name: &&str| {
+                    (1..=MAX_NAME_BYTES).contains(&name.len())
+                        && !name.bytes().any(|b| b.is_ascii_control())
+                };
+                if !names.iter().all(is_name) {
+                    return None;
+                }
+                |_| true
+            }
+            _ => return None,
+        };
+        let fits =
+            |text: &str| (1..=MAX_VALUE_BYTES).contains(&text.len()) && text.bytes().all(is_one_of);
+        fields
+            .iter()
+            .all(|(_, text)| fits(text))
+            .then_some(Self { kind, fields })
+    }
+
+    pub(crate) fn field(&self, name: &str) -> Option<&str> {
+        let found = self.fields.iter().find(|(field, _)| field == name);
+        found.map(|(_, text)| text.as_str())
+    }
+
+    /// Whether this is what a browser may seal: an attempt's verifier is
+    /// the teller's own to draw.
+    pub(crate) fn is_a_persons(&self) -> bool {
+        self.field(CODE_VERIFIER).is_none()
+    }
+
+    /// The text a request is given: the one a kind has, or the field of a
+    /// bundle that `name` is.
+    pub(crate) fn attached(&self, name: Option<&str>) -> Option<&str> {
+        match (self.kind, name) {
+            (CredentialKind::Bundle, Some(name)) => self.field(name),
+            (CredentialKind::Oauth, None) => self.field(ACCESS_TOKEN),
+            (
+                CredentialKind::ApiKey
+                | CredentialKind::Registry
+                | CredentialKind::Chat
+                | CredentialKind::Signing,
+                None,
+            ) => self.field(VALUE),
+            _ => None,
+        }
+    }
+
+    /// The text of the field `name`, if it is one that is ever disclosed. A
+    /// refresh token is not: it is spent here alone.
+    pub(crate) fn disclosed(&self, name: &str) -> Option<&str> {
+        let is_kept = !is_disclosed(self.kind)
+            || (self.kind == CredentialKind::Oauth && name != ACCESS_TOKEN);
+        self.field(name).filter(|_| !is_kept)
+    }
+
+    /// Every text it holds, and the last word of one that has several: a
+    /// value kept with its scheme comes back without it too.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        self.fields
+            .iter()
+            .flat_map(|(_, text)| {
+                let last = text.rsplit(' ').next().unwrap_or_default();
+                let is_long = last.len() >= MIN_SESSION_VALUE_BYTES;
+                [Some(text.as_str()), is_long.then_some(last)]
+            })
+            .flatten()
+    }
+}
+
+/// What to look for in what any of `documents` may come back in.
+pub(crate) fn forms<'a>(documents: impl IntoIterator<Item = &'a Document>) -> Forms {
+    let texts: Vec<_> = documents.into_iter().flat_map(Document::texts).collect();
+    Forms::of_credentials(&texts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(kind: CredentialKind, text: &str) -> Option<Document> {
+        Document::read(kind, &Secret::new(text.as_bytes().to_vec()))
+    }
+
+    #[test]
+    fn a_document_has_its_kinds_fields_and_no_other() {
+        use CredentialKind::{ApiKey, Bundle, Chat, Oauth, OauthClient, Registry, Signing};
+        for (kind, text, held) in [
+            (ApiKey, r#"{"value":"sk-a/b+c="}"#, true),
+            (Registry, r#"{"value":"dXNlcjpwYXNz"}"#, true),
+            (Chat, r#"{"value":"123:AB-c_d"}"#, true),
+            (Signing, r#"{"value":"a \"quoted\" one"}"#, true),
+            (Oauth, r#"{"access_token":"ya29.a"}"#, true),
+            (
+                Oauth,
+                r#"{"access_token":"ya29.a","refresh_token":"1//0g"}"#,
+                true,
+            ),
+            (OauthClient, "{}", true),
+            (OauthClient, r#"{"client_secret":"GOCSPX-a"}"#, true),
+            (OauthClient, r#"{"code_verifier":"abc"}"#, true),
+            (
+                Bundle,
+                r#"{"id":"AKIA","key":"-----BEGIN\nx\u0001é"}"#,
+                true,
+            ),
+            (ApiKey, r#"{"api_key":"sk"}"#, false),
+            (ApiKey, r#"{"value":""}"#, false),
+            (ApiKey, r#"{"value": "sk"}"#, false),
+            (ApiKey, r#"{"value":"sk","x":"y"}"#, false),
+            (ApiKey, r#"{"value":"s\u006b"}"#, false),
+            (ApiKey, r#"{"value":"s k"}"#, false),
+            (ApiKey, "{\"value\":\"sk\r\nx: y\"}", false),
+            (ApiKey, r#"{"value":"sk\r\nx: y"}"#, false),
+            (ApiKey, r#"{"value":"é"}"#, false),
+            (ApiKey, r#"{"value":"sk"}x"#, false),
+            (ApiKey, r#"{"value":"sk""#, false),
+            (ApiKey, r#"{"value":7}"#, false),
+            (ApiKey, "sk", false),
+            (Chat, r#"{"value":"12/3"}"#, false),
+            (Chat, r#"{"value":"123/../x"}"#, false),
+            (Chat, r#"{"value":"123?x"}"#, false),
+            (Chat, r#"{"value":"123%2f"}"#, false),
+            (Signing, r#"{"value":"a\nb"}"#, false),
+            (Oauth, r#"{"refresh_token":"1//0g"}"#, false),
+            (
+                OauthClient,
+                r#"{"client_secret":"a","code_verifier":"b"}"#,
+                false,
+            ),
+            (Bundle, "{}", false),
+            (Bundle, r#"{"b":"1","a":"2"}"#, false),
+            (Bundle, r#"{"a":"1","a":"2"}"#, false),
+            (Bundle, r#"{"a":"1",}"#, false),
+            (Bundle, r#"{"":"1"}"#, false),
+            (Bundle, r#"{"a\n":"1"}"#, false),
+            (Bundle, r#"{"a":"\/"}"#, false),
+            (Bundle, r#"{"a":"\u000A"}"#, false),
+            (Bundle, r#"{"a":"\u000a"}"#, false),
+            (Bundle, r#"{"a":"\u001F"}"#, false),
+        ] {
+            assert_eq!(read(kind, text).is_some(), held, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_document_is_bounded() {
+        let long = |bytes| {
+            read(
+                CredentialKind::ApiKey,
+                &format!("{{\"value\":\"{}\"}}", "k".repeat(bytes)),
+            )
+        };
+        assert!(long(MAX_VALUE_BYTES).is_some() && long(MAX_VALUE_BYTES + 1).is_none());
+        let bundle = |fields: usize, bytes: usize| {
+            let names: Vec<_> = (0..fields).map(|at| format!("f{at:02}")).collect();
+            let text = "v".repeat(bytes);
+            let fields: Vec<_> = names.iter().map(|name| (&**name, &*text)).collect();
+            Document::read(CredentialKind::Bundle, &written(&fields))
+        };
+        assert!(bundle(MAX_FIELDS, 1).is_some() && bundle(MAX_FIELDS + 1, 1).is_none());
+        assert!(bundle(2, 8000).is_some() && bundle(3, 8000).is_none());
+    }
+
+    /// What is written is the one spelling that is read.
+    #[test]
+    fn what_is_written_reads_back() {
+        let every: String = (0..0x250)
+            .filter_map(char::from_u32)
+            .chain(['\u{1f600}'])
+            .collect();
+        let read = Document::read(
+            CredentialKind::Bundle,
+            &written(&[("a", every.as_str()), ("b", "2")]),
+        )
+        .unwrap();
+        assert!(read.field("a") == Some(every.as_str()) && read.field("b") == Some("2"));
+        let document = written(&[("a", every.as_str()), ("b", "2")]);
+        let value = prima::json::read(document.expose_secret()).unwrap();
+        let canonical = prima::jcs::canonical(&value).unwrap();
+        assert!(canonical.as_bytes() == document.expose_secret());
+    }
+
+    #[test]
+    fn a_refresh_token_is_attached_and_disclosed_nowhere() {
+        let account = read(
+            CredentialKind::Oauth,
+            r#"{"access_token":"ya29.a","refresh_token":"1//0g"}"#,
+        )
+        .unwrap();
+        assert_eq!(account.attached(None), Some("ya29.a"));
+        assert_eq!(account.disclosed("access_token"), Some("ya29.a"));
+        assert_eq!(account.disclosed("refresh_token"), None);
+        let bundle = read(CredentialKind::Bundle, r#"{"id":"AKIA","key":"s3"}"#).unwrap();
+        assert_eq!(bundle.attached(Some("key")), Some("s3"));
+        assert_eq!(bundle.attached(Some("no")).or(bundle.attached(None)), None);
+        assert_eq!(bundle.disclosed("id"), Some("AKIA"));
+        let bot = read(CredentialKind::Chat, r#"{"value":"1:a"}"#).unwrap();
+        assert_eq!(
+            (bot.attached(None), bot.disclosed("value")),
+            (Some("1:a"), None)
+        );
+    }
+}

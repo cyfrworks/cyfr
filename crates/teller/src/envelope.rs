@@ -88,24 +88,87 @@ fn decrypt(
         .map_err(|_| Unopened)
 }
 
+/// What the wrapping of a data key is bound to: the label as well.
+fn wrapped_to(bound: &[u8], label: &str) -> Vec<u8> {
+    [bound, label.as_bytes()].concat()
+}
+
+/// The envelope of `sealed`, whose data key is `data_key`, under the
+/// primary master key.
+fn wrap(
+    keyring: &Keyring,
+    binding: &Binding,
+    bound: &[u8],
+    data_key: &[u8; KEY_BYTES],
+    sealed: &[u8],
+) -> Result<Envelope, Unopened> {
+    let (label, master) = keyring.primary();
+    let wrapped = encrypt(
+        &wrapping_key(master, binding),
+        data_key,
+        &wrapped_to(bound, label),
+    );
+    let length = u8::try_from(label.len()).map_err(|_| Unopened)?;
+    let bytes = [&[VERSION, length], label.as_bytes(), &wrapped, sealed].concat();
+    Ok(Envelope(b64::encode_url(&bytes)))
+}
+
 /// `secret`, sealed for keeping as `binding`'s.
 pub(crate) fn seal(
     keyring: &Keyring,
     binding: &Binding,
     secret: &Secret<Vec<u8>>,
 ) -> Result<Envelope, Unopened> {
-    let (label, master) = keyring.primary();
     let bound = bound_to(binding)?;
     let data_key = random::<KEY_BYTES>();
-    let wrapped = encrypt(
-        &wrapping_key(master, binding),
-        data_key.as_slice(),
-        &[&bound, label.as_bytes()].concat(),
-    );
     let sealed = encrypt(&data_key, secret.expose_secret(), &bound);
-    let length = u8::try_from(label.len()).map_err(|_| Unopened)?;
-    let bytes = [&[VERSION, length], label.as_bytes(), &wrapped, &sealed].concat();
-    Ok(Envelope(b64::encode_url(&bytes)))
+    wrap(keyring, binding, &bound, &data_key, &sealed)
+}
+
+/// An envelope taken apart, its data key unwrapped and what it seals not
+/// opened yet.
+struct Unwrapped {
+    /// The label of the master key it was wrapped under.
+    label: String,
+    bound: Vec<u8>,
+    data_key: Zeroizing<Vec<u8>>,
+    sealed: Vec<u8>,
+}
+
+impl Unwrapped {
+    fn read(keyring: &Keyring, binding: &Binding, envelope: &Envelope) -> Result<Self, Unopened> {
+        let bytes = b64::decode_url(&envelope.0).ok_or(Unopened)?;
+        let [VERSION, length, rest @ ..] = bytes.as_slice() else {
+            return Err(Unopened);
+        };
+        let (label, rest) = rest
+            .split_at_checked(usize::from(*length))
+            .ok_or(Unopened)?;
+        let label = std::str::from_utf8(label).map_err(|_| Unopened)?;
+        let (wrapped, sealed) = rest.split_at_checked(WRAPPED_BYTES).ok_or(Unopened)?;
+        let master = keyring.master(label).ok_or(Unopened)?;
+        let bound = bound_to(binding)?;
+        let data_key = decrypt(
+            &wrapping_key(master, binding),
+            wrapped,
+            &wrapped_to(&bound, label),
+        )?;
+        Ok(Self {
+            label: label.to_owned(),
+            bound,
+            data_key,
+            sealed: sealed.to_vec(),
+        })
+    }
+
+    fn data_key(&self) -> Result<&[u8; KEY_BYTES], Unopened> {
+        self.data_key.first_chunk().ok_or(Unopened)
+    }
+
+    fn open(&self) -> Result<Secret<Vec<u8>>, Unopened> {
+        let mut secret = decrypt(self.data_key()?, &self.sealed, &self.bound)?;
+        Ok(prima::secret::from_wire(&mut secret))
+    }
 }
 
 /// What `envelope` holds, if it was sealed as `binding`'s and nothing else.
@@ -114,36 +177,58 @@ pub(crate) fn open(
     binding: &Binding,
     envelope: &Envelope,
 ) -> Result<Secret<Vec<u8>>, Unopened> {
-    let bytes = b64::decode_url(&envelope.0).ok_or(Unopened)?;
-    let [VERSION, length, rest @ ..] = bytes.as_slice() else {
-        return Err(Unopened);
-    };
-    let (label, rest) = rest
-        .split_at_checked(usize::from(*length))
-        .ok_or(Unopened)?;
-    let (wrapped, sealed) = rest.split_at_checked(WRAPPED_BYTES).ok_or(Unopened)?;
-    let master = std::str::from_utf8(label)
-        .ok()
-        .and_then(|label| keyring.master(label))
-        .ok_or(Unopened)?;
-    let bound = bound_to(binding)?;
-    let data_key = decrypt(
-        &wrapping_key(master, binding),
-        wrapped,
-        &[&bound, label].concat(),
-    )?;
-    let data_key = data_key.first_chunk().ok_or(Unopened)?;
-    let mut secret = decrypt(data_key, sealed, &bound)?;
-    Ok(prima::secret::from_wire(&mut secret))
+    Unwrapped::read(keyring, binding, envelope)?.open()
+}
+
+/// Why an envelope is not sealed again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotResealed {
+    Unopened,
+    /// `narrower` is not within the envelope's own binding.
+    Widened,
+}
+
+impl From<Unopened> for NotResealed {
+    fn from(_: Unopened) -> Self {
+        Self::Unopened
+    }
+}
+
+/// `envelope` as `narrower`'s, under the primary master key. One that only
+/// has an older master key to leave keeps its data key and every byte that
+/// was sealed with it; any other is sealed anew.
+pub(crate) fn reseal(
+    keyring: &Keyring,
+    binding: &Binding,
+    envelope: &Envelope,
+    narrower: &Binding,
+) -> Result<Envelope, NotResealed> {
+    let unwrapped = Unwrapped::read(keyring, binding, envelope)?;
+    // Opened even where it is not sealed anew: an envelope whose secret was
+    // changed is not carried to the next key as if it were whole.
+    let secret = unwrapped.open()?;
+    if !narrower.is_within(binding) {
+        return Err(NotResealed::Widened);
+    }
+    if narrower == binding && unwrapped.label != keyring.primary().0 {
+        let data_key = unwrapped.data_key()?;
+        return Ok(wrap(
+            keyring,
+            binding,
+            &unwrapped.bound,
+            data_key,
+            &unwrapped.sealed,
+        )?);
+    }
+    Ok(seal(keyring, narrower, &secret)?)
 }
 
 #[cfg(test)]
 mod tests {
     use prima::dest::{HostPattern, Method, PathPrefix, Scheme};
-    use prima::teller::Sealed;
 
     use super::*;
-    use crate::intake;
+    use crate::document::Document;
     use crate::testing::{Scratch, binding};
 
     fn keyring() -> Keyring {
@@ -222,37 +307,58 @@ mod tests {
 
     /// Written by another implementation than this one.
     #[test]
-    fn the_vectors_open() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/vectors/teller_intake.json"
-        );
-        let vectors: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let scratch = Scratch::new();
-        let folder = scratch.folder();
-        let text = vectors["keyring"].to_string();
-        folder
-            .replace("keyring.json", text.as_bytes(), 0o400)
-            .unwrap();
-        let keyring = Keyring::load(&folder, false).unwrap();
-        assert_eq!(
-            serde_json::to_value(keyring.intake().public()).unwrap(),
-            vectors["intake"]
-        );
-        for case in prima::testkit::cases(&vectors["cases"]) {
+    fn the_vectors_open_and_leave_an_older_master_key() {
+        let keyring = crate::testing::vectors_keyring();
+        let (primary, _) = keyring.primary();
+        let vectors = prima::testkit::own_vectors("teller_wire");
+        for case in vectors.cases("envelopes") {
+            let why = &case["why"];
             let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
-            assert_eq!(binding.canonical().unwrap(), case["aad"], "{}", case["why"]);
-            let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
             let envelope: Envelope = serde_json::from_value(case["envelope"].clone()).unwrap();
-            for opened in [
-                intake::open(keyring.intake(), &binding, &sealed).unwrap(),
-                open(&keyring, &binding, &envelope).unwrap(),
-            ] {
-                let text = std::str::from_utf8(opened.expose_secret()).unwrap();
-                assert_eq!(text, case["document"], "{}", case["why"]);
-                assert!(intake::credential(binding.kind, &opened).is_some());
-            }
+            let document = case["document"].as_str().unwrap().as_bytes();
+            let opened = open(&keyring, &binding, &envelope).unwrap();
+            assert!(opened.expose_secret() == document, "{why}");
+            assert!(Document::read(binding.kind, &opened).is_some(), "{why}");
+
+            // One under the primary key is sealed anew, and one under a key
+            // before it keeps every byte that its data key sealed.
+            let resealed = reseal(&keyring, &binding, &envelope, &binding).unwrap();
+            let opened = open(&keyring, &binding, &resealed).unwrap();
+            assert!(opened.expose_secret() == document, "{why}");
+            let parts = |envelope: &Envelope| {
+                let bytes = b64::decode_url(&envelope.0).unwrap();
+                let (head, sealed) = bytes.split_at(4 + WRAPPED_BYTES);
+                (head.to_vec(), sealed.to_vec())
+            };
+            let ((head, before), (new_head, after)) = (parts(&envelope), parts(&resealed));
+            assert_eq!(new_head[2..4], *primary.as_bytes(), "{why}");
+            assert_ne!(head[4..], new_head[4..], "{why}");
+            assert_eq!(case["label"] == primary, before != after, "{why}");
         }
+    }
+
+    #[test]
+    fn an_envelope_is_sealed_again_for_less_and_never_for_more() {
+        let keyring = keyring();
+        let sealed = seal(&keyring, &binding(), &secret()).unwrap();
+        let mut narrower = binding();
+        narrower.revision += 1;
+        narrower.destination.paths = vec![PathPrefix::parse("/v1/chat").unwrap()];
+        let resealed = reseal(&keyring, &binding(), &sealed, &narrower).unwrap();
+        assert!(
+            open(&keyring, &narrower, &resealed)
+                .unwrap()
+                .eq_ct(&secret())
+        );
+        assert!(open(&keyring, &binding(), &resealed).is_err());
+        assert_eq!(
+            reseal(&keyring, &narrower, &resealed, &binding()),
+            Err(NotResealed::Widened)
+        );
+        // What does not open is nothing's to narrow.
+        assert_eq!(
+            reseal(&keyring, &narrower, &sealed, &narrower),
+            Err(NotResealed::Unopened)
+        );
     }
 }

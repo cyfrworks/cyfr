@@ -71,19 +71,23 @@ impl Home {
         Ok(())
     }
 
-    /// How many bytes of data may be said now.
-    pub(crate) fn room(&self) -> usize {
-        self.exchange.room(End::Teller)
-    }
-
     /// Whether the home may be waiting for an `ack` before it goes on.
     pub(crate) fn home_is_full(&self) -> bool {
         self.exchange.room(End::Home) < MAX_FRAME_BYTES
     }
 
-    /// Whether as much is in line as a turn should write first.
-    pub(crate) fn is_behind(&self) -> bool {
-        self.unwritten.len() >= MAX_FRAME_BYTES
+    /// Says as much of `left` as there is credit for and as a turn should
+    /// write, a frame at a time.
+    pub(crate) fn say_from(&mut self, left: &mut Vec<u8>) -> Result<(), WireRefusal> {
+        while !left.is_empty() && self.unwritten.len() < MAX_FRAME_BYTES {
+            let next = left.len().min(MAX_FRAME_BYTES);
+            if self.exchange.room(End::Teller) < next {
+                break;
+            }
+            let rest = left.split_off(next);
+            self.say(Frame::Data(std::mem::replace(left, rest)))?;
+        }
+        Ok(())
     }
 
     /// The next whole frame of what was read.

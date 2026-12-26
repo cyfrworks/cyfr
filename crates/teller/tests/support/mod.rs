@@ -16,8 +16,8 @@ use hpke::rand_core::{TryCryptoRng, TryRng};
 use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_seal_with_rng};
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::teller::{
-    Binding, CredentialKind, Envelope, IntakeKey, Job, Placement, RequestHead, Sealed, SendLimits,
-    Template,
+    Binding, CredentialKind, Envelope, IntakeKey, Job, OauthBinding, Placement, RequestHead,
+    Sealed, SendLimits, Template,
 };
 use prima::{AthanorId, EntryId, Generation, HomeId, b64};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
@@ -41,6 +41,13 @@ impl Scratch {
 
     pub fn path(&self) -> &Path {
         &self.0
+    }
+
+    /// Puts the keyring of the vectors in it.
+    pub fn hold_the_vectors_keyring(&self) {
+        let vectors = prima::testkit::own_vectors("teller_intake");
+        let text = vectors.section("keyring").to_string();
+        std::fs::write(self.0.join("keyring.json"), text).unwrap();
     }
 }
 
@@ -91,6 +98,21 @@ pub fn bot() -> Binding {
     bot
 }
 
+/// A binding of another kind than an API key's, to `host`.
+pub fn binding_of(kind: CredentialKind, host: &str, disclosable: bool) -> Binding {
+    let is_of_an_account = matches!(kind, CredentialKind::Oauth | CredentialKind::OauthClient);
+    let mut binding = binding();
+    binding.kind = kind;
+    binding.disclosable = disclosable;
+    binding.destination.hosts = vec![HostPattern::parse(host).unwrap()];
+    binding.destination.paths = vec![];
+    binding.oauth = is_of_an_account.then(|| OauthBinding {
+        token_endpoint: "https://oauth2.example.com/token".to_owned(),
+        client_id: "client-1".to_owned(),
+    });
+    binding
+}
+
 pub fn header() -> Placement {
     Placement::Header {
         name: "authorization".to_owned(),
@@ -119,6 +141,7 @@ pub fn send_job(url: &str, headers: &[(&str, &str)]) -> Job {
         },
         address: "104.18.6.192:443".parse().unwrap(),
         placement: header(),
+        field: None,
         limits: SendLimits {
             request_bytes: 8 * 1024 * 1024,
             response_bytes: 8 * 1024 * 1024,
@@ -187,10 +210,11 @@ impl Authority {
         self.0.pem()
     }
 
-    /// What a server that is `name` presents.
+    /// What a server that is each host `name` spells presents.
     pub fn server(&self, name: &str) -> rustls::ServerConfig {
         let key = KeyPair::generate().unwrap();
-        let params = CertificateParams::new(vec![name.to_owned()]).unwrap();
+        let hosts: Vec<_> = name.split(' ').map(str::to_owned).collect();
+        let params = CertificateParams::new(hosts).unwrap();
         let certificate = params.signed_by(&key, &self.0).unwrap();
         let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         rustls::ServerConfig::builder_with_provider(provider)

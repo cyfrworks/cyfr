@@ -26,13 +26,21 @@ use crate::teller::Teller;
 use crate::{Config, Refused, Stop, log};
 
 /// The most connections at once. The rest wait to be accepted.
-const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS: usize = 128;
 
-/// How long after its last job a teller that read its keys ends.
-const IDLE: Duration = Duration::from_secs(60);
+/// How long a teller waits before it ends.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Waits {
+    /// After its last job, once it has read its keys.
+    pub(crate) idle: Duration,
+    /// For the jobs under way, once it is told to stop.
+    pub(crate) stop: Duration,
+}
 
-/// How long the jobs under way have once the process is told to stop.
-const STOP_WITHIN: Duration = Duration::from_secs(5);
+const WAITS: Waits = Waits {
+    idle: Duration::from_secs(60),
+    stop: Duration::from_secs(5),
+};
 
 /// How long to wait after a connection could not be accepted.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
@@ -44,7 +52,7 @@ const SOCKET_UMASK: Mode = Mode::from_raw_mode(0o117);
 /// Before any key is read: no memory of this process goes to a file or to
 /// another process of its user, and nothing it could start would hold more
 /// rights. A core limit of 0 still hands a core to a handler; 1 does not.
-fn harden() -> Result<(), Stop> {
+pub(crate) fn harden() -> Result<(), Stop> {
     let core = Rlimit {
         current: Some(1),
         maximum: Some(1),
@@ -104,13 +112,13 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
         .enable_all()
         .build()
         .map_err(Stop::failed("starting"))?;
-    runtime.block_on(accept(config, Teller::new(folder, policy), IDLE))
+    runtime.block_on(accept(config, Teller::new(folder, policy), WAITS))
 }
 
 /// Takes connections until it is told to stop, or until no job was under
-/// way for as long as `idle`. A teller that has read no key has nothing to forget and
-/// waits as long as it takes.
-pub(crate) async fn accept(config: &Config, teller: Teller, idle: Duration) -> Result<(), Stop> {
+/// way for as long as it waits. A teller that has read no key has nothing
+/// to forget and waits as long as it takes.
+pub(crate) async fn accept(config: &Config, teller: Teller, waits: Waits) -> Result<(), Stop> {
     let teller = Arc::new(teller);
     let mut stop =
         signal(SignalKind::terminate()).map_err(Stop::failed("listening for SIGTERM"))?;
@@ -136,12 +144,12 @@ pub(crate) async fn accept(config: &Config, teller: Teller, idle: Duration) -> R
                 Err(_) => sleep(ACCEPT_AGAIN).await,
             },
             Some(_) = jobs.join_next() => last = Instant::now(),
-            () = sleep_until(last + idle), if is_idle => break,
+            () = sleep_until(last + waits.idle), if is_idle => break,
         }
     }
     drop(listener);
     let _ = std::fs::remove_file(&config.socket);
-    let _ = timeout(STOP_WITHIN, async {
+    let _ = timeout(waits.stop, async {
         while jobs.join_next().await.is_some() {}
     })
     .await;

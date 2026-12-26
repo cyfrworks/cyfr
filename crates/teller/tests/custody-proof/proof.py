@@ -16,9 +16,13 @@ certificates. Then:
    on.
 2. A key and a bot token go from the browser into the teller's keeping and
    out to the upstream, one in a header and one in the path, while the home
-   carries every message. Idle, the teller exits 0; started again, it is
-   cold and still refuses an older opening.
-3. Neither secret is anywhere in the home's memory or in what any part
+   carries every message. A key pair, an account and the client it is of,
+   and a webhook's secret go the same way, and every other job is done with
+   one of them: sealed again for less, renewed at the upstream's token
+   endpoint, disclosed to a runner, masked, verified, and said over a
+   socket. Idle, the teller exits 0; started again, it is cold and still
+   refuses an older opening.
+3. No secret, the granted tokens among them, is anywhere in the home's memory or in what any part
    wrote, in any form `scan.mjs` lists. All of that memory was read, and
    each part's log was collected and is what that part had to say, line for
    line: the teller's has one for each job, in order. The same search finds
@@ -35,7 +39,9 @@ and removes all it made.
 """
 
 import argparse
+import base64
 import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -74,6 +80,21 @@ BOT_BINDING = {
     "kind": "chat",
     "destination": {"hosts": HOSTS[1:], "scheme": "https", "port": PORT, "methods": ["POST"], "paths": []},
 }
+
+
+OAUTH = {"token_endpoint": "https://api.openai.com/token", "client_id": "client-1"}
+
+
+def other_binding(entry, kind, host, paths=(), **more):
+    destination = {"hosts": [host], "scheme": "https", "port": PORT, "methods": ["GET", "POST"], "paths": list(paths)}
+    return {**BASE, "entry": f"ent_01a09fee-045b-770b-b745-a62792bb88{entry:02d}", "kind": kind, "destination": destination, **more}
+
+
+PAIR_BINDING = other_binding(1, "bundle", HOSTS[0], disclosable=True)
+CLIENT_BINDING = other_binding(2, "oauth_client", HOSTS[0], ["/token"], oauth=OAUTH)
+ACCOUNT_BINDING = other_binding(3, "oauth", HOSTS[0], oauth=OAUTH)
+SIGNING_BINDING = other_binding(4, "signing", HOSTS[0])
+CHAT_BINDING = {**BOT_BINDING, "entry": "ent_01a09fee-045b-770b-b745-a62792bb8805", "destination": {**BOT_BINDING["destination"], "methods": ["GET"]}}
 
 
 def run(*args, check=True, **options):
@@ -314,11 +335,82 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def other_jobs(home, browser, intake, address, pair, client, access, refresh, signing, token):
+    """Every job but the two `prove` does, each with a secret of its own.
+    Answers the lines the teller writes for them."""
+    lines = []
+
+    def ask(what, job, outcome, line, body="", **expected):
+        heard = home.ask({"job": {"job": what, **({} if what == "hello" else {"generation": 7}), **job}, "body": body})
+        answer = said(heard)
+        proved(f"{what}: {outcome}", all(answer.get(name) == value for name, value in expected.items()), heard)
+        lines.append(line)
+        return heard
+
+    def keep(name, binding, document):
+        document = json.dumps(document, separators=(",", ":"), sort_keys=True)
+        sealed = browser.ask({"intake": intake, "binding": binding, "document": document})["sealed"]
+        heard = ask("seal", {"binding": binding, "sealed": sealed}, f"{name} is kept", logged("seal", "done", binding), answer="sealed")
+        return {"binding": binding, "envelope": heard["answer"]["envelope"]}
+
+    keys = keep("a key pair", PAIR_BINDING, {"id": "AKIA", "key": pair})
+    of = keep("a client's secret", CLIENT_BINDING, {"client_secret": client})
+    account = keep("an account's tokens", ACCOUNT_BINDING, {"access_token": access, "refresh_token": refresh})
+    hook = keep("a webhook's secret", SIGNING_BINDING, {"value": signing})
+    bot = keep("a bot's token", CHAT_BINDING, {"value": token})
+
+    narrower = json.loads(json.dumps(PAIR_BINDING))
+    narrower["revision"], narrower["destination"]["methods"] = 2, ["GET"]
+    ask("rewrap", {**keys, "narrower": narrower}, "the key pair is sealed again for less", logged("rewrap", "done", PAIR_BINDING), answer="sealed")
+    wider = json.loads(json.dumps(ACCOUNT_BINDING))
+    wider["disclosable"] = True
+    ask("rewrap", {**account, "narrower": wider}, "and the account for no more", logged("rewrap", "binding_widened", ACCOUNT_BINDING), why="binding_widened")
+
+    grant = {"step": "refresh", "account": account, "address": f"{address}:{PORT}"}
+    line = logged("exchange", "done", ACCOUNT_BINDING, host=HOSTS[0])
+    # The refresh token the upstream said back as a scope is not told.
+    ask("exchange", {"client": of, "grant": grant, "timeout_ms": 10000}, "the account is renewed", line, answer="granted", scopes=["mail"])
+
+    attempt = {"athanor_id": BASE["athanor"], "execution_id": "exec_1", "attempt": "att_1", "fence": 1, "generation": 7, "service": "wrk_1"}
+    call = {"attempt": attempt, "boot": "boot_1", "runner": "run_1", "member": "m", "ts": 1, "nonce": "n"}
+    to = {"to": "runner", "key": encoded(secrets.token_bytes(32)), "call": call}
+    value = {**keys, "field": "key"}
+    ask("disclose", {"values": [value], "to": to}, "a runner is given the pair's key, sealed", logged("disclose", "done", PAIR_BINDING), answer="disclosed")
+    value = {**account, "field": "access_token"}
+    ask("disclose", {"values": [value], "to": to}, "and nobody the account's", logged("disclose", "not_disclosable", ACCOUNT_BINDING), why="not_disclosable")
+
+    # The home has no secret to write, so what is masked is the pair's name.
+    line = logged("mask", "done", PAIR_BINDING, request_bytes=11, response_bytes=17)
+    heard = ask("mask", {"disclosed": [keys]}, "the pair is masked", line, "the AKIA it", answer="masking")
+    proved("where it was, and nothing else is", heard["body"] == "the [REDACTED] it", heard)
+
+    body = '{"event":"push"}'
+    line = logged("verify", "done", SIGNING_BINDING, request_bytes=len(body))
+    for signature, valid in ((hmac.digest(signing.encode(), body.encode(), "sha256"), True), (bytes(32), False)):
+        job = {**hook, "scheme": "hmac_sha256", "signature": encoded(signature)}
+        ask("verify", job, f"a signature is the secret's: {valid}", line, body, answer="verified", valid=valid)
+
+    head = {"method": "GET", "url": f"https://{HOSTS[1]}/", "headers": [["sec-websocket-key", "a"], ["sec-websocket-version", "13"]]}
+    job = {**bot, "head": head, "address": f"{address}:{PORT}", "message": '{"token":"{}"}', "timeout_ms": 10000}
+    line = logged("socket", "credential_echoed", CHAT_BINDING, host=HOSTS[1], status=101)
+    ask("socket", job, "a token said back over a socket ends it", line, why="credential_echoed")
+    return lines
+
+
+def encoded(raw):
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
 def prove(proof, runs):
     key = f"sk-proj-{secrets.token_urlsafe(36)}"
     token = f"{secrets.randbelow(10**10):010}:AA{secrets.token_urlsafe(25)}"
+    pair, client, access, refresh, signing = (f"{name}-{secrets.token_urlsafe(30)}" for name in ("pair", "client", "ya29", "1//0g", "whsec"))
+    typed = {"key": key, "token": token, "pair": pair, "client secret": client, "access token": access, "refresh token": refresh,
+             "signing secret": signing}
+    # What the upstream grants for the refresh token (`upstream.mjs`).
+    granted = {f"granted {name} token": f"{name}-{digest(f'{name} {refresh}')}" for name in ("access", "refresh")}
     proof.prepare(certificates(proof.scratch / "certificates"))
-    forms = proof.inventory({"key": key, "token": token})
+    forms = proof.inventory({**typed, **granted})
     proof.can_fail(forms)
     proof.refuses_to_start()
 
@@ -370,6 +462,14 @@ def prove(proof, runs):
     # The key in its header and the token in its path, by their digests.
     proof.written("upstream", upstream)
 
+    others = other_jobs(home, browser, intake, address, pair, client, access, refresh, signing, token)
+    upstream += [
+        {"host": HOSTS[0], "method": "POST", "path": digest("/token"), "authorization": digest(""), "body": digest(
+            f"grant_type=refresh_token&refresh_token={refresh.replace('/', '%2F')}&client_id=client-1&client_secret={client}")},
+        {"host": HOSTS[1], "method": "GET", "path": digest("/"), "authorization": digest(""), "body": digest(json.dumps({"token": token}, separators=(",", ":")))},
+    ]
+    proof.written("upstream", upstream)
+
     elsewhere = json.loads(json.dumps(openai))
     elsewhere["job"]["head"]["url"] = "https://api.telegram.org/v1"
     heard = said(home.ask(elsewhere))
@@ -388,9 +488,9 @@ def prove(proof, runs):
     proved("and it still opens what it kept", said(heard)["answer"] == "head" and heard["ended"] == "whole", heard)
 
     found = proof.found_in("browser", forms)
-    proved("the search finds both secrets where they were typed", {"key as it is", "token as it is"} <= set(found), found)
+    proved("the search finds each secret where it was typed", {f"{name} as it is" for name in typed} <= set(found), found)
     found = proof.found_in("home", forms)
-    proved("the home's memory holds neither", found == [], found)
+    proved("the home's memory holds none", found == [], found)
 
     # The whole of what each part had to say.
     jobs = [{"job": None, "outcome": "not_the_home", "uid": STRANGER}, logged("hello", "done"), logged("hello", "done")]
@@ -401,6 +501,7 @@ def prove(proof, runs):
     jobs += [
         key_sent,
         logged("send", "done", BOT_BINDING, host=HOSTS[1], request_bytes=len(telegram["body"]), **answered),
+        *others,
         logged("send", "destination_mismatch", KEY_BINDING, host=HOSTS[1]),
         logged("hello", "stale_generation"),
         key_sent,
@@ -413,7 +514,7 @@ def prove(proof, runs):
     }
     for role, written in logs.items():
         found = held_in(written, forms)
-        proved(f"nothing the {role} wrote holds either", not found, found)
+        proved(f"nothing the {role} wrote holds one", not found, found)
 
     run("docker", "rm", "-f", f"{proof.name}-teller")
     command = ["docker", "run", "--rm", "-i", "--network", f"{proof.name}-net", *proof.folder, *proof.run_folder, *proof.mounts]

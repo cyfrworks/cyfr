@@ -12,29 +12,47 @@
 //! The home speaks first, with its job. What follows is
 //!
 //! ```text
-//! hello   ──►            ◄── hello
-//! seal    ──►            ◄── sealed
-//! send    ──► data… end  ◄── head  data… end
+//! hello     ──►                    ◄── hello
+//! seal      ──►                    ◄── sealed
+//! rewrap    ──►                    ◄── sealed
+//! send      ──► data… end          ◄── head  data… end
+//! exchange  ──►                    ◄── begun, or granted
+//! disclose  ──►                    ◄── disclosed
+//! mask      ──►                    ◄── masking
+//!               data… end or cut   ◄── data… end
+//! verify    ──► data… end          ◄── verified
+//! socket    ──►                    ◄── head
+//!               data… inject data… ◄── data… end
 //! ```
 //!
 //! A `send` always has a body and it always ends, an empty one at once. The
 //! head may come before the request's body has ended, and `refused` in the
 //! place of any frame the teller has still to send: it is the last.
 //!
+//! What a `mask` or a `socket` carries begins once the teller has answered:
+//! a `socket`'s with a head of status 101 and no other, since a platform
+//! that did not upgrade has nothing more to say. A `socket` takes `inject`
+//! once.
+//!
 //! Each end holds at most `MAX_IN_FLIGHT_BYTES` of data the other has not
 //! acknowledged. An `ack` counts the data an end has taken since its last
 //! one, and is owed after every `ACK_BYTES`. Control frames take no credit.
 //! A frame this does not allow ends the connection.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::dest::{Destination, Method};
 use crate::digest::Digest;
-use crate::id::{Activation, AthanorId, EntryId, Generation, HomeId, RunId};
-use crate::jcs;
-use crate::json;
+use crate::id::{Activation, AthanorId, EntryId, Generation, HomeId};
+use crate::locus::host_api::{CallFields, Half};
+use crate::mac::{Field, InvalidField, Key};
+use crate::seal::{self, IV_BYTES};
+use crate::secret::{Secret, eq_ct};
+use crate::{b64, jcs, json};
 
 /// The wire's version, the first member of `hello`.
 pub const VERSION: &str = "cyfr-teller/v1";
@@ -112,13 +130,14 @@ impl Binding {
         Ok(Digest::of(self.canonical()?.as_bytes()))
     }
 
-    /// Whether this only narrows `other`: the same credential, revision and
-    /// account, to no more places, and disclosable only if it was.
+    /// Whether this only narrows `other`: the same credential and account,
+    /// at this revision of the entry or a later one, to no more places, and
+    /// disclosable only if it was.
     pub fn is_within(&self, other: &Self) -> bool {
         self.home == other.home
             && self.athanor == other.athanor
             && self.entry == other.entry
-            && self.revision == other.revision
+            && self.revision >= other.revision
             && self.kind == other.kind
             && self.oauth == other.oauth
             && self.destination.is_within(&other.destination)
@@ -215,14 +234,145 @@ impl Placement {
     }
 }
 
+/// Text the home passes on and nothing prints: how long it is, and never
+/// what it says.
+macro_rules! unsaid {
+    ($($name:ident: $what:literal),+ $(,)?) => {$(
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{} of {} characters", $what, self.0.len())
+            }
+        }
+    )+};
+}
+
+unsaid!(
+    Envelope: "an envelope",
+    GrantCode: "a code",
+    RecipientKey: "a key",
+);
+
+/// The key a disclosed value is sealed under: 32 bytes, unpadded base64url.
+/// It opens nothing that is stored.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecipientKey(String);
+
+impl Drop for RecipientKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl RecipientKey {
+    pub fn new(key: &Key) -> Self {
+        Self(b64::encode_url(key.expose_secret()))
+    }
+
+    /// The key, or none where the text spells none.
+    fn read(&self) -> Option<Key> {
+        let bytes = Zeroizing::new(b64::decode_url(&self.0)?);
+        <[u8; 32]>::try_from(bytes.as_slice()).ok().map(Secret::new)
+    }
+}
+
+impl PartialEq for RecipientKey {
+    fn eq(&self, other: &Self) -> bool {
+        eq_ct(self.0.as_bytes(), other.0.as_bytes())
+    }
+}
+
+impl Eq for RecipientKey {}
+
 /// Who a disclosed value is sealed to. No job answers one unsealed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Recipient {
-    /// One attempt of a run.
-    Runner { run: RunId, attempt: Generation },
-    /// One program session.
-    Session { session: String, version: u64 },
+    /// The runner of one attempt, as the answer to the one host call that
+    /// asked: a `secret_get`, or an `oauth_token` (`host_api.json`).
+    Runner {
+        /// The attempt's seal key.
+        key: RecipientKey,
+        call: Box<CallFields>,
+    },
+    /// The backends service, as the environment of the programs of one
+    /// owner version, which no other lifetime of the service opens
+    /// (`locus_backends.json`).
+    Session {
+        /// The service's seal key.
+        key: RecipientKey,
+        owner: SessionOwner,
+        /// Each program, and what each variable of its environment holds.
+        programs: BTreeMap<String, BTreeMap<String, Variable>>,
+    },
+}
+
+/// The owner version a session's environment is for, and the lifetime of
+/// the service it is sent to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionOwner {
+    pub athanor: AthanorId,
+    pub server: String,
+    pub generation: u64,
+    pub epoch: u64,
+    pub boot: String,
+}
+
+/// What one variable of a program's environment holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Variable {
+    /// This text, which is nobody's secret.
+    Text(String),
+    /// The value disclosed at this place of the job's.
+    Value(usize),
+}
+
+/// What the backends service's environments are sealed as.
+const SESSION_SEAL: &str = "cyfr-locus/v1/backends/seal";
+
+/// A recipient nothing is sealed to: its key is none, or a field it is
+/// bound to holds what no seal carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unsealed;
+
+impl From<InvalidField> for Unsealed {
+    fn from(_: InvalidField) -> Self {
+        Self
+    }
+}
+
+impl Recipient {
+    /// Whether it is a runner or a session of this athanor's.
+    pub fn is_of(&self, athanor: AthanorId) -> bool {
+        match self {
+            Self::Runner { call, .. } => call.attempt.athanor_id == athanor.to_string(),
+            Self::Session { owner, .. } => owner.athanor == athanor,
+        }
+    }
+
+    /// `plaintext`, which this recipient alone opens.
+    pub fn seal(&self, plaintext: &[u8], iv: &[u8; IV_BYTES]) -> Result<String, Unsealed> {
+        match self {
+            Self::Runner { key, call } => {
+                let key = key.read().ok_or(Unsealed)?;
+                Ok(call.seal(&key, Half::Answer, plaintext, iv)?)
+            }
+            Self::Session { key, owner, .. } => {
+                let key = key.read().ok_or(Unsealed)?;
+                let athanor = owner.athanor.to_string();
+                let fields = [
+                    Field::Text(&athanor),
+                    Field::Text(&owner.server),
+                    Field::Integer(owner.generation),
+                    Field::Integer(owner.epoch),
+                    Field::Text(&owner.boot),
+                ];
+                Ok(seal::seal(&key, SESSION_SEAL, &fields, plaintext, iv)?)
+            }
+        }
+    }
 }
 
 /// An envelope as the home stores it: bytes nobody but the teller opens.
@@ -230,10 +380,56 @@ pub enum Recipient {
 #[serde(transparent)]
 pub struct Envelope(pub String);
 
-impl std::fmt::Debug for Envelope {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "an envelope of {} characters", self.0.len())
-    }
+/// An envelope and what it is said to have been sealed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Held {
+    pub binding: Box<Binding>,
+    pub envelope: Envelope,
+}
+
+/// One value to disclose: a field of what an envelope holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disclosing {
+    pub binding: Box<Binding>,
+    pub envelope: Envelope,
+    pub field: String,
+}
+
+/// The code a provider sent a person back with. It is spent with the
+/// verifier the teller sealed, and by nobody without it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GrantCode(pub String);
+
+/// One step of an account's grant at its provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Grant {
+    /// Draws the attempt's verifier and answers its challenge. Nothing is
+    /// sent.
+    Begin,
+    /// Trades the code for the account's tokens, sealed as `account`'s.
+    Code {
+        code: GrantCode,
+        /// The attempt as `begun` answered it, under the client's binding.
+        attempt: Envelope,
+        redirect_uri: String,
+        account: Box<Binding>,
+        address: SocketAddr,
+    },
+    /// Trades the account's refresh token for new ones, sealed under the
+    /// account's binding at its next revision. Asked again with the same
+    /// envelope it is answered as it was, and nothing is sent twice.
+    Refresh { account: Held, address: SocketAddr },
+}
+
+/// How a signature is made of a shared secret and what was signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MacScheme {
+    HmacSha256,
 }
 
 /// A secret as a browser sealed it to the teller's intake key.
@@ -315,9 +511,70 @@ pub enum Job {
         /// The address the caller pinned. The teller resolves no name.
         address: SocketAddr,
         placement: Placement,
+        /// Which field of a bundle is placed. Any other kind has the one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
         limits: SendLimits,
     },
+    /// Seals a stored secret for no more than it was sealed for: under the
+    /// home's primary master key, and as `narrower`'s.
+    Rewrap {
+        generation: Generation,
+        binding: Box<Binding>,
+        envelope: Envelope,
+        narrower: Box<Binding>,
+    },
+    /// Takes one step of an account's grant at its provider, as the client
+    /// the account is of.
+    Exchange {
+        generation: Generation,
+        client: Held,
+        grant: Grant,
+        timeout_ms: u64,
+    },
+    /// Seals disclosable values for the one recipient that may read them: a
+    /// runner's one value, or all of a session's environment.
+    Disclose {
+        generation: Generation,
+        values: Vec<Disclosing>,
+        to: Recipient,
+    },
+    /// Masks what one attempt or session writes, of everything it was
+    /// disclosed.
+    Mask {
+        generation: Generation,
+        disclosed: Vec<Held>,
+    },
+    /// Says whether `signature` is the MAC of the body that follows, under
+    /// a shared secret.
+    Verify {
+        generation: Generation,
+        binding: Box<Binding>,
+        envelope: Envelope,
+        scheme: MacScheme,
+        /// The MAC's own bytes, unpadded base64url.
+        signature: String,
+    },
+    /// Opens a WebSocket and passes its bytes both ways. The token goes in
+    /// `message` and nowhere in the request: a JSON text with `{}` inside
+    /// one string value, written as a text frame when `inject` asks.
+    Socket {
+        generation: Generation,
+        binding: Box<Binding>,
+        envelope: Envelope,
+        head: RequestHead,
+        address: SocketAddr,
+        message: Template,
+        /// How long the upgrade may take.
+        timeout_ms: u64,
+    },
 }
+
+/// How long after its head a `socket` takes `inject`.
+pub const INJECT_WITHIN_MS: u64 = 30_000;
+
+/// The most bytes a `socket`'s message has with the token in it.
+pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 
 /// The opening a `hello` raises the floor to. Without one it is a probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,6 +603,30 @@ pub enum Answer {
         status: u16,
         headers: Vec<(String, String)>,
     },
+    /// A grant's attempt, to be kept until its code comes, and the
+    /// challenge its person is sent to the provider with (`S256`).
+    Begun {
+        attempt: Envelope,
+        challenge: String,
+    },
+    /// An account's tokens, sealed for keeping.
+    Granted {
+        envelope: Envelope,
+        /// When the access token ends, in milliseconds of Unix time, where
+        /// the provider says.
+        expires_at: Option<u64>,
+        /// What was granted, where that is said: else what was asked.
+        scopes: Option<Vec<String>>,
+    },
+    /// What was disclosed, as its recipient alone reads it.
+    Disclosed {
+        sealed: String,
+    },
+    /// The mask is ready, and takes what is to be masked.
+    Masking,
+    Verified {
+        valid: bool,
+    },
     Refused {
         why: TellerRefusal,
     },
@@ -361,6 +642,15 @@ impl std::fmt::Debug for Answer {
             Self::Head { status, headers } => {
                 write!(f, "a head of status {status} and {} headers", headers.len())
             }
+            Self::Begun { .. } => f.write_str("a grant is begun"),
+            Self::Granted { expires_at, .. } => {
+                write!(f, "a grant that ends at {expires_at:?}")
+            }
+            Self::Disclosed { sealed } => {
+                write!(f, "a disclosed value of {} characters", sealed.len())
+            }
+            Self::Masking => f.write_str("a mask is ready"),
+            Self::Verified { valid } => write!(f, "a signature that is valid: {valid}"),
             Self::Refused { why } => write!(f, "refused: {why:?}"),
         }
     }
@@ -372,8 +662,14 @@ impl std::fmt::Debug for Answer {
 pub enum Flow {
     /// The sender's body is whole: no data follows.
     End,
+    /// The body stopped short: a program's output does when the program is
+    /// ended. What could have begun a secret at its end is masked.
+    Cut,
     /// The sender took this many more bytes of the other end's body.
     Ack { bytes: u64 },
+    /// The message with the token in it goes out here, among the bytes the
+    /// home sent before this and those it sends after.
+    Inject,
 }
 
 /// Why the teller did not do a job. It names the rule and never what an
@@ -390,8 +686,20 @@ pub enum TellerRefusal {
     OtherHome,
     /// The secret was sealed for other facts than these.
     BindingMismatch,
-    /// The kind of credential does not do this job, or not placed so.
+    /// The new binding allows what the old one does not, or is another
+    /// credential's.
+    BindingWidened,
+    /// The kind of credential does not do this job, or not placed so, or
+    /// what was sealed is none of its kind.
     KindRefused,
+    /// The credential is never disclosed: its binding or its kind says so.
+    NotDisclosable,
+    /// The credential has no such field, or none it may be asked for.
+    FieldAbsent,
+    /// The recipient is none a value is sealed to, or another athanor's.
+    RecipientRefused,
+    /// The message does not hold `{}` inside one string value.
+    TemplateRefused,
     /// The request goes outside the credential's destination.
     DestinationMismatch,
     /// The address is one that is never dialed.
@@ -406,6 +714,15 @@ pub enum TellerRefusal {
     ConnectFailed,
     /// The response was encoded, so a credential in it could not be masked.
     Unmaskable,
+    /// A socket's other end sent the credential back. Nothing can be masked
+    /// out of a WebSocket, so it was closed.
+    CredentialEchoed,
+    /// The provider says no to the grant: its person has to allow it again.
+    GrantRefused,
+    /// The provider answered with no tokens and did not say no.
+    GrantFailed,
+    /// As many masks and sockets are open as may be.
+    Busy,
     Internal,
 }
 
@@ -622,13 +939,26 @@ enum Asked {
     /// Nothing is asked yet.
     Nothing,
     Hello,
+    /// A `seal` or a `rewrap`.
     Seal,
     Send,
-    /// A `send` whose head is out.
+    Exchange,
+    Disclose,
+    Mask,
+    Verify,
+    Socket,
+    /// A `send` or a `socket` whose head is out.
     Answering,
+    /// A `socket` that was upgraded and has not taken its message.
+    Open,
+    /// A `mask` that is ready.
+    Masking,
     /// The answer's last frame is out.
     Done,
 }
+
+/// The status of a head that begins a socket.
+pub const UPGRADED: u16 = 101;
 
 /// The order and the credit of one connection. Each end keeps its own and
 /// passes every frame through it, those it sends before it sends them and
@@ -685,6 +1015,11 @@ impl Exchange {
                 Control::Job(job) => self.job(from, job),
                 Control::Answer(answer) => self.answer(from, answer),
                 Control::Flow(Flow::End) => self.end(from),
+                Control::Flow(Flow::Cut) if self.asked == Asked::Masking && from == End::Home => {
+                    self.end(from)
+                }
+                Control::Flow(Flow::Cut) => Err(WireRefusal::OutOfOrder),
+                Control::Flow(Flow::Inject) => self.inject(from),
                 Control::Flow(Flow::Ack { bytes }) => self.ack(from, *bytes),
             },
         }
@@ -703,28 +1038,60 @@ impl Exchange {
         }
         self.asked = match job {
             Job::Hello { .. } => Asked::Hello,
-            Job::Seal { .. } => Asked::Seal,
+            Job::Seal { .. } | Job::Rewrap { .. } => Asked::Seal,
             Job::Send { .. } => Asked::Send,
+            Job::Exchange { .. } => Asked::Exchange,
+            Job::Disclose { .. } => Asked::Disclose,
+            Job::Mask { .. } => Asked::Mask,
+            Job::Verify { .. } => Asked::Verify,
+            Job::Socket { .. } => Asked::Socket,
         };
-        self.home.open = self.asked == Asked::Send;
+        self.home.open = matches!(self.asked, Asked::Send | Asked::Verify);
         Ok(())
     }
 
     fn answer(&mut self, from: End, answer: &Answer) -> Result<(), WireRefusal> {
-        self.asked = match (from, self.asked, answer) {
-            (End::Teller, Asked::Hello, Answer::Hello { .. })
-            | (End::Teller, Asked::Seal, Answer::Sealed { .. })
-            | (
-                End::Teller,
-                Asked::Hello | Asked::Seal | Asked::Send | Asked::Answering,
-                Answer::Refused { .. },
-            ) => Asked::Done,
-            (End::Teller, Asked::Send, Answer::Head { .. }) => {
+        if from == End::Home {
+            return Err(WireRefusal::OutOfOrder);
+        }
+        self.asked = match (self.asked, answer) {
+            // `Nothing` is refused no job, and `pass` lets none past `Done`.
+            (Asked::Nothing, _) => return Err(WireRefusal::OutOfOrder),
+            (_, Answer::Refused { .. })
+            | (Asked::Hello, Answer::Hello { .. })
+            | (Asked::Seal, Answer::Sealed { .. })
+            | (Asked::Exchange, Answer::Begun { .. } | Answer::Granted { .. })
+            | (Asked::Disclose, Answer::Disclosed { .. }) => Asked::Done,
+            // What is signed is whole before anything is said of it.
+            (Asked::Verify, Answer::Verified { .. }) if !self.home.open => Asked::Done,
+            (Asked::Send, Answer::Head { .. }) => {
                 self.teller.open = true;
                 Asked::Answering
             }
+            (Asked::Socket, Answer::Head { status, .. }) => {
+                self.teller.open = true;
+                self.home.open = *status == UPGRADED;
+                if self.home.open {
+                    Asked::Open
+                } else {
+                    Asked::Answering
+                }
+            }
+            (Asked::Mask, Answer::Masking) => {
+                (self.home.open, self.teller.open) = (true, true);
+                Asked::Masking
+            }
             _ => return Err(WireRefusal::OutOfOrder),
         };
+        Ok(())
+    }
+
+    /// The home's one word for a socket's message.
+    fn inject(&mut self, from: End) -> Result<(), WireRefusal> {
+        if (from, self.asked) != (End::Home, Asked::Open) || !self.home.open {
+            return Err(WireRefusal::OutOfOrder);
+        }
+        self.asked = Asked::Answering;
         Ok(())
     }
 
@@ -742,6 +1109,10 @@ impl Exchange {
     }
 
     fn end(&mut self, from: End) -> Result<(), WireRefusal> {
+        // A mask is of all the home sends: it ends after it, never before.
+        if self.asked == Asked::Masking && from == End::Teller && self.home.open {
+            return Err(WireRefusal::OutOfOrder);
+        }
         let body = self.sent_by(from);
         if !body.open {
             return Err(WireRefusal::OutOfOrder);
@@ -792,7 +1163,8 @@ impl Owed {
 mod tests {
     use super::*;
     use crate::dest::{HostPattern, Scheme};
-    use crate::testkit::{integer, own_vectors, text, unhex};
+    use crate::locus::worker::Attempt;
+    use crate::testkit::{integer, own_vectors, text, unhex, vectors};
 
     fn binding() -> Binding {
         Binding {
@@ -859,6 +1231,12 @@ mod tests {
             }
             .is_within(&binding())
         );
+        // An entry narrowed is its next revision, and never an earlier one.
+        let next = Binding {
+            revision: 2,
+            ..binding()
+        };
+        assert!(next.is_within(&binding()) && !binding().is_within(&next));
     }
 
     #[test]
@@ -915,6 +1293,7 @@ mod tests {
             placement: Placement::Path {
                 template: Template::parse("/{}").unwrap(),
             },
+            field: None,
             limits: SendLimits {
                 request_bytes: 1,
                 response_bytes: 2,
@@ -1072,11 +1451,14 @@ mod tests {
                 "limits",
                 "jobs",
                 "refusals",
+                "bindings",
                 "frames",
                 "refused",
                 "exchanges",
+                "rules",
             ],
-            &[],
+            // What only the teller opens.
+            &["envelopes"],
         );
         assert_eq!(
             *vectors.section("limits"),
@@ -1085,11 +1467,27 @@ mod tests {
                 "frame_bytes": MAX_FRAME_BYTES,
                 "in_flight_bytes": MAX_IN_FLIGHT_BYTES,
                 "ack_bytes": ACK_BYTES,
+                "inject_within_ms": INJECT_WITHIN_MS,
+                "message_bytes": MAX_MESSAGE_BYTES,
             })
         );
-        for name in vectors.texts("refusals") {
-            let payload = format!(r#"{{"answer":"refused","why":"{name}"}}"#);
-            assert!(Control::decode(payload.as_bytes()).is_ok(), "{name}");
+        let refusals = vectors.texts("refusals");
+        let read = refusals.iter().map(|name| {
+            let why: TellerRefusal = serde_json::from_value((*name).into()).unwrap();
+            why
+        });
+        assert!(read.eq(REFUSALS), "every rule once, in its order");
+        for case in vectors.cases("bindings") {
+            let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
+            let canonical = binding.canonical().unwrap();
+            assert_eq!(canonical, text(&case["canonical"]), "{}", case["why"]);
+            let digest = binding.digest().unwrap().hex();
+            assert_eq!(digest, text(&case["digest_hex"]), "{}", case["why"]);
+        }
+        for case in vectors.cases("rules") {
+            let job: Job = serde_json::from_value(case["job"].clone()).unwrap();
+            assert!(Frame::from(job).write().is_ok(), "{}", case["why"]);
+            assert!(refusals.contains(&text(&case["refused"])), "{case}");
         }
         let mut jobs = Vec::new();
         for case in vectors.cases("frames") {
@@ -1147,6 +1545,134 @@ mod tests {
             assert_eq!(refused, case["refused"].as_str(), "{}", case["why"]);
             assert_eq!(exchange.done(), case["done"] == true, "{}", case["why"]);
         }
+    }
+
+    /// Every rule there is. One that is added has no place in `at` until it
+    /// has one here, and in the vectors.
+    const REFUSALS: [TellerRefusal; 24] = {
+        use TellerRefusal as Why;
+        [
+            Why::Malformed,
+            Why::UnknownVersion,
+            Why::StaleGeneration,
+            Why::OtherHome,
+            Why::BindingMismatch,
+            Why::BindingWidened,
+            Why::KindRefused,
+            Why::NotDisclosable,
+            Why::FieldAbsent,
+            Why::RecipientRefused,
+            Why::TemplateRefused,
+            Why::DestinationMismatch,
+            Why::AddressRefused,
+            Why::HeaderRefused,
+            Why::TooLarge,
+            Why::Timeout,
+            Why::TlsFailed,
+            Why::ConnectFailed,
+            Why::Unmaskable,
+            Why::CredentialEchoed,
+            Why::GrantRefused,
+            Why::GrantFailed,
+            Why::Busy,
+            Why::Internal,
+        ]
+    };
+
+    /// Each rule's place among them, which is its place in the type.
+    #[test]
+    fn every_refusal_is_listed() {
+        assert!((0..).zip(REFUSALS).all(|(at, why)| why as usize == at));
+        assert_eq!(TellerRefusal::Internal as usize + 1, REFUSALS.len());
+    }
+
+    /// What is sealed for a recipient is what its own wire carries.
+    #[test]
+    fn a_disclosed_value_is_sealed_as_the_carried_wires_seal_it() {
+        let iv = |value: &serde_json::Value| <[u8; IV_BYTES]>::try_from(unhex(value)).unwrap();
+        let key = |value: &serde_json::Value| {
+            RecipientKey::new(&Secret::new(unhex(value).try_into().unwrap()))
+        };
+        let host = vectors("host_api");
+        let keys = host.section("keys");
+        for name in ["secret_get", "oauth_token"] {
+            let calls = host.cases("calls").iter();
+            let call = calls.clone().find(|call| call["callback"] == name).unwrap();
+            let fields = &call["fields"];
+            let named = |name: &str| text(&fields[name]).to_owned();
+            let to = Recipient::Runner {
+                key: key(&keys["attempt_seal_hex"]),
+                call: Box::new(CallFields {
+                    attempt: Attempt {
+                        athanor_id: named("athanor_id"),
+                        execution_id: named("execution_id"),
+                        attempt: named("attempt"),
+                        fence: integer(&fields["fence"]),
+                        generation: integer(&fields["generation"]),
+                        service: named("service"),
+                    },
+                    boot: named("boot"),
+                    runner: named("runner"),
+                    member: named("member"),
+                    ts: integer(&fields["ts"]),
+                    nonce: named("nonce"),
+                }),
+            };
+            let sealed = to.seal(
+                text(&call["answer"]).as_bytes(),
+                &iv(&call["answer_iv_hex"]),
+            );
+            assert_eq!(
+                sealed.as_deref(),
+                Ok(text(&call["answer_sealed"])),
+                "{name}"
+            );
+            assert!(to.is_of(binding().athanor));
+        }
+
+        let backends = vectors("locus_backends");
+        let (owner, case) = (backends.section("owner"), backends.section("seal"));
+        let session = |boot: &str| Recipient::Session {
+            key: key(backends.section("seal_key_hex")),
+            owner: SessionOwner {
+                athanor: AthanorId::parse(text(&owner["athanor"])).unwrap(),
+                server: text(&owner["server"]).to_owned(),
+                generation: integer(&owner["generation"]),
+                epoch: integer(&owner["epoch"]),
+                boot: boot.to_owned(),
+            },
+            programs: BTreeMap::new(),
+        };
+        let to = session(text(&case["boot"]));
+        let plaintext = text(&case["plaintext"]).as_bytes();
+        let sealed = to.seal(plaintext, &iv(&case["iv_hex"]));
+        assert_eq!(sealed.as_deref(), Ok(text(&case["sealed"])));
+        // A field no seal carries, and a key that is none.
+        assert_eq!(session("a b").seal(b"x", &[0; IV_BYTES]), Err(Unsealed));
+        let Recipient::Session {
+            owner, programs, ..
+        } = to
+        else {
+            panic!("a session");
+        };
+        let keyless = Recipient::Session {
+            key: RecipientKey("c2hvcnQ".to_owned()),
+            owner,
+            programs,
+        };
+        assert_eq!(keyless.seal(b"x", &[0; IV_BYTES]), Err(Unsealed));
+    }
+
+    /// What a job carries that a log must not is not in its debug form.
+    #[test]
+    fn a_job_is_printed_without_its_keys_and_its_codes() {
+        let key = RecipientKey::new(&Secret::new([7; 32]));
+        let code = GrantCode("4/0A-private".to_owned());
+        let said = format!("{key:?} {code:?} {:?}", Envelope("private".to_owned()));
+        assert_eq!(
+            said,
+            "a key of 43 characters a code of 12 characters an envelope of 7 characters"
+        );
     }
 
     #[test]
