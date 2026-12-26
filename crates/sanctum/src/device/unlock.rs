@@ -75,11 +75,6 @@ pub fn challenged(challenge: &Challenge) -> Value {
     object([("challenge", challenge.to_json())])
 }
 
-/// What a lock is answered, whether or not the session was still there.
-pub fn locked() -> Value {
-    object([("locked", Value::Bool(true))])
-}
-
 /// Why a ticket begins no session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unredeemed {
@@ -129,9 +124,8 @@ impl Ticket {
         self.digest
     }
 
-    /// The session `posted` begins at `now`.
-    pub fn redeem(&self, posted: &str, now: u64) -> Result<&Id, Unredeemed> {
-        let digest = Self::digest_of(posted).ok_or(Unredeemed::UnknownTicket)?;
+    /// The session the posted ticket of this `digest` begins at `now`.
+    pub fn redeem(&self, digest: &Digest, now: u64) -> Result<&Id, Unredeemed> {
         if !eq_ct(digest.as_bytes(), self.digest.as_bytes()) {
             return Err(Unredeemed::UnknownTicket);
         }

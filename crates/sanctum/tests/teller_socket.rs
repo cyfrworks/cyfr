@@ -224,6 +224,7 @@ fn to_example() -> Destination {
 fn request(body: Vec<u8>) -> Attach {
     let template = Template::parse("Bearer {}").unwrap();
     Attach {
+        line: Digest::of(b"the leave says which"),
         head: RequestHead {
             method: Method::Post,
             url: "https://api.example.com/v1/chat".to_owned(),
@@ -234,6 +235,7 @@ fn request(body: Vec<u8>) -> Attach {
             name: "authorization".to_owned(),
             template,
         },
+        field: None,
         limits: SendLimits {
             request_bytes: body.len() as u64,
             response_bytes: 4 * MAX_IN_FLIGHT_BYTES as u64,
@@ -271,6 +273,21 @@ async fn allowed(socket: &Path) -> (Sanctum, Allowed) {
 /// What a refusal is to whoever handles it.
 fn named(refusal: &Refusal) -> (Class, &str) {
     (refusal.class, refusal.reason.as_str())
+}
+
+/// A leave is for one line. Whoever sends another request under it is
+/// refused before the teller is asked anything.
+#[tokio::test]
+async fn a_leave_is_used_for_the_request_it_was_given_for_and_no_other() {
+    let nobody = Custody::new(Path::new("/nowhere"));
+    let held = FakeKept::default().signing;
+    let allowed = jobs::allowed(Generation::FIRST, &held);
+    let another = Attach {
+        line: prima::digest::Digest::of(b"another request"),
+        ..request(Vec::new())
+    };
+    let refused = nobody.send(allowed, another).await.map(drop).unwrap_err();
+    assert_eq!(named(&refused), (Class::Forbidden, "allowed_for_another"));
 }
 
 const BROKEN: (Class, &str) = (Class::Internal, "teller_answer_unknown");
@@ -353,7 +370,7 @@ async fn bodies_longer_than_the_credit_cross_whole_both_ways() {
     });
 
     let (sanctum, allowed) = allowed(&path).await;
-    let sent = sanctum.custody().send(allowed, request(body.clone())).await;
+    let sent = jobs::sends(sanctum.custody(), allowed, request(body.clone())).await;
     let mut sent = sent.unwrap();
     let mut taken = Vec::new();
     while let Some(chunk) = sent.body.next().await {
@@ -395,7 +412,7 @@ async fn an_answer_may_begin_before_the_request_has_ended() {
     });
 
     let (sanctum, allowed) = allowed(&path).await;
-    let sent = sanctum.custody().send(allowed, request(body.clone())).await;
+    let sent = jobs::sends(sanctum.custody(), allowed, request(body.clone())).await;
     let mut sent = sent.unwrap();
     let mut taken = Vec::new();
     while let Some(chunk) = sent.body.next().await {
@@ -421,7 +438,7 @@ async fn a_refusal_stops_a_request_in_the_middle_of_its_body() {
 
     let (sanctum, allowed) = allowed(&path).await;
     let body = patterned(3 * MAX_IN_FLIGHT_BYTES);
-    let refused = sanctum.custody().send(allowed, request(body)).await;
+    let refused = jobs::sends(sanctum.custody(), allowed, request(body)).await;
     served.await.unwrap();
     assert_eq!(
         named(&refused.map(drop).unwrap_err()),
@@ -455,7 +472,7 @@ async fn a_frame_out_of_its_place_ends_the_connection() {
 
     for _ in 0..asked {
         let (sanctum, allowed) = allowed(&path).await;
-        let refused = sanctum.custody().send(allowed, request(Vec::new())).await;
+        let refused = jobs::sends(sanctum.custody(), allowed, request(Vec::new())).await;
         assert_eq!(named(&refused.map(drop).unwrap_err()), BROKEN);
     }
     served.await.unwrap();
@@ -503,7 +520,7 @@ async fn a_request_and_its_response_cross_at_once_past_the_credit_of_both() {
     });
 
     let (sanctum, allowed) = allowed(&path).await;
-    let sent = sanctum.custody().send(allowed, request(body.clone()));
+    let sent = jobs::sends(sanctum.custody(), allowed, request(body.clone()));
     let mut sent = sent.await.unwrap();
     let mut back = Vec::new();
     while let Some(chunk) = sent.body.next().await {
@@ -545,14 +562,12 @@ async fn a_teller_that_falls_silent_is_waited_for_only_so_long() {
     let limit = QUIET_FOR + Duration::from_millis(1_000);
     let (sanctum, allowed) = self::allowed(&path).await;
     let began = Instant::now();
-    let silent = sanctum.custody().send(allowed, request(patterned(9)));
+    let silent = jobs::sends(sanctum.custody(), allowed, request(patterned(9)));
     assert_eq!(named(&silent.await.map(drop).unwrap_err()), UNCERTAIN);
     assert!(began.elapsed() >= limit && began.elapsed() < 2 * limit);
 
     let (sanctum, allowed) = self::allowed(&path).await;
-    let mut begun = sanctum
-        .custody()
-        .send(allowed, request(patterned(9)))
+    let mut begun = jobs::sends(sanctum.custody(), allowed, request(patterned(9)))
         .await
         .unwrap();
     assert_eq!(begun.body.next().await, Some(Ok(b"some".to_vec())));
@@ -628,7 +643,7 @@ async fn a_teller_that_goes_away_unanswering_leaves_a_send_uncertain_and_is_not_
 
     for length in [3 * MAX_IN_FLIGHT_BYTES, 3 * MAX_IN_FLIGHT_BYTES, 9] {
         let (sanctum, allowed) = allowed(&path).await;
-        let lost = sanctum.custody().send(allowed, request(patterned(length)));
+        let lost = jobs::sends(sanctum.custody(), allowed, request(patterned(length)));
         assert_eq!(named(&lost.await.map(drop).unwrap_err()), UNCERTAIN);
     }
     served.await.unwrap();
@@ -648,7 +663,7 @@ async fn cut_short(last: Vec<u8>) -> [Option<Result<Vec<u8>, Refusal>>; 3] {
     });
 
     let (sanctum, allowed) = allowed(&path).await;
-    let sent = sanctum.custody().send(allowed, request(Vec::new())).await;
+    let sent = jobs::sends(sanctum.custody(), allowed, request(Vec::new())).await;
     let mut body = sent.unwrap().body;
     served.await.unwrap();
     [body.next().await, body.next().await, body.next().await]

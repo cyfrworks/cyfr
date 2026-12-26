@@ -703,13 +703,12 @@ impl dyn Courier {
         }
     }
 
-    /// Sends one request, with `field` of a bundle placed in it, or the one
-    /// value of any other kind.
+    /// Sends one request, with the field of a bundle it names placed in it,
+    /// or the one value of any other kind.
     pub(crate) async fn send(
         &self,
         generation: Generation,
         held: Held,
-        field: Option<String>,
         request: Attach,
     ) -> Result<Attached, Refusal> {
         let job = Job::Send {
@@ -719,7 +718,7 @@ impl dyn Courier {
             head: request.head,
             address: request.address,
             placement: request.placement,
-            field,
+            field: request.field,
             limits: request.limits,
         };
         let Reply { answer, rest } = self.asked(job, Body::Whole(request.body)).await?;
@@ -976,10 +975,16 @@ pub struct Floor {
 /// One request to send with a credential placed in it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attach {
+    /// The line this request was allowed as: the digest whoever sends it
+    /// asked leave under. A leave given for another is not used for it.
+    pub line: Digest,
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
     pub address: SocketAddr,
     pub placement: Placement,
+    /// Which field of a bundle is placed. A credential of any other kind
+    /// has the one, and names none.
+    pub field: Option<String>,
     pub limits: SendLimits,
     pub body: Vec<u8>,
 }
@@ -1214,10 +1219,15 @@ impl Custody {
         self.courier.hello(home, opening).await
     }
 
-    /// Sends one request with the credential `allowed` names.
+    /// Sends one request with the credential `allowed` names. The leave is
+    /// for one line, and is used for no request that was asked under
+    /// another.
     pub async fn send(&self, allowed: Allowed, request: Attach) -> Result<Attached, Refusal> {
+        if allowed.line != request.line {
+            return Err(NOT_THIS_REQUEST);
+        }
         let (generation, held) = held(allowed)?;
-        self.courier.send(generation, held, None, request).await
+        self.courier.send(generation, held, request).await
     }
 
     /// Has fields of credentials sealed for the one attempt or session that
@@ -1405,6 +1415,12 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
     "The request may or may not have been sent.",
+);
+/// A leave is used for the request it was given for.
+const NOT_THIS_REQUEST: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("allowed_for_another"),
+    "This request is not the one that was allowed.",
 );
 const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     Class::Internal,
@@ -1621,6 +1637,7 @@ mod tests {
             NOT_ITS_ANSWER,
             UNAVAILABLE,
             UNCERTAIN,
+            NOT_THIS_REQUEST,
             NOTHING_TO_ATTACH,
             NOTHING_TO_DISCLOSE,
             NOTHING_KEPT,

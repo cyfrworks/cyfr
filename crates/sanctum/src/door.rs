@@ -20,7 +20,7 @@ use crate::events::{ATHANOR_PURGING, StandingChange, StandingChanged, standing_c
 use crate::gate::NOWHERE;
 use crate::people::{Drawn, draw};
 use crate::purge::RETENTION_MS;
-use crate::rows::{AthanorRow, AthanorState, CardState, DeviceState, Door, DoorRow, PersonRow};
+use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
 use crate::{Admitted, Core, deck, entropy, frames, shared_threads, shares, standings};
 
@@ -178,13 +178,7 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.rev += 1;
     rows.set_person(&person)?;
     crate::people::end_sessions(core, tx, id)?;
-    for mut device in rows.devices_of(id)? {
-        if device.state != DeviceState::Removed {
-            (device.certificate, device.signer) = (None, None);
-            device.state = DeviceState::Removed;
-            rows.set_device(&device)?;
-        }
-    }
+    crate::devices::end_where(core, tx, id, |_| true)?;
     // Their seats go before what they opened by them does.
     shared_threads::unseat_everywhere(core, tx, id)?;
     frames::end_of_person(&rows, id)?;

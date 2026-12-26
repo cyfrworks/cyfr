@@ -14,9 +14,6 @@ use crate::ops::{
 use crate::settings::Settings;
 use crate::{Admitted, Sanctum};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("settings_changed"),

@@ -606,6 +606,8 @@ impl Attached {
         let address = self.0.site.egress.pick(host, addresses);
         let address = address.ok_or(BridgeError::Unavailable)?;
         let attach = Attach {
+            // A chat's leave is for its channel, and names no one request.
+            line: allowed.line(),
             head: RequestHead {
                 method,
                 url,
@@ -613,6 +615,7 @@ impl Attached {
             },
             address: (address, port).into(),
             placement,
+            field: None,
             limits: LIMITS,
             body,
         };

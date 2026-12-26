@@ -12,7 +12,7 @@
           },
           "most": {
             "readmitted": {
-              "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }
         }
@@ -27,7 +27,7 @@
         },
         {
           "args": {
-            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -42,7 +42,7 @@
         },
         {
           "args": [
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -68,14 +68,14 @@
         },
         {
           "args": {
-            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
           "why": "device one character past its most"
         },
         {
           "args": {
-            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "device at its most"
@@ -99,7 +99,7 @@
           },
           "most": {
             "removed": {
-              "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }
         }
@@ -114,7 +114,7 @@
         },
         {
           "args": {
-            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -129,7 +129,7 @@
         },
         {
           "args": [
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -155,14 +155,14 @@
         },
         {
           "args": {
-            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
           "why": "device one character past its most"
         },
         {
           "args": {
-            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "device at its most"
@@ -173,6 +173,208 @@
           },
           "expect": "refused",
           "why": "device a number"
+        }
+      ]
+    },
+    "pairing.settle": {
+      "answers": {
+        "admitted": {
+          "least": {
+            "admitted": {
+              "device": "a"
+            }
+          },
+          "most": {
+            "admitted": {
+              "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        "refused": {
+          "least": {
+            "refused": {
+              "device": "a"
+            }
+          },
+          "most": {
+            "refused": {
+              "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "device": "a",
+            "verdict": "admit"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verdict": "refuse"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "device": "a",
+            "verdict": "admit",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "refuse"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "verdict": "admit"
+          },
+          "expect": "refused",
+          "why": "device left out"
+        },
+        {
+          "args": {
+            "device": null,
+            "verdict": "admit"
+          },
+          "expect": "refused",
+          "why": "device null"
+        },
+        {
+          "args": {
+            "device": "",
+            "verdict": "admit"
+          },
+          "expect": "refused",
+          "why": "device empty"
+        },
+        {
+          "args": {
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verdict": "admit"
+          },
+          "expect": "refused",
+          "why": "device one character past its most"
+        },
+        {
+          "args": {
+            "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verdict": "admit"
+          },
+          "expect": "accepted",
+          "why": "device at its most"
+        },
+        {
+          "args": {
+            "device": 1,
+            "verdict": "admit"
+          },
+          "expect": "refused",
+          "why": "device a number"
+        },
+        {
+          "args": {
+            "device": "a"
+          },
+          "expect": "refused",
+          "why": "verdict left out"
+        },
+        {
+          "args": {
+            "device": "a",
+            "verdict": null
+          },
+          "expect": "refused",
+          "why": "verdict null"
+        },
+        {
+          "args": {
+            "device": "a",
+            "verdict": ""
+          },
+          "expect": "refused",
+          "why": "verdict empty"
+        },
+        {
+          "args": {
+            "device": "a",
+            "verdict": "x_other"
+          },
+          "expect": "refused",
+          "why": "verdict none of its words"
+        },
+        {
+          "args": {
+            "device": "a",
+            "verdict": {
+              "admit": null
+            }
+          },
+          "expect": "refused",
+          "why": "verdict an object of its word"
+        }
+      ]
+    },
+    "pairing.waiting": {
+      "answers": {
+        "waiting": {
+          "least": {
+            "waiting": {
+              "devices": []
+            }
+          },
+          "most": {
+            "waiting": {
+              "devices": {
+                "$repeat": [
+                  [
+                    {
+                      "at": 9007199254740991,
+                      "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  64
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
         }
       ]
     }

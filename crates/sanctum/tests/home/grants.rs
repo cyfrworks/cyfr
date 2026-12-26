@@ -175,7 +175,9 @@ impl Home {
             headers: Vec::new(),
         });
         let custody = self.sanctum.custody();
-        custody.send(allowed, to_example()).await.unwrap();
+        sanctum::testing::custody::sends(custody, allowed, to_example())
+            .await
+            .unwrap();
         match self.teller.asked().pop() {
             Some((
                 Job::Send {

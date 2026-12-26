@@ -746,24 +746,13 @@ async fn a_call_that_was_cut_off_is_not_made_twice() {
 #[tokio::test]
 async fn whatever_ends_a_frame_withdraws_what_it_asked_in_the_same_commit() {
     let thread = SharedThreadId::mint(1, [5; 10]);
-    let entry = |named: &str| EntryRef::parse(named).unwrap();
     let apps = apps();
     let (me, sanctum) = (apps.home.alice().await, &apps.home.sanctum);
     let person = person_of(&me);
     sits(sanctum, thread, &[person]).await;
     let mut closed = sanctum.store().signal(FRAMES);
     for (what, of_its_own) in [
-        (FrameEnd::Entry(person, entry(TINCTURE)), true),
-        (
-            FrameEnd::Entry(person, entry("t:local.weather-lookup")),
-            true,
-        ),
         (FrameEnd::Person(person), true),
-        (FrameEnd::Entry(person, entry("t:local.other")), false),
-        (
-            FrameEnd::Entry(person, entry("t:local.weather-lookup:0.4.0")),
-            false,
-        ),
         // One of its person's own stands on no seat.
         (FrameEnd::Seat(thread, person), false),
         (FrameEnd::Thread(thread), false),
@@ -1009,7 +998,6 @@ async fn a_visit_is_of_what_its_share_is_of_for_as_long_as_that_stands() {
     for (what, both) in [
         (FrameEnd::Share(share(1)), false),
         (FrameEnd::Seat(thread, visitor), false),
-        (FrameEnd::Entry(owner, entry(TINCTURE)), true),
         (FrameEnd::Person(owner), true),
         (FrameEnd::Person(visitor), true),
     ] {

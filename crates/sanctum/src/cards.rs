@@ -179,6 +179,13 @@ pub struct Allowed {
     pub(crate) disclosure: Option<Box<Disclosure>>,
 }
 
+impl Allowed {
+    /// The line it was given for: the digest of the one call it allows.
+    pub fn line(&self) -> Digest {
+        self.line
+    }
+}
+
 /// A credential as it is handed to the teller, which alone opens it.
 pub(crate) struct Attachable {
     pub(crate) generation: Generation,

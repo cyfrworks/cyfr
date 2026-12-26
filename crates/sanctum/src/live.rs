@@ -11,16 +11,16 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId, Reason, Refusal, Revision,
+    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
     SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
 use crate::authority::{self, CallerKind};
-use crate::awaited::awaits;
 use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
+use crate::devices;
 use crate::frames::{self, names};
 use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
@@ -191,7 +191,6 @@ struct Asked {
     declared: Declared,
     class: CallerClass,
     scope: ScopeClass,
-    named: Named,
     reach: Option<Reach>,
     frame: Option<FrameId>,
     kernel_only: bool,
@@ -211,7 +210,6 @@ impl Asked {
             declared,
             class,
             scope,
-            named: met.named.clone(),
             reach: met.reach,
             frame: met.frame,
             kernel_only,
@@ -447,10 +445,6 @@ fn record(
 }
 
 impl Judge for Live {
-    fn answers(&self, name: &OpName) -> bool {
-        !awaits(name)
-    }
-
     fn admit(
         &self,
         core: &Core,
@@ -526,7 +520,7 @@ impl Judge for Live {
         decided: Decided<'a>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let refused = match decided {
-            Decided::Admitted(_) => None,
+            Decided::Admitted => None,
             Decided::Refused(why) => Some(why.refusal().clone()),
         };
         let (held, row, tried) = (core.clone(), row(met), met.tried);
@@ -595,6 +589,11 @@ impl Judge for Live {
             if row.is_none_or(|row| row.ended) {
                 return Err(ENDED);
             }
+        }
+        if let Some(device) = &basis.device
+            && !devices::stands(rows, device.kid, found.person)?
+        {
+            return Err(ENDED);
         }
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {

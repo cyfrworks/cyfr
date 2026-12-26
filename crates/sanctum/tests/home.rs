@@ -1733,6 +1733,7 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
 /// One request to where the test's credentials go.
 fn to_example() -> Attach {
     Attach {
+        line: Digest::of(b"the leave says which"),
         head: RequestHead {
             method: Method::Post,
             url: "https://api.example.com/v1/chat".to_owned(),
@@ -1743,6 +1744,7 @@ fn to_example() -> Attach {
             name: "authorization".to_owned(),
             template: Template::parse("Bearer {}").unwrap(),
         },
+        field: None,
         limits: SendLimits {
             request_bytes: 1_024,
             response_bytes: 1_024,
@@ -1803,10 +1805,7 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
         headers: Vec::new(),
     };
     let _ = home.teller.clone().answers(Ok(head));
-    let sent = home
-        .sanctum
-        .custody()
-        .send(allowed, to_example())
+    let sent = sanctum::testing::custody::sends(home.sanctum.custody(), allowed, to_example())
         .await
         .unwrap();
     assert_eq!(sent.status, 200);
@@ -1922,9 +1921,7 @@ async fn a_card_is_redeemed_with_the_credential_it_showed_and_no_other() {
         headers: Vec::new(),
     };
     let _ = home.teller.clone().answers(Ok(head));
-    home.sanctum
-        .custody()
-        .send(allowed, to_example())
+    sanctum::testing::custody::sends(home.sanctum.custody(), allowed, to_example())
         .await
         .unwrap();
     let asked = home.teller.asked();
@@ -3117,26 +3114,6 @@ async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
     assert!(inline.take("sanctum.frame_call").is_some());
 }
 
-/// An operation the catalog declares and this home keeps no rows for is not
-/// here, for anyone: nobody is asked to sign for a change that cannot be
-/// made, and what it is written down as is what an unknown name is.
-#[tokio::test]
-async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
-    use sanctum::ops::PairingReadmit;
-
-    let home = home();
-    let me = home.alice().await;
-    let gate = home.sanctum.gate();
-    let not_here = at(Class::NotFound, "not_offered_here", Stage::Known);
-    let device = json!({ "device": "a device" });
-    let refused = gate.admit::<PairingReadmit>(&me, raw(device)).await;
-    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
-    assert!(home.waiting(&me).await.is_empty());
-    // One that is answered is asked for as it was.
-    asked(home.pair(&me, raw(a_pairing())).await);
-    assert_eq!(home.waiting(&me).await.len(), 1);
-}
-
 /// While storage is depleted a card is denied or cancelled, and nothing
 /// that would take more on settles: what waits offers no more, and an
 /// approval that is sent all the same is refused as anything is that needs
@@ -3506,7 +3483,7 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
         headers: Vec::new(),
     };
     let _ = home.teller.clone().answers(Ok(head));
-    let sent = home.sanctum.custody().send(pulled, to_example()).await;
+    let sent = sanctum::testing::custody::sends(home.sanctum.custody(), pulled, to_example()).await;
     assert_eq!(sent.map(|it| it.status).map_err(|why| why.class), Ok(200));
     let attached = home
         .teller

@@ -27,16 +27,15 @@ use sanctum::ops::{
     AthanorErase, AthanorGet, AthanorHandlers, ChannelRevoke, ChannelUpdate, DecisionHandlers,
     DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers, DoorList, DoorPromote,
     InvitationCreate, InvitationHandlers, InvitationRevoke, KeyCreate, KeyHandlers, KeyList,
-    KeyRevoke, PairingHandlers, PairingReadmit, PairingRemove, SessionEnd, SessionHandlers,
-    SessionLock, SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate,
-    ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate,
-    SharedThreadHandlers, SharedThreadPair, SharedThreadPeople, SharedThreadRemove,
-    SharedThreadUpdate, SystemAnswers, SystemBroaden, SystemForget, SystemReenable, VaultAuthorize,
-    VaultList, VaultRevoke, VaultUpdate,
+    KeyRevoke, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting,
+    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock, SettingsGet,
+    SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers, ShareList,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
+    SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
-    CODE, Decision, Made, awaited, card_state, decisions, known, lodger, numbered, signed_in,
-    stands,
+    CODE, Decision, Made, card_state, decisions, known, lodger, numbered, signed_in, stands,
 };
 
 use super::frames::apps_of;
@@ -213,7 +212,7 @@ fn expected(rules: &Rules, decl: &Declared, of: Of, reads: bool, who: &Who) -> C
     let refused = |step, reason, stage| Comes::Refused(rules.refused(step), reason, stage);
     let caller = who.kind.map(|kind| rules.row("callers", "kind", kind));
     let plane = caller.map_or("external", |row| row["plane"].as_str().unwrap());
-    if awaited().contains(&*decl.name) || !decl.planes.iter().any(|it| it == plane) {
+    if !decl.planes.iter().any(|it| it == plane) {
         return refused("known", "not_offered_here", Stage::Known);
     }
     if !reads {
@@ -290,6 +289,7 @@ fn came(outcome: &Result<(), GateRejection>) -> Comes {
         "above_ceiling",
         "arguments_malformed",
         "caller_not_allowed",
+        "device_not_found",
         "execution_superseded",
         "frame_not_found",
         "not_a_frames_to_ask",
@@ -378,8 +378,12 @@ fn answered() -> Vec<Bound> {
         KeyRevoke: KeyHandlers::revoke;
         PairingReadmit: PairingHandlers::readmit / readmit_repeat;
         PairingRemove: PairingHandlers::remove / remove_repeat;
+        PairingSettle: PairingHandlers::settle / settle_repeat;
+        PairingWaiting: PairingHandlers::waiting;
         SessionEnd: SessionHandlers::end;
+        SessionList: SessionHandlers::list;
         SessionLock: SessionHandlers::lock;
+        SessionUnlock: SessionHandlers::unlock;
         SettingsGet: SettingsHandlers::get;
         SettingsUpdate: SettingsHandlers::update;
         ShareAudience: ShareHandlers::audience / audience_repeat;
@@ -433,14 +437,20 @@ struct Things {
     gone: String,
 }
 
+/// The id of a key no account lists.
+fn device(number: u64) -> String {
+    Digest::of(format!("a device {number}").as_bytes()).to_string()
+}
+
 /// The arguments of the operation `name`, about `of`.
 fn args(name: &str, of: &Things) -> Value {
     let number = of.number;
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        "athanor.get" | "key.list" | "session.end" | "settings.get" | "share.list"
-        | "system.answers" | "vault.intake" | "vault.list" => json!({}),
+        "athanor.get" | "key.list" | "pairing.waiting" | "session.end" | "session.list"
+        | "session.unlock" | "settings.get" | "share.list" | "system.answers" | "vault.intake"
+        | "vault.list" => json!({}),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
         "channel.update" => json!({ "channel": of.channel, "allow_once": true }),
@@ -453,8 +463,13 @@ fn args(name: &str, of: &Things) -> Value {
         "invitation.revoke" => json!({ "invitation": of.invitation }),
         "key.create" => json!({ "label": format!("Spare {number}"), "may": ["read"] }),
         "key.revoke" => json!({ "key": of.key }),
-        "pairing.readmit" | "pairing.remove" => json!({ "device": format!("device-{number}") }),
-        "session.lock" => json!({ "proof": format!("proof-{number}") }),
+        // A device is what its account's log lists, and a row of one that
+        // no log lists ends with the next reading of the account. So these
+        // name a device nobody has here: `tests/home/sessions.rs` has what
+        // each does with one that is there.
+        "pairing.readmit" | "pairing.remove" => json!({ "device": device(number) }),
+        "pairing.settle" => json!({ "device": device(number), "verdict": "refuse" }),
+        "session.lock" => json!({ "proof": { "of": number } }),
         "settings.update" => json!({ "revision": 0, "caps": { "pairs_per_person": 900 } }),
         "share.audience" => json!({ "share": of.share, "audience": { "person": of.mate } }),
         "share.create" => json!({ "subject": of.entry, "audience": { "everyone": {} } }),
@@ -854,10 +869,10 @@ impl Home {
 struct Signer(Account);
 
 impl Signer {
-    /// Has the account's device sign `card`, and settles it so.
+    /// Has the account's passkey sign `card`, and settles it so.
     async fn signs(&self, home: &Home, caller: &Caller, card: CardId) {
         let shown = home.card(caller, card).await;
-        let signed = self.0.device_signs(shown.signing.as_deref().unwrap());
+        let signed = self.0.passkey_signs(shown.signing.as_deref().unwrap());
         let args = json!({
             "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
         });
@@ -1344,6 +1359,15 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                     asked_of["x_unknown"] = json!(1);
                 }
                 let should = expected(rules, &decl, of, reads, who);
+                // Nobody is asked to sign for a device there is none of: what
+                // would wait for a signature is refused before one is asked.
+                let of_a_device = ["pairing.readmit", "pairing.remove"].contains(&&*decl.name);
+                let should = match should {
+                    Comes::Asked if of_a_device => {
+                        Comes::Refused(Class::NotFound, "device_not_found", Stage::Fresh)
+                    }
+                    should => should,
+                };
                 // Two kinds of cell are held to the tables by themselves:
                 // `a_device_is_asked_to_sign_as_a_session_is` and
                 // `a_session_that_is_over_is_told_so_before_anything_else`.
@@ -1469,7 +1493,7 @@ fn why_not(outcome: &Outcome) -> Option<(Class, String, Stage)> {
 
 /// The operations this home answers, as their catalog file declares each.
 fn each(home: &Home) -> Vec<&'static OpDecl> {
-    let (own, awaited) = (sanctum::ops::declare(Catalog::default()), awaited());
+    let own = sanctum::ops::declare(Catalog::default());
     let own: Vec<_> = own.operations().collect();
     for decl in &own {
         let bound = answered().iter().any(|it| it.name == decl.name);
@@ -1477,8 +1501,20 @@ fn each(home: &Home) -> Vec<&'static OpDecl> {
     }
     let catalog = home.sanctum.gate().catalog();
     assert!(own.iter().all(|it| catalog.operation(&it.name).is_some()));
+    // What is done with a device, or by one, takes a device whose key its
+    // account's log lists and what that key signs, and signing out ends the
+    // session every walk here calls in: `tests/home/sessions.rs` does each
+    // of these, signed for, repeated under its key and on a depleted home.
+    let elsewhere = [
+        "pairing.readmit",
+        "pairing.remove",
+        "pairing.settle",
+        "session.end",
+        "session.lock",
+        "session.unlock",
+    ];
     own.into_iter()
-        .filter(|it| !awaited.contains(it.name.as_str()))
+        .filter(|it| !elsewhere.contains(&it.name.as_str()))
         .collect()
 }
 

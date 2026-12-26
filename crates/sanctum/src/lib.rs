@@ -11,11 +11,6 @@
 #![forbid(unsafe_code)]
 // The table of statements is read one statement to a level.
 #![recursion_limit = "1024"]
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "a signature whose body is `todo!()` uses neither its arguments nor its fields"
-)]
 
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("sanctum's `testkit` feature is for tests: a release build must not enable it");
@@ -24,13 +19,13 @@ compile_error!("sanctum's `testkit` feature is for tests: a release build must n
 extern crate self as sanctum;
 
 pub mod authority;
-mod awaited;
 pub mod cards;
 mod channels;
 mod consumers;
 mod custody;
 mod deck;
 pub mod device;
+mod devices;
 mod door;
 mod entropy;
 mod events;
@@ -77,6 +72,7 @@ pub use custody::{
     PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
+pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Waits};
 pub use events::{
     ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged,
     StandingChange, StandingChanged,
@@ -139,6 +135,11 @@ struct Core {
     /// What ends with each session, and with each right to read.
     sessions: Arc<people::Sessions>,
     rights: Arc<live::Rights>,
+    /// The devices that are connected, what of an unlock waits, and what
+    /// the devices' certificates are signed with.
+    connections: Arc<devices::Connections>,
+    unlocking: devices::Unlocking,
+    installation: devices::Installation,
 }
 
 impl Core {
@@ -235,6 +236,9 @@ impl Sanctum {
             at_work: gate::AtWork::default(),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
+            connections: Arc::default(),
+            unlocking: devices::Unlocking::default(),
+            installation: devices::Installation::default(),
         });
         let gate = Gate::new(core.clone(), ports.handlers);
         Self {
@@ -264,6 +268,11 @@ impl Sanctum {
     /// The teller's one client.
     pub fn custody(&self) -> &Custody {
         &self.core.custody
+    }
+
+    /// A person's devices, for whoever has their channels.
+    pub fn devices(&self) -> Devices {
+        Devices::new(self.core.clone())
     }
 
     pub fn flow(&self) -> Flow {

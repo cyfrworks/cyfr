@@ -10,6 +10,15 @@
 //! is built with a consumer once every kind it hears has an owner that emits
 //! it.
 
+#![cfg_attr(
+    not(feature = "testkit"),
+    expect(
+        dead_code,
+        reason = "these two join the home's consumers with the first domain that owes one of the \
+                  records they wait for: no home is built with a consumer of what nobody emits"
+    )
+)]
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

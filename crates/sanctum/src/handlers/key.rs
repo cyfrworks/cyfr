@@ -19,9 +19,6 @@ use crate::rows::{ApiKeyRow, StandingRow, StandingState};
 use crate::standings::{ATHANOR_ARCHIVED, PAUSED, PERSON_DENIED, RESTORE};
 use crate::{Admitted, Sanctum};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// The most keys one listing says, and so the most a person has at once.
 const MAX_KEYS: usize = 256;
 /// How many random bytes a key's token is.

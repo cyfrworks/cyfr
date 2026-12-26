@@ -21,20 +21,3 @@ mod vault;
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
 pub(crate) use vault::shown_too;
-
-/// The operations of each family that this home does not answer.
-pub(crate) const AWAITED: &[&[&str]] = &[
-    athanor::AWAITED,
-    channel::AWAITED,
-    decision::AWAITED,
-    door::AWAITED,
-    invitation::AWAITED,
-    key::AWAITED,
-    pairing::AWAITED,
-    session::AWAITED,
-    settings::AWAITED,
-    share::AWAITED,
-    shared_thread::AWAITED,
-    system::AWAITED,
-    vault::AWAITED,
-];

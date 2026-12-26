@@ -25,9 +25,6 @@ use crate::tables::{Rows, RowsMut};
 use crate::vault::VAULT;
 use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// Nothing of the caller's by that id is suspended: there is no such thing,
 /// it is another's, or it is in use or ended. Each is refused alike.
 const NOT_SUSPENDED: Refusal = Refusal::new(

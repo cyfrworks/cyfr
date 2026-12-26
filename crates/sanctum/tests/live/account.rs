@@ -246,7 +246,9 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
         let allowed = home.attaches(number, &bound.destination).await;
         let allowed = vault.renewed(allowed, &at).await.unwrap();
         let request = request("http", address.port(), address, "{}");
-        let mut sent = home.sanctum.custody().send(allowed, request).await.unwrap();
+        let mut sent = sanctum::testing::custody::sends(home.sanctum.custody(), allowed, request)
+            .await
+            .unwrap();
         read(&mut sent.body).await
     };
     assert_eq!(sends(1).await, "you sent [REDACTED].");

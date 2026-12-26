@@ -12,12 +12,12 @@ use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelRevoke, ChannelUpdate, DecisionList, DoorAllow, DoorDemote,
     DoorDeny, DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke,
-    KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingReadmit, PairingRemove, SessionEnd,
-    SessionLock, SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate,
-    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList,
-    VaultRevoke, VaultUpdate,
+    KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingReadmit, PairingRemove, PairingSettle,
+    PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock, SettingsGet,
+    SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList, ShareRevoke,
+    SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
+    SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -244,8 +244,12 @@ async fn every_operation(
         KeyRevoke: json!({ "key": standing }),
         PairingReadmit: json!({ "device": "a" }),
         PairingRemove: json!({ "device": "a" }),
+        PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
+        PairingWaiting: json!({}),
         SessionEnd: json!({}),
-        SessionLock: json!({ "proof": "a" }),
+        SessionList: json!({}),
+        SessionLock: json!({ "proof": {} }),
+        SessionUnlock: json!({}),
         SettingsGet: json!({}),
         SettingsUpdate: json!({ "caps": {}, "revision": 0 }),
         ShareAudience: json!({ "share": share, "audience": { "person": person } }),

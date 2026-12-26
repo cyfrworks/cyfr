@@ -11,7 +11,7 @@ use prima::teller::CredentialKind;
 use prima::{AthanorId, Class, PersonId, Reason, Refusal, ShareId, SharedThreadId};
 
 use crate::Core;
-use crate::frames::FRAMES;
+use crate::frames;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
 use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, Subject, ThreadState};
@@ -425,24 +425,8 @@ pub(crate) fn share_with(
 ) -> Result<(), Refusal> {
     share.audience = audience;
     rows.set_share(&share)?;
-    close(rows, share.id, |person| Ok(!has(rows, audience, person)?))?;
+    frames::end_of_share(rows, share.id, |person| Ok(!has(rows, audience, person)?))?;
     rows.signal(SHARES);
-    Ok(())
-}
-
-/// Ends the frames open on `share` of those whom it `ends` for.
-fn close(
-    rows: &RowsMut<'_, '_>,
-    share: ShareId,
-    ends: impl Fn(PersonId) -> Result<bool, Refusal>,
-) -> Result<(), Refusal> {
-    for mut frame in rows.frames_by(share)? {
-        if ends(frame.person)? {
-            frame.open = false;
-            rows.set_frame(&frame)?;
-            rows.signal(FRAMES);
-        }
-    }
     Ok(())
 }
 
@@ -451,7 +435,7 @@ fn close(
 pub(crate) fn end(rows: &RowsMut<'_, '_>, mut share: ShareRow) -> Result<(), Refusal> {
     share.live = false;
     rows.set_share(&share)?;
-    close(rows, share.id, |_| Ok(true))?;
+    frames::end_of_share(rows, share.id, |_| Ok(true))?;
     rows.drop_answers_by_share(share.id)?;
     rows.signal(SHARES);
     Ok(())
@@ -752,7 +736,7 @@ mod tests {
     async fn that_a_share_ended_is_told() {
         let sanctum = home().await;
         let store = &sanctum.core.store;
-        let (shares, frames) = (store.signal(SHARES), store.signal(FRAMES));
+        let (shares, frames) = (store.signal(SHARES), store.signal(frames::FRAMES));
         let before = (*shares.borrow(), *frames.borrow());
         let _ = after(&sanctum, |core, tx| {
             revoke_all(core, tx, athanor_of(person(1)))

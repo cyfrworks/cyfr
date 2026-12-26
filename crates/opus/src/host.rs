@@ -970,6 +970,7 @@ impl Opus {
             let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
             let timeout_ms = timeout.unwrap_or(30_000);
             let attach = Attach {
+                line: digest,
                 head: RequestHead {
                     method: request.method,
                     url: url.form(),
@@ -977,6 +978,7 @@ impl Opus {
                 },
                 address: SocketAddr::new(address, url.port),
                 placement,
+                field: None,
                 limits: SendLimits {
                     request_bytes: limits.max_request_size,
                     response_bytes: limits.max_response_size,

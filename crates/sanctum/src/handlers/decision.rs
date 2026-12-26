@@ -11,9 +11,6 @@ use crate::ops::{DecisionHandlers, DecisionList, DecisionListAnswer};
 use crate::rows::DecisionRow;
 use crate::{Admitted, Sanctum};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// How many decisions a page holds where its caller names no number.
 const PAGE: u64 = 50;
 

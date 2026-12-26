@@ -17,8 +17,6 @@ pub enum FrameEnd {
     Seat(SharedThreadId, PersonId),
     Thread(SharedThreadId),
     Share(ShareId),
-    /// An entry of this person's, at one version or at all of them.
-    Entry(PersonId, EntryRef),
     Person(PersonId),
 }
 
@@ -170,15 +168,17 @@ pub async fn frames_end(sanctum: &Sanctum, what: FrameEnd) {
     let ended = sanctum.core.store.write(Lane::Control, move |tx| {
         let rows = core.rows_mut(tx);
         match what {
-            FrameEnd::Seat(thread, person) => frames::end_of_seat(&rows, thread, person),
-            FrameEnd::Thread(thread) => frames::end_of_thread(&rows, thread),
-            FrameEnd::Share(share) => frames::end_of_share(&rows, share),
-            FrameEnd::Entry(owner, entry) => match rows.athanor_of(owner)? {
-                Some(athanor) => frames::end_of_entry(&rows, athanor.id, &entry),
-                None => Ok(()),
-            },
-            FrameEnd::Person(person) => frames::end_of_person(&rows, person),
+            FrameEnd::Seat(thread, person) => frames::end_of_seat(&rows, thread, person)?,
+            // Whoever closes a thread takes each seat away.
+            FrameEnd::Thread(thread) => {
+                for seat in rows.seats(thread)? {
+                    frames::end_of_seat(&rows, thread, seat.person)?;
+                }
+            }
+            FrameEnd::Share(share) => frames::end_of_share(&rows, share, |_| Ok(true))?,
+            FrameEnd::Person(person) => frames::end_of_person(&rows, person)?,
         }
+        Ok::<_, Refusal>(())
     });
     ended.await.expect("the frames' rows are written");
 }

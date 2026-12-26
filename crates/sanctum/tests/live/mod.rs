@@ -430,6 +430,7 @@ where
 
 fn request(scheme: &str, port: u16, address: SocketAddr, body: &str) -> Attach {
     Attach {
+        line: prima::digest::Digest::of(b"the leave says which"),
         head: RequestHead {
             method: Method::Post,
             url: format!("{scheme}://{UPSTREAM}:{port}/v1/chat"),
@@ -440,6 +441,7 @@ fn request(scheme: &str, port: u16, address: SocketAddr, body: &str) -> Attach {
             name: "authorization".to_owned(),
             template: Template::parse("Bearer {}").unwrap(),
         },
+        field: None,
         limits: SendLimits {
             request_bytes: 1024,
             response_bytes: 1024,
@@ -471,7 +473,7 @@ async fn a_request_goes_out_over_tls_with_its_credential_and_comes_back_without(
     let custody = rig.custody();
     let send = async |attach: Attach| {
         let allowed = jobs::allowed(OPENING, &held);
-        custody.send(allowed, attach).await
+        jobs::sends(&custody, allowed, attach).await
     };
     let to = |address| request("https", https.destination.port, address, "{}");
 

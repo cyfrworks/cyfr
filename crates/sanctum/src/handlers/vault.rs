@@ -28,9 +28,6 @@ use crate::tables::{Rows, RowsMut};
 use crate::vault::{self, NO_ENTRY, NOT_YOURS, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// How many credentials one page holds.
 const PAGE: usize = 32;
 

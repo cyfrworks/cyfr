@@ -166,6 +166,7 @@ pub(crate) fn own<'x>(
     let basis = Basis {
         found,
         session: Some(session),
+        device: None,
         execution: None,
     };
     if let FrameBinding::Shared(thread) = row.binding {
@@ -265,35 +266,21 @@ pub(crate) fn end_of_seat(
     Ok(())
 }
 
-/// Ends the same of everyone who sits in `thread`, in the commit that closes
-/// it. Whoever closes one and takes the seats away with it calls this first.
-pub(crate) fn end_of_thread(rows: &RowsMut<'_, '_>, thread: SharedThreadId) -> Kept<()> {
-    for seat in rows.seats(thread)? {
-        end_of_seat(rows, thread, seat.person)?;
-    }
-    Ok(())
-}
-
-/// Ends every visit by `share`, in the commit that revokes it or gives it
-/// another audience. Whoever is still of that audience opens it again.
-pub(crate) fn end_of_share(rows: &RowsMut<'_, '_>, share: ShareId) -> Kept<()> {
-    let Some(row) = rows.share(share)? else {
-        return Ok(());
-    };
-    let visits = rows.frames_in(row.athanor)?.into_iter();
-    end(rows, visits.filter(|frame| frame.share == Some(share)))
-}
-
-/// Ends every frame of `entry` in `athanor`, whoever opened it, in the
-/// commit that replaces or removes the entry: of that version, or of every
-/// one when it names none.
-pub(crate) fn end_of_entry(
+/// Ends the visits by `share` of those whom it `ends` for, in the commit
+/// that revokes it or gives it another audience. Whoever is still of that
+/// audience keeps theirs.
+pub(crate) fn end_of_share(
     rows: &RowsMut<'_, '_>,
-    athanor: AthanorId,
-    entry: &EntryRef,
-) -> Kept<()> {
-    let open = rows.frames_in(athanor)?.into_iter();
-    end(rows, open.filter(|frame| names(entry, &frame.entry)))
+    share: ShareId,
+    ends: impl Fn(PersonId) -> Result<bool, Refusal>,
+) -> Result<(), Refusal> {
+    let mut ending = Vec::new();
+    for frame in rows.frames_by(share)? {
+        if ends(frame.person)? {
+            ending.push(frame);
+        }
+    }
+    Ok(end(rows, ending)?)
 }
 
 /// Ends the frames of `entry` in `athanor` that show one of `manifests`.
@@ -535,6 +522,7 @@ impl Frames {
             person,
             ingress,
             session: Some(session.clone()),
+            device: None,
             frame: Some(frame),
         }))
     }

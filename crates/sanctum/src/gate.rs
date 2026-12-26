@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{
@@ -26,6 +26,7 @@ use serde_json::value::RawValue;
 
 use crate::Core;
 use crate::cards::{Arguments, Confirmed};
+use crate::devices::Connection;
 use crate::ports::{Dispatch, Handlers, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room::room;
@@ -57,6 +58,8 @@ pub struct PersonCaller {
     pub(crate) ingress: Ingress,
     /// None for a device's own call.
     pub(crate) session: Option<Session>,
+    /// The device that calls over a connection of its own.
+    pub(crate) device: Option<Connection>,
     /// The frame whose message this is. Its caller is held to what that
     /// frame may do, whatever the call says of itself.
     pub(crate) frame: Option<FrameId>,
@@ -75,6 +78,11 @@ impl PersonCaller {
     /// and what the frames it opens end with.
     pub fn session(&self) -> Option<&Session> {
         self.session.as_ref()
+    }
+
+    /// The device that calls, for one that does.
+    pub fn device(&self) -> Option<&Connection> {
+        self.device.as_ref()
     }
 
     /// The frame the caller is one of, for a frame's own message.
@@ -97,9 +105,11 @@ pub struct Session {
     pub(crate) going: Arc<Going>,
 }
 
-/// How long one session goes on: the same for everyone who holds it.
+/// How long one session, or one connection of a device, goes on: the same
+/// for everyone who holds it.
 pub(crate) struct Going {
-    pub(crate) expires_at: WallTime,
+    /// When it ends by itself, in Unix milliseconds.
+    pub(crate) until: AtomicU64,
     pub(crate) over: Canceller,
     pub(crate) revoked: Token,
 }
@@ -108,17 +118,27 @@ impl Going {
     pub(crate) fn until(expires_at: WallTime) -> Self {
         let (over, revoked) = Token::new();
         Self {
-            expires_at,
+            until: AtomicU64::new(expires_at.0),
             over,
             revoked,
         }
+    }
+
+    pub(crate) fn expires_at(&self) -> WallTime {
+        WallTime(self.until.load(Ordering::SeqCst))
+    }
+
+    /// Has it go on until `later`, if it would have ended before. One that
+    /// is over stays over.
+    pub(crate) fn extend(&self, later: WallTime) {
+        self.until.fetch_max(later.0, Ordering::SeqCst);
     }
 
     /// Whether it is over at `now`. One that is found past its time is over
     /// for good, for everyone who holds it, though the clock be set back.
     /// Whoever has a session and a clock asks this, and compares neither.
     pub(crate) fn is_over(&self, now: WallTime) -> bool {
-        if now >= self.expires_at {
+        if now >= self.expires_at() {
             self.over.cancel();
         }
         self.revoked.is_cancelled()
@@ -130,8 +150,10 @@ impl Session {
         self.id
     }
 
+    /// When it ends by itself. One that a device unlocked goes on for as
+    /// long as the device is seen to stand, so this moves while it is held.
     pub fn expires_at(&self) -> WallTime {
-        self.going.expires_at
+        self.going.expires_at()
     }
 
     /// Cancelled once the session has ended before its time: its person
@@ -256,6 +278,14 @@ impl Caller {
     pub fn session(&self) -> Option<&Session> {
         match self {
             Self::Person(caller) => caller.session(),
+            Self::Anonymous(_) | Self::Standing(_) | Self::Run(_) | Self::Turn(_) => None,
+        }
+    }
+
+    /// The device that calls over its own connection, for one that does.
+    pub fn device(&self) -> Option<&Connection> {
+        match self {
+            Self::Person(caller) => caller.device(),
             Self::Anonymous(_) | Self::Standing(_) | Self::Run(_) | Self::Turn(_) => None,
         }
     }
@@ -502,7 +532,7 @@ pub(crate) struct Found {
 
 /// What was decided of a call, for its record.
 pub(crate) enum Decided<'a> {
-    Admitted(&'a Found),
+    Admitted,
     Refused(&'a GateRejection),
 }
 
@@ -642,13 +672,23 @@ impl Footing {
 }
 
 /// What a right to a person's rows stands on: the rows that were found, the
-/// session it was asked for in and the attempt or the step that asked. All
-/// of it is held to what is so in every transaction that uses the right.
+/// session or the device's connection it was asked for in and the attempt or
+/// the step that asked. All of it is held to what is so in every transaction
+/// that uses the right.
 #[derive(Clone)]
 pub(crate) struct Basis {
     pub(crate) found: Found,
     pub(crate) session: Option<Session>,
+    pub(crate) device: Option<Connection>,
     pub(crate) execution: Option<Execution>,
+}
+
+impl Basis {
+    /// How long what it was asked for in goes on.
+    fn going(&self) -> Option<&Arc<Going>> {
+        let device = self.device.as_ref().map(|it| &it.going);
+        self.session.as_ref().map(|it| &it.going).or(device)
+    }
 }
 
 /// What an admitted call stands on.
@@ -698,11 +738,6 @@ use crate::vault::Keeping;
 pub(crate) trait Judge:
     Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Counting + Send + Sync
 {
-    /// Known: whether the home answers the operation of this name, which
-    /// its catalog has. One it keeps no rows for is not offered, and nobody
-    /// is asked to sign for it.
-    fn answers(&self, name: &OpName) -> bool;
-
     /// Who, whose, where and may, as `tx` has them. The Gate holds what is
     /// found to the caller's session and to the fence of its attempt or step
     /// on that same snapshot, and asks there whether the home has room.
@@ -803,15 +838,14 @@ pub(crate) trait Judge:
 
 impl Core {
     /// The person's own athanor, if all the right stands on is so in `tx`:
-    /// the session goes on, the rows it was found by are the same, and the
+    /// the session or the connection goes on, the rows it was found by are the same, and the
     /// attempt or the step is the one its owner holds open.
     pub(crate) fn enter<'x>(
         &self,
         tx: &impl Tx<'x>,
         basis: &Basis,
     ) -> Result<AthanorGrant<'x>, Refusal> {
-        let over = |session: &Session| session.is_over(tx.now());
-        if basis.session.as_ref().is_some_and(over) {
+        if basis.going().is_some_and(|it| it.is_over(tx.now())) {
             return Err(ENDED);
         }
         let found = &basis.found;
@@ -850,6 +884,7 @@ impl Core {
         let basis = Basis {
             found,
             session: caller.session().cloned(),
+            device: caller.device().cloned(),
             execution: caller.execution(),
         };
         self.enter(tx, &basis).map(drop)?;
@@ -870,6 +905,7 @@ impl Core {
         Ok(Basis {
             found,
             session: None,
+            device: None,
             execution: Some(claim),
         })
     }
@@ -998,9 +1034,7 @@ impl Gate {
         let decided = self.decide::<O>(&mut met, &raw).await;
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
         let judge = &self.core.judge;
-        let recorded = judge
-            .record(&self.core, &met, Decided::Admitted(&basis.found))
-            .await?;
+        let recorded = judge.record(&self.core, &met, Decided::Admitted).await?;
         let key = met.idem.clone().map(|key| CallKey {
             person: basis.found.person,
             key,
@@ -1039,8 +1073,7 @@ impl Gate {
         met: &mut Met,
         raw: &RawCall,
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
-        let answered = self.catalog.holds::<O>() && self.core.judge.answers(&O::NAME);
-        known(answered, O::DECL.planes, &met.caller)?;
+        known(self.catalog.holds::<O>(), O::DECL.planes, &met.caller)?;
         if raw
             .idem
             .as_ref()
@@ -1138,16 +1171,16 @@ impl Gate {
             self.refuse_recorded(&met, decided).await.map_err(refusal)?;
         let judge = &self.core.judge;
         judge
-            .record(&self.core, &met, Decided::Admitted(&basis.found))
+            .record(&self.core, &met, Decided::Admitted)
             .await
             .map_err(refusal)?;
-        let session = basis.session.as_ref();
+        let going = basis.going();
         let ends = Ends {
-            // Signing out ends what was opened in that session, as losing the
-            // right does.
-            revoked: session.map_or(revoked.clone(), |it| revoked.or(it.revoked())),
-            at: session.map(Session::expires_at),
-            session: session.map(|it| (it.clone(), self.core.store.clone())),
+            // Signing out ends what was opened in that session, and so does
+            // the end of a device's connection, as losing the right does.
+            revoked: going.map_or(revoked.clone(), |it| revoked.or(&it.revoked)),
+            at: going.map(|it| it.expires_at()),
+            going: going.map(|it| (it.clone(), self.core.store.clone())),
         };
         Ok(Grant {
             subject,
@@ -1294,6 +1327,11 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.session.as_ref()
     }
 
+    /// The device that called over its own connection, for one that did.
+    pub(crate) fn device(&self) -> Option<&Connection> {
+        self.admission.basis.device.as_ref()
+    }
+
     /// The caller's own key for this call, if it has one. Its owner writes
     /// it beside what the call did, in the same transaction, and finds the
     /// answer by it when the call is repeated (`Repeat`).
@@ -1404,17 +1442,18 @@ pub fn unrepeatable<O: Operation>(
 pub struct Ends {
     /// Cancelled once the right is gone or its session has ended early.
     pub revoked: Token,
-    /// When its session ends by itself. None for one that has no session.
+    /// When its session or its device's connection ends by itself, as it
+    /// stood when this was opened. None for one that has neither.
     pub at: Option<WallTime>,
-    /// That session, and the home whose time it goes by.
-    session: Option<(Session, Store)>,
+    /// How long that goes on, and the home whose time it goes by.
+    going: Option<(Arc<Going>, Store)>,
 }
 
 impl Ends {
     /// Whether either has come.
     pub(crate) fn have_come(&self) -> bool {
-        let session = self.session.as_ref();
-        self.revoked.is_cancelled() || session.is_some_and(|(it, clock)| it.is_over(clock.now()))
+        let going = self.going.as_ref();
+        self.revoked.is_cancelled() || going.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }
 }
 

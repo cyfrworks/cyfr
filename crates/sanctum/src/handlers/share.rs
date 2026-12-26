@@ -21,9 +21,6 @@ use crate::shares::{self, NOT_SHARED};
 use crate::tables::Rows;
 use crate::{Admitted, Core, Repeat, Sanctum, entropy};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// How many shares one page holds, those a person made and those others
 /// made together.
 const PAGE: usize = 100;

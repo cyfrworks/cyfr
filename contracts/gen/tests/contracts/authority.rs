@@ -204,15 +204,15 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
             held.insert(stream.name.clone());
         }
     }
-    // What the tables name outright is in the catalog, but for the two a
-    // device's own calls are to have: no other name is one of no family.
+    // What the tables name outright is in the catalog: no name is one of no
+    // family.
     let streams = words(&kernels["streams"]);
     let named = named.iter().chain(&streams);
     let awaited: Vec<&str> = named
         .filter(|name| !held.contains(**name))
         .copied()
         .collect();
-    assert_eq!(awaited, ["pairing.settle", "session.unlock"]);
+    assert!(awaited.is_empty(), "{awaited:?}");
     // Whatever lets someone in, or says a secret once, is of a family the
     // tables keep to the kernel by its verb.
     let families = &kernels["admitting"]["families"];

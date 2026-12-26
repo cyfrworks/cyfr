@@ -7,6 +7,8 @@
 
 use prima::Actor;
 use prima::chat::Platform;
+use prima::identity::State;
+use prima::json;
 use prima::op::Effect;
 
 use super::*;
@@ -14,12 +16,6 @@ use crate::authority::StandingKind;
 use crate::rows::{
     ApiKeyRow, AthanorRow, CardState, ChannelRow, PendingCode, PersonRow, StandingRow,
 };
-
-/// The operations the catalog declares for this home and it does not answer.
-pub fn awaited() -> BTreeSet<&'static str> {
-    let families = crate::handlers::AWAITED.iter().copied().flatten();
-    families.copied().collect()
-}
 
 /// One decision of a home's own Gate, with everything its row says of the
 /// call.
@@ -88,6 +84,20 @@ pub async fn card_state(sanctum: &Sanctum, card: CardId) -> &'static str {
     }
 }
 
+/// What a home has read of an account, for a row nobody signs in by: a log
+/// that is one, and of nobody here.
+fn a_log() -> String {
+    static READ: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let read = || {
+        let entries = alice().log;
+        let entries: Vec<_> = entries.iter().map(|it| json::read(it.as_bytes())).collect();
+        let entries: Result<Vec<_>, _> = entries.into_iter().collect();
+        let state = State::walk(&entries.expect("a log is JSON"), &crate::people::Curves);
+        json::write(&state.expect("the log is whole").to_json())
+    };
+    READ.get_or_init(read).clone()
+}
+
 /// Someone the home lets in, of the account it answers: one the door knows
 /// by its name, though nobody signs in with it. Each `number` is another
 /// person.
@@ -104,7 +114,7 @@ pub async fn lodger(sanctum: &Sanctum, number: u64, administrator: bool) -> (Per
             administrator,
             admitted: true,
             rev: 1,
-            log: "[]".to_owned(),
+            log: a_log(),
             read_at: tx.now().0,
         })?;
         rows.add_athanor(&AthanorRow {

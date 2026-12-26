@@ -10,6 +10,8 @@
 
 #[path = "sanctum/authority.rs"]
 mod authority;
+#[path = "sanctum/devices.rs"]
+mod devices;
 #[path = "sanctum/rates.rs"]
 mod rates;
 #[path = "sanctum/rights.rs"]
@@ -648,6 +650,7 @@ fn to_example() -> Destination {
 fn request() -> Attach {
     let template = Template::parse("Bearer {}").unwrap();
     Attach {
+        line: Digest::of(b"the leave says which"),
         head: RequestHead {
             method: Method::Post,
             url: "https://api.example.com/v1/chat".to_owned(),
@@ -658,6 +661,7 @@ fn request() -> Attach {
             name: "authorization".to_owned(),
             template,
         },
+        field: None,
         limits: SendLimits {
             request_bytes: 1,
             response_bytes: 64,
@@ -720,26 +724,23 @@ async fn an_allowed_line_sends_its_credential_once() {
     }
     let mut allowed = allowed.into_iter();
 
-    let mut sent = sanctum
-        .custody()
-        .send(allowed.next().unwrap(), request())
-        .await
-        .unwrap();
+    let mut sent =
+        sanctum::testing::custody::sends(sanctum.custody(), allowed.next().unwrap(), request())
+            .await
+            .unwrap();
     assert_eq!(sent.status, 200);
     assert_eq!(sent.body.next().await, Some(Ok(b"one".to_vec())));
     assert_eq!(sent.body.next().await, Some(Ok(b"two".to_vec())));
     assert_eq!(sent.body.next().await, None);
 
-    let refused = sanctum
-        .custody()
-        .send(allowed.next().unwrap(), request())
-        .await;
+    let refused =
+        sanctum::testing::custody::sends(sanctum.custody(), allowed.next().unwrap(), request())
+            .await;
     assert_eq!(refused.map(drop).unwrap_err().class, Class::Forbidden);
     // Past its script the teller is one that is not there.
-    let unscripted = sanctum
-        .custody()
-        .send(allowed.next().unwrap(), request())
-        .await;
+    let unscripted =
+        sanctum::testing::custody::sends(sanctum.custody(), allowed.next().unwrap(), request())
+            .await;
     assert_eq!(unscripted.map(drop).unwrap_err().class, Class::Unavailable);
 
     let asked = fake.asked();
@@ -777,7 +778,11 @@ async fn a_line_without_a_credential_attaches_none() {
     let Some(Checked::Allowed(allowed)) = checked.pop() else {
         panic!("not allowed")
     };
-    assert!(sanctum.custody().send(allowed, request()).await.is_err());
+    assert!(
+        sanctum::testing::custody::sends(sanctum.custody(), allowed, request())
+            .await
+            .is_err()
+    );
     assert!(fake.asked().is_empty());
 }
 

@@ -472,6 +472,7 @@ pub fn by_device(person: PersonId) -> Caller {
         person,
         ingress: Ingress::Loopback,
         session: None,
+        device: None,
         frame: None,
     };
     caller.into()

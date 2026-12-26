@@ -4,8 +4,8 @@
 //! Who may come into the home, and who is in it.
 
 use arca::Lane;
+use prima::Refusal;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal};
 
 use crate::door::{administers, administrator, allow, deny};
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
@@ -17,17 +17,8 @@ use crate::rows::{AthanorState, Door};
 use crate::tables::Rows;
 use crate::{Admitted, Repeat, Sanctum};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// The most of anything one page of the door lists.
 const PAGE: usize = 100;
-
-const NO_ATHANOR: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("person_without_athanor"),
-    "Something went wrong.",
-);
 
 /// One page of `listed`, which holds one more than a page when another
 /// follows, and whether one does.

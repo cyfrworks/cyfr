@@ -14,9 +14,6 @@ use crate::ops::{AthanorErase, AthanorEraseAnswer, AthanorGet, AthanorGetAnswer,
 use crate::rows::AthanorState;
 use crate::{Admitted, Repeat, Sanctum};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 const NO_ATHANOR: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("person_without_athanor"),

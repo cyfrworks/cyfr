@@ -61,6 +61,7 @@ mod account;
 mod cards;
 mod conformance;
 mod consumers;
+mod devices;
 mod flow;
 mod frames;
 mod rates;
@@ -82,7 +83,9 @@ pub use cards::{
     Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
     lets_in, makes, renews, revokes,
 };
-pub use conformance::{CODE, Decision, Made, awaited, card_state, decisions, lodger, stands};
+pub use conformance::{CODE, Decision, Made, card_state, decisions, lodger, stands};
+pub use devices::connected;
+
 pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
 pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
 pub use rates::unhurried;
@@ -161,6 +164,7 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
         person,
         ingress: Ingress::Loopback,
         session: Some(session),
+        device: None,
         frame: None,
     };
     (caller, canceller)
@@ -463,7 +467,7 @@ impl Decisions {
         };
         let written = match decided {
             Decided::Refused(why) => Err(why.refusal().clone()),
-            Decided::Admitted(_) => {
+            Decided::Admitted => {
                 let of_its_key =
                     |it: &Row| it.admitted && it.person == row.person && it.idem == row.idem;
                 let earlier = rows.iter().position(of_its_key).filter(|_| met.once);
@@ -495,8 +499,8 @@ impl Decisions {
             // Whoever refused it says so. This wrote it down.
             (Decided::Refused(_), _) => Ok(Recorded::First(None)),
             // At work before anyone else can read the row.
-            (Decided::Admitted(_), Ok(())) => Ok(Recorded::First(Some(core.at_work.begin(record)))),
-            (Decided::Admitted(_), Err(why)) => Err(why.into()),
+            (Decided::Admitted, Ok(())) => Ok(Recorded::First(Some(core.at_work.begin(record)))),
+            (Decided::Admitted, Err(why)) => Err(why.into()),
         }
     }
 
@@ -570,10 +574,6 @@ const NOT_SIGNED: Refusal = Refusal::new(
 );
 
 impl Judge for Allow {
-    fn answers(&self, _name: &prima::OpName) -> bool {
-        true
-    }
-
     fn admit(
         &self,
         _core: &Core,
@@ -743,10 +743,6 @@ struct Refuse {
 }
 
 impl Judge for Refuse {
-    fn answers(&self, _name: &prima::OpName) -> bool {
-        true
-    }
-
     fn admit(
         &self,
         _core: &Core,
@@ -1456,6 +1452,21 @@ pub mod custody {
             })),
             disclosure: None,
         }
+    }
+
+    /// Sends `request` under `allowed`, as the one request that leave was
+    /// given for.
+    pub fn sends(
+        custody: &Custody,
+        allowed: Allowed,
+        request: crate::Attach,
+    ) -> impl std::future::Future<Output = Result<crate::Attached, Refusal>> + use<> {
+        let custody = custody.clone();
+        let request = crate::Attach {
+            line: allowed.line(),
+            ..request
+        };
+        async move { custody.send(allowed, request).await }
     }
 
     /// Leave to show `reader` one `field` of `held`, as a card would give

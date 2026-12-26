@@ -16,9 +16,6 @@ use crate::ops::{
 use crate::shared_threads::Manner;
 use crate::{Admitted, Repeat, Sanctum};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 /// How many people a page names.
 const PAGE: usize = 100;
 

@@ -15,9 +15,6 @@ use crate::ops::{
 };
 use crate::{Admitted, Sanctum, ops};
 
-/// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &[];
-
 impl ChannelHandlers for Sanctum {
     fn pair(
         &self,

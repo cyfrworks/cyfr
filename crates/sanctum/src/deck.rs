@@ -38,6 +38,7 @@ use crate::people::RETURN_PATH;
 use crate::rows::{
     AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, StandingState,
 };
+use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
 
@@ -142,11 +143,6 @@ const NO_ANSWER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("answer_not_found"),
     "There is no such standing answer.",
-);
-const NOT_ASKED: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("line_not_asked_here"),
-    "This CYFR cannot ask about that yet.",
 );
 const UNSHOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -544,7 +540,7 @@ pub(crate) fn item(
         }
     };
     let link = if waiting {
-        link(core, rows, now, row, surface, &may)?
+        link(core, rows, now, row, &may)?
     } else {
         None
     };
@@ -582,17 +578,16 @@ fn sentence_of_line(row: &CardRow) -> Option<&'static str> {
     }
 }
 
-/// Where its person answers `row` with what `surface` may not: the home's
-/// own page, at the address a confirmation is signed at, and for any other
-/// card at the one its person last signed in at and still may use. None
-/// where the surface may give every verdict there is now, and where its
-/// person is signed in nowhere.
+/// Where its person answers `row` with what the surface it is shown on `may`
+/// not: the home's own page, at the address a confirmation is signed at,
+/// and for any other card at the one its person last signed in at and still
+/// may use. None where the surface may give every verdict there is now, and
+/// where its person is signed in nowhere.
 fn link(
     core: &Core,
     rows: &Rows<'_, '_>,
     now: u64,
     row: &CardRow,
-    surface: Surface,
     may: &[Verdict],
 ) -> Result<Option<String>, Refusal> {
     let kernels = verdicts(core, row, Surface::KERNEL);
@@ -671,6 +666,7 @@ pub(crate) fn fresh(
     }
     // Nobody is asked, or asked again, for what cannot be done.
     let broadening = broadening(&rows, now, found, decl, asked)?;
+    let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let row = current(&rows, row, now).map_err(read)?;
@@ -685,6 +681,7 @@ pub(crate) fn fresh(
     let athanor = athanor.ok_or(NO_SESSION)?;
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
+    also.extend(naming);
     let shown =
         preview(home.clone(), athanor.name, decl, asked, also).map_err(|why| unshowable(&why))?;
     if !shows(&confirmation_facts(&shown)) {
@@ -959,10 +956,17 @@ fn named(
     line: &Line,
 ) -> Result<Vec<Way>, Stop> {
     let one = |line, about| Ok(vec![Way::of(line, about)]);
-    // Every credential the person may be offered, whether or not it fits.
-    let offers = || -> Kept<Vec<Offer>> {
+    // Every credential the person may be offered, whether or not it fits:
+    // their own, and those others share with them now.
+    let offers = || -> Result<Vec<Offer>, Refusal> {
         let own = rows.entries(found.athanor)?.into_iter();
-        Ok(own.map(|entry| Offer { entry, share: None }).collect())
+        let mut offers: Vec<_> = own.map(|entry| Offer { entry, share: None }).collect();
+        let shared = core.judge.offered(rows, found.person)?.into_iter();
+        offers.extend(shared.map(|(share, entry)| Offer {
+            entry,
+            share: Some(share.id),
+        }));
+        Ok(offers)
     };
     match &line.kind {
         // What this home asks no card about yet is refused, and the call
@@ -1084,6 +1088,7 @@ fn named(
             let basis = Basis {
                 found: *found,
                 session: None,
+                device: None,
                 execution: None,
             };
             let grant = core.enter(tx, &basis)?;
@@ -1352,6 +1357,11 @@ fn allow(
             let recorded = Disclosure::recorded(rows, held, field.clone(), to.clone(), now)?;
             allowed.disclosure = Some(Box::new(recorded));
         } else {
+            // What another shares is used as often as its owner lets it be,
+            // and each use is counted in the commit that allows it.
+            if let (Some(share), Some(person)) = (offer.share, line.by.person()) {
+                core.judge.count(rows, share, person, shares::day(now))?;
+            }
             return attaching(core, rows, line.digest, &offer.entry);
         }
     }

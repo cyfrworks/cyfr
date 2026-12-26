@@ -3,7 +3,7 @@
 
 //! `device_unlock.json`'s exchange.
 
-use prima::json::{Value, object};
+use prima::json::{self, Value, object};
 use prima::testkit::{cases, integer, text, vectors};
 
 use super::{Json, value};
@@ -12,8 +12,9 @@ use crate::device::proof::{LIFETIME_MS, Proof};
 use crate::device::unlock::{
     COMPLETE_FORM, COMPLETE_PATH, Contradictory, LOCK, REFRESH_INTERVAL_MS, SESSION_LIFETIME_MS,
     Storage, TICKET_BYTES, TICKET_LIFETIME_MS, Ticket, UNLOCK, Unlock, Unredeemed, challenged,
-    locked, read_lock,
+    read_lock,
 };
+use crate::ops::{SessionLockAnswer, SessionUnlockAnswer};
 
 /// The names of an object's members, as the vector lists them.
 fn names(value: &Value) -> Json {
@@ -91,6 +92,14 @@ fn an_unlock_is_a_challenge_a_proof_and_a_ticket() {
     let answer = challenged(unlock.challenge());
     assert_eq!(names(&answer), begin["result"]);
     assert_eq!(answer.get("challenge"), Some(&unlock.challenge().to_json()));
+    // The catalog's own answer is that very document. Its sessions are named
+    // by whole ids, which the vector's is not.
+    let ours = "ses_01a09fee-045b-770b-b745-a62792bb8798";
+    let whole = json::write(&answer).replace("ses_001", ours);
+    let read: SessionUnlockAnswer = serde_json::from_str(&whole).unwrap();
+    assert!(matches!(&read, SessionUnlockAnswer::Challenge(asked) if asked.nonce.len() == 43));
+    let said = serde_json::to_string(&read).unwrap();
+    assert_eq!(json::read(said.as_bytes()), json::read(whole.as_bytes()));
 
     let args = object([("proof", proof("unlock"))]);
     assert_eq!(names(&args), prove["args"]);
@@ -102,6 +111,11 @@ fn an_unlock_is_a_challenge_a_proof_and_a_ticket() {
     let now = 1_790_000_001_000;
     let (_, answer) = Ticket::issue([7; TICKET_BYTES], session.clone(), now);
     assert_eq!(names(&answer), prove["result"]);
+    // The catalog's answer holds it under the name of its case.
+    let ticketed = object([("ticketed", answer.clone())]);
+    let whole = json::write(&ticketed).replace("ses_001", ours);
+    let read: SessionUnlockAnswer = serde_json::from_str(&whole).unwrap();
+    assert!(matches!(read, SessionUnlockAnswer::Ticketed { .. }));
     assert_eq!(exchange["units"].as_object().unwrap().len(), 2);
     assert_eq!(exchange["units"]["expires_at"], "unix_ms");
     assert_eq!(exchange["units"]["ticket"], "base64url_unpadded");
@@ -116,8 +130,11 @@ fn an_unlock_is_a_challenge_a_proof_and_a_ticket() {
     assert_eq!(names(&args), lock["args"]);
     let read = read_lock(&args).unwrap();
     assert_eq!(read.challenge().session(), Some(&session));
-    assert_eq!(names(&locked()), lock["result"]);
-    assert_eq!(locked().get("locked").unwrap().as_bool(), Some(true));
+    let locked = serde_json::to_string(&SessionLockAnswer::Locked {}).unwrap();
+    assert_eq!(
+        names(&json::read(locked.as_bytes()).unwrap()),
+        lock["result"]
+    );
 
     // Nothing else is asked, and no lock is asked with nothing.
     let more = object([("proof", proof("unlock")), ("session_id", "ses_001".into())]);
@@ -134,19 +151,20 @@ fn a_ticket_begins_its_session_until_its_time() {
     let posted = answer.get("ticket").unwrap().as_text().unwrap();
     assert_eq!(prima::b64::decode_url(posted), Some(vec![7; TICKET_BYTES]));
     assert_eq!(Ticket::digest_of(posted), Some(ticket.digest()));
-    assert_eq!(ticket.redeem(posted, 1_000), Ok(&session));
+    let digest = ticket.digest();
+    assert_eq!(ticket.redeem(&digest, 1_000), Ok(&session));
     let last = 1_000 + TICKET_LIFETIME_MS - 1;
-    assert_eq!(ticket.redeem(posted, last), Ok(&session));
-    assert_eq!(ticket.redeem(posted, last + 1), Err(Unredeemed::Expired));
+    assert_eq!(ticket.redeem(&digest, last), Ok(&session));
+    assert_eq!(ticket.redeem(&digest, last + 1), Err(Unredeemed::Expired));
     let other = prima::b64::encode_url(&[8; TICKET_BYTES]);
+    let wrong = Ticket::digest_of(&other).unwrap();
+    let unknown = Err(Unredeemed::UnknownTicket);
+    assert_eq!(ticket.redeem(&wrong, 1_000), unknown);
+    assert_eq!(ticket.redeem(&wrong, last + 1), unknown);
     let short = prima::b64::encode_url(&[7; TICKET_BYTES - 1]);
     let padded = format!("{posted}=");
-    for wrong in [other.as_str(), &short, &padded, ""] {
-        assert_eq!(
-            ticket.redeem(wrong, 1_000),
-            Err(Unredeemed::UnknownTicket),
-            "{wrong}"
-        );
+    for none in [&*short, &padded, ""] {
+        assert_eq!(Ticket::digest_of(none), None, "{none}");
     }
     assert!(!format!("{ticket:?} {answer:?}").contains(posted));
     assert_eq!(TICKET_LIFETIME_MS, LIFETIME_MS);

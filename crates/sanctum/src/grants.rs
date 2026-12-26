@@ -578,6 +578,7 @@ impl Vault {
             return Err(NO_GRANT);
         }
         let (person, session) = (caller.person(), caller.session().cloned());
+        let device = caller.device().cloned();
         let hash = Digest::of(came.state.as_bytes());
         let looked = core.store.read({
             let core = core.clone();
@@ -586,6 +587,7 @@ impl Vault {
                 let basis = Basis {
                     found: core.judge.whose(&rows, person, None)?,
                     session,
+                    device,
                     execution: None,
                 };
                 let athanor = core.enter(tx, &basis)?.athanor();
