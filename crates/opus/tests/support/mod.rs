@@ -348,13 +348,8 @@ impl Home {
             let me = sanctum::testing::people().seated[0];
             (None, me, athanor_of(me))
         };
-        let filling = compendium.clone();
-        let filled = sanctum.store().write(Lane::Normal, move |tx| {
-            let shipped = Shipped::all(&seed())?;
-            let grant = arca::testkit::athanor(tx, athanor);
-            filling.seed().fill(&tx.athanor(&grant), &shipped)?;
-            Ok::<_, Refusal>(())
-        });
+        let shipped = Shipped::all(&seed()).unwrap();
+        let filled = compendium::testkit::fill(&compendium, athanor, &shipped);
         filled.await.unwrap();
         let endpoint = LocusEndpoint {
             worker: worker.to_owned(),
@@ -510,15 +505,14 @@ impl Home {
         std::fs::create_dir_all(&version).unwrap();
         let manifest = format!(r#"{{"name":"{name}","publisher":"local","version":"1.0.0"}}"#);
         std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
+        // It is a component that does nothing, and its WIT says so.
         std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+        std::fs::create_dir_all(version.join("wit")).unwrap();
+        let wit = "package local:empty;\nworld empty {}\n";
+        std::fs::write(version.join("wit/world.wit"), wit).unwrap();
         let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
-        let (athanor, filling) = (self.athanor, self.compendium.clone());
-        let filled = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let shipped = Shipped::read(&root, &entry)?;
-            let grant = arca::testkit::athanor(tx, athanor);
-            filling.seed().fill(&tx.athanor(&grant), &[shipped])?;
-            Ok::<_, Refusal>(())
-        });
+        let shipped = [Shipped::read(&root, &entry).unwrap()];
+        let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
     }
 

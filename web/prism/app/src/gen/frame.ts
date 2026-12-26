@@ -6,16 +6,49 @@
 /** Open a tincture. */
 export interface FrameOpenArgs {
   entry: string;
+  thread?: Thread;
 }
 export type FrameOpenAnswer = { opened: { entry: string; frame: FrameId; path: string; title: string } };
 
+/** Keep something an open page works with. */
+export interface FramePutArgs {
+  at: Revision;
+  frame: FrameId;
+  key: Key;
+  thread?: Thread;
+  value?: Json;
+}
+export type FramePutAnswer = { changed: { revision: Revision; value?: Json } } | { written: { revision: Revision } };
+
+/** What an open page and the others like it keep. */
+export interface FrameStateSubject {
+  frame: FrameId;
+  thread?: Thread;
+}
+
 export type FrameId = string;
+
+export type Json = string;
+
+export interface Kept {
+  key: Key;
+  revision: Revision;
+  value?: Json;
+}
+
+export type Key = string;
+
+export type Revision = number;
+
+export type Thread = string;
 
 export interface Operations {
   "frame.open": { args: FrameOpenArgs; answer: FrameOpenAnswer };
+  "frame.put": { args: FramePutArgs; answer: FramePutAnswer };
 }
 
 export interface Streams {
+  "frame.state": { subject: FrameStateSubject; item: Kept };
 }
 
 export const operations = {
@@ -27,7 +60,19 @@ export const operations = {
       },
       "title": "Open"
     }
+  },
+  "frame.put": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Keep this"
+    }
   }
 } as const;
 
-export const streams = {} as const;
+export const streams = {
+  "frame.state": {
+    "kind": "journal",
+    "lane": "interactive"
+  }
+} as const;

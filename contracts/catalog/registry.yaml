@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: registry
+owner: compendium
+
+# Where entries are pulled from and published to. A token is a credential of
+# the vault, and only its id is ever here.
+operations:
+  # What is left out stays as it is, so a call of nothing answers what stands.
+  registry.set:
+    summary: Which registries you use, and which namespaces come from each.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        registries: { $ref: "#/$defs/Registries" }
+        namespaces: { $ref: "#/$defs/Namespaces" }
+    answers:
+      registries:
+        type: object
+        additionalProperties: false
+        required: [registries, namespaces, defaults]
+        properties:
+          registries: { $ref: "#/$defs/Registries" }
+          namespaces: { $ref: "#/$defs/Namespaces" }
+          # What holds where you chose nothing.
+          defaults: { $ref: "#/$defs/Defaults" }
+    words:
+      title: Registries
+      labels: { registries: Registries, namespaces: Namespaces }
+
+  registry.defaults:
+    summary: The registries everyone here uses unless they choose others.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The first is where a namespace nobody placed comes from.
+        registries:
+          type: array
+          maxItems: 16
+          items: { $ref: "#/$defs/Address" }
+        namespaces: { $ref: "#/$defs/Namespaces" }
+    answers:
+      defaults: { $ref: "#/$defs/Defaults" }
+    words:
+      title: Registries for everyone
+      labels: { registries: Registries, namespaces: Namespaces }
+
+$defs:
+  # `https://registry.example`, with a port where it has one of its own.
+  Address: { type: string, minLength: 8, maxLength: 280 }
+  Registry:
+    type: object
+    additionalProperties: false
+    required: [address]
+    properties:
+      address: { $ref: "#/$defs/Address" }
+      # The vault's entry for it.
+      credential:
+        type: string
+        minLength: 40
+        maxLength: 40
+        x-rust: prima::EntryId
+        examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
+  Namespace:
+    type: object
+    additionalProperties: false
+    required: [namespace, registry]
+    properties:
+      # `alice`, or a name of the Internet's: `stripe.com`.
+      namespace: { type: string, minLength: 1, maxLength: 253 }
+      registry: { $ref: "#/$defs/Address" }
+      # The public key that has to have signed what comes from it, as PEM.
+      signer: { type: string, minLength: 1, maxLength: 1024 }
+  Registries: { type: array, maxItems: 16, items: { $ref: "#/$defs/Registry" } }
+  Namespaces: { type: array, maxItems: 64, items: { $ref: "#/$defs/Namespace" } }
+  Defaults:
+    type: object
+    additionalProperties: false
+    required: [registries, namespaces]
+    properties:
+      registries:
+        type: array
+        maxItems: 16
+        items: { $ref: "#/$defs/Address" }
+      namespaces: { $ref: "#/$defs/Namespaces" }

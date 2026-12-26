@@ -1,0 +1,9 @@
+error[E0451]: fields `entry`, `manifest`, `page`, `title`, `window`, `sandbox`, `connections`, `invokes`, `actions`, `requests` and `canvas` of struct `FramePolicy` are private
+ --> tests/ui/frame_policy_is_the_rules_to_make.rs:8:9
+  |
+7 |     compendium::FramePolicy {
+  |     ----------------------- in this type
+8 |         sandbox: "allow-scripts allow-same-origin",
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
+9 |         ..policy
+  |           ^^^^^^ fields `entry`, `manifest`, `page`, `title`, `window`, `connections`, `invokes`, `actions`, `requests` and `canvas` are private

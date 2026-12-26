@@ -1,0 +1,654 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Asking a registry, over the OCI distribution protocol.
+//!
+//! Compendium opens no connection. Each request is one the caller's own call
+//! allows (`Cards::registry`), sent by the teller with the credential they
+//! keep for that registry. What a tag names is what it hashes to from then
+//! on, and nothing that comes is stored before all of it was checked.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use arca::Lane;
+use prima::dest::Method;
+use prima::digest::Digest;
+use prima::entry::{EntryKind, compare_versions};
+use prima::task::BoxFuture;
+use prima::teller::{Placement, RequestHead, SendLimits, Template};
+use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
+use sanctum::{Admitted, Attach};
+
+use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
+use super::signature::MAX_BUNDLE_BYTES;
+use super::{Address, LOCAL, Place};
+use crate::Core;
+use crate::bundle;
+use crate::component::{self, MAX_FUNCTIONS_BYTES, MAX_REAGENT_BYTES, WIT_BOUNDS};
+use crate::entries::{NO_VERSION, publishable, tincture_files};
+use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
+use crate::ops::{EntryPublish, EntryPull};
+use crate::rows::{self, CORRUPT};
+use crate::sources::payer;
+use crate::version::{Content, Provenance, TINCTURE_BOUNDS, Version, wit_files};
+
+const NEVER_LOCAL: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("local_stays_home"),
+    "What is called local never leaves this home and never comes from a registry.",
+);
+const NOT_YOURS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("not_yours_to_publish"),
+    "Only a version you built or forked is yours to publish.",
+);
+const NO_ADDRESS: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("registry_unreachable"),
+    "The registry could not be found.",
+);
+const REFUSED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("registry_refused"),
+    "The registry refused this with the credential you chose for it.",
+);
+const NOT_THERE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("registry_has_none"),
+    "The registry has no such version.",
+);
+const BUSY: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("registry_unavailable"),
+    "The registry cannot answer just now.",
+);
+const ANSWER_UNKNOWN: Refusal = Refusal::new(
+    Class::Corrupt,
+    Reason::new("registry_answer_unknown"),
+    "The registry answered something CYFR does not read.",
+);
+const NOT_WHAT_IT_SAYS: Refusal = Refusal::new(
+    Class::Corrupt,
+    Reason::new("registry_digest_wrong"),
+    "What the registry sent is not what it says it is.",
+);
+const UNSIGNED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("signature_missing"),
+    "Its namespace signs what it publishes, and this is not signed.",
+);
+const TAKEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("version_published"),
+    "The registry has this version already, and it is not this one.",
+);
+
+const NOT_SHOWN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("digest_missing"),
+    "Name the digest of what is to be public, as the first asking answered it.",
+);
+const NOT_AS_SHOWN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("release_changed"),
+    "This is not what you were shown. Look at it again before you publish it.",
+);
+
+/// How long the registry may take over a request, and over one that carries
+/// a layer.
+const SOON_MS: u64 = 30_000;
+const LONG_MS: u64 = 5 * 60_000;
+const MAX_LIST_BYTES: usize = 1024 * 1024;
+/// The signatures of one image that are looked at.
+const MAX_SIGNATURES: usize = 8;
+
+/// Where a host's name is looked up before a request is pinned to one of
+/// its addresses. The teller decides whether it goes there.
+pub(crate) trait Names: Send + Sync {
+    fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Vec<IpAddr>>;
+}
+
+/// The machine's own resolver.
+pub(crate) struct SystemNames;
+
+impl Names for SystemNames {
+    fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Vec<IpAddr>> {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((host, 0)).await;
+            found.map_or_else(|_| Vec::new(), |found| found.map(|at| at.ip()).collect())
+        })
+    }
+}
+
+struct Answer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> Option<&str> {
+        let of = |(named, _): &&(String, String)| named.eq_ignore_ascii_case(name);
+        self.headers
+            .iter()
+            .find(of)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The answer, if it is one of `good`.
+    fn expect(self, good: &[u16]) -> Result<Self, Refusal> {
+        match self.status {
+            status if good.contains(&status) => Ok(self),
+            401 | 403 => Err(REFUSED),
+            404 => Err(NOT_THERE),
+            408 | 429 | 500..=599 => Err(BUSY),
+            // A redirect among them: the credential is for this registry,
+            // and is sent nowhere it points.
+            _ => Err(ANSWER_UNKNOWN),
+        }
+    }
+}
+
+/// One request, before it has a credential.
+struct Request<'a> {
+    method: Method,
+    /// Below the registry's address.
+    path: String,
+    accept: Option<&'a str>,
+    /// What is sent, and what it is.
+    body: Option<(&'a str, Vec<u8>)>,
+    /// The most of the answer's body that is read.
+    most: usize,
+    within_ms: u64,
+}
+
+impl<'a> Request<'a> {
+    fn get(path: String, accept: &'a str, most: usize) -> Self {
+        Self {
+            method: Method::Get,
+            path,
+            accept: Some(accept),
+            body: None,
+            most,
+            within_ms: SOON_MS,
+        }
+    }
+
+    fn head(path: String, accept: &'a str) -> Self {
+        Self {
+            method: Method::Head,
+            ..Self::get(path, accept, 0)
+        }
+    }
+}
+
+/// One entry's repository at one registry, asked for one call.
+struct Client<O: Operation> {
+    core: Arc<Core>,
+    call: Arc<Admitted<O>>,
+    address: Address,
+    pinned: SocketAddr,
+    credential: EntryId,
+    repository: String,
+}
+
+impl<O: Operation<Args: Sync>> Client<O> {
+    async fn new(
+        core: &Arc<Core>,
+        call: &Arc<Admitted<O>>,
+        place: &Place,
+        entry: &EntryRef,
+    ) -> Result<Self, Refusal> {
+        let (host, port) = (place.address.host(), place.address.port());
+        let found = match host.parse::<IpAddr>() {
+            Ok(address) => Some(address),
+            Err(_) => core.names.lookup(host).await.into_iter().next(),
+        };
+        Ok(Self {
+            core: core.clone(),
+            call: call.clone(),
+            address: place.address.clone(),
+            pinned: SocketAddr::new(found.ok_or(NO_ADDRESS)?, port),
+            credential: place.credential,
+            repository: oci::repository(entry),
+        })
+    }
+
+    /// Below this entry's repository.
+    fn at(&self, rest: &str) -> String {
+        format!("/v2/{}/{rest}", self.repository)
+    }
+
+    async fn send(&self, request: Request<'_>) -> Result<Answer, Refusal> {
+        let sanctum = self.core.sanctum.clone();
+        let (call, credential) = (self.call.clone(), self.credential);
+        // Each is allowed by itself, and by the right as it stands now.
+        let allowed = self
+            .core
+            .store()
+            .read(move |tx| sanctum.cards().registry(tx, &call, credential));
+        let allowed = allowed.await?;
+        let (kind, body) = request.body.unzip();
+        let named = |name: &str, value: Option<&str>| {
+            value.map(|value| (name.to_owned(), value.to_owned()))
+        };
+        let headers = [named("accept", request.accept), named("content-type", kind)];
+        let body = body.unwrap_or_default();
+        let bearer = Template::parse("Bearer {}").map_err(|_| CORRUPT)?;
+        let attach = Attach {
+            head: RequestHead {
+                method: request.method,
+                url: format!("{}{}", self.address, request.path),
+                headers: headers.into_iter().flatten().collect(),
+            },
+            address: self.pinned,
+            placement: Placement::Header {
+                name: "authorization".to_owned(),
+                template: bearer,
+            },
+            limits: SendLimits {
+                request_bytes: body.len() as u64,
+                response_bytes: request.most.max(MAX_LIST_BYTES) as u64,
+                timeout_ms: request.within_ms,
+            },
+            body,
+        };
+        let mut answer = self.core.sanctum.custody().send(allowed, attach).await?;
+        let mut body = Vec::new();
+        while request.method != Method::Head
+            && let Some(chunk) = answer.body.next().await
+        {
+            body.extend(chunk?);
+            if body.len() > request.most.max(MAX_LIST_BYTES) {
+                return Err(ANSWER_UNKNOWN);
+            }
+        }
+        Ok(Answer {
+            status: answer.status,
+            headers: answer.headers,
+            body,
+        })
+    }
+
+    /// What the tag `version` names now, or none where it names nothing.
+    async fn resolve(&self, version: &str) -> Result<Option<Digest>, Refusal> {
+        let path = self.at(&format!("manifests/{}", tag(version)));
+        let answer = self.send(Request::head(path, IMAGE)).await?;
+        if answer.status == 404 {
+            return Ok(None);
+        }
+        let answer = answer.expect(&[200])?;
+        let digest = answer.header("docker-content-digest");
+        let digest = digest.and_then(|digest| Digest::parse(digest).ok());
+        digest.map(Some).ok_or(ANSWER_UNKNOWN)
+    }
+
+    /// The manifest that hashes to `digest`.
+    async fn manifest(&self, digest: Digest) -> Result<Vec<u8>, Refusal> {
+        let path = self.at(&format!("manifests/{digest}"));
+        let request = Request::get(path, IMAGE, MAX_IMAGE_BYTES);
+        let bytes = self.send(request).await?.expect(&[200])?.body;
+        (Digest::of(&bytes) == digest)
+            .then_some(bytes)
+            .ok_or(NOT_WHAT_IT_SAYS)
+    }
+
+    /// The part of an image, which spans no more than `most`.
+    async fn part(&self, part: Part, most: usize) -> Result<Vec<u8>, Refusal> {
+        if part.size > most as u64 {
+            return Err(bundle::TOO_LARGE);
+        }
+        let path = self.at(&format!("blobs/{}", part.digest));
+        let request = Request {
+            within_ms: LONG_MS,
+            ..Request::get(path, "application/octet-stream", most)
+        };
+        let bytes = self.send(request).await?.expect(&[200])?.body;
+        (Part::to(&bytes) == part)
+            .then_some(bytes)
+            .ok_or(NOT_WHAT_IT_SAYS)
+    }
+
+    /// The latest release the registry has of the entry, or its latest
+    /// version where none is one.
+    async fn latest(&self) -> Result<String, Refusal> {
+        let request = Request::get(self.at("tags/list"), "application/json", MAX_LIST_BYTES);
+        let list = self.send(request).await?.expect(&[200])?.body;
+        let is_version = |tag: &String| EntryRef::parse(&format!("r:a.b:{tag}")).is_ok();
+        let versions = oci::tags(&list)
+            .into_iter()
+            .map(|tag| tag.replace('_', "+"));
+        // What follows a `+` says how it was built, whatever is in it.
+        let is_release = |version: &String| {
+            let ordered = version.split_once('+').map_or(&**version, |(it, _)| it);
+            !ordered.contains('-')
+        };
+        let (releases, others): (Vec<_>, Vec<_>) =
+            versions.filter(is_version).partition(is_release);
+        let last = |them: Vec<String>| them.into_iter().max_by(|a, b| compare_versions(a, b));
+        last(releases).or(last(others)).ok_or(NOT_THERE)
+    }
+
+    /// The signatures the registry keeps of `image`.
+    async fn signatures(&self, image: Digest) -> Result<Vec<Vec<u8>>, Refusal> {
+        let path = self.at(&format!("referrers/{image}"));
+        let listed = self.send(Request::get(path, INDEX, MAX_LIST_BYTES)).await?;
+        let listed = if listed.status == 404 {
+            // A registry without that list keeps it under a tag.
+            let path = self.at(&format!("manifests/sha256-{}", image.hex()));
+            self.send(Request::get(path, INDEX, MAX_LIST_BYTES)).await?
+        } else {
+            listed
+        };
+        if listed.status == 404 {
+            return Ok(Vec::new());
+        }
+        let listed = listed.expect(&[200])?.body;
+        let mut found = Vec::new();
+        for signature in oci::signatures(&listed, MAX_SIGNATURES) {
+            let manifest = self.manifest(signature.digest).await?;
+            if let Some(bundle) = oci::bundle(&manifest, image) {
+                found.push(self.part(bundle, MAX_BUNDLE_BYTES).await?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Puts `bytes` in the repository, unless it has them.
+    async fn push(&self, bytes: Vec<u8>) -> Result<(), Refusal> {
+        const KIND: &str = "application/octet-stream";
+        let digest = Digest::of(&bytes);
+        let there = Request::head(self.at(&format!("blobs/{digest}")), KIND);
+        match self.send(there).await? {
+            answer if answer.status == 404 => {}
+            answer => return answer.expect(&[200]).map(drop),
+        }
+        let begins = Request {
+            method: Method::Post,
+            path: self.at("blobs/uploads/"),
+            accept: None,
+            body: Some((KIND, Vec::new())),
+            most: 0,
+            within_ms: SOON_MS,
+        };
+        let begun = self.send(begins).await?.expect(&[202])?;
+        let place = begun.header("location").ok_or(ANSWER_UNKNOWN)?;
+        let here = self.address.to_string();
+        // The credential goes nowhere but to this registry.
+        let path = match place.strip_prefix(&here) {
+            Some(path) if path.starts_with('/') => path,
+            None if place.starts_with('/') && !place.starts_with("//") => place,
+            _ => return Err(ANSWER_UNKNOWN),
+        };
+        let joined = if path.contains('?') { '&' } else { '?' };
+        let ends = Request {
+            method: Method::Put,
+            path: format!("{path}{joined}digest={digest}"),
+            accept: None,
+            body: Some((KIND, bytes)),
+            most: 0,
+            within_ms: LONG_MS,
+        };
+        self.send(ends).await?.expect(&[201]).map(drop)
+    }
+
+    /// Puts a manifest under `named`: a tag, or what it hashes to.
+    async fn put(&self, named: &str, manifest: Vec<u8>) -> Result<(), Refusal> {
+        let puts = Request {
+            method: Method::Put,
+            path: self.at(&format!("manifests/{named}")),
+            accept: None,
+            body: Some((IMAGE, manifest)),
+            most: 0,
+            within_ms: SOON_MS,
+        };
+        self.send(puts).await?.expect(&[201]).map(drop)
+    }
+}
+
+/// A version as a tag: a tag has no `+`.
+fn tag(version: &str) -> String {
+    version.replace('+', "_")
+}
+
+/// Where a call about `entry` goes.
+async fn place<O: Operation<Args: Sync>>(
+    core: &Core,
+    call: &Arc<Admitted<O>>,
+    entry: &EntryRef,
+    asked: Option<String>,
+) -> Result<Place, Refusal> {
+    if entry.namespace() == LOCAL {
+        return Err(NEVER_LOCAL);
+    }
+    let (call, namespace) = (call.clone(), entry.namespace().to_owned());
+    let placed = core.store().read(move |tx| {
+        let (own, _) = super::own(&tx.athanor(&call.enter(tx)?))?;
+        let home = super::defaults(&tx.home())?;
+        super::place(&own, &home, &namespace, asked.as_deref())
+    });
+    placed.await
+}
+
+/// A version that came from a registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pulled {
+    /// At its version.
+    pub entry: EntryRef,
+    pub registry: String,
+    /// Of its image manifest.
+    pub digest: Digest,
+    /// Whether its namespace is held to a signer, who signed it.
+    pub signed: bool,
+}
+
+/// Gets a version, checks all of it and stores it.
+pub(crate) async fn pull(core: &Arc<Core>, op: Admitted<EntryPull>) -> Result<Pulled, Refusal> {
+    let op = Arc::new(op);
+    let asked = op.args().entry.clone();
+    let place = place(core, &op, &asked, op.args().registry.clone()).await?;
+    let client = Client::new(core, &op, &place, &asked).await?;
+    let version = match asked.version() {
+        Some(version) => version.to_owned(),
+        None => client.latest().await?,
+    };
+    let entry = format!("{}:{version}", asked.unversioned());
+    let entry = EntryRef::parse(&entry).map_err(|_| ANSWER_UNKNOWN)?;
+    let digest = client.resolve(&version).await?.ok_or(NOT_THERE)?;
+    let image = Image::read(entry.kind, &client.manifest(digest).await?)?;
+    let signature = match &place.signer {
+        None => None,
+        Some(signer) => {
+            let mut refused = UNSIGNED;
+            let mut good = None;
+            for bundle in client.signatures(digest).await? {
+                match signer.verify(&bundle, digest) {
+                    Ok(()) => good = String::from_utf8(bundle).ok(),
+                    Err(why) => refused = why,
+                }
+            }
+            Some(good.ok_or(refused)?)
+        }
+    };
+    let config = client.part(image.config, MAX_MANIFEST_BYTES).await?;
+    let manifest = Manifest::read(&entry, &config)?;
+    let version = match image.reagent {
+        None => {
+            let most = TINCTURE_BOUNDS.archive();
+            let packed = client.part(image.content, TINCTURE_BOUNDS.bytes).await?;
+            let files = bundle::unpack(&packed, most)?;
+            let content = Content::Tincture(tincture_files(&files)?);
+            Version::of(manifest, content)?
+        }
+        Some((functions, wit)) => {
+            let functions = client.part(functions, MAX_FUNCTIONS_BYTES).await?;
+            let wit = client.part(wit, WIT_BOUNDS.bytes).await?;
+            let wit = bundle::read(&bundle::unpack(&wit, WIT_BOUNDS.archive())?, WIT_BOUNDS)?;
+            let component = client.part(image.content, MAX_REAGENT_BYTES).await?;
+            let version = Version::of(manifest, Content::Reagent { component, wit })?;
+            // What its publisher says it does is what its bytes do.
+            let made = version.functions.as_ref().ok_or(CORRUPT)?;
+            component::same_functions(&functions, made)?;
+            version
+        }
+    };
+    let provenance = Provenance::Pulled {
+        registry: client.address.to_string(),
+        repository: client.repository.clone(),
+        digest,
+        signature,
+    };
+    let pulled = Pulled {
+        entry,
+        registry: client.address.to_string(),
+        digest,
+        signed: place.signer.is_some(),
+    };
+    let scope = core.store().read({
+        let op = op.clone();
+        move |tx| {
+            let grant = op.enter(tx)?;
+            Ok::<_, Refusal>(prima::ScopeId::Athanor(grant.athanor()))
+        }
+    });
+    let scope = scope.await?;
+    let staged = core
+        .stage(scope, payer(scope)?, version.artifact.clone())
+        .await?;
+    let stored = core.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&op.enter(tx)?);
+        rows::store(&rows, &version, staged, &provenance)
+    });
+    stored.await?;
+    Ok(pulled)
+}
+
+/// What would be public, which nothing was yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unpublished {
+    pub entry: EntryRef,
+    pub registry: String,
+    /// Of the image manifest it would have: what its namespace signs.
+    pub digest: Digest,
+    /// Whether its namespace has to sign it first.
+    pub to_sign: bool,
+}
+
+/// What became of a call to publish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Published {
+    /// It was not said to be public, and is not.
+    Asked(Unpublished),
+    Done {
+        entry: EntryRef,
+        registry: String,
+        digest: Digest,
+    },
+}
+
+/// The parts of a version's image, and the image itself.
+struct Release {
+    parts: Vec<Vec<u8>>,
+    image: Vec<u8>,
+}
+
+fn release(held: &rows::Held, artifact: Vec<u8>) -> Result<Release, Refusal> {
+    let entry = &held.manifest.entry;
+    let config = held.manifest.canonical.clone().into_bytes();
+    let (parts, image) = match entry.kind {
+        EntryKind::Tincture => {
+            let content = bundle::pack(&artifact)?;
+            let image = Image {
+                config: Part::to(&config),
+                content: Part::to(&content),
+                reagent: None,
+            };
+            (vec![config, content], image)
+        }
+        EntryKind::Reagent => {
+            let functions = held.functions.clone().ok_or(CORRUPT)?.into_bytes();
+            let wit = held.wit.as_deref().and_then(wit_files).ok_or(CORRUPT)?;
+            let wit = bundle::pack(&bundle::write(&wit))?;
+            let image = Image {
+                config: Part::to(&config),
+                content: Part::to(&artifact),
+                reagent: Some((Part::to(&functions), Part::to(&wit))),
+            };
+            (vec![config, artifact, functions, wit], image)
+        }
+    };
+    let image = image.write(entry, &held.manifest.description)?;
+    Ok(Release { parts, image })
+}
+
+/// Publishes a version its person built or forked, once they said that it is
+/// to be public and its namespace signed it, where it has a signer.
+pub(crate) async fn publish(
+    core: &Arc<Core>,
+    op: Admitted<EntryPublish>,
+) -> Result<Published, Refusal> {
+    let op = Arc::new(op);
+    let entry = op.args().entry.clone();
+    let version = entry.version().ok_or(NO_VERSION)?.to_owned();
+    if entry.namespace() == LOCAL {
+        return Err(NEVER_LOCAL);
+    }
+    let read = core.store().read({
+        let (core, op, entry) = (core.clone(), op.clone(), entry.clone());
+        move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let held = core.held(&rows, &entry)?;
+            let blob = held.blob(&rows);
+            Ok::<_, Refusal>((held, blob))
+        }
+    });
+    let (held, blob) = read.await?;
+    if !publishable(&held) {
+        return Err(NOT_YOURS);
+    }
+    let place = place(core, &op, &entry, op.args().registry.clone()).await?;
+    let Release { parts, image } = release(&held, core.bytes(&blob).await?)?;
+    let digest = Digest::of(&image);
+    let registry = place.address.to_string();
+    if op.args().public != Some(true) {
+        return Ok(Published::Asked(Unpublished {
+            entry,
+            registry,
+            digest,
+            to_sign: place.signer.is_some(),
+        }));
+    }
+    // Their yes is to the very release they were shown.
+    let shown = op.args().digest.as_deref().ok_or(NOT_SHOWN)?;
+    if shown != digest.to_string() {
+        return Err(NOT_AS_SHOWN);
+    }
+    let signature = op.args().signature.clone().map(String::into_bytes);
+    if let Some(signer) = &place.signer {
+        signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?;
+    }
+    let client = Client::new(core, &op, &place, &entry).await?;
+    match client.resolve(&version).await? {
+        Some(there) if there != digest => return Err(TAKEN),
+        Some(_) => {}
+        None => {
+            for part in parts {
+                client.push(part).await?;
+            }
+            client.put(&tag(&version), image.clone()).await?;
+        }
+    }
+    if let Some(bundle) = signature {
+        let manifest = oci::signature(Part::to(&bundle), Part::to(&image))?;
+        client.push(EMPTY_BYTES.to_vec()).await?;
+        client.push(bundle).await?;
+        let named = Digest::of(&manifest).to_string();
+        client.put(&named, manifest).await?;
+    }
+    Ok(Published::Done {
+        entry,
+        registry,
+        digest,
+    })
+}

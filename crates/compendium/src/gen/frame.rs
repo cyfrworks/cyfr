@@ -10,6 +10,12 @@ pub mod frame {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct FrameOpenArgs {
         pub entry: ::prima::EntryRef,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadRef>,
     }
     ::prima::object_only!(FrameOpenArgs);
     impl ::std::fmt::Debug for FrameOpenArgs {
@@ -20,6 +26,9 @@ pub mod frame {
     impl ::prima::op::Bounded for FrameOpenArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -48,7 +57,7 @@ pub mod frame {
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
             caller: ::prima::op::CallerClass::Person,
-            scope: ::prima::op::ScopeClass::Athanor,
+            scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
             requestable: false,
             fresh: None,
@@ -67,11 +76,185 @@ pub mod frame {
         };
         type Args = FrameOpenArgs;
         type Answer = FrameOpenAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            args.thread
         }
     }
     impl ::prima::op::Keyed for FrameOpen {}
+    /// Keep something an open page works with.
+    pub struct FramePut;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FramePutArgs {
+        pub at: u64,
+        pub frame: ::prima::FrameId,
+        pub key: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadRef>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub value: Option<String>,
+    }
+    ::prima::object_only!(FramePutArgs);
+    impl ::std::fmt::Debug for FramePutArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FramePutArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FramePutArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_written("frame", &self.frame, 40, 40)?;
+            ::prima::op::check_text("key", &self.key, 1, 128)?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
+            if let Some(value) = &self.value {
+                ::prima::op::check_text("value", value, 1, 3072)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FramePutAnswer {
+        #[serde(rename = "changed")]
+        Changed {
+            revision: u64,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            value: Option<String>,
+        },
+        #[serde(rename = "written")]
+        Written { revision: u64 },
+    }
+    ::prima::object_only!(FramePutAnswer);
+    impl ::std::fmt::Debug for FramePutAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FramePutAnswer")
+        }
+    }
+    impl ::prima::Operation for FramePut {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("frame.put");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "compendium",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Thread,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: Some(::prima::op::Resource {
+                arg: "frame",
+                kind: "frame",
+            }),
+            labels: &[],
+            title: "Keep this",
+            sentence: None,
+        };
+        type Args = FramePutArgs;
+        type Answer = FramePutAnswer;
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            args.thread
+        }
+    }
+    /// What an open page and the others like it keep.
+    pub struct FrameState;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FrameStateSubject {
+        pub frame: ::prima::FrameId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadRef>,
+    }
+    ::prima::object_only!(FrameStateSubject);
+    impl ::std::fmt::Debug for FrameStateSubject {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FrameStateSubject")
+        }
+    }
+    impl ::prima::op::Bounded for FrameStateSubject {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("frame", &self.frame, 40, 40)?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
+            Ok(())
+        }
+    }
+    impl ::prima::Stream for FrameState {
+        const NAME: ::prima::StreamName = ::prima::StreamName::declared("frame.state");
+        const DECL: &'static ::prima::StreamDecl = &::prima::StreamDecl {
+            name: Self::NAME,
+            owner: "compendium",
+            lane: ::prima::op::Lane::Interactive,
+            kind: ::prima::op::StreamKind::Journal,
+            replay_items: 256,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Thread,
+            kernel_only: false,
+        };
+        type Subject = FrameStateSubject;
+        type Item = Kept;
+        fn thread(subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            subject.thread
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Kept {
+        pub key: String,
+        pub revision: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub value: Option<String>,
+    }
+    ::prima::object_only!(Kept);
+    impl ::std::fmt::Debug for Kept {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Kept")
+        }
+    }
+    impl ::prima::op::Bounded for Kept {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("key", &self.key, 1, 128)?;
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
+            if let Some(value) = &self.value {
+                ::prima::op::check_text("value", value, 1, 3072)?;
+            }
+            Ok(())
+        }
+    }
     /// What answers for `frame`. `cyfrd` binds each method to its name.
     pub trait FrameHandlers: Send + Sync + 'static {
         /// Open a tincture.
@@ -84,10 +267,27 @@ pub mod frame {
             &self,
             call: ::sanctum::Repeat<FrameOpen>,
         ) -> ::prima::task::BoxFuture<'_, Result<FrameOpenAnswer, ::prima::Refusal>>;
+        /// Keep something an open page works with.
+        fn put(
+            &self,
+            call: ::sanctum::Admitted<FramePut>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FramePutAnswer, ::prima::Refusal>>;
+        /// What an open page and the others like it keep.
+        fn state(
+            &self,
+            grant: ::sanctum::Grant<FrameState>,
+            after: Option<::prima::Seq>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<::sanctum::Source<::sanctum::Event<Kept>>, ::prima::Refusal>,
+        >;
     }
     /// Adds every operation and stream of `frame`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<FrameOpen>()
+        catalog.with::<FrameOpen>().with::<FramePut>().with_stream::<FrameState>()
     }
 }
-pub use frame::{FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs};
+pub use frame::{
+    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePut, FramePutAnswer,
+    FramePutArgs, FrameState, FrameStateSubject,
+};

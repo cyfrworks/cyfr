@@ -8,14 +8,17 @@ use arca::AthanorRead;
 use prima::Refusal;
 use sanctum::{Execution, ExecutionFences};
 
-/// The attempts Opus holds open and the steps Aqua does. It keeps no answer:
-/// each is read from their rows, in the transaction it is asked in.
+/// The attempts Opus holds open, the builds Compendium does and the steps
+/// Aqua does. It keeps no answer: each is read from their rows, in the
+/// transaction it is asked in.
 pub(crate) struct OwnersFences;
 
 impl ExecutionFences for OwnersFences {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         match execution {
-            Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
+            // A build order goes on as an attempt of whoever ordered it.
+            Execution::Run { run, attempt } => Ok(opus::ports::Fences.holds(rows, run, attempt)?
+                || compendium::ports::Fences.holds(rows, execution)?),
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
         }
     }

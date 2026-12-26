@@ -28,9 +28,31 @@ pub(super) mod frame {
                     }
                 },
             );
+        table
+            .operation::<
+                ::compendium::ops::FramePut,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.put(call).await })
+                }
+            });
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
+                    ::compendium::ops::FrameState,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.state(grant, after).await })
+                });
+        }
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::compendium::ops::FrameOpen>().await;
+        held.operation::<::compendium::ops::FramePut>().await;
+        held.stream::<::compendium::ops::FrameState>().await;
     }
 }

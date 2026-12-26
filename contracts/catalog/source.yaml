@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: source
+owner: compendium
+
+operations:
+  # entry.inspect reads what this writes. A write at another revision than
+  # the source is at changes nothing.
+  source.write:
+    summary: Write or remove a file an entry of yours is built from.
+    effect: write
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry, at, path]
+      properties:
+        # Without a version: the source's own manifest names the one it makes.
+        entry:
+          type: string
+          minLength: 5
+          maxLength: 200
+          x-rust: prima::EntryRef
+          examples: ["t:local.board"]
+        # The revision that was read, or 0 for a new source.
+        at: { $ref: "#/$defs/Revision" }
+        path: { type: string, minLength: 1, maxLength: 1024 }
+        # The whole of the file, or that there is to be none: one of the two.
+        content: { $ref: "#/$defs/Content" }
+        remove: { type: boolean }
+    answers:
+      written:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+      # Somebody wrote it since it was read.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+    words:
+      title: Write this source
+      labels: { entry: Entry, path: File, content: Content, remove: Remove }
+
+$defs:
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # One call's body holds the largest of these and what goes beside it.
+  Content:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [text]
+        properties: { text: { type: string, maxLength: 917504 } }
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, maxLength: 917504 } }

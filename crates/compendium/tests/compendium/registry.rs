@@ -1,0 +1,740 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Pulling from a registry and publishing to one, through a teller that
+//! answers as the registry would. What the teller was asked is what would
+//! have gone out.
+
+use std::collections::HashMap;
+
+use compendium::Provenance;
+use compendium::ops::registry::{Namespace, Registry};
+use compendium::ops::{
+    EntryHandlers, EntryPublish, EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer,
+    EntryPullArgs, RegistryDefaults, RegistryDefaultsArgs, RegistryHandlers, RegistrySet,
+    RegistrySetAnswer, RegistrySetArgs,
+};
+use compendium::testkit::FakeBuilds;
+use prima::dest::Method;
+use prima::digest::Digest;
+use prima::teller::{Answer, CredentialKind, Job, Placement};
+use prima::{Class, EntryId, Refusal, RunId, TurnId};
+use sanctum::testing::{Asked, FakeCustody, athanor_of};
+
+use crate::seed::release;
+use crate::support::{Home, entry, me};
+
+/// An address of the Internet's own, so that no name is looked up.
+const AT: &str = "https://203.0.113.7:5000";
+const OF: &str = "/v2/alice/r/weather";
+
+fn credential() -> EntryId {
+    EntryId::mint(1, [7; 10])
+}
+
+/// A registry that holds manifests and blobs by what they hash to.
+#[derive(Clone, Default)]
+struct Shelf {
+    tags: HashMap<String, Digest>,
+    held: HashMap<Digest, Vec<u8>>,
+}
+
+impl Shelf {
+    /// What a home published there, by what its teller was asked to send.
+    fn of(asked: &[Asked]) -> Self {
+        let mut shelf = Self::default();
+        for (job, body) in asked {
+            let Job::Send { head, .. } = job else {
+                continue;
+            };
+            if head.method != Method::Put {
+                continue;
+            }
+            let digest = Digest::of(body);
+            shelf.held.insert(digest, body.clone());
+            if let Some((_, tag)) = head.url.split_once("/manifests/") {
+                shelf.tags.insert(tag.to_owned(), digest);
+            }
+        }
+        shelf
+    }
+
+    fn tag(&self, tag: &str) -> Digest {
+        self.tags[tag]
+    }
+
+    /// Everything a pull of `tag` asks for, in its order.
+    fn pull(&self, custody: FakeCustody, tag: &str, more: &[Digest]) -> FakeCustody {
+        let image = self.tag(tag);
+        let mut script = custody.answers(Ok(head(200, &[("Docker-Content-Digest", &image)])));
+        let held = &self.held[&image];
+        script = script.answers_with(Ok(head(200, &[])), vec![held.clone()]);
+        for digest in more {
+            // In two pieces, as a socket brings them.
+            let (one, two) = self.held[digest].split_at(self.held[digest].len() / 2);
+            let pieces = vec![one.to_vec(), two.to_vec()];
+            script = script.answers_with(Ok(head(200, &[])), pieces);
+        }
+        script
+    }
+
+    /// The parts of the image `tag` names, in the order a pull reads them.
+    fn parts(&self, tag: &str) -> Vec<Digest> {
+        let image: serde_json::Value = serde_json::from_slice(&self.held[&self.tag(tag)]).unwrap();
+        let digest =
+            |of: &serde_json::Value| Digest::parse(of["digest"].as_str().unwrap()).unwrap();
+        let (config, layers) = (digest(&image["config"]), &image["layers"]);
+        match layers.as_array().unwrap().len() {
+            1 => vec![config, digest(&layers[0])],
+            _ => vec![
+                config,
+                digest(&layers[1]),
+                digest(&layers[2]),
+                digest(&layers[0]),
+            ],
+        }
+    }
+}
+
+fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
+    let header =
+        |(name, value): &(&str, &dyn std::fmt::Display)| ((*name).to_owned(), value.to_string());
+    Answer::Head {
+        status,
+        headers: headers.iter().map(header).collect(),
+    }
+}
+
+async fn settle(home: &Home, namespaces: Vec<Namespace>) -> RegistrySetAnswer {
+    let args = RegistrySetArgs {
+        namespaces: Some(namespaces),
+        registries: Some(vec![Registry {
+            address: AT.to_owned(),
+            credential: Some(credential()),
+        }]),
+    };
+    let call = home.admit::<RegistrySet>(args).await;
+    RegistryHandlers::set(&*home.compendium, call)
+        .await
+        .unwrap()
+}
+
+fn signed_by(seed: u8) -> Vec<Namespace> {
+    vec![Namespace {
+        namespace: "alice".to_owned(),
+        registry: AT.to_owned(),
+        signer: Some(signer(seed)),
+    }]
+}
+
+/// The public key of that number, as PEM.
+fn signer(seed: u8) -> String {
+    let key = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
+    let point = key.verifying_key().to_sec1_point(false);
+    let spki = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
+    // Its point's first byte is the head's last: what follows is the rest.
+    let der = [
+        prima::b64::decode(spki).unwrap(),
+        point.as_bytes()[1..].to_vec(),
+    ]
+    .concat();
+    format!(
+        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+        prima::b64::encode(&der)
+    )
+}
+
+/// A bundle by that key over what hashes to `digest`.
+fn bundle(seed: u8, digest: Digest) -> String {
+    use p256::ecdsa::signature::hazmat::PrehashSigner as _;
+    let key = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
+    let signature: p256::ecdsa::Signature = key.sign_prehash(digest.as_bytes()).unwrap();
+    let signature = prima::b64::encode(signature.to_der().as_bytes());
+    format!(
+        r#"{{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{{"signature":"{signature}"}}}}"#
+    )
+}
+
+/// A home that made `r:alice.weather:1.0.0` its own by a fork.
+async fn author(custody: &FakeCustody) -> Home {
+    let home = Home::with(FakeBuilds::default(), custody);
+    let root = release(
+        "registry",
+        "weather",
+        "1.0.0",
+        r#","description":"Weather""#,
+    );
+    let shipped = compendium::Shipped::read(&root, &entry("r:local.weather:1.0.0")).unwrap();
+    home.fill(athanor_of(me()), &[shipped]).await.unwrap();
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("r:local.weather"),
+        into: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryFork>(args).await;
+    home.compendium.entries().fork(call).await.unwrap();
+    home
+}
+
+async fn publish(
+    home: &Home,
+    named: &str,
+    public: bool,
+    signature: Option<String>,
+) -> Result<EntryPublishAnswer, Refusal> {
+    let mut args = EntryPublishArgs {
+        digest: None,
+        entry: entry(named),
+        public: None,
+        registry: None,
+        signature,
+    };
+    let asked = publishes(home, args.clone()).await?;
+    if !public {
+        return Ok(asked);
+    }
+    let EntryPublishAnswer::Unpublished { digest, .. } = asked else {
+        panic!("nobody said it is to be public")
+    };
+    (args.public, args.digest) = (Some(true), Some(digest));
+    publishes(home, args).await
+}
+
+async fn publishes(home: &Home, args: EntryPublishArgs) -> Result<EntryPublishAnswer, Refusal> {
+    let call = home.admit::<EntryPublish>(args).await;
+    EntryHandlers::publish(&*home.compendium, call).await
+}
+
+/// Their yes is to what they were shown, and to nothing that took its place
+/// meanwhile.
+#[tokio::test]
+async fn what_changed_since_it_was_shown_is_not_published() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    settle(&home, Vec::new()).await;
+    let named = "r:alice.weather:1.0.0";
+    let shown = publish(&home, named, false, None).await.unwrap();
+    let EntryPublishAnswer::Unpublished { digest, .. } = shown else {
+        panic!("nobody said it is to be public")
+    };
+    let says = |digest: Option<String>| EntryPublishArgs {
+        digest,
+        entry: entry(named),
+        public: Some(true),
+        registry: None,
+        signature: None,
+    };
+    let reason = |came: Result<EntryPublishAnswer, Refusal>| {
+        came.map(drop).unwrap_err().reason.as_str().to_owned()
+    };
+    assert_eq!(reason(publishes(&home, says(None)).await), "digest_missing");
+
+    // The fork goes, and another of its name takes its place.
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryRemove>(args).await;
+    home.compendium.entries().remove(call).await.unwrap();
+    let root = release("another", "other", "1.0.0", "");
+    let shipped = compendium::Shipped::read(&root, &entry("r:local.other:1.0.0")).unwrap();
+    home.fill(athanor_of(me()), &[shipped]).await.unwrap();
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("r:local.other"),
+        into: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryFork>(args).await;
+    home.compendium.entries().fork(call).await.unwrap();
+    let came = publishes(&home, says(Some(digest))).await;
+    assert_eq!(reason(came), "release_changed");
+    assert!(custody.asked().is_empty(), "nothing left the home");
+}
+
+/// What a version was built with says nothing of whether it is a release.
+#[tokio::test]
+async fn the_latest_release_is_asked_for_however_it_was_built() {
+    for (tags, expected) in [
+        (
+            r#"["1.0.0","2.0.0_build-one","3.0.0-rc.1"]"#,
+            "2.0.0_build-one",
+        ),
+        (
+            r#"["1.0.0-rc.1","1.0.0-rc.2_build-one"]"#,
+            "1.0.0-rc.2_build-one",
+        ),
+        (r#"["1.0.0_a-b","1.0.1"]"#, "1.0.1"),
+    ] {
+        let list = format!(r#"{{"name":"alice/r/weather","tags":{tags}}}"#);
+        let custody = FakeCustody::default()
+            .answers_with(Ok(head(200, &[])), vec![list.into_bytes()])
+            .answers(Ok(head(404, &[])));
+        let home = Home::with(FakeBuilds::default(), &custody);
+        settle(&home, Vec::new()).await;
+        pull(&home, "r:alice.weather").await.map(drop).unwrap_err();
+        let asked = custody.asked();
+        let (Job::Send { head, .. }, _) = asked.last().unwrap() else {
+            panic!("a request")
+        };
+        assert_eq!(head.url, format!("{AT}{OF}/manifests/{expected}"));
+    }
+}
+
+async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
+    let args = EntryPullArgs {
+        entry: entry(named),
+        registry: None,
+    };
+    let call = home.admit::<EntryPull>(args).await;
+    EntryHandlers::pull(&*home.compendium, call).await
+}
+
+/// Answers a push of `parts` new blobs and the manifest under its tag.
+fn takes(custody: FakeCustody, parts: usize) -> FakeCustody {
+    let blobs = (0..parts).fold(custody, |custody, _| {
+        custody
+            .answers(Ok(head(404, &[])))
+            .answers(Ok(head(
+                202,
+                &[("Location", &format!("{OF}/blobs/uploads/1?s=2"))],
+            )))
+            .answers(Ok(head(201, &[])))
+    });
+    blobs.answers(Ok(head(201, &[])))
+}
+
+/// What `r:alice.weather:1.0.0` is once it is published, unsigned.
+async fn published() -> (Shelf, String) {
+    let custody = takes(FakeCustody::default().answers(Ok(head(404, &[]))), 4);
+    let home = author(&custody).await;
+    settle(&home, Vec::new()).await;
+    let answer = publish(&home, "r:alice.weather:1.0.0", true, None)
+        .await
+        .unwrap();
+    let EntryPublishAnswer::Published { digest, .. } = answer else {
+        panic!("it was said to be public")
+    };
+    (Shelf::of(&custody.asked()), digest)
+}
+
+#[tokio::test]
+async fn a_version_is_public_once_its_person_said_so_knowing_it() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    settle(&home, Vec::new()).await;
+    let asked = publish(&home, "r:alice.weather:1.0.0", false, None)
+        .await
+        .unwrap();
+    let EntryPublishAnswer::Unpublished {
+        digest,
+        notice,
+        registry,
+        to_sign,
+        ..
+    } = asked
+    else {
+        panic!("nobody said it is to be public")
+    };
+    assert!(notice.contains("Anyone can get this") && !to_sign);
+    assert_eq!(registry, AT);
+    assert!(custody.asked().is_empty(), "nothing left the home");
+
+    // What was shown is what is published, byte for byte.
+    let custody = takes(custody.answers(Ok(head(404, &[]))), 4);
+    let answer = publish(&home, "r:alice.weather:1.0.0", true, None)
+        .await
+        .unwrap();
+    let there = EntryPublishAnswer::Published {
+        digest: digest.clone(),
+        entry: entry("r:alice.weather:1.0.0"),
+        registry: AT.to_owned(),
+    };
+    assert!(answer == there);
+    let shelf = Shelf::of(&custody.asked());
+    assert_eq!(shelf.tag("1.0.0").to_string(), digest);
+
+    for (job, _) in custody.asked() {
+        let Job::Send {
+            head,
+            binding,
+            placement,
+            address,
+            ..
+        } = job
+        else {
+            panic!("a request")
+        };
+        // Each carries the credential its person keeps there, placed by the
+        // teller, and the home wrote no token of its own.
+        assert!(head.url.starts_with(&format!("{AT}{OF}/")), "{}", head.url);
+        assert_eq!(address.to_string(), "203.0.113.7:5000");
+        assert_eq!(
+            (binding.entry, binding.kind),
+            (credential(), CredentialKind::Registry)
+        );
+        let Placement::Header { name, .. } = placement else {
+            panic!("in a header")
+        };
+        assert_eq!(name, "authorization");
+        assert!(!head.headers.iter().any(|(name, _)| name == "authorization"));
+    }
+    // It is there: the same again sends nothing, and another version under
+    // its name is refused.
+    let at = Digest::parse(&digest).unwrap();
+    let custody = custody.answers(Ok(head(200, &[("docker-content-digest", &at)])));
+    assert!(
+        publish(&home, "r:alice.weather:1.0.0", true, None)
+            .await
+            .unwrap()
+            == there
+    );
+    let other = Digest::of(b"another");
+    let _custody = custody.answers(Ok(head(200, &[("docker-content-digest", &other)])));
+    let taken = publish(&home, "r:alice.weather:1.0.0", true, None)
+        .await
+        .map(drop);
+    assert_eq!(taken.unwrap_err().reason.as_str(), "version_published");
+}
+
+#[tokio::test]
+async fn what_is_local_or_somebody_elses_is_not_published() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    settle(&home, Vec::new()).await;
+    let refused = async |named: &str| {
+        let refused = publish(&home, named, true, None)
+            .await
+            .map(drop)
+            .unwrap_err();
+        refused.reason.as_str().to_owned()
+    };
+    assert_eq!(refused("r:local.weather:1.0.0").await, "local_stays_home");
+    assert_eq!(refused("r:alice.weather").await, "version_missing");
+    assert_eq!(refused("r:alice.gone:1.0.0").await, "entry_not_found");
+    assert_eq!(
+        pull(&home, "r:local.http:2.0.4")
+            .await
+            .map(drop)
+            .unwrap_err()
+            .reason
+            .as_str(),
+        "local_stays_home"
+    );
+
+    // One that was pulled is its publisher's to publish.
+    let (shelf, _) = published().await;
+    let custody = shelf.pull(FakeCustody::default(), "1.0.0", &shelf.parts("1.0.0"));
+    let other = Home::with(FakeBuilds::default(), &custody);
+    settle(&other, Vec::new()).await;
+    pull(&other, "r:alice.weather:1.0.0").await.unwrap();
+    let theirs = publish(&other, "r:alice.weather:1.0.0", true, None)
+        .await
+        .map(drop);
+    assert_eq!(theirs.unwrap_err().reason.as_str(), "not_yours_to_publish");
+}
+
+#[tokio::test]
+async fn what_was_published_is_pulled_into_another_home_whole() {
+    let (shelf, digest) = published().await;
+    let tags = br#"{"name":"alice/r/weather","tags":["0.9.0","1.0.0","1.1.0-rc.1","latest"]}"#;
+    let custody = FakeCustody::default().answers_with(Ok(head(200, &[])), vec![tags.to_vec()]);
+    let custody = shelf.pull(custody, "1.0.0", &shelf.parts("1.0.0"));
+    let home = Home::with(FakeBuilds::default(), &custody);
+    settle(&home, Vec::new()).await;
+    // Without a version it is the latest release, and no candidate for one.
+    let pulled = pull(&home, "r:alice.weather").await.unwrap();
+    let expected = EntryPullAnswer::Pulled {
+        digest: digest.clone(),
+        entry: entry("r:alice.weather:1.0.0"),
+        registry: AT.to_owned(),
+        signed: false,
+    };
+    assert!(pulled == expected);
+    let read = home.read(athanor_of(me()), |compendium, rows| {
+        let entries = compendium.entries();
+        assert!(entries.runnable(rows, &entry("r:alice.weather")).is_err());
+        entries.inspect(rows, &entry("r:alice.weather:1.0.0"))
+    });
+    let view = read.await.unwrap();
+    assert_eq!(view.description, "Weather");
+    let Provenance::Pulled {
+        registry,
+        repository,
+        digest: from,
+        signature,
+    } = view.provenance
+    else {
+        panic!("it was pulled")
+    };
+    assert_eq!(
+        (registry.as_str(), repository.as_str()),
+        (AT, "alice/r/weather")
+    );
+    assert_eq!((from.to_string(), signature), (digest, None));
+}
+
+#[tokio::test]
+async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
+    let (shelf, _) = published().await;
+    let parts = shelf.parts("1.0.0");
+    let refused = async |custody: FakeCustody| {
+        let home = Home::with(FakeBuilds::default(), &custody);
+        settle(&home, Vec::new()).await;
+        let refused = pull(&home, "r:alice.weather:1.0.0")
+            .await
+            .map(drop)
+            .unwrap_err();
+        let held = home.read(athanor_of(me()), |compendium, rows| {
+            Ok(compendium
+                .entries()
+                .inspect(rows, &entry("r:alice.weather:1.0.0"))
+                .is_ok())
+        });
+        assert!(!held.await.unwrap());
+        refused.reason.as_str().to_owned()
+    };
+    // Each part in turn is another's bytes, and so is the image itself.
+    for part in std::iter::once(shelf.tag("1.0.0")).chain(parts.iter().copied()) {
+        let mut lying = shelf.clone();
+        lying.held.get_mut(&part).unwrap()[0] ^= 1;
+        let custody = lying.pull(FakeCustody::default(), "1.0.0", &parts);
+        assert_eq!(refused(custody).await, "registry_digest_wrong");
+    }
+    let answers = |status: u16| FakeCustody::default().answers(Ok(head(status, &[])));
+    for (status, reason) in [
+        (401, "registry_refused"),
+        (404, "registry_has_none"),
+        (503, "registry_unavailable"),
+        // The credential follows no redirect.
+        (307, "registry_answer_unknown"),
+        // A tag whose digest it does not say.
+        (200, "registry_answer_unknown"),
+    ] {
+        assert_eq!(refused(answers(status)).await, reason, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_version_that_is_stored_is_never_another_ones() {
+    let (shelf, _) = published().await;
+    let parts = shelf.parts("1.0.0");
+    let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
+    let custody = shelf.pull(custody, "1.0.0", &parts);
+    let home = Home::with(FakeBuilds::default(), &custody);
+    settle(&home, Vec::new()).await;
+    pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+    // The same again is the same version.
+    pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+
+    // And one built here under that name is not it.
+    let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
+    let other = Home::with(FakeBuilds::default(), &custody);
+    settle(&other, Vec::new()).await;
+    let root = release("another", "weather", "1.0.0", "");
+    let shipped = compendium::Shipped::read(&root, &entry("r:local.weather:1.0.0")).unwrap();
+    other.fill(athanor_of(me()), &[shipped]).await.unwrap();
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("r:local.weather"),
+        into: entry("r:alice.weather"),
+    };
+    let call = other.admit::<compendium::ops::EntryFork>(args).await;
+    other.compendium.entries().fork(call).await.unwrap();
+    let refused = pull(&other, "r:alice.weather:1.0.0")
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_immutable");
+}
+
+#[tokio::test]
+async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
+    // Its author is told what to sign, and refused without it.
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    settle(&home, signed_by(7)).await;
+    let asked = publish(&home, "r:alice.weather:1.0.0", false, None)
+        .await
+        .unwrap();
+    let EntryPublishAnswer::Unpublished {
+        digest,
+        to_sign: true,
+        ..
+    } = asked
+    else {
+        panic!("it is to be signed")
+    };
+    let digest = Digest::parse(&digest).unwrap();
+    for (signature, reason) in [
+        (None, "signature_missing"),
+        (Some(bundle(8, digest)), "signature_refused"),
+        (Some(bundle(7, Digest::of(b"another"))), "signature_refused"),
+    ] {
+        let refused = publish(&home, "r:alice.weather:1.0.0", true, signature).await;
+        assert_eq!(refused.map(drop).unwrap_err().reason.as_str(), reason);
+    }
+    assert!(custody.asked().is_empty());
+    let custody = takes(takes(custody.answers(Ok(head(404, &[]))), 4), 2);
+    let good = bundle(7, digest);
+    publish(&home, "r:alice.weather:1.0.0", true, Some(good.clone()))
+        .await
+        .unwrap();
+    let shelf = Shelf::of(&custody.asked());
+
+    // Whoever holds the namespace to its key finds the signature beside the
+    // image, by what the registry says refers to it.
+    let of_signature = shelf
+        .held
+        .iter()
+        .find(|(_, bytes)| String::from_utf8_lossy(bytes).contains("\"subject\""));
+    let (signature, manifest) = of_signature.unwrap();
+    let list = format!(
+        r#"{{"manifests":[{{"artifactType":"application/vnd.dev.sigstore.bundle.v0.3+json",
+            "digest":"{signature}","size":{}}}]}}"#,
+        manifest.len()
+    );
+    let pulls = async |seed: u8, list: Option<&str>| {
+        let mut custody = shelf.pull(FakeCustody::default(), "1.0.0", &[]);
+        custody = match list {
+            Some(list) => custody
+                .answers_with(Ok(head(200, &[])), vec![list.as_bytes().to_vec()])
+                .answers_with(Ok(head(200, &[])), vec![manifest.clone()])
+                .answers_with(Ok(head(200, &[])), vec![good.clone().into_bytes()]),
+            // Neither the list nor the tag it may be kept under.
+            None => custody
+                .answers(Ok(head(404, &[])))
+                .answers(Ok(head(404, &[]))),
+        };
+        for part in shelf.parts("1.0.0") {
+            custody = custody.answers_with(Ok(head(200, &[])), vec![shelf.held[&part].clone()]);
+        }
+        let home = Home::with(FakeBuilds::default(), &custody);
+        settle(&home, signed_by(seed)).await;
+        let pulled = pull(&home, "r:alice.weather:1.0.0").await;
+        pulled.map(|EntryPullAnswer::Pulled { signed, .. }| signed)
+    };
+    assert_eq!(pulls(7, Some(&list)).await, Ok(true));
+    let reason = |refused: Result<bool, Refusal>| refused.unwrap_err().reason.as_str().to_owned();
+    assert_eq!(reason(pulls(8, Some(&list)).await), "signature_refused");
+    assert_eq!(reason(pulls(7, None).await), "signature_missing");
+}
+
+#[tokio::test]
+async fn a_tincture_is_published_and_pulled_with_what_a_frame_is_served() {
+    let custody = FakeCustody::default().answers(Ok(head(404, &[])));
+    let blob = |custody: FakeCustody| {
+        custody
+            .answers(Ok(head(404, &[])))
+            .answers(Ok(head(
+                202,
+                &[("location", &format!("{AT}/v2/alice/t/sky/up/1"))],
+            )))
+            .answers(Ok(head(201, &[])))
+    };
+    let custody = blob(blob(custody)).answers(Ok(head(201, &[])));
+    let home = Home::with(FakeBuilds::default(), &custody);
+    let shipped = compendium::Shipped::read(
+        &compendium::testkit::seed_folder(),
+        &entry("t:local.weather-lookup:0.5.0"),
+    );
+    home.fill(athanor_of(me()), &[shipped.unwrap()])
+        .await
+        .unwrap();
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("t:local.weather-lookup"),
+        into: entry("t:alice.sky"),
+    };
+    let call = home.admit::<compendium::ops::EntryFork>(args).await;
+    home.compendium.entries().fork(call).await.unwrap();
+    settle(&home, Vec::new()).await;
+    publish(&home, "t:alice.sky:0.5.0", true, None)
+        .await
+        .unwrap();
+
+    let shelf = Shelf::of(&custody.asked());
+    let custody = shelf.pull(FakeCustody::default(), "0.5.0", &shelf.parts("0.5.0"));
+    let other = Home::with(FakeBuilds::default(), &custody);
+    settle(&other, Vec::new()).await;
+    pull(&other, "t:alice.sky:0.5.0").await.unwrap();
+    let policy = other.read(athanor_of(me()), |compendium, rows| {
+        let entries = compendium.entries();
+        entries.frame_policy(rows, &entries.version(rows, &entry("t:alice.sky:0.5.0"))?)
+    });
+    assert_eq!(policy.await.unwrap().page(), "index.html");
+}
+
+#[tokio::test]
+async fn a_run_and_a_turn_are_handed_no_registrys_credential() {
+    let custody = FakeCustody::default();
+    let home = Home::with(FakeBuilds::default(), &custody);
+    settle(&home, Vec::new()).await;
+    let first = prima::Generation::FIRST;
+    // Neither is offered the operation at all.
+    for caller in [
+        sanctum::Caller::Run(sanctum::RunClaim::new(
+            RunId::mint(1, [1; 10]),
+            first,
+            me(),
+            None,
+        )),
+        sanctum::Caller::Turn(sanctum::TurnClaim::new(
+            TurnId::mint(1, [1; 10]),
+            first,
+            me(),
+            None,
+        )),
+    ] {
+        let args = EntryPullArgs {
+            entry: entry("r:alice.weather:1.0.0"),
+            registry: None,
+        };
+        let raw = sanctum::RawCall::of(&args).unwrap();
+        let refused = home.sanctum.gate().admit::<EntryPull>(&caller, raw).await;
+        assert_eq!(refused.map(drop).unwrap_err().class(), Class::NotFound);
+    }
+    assert!(custody.asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_person_chooses_their_registries_and_the_home_the_rest() {
+    let home = Home::new();
+    let defaults = RegistryDefaultsArgs {
+        namespaces: None,
+        registries: Some(vec!["https://CYFR.run/".to_owned()]),
+    };
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let call = home
+        .admit_as::<RegistryDefaults>(&administrator, defaults)
+        .await;
+    RegistryHandlers::defaults(&*home.compendium, call)
+        .await
+        .unwrap();
+
+    let RegistrySetAnswer::Registries {
+        registries,
+        defaults,
+        ..
+    } = settle(&home, signed_by(7)).await;
+    assert_eq!(registries.len(), 1);
+    assert_eq!(defaults.registries, ["https://cyfr.run"]);
+    // What a call leaves out stays, so one of nothing says what stands.
+    let nothing = RegistrySetArgs {
+        namespaces: None,
+        registries: None,
+    };
+    let call = home.admit::<RegistrySet>(nothing).await;
+    let answer = RegistryHandlers::set(&*home.compendium, call)
+        .await
+        .unwrap();
+    let RegistrySetAnswer::Registries {
+        registries: still,
+        namespaces,
+        ..
+    } = answer;
+    assert!(still == registries && namespaces == signed_by(7));
+    // Nobody pulls from the home's own without a credential of theirs.
+    let refused = pull(&Home::new(), "r:alice.weather:1.0.0")
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(
+        (refused.class, refused.reason.as_str()),
+        (Class::SetupRequired, "registry_missing")
+    );
+}

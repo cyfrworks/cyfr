@@ -4,27 +4,30 @@
 //! The entries a release ships, read from its folder and stored in an
 //! athanor as they are.
 //!
-//! A shipped version is read whole and checked before anything is stored:
-//! its manifest, a reagent's component, a tincture's files. Nothing of it
-//! is run.
+//! A shipped version is read whole and checked before anything is stored, as
+//! a stranger's is. Nothing of it is run.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
+use arca::{AthanorTx, Charge, Consumer, ConsumerSpec, Delivered, Reaction, StagedBlob, WriteTx};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
-use prima::{Class, EntryRef, Reason, Refusal};
+use prima::task::{BoxFuture, Canceller, Exit, Token};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeId};
 use sanctum::{ATHANOR_MADE, Entered};
 
-use crate::Compendium;
-use crate::entries::EntryView;
-use crate::entries::Shelf;
-use crate::frames::content_type;
-use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, is_page_path};
-use crate::rows::{self, Stored, Version};
+use crate::activation::Active;
+use crate::bundle::Files;
+use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
+use crate::entries::Entries;
+use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, is_page_path};
+use crate::rows::{self, Activated};
 use crate::tables::CompendiumTables;
+use crate::tincture::rules::content_type;
+use crate::version::{Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId};
+use crate::{Core, lock};
 
 /// The seed entries this release loads into an athanor.
 pub const SHIPPED: [&str; 3] = [
@@ -33,41 +36,18 @@ pub const SHIPPED: [&str; 3] = [
     "t:local.weather-lookup:0.5.0",
 ];
 
-/// The most bytes a reagent's component spans.
-const MAX_REAGENT_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_FILES: usize = 256;
-const MAX_TINCTURE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_DEPTH: usize = 8;
-
-/// What a WebAssembly component begins with: the magic, then the version
-/// and layer of a component.
-const COMPONENT: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
 
 const MISSING: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("seed_unreadable"),
     "A shipped entry could not be read.",
 );
-const NOT_A_COMPONENT: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("reagent_invalid"),
-    "The reagent is not a WebAssembly component.",
-);
-const TOO_LARGE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("entry_too_large"),
-    "The entry is too large.",
-);
-const NO_PAGE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("tincture_invalid"),
-    "The tincture does not hold the page it opens with.",
-);
+const TOO_LARGE: Refusal = crate::bundle::TOO_LARGE;
 
 /// One shipped version, read and checked, and stored nowhere yet.
 #[derive(Clone)]
-pub struct Shipped(Arc<Version>);
+pub struct Shipped(pub(crate) Arc<Version>);
 
 impl Shipped {
     /// At its version.
@@ -78,6 +58,11 @@ impl Shipped {
     /// Of its manifest.
     pub fn manifest(&self) -> Digest {
         self.0.manifest.digest
+    }
+
+    /// Of a reagent's component, or of a tincture's files as one.
+    pub fn artifact(&self) -> Digest {
+        self.0.digest
     }
 
     /// The version `entry` names, from the release's seed folder `root`,
@@ -91,45 +76,26 @@ impl Shipped {
             .join(kind)
             .join(entry.name())
             .join(version);
-        let manifest = file(
-            &folder.join("cyfr-manifest.json"),
-            MAX_MANIFEST_BYTES as u64,
-        )?;
+        let manifest = file(&folder.join(MANIFEST), MAX_MANIFEST_BYTES)?;
         let manifest = Manifest::read(entry, &manifest)?;
-        let stored = match entry.kind {
+        let mut files = Files::new();
+        let content = match entry.kind {
             EntryKind::Reagent => {
-                let bytes = file(&folder.join("reagent.wasm"), MAX_REAGENT_BYTES)?;
-                if !bytes.starts_with(&COMPONENT) {
-                    return Err(NOT_A_COMPONENT);
-                }
-                Version {
-                    manifest,
-                    artifact: Digest::of(&bytes),
-                    reagent: Some(bytes),
-                    files: BTreeMap::new(),
+                let component = file(&folder.join("reagent.wasm"), MAX_REAGENT_BYTES)?;
+                let is_wit = |path: &str| path.ends_with(".wit");
+                below(&folder.join("wit"), WIT_BOUNDS, &is_wit, &mut files)?;
+                Content::Reagent {
+                    component,
+                    wit: files,
                 }
             }
             EntryKind::Tincture => {
-                let mut files = BTreeMap::new();
-                served(&folder, "", 0, &mut files)?;
-                files.remove("cyfr-manifest.json");
-                let size: u64 = files.values().map(|it| it.bytes.len() as u64).sum();
-                if size > MAX_TINCTURE_BYTES {
-                    return Err(TOO_LARGE);
-                }
-                let page = manifest.page.as_ref().map(|page| page.entry.as_str());
-                if !page.is_some_and(|page| files.contains_key(page)) {
-                    return Err(NO_PAGE);
-                }
-                Version {
-                    manifest,
-                    artifact: digest_of(&files),
-                    reagent: None,
-                    files,
-                }
+                let is_served = |path: &str| is_page_path(path) && content_type(path).is_some();
+                below(&folder, TINCTURE_BOUNDS, &is_served, &mut files)?;
+                Content::Tincture(files)
             }
         };
-        Ok(Self(Arc::new(stored)))
+        Ok(Self(Arc::new(Version::of(manifest, content)?)))
     }
 
     /// Every entry this release loads, from its seed folder `root`.
@@ -143,122 +109,219 @@ impl Shipped {
 }
 
 /// A file of at most `most` bytes. A link and a folder are no file.
-fn file(path: &Path, most: u64) -> Result<Vec<u8>, Refusal> {
+fn file(path: &Path, most: usize) -> Result<Vec<u8>, Refusal> {
     let about = std::fs::symlink_metadata(path).map_err(|_| MISSING)?;
     if !about.is_file() {
         return Err(MISSING);
     }
-    if about.len() > most {
+    if about.len() > most as u64 {
         return Err(TOO_LARGE);
     }
     let bytes = std::fs::read(path).map_err(|_| MISSING)?;
     // It may have grown since it was measured.
-    (bytes.len() as u64 <= most)
-        .then_some(bytes)
-        .ok_or(TOO_LARGE)
+    (bytes.len() <= most).then_some(bytes).ok_or(TOO_LARGE)
 }
 
-/// Every file below `folder` that a frame may be served, by its path.
-fn served(
+/// Every file below `folder` that is `wanted`, by its path.
+fn below(
     folder: &Path,
-    below: &str,
-    depth: usize,
-    files: &mut BTreeMap<String, Stored>,
+    bounds: crate::bundle::Bounds,
+    wanted: &dyn Fn(&str) -> bool,
+    files: &mut Files,
 ) -> Result<(), Refusal> {
-    if depth > MAX_DEPTH {
-        return Err(TOO_LARGE);
-    }
-    let listed = std::fs::read_dir(folder).map_err(|_| MISSING)?;
-    for item in listed {
-        let item = item.map_err(|_| MISSING)?;
-        let Some(name) = item.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let path = format!("{below}{name}");
-        let kind = item.file_type().map_err(|_| MISSING)?;
-        if kind.is_dir() {
-            served(&item.path(), &format!("{path}/"), depth + 1, files)?;
-        } else if let (true, true, Some(content_type)) =
-            (kind.is_file(), is_page_path(&path), content_type(&path))
-        {
-            if files.len() == MAX_FILES {
-                return Err(TOO_LARGE);
+    let mut folders = vec![(folder.to_owned(), String::new(), 0)];
+    while let Some((folder, name, depth)) = folders.pop() {
+        if depth > MAX_DEPTH {
+            return Err(TOO_LARGE);
+        }
+        for item in std::fs::read_dir(folder).map_err(|_| MISSING)? {
+            let item = item.map_err(|_| MISSING)?;
+            let Some(named) = item.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let path = format!("{name}{named}");
+            let kind = item.file_type().map_err(|_| MISSING)?;
+            if kind.is_dir() {
+                folders.push((item.path(), format!("{path}/"), depth + 1));
+            } else if kind.is_file() && wanted(&path) {
+                if files.len() == bounds.files {
+                    return Err(TOO_LARGE);
+                }
+                files.insert(path, file(&item.path(), bounds.file_bytes)?);
             }
-            let bytes = file(&item.path(), MAX_FILE_BYTES)?;
-            files.insert(
-                path,
-                Stored {
-                    content_type,
-                    bytes,
-                },
-            );
         }
     }
     Ok(())
 }
 
-/// What a tincture's files hash to: each path and what its bytes hash to,
-/// in the order of their paths.
-fn digest_of(files: &BTreeMap<String, Stored>) -> Digest {
-    let mut listing = String::new();
-    for (path, stored) in files {
-        listing.push_str(&format!("{path}\n{}\n", Digest::of(&stored.bytes)));
+/// Shipped versions whose bytes are where one athanor's rows can take them.
+pub struct Filling {
+    shipped: Vec<(Shipped, StagedBlob, Charge)>,
+}
+
+pub struct Seed {
+    core: Arc<Core>,
+}
+
+impl Seed {
+    pub(crate) fn new(core: Arc<Core>) -> Self {
+        Self { core }
     }
-    Digest::of(listing.as_bytes())
-}
 
-pub struct Seed<'c> {
-    pub(crate) shelf: &'c Shelf,
-}
+    /// Puts the bytes of `shipped` where the rows of `athanor` can take
+    /// them. Nothing is stored until `fill` or `follow` is.
+    pub async fn stage(&self, athanor: AthanorId, shipped: &[Shipped]) -> Result<Filling, Refusal> {
+        let scope = ScopeId::Athanor(athanor);
+        let mut staged = Vec::new();
+        for one in shipped {
+            let bytes = one.0.artifact.clone();
+            let (blob, charge) = self.core.stage(scope, athanor, bytes).await?;
+            staged.push((one.clone(), blob, charge));
+        }
+        Ok(Filling { shipped: staged })
+    }
 
-impl Seed<'_> {
-    /// Stores each of `shipped` in the athanor of `tx`, and makes it the
-    /// version that runs there where the athanor runs none of that entry:
-    /// the version a person runs is never changed under them. A version
-    /// stored before with other bytes, or given twice with other bytes,
-    /// refuses the whole fill. Every row of it is written in the transaction
-    /// `tx` is of: one that does not commit leaves none.
+    /// Stores each version of `filling` in the athanor of `tx`, and has it
+    /// run where the athanor runs none of that entry: the version a person
+    /// runs is never changed under them. A version stored before with other
+    /// bytes, or given twice with other bytes, refuses the whole fill. Every
+    /// row of it is written in the transaction `tx` is of: one that does not
+    /// commit leaves none.
     pub fn fill(
         &self,
         tx: &AthanorTx<'_, '_>,
-        shipped: &[Shipped],
-    ) -> Result<Vec<EntryView>, Refusal> {
-        let versions: Vec<_> = shipped.iter().map(|it| &*it.0).collect();
-        match self.shelf {
-            Shelf::Stored => rows::fill(tx, &versions)?,
-            // A test's list is what it was made with.
-            #[cfg(feature = "testkit")]
-            Shelf::Listed(_) => return Err(MISSING),
+        filling: Filling,
+    ) -> Result<Vec<VersionId>, Refusal> {
+        self.each(tx, filling, |version| {
+            if rows::activated(tx, &version.entry)?.is_none() {
+                let shipped = version.entry.version().unwrap_or_default();
+                let next = Activated {
+                    active: Active::shipped(shipped),
+                    changes: None,
+                };
+                rows::activate(tx, version, None, &next)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Stores each version of `filling` as `fill` does, and has it run where
+    /// what ran was left as an earlier release shipped it. Where its person
+    /// chose a version, changed a default or made an entry of their own from
+    /// it, the newer one is held for them and nothing else changes. A version
+    /// of that name they made or got themselves stays as it is, and the rest
+    /// of the release is stored all the same.
+    pub fn follow(
+        &self,
+        tx: &AthanorTx<'_, '_>,
+        mut filling: Filling,
+    ) -> Result<Vec<VersionId>, Refusal> {
+        let mut theirs = Vec::new();
+        for (Shipped(version), ..) in &filling.shipped {
+            let held = rows::find(tx, &version.manifest.entry)?;
+            let own = held.is_some_and(|it| it.provenance.origin() != Origin::Seed);
+            theirs.push(own);
         }
-        let view = |version: &&Version| EntryView {
-            entry: version.manifest.entry.clone(),
-            manifest: version.manifest.digest,
-            description: version.manifest.description.clone(),
-        };
-        let filled = versions.iter().map(view).collect();
-        Ok(filled)
+        let mut theirs = theirs.into_iter();
+        filling.shipped.retain(|_| theirs.next() != Some(true));
+        self.each(tx, filling, |version| {
+            Entries::follow(tx, version).map(drop)
+        })
+    }
+
+    fn each(
+        &self,
+        tx: &AthanorTx<'_, '_>,
+        filling: Filling,
+        then: impl Fn(&Manifest) -> Result<(), Refusal>,
+    ) -> Result<Vec<VersionId>, Refusal> {
+        let mut stored = Vec::new();
+        for (Shipped(version), blob, charge) in filling.shipped {
+            rows::store(tx, &version, (blob, charge), &Provenance::Seed {})?;
+            then(&version.manifest)?;
+            stored.extend(VersionId::of(&version.manifest.entry));
+        }
+        Ok(stored)
     }
 }
 
 /// Fills each athanor with what the release ships, as it is made. The rows
 /// and this consumer's place are one commit.
-pub(crate) struct Fill(pub(crate) Arc<Compendium>);
+///
+/// A reaction writes rows and waits for nothing, and bytes are staged before
+/// a row can take them. So one that finds none staged asks for them and has
+/// its record come again: `run` stops handing records out, stages them, and
+/// goes on.
+pub(crate) struct Fill {
+    core: Arc<Core>,
+    /// The athanor whose bytes are asked for.
+    wanted: Mutex<Option<AthanorId>>,
+    ready: Mutex<HashMap<AthanorId, Result<Filling, Refusal>>>,
+    /// Stops the handing out of records.
+    stop: Mutex<Option<Canceller>>,
+}
+
+impl Fill {
+    pub(crate) fn start(core: &Arc<Core>) {
+        let fill = Arc::new(Self {
+            core: core.clone(),
+            wanted: Mutex::default(),
+            ready: Mutex::default(),
+            stop: Mutex::default(),
+        });
+        let work = move |token: Token| -> BoxFuture<'static, Exit> {
+            let fill = fill.clone();
+            Box::pin(async move {
+                fill.run(&token).await;
+                Exit::Done
+            })
+        };
+        let tasks = core.sanctum.tasks();
+        tasks.run(Self::SPEC.name, Box::new(work));
+    }
+
+    async fn run(self: Arc<Self>, token: &Token) {
+        let seed = Seed::new(self.core.clone());
+        loop {
+            let (stop, stopped) = Token::new();
+            *lock(&self.stop) = Some(stop);
+            let either = token.or(&stopped);
+            self.core.store().consume(self.clone(), either).await;
+            let wanted = lock(&self.wanted).take();
+            // It ended by itself: the home is closing.
+            let Some(athanor) = wanted.filter(|_| !token.is_cancelled()) else {
+                return;
+            };
+            let filling = seed.stage(athanor, &self.core.shipped).await;
+            lock(&self.ready).insert(athanor, filling);
+        }
+    }
+}
 
 impl Consumer for Fill {
     type Domain = CompendiumTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "compendium.fill",
         subscribes: &[ATHANOR_MADE],
-        cursors: "compendium_cursors",
+        cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        let Self(compendium) = self;
-        if let Entered::Athanor(grant) = compendium.sanctum.reactions().enter(tx, record)? {
-            let athanor = tx.athanor(&grant);
-            compendium.seed().fill(&athanor, &compendium.shipped)?;
-        }
+        let entered = self.core.sanctum.reactions().enter(tx, record)?;
+        let Entered::Athanor(grant) = entered else {
+            return Ok(Reaction::Done);
+        };
+        let ready = lock(&self.ready).remove(&grant.athanor());
+        let Some(filling) = ready else {
+            *lock(&self.wanted) = Some(grant.athanor());
+            if let Some(stop) = lock(&self.stop).take() {
+                stop.cancel();
+            }
+            return Ok(Reaction::More);
+        };
+        // What could not be staged fails the record, which is owed again.
+        Seed::new(self.core.clone()).fill(&tx.athanor(&grant), filling?)?;
         Ok(Reaction::Done)
     }
 }

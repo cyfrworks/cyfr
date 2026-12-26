@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! One version of an entry, checked whole and stored nowhere yet.
+//!
+//! Every version comes through here, whoever it is from: what shipped, what
+//! was pulled and what was built at home are all a stranger's bytes.
+
+use prima::digest::Digest;
+use prima::entry::EntryKind;
+use prima::json::{self, Value};
+use prima::{Class, EntryRef, Reason, Refusal, RunId};
+use serde::{Deserialize, Serialize};
+
+use crate::bundle::{self, Bounds, Files};
+use crate::component;
+use crate::manifest::{MANIFEST, Manifest, is_page_path};
+use crate::tincture::rules::content_type;
+
+/// The most a tincture's files come to.
+pub(crate) const TINCTURE_BOUNDS: Bounds = Bounds {
+    files: 256,
+    file_bytes: 8 * 1024 * 1024,
+    bytes: 32 * 1024 * 1024,
+};
+
+const NO_PAGE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("tincture_invalid"),
+    "The tincture does not hold the page it opens with.",
+);
+const NOT_ITS_KIND: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("entry_kind_wrong"),
+    "The entry's files are not of its kind.",
+);
+
+/// What an entry is made of, before anyone looked at it.
+pub(crate) enum Content {
+    Reagent { component: Vec<u8>, wit: Files },
+    Tincture(Files),
+}
+
+/// A version that was checked.
+#[derive(Clone)]
+pub(crate) struct Version {
+    pub(crate) manifest: Manifest,
+    /// A reagent's component, or a tincture's files as one bundle.
+    pub(crate) artifact: Vec<u8>,
+    pub(crate) digest: Digest,
+    /// A reagent's WIT, by path, and its functions document.
+    pub(crate) wit: Option<Files>,
+    pub(crate) functions: Option<Value>,
+}
+
+impl Version {
+    pub(crate) fn of(manifest: Manifest, content: Content) -> Result<Self, Refusal> {
+        let (artifact, wit, functions) = match (manifest.entry.kind, content) {
+            (EntryKind::Reagent, Content::Reagent { component, wit }) => {
+                let functions = component::read(&component, &wit)?;
+                (component, Some(wit), Some(functions))
+            }
+            (EntryKind::Tincture, Content::Tincture(files)) => {
+                let files = served(files);
+                TINCTURE_BOUNDS.hold(&files)?;
+                let page = manifest.page.as_ref().map(|page| page.entry.as_str());
+                if !page.is_some_and(|page| files.contains_key(page)) {
+                    return Err(NO_PAGE);
+                }
+                (bundle::write(&files), None, None)
+            }
+            _ => return Err(NOT_ITS_KIND),
+        };
+        Ok(Self {
+            digest: Digest::of(&artifact),
+            manifest,
+            artifact,
+            wit,
+            functions,
+        })
+    }
+}
+
+/// Those of `files` a frame may be served: its manifest is none of them.
+pub(crate) fn served(files: Files) -> Files {
+    let is_served =
+        |path: &str| path != MANIFEST && is_page_path(path) && content_type(path).is_some();
+    files
+        .into_iter()
+        .filter(|(path, _)| is_served(path))
+        .collect()
+}
+
+/// `files` as the text a row keeps. They are text: whatever is not was
+/// refused when they were read.
+pub(crate) fn wit_text(files: &Files) -> String {
+    let member = |(path, bytes): (&String, &Vec<u8>)| {
+        (
+            path.clone(),
+            Value::Text(String::from_utf8_lossy(bytes).into_owned()),
+        )
+    };
+    json::write(&Value::Object(files.iter().map(member).collect()))
+}
+
+/// The files such a text has, or none when it is not one.
+pub(crate) fn wit_files(text: &str) -> Option<Files> {
+    let read = json::read(text.as_bytes()).ok()?;
+    let file =
+        |(path, text): (&str, &Value)| Some((path.to_owned(), text.as_text()?.as_bytes().to_vec()));
+    read.as_object()?.iter().map(file).collect()
+}
+
+/// Where a version came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Provenance {
+    /// The release ships it.
+    Seed {},
+    /// It was built in this athanor.
+    Built {
+        build: RunId,
+        source_revision: u64,
+        toolchain: String,
+        /// Of the toolchain that made it, where the builder has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toolchain_digest: Option<Digest>,
+        /// What was built into it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        libraries: Vec<Embedded>,
+    },
+    /// It came from a registry.
+    Pulled {
+        registry: String,
+        repository: String,
+        /// Of its image manifest.
+        digest: Digest,
+        /// The signature it was let in by, where its namespace has a signer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<String>,
+    },
+    /// It is another version under a name of its person's own.
+    Forked { from: EntryRef, manifest: Digest },
+}
+
+/// A reagent built into another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Embedded {
+    /// At its version.
+    pub entry: EntryRef,
+    pub digest: Digest,
+}
+
+impl Provenance {
+    pub(crate) const fn origin(&self) -> Origin {
+        match self {
+            Self::Seed {} => Origin::Seed,
+            Self::Built { .. } => Origin::Built,
+            Self::Pulled { .. } => Origin::Pulled,
+            Self::Forked { .. } => Origin::Forked,
+        }
+    }
+}
+
+/// How an entry or a version of one first got here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Seed,
+    Built,
+    Pulled,
+    Forked,
+}
+
+impl Origin {
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Seed => "seed",
+            Self::Built => "built",
+            Self::Pulled => "pulled",
+            Self::Forked => "forked",
+        }
+    }
+
+    pub(crate) fn of(word: &str) -> Option<Self> {
+        [Self::Seed, Self::Built, Self::Pulled, Self::Forked]
+            .into_iter()
+            .find(|origin| origin.word() == word)
+    }
+}
+
+/// One version of an entry: a reference that names one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VersionId(EntryRef);
+
+impl VersionId {
+    /// The version `entry` names, or none for one at whichever is active.
+    pub fn of(entry: &EntryRef) -> Option<Self> {
+        entry.version().is_some().then(|| Self(entry.clone()))
+    }
+
+    pub fn entry(&self) -> &EntryRef {
+        &self.0
+    }
+
+    pub fn version(&self) -> &str {
+        self.0.version().unwrap_or_default()
+    }
+}
+
+impl std::fmt::Display for VersionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Serialize for VersionId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for VersionId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entry = EntryRef::deserialize(deserializer)?;
+        Self::of(&entry).ok_or_else(|| serde::de::Error::custom("not at a version"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tincture_holds_what_a_frame_is_served_and_nothing_else() {
+        let entry = EntryRef::parse("t:local.a:1.0.0").unwrap();
+        let text = br#"{"name":"a","publisher":"local","version":"1.0.0","tincture":{"entry":"index.html"}}"#;
+        let manifest = Manifest::read(&entry, text).unwrap();
+        let files = |paths: &[&str]| {
+            let file = |path: &&str| ((*path).to_owned(), b"x".to_vec());
+            Content::Tincture(paths.iter().map(file).collect())
+        };
+        let version = Version::of(
+            manifest.clone(),
+            files(&["index.html", "app.js", "src/app.tsx", MANIFEST, ".env"]),
+        );
+        let version = version.unwrap();
+        let kept = bundle::read(&version.artifact, TINCTURE_BOUNDS).unwrap();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["app.js", "index.html"]);
+        assert_eq!(version.digest, Digest::of(&version.artifact));
+        let refused = Version::of(manifest.clone(), files(&["app.js"])).map(drop);
+        assert_eq!(refused.unwrap_err(), NO_PAGE);
+        let reagent = Content::Reagent {
+            component: Vec::new(),
+            wit: Files::new(),
+        };
+        assert_eq!(
+            Version::of(manifest, reagent).map(drop).unwrap_err(),
+            NOT_ITS_KIND
+        );
+    }
+
+    #[test]
+    fn where_a_version_came_from_is_read_back() {
+        let digest = Digest::of(b"it");
+        let entry = EntryRef::parse("r:alice.a:1.0.0").unwrap();
+        for provenance in [
+            Provenance::Seed {},
+            Provenance::Built {
+                build: RunId::mint(1, [1; 10]),
+                source_revision: 3,
+                toolchain: "rust".to_owned(),
+                toolchain_digest: Some(digest),
+                libraries: vec![Embedded {
+                    entry: entry.clone(),
+                    digest,
+                }],
+            },
+            Provenance::Pulled {
+                registry: "https://registry.example".to_owned(),
+                repository: "alice/r/a".to_owned(),
+                digest,
+                signature: None,
+            },
+            Provenance::Forked {
+                from: entry,
+                manifest: digest,
+            },
+        ] {
+            let text = serde_json::to_string(&provenance).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Provenance>(&text).unwrap(),
+                provenance
+            );
+            assert_eq!(
+                Origin::of(provenance.origin().word()),
+                Some(provenance.origin())
+            );
+        }
+        let unversioned = EntryRef::parse("r:alice.a").unwrap();
+        assert_eq!(VersionId::of(&unversioned), None);
+        assert!(serde_json::from_str::<VersionId>("\"r:alice.a\"").is_err());
+    }
+}
