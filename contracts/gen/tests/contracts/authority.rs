@@ -498,9 +498,11 @@ fn a_turns_person_is_asked_as_each_operation_says() {
             "entry.activate",
             "entry.fork",
             "entry.pull",
+            "feed.set",
             "file.move",
             "file.offer",
             "file.write",
+            "schedule.set",
             "source.write",
             "toolserver.call",
         ]
@@ -521,14 +523,7 @@ fn a_turns_person_is_asked_as_each_operation_says() {
         .collect();
     assert_eq!(
         done,
-        [
-            "feed.set",
-            "file.withdraw",
-            "layout.put",
-            "run.start",
-            "run.stop",
-            "schedule.set",
-        ]
+        ["file.withdraw", "layout.put", "run.start", "run.stop"]
     );
 }
 
@@ -609,11 +604,12 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
     }
 }
 
-/// What is allowed once at a time is answered as a line is, from the same
-/// surfaces and on the same terms, but for the answer that would stand: no
-/// surface has it.
+/// What is allowed once at a time is answered as a line is, on the same terms,
+/// but for the answer that would stand, which no surface has, and for what a
+/// chat may say: its person allows it where they signed in, and a chat only
+/// denies it.
 #[test]
-fn what_is_asked_each_time_is_never_allowed_for_good() {
+fn what_is_asked_each_time_is_allowed_by_no_chat_and_never_for_good() {
     let tables = tables();
     let settlements = |card: &str| -> Vec<Value> {
         let all = tables["settlements"].as_array().unwrap().iter();
@@ -627,8 +623,12 @@ fn what_is_asked_each_time_is_never_allowed_for_good() {
     };
     let (mut lines, once) = (settlements("line"), settlements("line_once"));
     let before = lines.len();
+    lines.retain(|it| it["verdict"] == "deny" || it["surface"] == "kernel");
     lines.retain(|it| it["verdict"] != "allow_always");
-    assert_eq!((once.len(), &once), (before - 1, &lines));
+    assert_eq!((once.len(), &once), (before - 2, &lines));
+    let allowed = once.iter().filter(|it| it["verdict"] != "deny");
+    let from: Vec<_> = allowed.map(|it| (&it["surface"], &it["verdict"])).collect();
+    assert_eq!(from, [(&json!("kernel"), &json!("allow_once"))]);
     // A person is told of it as a line, whose verdicts are fewer.
     assert_eq!(row(&tables, "cards", "card", "line_once")["kind"], "line");
 }

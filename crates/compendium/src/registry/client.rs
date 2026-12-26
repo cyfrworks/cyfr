@@ -20,14 +20,14 @@ use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits, Template};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
-use sanctum::cards::Registry;
+use sanctum::cards::{Fact, Registry};
 use sanctum::{Admitted, Attach};
 
 use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
 use super::{Address, LOCAL, Place};
 use crate::Core;
-use crate::asking::{Acted, about, fact, goes_out, written};
+use crate::asking::{Acted, about, goes_out};
 use crate::bundle;
 use crate::component::{self, MAX_FUNCTIONS_BYTES, MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::{NO_VERSION, publishable, tincture_files};
@@ -468,8 +468,8 @@ pub(crate) async fn pull(
     let asked = op.args().entry.clone();
     let place = place(core, &op, &asked, op.args().registry.clone()).await?;
     let version = match asked.version() {
-        Some(version) => written("Version", version),
-        None => fact("Version", "The latest release it has"),
+        Some(version) => Fact::written("Version", version),
+        None => Fact::said("Version", "The latest release it has"),
     };
     let asks = about(&asked, Some(place.asked()), asked.version(), vec![version])?;
     if let Some(card) = goes_out(core, &op, asks).await? {
@@ -656,12 +656,15 @@ pub(crate) async fn publish(
     if let Some(signer) = &place.signer {
         signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?;
     }
-    let mut facts = vec![written("Version", &version), fact("Digest", digest)];
+    let mut facts = vec![
+        Fact::written("Version", &version),
+        Fact::said("Digest", digest),
+    ];
     if let Some(bundle) = &signature {
         facts.push(match &place.signer {
-            Some(_) => fact("Signature", "Good, and public beside it"),
+            Some(_) => Fact::said("Signature", "Good, and public beside it"),
             // Whatever it holds, it is public too.
-            None => fact(
+            None => Fact::said(
                 "Signature",
                 format!("{} bytes nobody checked, public beside it", bundle.len()),
             ),

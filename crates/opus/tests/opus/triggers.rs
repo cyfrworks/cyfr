@@ -110,7 +110,10 @@ async fn sets_by(
         ScheduleHandlers::set,
         ScheduleHandlers::set_repeat
     );
-    answer.map(|ScheduleSetAnswer::Set { schedule, next }| (schedule, next))
+    answer.map(|answer| match answer {
+        ScheduleSetAnswer::Set { schedule, next } => (schedule, next),
+        ScheduleSetAnswer::Asked { card } => panic!("{card} is asked"),
+    })
 }
 
 async fn creates(
@@ -136,7 +139,10 @@ async fn feeds(home: &Home, args: Value) -> Result<StandingId, GateRejection> {
 
 async fn feeds_by(home: &Home, who: &Caller, args: Value) -> Result<StandingId, GateRejection> {
     let answer = asks!(home, who, FeedSet, args, FeedHandlers::set);
-    answer.map(|FeedSetAnswer::Set { feed, .. }| feed)
+    answer.map(|answer| match answer {
+        FeedSetAnswer::Set { feed, .. } => feed,
+        FeedSetAnswer::Asked { card } => panic!("{card} is asked"),
+    })
 }
 
 async fn schedules_of(home: &Home, args: Value) -> (Vec<Schedule>, Option<StandingId>) {

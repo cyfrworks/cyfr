@@ -18,8 +18,8 @@ use prima::json::{self, Value};
 use prima::op::{Fresh, Reduces, Resource, TurnApproval};
 use prima::teller::{CredentialKind, SessionOwner};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, OpDecl, OpName,
-    Operation, PersonId, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, OpDecl,
+    OpName, Operation, PersonId, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1022,17 +1022,16 @@ impl Offer {
 }
 
 /// How a credential stands now: what its person said of it, and which secret
-/// they entered. An account's tokens are renewed with nobody there, so it is
-/// told by what it was authorized for instead.
+/// they entered or which account they authorized. An account's tokens are
+/// renewed with nobody there, and it is the same one after that.
 fn bound(entry: &EntryRow) -> Result<Digest, Refusal> {
-    let entered = (entry.kind != CredentialKind::Oauth).then_some(entry.revision);
     let stands = (
         entry.kind,
         &entry.destination,
         entry.disclosable,
         &entry.oauth,
         &entry.scopes,
-        entered,
+        entry.entered,
     );
     let stands = serde_json::to_string(&stands).map_err(|_| UNSHOWN)?;
     Ok(Digest::of(stands.as_bytes()))
@@ -1309,6 +1308,7 @@ fn named(
         LineKind::Operation {
             operation,
             on,
+            entry,
             registry,
         } => {
             let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
@@ -1334,8 +1334,10 @@ fn named(
             let credential = registry.as_ref().map(|it| it.credential);
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
+            let said = Digest::of(said.as_bytes());
+            let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
-                line: format!("operation:{operation}:{}", Digest::of(said.as_bytes())),
+                line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
                 offer,
                 about: vec![format!("{}: {on}{at}", decl.title)],
             }])
@@ -1481,6 +1483,37 @@ pub(crate) fn answers(
     };
     let page: Result<_, Refusal> = page.into_iter().map(read).collect();
     Ok((page?, more))
+}
+
+/// The entry that `line` is about, of one that asks about an operation on or
+/// with one. A digest is written with a `:` in it, and an entry with some.
+fn entry_of(line: &str) -> Option<&str> {
+    let entry = line.splitn(5, ':').nth(4)?;
+    let is_one = line_of(line) == Some(LineName::Operation) && !entry.is_empty();
+    is_one.then_some(entry)
+}
+
+/// Drops the standing answers about `entry`, which is removed, and withdraws
+/// the cards that wait about it.
+pub(crate) fn forgets(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    entry: &EntryRef,
+) -> Result<(), Refusal> {
+    let entry = entry.unversioned().to_string();
+    let is_of_it = |line: &str| entry_of(line) == Some(entry.as_str());
+    for answer in rows.answers_to_operations(athanor)? {
+        if is_of_it(&answer.line) {
+            rows.drop_answer(&answer)?;
+        }
+    }
+    for mut row in rows.cards_waiting(athanor)? {
+        if row.line.as_deref().is_some_and(is_of_it) {
+            row.state = CardState::Withdrawn;
+            close(rows, &mut row)?;
+        }
+    }
+    Ok(())
 }
 
 /// Takes back the standing answer `id`: the next such call asks again. What
@@ -1754,6 +1787,7 @@ fn shown(catalog: &Catalog, line: &Line, ways: &[Way]) -> Result<String, Refusal
         LineKind::Operation {
             operation,
             on,
+            entry: _,
             registry,
         } => {
             let decl = asked_about(catalog, operation).ok_or(NOT_ASKED_ABOUT)?;

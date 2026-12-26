@@ -259,6 +259,11 @@ fn actions(value: &Value) -> Reads<Vec<Action>> {
 }
 
 impl Binding {
+    /// What it runs, at `version` of its reagent, as a card says it.
+    pub(crate) fn starts(&self, version: &EntryRef) -> String {
+        format!("{} of {version}", self.function)
+    }
+
     pub(crate) fn read(value: &Value) -> Reads<Self> {
         let members = value.as_object().ok_or(Wrong::here(Why::Type))?;
         let known = [

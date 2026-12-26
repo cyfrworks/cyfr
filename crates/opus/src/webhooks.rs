@@ -32,7 +32,7 @@ use crate::tables::{
     ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, LAST_DELIVERY, OpusTables, SLUG, WEBHOOK, WEBHOOK_CALLED,
     WEBHOOKS,
 };
-use crate::triggers::{self, Acts, Count, Last, Named, Trigger, keyed, stored, text};
+use crate::triggers::{self, Acts, Count, Last, Named, keyed, stored, text};
 
 /// Owed when a delivery to a webhook that starts a note was taken, in its
 /// athanor's scope. One that starts a reagent has its run in the commit that
@@ -141,14 +141,8 @@ impl Webhook {
     /// What a turn's person is asked before it is ended. It is never changed,
     /// so it is what it was made as.
     fn ending(&self) -> Result<About, arca::StoreError> {
-        let trigger = Trigger {
-            id: self.id,
-            on: self.id.to_string(),
-            called: &self.title,
-            starts: triggers::named(&self.starts),
-            set: &[],
-        };
-        trigger.about()
+        let of = (self.id, self.id.to_string());
+        triggers::ending(of, &self.title, triggers::named(&self.starts), ())
     }
 }
 

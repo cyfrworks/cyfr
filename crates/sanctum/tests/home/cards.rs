@@ -10,8 +10,8 @@ use sanctum::cards::{StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemForget};
 use sanctum::testing::{
-    allows_once, answers_kept, chat_of, denies, disclosed, ends_at, gives_more, lets, lets_in,
-    makes, renews, revokes,
+    allows_once, answers_kept, chat_of, denies, disclosed, ends_at, enters_anew, gives_more, lets,
+    lets_in, makes, renews, revokes,
 };
 
 use super::*;
@@ -120,6 +120,7 @@ fn fetches(entry: &str) -> LineKind {
     LineKind::Operation {
         operation: OpName::declared("test.fetch"),
         on: entry.to_owned(),
+        entry: EntryRef::parse(entry).ok(),
         registry: None,
     }
 }
@@ -883,7 +884,8 @@ async fn a_card_offers_the_credential_that_fits_best() {
 
 /// What was allowed for good is of the credential as it stood: narrowed,
 /// replaced or revoked, it is asked about again, and the answer is gone. An
-/// account whose tokens were renewed is as it was.
+/// account whose tokens were renewed is as it was, and one that was authorized
+/// again is another.
 #[tokio::test]
 async fn an_answer_ends_with_the_credential_it_was_given_for() {
     let home = home();
@@ -926,11 +928,13 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
     let shown = home.card(&me, card).await;
     assert_eq!(said(&shown, "Credential"), Some("A better one"));
 
-    // An account is told by what it was authorized for.
+    // An account is the one its person authorized.
     makes(&home.sanctum, id(OTHER), CredentialKind::Oauth, None, false).await;
     home.asked_and(&me, line(), "allow_always").await;
     renews(&home.sanctum, id(OTHER)).await;
     assert!(is_allowed(&home.checks(line()).await));
+    enters_anew(&home.sanctum, id(OTHER)).await;
+    asked_card(home.checks(line()).await);
 }
 
 /// An answer that ends at a time ends there: the call asks again, and the

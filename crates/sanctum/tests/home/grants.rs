@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use sanctum::ops::VaultAuthorize;
+use sanctum::testing::answers_kept;
 use sanctum::{Addresses, CameBack};
 
 use super::*;
@@ -314,8 +315,12 @@ async fn an_account_is_authorized_connected_and_attached() {
     };
     assert_eq!(home.sends(allowed).await, held);
     assert_eq!(home.grants().len(), 2);
-    for secret in [CODE, state.as_str(), CHALLENGE] {
-        assert!(!home.keeps(secret), "{secret}");
+    for (what, said) in [
+        ("the code", CODE),
+        ("its state", state.as_str()),
+        ("its challenge", CHALLENGE),
+    ] {
+        assert!(!home.keeps(said), "{what} is kept");
     }
 }
 
@@ -836,6 +841,40 @@ async fn a_tests_gates_connect_nothing() {
     let refuses = testing::RefuseGate(told.clone()).sanctum(Parts::default());
     let connected = refuses.vault().connect(&caller, came(), &pins).await;
     assert_eq!(connected, Err(told));
+}
+
+/// What was allowed for good with an account goes on however often the home
+/// renews its tokens. Once its person authorized it again it is asked about
+/// anew: they may have signed in as somebody else there.
+#[tokio::test]
+async fn what_was_allowed_with_an_account_ends_as_it_is_authorized_again() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    let person = person_of(&me);
+    let line = |number| to_send(person, number);
+    let card = asked_card(home.checks(line(1)).await);
+    answer(home.says(&me, card, "allow_always").await);
+    let allowed = async |number| match home.checks(line(number)).await {
+        Checked::Allowed(allowed) => Some(allowed),
+        Checked::Asked(_) => None,
+        Checked::Refused(why) => panic!("{why}"),
+    };
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let first = allowed(2).await.expect("it was allowed for good");
+    home.tells(tokens("tokens 2", Some(ends + 60 * MINUTE_MS), None));
+    let renewed = vault.renewed(first, &pins).await.unwrap();
+    assert_eq!(home.sends(renewed).await.binding.revision, 2);
+    assert!(allowed(3).await.is_some());
+
+    // While they are at the page it is the account it was.
+    let state = home.sent(&me, an_account(ACCOUNT, 3)).await;
+    assert!(allowed(4).await.is_some());
+    home.tells(tokens("tokens 3", None, None));
+    let again = home.back(&me, &state).await.unwrap();
+    assert_eq!((again.revision, again.entered), (3, 3));
+    assert!(allowed(5).await.is_none());
+    assert_eq!(answers_kept(&home.sanctum, person).await, 0);
 }
 
 /// What the home renews of an account is the one its person authorized.

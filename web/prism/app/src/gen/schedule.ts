@@ -23,7 +23,7 @@ export interface ScheduleSetArgs {
   title: Title;
   when: When;
 }
-export type ScheduleSetAnswer = { set: { next?: Time; schedule: StandingId } };
+export type ScheduleSetAnswer = { asked: { card: CardId } } | { set: { next?: Time; schedule: StandingId } };
 
 export type CardId = string;
 
@@ -138,7 +138,7 @@ export const turns = {
     "title": "Schedules"
   },
   "schedule.set": {
-    "approval": "none",
+    "approval": "scoped",
     "effect": "execute",
     "summary": "Start something at a time, or change when and what.",
     "title": "Schedule this"

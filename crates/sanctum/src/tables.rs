@@ -210,6 +210,7 @@ arca::statements! { SanctumTables;
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
     ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT 101";
     ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
+    ANSWERS_TO_OPERATIONS = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND kind = 'operation'";
     DROP_ANSWERS_TO = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
     DROP_ANSWERS_OF = delete sanctum_answers where "athanor_id = :athanor_id AND definition = :definition";
@@ -1841,6 +1842,12 @@ impl Rows<'_, '_> {
             ("now", number(now)),
         ]);
         self.many(ANSWERS_AFTER, binds)
+    }
+
+    /// Every standing answer of `athanor` to one of the home's own operations.
+    pub(crate) fn answers_to_operations(&self, athanor: AthanorId) -> Kept<Vec<AnswerRow>> {
+        let binds = Binds(vec![("athanor_id", text(athanor))]);
+        self.many(ANSWERS_TO_OPERATIONS, binds)
     }
 
     pub(crate) fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>> {

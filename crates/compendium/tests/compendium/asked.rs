@@ -445,7 +445,7 @@ struct Done {
 
 fn at_home() -> Vec<Done> {
     let removes = |named: &str| ("entry.remove", json!({ "entry": named }));
-    let file = |named: &str, path: &str| json!({ "entry": named, "at": 0, "path": path, "content": { "text": "one" } });
+    let file = |named: &str, at: u64, path: &str| json!({ "entry": named, "at": at, "path": path, "content": { "text": "one" } });
     let source = |at: u64, version: &str| {
         let content = json!({ "text": manifest("made", version) });
         let path = "cyfr-manifest.json";
@@ -480,11 +480,11 @@ fn at_home() -> Vec<Done> {
         },
         Done {
             named: "source.write",
-            call: file("r:local.mine", "a.txt"),
+            call: file("r:local.mine", 0, "a.txt"),
             undone: vec![removes("r:local.mine")],
             next: Vec::new(),
-            version: file("r:local.mine", "b.txt"),
-            other: file("r:local.yours", "a.txt"),
+            version: file("r:local.mine", 1, "b.txt"),
+            other: file("r:local.yours", 0, "a.txt"),
         },
     ]
 }
@@ -561,34 +561,82 @@ async fn what_was_allowed_once_is_done_once_and_what_was_denied_is_not() {
     }
 }
 
+/// It is so for as long as the entry is there, which is made once: a fork that
+/// was allowed is of whatever is forked into that name.
 #[tokio::test]
 async fn what_was_allowed_for_good_is_so_of_every_version_of_that_entry_alone() {
     for Done {
         named,
         call,
-        undone,
         next,
         version,
         other,
+        ..
     } in at_home()
     {
         let home = Turned::new().await;
         let card = home.asked(named, &call).await;
         home.says(card, "allow_always").await.unwrap();
-        home.is_done(named, &call).await;
-        for _ in 0..2 {
-            home.steps(&undone).await;
+        // Taken back, it is asked again.
+        home.forgets().await;
+        let again = home.asked(named, &call).await;
+        assert_ne!(again, card, "{named}");
+        home.says(again, "allow_always").await.unwrap();
+        if named != "entry.fork" {
             home.is_done(named, &call).await;
+            home.steps(&next).await;
         }
-        home.steps(&undone).await;
-        home.steps(&next).await;
         home.is_done(named, &version).await;
         home.asked(named, &other).await;
-        // Taken back, it is asked again.
-        home.steps(&undone).await;
-        home.forgets().await;
-        assert_ne!(home.asked(named, &call).await, card, "{named}");
     }
+}
+
+/// What was allowed for good is of the entry there was. Once that is removed,
+/// also one that is a source alone, whatever is made by its name is another,
+/// and is asked about before anything is done to it or by it. What waits to be
+/// answered about it is withdrawn.
+#[tokio::test]
+async fn nothing_that_was_allowed_of_an_entry_outlives_it() {
+    let home = Turned::new().await;
+    let writes = |entry: &str| json!({ "entry": entry, "at": 1, "path": "a.txt", "content": { "text": "one" } });
+    let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" });
+    let activates = |entry: &str| json!({ "entry": entry });
+    let allowed = [
+        ("entry.activate", activates("r:local.kept:1.1.0")),
+        ("source.write", writes("r:local.made")),
+        ("build.compile", json!({ "entry": "r:local.made" })),
+        ("entry.fork", forks.clone()),
+    ];
+    let others = ("source.write", writes("r:local.more"));
+    for (named, args) in allowed.iter().chain([&others]) {
+        let card = home.asked(named, args).await;
+        home.says(card, "allow_always").await.unwrap();
+    }
+    home.goes("entry.fork", &forks).await;
+    let waits = home
+        .asked("entry.activate", &activates("r:local.other:1.1.0"))
+        .await;
+
+    for entry in [
+        "r:local.made",
+        "r:local.mine",
+        "r:local.kept",
+        "r:local.other",
+    ] {
+        home.does("entry.remove", json!({ "entry": entry })).await;
+    }
+    assert_eq!(home.state(waits).await, "withdrawn");
+    let late = home.says(waits, "allow_always").await;
+    assert_eq!(late, Err("card_settled".to_owned()));
+    for version in ["1.0.0", "1.1.0"] {
+        home.ships("anew", "kept", version).await;
+    }
+    home.writes_manifest("made", 0, "1.0.0").await;
+    for (named, args) in &allowed {
+        home.asked(named, args).await;
+    }
+    // What was allowed of another entry is allowed still.
+    home.goes(others.0, &others.1).await;
 }
 
 /// Nobody allows for good what cannot be taken back.

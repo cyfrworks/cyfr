@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use arca::testkit::Clock;
 use arca::{AthanorRead, AthanorTx, BlobRef, Lane, Quota};
-use compendium::testkit::Shelf;
+use compendium::Compendium;
+use compendium::testkit::{FakeBuilds, Shelf, fill};
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -30,11 +31,12 @@ use tokio::sync::oneshot;
 use super::{Files, tree};
 use crate::core::files::{FilePath, FolderPath};
 use crate::ops::{
-    FeedDelete, FeedHandlers, FileDelete, FileHandlers, FileMove, FileOffer, FileOfferArgs,
-    FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleSet, ToolserverCall, ToolserverHandlers,
-    WebhookDelete, WebhookHandlers,
+    FeedDelete, FeedHandlers, FeedSet, FileDelete, FileHandlers, FileMove, FileOffer,
+    FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleSet, ToolserverCall,
+    ToolserverHandlers, WebhookDelete, WebhookHandlers,
 };
 use crate::testkit::NoPacks;
+use crate::triggers::tests::shipped;
 use crate::{LocusClient, Opus};
 
 /// What Opus says of an execution, as a home asks it. A turn's step is open
@@ -156,6 +158,21 @@ pub(crate) async fn live_home() -> Home {
     home
 }
 
+/// The same, whose sender holds the shipped entries.
+pub(crate) async fn shipped_home() -> Home {
+    let mut home = live_home().await;
+    let (sanctum, builds) = (home.opus.sanctum.clone(), Arc::new(FakeBuilds::default()));
+    let quota = Arc::new(testing::NoQuota);
+    let compendium = Arc::new(Compendium::new(sanctum, builds, quota, Vec::new()));
+    let filled = fill(&compendium, athanor_of(home.sender), shipped());
+    filled.await.unwrap();
+    home.opus = Opus {
+        compendium,
+        ..home.opus
+    };
+    home
+}
+
 fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
     let (clock, rooms) = (arca::testkit::clock(), Rooms::default());
     let turns = testing::Fences::default();
@@ -252,6 +269,7 @@ impl Home {
         }
         let answered = match named {
             "feed.delete" => by!(FeedDelete, FeedHandlers::delete),
+            "feed.set" => by!(FeedSet, FeedHandlers::set),
             "file.delete" => by!(FileDelete, FileHandlers::delete),
             "file.move" => by!(FileMove, FileHandlers::r#move),
             "file.offer" => by!(FileOffer, FileHandlers::offer),

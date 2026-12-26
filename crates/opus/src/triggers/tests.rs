@@ -82,7 +82,7 @@ pub(crate) struct Home {
 }
 
 /// The shipped entries, read and checked once for every home.
-fn shipped() -> &'static [Shipped] {
+pub(crate) fn shipped() -> &'static [Shipped] {
     static SHIPPED: OnceLock<Vec<Shipped>> = OnceLock::new();
     SHIPPED.get_or_init(|| Shipped::all(&compendium::testkit::seed_folder()).unwrap())
 }
@@ -184,14 +184,18 @@ impl Home {
     /// Sets a schedule, and says which it is and when it is due next.
     async fn sets(&self, args: serde_json::Value) -> Result<(StandingId, Option<u64>), Refusal> {
         let call = self.admits::<ScheduleSet>(args).await;
-        let ScheduleSetAnswer::Set { schedule, next } = self.opus.schedules().set(call).await?;
-        Ok((schedule, next))
+        match self.opus.schedules().set(call).await? {
+            ScheduleSetAnswer::Set { schedule, next } => Ok((schedule, next)),
+            ScheduleSetAnswer::Asked { card } => panic!("{card} is asked"),
+        }
     }
 
     async fn feeds(&self, args: serde_json::Value) -> Result<StandingId, Refusal> {
         let call = self.admits::<FeedSet>(args).await;
-        let FeedSetAnswer::Set { feed, .. } = self.opus.feeds().set(call).await?;
-        Ok(feed)
+        match self.opus.feeds().set(call).await? {
+            FeedSetAnswer::Set { feed, .. } => Ok(feed),
+            FeedSetAnswer::Asked { card } => panic!("{card} is asked"),
+        }
     }
 
     /// `f` in a transaction that holds the rows of its person.
@@ -437,12 +441,12 @@ fn fetches(when: serde_json::Value) -> serde_json::Value {
     json!({ "title": "Fetch", "when": when, "starts": fetching() })
 }
 
-fn every_minute() -> serde_json::Value {
+pub(crate) fn every_minute() -> serde_json::Value {
     json!({ "cron": { "expression": "* * * * *", "zone": 0 } })
 }
 
 /// A feed of a number.
-fn counts(name: &str, minutes: u64) -> serde_json::Value {
+pub(crate) fn counts(name: &str, minutes: u64) -> serde_json::Value {
     json!({
         "name": name,
         "label": "How many",

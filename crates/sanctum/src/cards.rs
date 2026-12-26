@@ -104,6 +104,9 @@ pub enum LineKind {
         /// What it is done to, in one spelling, which is what a standing
         /// answer is for.
         on: String,
+        /// The entry that is, or that it has run. Once that is removed no
+        /// standing answer of it stands (`Cards::forgets`).
+        entry: Option<EntryRef>,
         registry: Option<Registry>,
     },
     /// What a run or a turn is about to say where others read, which drew
@@ -175,6 +178,60 @@ pub struct Fact {
 
 prima::lengths_only! {
     Fact { label, value }
+}
+
+/// The most characters of one fact, and the most facts a text is shown in.
+const PIECE_CHARS: usize = 512;
+const PIECES: usize = 8;
+
+impl Fact {
+    /// Something this home itself says.
+    pub fn said(label: &str, value: impl ToString) -> Self {
+        Self {
+            label: label.to_owned(),
+            value: value.to_string(),
+            untrusted: false,
+        }
+    }
+
+    /// Something a model or an outsider wrote, whole. A card has no room for
+    /// a longer one than it shows, and is not raised.
+    pub fn written(label: &str, text: impl ToString) -> Self {
+        Self {
+            untrusted: true,
+            ..Self::said(label, spelled(&text.to_string()))
+        }
+    }
+
+    /// The same of a text that may be long: in pieces, and how much there is
+    /// past them.
+    pub fn pieces(label: &str, text: &str) -> Vec<Self> {
+        let text = spelled(text);
+        let mut left = text.chars();
+        let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
+        let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
+        let mut facts: Vec<_> = pieces.map(|piece| Self::written(label, piece)).collect();
+        match left.count() {
+            0 => {}
+            more => facts.push(Self::said("Not shown", format!("{more} more characters"))),
+        }
+        facts
+    }
+}
+
+/// `text` with what nobody would see in it spelled out.
+fn spelled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let as_it_is =
+            c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1;
+        if as_it_is {
+            out.push(c);
+        } else {
+            out.extend(c.escape_unicode());
+        }
+    }
+    out
 }
 
 /// What is decided of a line.
@@ -804,6 +861,18 @@ impl Cards {
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
 
+    /// Takes back every standing answer about `entry` of `owner`'s, which is
+    /// removed in `tx`, and withdraws what waits to be answered about it.
+    /// Another entry may be made by that name, and is asked about as any.
+    pub fn forgets<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        entry: &EntryRef,
+    ) -> Result<(), Refusal> {
+        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry)
+    }
+
     /// What the environment of `program` of `owner`'s holds of their vault, if
     /// it may be shown all of it now: a credential for each of
     /// `Program::environment`, in its order. It is read as `program_session`
@@ -1044,5 +1113,30 @@ impl Asking for Live {
         Ok(core
             .rows_mut(tx)
             .drop_answers_of(athanor, &defined.word())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_nobody_would_see_is_spelled_out_and_all_of_it_is_accounted_for() {
+        assert_eq!(
+            spelled("src/été, ne pas \"lire\".rs"),
+            "src/été, ne pas \"lire\".rs"
+        );
+        assert_eq!(spelled("你好，世界"), "你好，世界");
+        assert_eq!(
+            spelled("a\u{202e}b\u{200b}\n"),
+            "a\\u{202e}b\\u{200b}\\u{a}"
+        );
+        let short = Fact::pieces("Said", "ab");
+        assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
+        let long = Fact::pieces("Said", &"x".repeat(PIECE_CHARS * PIECES + 3));
+        assert_eq!(long.len(), PIECES + 1);
+        assert!(long[..PIECES].iter().all(|it| it.untrusted));
+        assert_eq!(long[PIECES].value, "3 more characters");
+        assert!(Fact::pieces("Said", "").is_empty());
     }
 }

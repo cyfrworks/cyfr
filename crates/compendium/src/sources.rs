@@ -12,8 +12,9 @@ use prima::digest::Digest;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, Revision, ScopeId, b64};
 use sanctum::Admitted;
 use sanctum::asking::{About, Leave};
+use sanctum::cards::Fact;
 
-use crate::asking::{Acted, about, fact, pieces};
+use crate::asking::{Acted, about};
 use crate::bundle::{self, Bounds, Files, is_path};
 use crate::ops::source::Content;
 use crate::ops::{SourceWrite, SourceWriteArgs};
@@ -314,11 +315,11 @@ fn writing(
     let said = (path, content.map(Digest::of), at);
     let facts = match content {
         Some(content) => {
-            let mut facts = pieces("File", path);
-            facts.push(fact("Size", format!("{} bytes", content.len())));
+            let mut facts = Fact::pieces("File", path);
+            facts.push(Fact::said("Size", format!("{} bytes", content.len())));
             facts
         }
-        None => pieces("Removes", path),
+        None => Fact::pieces("Removes", path),
     };
     about(entry, None, said, facts)
 }

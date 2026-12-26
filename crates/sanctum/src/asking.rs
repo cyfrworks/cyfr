@@ -16,7 +16,7 @@ use std::sync::Arc;
 use arca::{Lane, ScopedRead, StoreError, WriteTx};
 use prima::digest::Digest;
 use prima::op::TurnApproval;
-use prima::{CardId, Class, OpName, Operation, Reason, Refusal, ScopeId};
+use prima::{CardId, Class, EntryRef, OpName, Operation, Reason, Refusal, ScopeId};
 
 use crate::Admitted;
 use crate::cards::{Cards, Checked, Fact, Line, LineKind, Registry, StorageAction};
@@ -88,6 +88,8 @@ pub enum Doing {
     /// spelling: an entry without its version, which is every version's.
     Operation {
         on: String,
+        /// The entry that is, or that it has run.
+        entry: Option<EntryRef>,
         registry: Option<Registry>,
     },
 }
@@ -241,7 +243,11 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
             to,
             folders: _,
         } => vec![path.clone(), to.clone()],
-        Doing::Operation { on, registry } => {
+        Doing::Operation {
+            on,
+            entry: _,
+            registry,
+        } => {
             let registry = registry.iter();
             let of = registry.flat_map(|it| [it.address.clone(), it.credential.to_string()]);
             std::iter::once(on.clone()).chain(of).collect()
@@ -278,11 +284,16 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             };
             (kind, None)
         }
-        Doing::Operation { on, registry } => {
+        Doing::Operation {
+            on,
+            entry,
+            registry,
+        } => {
             let credential = registry.as_ref().map(|it| it.credential);
             let kind = LineKind::Operation {
                 operation,
                 on,
+                entry,
                 registry,
             };
             (kind, credential)

@@ -118,6 +118,7 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
         LineKind::Operation {
             operation: _,
             on,
+            entry: _,
             registry,
         } => {
             let registry = registry.iter().map(|it| it.address.clone());

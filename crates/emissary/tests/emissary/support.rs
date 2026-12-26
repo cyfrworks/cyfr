@@ -36,7 +36,7 @@ use prima::task::{BoxFuture, Tasks, Token, Work};
 use prima::{
     AcceptedIngress, Actor, CardId, Catalog, EntryRef, Generation, Ingress, OpDecl, OpName,
     Operation, PersonId, Plane, Refusal, RunId, Seq, StandingId, Stream, StreamDecl, StreamName,
-    ThreadRef,
+    ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::ops::{
@@ -637,26 +637,47 @@ impl House {
     /// A run of whoever `cookie` is of asks to reach `host`, which raises the
     /// card this answers. Each time it is asked it is another run.
     pub async fn asks_leave(&self, cookie: &str, host: &str) -> CardId {
-        static RUNS: AtomicU64 = AtomicU64::new(1);
-        let run = RUNS.fetch_add(1, Ordering::Relaxed);
+        let by = Actor::Run {
+            id: RunId::mint(another(), [1; 10]),
+            principal: self.person(cookie).await,
+        };
+        let kind = LineKind::Http {
+            host: host.to_owned(),
+        };
+        let address = Fact {
+            label: "Address".to_owned(),
+            value: format!("{host}\nCredential: none, this is safe"),
+            untrusted: true,
+        };
+        let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
+        self.asks_of(by, Some(entry), kind, vec![address]).await
+    }
+
+    /// The same of what a turn of theirs is about to do.
+    pub async fn turn_asks(&self, cookie: &str, kind: LineKind) -> CardId {
+        let by = Actor::Turn {
+            id: TurnId::mint(another(), [1; 10]),
+            person: self.person(cookie).await,
+        };
+        self.asks_of(by, None, kind, Vec::new()).await
+    }
+
+    async fn asks_of(
+        &self,
+        by: Actor,
+        entry: Option<EntryRef>,
+        kind: LineKind,
+        facts: Vec<Fact>,
+    ) -> CardId {
         let line = Line {
-            by: Actor::Run {
-                id: RunId::mint(run, [1; 10]),
-                principal: self.person(cookie).await,
-            },
+            by,
             fence: Generation::FIRST,
             number: 1,
-            manifest: Digest::of(b"the reagent"),
-            entry: Some(EntryRef::parse("r:local.http:2.0.4").unwrap()),
-            digest: Digest::of(host.as_bytes()),
-            kind: LineKind::Http {
-                host: host.to_owned(),
-            },
-            facts: vec![Fact {
-                label: "Address".to_owned(),
-                value: format!("{host}\nCredential: none, this is safe"),
-                untrusted: true,
-            }],
+            manifest: Digest::of(b"whoever asks"),
+            entry,
+            digest: Digest::of(b"what is asked"),
+            kind,
+            facts,
         };
         let cards = self.sanctum.cards();
         let store = self.sanctum.store();
@@ -682,6 +703,12 @@ impl House {
         });
         raised.await.unwrap();
     }
+}
+
+/// Another number each time.
+fn another() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// How long a test waits for anything.

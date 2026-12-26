@@ -9,14 +9,14 @@
 //! The service has one environment for a version of a program, which every
 //! session of it shares, and no process is given another once it runs. So a
 //! version is of one revision of each credential, which its program's row
-//! keeps (`Given`), and whatever its person took back opens no session.
+//! keeps (`Given`). Whatever its person took back opens no session, and
+//! neither does what they entered or authorized anew before they signed for
+//! the program with that, which makes another version of it.
 //!
 //! What the home renewed by itself is the same credential. While a session is
 //! at work another shares what that one was given, for as long as its tokens
 //! are good, and is refused once they have run out: it is never started with
-//! one that cannot work. What its person entered or authorized anew is another
-//! credential, and whatever is at work has to end before a session is opened
-//! with it. A session that is at nothing gives way in either case: the program
+//! one that cannot work. A session that is at nothing gives way: the program
 //! goes to its next version, which is given what there is by then. A brain
 //! that rests is at work while something of its own runs, or it has begun or
 //! said something no turn has yet. An account whose token is about to run out
@@ -27,7 +27,7 @@ use std::sync::atomic::Ordering;
 
 use arca::{AthanorGrant, Lane, WallTime, WriteTx};
 use prima::teller::SessionOwner;
-use prima::{Class, EntryId, Reason, Refusal};
+use prima::{Class, Reason, Refusal};
 use sanctum::cards::Allowed;
 use sanctum::{Vault, VaultEntry};
 use serde::{Deserialize, Serialize};
@@ -47,12 +47,6 @@ use crate::runs::undecided;
 /// How long the service runs a program that nobody says is still wanted.
 pub(super) const LEASE_MS: u64 = 30_000;
 
-const ANOTHER: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("program_credential_changed"),
-    "What the program uses of your vault was changed since it was started. End what runs of it, \
-     or try again once that is done.",
-);
 const RUN_OUT: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_credential_run_out"),
@@ -71,9 +65,7 @@ struct Given {
 /// One credential as it was then.
 #[derive(Serialize, Deserialize)]
 struct Credential {
-    entry: EntryId,
     revision: u64,
-    entered: u64,
     expires_at: Option<u64>,
 }
 
@@ -86,16 +78,12 @@ enum Beside {
     Renewed,
     /// A token of it has run out, or is about to.
     RunOut,
-    /// Its person entered or authorized something of it anew.
-    Another,
 }
 
 impl Given {
     fn of(epoch: u64, held: &[VaultEntry]) -> Self {
         let credentials = held.iter().map(|it| Credential {
-            entry: it.entry,
             revision: it.revision,
-            entered: it.entered,
             expires_at: it.expires_at,
         });
         Self {
@@ -104,12 +92,11 @@ impl Given {
         }
     }
 
-    /// It beside `held`, which is what the same environment holds at `now`.
+    /// It beside `held`, which is what the same environment holds at `now`:
+    /// the same credentials, as their person signed for them.
     fn beside(&self, held: &[VaultEntry], now: WallTime) -> Beside {
         let each = self.credentials.iter().zip(held).map(|(given, held)| {
-            if (given.entry, given.entered) != (held.entry, held.entered) {
-                Beside::Another
-            } else if Vault::runs_out(given.expires_at, now) {
+            if Vault::runs_out(given.expires_at, now) {
                 Beside::RunOut
             } else if given.revision != held.revision {
                 Beside::Renewed
@@ -205,7 +192,6 @@ impl Opus {
             return match beside {
                 Beside::Same | Beside::Renewed => Ok(program),
                 Beside::RunOut => Err(RUN_OUT),
-                Beside::Another => Err(ANOTHER),
             };
         }
         for id in &open {
@@ -218,8 +204,7 @@ impl Opus {
     /// is at nothing. Refused where its person does not let it have that any
     /// more, and false where one that began now would be given something
     /// newer, or where what it was given has run out. `is_busy` is whether it
-    /// is at something by itself: only what its person entered or authorized
-    /// anew ends that.
+    /// is at something by itself: neither of those ends that.
     pub(super) fn may_still_have<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -231,7 +216,7 @@ impl Opus {
         let goes_on = match self.beside(tx, owner, program)? {
             Beside::Same => true,
             Beside::Renewed | Beside::RunOut if is_busy => true,
-            Beside::RunOut | Beside::Another => false,
+            Beside::RunOut => false,
             // While something else is at work one that began now would share
             // the same.
             Beside::Renewed => {
@@ -350,10 +335,10 @@ impl Opus {
             let rows = tx.athanor(&owner);
             let program = rows::program_of(&rows, &to.server)?;
             let Some(program) = program.filter(|it| it.epoch == to.epoch) else {
-                return Ok(Err(Over::CHANGED));
+                return Ok(None);
             };
             let Some(signed) = program.as_signed()? else {
-                return Ok(Ok(Leave {
+                return Ok(Some(Leave {
                     program,
                     leaves: Vec::new(),
                     is_due: false,
@@ -363,35 +348,21 @@ impl Opus {
             let held = cards.program_may(tx, &owner, &signed)?;
             let runs_out = |it: &VaultEntry| Vault::runs_out(it.expires_at, now);
             let is_due = !is_renewed && held.iter().any(runs_out);
-            match program.given()? {
-                Some(given) if given.beside(&held, now) == Beside::Another => {
-                    return Ok(Err(Over::RENEWED));
-                }
-                // Where the service did not answer it may have what it was
-                // given first, which runs out no later than this.
-                Some(_) => {}
-                None if is_due => {}
-                None => {
-                    let given = Given::of(program.epoch, &held);
-                    let given = serde_json::to_string(&given).map_err(|_| BROKEN)?;
-                    rows::is_shown(&rows, &program.server, &given)?;
-                }
+            // Where the service did not answer it may have what it was given
+            // first, which runs out no later than this.
+            if program.given()?.is_none() && !is_due {
+                let given = Given::of(program.epoch, &held);
+                let given = serde_json::to_string(&given).map_err(|_| BROKEN)?;
+                rows::is_shown(&rows, &program.server, &given)?;
             }
             let leaves = cards.program_session(tx, &owner, &signed, &to)?;
-            Ok::<_, Refusal>(Ok(Leave {
+            Ok::<_, Refusal>(Some(Leave {
                 program,
                 leaves,
                 is_due,
             }))
         });
-        given.await?.map_err(|ended| {
-            let why = if ended == Over::RENEWED {
-                ANOTHER
-            } else {
-                over(Some(&ended))
-            };
-            Unsynced::Refused(why, ended)
-        })
+        given.await?.ok_or_else(changed)
     }
 
     /// The environment of `program`, sealed for the version `of` at the one

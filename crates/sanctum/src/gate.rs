@@ -1575,6 +1575,11 @@ impl<O: Operation> Repeat<O> {
         self.basis.found.person
     }
 
+    /// Whether a step of a turn called, whose person may have been asked.
+    pub fn is_by_a_turn(&self) -> bool {
+        matches!(self.basis.execution, Some(Execution::Turn { .. }))
+    }
+
     /// What the first call was kept under.
     pub fn key(&self) -> &CallKey {
         &self.key

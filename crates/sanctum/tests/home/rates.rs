@@ -180,7 +180,7 @@ impl Home {
         self.athanor_of(person_of(caller)).await
     }
 
-    async fn athanor_of(&self, person: PersonId) -> prima::AthanorId {
+    pub(super) async fn athanor_of(&self, person: PersonId) -> prima::AthanorId {
         let gate = self.sanctum.gate();
         let caller = testing::by_device(person);
         let call = gate.admit::<Probe>(&caller, raw(json!({}))).await.unwrap();

@@ -412,35 +412,39 @@ pub(crate) fn stop_all(opus: &Opus, tx: &WriteTx<'_>, athanor: AthanorId) -> Res
     Ok(open.len() > STOPS)
 }
 
-/// What starts something, as a turn's person is asked whether to end it:
-/// what they call it by, what it starts, and never what that is given.
-pub(crate) struct Trigger<'a> {
-    pub(crate) id: StandingId,
-    /// What its operation names it by.
-    pub(crate) on: String,
-    pub(crate) called: &'a str,
-    pub(crate) starts: String,
-    /// All that its person set of it: set otherwise, it is asked about anew.
-    pub(crate) set: &'a [&'a str],
+/// What a turn's person is asked of what starts something: of `on`, which has
+/// `entry` run if it is given, and of all that is `said` of it. With any of
+/// that otherwise it is asked about anew.
+pub(crate) fn about(
+    on: String,
+    entry: Option<EntryRef>,
+    said: impl serde::Serialize,
+    facts: Vec<Fact>,
+) -> Read<About> {
+    Ok(About {
+        digest: Digest::of(written(&said)?.as_bytes()),
+        what: Doing::Operation {
+            on,
+            entry,
+            registry: None,
+        },
+        facts,
+    })
 }
 
-impl Trigger<'_> {
-    pub(crate) fn about(&self) -> Read<About> {
-        let set = serde_json::to_vec(&(self.id, self.set));
-        let fact = |label: &str, value: &str| Fact {
-            label: label.to_owned(),
-            value: value.to_owned(),
-            untrusted: true,
-        };
-        Ok(About {
-            digest: Digest::of(&set.map_err(|_| arca::StoreError::Internal)?),
-            what: Doing::Operation {
-                on: self.on.clone(),
-                registry: None,
-            },
-            facts: vec![fact("Called", self.called), fact("Starts", &self.starts)],
-        })
-    }
+/// The same of whether `id` is ended, which its person calls `called` and has
+/// start `starts`. What that is given is not shown.
+pub(crate) fn ending(
+    (id, on): (StandingId, String),
+    called: &str,
+    starts: String,
+    set: impl serde::Serialize,
+) -> Read<About> {
+    let facts = vec![
+        Fact::written("Called", called),
+        Fact::written("Starts", starts),
+    ];
+    about(on, None, (id, set), facts)
 }
 
 /// What `starts` names, as a card shows it.

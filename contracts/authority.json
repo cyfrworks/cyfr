@@ -62,7 +62,6 @@
     {"card": "line_once", "surface": "kernel", "verdict": "deny", "when": null, "depleted": "always"},
     {"card": "line_once", "surface": "kernel", "verdict": "allow_once", "when": null, "depleted": "never"},
     {"card": "line_once", "surface": "channel", "verdict": "deny", "when": null, "depleted": "always"},
-    {"card": "line_once", "surface": "channel", "verdict": "allow_once", "when": "channel_allows_once", "depleted": "never"},
     {"card": "line_secret", "surface": "kernel", "verdict": "deny", "when": null, "depleted": "always"},
     {"card": "line_secret", "surface": "kernel", "verdict": "allow_once", "when": null, "depleted": "never"},
     {"card": "line_secret", "surface": "kernel", "verdict": "allow_always", "when": null, "depleted": "never"},

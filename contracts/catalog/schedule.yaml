@@ -11,7 +11,7 @@ operations:
     # Whatever it starts runs: a reagent, or a turn of your Aqua.
     effect: execute
     planes: [external, turn]
-    turn_approval: none
+    turn_approval: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -41,6 +41,15 @@ operations:
           schedule: { $ref: "#/$defs/StandingId" }
           # When it next starts something, unless it is paused or over.
           next: { $ref: "#/$defs/Time" }
+      # For a turn: nothing was set, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Schedule this
       sentence: It goes on under your name until you end it, whether you are here or not.

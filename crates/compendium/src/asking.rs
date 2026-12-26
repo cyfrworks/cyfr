@@ -23,10 +23,6 @@ use serde::Serialize;
 use crate::Core;
 use crate::rows::CORRUPT;
 
-/// The most characters of one fact, and the most facts a text is shown in.
-const PIECE_CHARS: usize = 512;
-const PIECES: usize = 8;
-
 /// What came of a call that the person of a turn may be asked about first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
@@ -46,64 +42,20 @@ pub(crate) fn about(
     said: impl Serialize,
     facts: Vec<Fact>,
 ) -> Result<About, Refusal> {
-    let on = on.unversioned().to_string();
+    let entry = on.unversioned();
+    let on = entry.to_string();
     let at = registry.as_ref();
     let at = at.map(|it| (&it.address, it.credential.to_string()));
     let whole = serde_json::to_string(&(&on, at, said)).map_err(|_| CORRUPT)?;
     Ok(About {
         digest: Digest::of(whole.as_bytes()),
-        what: Doing::Operation { on, registry },
+        what: Doing::Operation {
+            on,
+            entry: Some(entry),
+            registry,
+        },
         facts,
     })
-}
-
-/// Something this home itself says.
-pub(crate) fn fact(label: &str, value: impl ToString) -> Fact {
-    Fact {
-        label: label.to_owned(),
-        value: value.to_string(),
-        untrusted: false,
-    }
-}
-
-/// Something a model or an outsider wrote, whole. A card has no room for a
-/// longer one than it shows, and is not raised.
-pub(crate) fn written(label: &str, text: impl ToString) -> Fact {
-    Fact {
-        value: spelled(&text.to_string()),
-        untrusted: true,
-        ..fact(label, "")
-    }
-}
-
-/// The same of a text that may be long: in pieces, and how much there is past
-/// them.
-pub(crate) fn pieces(label: &str, text: &str) -> Vec<Fact> {
-    let text = spelled(text);
-    let mut left = text.chars();
-    let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
-    let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
-    let mut facts: Vec<_> = pieces.map(|piece| written(label, piece)).collect();
-    match left.count() {
-        0 => {}
-        more => facts.push(fact("Not shown", format!("{more} more characters"))),
-    }
-    facts
-}
-
-/// `text` with what nobody would see in it spelled out.
-fn spelled(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        let as_it_is =
-            c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1;
-        if as_it_is {
-            out.push(c);
-        } else {
-            out.extend(c.escape_unicode());
-        }
-    }
-    out
 }
 
 /// The card on which the person of the turn that makes `call` is asked
@@ -159,25 +111,5 @@ mod tests {
         ] {
             assert_ne!(one, other);
         }
-    }
-
-    #[test]
-    fn what_nobody_would_see_is_spelled_out_and_all_of_it_is_accounted_for() {
-        assert_eq!(
-            spelled("src/été, ne pas \"lire\".rs"),
-            "src/été, ne pas \"lire\".rs"
-        );
-        assert_eq!(spelled("你好，世界"), "你好，世界");
-        assert_eq!(
-            spelled("a\u{202e}b\u{200b}\n"),
-            "a\\u{202e}b\\u{200b}\\u{a}"
-        );
-        let (short, long) = (pieces("Said", "ab"), "x".repeat(PIECE_CHARS * PIECES + 3));
-        assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
-        let long = pieces("Said", &long);
-        assert_eq!(long.len(), PIECES + 1);
-        assert!(long[..PIECES].iter().all(|it| it.untrusted));
-        assert_eq!(long[PIECES].value, "3 more characters");
-        assert!(pieces("Said", "").is_empty());
     }
 }

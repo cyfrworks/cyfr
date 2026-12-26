@@ -27,14 +27,6 @@ pub(crate) enum Came<T> {
     Asked(CardId),
 }
 
-fn fact(label: &str, value: String) -> Fact {
-    Fact {
-        label: label.to_owned(),
-        value,
-        untrusted: false,
-    }
-}
-
 fn bytes(size: u64) -> String {
     match size {
         1 => "1 byte".to_owned(),
@@ -75,9 +67,9 @@ impl Writing {
         } = self;
         let (path, revision) = (path.as_str(), there.revision);
         let now = match (revision, is_behind) {
-            (0, _) => fact("There now", "Nothing".to_owned()),
-            (_, true) => fact("Goes behind", bytes(there.size)),
-            (_, false) => fact("Replaces", bytes(there.size)),
+            (0, _) => Fact::said("There now", "Nothing"),
+            (_, true) => Fact::said("Goes behind", bytes(there.size)),
+            (_, false) => Fact::said("Replaces", bytes(there.size)),
         };
         About {
             digest: Digest::of(format!("{path}\n{digest}\n{is_behind}\n{revision}").as_bytes()),
@@ -86,7 +78,7 @@ impl Writing {
                 action: StorageAction::Write,
                 folder: self.path.allowed_with().to_owned(),
             },
-            facts: vec![fact("Size", bytes(*size)), now],
+            facts: vec![Fact::said("Size", bytes(*size)), now],
         }
     }
 }
@@ -96,8 +88,8 @@ impl Writing {
 fn all_of(path: &str, whole: &Whole) -> Vec<Fact> {
     let files = path
         .ends_with('/')
-        .then(|| fact("Files", whole.files.to_string()));
-    let size = fact("Size", bytes(whole.size));
+        .then(|| Fact::said("Files", whole.files));
+    let size = Fact::said("Size", bytes(whole.size));
     files.into_iter().chain([size]).collect()
 }
 

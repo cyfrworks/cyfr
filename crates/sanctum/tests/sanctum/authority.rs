@@ -350,10 +350,10 @@ fn legal(card: Card, surface: Surface, allows_once: bool) -> &'static [Verdict] 
         (Card::Line | Card::LineSecret | Card::Ask, Surface::Kernel) => {
             &[Deny, AllowOnce, AllowAlways]
         }
-        // What is asked about each time is never allowed for good, from
-        // anywhere.
+        // What is asked about each time is never allowed for good, and by no
+        // chat at all.
         (Card::LineOnce, Surface::Kernel) => &[Deny, AllowOnce],
-        (Card::Line | Card::LineOnce, Surface::Channel) if allows_once => &[Deny, AllowOnce],
+        (Card::Line, Surface::Channel) if allows_once => &[Deny, AllowOnce],
         (Card::FrameRequest, Surface::Kernel) => &[Deny, Approve],
         (
             Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask | Card::FrameRequest,

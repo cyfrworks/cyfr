@@ -331,9 +331,9 @@ async fn a_home_takes_each_answer_the_table_lists_and_no_other() {
     // once and allowed always, a line that is asked each time is denied and
     // allowed once, what a frame asks for is denied and approved, a change of
     // either kind is cancelled and signed, and the checklist is dismissed.
-    // From a chat each but that is denied or cancelled, and a line of either
-    // kind alone is allowed once, by the chat that may.
-    assert_eq!(taken.len(), 3 * 3 + 2 + 2 + 2 * 2 + 1 + 2 * 7 + 2);
+    // From a chat each but that is denied or cancelled, and a line that an
+    // answer for good could cover is allowed once, by the chat that may.
+    assert_eq!(taken.len(), 3 * 3 + 2 + 2 + 2 * 2 + 1 + 2 * 7 + 1);
 }
 
 #[tokio::test]

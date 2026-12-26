@@ -183,6 +183,8 @@ pub mod schedule {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ScheduleSetAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
         #[serde(rename = "set")]
         Set {
             #[serde(
@@ -207,7 +209,7 @@ pub mod schedule {
             owner: "opus",
             effect: ::prima::op::Effect::Execute,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            turn_approval: Some(::prima::op::TurnApproval::None),
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,

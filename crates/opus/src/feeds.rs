@@ -18,6 +18,7 @@ use prima::task::BoxFuture;
 use prima::{Class, EntryRef, Reason, Refusal, RunId, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
+use sanctum::cards::Fact;
 use sanctum::{Admitted, Entered, Event, Grant, Source};
 
 use crate::core::feed::Binding;
@@ -34,7 +35,7 @@ use crate::tables::{
     ADD_FEED, ADD_RESULT, CURSORS, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, GIVEN_UP,
     KEEP_RESULT, LAST_RESULT, OpusTables, RESULTS, SET_FEED,
 };
-use crate::triggers::{self, Acts, Count, Kind, Last, Trigger, stored};
+use crate::triggers::{self, Acts, Count, Kind, Last, stored};
 use crate::watch::{Look, watch};
 use crate::{Opus, rows};
 
@@ -94,16 +95,43 @@ impl Record for Feed {
 impl Feed {
     /// What a turn's person is asked before it is ended.
     fn ending(&self) -> Result<About, arca::StoreError> {
-        let (binding, version) = (json::write(&self.binding.write()), self.version.to_string());
-        let trigger = Trigger {
-            id: self.id,
-            on: self.binding.name.clone(),
-            called: &self.binding.label,
-            starts: format!("{} of {version}", self.binding.function),
-            set: &[&binding, &version],
-        };
-        trigger.about()
+        let of = (self.id, self.binding.name.clone());
+        let starts = self.binding.starts(&self.version);
+        triggers::ending(of, &self.binding.label, starts, self.so())
     }
+
+    /// All that its person set of it.
+    fn so(&self) -> (String, String) {
+        (json::write(&self.binding.write()), self.version.to_string())
+    }
+}
+
+/// What a turn's person is asked before `binding` is what is kept fresh by
+/// its name, at `version` of its reagent, in the place of what was `before`.
+/// An answer for good is for the name and the reagent.
+fn setting(
+    binding: &Binding,
+    version: &EntryRef,
+    before: Option<&Feed>,
+) -> Result<About, arca::StoreError> {
+    let was = before.map(|it| (it.id, it.so(), it.next.is_some()));
+    let mut facts = Vec::new();
+    if let Some(before) = before {
+        facts.push(Fact::written("Replaces", &before.binding.label));
+        let starts = before.binding.starts(&before.version);
+        facts.push(Fact::written("Starts now", starts));
+        if before.next.is_none() {
+            facts.push(Fact::said("Is now", "Paused"));
+        }
+    }
+    facts.push(Fact::written("Shown as", &binding.label));
+    facts.push(Fact::written("Starts", binding.starts(version)));
+    facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
+    facts.extend(Fact::pieces("With", &json::write(&binding.args)));
+    let on = format!("{}, from {}", binding.name, binding.reference);
+    let so = (json::write(&binding.write()), version.to_string());
+    let of = Some(binding.reference.clone());
+    triggers::about(on, of, (was, so), facts)
 }
 
 /// The last result of a feed, as its stream says it.
@@ -281,7 +309,8 @@ pub struct Feeds<'o> {
 impl Feeds<'_> {
     /// Sets the feed of a name. One that is set so already goes on as it is,
     /// and one that is set otherwise is another feed under the same
-    /// standing: what it was at stops, and it runs at once.
+    /// standing: what it was at stops, and it runs at once. The person of a
+    /// turn is asked first, wherever something would change.
     pub(crate) async fn set(&self, op: Admitted<FeedSet>) -> Result<FeedSetAnswer, Refusal> {
         let binding = bound(op.args())?;
         let opus = self.opus.clone();
@@ -301,13 +330,18 @@ impl Feeds<'_> {
                 ("entry", Value::Text(&entry)),
                 ("version", Value::Text(&at_version)),
             ];
+            if let Some(before) = before.as_ref().filter(|it| is_same && it.next.is_some()) {
+                let feed = before.id;
+                return Ok(FeedSetAnswer::Set { feed, name });
+            }
+            if before.is_none() {
+                triggers::has_room(&rows)?;
+            }
+            let about = setting(&binding, &version, before.as_ref())?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(FeedSetAnswer::Asked { card });
+            }
             let id = match before {
-                Some(before) if is_same && before.next.is_some() => {
-                    return Ok(FeedSetAnswer::Set {
-                        feed: before.id,
-                        name,
-                    });
-                }
                 Some(before) => {
                     if !is_same {
                         while triggers::stop(&rows, Some(before.id))? {}
@@ -319,7 +353,6 @@ impl Feeds<'_> {
                     before.id
                 }
                 None => {
-                    triggers::has_room(&rows)?;
                     let standings = opus.sanctum.standings();
                     let id = standings.mint(tx, &grant, StandingKind::Feed)?;
                     let named = id.to_string();

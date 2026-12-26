@@ -29,9 +29,10 @@ use prima::{
     ScopeId, StandingId,
 };
 use sanctum::asking::{About, Leave};
+use sanctum::cards::Fact;
 use sanctum::{Admitted, Execution, Repeat};
 
-use crate::asking::{Acted, about, fact, written};
+use crate::asking::{Acted, about};
 use crate::bundle::{Bounds, Files, is_path};
 use crate::component::WIT_BOUNDS;
 use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
@@ -768,10 +769,10 @@ impl Planned {
         let said = (makes, tree.revision.0, tree.files.digest, &self.libraries);
         let version = makes.version().unwrap_or_default();
         let mut facts = vec![
-            written("Makes version", version),
-            fact("Source", format!("At revision {}", tree.revision.0)),
+            Fact::written("Makes version", version),
+            Fact::said("Source", format!("At revision {}", tree.revision.0)),
         ];
-        let library = |it: &Embedded| written("Built in", &it.entry);
+        let library = |it: &Embedded| Fact::written("Built in", &it.entry);
         facts.extend(self.libraries.iter().map(library));
         about(makes, None, said, facts)
     }

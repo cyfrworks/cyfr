@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use prima::testkit::contracts_json;
-use prima::{CardId, Ingress, RestoreId, StandingId};
+use prima::{CardId, Ingress, OpName, RestoreId, StandingId};
+use sanctum::cards::{LineKind, StorageAction};
 use sanctum::testing::{archive, beneath, deny, follow_all, suspend_all};
 use serde_json::{Value, json};
 
@@ -192,6 +193,64 @@ async fn whether_a_chat_may_allow_something_once_is_its_persons_to_say() {
     assert_eq!(why(&allows(false, "one.example").await), refused);
     assert_eq!(allows(true, "two.example").await.status, 200);
     assert_eq!(why(&allows(false, "three.example").await), refused);
+}
+
+/// Whoever holds a chat's token can ask its person's Aqua for something, and
+/// could say yes to it as well. What cannot be taken back they may say no to
+/// alone, also where the chat may allow other things once.
+#[tokio::test]
+async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let (channel, token) = house.chat(&cookie).await;
+    let may = json!({ "channel": channel, "allow_once": true });
+    let kept = house.calls(&cookie, "channel.update", &may).await;
+    assert_eq!(kept.json()["updated"]["allow_once"], true);
+    let mut chat = carries(&house, &token).await;
+    let mut person = Kernel::ready(&house, &cookie).await;
+    let operation = |name: &'static str, on: &str| LineKind::Operation {
+        operation: OpName::declared(name),
+        on: on.to_owned(),
+        entry: None,
+        registry: None,
+    };
+    let refused = (403, "verdict_not_allowed_here".to_owned());
+    for kind in [
+        LineKind::Storage {
+            path: "data/notes/a.md".to_owned(),
+            action: StorageAction::Delete,
+            declared: "data/notes/".to_owned(),
+        },
+        operation("entry.remove", "r:local.weather"),
+        operation("entry.publish", "r:local.weather"),
+        operation(
+            "schedule.delete",
+            "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
+        ),
+    ] {
+        let asked = format!("{kind:?}");
+        let card = house.turn_asks(&cookie, kind).await;
+        let theirs = shown(&mut chat, card).await;
+        assert_eq!(theirs["verdicts"], json!(["deny"]), "{asked}");
+        for verdict in ["allow_once", "allow_always"] {
+            let says = settle(&theirs, verdict);
+            let said = house.calls_by(&token, "system.settle", &says).await;
+            assert_eq!(why(&said), refused, "{asked}, {verdict}");
+            let said = chat.calls(1, "system.settle", says).await;
+            assert_eq!(said["refusal"]["reason"], refused.1, "{asked}, {verdict}");
+        }
+        // It waits for its person, who may.
+        let theirs = shown(&mut person, card).await;
+        assert_eq!(theirs["verdicts"], json!(["deny", "allow_once"]), "{asked}");
+        let denies = settle(&theirs, "deny");
+        let denied = house.calls_by(&token, "system.settle", &denies).await;
+        assert_eq!(denied.status, 200, "{asked}: {denied:?}");
+    }
+    // What could be allowed for good it still allows once.
+    let card = house.asks_leave(&cookie, "wttr.in").await;
+    let once = settle(&shown(&mut chat, card).await, "allow_once");
+    let allowed = house.calls_by(&token, "system.settle", &once).await;
+    assert_eq!(allowed.status, 200);
 }
 
 #[tokio::test]

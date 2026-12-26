@@ -14,10 +14,11 @@ use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Reason, Refusal, Revision};
 use sanctum::Admitted;
 use sanctum::asking::{About, Leave};
+use sanctum::cards::Fact;
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
-use crate::asking::{Acted, about, fact, pieces, written};
+use crate::asking::{Acted, about};
 use crate::bundle::{self, Files};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::frames::{Binding, Frames};
@@ -220,8 +221,8 @@ impl Entries {
     pub async fn remove(&self, op: Admitted<EntryRemove>) -> Result<Acted<EntryRef>, Refusal> {
         let core = self.core.clone();
         let removed = self.core.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&op.enter(tx)?);
-            let entry = op.args().entry.clone();
+            let grant = op.enter(tx)?;
+            let (rows, entry) = (tx.athanor(&grant), op.args().entry.clone());
             if entry.version().is_some() {
                 return Err(NOT_ALL);
             }
@@ -231,6 +232,8 @@ impl Entries {
                 return Ok(Acted::Asked(card));
             }
             whole.remove(tx, &rows, &entry)?;
+            // Whatever is made by this name from here on is another entry.
+            core.sanctum.cards().forgets(tx, &grant, &entry)?;
             Ok(Acted::Done(entry))
         });
         removed.await
@@ -402,14 +405,14 @@ fn activating(
     };
     let this = (held.manifest.digest, held.artifact);
     let said = (this, before.map(stands), &next.changes);
-    let mut facts = vec![written("Version", &next.active.version)];
+    let mut facts = vec![Fact::written("Version", &next.active.version)];
     if let Some(before) = before {
-        facts.push(written("Runs now", &before.active.version));
+        facts.push(Fact::written("Runs now", &before.active.version));
     }
     if changes_said {
         match &next.changes {
-            Some(changes) => facts.extend(pieces("Changed defaults", changes)),
-            None => facts.push(fact("Changed defaults", "None")),
+            Some(changes) => facts.extend(Fact::pieces("Changed defaults", changes)),
+            None => facts.push(Fact::said("Changed defaults", "None")),
         }
     }
     about(&held.manifest.entry, None, said, facts)
@@ -441,12 +444,12 @@ impl Whole {
         let source = self.source.as_ref();
         let source = source.map(|it| (it.revision.0, it.files.digest));
         let runs = self.active.as_ref().map(|it| &it.active);
-        let mut facts = vec![fact("Versions", versions.len())];
+        let mut facts = vec![Fact::said("Versions", versions.len())];
         if let Some(runs) = runs {
-            facts.push(written("Runs now", &runs.version));
+            facts.push(Fact::written("Runs now", &runs.version));
         }
         if let Some((revision, _)) = source {
-            facts.push(fact("Source", format!("At revision {revision}")));
+            facts.push(Fact::said("Source", format!("At revision {revision}")));
         }
         let said = (versions, runs.map(|it| it.revision.0), source);
         about(entry, None, said, facts)
@@ -532,7 +535,7 @@ impl Fork {
     fn about(&self) -> Result<About, Refusal> {
         let made = &self.version.manifest;
         let said = (&self.from, self.manifest, made.digest, self.version.digest);
-        let facts = vec![written("Made from", &self.from)];
+        let facts = vec![Fact::written("Made from", &self.from)];
         about(&made.entry, None, said, facts)
     }
 }

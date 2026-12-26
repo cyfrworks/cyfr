@@ -320,18 +320,26 @@ async fn what_a_version_of_a_program_was_shown_is_forgotten_with_its_last_sessio
 
 /// Whatever a version runs already, a session that opens is of what its
 /// person lets the program have now. A credential that ended is given to
-/// nobody, and one they entered anew is not until they confirm the program
-/// with it: the program is another version from there on.
+/// nobody, and one they entered or an account they authorized anew is not
+/// until they confirm the program with it, also where the home renewed that
+/// since: the program is another version from there on.
 #[tokio::test]
 async fn a_session_is_opened_only_with_what_its_person_lets_it_have_now() {
-    for is_entered_anew in [false, true] {
-        let home = Home::showing(CredentialKind::ApiKey, shell()).await;
+    for (is_an_account, is_entered_anew) in [(false, false), (false, true), (true, true)] {
+        let home = if is_an_account {
+            Home::with_an_account(60, shell()).await
+        } else {
+            Home::showing(CredentialKind::ApiKey, shell()).await
+        };
         let first = home.opens("shell").await.unwrap();
         assert_eq!(home.were_shown(), [(1, secret(1))]);
         if is_entered_anew {
             enters_anew(&home.sanctum, key()).await;
         } else {
             revokes(&home.sanctum, key()).await;
+        }
+        if is_an_account {
+            renews(&home.sanctum, key()).await;
         }
         let no = home.opens("shell").await.unwrap_err();
         assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
@@ -350,7 +358,8 @@ async fn a_session_is_opened_only_with_what_its_person_lets_it_have_now() {
             home.signs_for(&changed, true).await;
             home.opens("shell").await.unwrap();
             home.backends.until_running(1).await;
-            assert_eq!(home.were_shown(), [(2, secret(2))]);
+            let now = if is_an_account { 3 } else { 2 };
+            assert_eq!(home.were_shown(), [(2, secret(now))]);
         }
     }
 }
@@ -381,29 +390,6 @@ async fn an_account_that_was_renewed_ends_nothing_and_keeps_nothing_from_opening
     assert_eq!(home.were_shown(), [(2, secret(4))]);
     // The teller renewed none of it for this.
     assert!(home.teller().renews().is_empty());
-}
-
-/// What an account's person authorized anew is another credential, however
-/// alike it is: while the last one is at work no session is opened, and the
-/// next is given the new one.
-#[tokio::test]
-async fn an_account_that_was_authorized_anew_waits_for_what_is_at_work() {
-    let home = Home::with_an_account(60, shell()).await;
-    let first = home.opens("shell").await.unwrap();
-    enters_anew(&home.sanctum, key()).await;
-    // Renewed after, it is still another than there was.
-    renews(&home.sanctum, key()).await;
-    let no = home.opens("shell").await.unwrap_err();
-    assert_eq!(
-        refused(&no),
-        (Class::Conflict, "program_credential_changed")
-    );
-    assert!(home.types("shell", first, "ls").await.is_ok());
-    assert_eq!(home.were_shown(), [(1, secret(1))]);
-    home.closes("shell", first).await.unwrap();
-    home.opens("shell").await.unwrap();
-    home.backends.until_running(1).await;
-    assert_eq!(home.were_shown(), [(2, secret(3))]);
 }
 
 /// Nothing is started with a token that has run out, or is about to. While

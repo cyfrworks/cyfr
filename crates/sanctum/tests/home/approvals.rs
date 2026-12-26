@@ -59,6 +59,7 @@ fn about(on: &str, exactly: &str) -> About {
         digest: Digest::of(exactly.as_bytes()),
         what: Doing::Operation {
             on: on.to_owned(),
+            entry: EntryRef::parse(on).ok(),
             registry: None,
         },
         facts: vec![Fact {
@@ -74,6 +75,7 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
     About {
         what: Doing::Operation {
             on: on.to_owned(),
+            entry: EntryRef::parse(on).ok(),
             registry: Some(Registry {
                 address: address.to_owned(),
                 credential: EntryId::parse(entry).unwrap(),
@@ -300,10 +302,11 @@ async fn what_is_allowed_for_good_is_allowed_of_that_thing_alone() {
         .card();
 }
 
-/// What is asked each time is allowed once at a time from everywhere: a yes
-/// for good is refused, leaves no answer and leaves the card to be answered,
-/// and an answer that stands from when the operation was asked about
-/// otherwise is not listened to.
+/// What is asked each time is allowed once at a time and by its person
+/// themselves: a yes for good is refused, leaves no answer and leaves the card
+/// to be answered, and so is any yes of a chat's, also of one that may allow
+/// other lines once. An answer that stands from when the operation was asked
+/// about otherwise is not listened to.
 #[tokio::test]
 async fn what_is_asked_each_time_is_never_allowed_for_good() {
     let home = home();
@@ -317,6 +320,7 @@ async fn what_is_asked_each_time_is_never_allowed_for_good() {
     let thing = "r:local.http";
     let path = "data/notes/a.txt";
     let each_time = at(Class::Forbidden, "asked_each_time", Stage::Handler);
+    let nobodys = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
 
     // One operation that says so of itself, and a delete of a file.
     let operation = || home.done_by::<Discard>(&aqua, about(thing, "all of it"));
@@ -334,20 +338,33 @@ async fn what_is_asked_each_time_is_never_allowed_for_good() {
         };
         let card = raises().await.card();
         for by in [&me, &device, &chat] {
+            let (may, no) = if std::ptr::eq(by, &chat) {
+                (&[Verdict::Deny][..], &nobodys)
+            } else {
+                (&[Verdict::Deny, Verdict::AllowOnce][..], &each_time)
+            };
             let shown = home.card(by, card).await;
-            assert_eq!(shown.verdicts, [Verdict::Deny, Verdict::AllowOnce]);
+            assert_eq!(shown.verdicts, may);
             assert!(
                 facts(&shown)
                     .iter()
                     .all(|(label, _)| *label != "Always allows")
             );
-            assert_eq!(why(home.says(by, card, "allow_always").await), each_time);
+            assert_eq!(why(home.says(by, card, "allow_always").await), *no);
         }
+        assert_eq!(why(home.says(&chat, card, "allow_once").await), nobodys);
         assert!(home.abouts(&me).await.is_empty());
         assert_eq!(testing::card_state(&home.sanctum, card).await, "open");
-        answer(home.says([&me, &chat][nth % 2], card, "allow_once").await);
+        assert_eq!(raises().await, Came::Asked(card));
+        answer(home.says([&me, &device][nth / 2], card, "allow_once").await);
         assert_eq!(raises().await, Came::Done);
     }
+    // A chat may say no to it.
+    let other = || about("r:local.other", "all of it");
+    let card = home.done_by::<Discard>(&aqua, other()).await.card();
+    answer(home.says(&chat, card, "deny").await);
+    let denied = Came::Refused("line_denied".to_owned());
+    assert_eq!(home.done_by::<Discard>(&aqua, other()).await, denied);
 
     // Allowed for good while it was asked about so, it stands no more.
     let card = home.done_by::<Fetch>(&aqua, about(thing, "1")).await.card();
@@ -369,6 +386,69 @@ async fn what_is_asked_each_time_is_never_allowed_for_good() {
     }
     // It is gone, and not only passed over.
     assert!(home.abouts(&me).await.is_empty());
+}
+
+/// An entry that is removed takes with it what was allowed for good of it, of
+/// whatever has it run, and the cards that wait about it: by its name whole,
+/// and of nobody else's.
+#[tokio::test]
+async fn an_entry_that_is_removed_takes_what_was_allowed_of_it_with_it() {
+    let home = home();
+    let me = home.alice().await;
+    let aqua = home.step_of(person_of(&me), 1);
+    let has_run = |entry: &str| About {
+        what: Doing::Operation {
+            on: format!("mornings, starting {entry}"),
+            entry: EntryRef::parse(entry).ok(),
+            registry: None,
+        },
+        ..about(entry, "each morning")
+    };
+    let done = async |what: About| home.done_by::<Fetch>(&aqua, what).await;
+    for what in [
+        about("r:local.http", "1.0.0"),
+        has_run("r:local.http"),
+        about("r:local.http-two", "1.0.0"),
+        from_registry("r:local.http", "1.0.0", AT, KEY),
+    ] {
+        if matches!(
+            &what.what,
+            Doing::Operation {
+                registry: Some(_),
+                ..
+            }
+        ) {
+            home.stores(&me, a_key("Registry", "registry", KEY, 1))
+                .await;
+        }
+        let card = done(what).await.card();
+        answer(home.says(&me, card, "allow_always").await);
+    }
+    let waits = done(about("r:local.http", "asked otherwise")).await;
+    assert_eq!(waits, Came::Done, "it is allowed for good");
+    let discards = home.done_by::<Discard>(&aqua, about("r:local.http", "all of it"));
+    let waits = discards.await.card();
+    let another = home.done_by::<Discard>(&aqua, about("r:local.http-two", "all of it"));
+    let another = another.await.card();
+    assert_eq!(home.abouts(&me).await.len(), 4);
+
+    let (sanctum, own) = (home.sanctum.clone(), home.athanor_of(person_of(&me)).await);
+    let forgets = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let owner = arca::testkit::athanor(tx, own);
+        let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
+        sanctum.cards().forgets(tx, &owner, &entry)
+    });
+    forgets.await.unwrap();
+    assert_eq!(home.abouts(&me).await, ["Get this: r:local.http-two"]);
+    let state = async |card| testing::card_state(&home.sanctum, card).await;
+    assert_eq!(
+        (state(waits).await, state(another).await),
+        ("withdrawn", "open")
+    );
+    for what in [about("r:local.http", "1.0.0"), has_run("r:local.http")] {
+        done(what).await.card();
+    }
+    assert_eq!(done(about("r:local.http-two", "2.0.0")).await, Came::Done);
 }
 
 /// A look says whether its person is asked, and uses up nothing they said.
@@ -439,6 +519,7 @@ async fn what_asks_nobody_raises_no_card() {
         kind: LineKind::Operation {
             operation: OpName::parse(operation).unwrap(),
             on: on.to_owned(),
+            entry: EntryRef::parse(on).ok(),
             registry: None,
         },
         facts: Vec::new(),

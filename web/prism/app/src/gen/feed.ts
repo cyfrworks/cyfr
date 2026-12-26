@@ -25,7 +25,7 @@ export interface FeedSetArgs {
   name: Name;
   shape: Record<string, unknown>;
 }
-export type FeedSetAnswer = { set: { feed: StandingId; name: Name } };
+export type FeedSetAnswer = { asked: { card: CardId } } | { set: { feed: StandingId; name: Name } };
 
 /** What your feeds last returned, and each new result. */
 export interface FeedValuesSubject {
@@ -136,7 +136,7 @@ export const turns = {
     "title": "Feeds"
   },
   "feed.set": {
-    "approval": "none",
+    "approval": "scoped",
     "effect": "execute",
     "summary": "Keep what a reagent's function returns fresh, for a page to read by name.",
     "title": "Keep this fresh"

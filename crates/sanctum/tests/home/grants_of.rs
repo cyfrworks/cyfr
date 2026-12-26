@@ -1060,6 +1060,12 @@ impl Mailer {
         Self { two, program }
     }
 
+    /// Its person signs for the program once more, with what they keep now.
+    async fn confirms(&self) {
+        let program = Definition::Program(self.program.clone());
+        assert_eq!(self.two.defines(&program).await, Ok(()));
+    }
+
     /// Leave to show the program its environment.
     async fn leaves(&self) -> Vec<Allowed> {
         let (program, to) = (self.program.clone(), self.two.session());
@@ -1178,6 +1184,7 @@ async fn an_account_that_is_another_since_is_shown_by_no_leave_of_before() {
     assert_eq!(refused.reason.as_str(), "revision_not_next");
     assert_eq!(mailer.written().await, written);
 
+    mailer.confirms().await;
     let leaves = mailer.leaves().await;
     answer(mailer.two.home.revoke(&mailer.two.bob, ACCOUNT).await);
     let refused = mailer.renewed(leaves).await.unwrap_err();
@@ -1186,7 +1193,8 @@ async fn an_account_that_is_another_since_is_shown_by_no_leave_of_before() {
 
 /// Whether a program may be shown its environment is told of each credential
 /// as it stands: what the home renewed is the one there was, and what its
-/// person authorized is another. Asking writes nothing down.
+/// person authorized is another, which the program is shown once they signed
+/// for it with that. Asking writes nothing down.
 #[tokio::test]
 async fn what_a_program_may_be_shown_tells_a_renewed_account_from_another_one() {
     let mailer = Mailer::new().await;
@@ -1194,10 +1202,16 @@ async fn what_a_program_may_be_shown_tells_a_renewed_account_from_another_one() 
     assert_eq!(mailer.may().await, Ok(vec![(1, 1), (1, 1), (1, 1)]));
     renews(&sanctum, id(ACCOUNT)).await;
     assert_eq!(mailer.may().await, Ok(vec![(2, 1), (1, 1), (2, 1)]));
-    enters_anew(&sanctum, id(ACCOUNT)).await;
-    assert_eq!(mailer.may().await, Ok(vec![(3, 3), (1, 1), (3, 3)]));
+    // An account that is authorized anew may be another one, as a key that is
+    // entered anew is another key.
+    for (entry, now) in [
+        (ACCOUNT, vec![(3, 3), (1, 1), (3, 3)]),
+        (KEY, vec![(3, 3), (2, 2), (3, 3)]),
+    ] {
+        enters_anew(&sanctum, id(entry)).await;
+        assert_eq!(mailer.may().await, Err(not_confirmed()));
+        mailer.confirms().await;
+        assert_eq!(mailer.may().await, Ok(now));
+    }
     assert_eq!(mailer.written().await, []);
-    // It is refused as leave to show it is.
-    enters_anew(&sanctum, id(KEY)).await;
-    assert_eq!(mailer.may().await, Err(not_confirmed()));
 }

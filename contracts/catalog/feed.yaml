@@ -11,7 +11,7 @@ operations:
     # It runs that function, as run.start does.
     effect: execute
     planes: [external, turn]
-    turn_approval: none
+    turn_approval: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -51,6 +51,15 @@ operations:
         properties:
           feed: { $ref: "#/$defs/StandingId" }
           name: { $ref: "#/$defs/Name" }
+      # For a turn: nothing was set, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Keep this fresh
       sentence: It runs under your name until you end it, whether you are here or not.
