@@ -9,11 +9,14 @@
 //! The home is opened again after it, and whatever it had come to is gone on
 //! with.
 
+use std::sync::LazyLock;
+
 use arca::testkit::Point;
 
 use super::*;
 use crate::ending::{
-    Case, ended_at, ended_everywhere, ends_there, runtime, said, says, started_for,
+    Case, Ended, Kept, Place, each_of, ended_everywhere, ends_there, runtime, said, says,
+    started_for,
 };
 
 /// The process, by its name among the tests.
@@ -71,9 +74,9 @@ pub(super) fn paid(folder: &Path, who: PersonId) -> u64 {
     testkit::read_by_hand(folder, &sum)[0][0].1.parse().unwrap()
 }
 
-/// Goes on with the home as the process left it, and holds it to what it
-/// said.
-async fn goes_on(folder: &Path, offer: &str, how: &str) -> Came {
+/// Goes on with the home in `folder`, which is as the process `left` it.
+async fn goes_on(folder: &Path, offer: &str, left: &Left) {
+    let how = &left.how;
     let (me, them) = (
         PersonId::mint(1, numbered(1)),
         PersonId::mint(1, numbered(2)),
@@ -82,7 +85,6 @@ async fn goes_on(folder: &Path, offer: &str, how: &str) -> Came {
         .iter()
         .map(|(name, text)| (format!("data/inbox/{offer}/{name}"), (*text).to_owned()))
         .collect();
-    let came = came_to(folder);
     let pays = (paid(folder, me), paid(folder, them));
     let home = Home::within(folder, testkit::clock()).await;
     assert_eq!((home.sender, home.recipient), (me, them));
@@ -92,9 +94,8 @@ async fn goes_on(folder: &Path, offer: &str, how: &str) -> Came {
         there.iter().all(|file| whole.get(file.0) == Some(file.1)),
         "{how}"
     );
-    let answered = said(folder) == "accepted";
-    assert!(!answered || there == whole, "{how}");
-    if came == Came::Nowhere {
+    assert!(!left.answered || there == whole, "{how}");
+    if left.came == Came::Nowhere {
         // Nothing is theirs, and nobody paid for it. They ask again.
         assert!(state == "offered" && there.is_empty(), "{how}: {state}");
         assert_eq!(pays, (2 * BYTES, 0), "{how}");
@@ -139,7 +140,6 @@ async fn goes_on(folder: &Path, offer: &str, how: &str) -> Came {
             "{how}: {what}"
         );
     }
-    came
 }
 
 /// How far the home in `folder` says the acceptance had come.
@@ -155,39 +155,68 @@ fn came_to(folder: &Path) -> Came {
     }
 }
 
-/// A home whose acceptance had come as far as `came` when its process ended,
-/// and which offer it is.
-pub(super) fn left_at(came: Came) -> (Case, String) {
-    let made = Case(Folder::new());
-    let offer = runtime().block_on(offered(&made.0));
-    for passes in 0.. {
-        let (case, ended) = ended_at(&made.0, ACCEPTS, &offer, (Point::Write, passes));
-        if came_to(&case.0) == came {
-            return (case, offer);
-        }
-        assert!(!ended.success(), "it never came to {came:?}");
-    }
-    unreachable!("it ends by itself")
+/// What an acceptance left where its process ended.
+struct Left {
+    how: String,
+    /// None where it came to its own end.
+    at: Option<Place>,
+    came: Came,
+    answered: bool,
+    home: Kept,
 }
 
-/// The offer is accepted by a process that ends right after each of its
-/// writes, the first time it comes to it and every later one.
-#[test]
-fn an_acceptance_is_finished_from_wherever_its_process_ended() {
+impl Left {
+    fn of(ended: &Ended) -> Self {
+        let folder = &ended.case.0;
+        Self {
+            how: ended.how(),
+            at: ended.at,
+            came: came_to(folder),
+            answered: said(folder) == "accepted",
+            home: Kept::of(folder),
+        }
+    }
+}
+
+/// The offer, and what its acceptance by a process that ends right after each
+/// of its writes left, the first time it comes to it and every later one:
+/// for every test that goes on from there.
+static LEFT: LazyLock<(String, Vec<Left>)> = LazyLock::new(|| {
     let made = Case(Folder::new());
     let offer = runtime().block_on(offered(&made.0));
-    let came = Mutex::new(Vec::<(Came, Point)>::new());
-    ended_everywhere(&made.0, ACCEPTS, &offer, |case, point, how, killed| {
-        let how_far = runtime().block_on(goes_on(&case.0, &offer, how));
-        if killed {
-            came.lock().unwrap().push((how_far, point));
-        } else {
-            assert_eq!(how_far, Came::Landed, "{how}");
-        }
+    let left = Mutex::new(Vec::new());
+    ended_everywhere(&made.0, ACCEPTS, &offer, |ended| {
+        let of = Left::of(ended);
+        left.lock().unwrap().push(of);
     });
+    (offer, left.into_inner().unwrap())
+});
+
+/// A home whose acceptance had just come as far as `came` when its process
+/// ended, and which offer it is.
+pub(super) fn left_at(came: Came) -> (Case, String) {
+    let (offer, left) = &*LEFT;
+    let writes = left.iter().filter(|it| it.came == came).filter_map(|it| {
+        let (point, passes) = it.at?;
+        (point == Point::Write).then_some((passes, it))
+    });
+    let first = writes.min_by_key(|(passes, _)| *passes);
+    let (_, first) = first.unwrap_or_else(|| panic!("it never came to {came:?}"));
+    (first.home.again(), offer.clone())
+}
+
+#[test]
+fn an_acceptance_is_finished_from_wherever_its_process_ended() {
+    let (offer, left) = &*LEFT;
+    each_of(left, |left| {
+        assert!(left.at.is_some() || left.came == Came::Landed);
+        let case = left.home.again();
+        runtime().block_on(goes_on(&case.0, offer, left));
+    });
+    let came = left.iter().filter_map(|it| Some((it.came, it.at?.0)));
+    let came: Vec<_> = came.collect();
     // It was ended before the files were anybody's, on their way and once
     // they were there: at each kind of write there is between.
-    let came = came.into_inner().unwrap();
     for at in [
         (Came::Nowhere, Point::Charge),
         (Came::Nowhere, Point::ObjectMade),
@@ -224,4 +253,56 @@ async fn a_home_that_is_another_process_s_by_now_accepts_nothing() {
     assert_eq!(new.text(new.recipient, &at).await.as_deref(), Some("x"));
     drop(old);
     new.closes().await;
+}
+
+/// One person has so many files and no more. What they accepted counts from
+/// then on: files that come before it lands take its room from it never, and
+/// whoever has no room for an offer is told so while it is open.
+#[test]
+fn whoever_has_as_many_files_as_there_may_be_is_told_before_they_take_more() {
+    let (case, offer) = left_at(Came::Received);
+    let them = PersonId::mint(1, numbered(2));
+    has_many(&case.0, them, 99_997);
+    runtime().block_on(async {
+        let home = Home::within(&case.0, testkit::clock()).await;
+        let files = async |named: &str, args: Value| home.asks(them, named, None, args).await;
+        let put = |path: &str| json!({ "path": path, "content": { "text": "" } });
+        // With the two that were accepted there is room for one.
+        assert_eq!(home.stands(them).await, ["accepted"]);
+        answer(files("write", put("data/one")).await);
+        let more = why(files("write", put("data/two")).await);
+        assert_eq!(more, "files_at_cap");
+        // One that is there is written all the same, and so is another's.
+        home.writes(them, "data/many/000001", "again").await;
+        home.writes(home.other, "data/two", "theirs").await;
+        home.clock.advance_ms(60_000);
+        home.sweeps().await;
+        for (name, text) in FILES {
+            let at = format!("data/inbox/{offer}/{name}");
+            assert_eq!(home.text(them, &at).await.as_deref(), Some(text));
+        }
+
+        // Two files are more than there is room for with one of them gone.
+        let paid = home.used(them).await;
+        let second = home.offers(&["data/a.txt", "data/b.txt"]).await;
+        let third = home.offers(&["data/a.txt"]).await;
+        let deleted = json!({ "path": "data/one" });
+        for (offer, room) in [(&third, false), (&second, true)] {
+            if room {
+                answer(files("delete", deleted.clone()).await);
+            }
+            // Nobody is asked first whether their bytes have room.
+            home.rooms.at(them, 0);
+            let taken = home.takes(offer, "data/inbox/");
+            assert_eq!(why(files("accept", taken).await), "files_at_cap");
+            assert_eq!(home.stands(them).await[..2], ["offered", "offered"]);
+            assert_eq!(home.used(them).await, paid);
+        }
+        home.rooms.at(them, 1_000);
+        let taken = home.takes(&third, "data/inbox/");
+        let taken = answer(files("accept", taken).await);
+        let at = format!("data/inbox/{third}/a.txt");
+        assert_eq!(taken["accepted"]["files"][0]["path"], at);
+        assert_eq!(home.text(them, &at).await.as_deref(), Some("alpha"));
+    });
 }

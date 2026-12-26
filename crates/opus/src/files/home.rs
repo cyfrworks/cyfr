@@ -14,11 +14,11 @@ use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{
-    AthanorId, Catalog, Class, OfferId, PersonId, Reason, Refusal, ScopeId, ScopeSet,
-    SharedThreadId,
+    AthanorId, Catalog, Class, Generation, OfferId, PersonId, Reason, Refusal, ScopeId, ScopeSet,
+    SharedThreadId, TurnId,
 };
 use sanctum::testing::{self, AllowGate, LiveGate, Parts, Rights, athanor_of, by_device, people};
-use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum};
+use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum, TurnClaim};
 use tokio::sync::oneshot;
 
 use super::{Files, tree};
@@ -109,7 +109,7 @@ pub(super) struct Home {
     pub(super) rights: Rights,
     pub(super) rooms: Rooms,
     /// The turns whose steps are open.
-    pub(super) turns: testing::Fences,
+    turns: testing::Fences,
     pub(super) sender: PersonId,
     pub(super) recipient: PersonId,
     /// Someone else who sits in the thread.
@@ -177,6 +177,13 @@ pub(super) type Everything = BTreeMap<String, Vec<u8>>;
 impl Home {
     pub(super) fn files(&self) -> Files<'_> {
         self.opus.files()
+    }
+
+    /// A step of a turn of `person`'s, which is open.
+    pub(super) fn turn(&self, person: PersonId) -> Caller {
+        let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+        self.turns.open(person, Execution::Turn { turn, fence });
+        Caller::Turn(TurnClaim::new(turn, fence, person, None))
     }
 
     pub(super) async fn call<O: prima::Operation>(
@@ -259,7 +266,7 @@ impl Home {
     pub(super) async fn deletes(&self, who: PersonId, path: &str) {
         let path = file(path);
         let there = self.rows(who, move |rows| tree::delete(rows, &path, None));
-        assert_eq!(there.await, Ok(true));
+        assert_eq!(there.await.unwrap().files, 1);
     }
 
     pub(super) async fn everything(&self, who: PersonId) -> Everything {
@@ -267,7 +274,7 @@ impl Home {
         while let Some(within) = folders.pop() {
             let folder = FolderPath::parse(&within).unwrap();
             let listed = self.rows(who, move |rows| tree::list(rows, &folder, "", 100));
-            for entry in listed.await.unwrap() {
+            for entry in listed.await.unwrap().0 {
                 let path = format!("{within}{}", entry.name());
                 if path.ends_with('/') {
                     folders.push(path);

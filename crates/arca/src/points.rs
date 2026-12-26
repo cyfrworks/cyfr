@@ -81,6 +81,8 @@ impl Point {
 
 #[cfg(feature = "testkit")]
 pub(crate) mod ending {
+    use std::fs::File;
+    use std::io::Write as _;
     use std::sync::{Mutex, PoisonError};
 
     use rustix::process::{Signal, getpid, kill_process};
@@ -95,7 +97,19 @@ pub(crate) mod ending {
         *END.lock().unwrap_or_else(PoisonError::into_inner) = Some((point, after, passes));
     }
 
+    /// Where each change is written down once it is made.
+    static CHANGES: Mutex<Option<File>> = Mutex::new(None);
+
+    pub(crate) fn note(changes: File) {
+        *CHANGES.lock().unwrap_or_else(PoisonError::into_inner) = Some(changes);
+    }
+
     pub(super) fn at(point: Point, after: bool) {
+        let mut changes = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(changes) = changes.as_mut().filter(|_| after) {
+            // Whoever reads them misses one that could not be written.
+            let _ = writeln!(changes, "{}", point as usize);
+        }
         let mut end = END.lock().unwrap_or_else(PoisonError::into_inner);
         match &mut *end {
             Some((at, when, 0)) if (*at, *when) == (point, after) => {

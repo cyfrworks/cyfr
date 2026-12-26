@@ -337,8 +337,8 @@ async fn a_long_name_lands_and_one_that_would_be_too_long_is_refused_before_it_i
     let name = "n".repeat(240);
     home.writes(home.sender, &format!("data/{name}"), "x").await;
     let offer = home.offers(&[&format!("data/{name}")]).await;
-    // The farthest folder it could go to counts, though it goes to the first.
-    let around = "data/".len() + 2 * 241 + 1 + offer.len() + "-100/".len() + 240;
+    // The folder it goes to counts, and none that it does not.
+    let around = "data/".len() + 2 * 241 + 1 + offer.len() + "/".len() + 240;
     let folder = |last: usize| {
         let (one, two) = ("f".repeat(240), "g".repeat(last - 101));
         format!("data/{one}/{one}/{}/{two}/", "h".repeat(100))
@@ -350,8 +350,55 @@ async fn a_long_name_lands_and_one_that_would_be_too_long_is_refused_before_it_i
     let folder = folder(most);
     home.ask(them, "accept", home.takes(&offer, &folder)).await;
     let at = format!("{folder}{offer}/{name}");
-    assert!(at.len() > 1_000);
+    assert_eq!(at.len(), 1_024);
     assert_eq!(home.text(them, &at).await.as_deref(), Some("x"));
+}
+
+/// The first folder that nothing is at is the one they go to. What is at any
+/// after it is nobody's concern, and only where there is none left are they
+/// not taken.
+#[tokio::test]
+async fn files_go_to_the_first_folder_that_is_free_whatever_is_at_the_next() {
+    let home = Home::new().await;
+    let (me, them) = (home.sender, home.recipient);
+    home.writes(me, "data/a", "x").await;
+    let mut landed = Vec::new();
+    for (taken, goes) in [
+        (&["-100"][..], ""),
+        (&["-2", "-99"], ""),
+        (&["", "-3"], "-2"),
+        (&["/mine", "-2/mine", "-100"], "-3"),
+    ] {
+        let offer = home.offers(&["data/a"]).await;
+        for place in taken {
+            home.writes(them, &format!("data/inbox/{offer}{place}"), "mine")
+                .await;
+        }
+        let accepted = home.takes(&offer, "data/inbox/");
+        let accepted = home.ask(them, "accept", accepted).await;
+        let at = format!("data/inbox/{offer}{goes}/a");
+        assert_eq!(accepted["accepted"]["files"][0]["path"], at, "{taken:?}");
+        landed.push(at);
+    }
+    for at in landed {
+        assert_eq!(home.text(them, &at).await.as_deref(), Some("x"));
+    }
+
+    let offer = home.offers(&["data/a"]).await;
+    home.writes(them, &format!("data/inbox/{offer}"), "mine")
+        .await;
+    for place in 2..=100 {
+        home.writes(them, &format!("data/inbox/{offer}-{place}"), "mine")
+            .await;
+    }
+    let (before, open) = (home.used(them).await, home.stands(them).await);
+    // It is refused before anybody is asked whether there is room for it.
+    home.rooms.at(them, 0);
+    let taken = home.takes(&offer, "data/inbox/");
+    assert_eq!(home.refused(them, "accept", taken).await, "no_place_left");
+    assert_eq!(open[0], "offered");
+    assert_eq!(home.stands(them).await, open);
+    assert_eq!(home.used(them).await, before);
 }
 
 #[tokio::test]

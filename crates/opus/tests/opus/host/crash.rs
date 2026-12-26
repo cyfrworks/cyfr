@@ -220,12 +220,11 @@ fn a_run_is_over_and_known_from_wherever_its_process_ended() {
     let home = Case(Folder::new());
     runtime().block_on(made(&home.0));
     let came = Mutex::new(Vec::<(Came, Point)>::new());
-    ended_everywhere(&home.0, RUNS, "", |case, point, how, killed| {
-        let how_far = runtime().block_on(goes_on(&case.0, how));
-        if killed {
-            came.lock().unwrap().push((how_far, point));
-        } else {
-            assert_eq!(how_far, Came::Returned, "{how}");
+    ended_everywhere(&home.0, RUNS, "", |ended| {
+        let how_far = runtime().block_on(goes_on(&ended.case.0, &ended.how()));
+        match ended.at {
+            Some((point, _)) => came.lock().unwrap().push((how_far, point)),
+            None => assert_eq!(how_far, Came::Returned),
         }
     });
     let came = came.into_inner().unwrap();

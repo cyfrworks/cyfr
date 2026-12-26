@@ -15,7 +15,7 @@ use prima::json::{Members, Value, object};
 use prima::locus::host_api::{Callback, MAX_ANSWER_BYTES};
 use prima::seal::sealed_len;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, ScopeSet, b64};
+use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
 use super::{Gone, Guard, Guarded, Looked, Of, answered, denied, once, unread};
@@ -44,6 +44,11 @@ impl By {
             Err(Gone::Failed(why)) => Err(why),
             Err(Gone::Lost | Gone::Ended) => Err(OVER),
         }
+    }
+
+    /// Whose act it is, for what the act's answer has it read.
+    pub(crate) fn run(&self) -> RunId {
+        self.0.run
     }
 }
 

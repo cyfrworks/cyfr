@@ -12,22 +12,20 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use arca::testkit::{Point, read_by_hand};
 
 use super::*;
-use crate::ending::{Case, Folder, ended_at, ends_there, runtime, said, says, started_for};
+use crate::ending::{
+    Case, Folder, Place, each_of, ended_at, ends_there, runtime, said, says, started_for,
+};
 
 /// The process, by its name among the tests.
 const OPENS: &str = "programs::crash::the_process_that_opens_a_program";
 /// The key the terminal is opened under, by the process and by whoever asks
 /// again.
 const KEY: &str = "once";
-/// How many processes are ended at once: each has a service beside it.
-const AT_ONCE: usize = 6;
-
 /// A home whose person has a program that keeps a folder.
 async fn made(folder: &Path) {
     let backends = FakeBackends::serve().await;
@@ -153,41 +151,32 @@ fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
     let home = Case(Folder::new());
     runtime().block_on(made(&home.0));
     let came = Mutex::new(Vec::new());
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..AT_ONCE {
-            scope.spawn(|| {
-                // The service answers while this waits for the process.
-                let runtime = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(1)
-                    .enable_all()
-                    .build()
-                    .unwrap();
-                while let Some(point) = Point::ALL.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    for passes in 0.. {
-                        let backends = runtime.block_on(FakeBackends::serve());
-                        backends.plays("the-shell", || echoes);
-                        let at = backends.endpoint().url;
-                        let (case, ended) = ended_at(&home.0, OPENS, &at, (*point, passes));
-                        let killed = !ended.success();
-                        let how = format!("after {point:?}, past {passes}");
-                        let waits = Cell::new("the home to open");
-                        let how_far = runtime.block_on(async {
-                            let gone_on = goes_on(&case.0, backends, &how, &waits);
-                            tokio::time::timeout(Duration::from_secs(20), gone_on).await
-                        });
-                        let how_far = how_far
-                            .unwrap_or_else(|_| panic!("{how}: it waits for {}", waits.get()));
-                        came.lock().unwrap().push((how_far, *point));
-                        if !killed {
-                            assert_eq!(how_far, Came::Deleted, "{how}");
-                            break;
-                        }
-                    }
-                }
-            });
+    let ends = |place: Option<Place>| {
+        // The service answers while this waits for the process.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let backends = runtime.block_on(FakeBackends::serve());
+        backends.plays("the-shell", || echoes);
+        let at = backends.endpoint().url;
+        let ended = ended_at(&home.0, OPENS, &at, place);
+        let (how, waits) = (ended.how(), Cell::new("the home to open"));
+        let places = ended.places();
+        let how_far = runtime.block_on(async {
+            let gone_on = goes_on(&ended.case.0, backends, &how, &waits);
+            tokio::time::timeout(Duration::from_secs(20), gone_on).await
+        });
+        let how_far = how_far.unwrap_or_else(|_| panic!("{how}: it waits for {}", waits.get()));
+        match ended.at {
+            Some((point, _)) => came.lock().unwrap().push((how_far, point)),
+            None => assert_eq!(how_far, Came::Deleted, "{how}"),
         }
-    });
+        places
+    };
+    let places = ends(None);
+    each_of(&places, |place| drop(ends(Some(*place))));
     let came = came.into_inner().unwrap();
     for at in [
         Came::Nowhere,

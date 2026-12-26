@@ -356,14 +356,16 @@ arca::statements! { OpusTables;
 
     FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.read_scopes
         FROM own_opus_files f WHERE f.path = :path";
-    FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
+    FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at, f.read_scopes FROM own_opus_files f
         WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
     // The next folder that has a file of its own, up to where a folder ends.
-    NEXT_FOLDER = query "SELECT f.folder FROM own_opus_files f
-        WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder LIMIT 1";
-    FILES_UNDER = query "SELECT f.path, f.holder FROM own_opus_files f
+    NEXT_FOLDER = query "SELECT f.folder, f.read_scopes FROM own_opus_files f
+        WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
+    FILES_UNDER = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
-    FILES_HELD = query "SELECT count(*) AS n FROM own_opus_files f";
+    // A file that was accepted has its room before it is in its place.
+    FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
+        FROM own_opus_files f";
     ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at, read_scopes);
     SET_FILE = update opus_files
         set "digest = :digest, size = :size, revision = :revision, written_at = :written_at, read_scopes = :read_scopes"
@@ -377,11 +379,14 @@ arca::statements! { OpusTables;
     DROP_FILE = delete opus_files where "path = :path";
 
     // An offer is its two people's: whoever else sits in the thread finds
-    // none of it here, and changes none.
-    OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at
+    // none of it here, and changes none. Where its files were written from is
+    // its sender's to know.
+    OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at,
+        CASE WHEN o.sender = :seat THEN o.read_scopes ELSE '[]' END AS read_scopes
         FROM own_opus_file_offers o
         WHERE o.offer_id = :offer_id AND :seat IN (o.sender, o.recipient) ORDER BY o.n";
-    OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at
+    OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at,
+        CASE WHEN o.sender = :seat THEN o.read_scopes ELSE '[]' END AS read_scopes
         FROM own_opus_file_offers o
         WHERE o.offer_id IN (SELECT i.offer_id FROM own_opus_file_offers i
             WHERE i.n = 1 AND i.offer_id < :offer_id AND :seat IN (i.sender, i.recipient)
@@ -391,24 +396,26 @@ arca::statements! { OpusTables;
         WHERE o.n = 1 AND o.state = 'offered' AND :seat IN (o.sender, o.recipient) ORDER BY o.offer_id";
     OFFERED_UNDER = query "SELECT o.offer_id, o.expires_at FROM own_opus_file_offers o
         WHERE o.n = 1 AND o.sender = :seat AND o.call_key = :call_key";
-    ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, snapshot,
-        holder, state, offered_at, expires_at, call_key);
+    ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, read_scopes,
+        snapshot, holder, state, offered_at, expires_at, call_key);
     // The first end stands, and lets the copies go.
     END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
         where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
 
-    RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place, r.completer, r.completer_until
+    RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place
         FROM own_opus_file_receipts r WHERE r.offer_id = :offer_id ORDER BY r.n";
     ADD_RECEIPT = insert opus_file_receipts (offer_id, n, name, folder, size, digest, custody, holder,
         state, place, completer, completer_until);
-    CLAIM_RECEIPT = update opus_file_receipts set "place = :place, completer = :completer, completer_until = :completer_until"
-        where "offer_id = :offer_id AND n = :n";
+    // One claim holds at a time, and each until its time has run out: from
+    // then on it changes nothing, whether or not another has begun.
+    CLAIM_RECEIPT = update opus_file_receipts set "completer = :completer, completer_until = :completer_until"
+        where "offer_id = :offer_id AND n = :n AND state <> 'completed' AND (completer IS NULL OR completer_until <= :now)";
     PUBLISHED = update opus_file_receipts set "state = 'published', place = :place"
-        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'received'";
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND completer_until > :now AND state = 'received'";
     COMPLETED = update opus_file_receipts set "state = 'completed', custody = NULL, holder = NULL, completer = NULL, completer_until = NULL"
-        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'published'";
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND completer_until > :now AND state = 'published'";
     UNCLAIM = update opus_file_receipts set "completer = NULL, completer_until = NULL"
-        where "offer_id = :offer_id AND n = :n AND completer = :completer";
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND completer_until > :now";
 
     // Whether an athanor's transfers are what this execution goes on for, and
     // there is anything left of them to do.

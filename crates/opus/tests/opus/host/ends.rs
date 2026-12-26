@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use arca::testkit::{Point, read_by_hand};
+use arca::testkit::read_by_hand;
 use prima::RunId;
 use sanctum::ops::{DoorAllow, DoorDeny, DoorHandlers};
 use sanctum::testing::{bob, lets_in};
@@ -15,7 +15,7 @@ use sanctum::{Caller, RawCall};
 use serde_json::value::to_raw_value;
 
 use super::*;
-use crate::ending::{Case, Folder, ended_at_each, ends_there, runtime, said, says, started_for};
+use crate::ending::{Case, Folder, ended_everywhere, ends_there, runtime, said, says, started_for};
 use crate::support::signs_in;
 
 /// The process, by its name among the tests.
@@ -193,7 +193,7 @@ fn ended(folder: &Path, run: &str) -> (Vec<String>, usize) {
     (said.map(|row| row[0].1.clone()).collect(), owed.len())
 }
 
-/// The home's process ends after any of its commits from the moment its person is denied
+/// The home's process ends at any of its writes from the moment its person is denied
 /// until they start another run. Whoever ends the run then, it has ended as
 /// was first said, it is owed once, and nothing stands in the way of more.
 #[test]
@@ -209,7 +209,8 @@ fn a_run_has_one_end_wherever_its_home_is_killed_meanwhile() {
         filled.await.unwrap();
         two.home.closes().await;
     });
-    ended_at_each(&[Point::Write], &made.0, ENDS, "", |case, _, how, _| {
+    ended_everywhere(&made.0, ENDS, "", |left| {
+        let (case, how) = (&left.case, left.how());
         let run = said(&case.0);
         let (first, _) = ended(&case.0, &run);
         runtime().block_on(async {
