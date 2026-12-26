@@ -5,8 +5,8 @@
 //! the carried vectors' own, and every answer is signed with their keys.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use ed25519_dalek::Signer as _;
 use prima::b64;
@@ -24,9 +24,24 @@ use crate::DirectoryTransport;
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
 
+/// The keys and the entries of the vectors the accounts are of, read once:
+/// reading them is most of what making an account costs.
+struct Wire {
+    keys: &'static serde_json::Value,
+    entries: &'static serde_json::Value,
+}
+
+fn wire() -> &'static Wire {
+    static READ: OnceLock<Wire> = OnceLock::new();
+    READ.get_or_init(|| {
+        let wire = vectors("directory_wire");
+        let (keys, entries) = (wire.section("keys"), wire.section("entries"));
+        Wire { keys, entries }
+    })
+}
+
 pub(super) fn seed(key: &str) -> [u8; 32] {
-    let keys = vectors("directory_wire").section("keys");
-    let seed = b64::decode_url(text(&keys[key]["seed"])).unwrap();
+    let seed = b64::decode_url(text(&wire().keys[key]["seed"])).unwrap();
     seed.try_into().unwrap()
 }
 
@@ -41,7 +56,7 @@ pub struct Account {
 }
 
 fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
-    let key = &vectors("directory_wire").section("keys")["alice-passkey"];
+    let key = &wire().keys["alice-passkey"];
     let bytes = |member: &str| b64::decode_url(text(&key[member])).unwrap();
     let signing = p256::ecdsa::SigningKey::from_slice(&bytes("private")).unwrap();
     let point = bytes("public").try_into().unwrap();
@@ -49,7 +64,7 @@ fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
 }
 
 fn entry(name: &str) -> String {
-    text(&vectors("directory_wire").section("entries")[name]).to_owned()
+    text(&wire().entries[name]).to_owned()
 }
 
 pub(super) fn hash_of(entry: &str) -> Digest {
@@ -211,6 +226,11 @@ impl Directory {
     /// Serves `log` as the whole log of `account` from here on.
     pub fn serve(&self, account: &str, log: Vec<String>) {
         self.logs.lock().unwrap().insert(account.to_owned(), log);
+    }
+
+    /// The whole log of `account` as it is served.
+    pub fn log_of(&self, account: &str) -> Vec<String> {
+        self.logs.lock().unwrap()[account].clone()
     }
 
     /// Whether it answers at all.

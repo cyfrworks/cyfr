@@ -278,7 +278,12 @@ impl Asked {
         let found = whose(&rows, person, via)?;
         // Whoever calls by what is over is told that, and nothing of who
         // sits where.
-        goes_on(&rows, person, self.caller.session(), self.caller.device())?;
+        let (session, device) = (self.caller.session(), self.caller.device());
+        let going = session.map(|it| &it.going).or(device.map(|it| &it.going));
+        if going.is_some_and(|it| it.is_over(tx.now())) {
+            return Err(ENDED);
+        }
+        goes_on(&rows, person, session, device)?;
         match self.reach {
             // Whoever has no seat there, an administrator like anyone, is
             // told what they are of a thread that is not there.

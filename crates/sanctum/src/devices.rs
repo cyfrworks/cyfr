@@ -225,7 +225,7 @@ impl Connections {
     /// Keeps `connection` until its certificate's end, by the commit of the
     /// `tx` that let the device in: a later one that ends the device finds
     /// it.
-    fn begin(self: &Arc<Self>, tx: &WriteTx<'_>, connection: Connection) {
+    pub(crate) fn begin(self: &Arc<Self>, tx: &WriteTx<'_>, connection: Connection) {
         let (connections, now) = (self.clone(), tx.now());
         tx.after_commit(move || {
             let mut held = lock(&connections.0);

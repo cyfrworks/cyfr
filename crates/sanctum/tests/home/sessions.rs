@@ -76,12 +76,12 @@ fn document(value: &Value) -> wire::Value {
     wire::read(value.to_string().as_bytes()).unwrap()
 }
 
-fn proof_args(proof: &Proof) -> Value {
+pub(super) fn proof_args(proof: &Proof) -> Value {
     json!({ "proof": plain(&proof.to_json()) })
 }
 
 /// Bob, with a device his log lists.
-fn bob_and_device() -> Account {
+pub(super) fn bob_and_device() -> Account {
     bob().with_its_device("bob-recovery")
 }
 
@@ -93,10 +93,10 @@ fn home_of_both() -> Home {
 
 /// A session a device unlocked: whoever it is of, its token, and the lock
 /// the device signed as it unlocked it.
-struct Unlocked {
-    caller: Caller,
+pub(super) struct Unlocked {
+    pub(super) caller: Caller,
     token: SessionToken,
-    lock: Proof,
+    pub(super) lock: Proof,
 }
 
 impl Unlocked {
@@ -118,7 +118,11 @@ impl Home {
     }
 
     /// The same, by the name `name`.
-    async fn says_hello_as(&self, account: &Account, name: &str) -> Result<Greeted, Refusal> {
+    pub(super) async fn says_hello_as(
+        &self,
+        account: &Account,
+        name: &str,
+    ) -> Result<Greeted, Refusal> {
         let hello = account.device_hello(name, None);
         self.greets(account, ORIGIN, hello).await
     }
@@ -135,14 +139,14 @@ impl Home {
         devices.answer(asking, &answer).await
     }
 
-    async fn waits(&self, account: &Account) -> Waits {
+    pub(super) async fn waits(&self, account: &Account) -> Waits {
         match self.says_hello(account, ORIGIN, None).await.unwrap() {
             Greeted::Waits(waits) => waits,
             Greeted::LetIn(_) => panic!("nobody was asked"),
         }
     }
 
-    async fn settles(&self, me: &Caller, account: &Account, verdict: &str) -> Outcome {
+    pub(super) async fn settles(&self, me: &Caller, account: &Account, verdict: &str) -> Outcome {
         let args = json!({ "device": account.device_kid(), "verdict": verdict });
         call!(
             self,
@@ -151,6 +155,16 @@ impl Home {
             PairingHandlers::settle / settle_repeat,
             raw(args)
         )
+    }
+
+    /// Another device of `account`, which its recovery key `key` adds to its
+    /// log.
+    pub(super) fn adds_device(&self, mut account: Account, key: &str) -> Account {
+        account.log = self.directory.log_of(&account.identifier);
+        let number = account.log.len() as u64;
+        let added = account.at_device(number).with_its_device(key);
+        self.directory.serve(&added.identifier, added.log.clone());
+        added
     }
 
     /// `account`'s device, let in by `me`.
@@ -199,7 +213,7 @@ impl Home {
     }
 
     /// The challenge an unlock begins with.
-    async fn begins(&self, device: &Caller) -> Challenge {
+    pub(super) async fn begins(&self, device: &Caller) -> Challenge {
         let begun = answer(self.unlock(device, json!({})).await);
         assert_eq!(begun.as_object().unwrap().len(), 1);
         Challenge::read(&document(&begun["challenge"])).unwrap()
@@ -230,7 +244,7 @@ impl Home {
         devices.redeem(ticket, origin, Ingress::Loopback).await
     }
 
-    async fn unlocks(&self, device: &Caller, account: &Account) -> Unlocked {
+    pub(super) async fn unlocks(&self, device: &Caller, account: &Account) -> Unlocked {
         let (ticket, lock) = self.ticket(device, account).await;
         let opened = self.redeems_ticket(&ticket, ORIGIN).await.unwrap();
         Unlocked {
@@ -284,7 +298,7 @@ impl Home {
     }
 
     /// Removes `account`'s device, which `me` signs for.
-    async fn removes_device(&self, me: &Caller, account: &Account) {
+    pub(super) async fn removes_device(&self, me: &Caller, account: &Account) {
         let args = json!({ "device": account.device_kid() });
         let card = asked(self.asks_removal(me, raw(args.clone())).await);
         answer(self.signs(me, account, card).await);
@@ -716,10 +730,7 @@ async fn a_device_of_a_name_that_cannot_be_shown_is_removed_by_its_key() {
     let sql = "UPDATE sanctum_devices SET name = 'lap' || char(8238) || 'top'";
     arca::testkit::by_hand(&folder.0, sql);
     let kid = alice.device_kid();
-    let card = asked(
-        home.asks_removal(&me, raw(json!({ "device": kid })))
-            .await,
-    );
+    let card = asked(home.asks_removal(&me, raw(json!({ "device": kid }))).await);
     let shown = home.card(&me, card).await;
     let facts: Vec<_> = shown.facts.iter().map(|fact| &fact.value).collect();
     assert!(facts.iter().all(|it| **it == kid.to_string()) && !facts.is_empty());
