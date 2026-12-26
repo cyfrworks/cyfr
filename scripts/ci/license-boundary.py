@@ -14,12 +14,13 @@ holds each rule to a case, and runs this on the checkout itself.
 2. Required: a checked file carries exactly one header in its first five
    lines, before any line that is neither blank, a shebang, an XML
    declaration, a doctype nor begun by an opener or closer; its id is
-   FSL-1.1-Apache-2.0 under apps/enterprise/ and Apache-2.0 elsewhere.
-3. Forbidden, on any line of any tracked text file: outside apps/enterprise/
-   a header whose id holds FSL; inside it a header of any other id. A file
+   FSL-1.1-Apache-2.0 in the FSL zones, which are apps/enterprise/ and
+   enterprise/ (ZONES), and Apache-2.0 elsewhere.
+3. Forbidden, on any line of any tracked text file: outside the zones a
+   header whose id holds FSL; inside them a header of any other id. A file
    that must show such a line is in EXAMPLES, which is exact.
 4. Checked: every file of CHECKED_TYPES, but under the paths NOT_CHECKED
-   names, which is exact; under apps/enterprise/ every one.
+   names, which is exact; in the zones every one.
 5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
    least one line, every such line to Apache-2.0, and one of them after the
    last line beginning with FROM. A line sets it when it is no comment
@@ -32,9 +33,25 @@ holds each rule to a case, and runs this on the checkout itself.
    final-cyfr_enterprise to `Apache-2.0 AND FSL-1.1-Apache-2.0` alone;
    and the argument's default, before the first FROM, is
    `ARG CYFR_RELEASE=cyfr`. The two-licence value anywhere else fails.
+6. Nothing Apache-2.0 depends on a zone: no file of DEPENDENTS' folders,
+   outside the zones, that is of READ_TYPES
+   - holds a path with a step back in it, quoted or not and whatever is
+     before it, that leads from its own folder, or a Rust file from its
+     crate's, into a zone: what Cargo.toml, a Rust include, package.json,
+     tsconfig.json, a JavaScript or TypeScript import, a stylesheet's url(),
+     mix.exs or a contract's $ref would reach one by;
+   - imports GO_MODULE or a package of it (.go), or names it or a path into a
+     zone in go.mod or go.work;
+   - names the application :enterprise in a mix.exs, or takes in a module of
+     Enterprise's by alias, import, require or use (.ex: a test's own .exs
+     may show one that is refused).
+   A path that a file must show as an example is in SHOWS, which is exact.
 
-What it deliberately does not do: it reads no comment or string, so a
-header below line five, or after code, is missing; it reads a Dockerfile
+What it deliberately does not do: it reads no comment or string for a
+header, so one below line five, or after code, is missing; for rule 6 a
+path in a comment counts, and a Go import in one does not, and an Elixir module that is only called by
+its whole name does not, which Cyfr.BoundariesTest finds in what was
+compiled; it reads a Dockerfile
 stage only by its FROM line's name, so an inherited label does not count
 and a FROM line inside a heredoc makes it refuse; and the label on a built
 image is proved where images are built (tests/release-boot/
@@ -46,7 +63,7 @@ import re
 import subprocess
 import sys
 
-ZONE = "apps/enterprise/"
+ZONES = ("apps/enterprise/", "enterprise/")
 FSL = "FSL-1.1-Apache-2.0"
 APACHE = "Apache-2.0"
 
@@ -69,6 +86,28 @@ NOT_CHECKED = {
 }
 # Files that must show a forbidden header line as an example, with why.
 EXAMPLES = {}
+
+# Where everything is Apache-2.0 but for the zones, and what of it is read for
+# what it depends on.
+DEPENDENTS = ("crates/", "web/", "apps/", "contracts/")
+READ_TYPES = (".go", "go.mod", "go.work", ".rs", ".toml", ".json", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts",
+              ".tsx", ".css", ".ex", ".exs", ".yaml", ".yml")
+# Paths into a zone that a file must show as an example, by the file and the
+# path, with why. Any other path of that file's is refused as ever.
+SHOWS = {
+    ("crates/workspace-check/src/apart.rs", "../../../enterprise/a.rs"): "a case of workspace-check's own, which refuses it too",
+}
+# The one thing in a zone that has a name of its own to be asked for by.
+GO_MODULE = "github.com/cyfrworks/cyfr/enterprise"
+# What of a Go file is no code, each to its end: a comment, and a string.
+GO_COMMENT = r"//[^\n]*|/\*.*?\*/"
+GO_STRING = r'"(?:[^"\\\n]|\\.)*"|`[^`]*`|\'(?:[^\'\\\n]|\\.)*\''
+GO_ASIDE = re.compile(f"({GO_COMMENT})|({GO_STRING})", re.DOTALL)
+GO_IMPORTS = re.compile(r"(?:^|;)[ \t]*import\b\s*(?:\(([^)]*)\)|([^\n;(]*))", re.MULTILINE)
+# A path, by the letters one has, whatever is before it and after it.
+PATH_SAID = re.compile(r"[\w.@~+*$%/-]+")
+ELIXIR_APP = re.compile(r"(?<![\w:]):enterprise\b")
+ELIXIR_TAKES = re.compile(r"^\s*(?:alias|import|require|use)[\s(]+Enterprise\b", re.MULTILINE)
 
 SHIPPING = ["Dockerfile", "Dockerfile.locus"]
 LABEL_KEY = "org.opencontainers.image.licenses"
@@ -126,7 +165,7 @@ def check_files(root, not_checked, examples):
         lines = lines_of(root, path)
         if lines is None:
             continue
-        zone = path.startswith(ZONE)
+        zone = path.startswith(ZONES)
         want = FSL if zone else APACHE
         if path.endswith(CHECKED_TYPES):
             skip = None if zone else next((p for p in not_checked if path == p or (p.endswith("/") and path.startswith(p))), None)
@@ -143,13 +182,94 @@ def check_files(root, not_checked, examples):
             if path in examples:
                 shown.add(path)
             elif zone:
-                errors.append((path, f"a header other than {FSL} in the FSL zone, line {n}: {id_}"))
+                errors.append((path, f"a header other than {FSL} in an FSL zone, line {n}: {id_}"))
             else:
-                errors.append((path, f"an FSL header outside the FSL zone ({ZONE}), line {n}: {id_}"))
+                errors.append((path, f"an FSL header outside the FSL zones ({', '.join(ZONES)}), line {n}: {id_}"))
     for p in sorted(set(not_checked) - unheaded):
         errors.append((p, f"a NOT_CHECKED entry is no longer needed, every checked file under it carries its header ({not_checked[p]})"))
     for p in sorted(set(examples) - shown):
         errors.append((p, f"an EXAMPLES entry is no longer needed, the file shows no forbidden header ({examples[p]})"))
+    return errors
+
+
+def go_module(said):
+    return said == GO_MODULE or said.startswith(GO_MODULE + "/")
+
+
+def bases(root, path):
+    """The folders a relative path in the file may be from: its own, and for a
+    Rust file its crate's, by CARGO_MANIFEST_DIR."""
+    own = os.path.dirname(path)
+    yield own
+    while path.endswith(".rs") and own:
+        if os.path.isfile(os.path.join(root, own, "Cargo.toml")):
+            yield own
+            return
+        own = os.path.dirname(own)
+
+
+def into_zone(folders, said):
+    """Whether the relative path `said` leads into a zone from one of them."""
+    return any((os.path.normpath(os.path.join(folder, said)) + "/").startswith(ZONES) for folder in folders)
+
+
+def go_imports(text):
+    """What a Go file imports, each with where it is said."""
+    # Its comments are blank, and in its strings nothing looks like code; what
+    # is left is where it was.
+    blank = lambda said: re.sub(r"[^\n]", " ", said)
+    code = GO_ASIDE.sub(lambda m: blank(m.group()) if m.group(1) else m.group()[0] + blank(m.group()[1:-1]) + m.group()[-1], text)
+    for block in GO_IMPORTS.finditer(code):
+        part = 1 if block.group(1) is not None else 2
+        for one in re.finditer(r"([\"`])[\s]*\1", block.group(part)):
+            start, end = block.start(part) + one.start(), block.start(part) + one.end()
+            yield start, text[start + 1 : end - 1]
+
+
+def dependencies(path, text, folders):
+    """What the file depends on in a zone, as (line, what), each found once."""
+    found = {}
+    at = lambda offset: text.count("\n", 0, offset) + 1
+    name = os.path.basename(path)
+    if name in ("go.mod", "go.work"):
+        for n, line in enumerate(text.splitlines(), 1):
+            for word in line.split("//")[0].split():
+                word = word.strip("\"`()")
+                if go_module(word) or word.startswith((".", "/.")) and into_zone(folders, word.lstrip("/")):
+                    found.setdefault(n, word)
+        return sorted(found.items())
+    if path.endswith(".go"):
+        for start, said in go_imports(text):
+            if go_module(said):
+                found.setdefault(at(start), said)
+    for n, line in enumerate(text.splitlines(), 1):
+        if "enterprise" not in line:  # Which every path into a zone has in it.
+            continue
+        # JSON may have a slash as `\\/`.
+        for one in PATH_SAID.findall(line.replace("\\/", "/")):
+            if ".." in one.split("/") and into_zone(folders, one.lstrip("/")):
+                found.setdefault(n, one)
+    if name == "mix.exs":
+        for one in ELIXIR_APP.finditer(text):
+            found.setdefault(at(one.start()), one.group())
+    if path.endswith(".ex"):
+        for one in ELIXIR_TAKES.finditer(text):
+            found.setdefault(at(one.start() + len(one.group()) - 1), one.group().strip())
+    return sorted(found.items())
+
+
+def check_dependencies(root, shows):
+    errors, shown = [], set()
+    for path in tracked(root):
+        if not path.startswith(DEPENDENTS) or path.startswith(ZONES) or not path.endswith(READ_TYPES):
+            continue
+        for n, what in dependencies(path, "\n".join(lines_of(root, path) or []), list(bases(root, path))):
+            if (path, what) in shows:
+                shown.add((path, what))
+                continue
+            errors.append((path, f"an Apache-2.0 file that depends on an FSL zone ({', '.join(ZONES)}), line {n}: {what}"))
+    for path, what in sorted(set(shows) - shown):
+        errors.append((path, f"a SHOWS entry is no longer needed, the file shows no {what} ({shows[path, what]})"))
     return errors
 
 
@@ -230,9 +350,10 @@ def selector_breaches(lines, last_set, last_from, finals):
     return breaches
 
 
-def check(root, not_checked=None, examples=None):
+def check(root, not_checked=None, examples=None, shows=None):
     """Every breach in the checkout at ROOT, as (path, message)."""
     errors = check_files(root, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
+    errors += check_dependencies(root, SHOWS if shows is None else shows)
     for dockerfile in SHIPPING:
         errors += check_label(root, dockerfile)
     return errors

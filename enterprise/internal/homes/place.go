@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package homes
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+)
+
+// place is the parent of a home's three folders. Its two users have a folder
+// each that the other cannot enter, and one between them for their sockets.
+type place string
+
+func (p place) home() string         { return filepath.Join(string(p), "home") }
+func (p place) teller() string       { return filepath.Join(string(p), "teller") }
+func (p place) run() string          { return filepath.Join(string(p), "run") }
+func (p place) httpSocket() string   { return filepath.Join(p.run(), "http.sock") }
+func (p place) tellerSocket() string { return filepath.Join(p.run(), "teller.sock") }
+
+// longestSocket is the path of the socket there with the longest name, which
+// is made there or will be: the rollback witness's.
+func (p place) longestSocket() string { return filepath.Join(p.run(), "witness.sock") }
+
+// owners are whose a home's folders are: the machine's own user, the home's
+// two and the group they share, which has the number of cyfrd's user.
+type owners struct{ machine, machineGroup, cyfrd, teller, group int }
+
+// folder is one of them as it is to be.
+type folder struct {
+	path       string
+	mode       fs.FileMode
+	uid, group int
+}
+
+func (p place) folders(by owners) []folder {
+	return []folder{
+		// Its users pass through it, and do not list it.
+		{string(p), 0o711, by.machine, by.machineGroup},
+		{p.home(), 0o700, by.cyfrd, by.group},
+		{p.teller(), 0o700, by.teller, by.group},
+		// Each makes its own socket there, and takes nobody else's away.
+		{p.run(), fs.ModeSticky | 0o770, by.machine, by.group},
+	}
+}
+
+// make makes the folders, of which there is none yet. It leaves nothing
+// behind when it fails.
+func (p place) make(by owners) (err error) {
+	if longest := p.longestSocket(); len(longest) > control.MaxSocketPath {
+		return fmt.Errorf("%s is longer than the path of a socket may be", longest)
+	}
+	if err := os.Mkdir(string(p), 0o700); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(string(p)))
+		}
+	}()
+	for _, one := range p.folders(by) {
+		if one.path != string(p) {
+			if err := os.Mkdir(one.path, 0o700); err != nil {
+				return err
+			}
+		}
+		// It is given away last: another user's folder is not this one's to
+		// change without a right that nothing else here needs.
+		if err := errors.Join(
+			os.Lchown(one.path, by.machine, one.group),
+			os.Chmod(one.path, one.mode),
+			os.Lchown(one.path, one.uid, one.group),
+		); err != nil {
+			return err
+		}
+	}
+	return errors.Join(syncFolder(string(p)), syncFolder(filepath.Dir(string(p))))
+}
+
+// check fails unless every folder is there, and is as make left it: a home
+// is not started over one that another user could have been in.
+func (p place) check(by owners) error {
+	for _, one := range p.folders(by) {
+		about, err := os.Lstat(one.path)
+		if err != nil {
+			return err
+		}
+		if about.Mode() != fs.ModeDir|one.mode {
+			return fmt.Errorf("%s has mode %v and not %v", one.path, about.Mode(), fs.ModeDir|one.mode)
+		}
+		if is := about.Sys().(*syscall.Stat_t); int(is.Uid) != one.uid || int(is.Gid) != one.group {
+			return fmt.Errorf("%s is of user %d and group %d, and not of %d and %d", one.path, is.Uid, is.Gid, one.uid, one.group)
+		}
+	}
+	return nil
+}
+
+func syncFolder(path string) error {
+	folder, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(folder.Sync(), folder.Close())
+}

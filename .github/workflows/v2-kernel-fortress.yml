@@ -4,9 +4,9 @@
 name: V2 kernel fortress
 
 # What a change that could mint authority has to pass besides
-# v2-fast-product.yml: the whole workspace, a release's own build of it, and
-# each suite of v2-suites.yml whose own files, vectors or world of reagents
-# changed. After the merge v2-full.yml runs them all.
+# v2-fast-product.yml: the whole workspace, a release's own build of it, the
+# hosting daemon, and each suite of v2-suites.yml whose own files, vectors or
+# world of reagents changed. After the merge v2-full.yml runs them all.
 #
 # No path is filtered here. `workspace-check lane` says whether a change is
 # one, any path it does not know makes it one, and so does the label
@@ -92,5 +92,6 @@ jobs:
     if: needs.classify.outputs.lane == 'fortress' || needs.classify.outputs.suites != ''
     uses: ./.github/workflows/v2-suites.yml
     with:
-      # The whole workspace is the lane's own.
-      suites: ${{ needs.classify.outputs.lane == 'fortress' && 'workspace ' || '' }}${{ needs.classify.outputs.suites }}
+      # The whole workspace is the lane's own, and so is the hosting daemon,
+      # which is no crate of it.
+      suites: ${{ needs.classify.outputs.lane == 'fortress' && 'workspace enterprise ' || '' }}${{ needs.classify.outputs.suites }}

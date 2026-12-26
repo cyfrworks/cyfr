@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// The test's own program opens the file at its one argument, as a second
+// cyfr-hostd would.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "open" {
+		if _, err := New(os.Args[2]); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func open(t *testing.T, path string) *Store {
+	t.Helper()
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func home(n int) Home {
+	return Home{
+		ID: fmt.Sprintf("abcdefghijklmn%02d", n), Host: fmt.Sprintf("home-%02d.example", n), State: Closed,
+		UIDCyfrd: 20000 + 2*n, UIDTeller: 20001 + 2*n, Folder: fmt.Sprintf("/srv/homes/%02d", n),
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rows(t *testing.T, s *Store) []Home {
+	t.Helper()
+	all, err := s.Homes()
+	must(t, err)
+	return all
+}
+
+func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
+	// Whatever a path may have in it is of the path, and no option.
+	path := filepath.Join(t.TempDir(), "a folder?mode=ro&x=%41#1")
+	must(t, os.Mkdir(path, 0o700))
+	path = filepath.Join(path, "hostd.db")
+	s := open(t, path)
+	one, other := home(1), home(2)
+	must(t, s.Add(one))
+	must(t, s.Add(other))
+	must(t, s.Move(one.ID, Waking))
+	must(t, s.Opened(one.ID, "act_1"))
+	one.State, one.Activation = Open, "act_1"
+	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
+		t.Errorf("it holds %+v", got)
+	}
+	due := sql.Null[int64]{V: 1789305249602, Valid: true}
+	must(t, s.Closed(one.ID, Said{Generation: 7, NextWake: &due}))
+	must(t, s.Close())
+
+	s = open(t, path)
+	one.State, one.Generation, one.NextWake = Closed, 7, due
+	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
+		t.Errorf("opened again, it holds %+v", got)
+	}
+	// The generation is the highest of all, whatever is said last, and where
+	// nothing is said the home is due when it was.
+	for _, generation := range []int64{0, 6} {
+		must(t, s.Closed(one.ID, Said{Generation: generation}))
+	}
+	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
+		t.Errorf("it holds %+v", got)
+	}
+	must(t, s.Closed(one.ID, Said{NextWake: new(sql.Null[int64]), Reported: true}))
+	one.NextWake, one.Reported = sql.Null[int64]{}, true
+	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
+		t.Errorf("it holds %+v", got)
+	}
+}
+
+// What an operator has to see to is so until one has, whoever reads the file.
+func TestAHomeThatIsReportedIsSoUntilItIsReleased(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	one := home(1)
+	must(t, s.Add(one))
+	must(t, s.Closed(one.ID, Said{Reported: true}))
+	must(t, s.Close())
+	s = open(t, path)
+	must(t, s.Move(one.ID, Closed)) // As a node does that finds it running.
+	if got := rows(t, s); !got[0].Reported {
+		t.Errorf("it holds %+v", got)
+	}
+	must(t, s.Release(one.ID))
+	if got := rows(t, s); got[0].Reported {
+		t.Errorf("it holds %+v", got)
+	}
+	if err := s.change(one.ID, "reported = 2"); err == nil {
+		t.Error("it is reported twice")
+	}
+}
+
+func TestEveryCommitIsOnTheDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "locking_mode": "exclusive"} {
+		var is string
+		must(t, s.db.QueryRow("PRAGMA "+pragma).Scan(&is))
+		if is != want {
+			t.Errorf("%s is %s", pragma, is)
+		}
+	}
+	must(t, s.Add(home(1)))
+	files, err := filepath.Glob(path + "*")
+	must(t, err)
+	if len(files) < 2 {
+		t.Errorf("there is %v", files)
+	}
+	for _, file := range files {
+		about, err := os.Stat(file)
+		must(t, err)
+		if about.Mode() != 0o600 {
+			t.Errorf("%s has mode %v", file, about.Mode())
+		}
+	}
+}
+
+func TestNoOtherProcessOpensTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	program, err := os.Executable()
+	must(t, err)
+	if said, err := exec.Command(program, "open", path).CombinedOutput(); err == nil || !strings.Contains(string(said), "locked") {
+		t.Errorf("another opened it: %v, %s", err, said)
+	}
+	must(t, s.Close())
+	if said, err := exec.Command(program, "open", path).CombinedOutput(); err != nil {
+		t.Errorf("closed, another did not open it: %v, %s", err, said)
+	}
+}
+
+func TestTwoHomesShareNothing(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	must(t, s.Add(home(1)))
+	for what, change := range map[string]func(*Home){
+		"id":                             func(h *Home) { h.ID = home(1).ID },
+		"name":                           func(h *Home) { h.Host = home(1).Host },
+		"folder":                         func(h *Home) { h.Folder = home(1).Folder },
+		"cyfrd's user":                   func(h *Home) { h.UIDCyfrd = home(1).UIDCyfrd },
+		"teller's user":                  func(h *Home) { h.UIDTeller = home(1).UIDTeller },
+		"cyfrd's user, for its teller":   func(h *Home) { h.UIDTeller = home(1).UIDCyfrd },
+		"teller's user, for its cyfrd's": func(h *Home) { h.UIDCyfrd = home(1).UIDTeller },
+	} {
+		two := home(2)
+		change(&two)
+		if err := s.Add(two); !errors.Is(err, ErrTaken) {
+			t.Errorf("a home with another's %s: %v", what, err)
+		}
+	}
+	// What no home is, whoever it shares with.
+	for what, change := range map[string]func(*Home){
+		"root for a user":        func(h *Home) { h.UIDCyfrd = 0 },
+		"root for its teller":    func(h *Home) { h.UIDTeller = 0 },
+		"nobody for a user":      func(h *Home) { h.UIDCyfrd = 65_534 },
+		"a user of the machine":  func(h *Home) { h.UIDTeller = 999 },
+		"a user past the last":   func(h *Home) { h.UIDCyfrd = 1 << 32 },
+		"no user for its teller": func(h *Home) { h.UIDTeller = 65_535 },
+		"one user for both":      func(h *Home) { h.UIDTeller = h.UIDCyfrd },
+		"a state there is not":   func(h *Home) { h.State = "asleep" },
+		"no name":                func(h *Home) { h.Host = "" },
+		"no id":                  func(h *Home) { h.ID = "" },
+	} {
+		two := home(2)
+		change(&two)
+		if err := s.Add(two); err == nil {
+			t.Errorf("a home with %s was added", what)
+		}
+	}
+	must(t, s.Add(home(2)))
+	if got := rows(t, s); len(got) != 2 {
+		t.Errorf("it holds %+v", got)
+	}
+}
+
+func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	for what, err := range map[string]error{
+		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
+		"Closed": s.Closed("nobody", Said{Generation: 1}), "Release": s.Release("nobody"),
+	} {
+		if err == nil {
+			t.Errorf("%s said nothing", what)
+		}
+	}
+	must(t, s.Add(home(1)))
+	if s.Move(home(1).ID, "asleep") == nil {
+		t.Error("it was moved to a state there is not")
+	}
+}
+
+func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	_, err := s.db.Exec("PRAGMA user_version = 2")
+	must(t, errors.Join(err, s.Close()))
+	if _, err := New(path); err == nil || !strings.Contains(err.Error(), "layout is 2") {
+		t.Errorf("it opened: %v", err)
+	}
+	must(t, os.WriteFile(path, []byte(strings.Repeat("no database", 100)), 0o600))
+	if _, err := New(path); err == nil {
+		t.Error("it opened what is no database")
+	}
+}

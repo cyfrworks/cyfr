@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Package hosttest is a whole node for a test: hostd.db, folders and
+// processes as they are on a hosting machine, homes that are fake ones, and a
+// listener before it all. As root it gives every home its own users; as
+// anybody else every home is of the one user there is.
+package hosttest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/route"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// Home is one home of a node's.
+type Home struct{ ID, Host, Folder string }
+
+// Node is a node that serves.
+type Node struct {
+	testing.TB
+	*homes.Node
+	Root  string
+	Homes []Home
+	// Address is where it listens.
+	Address string
+	// Log is what it wrote down.
+	Log *Log
+
+	rows   *store.Store
+	server *http.Server
+}
+
+// Log keeps what is written to it.
+type Log struct {
+	mu   sync.Mutex
+	text []byte
+}
+
+func (l *Log) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text = append(l.text, p...)
+	return len(p), nil
+}
+
+func (l *Log) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return string(l.text)
+}
+
+// Program is this test's own program, which is the fake home, at a path that
+// every user may start it from.
+func Program(t testing.TB, root string) string {
+	t.Helper()
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		return own
+	}
+	from, err := os.Open(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	path := filepath.Join(root, "fakehome")
+	to, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(to, from); errors.Join(err, to.Close()) != nil {
+		t.Fatal(err)
+	}
+	// With what it reads, which may be in a folder that is another user's.
+	contract, err := os.ReadFile(controltest.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(root, controltest.Name)
+	if err := errors.Join(os.WriteFile(beside, contract, 0o600), os.Chmod(beside, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Root is a hosting root in the folder in, or where the system has what is
+// temporary, that is gone after the test.
+func Root(t testing.TB, in string) string {
+	t.Helper()
+	root, err := os.MkdirTemp(in, "hostd.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.Chmod(root, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// Start starts a node of so many new homes, changed as change has it, which
+// may be nil. It is stopped with the test.
+func Start(t testing.TB, count int, change func(*homes.Config, *homes.Host)) *Node {
+	t.Helper()
+	return StartIn(t, "", count, change)
+}
+
+// StartIn is Start, with the hosting root in the folder in.
+func StartIn(t testing.TB, in string, count int, change func(*homes.Config, *homes.Host)) *Node {
+	t.Helper()
+	n := &Node{TB: t, Root: Root(t, in), Log: new(Log)}
+	rows, err := store.New(filepath.Join(n.Root, "hostd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.rows = rows
+	log := slog.New(slog.NewJSONHandler(n.Log, nil))
+	host := &homes.Host{
+		Cyfrd: Program(t, n.Root), Directory: "https://accounts.example", OneUser: os.Geteuid() != 0, Output: os.Stderr,
+	}
+	config := homes.Config{
+		Root: n.Root, Rows: rows, Machine: host, Users: homes.Users{First: 20_000, Last: 59_999}, Known: homes.Known,
+		MostOpen: max(count, 1), WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
+	}
+	if change != nil {
+		change(&config, host)
+	}
+	if n.Node, err = homes.New(config); err != nil {
+		t.Fatal(err)
+	}
+	for i := range count {
+		host := fmt.Sprintf("home-%02d.example", i+1)
+		id, err := n.Create(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.Homes = append(n.Homes, Home{id, host, filepath.Join(n.Root, "homes", id)})
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Address = listener.Addr().String()
+	n.server = route.NewServer(n.Node, log)
+	go func() { _ = n.server.Serve(listener) }()
+	t.Cleanup(n.Halt)
+	return n
+}
+
+// Halt stops the node as a hosting machine that stops does, and fails the
+// test where anything of it is left. It may be called twice.
+func (n *Node) Halt() {
+	n.Helper()
+	within, done := context.WithTimeout(context.Background(), time.Minute)
+	defer done()
+	if err := errors.Join(n.Stop(within), n.server.Close(), n.rows.Close()); err != nil {
+		n.Error(err)
+	}
+	for _, home := range n.Homes {
+		if left, _ := filepath.Glob(filepath.Join(home.Folder, "run", "*")); len(left) != 0 {
+			n.Errorf("%s left %v", home.Host, left)
+		}
+	}
+}
+
+// Rows are the homes as hostd.db has them.
+func (n *Node) Rows() map[string]store.Home {
+	n.Helper()
+	all, err := n.rows.Homes()
+	if err != nil {
+		n.Fatal(err)
+	}
+	rows := map[string]store.Home{}
+	for _, row := range all {
+		rows[row.ID] = row
+	}
+	return rows
+}
+
+// Eventually waits for what is to be so, and fails the test where it is not
+// within a while.
+func (n *Node) Eventually(what string, is func() bool) {
+	n.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !is(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			n.Fatalf("never: %s; it wrote down\n%s", what, n.Log)
+		}
+	}
+}
+
+// Closed waits for the home to be closed.
+func (n *Node) Closed(home Home) {
+	n.Helper()
+	n.Eventually(home.Host+" is closed", func() bool { return n.Rows()[home.ID].State == store.Closed })
+}
+
+// Gone is whether there is no process of that number.
+func Gone(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
+
+// Ask asks the home at host, by a connection of its own.
+func (n *Node) Ask(method, host, uri string, body io.Reader) (*http.Response, []byte, error) {
+	return n.AskBy(&http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Minute}, method, host, uri, body)
+}
+
+// AskBy is Ask, by a connection that client keeps.
+func (n *Node) AskBy(client *http.Client, method, host, uri string, body io.Reader) (*http.Response, []byte, error) {
+	request, err := http.NewRequest(method, "http://"+n.Address+uri, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Host = host
+	answer, err := client.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer answer.Body.Close()
+	text, err := io.ReadAll(answer.Body)
+	return answer, text, err
+}

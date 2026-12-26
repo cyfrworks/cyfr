@@ -12,7 +12,8 @@ separate CLA and no sign-off requirement.
 CYFR Works Inc. distributes the repository per directory (see
 [`LICENSE`](LICENSE) and [`FAIR_SOURCE.md`](FAIR_SOURCE.md)):
 
-- Files under `apps/enterprise/**`, the hosting application, ship as
+- Files under `apps/enterprise/**`, the hosting application, and under
+  `enterprise/**`, the hosting daemon, ship as
   **FSL-1.1-Apache-2.0**. A contribution merged into one of them is
   distributed as part of that file under FSL-1.1-Apache-2.0, as section 4
   of Apache-2.0 permits.
@@ -30,7 +31,8 @@ syntax:
 # Copyright 2026 CYFR Works Inc.
 ```
 
-(use `FSL-1.1-Apache-2.0` only for files inside `apps/enterprise/`).
+(use `FSL-1.1-Apache-2.0` only for files inside `apps/enterprise/` and
+`enterprise/`).
 
 The `license-lint` workflow checks this on every pull request with
 [`scripts/ci/license-boundary.py`](scripts/ci/license-boundary.py). A
@@ -39,10 +41,11 @@ opener before it and a closer after it. Every Elixir, Go, Python,
 JavaScript and WIT file must carry exactly one header in its first five
 lines, every line before it blank, a shebang, an XML declaration, a
 doctype, or begun by a comment opener or closer: `FSL-1.1-Apache-2.0`
-under `apps/enterprise/`, `Apache-2.0` elsewhere, but for the paths the
-script names as not checked. No file outside `apps/enterprise/` may hold
-an FSL header line, and none inside it a header line of another license,
-but for the files the script names as examples. Each image's Dockerfile
+under `apps/enterprise/` and `enterprise/`, `Apache-2.0` elsewhere, but for
+the paths the script names as not checked. No file outside those two may
+hold an FSL header line, and none inside them a header line of another
+license, but for the files the script names as examples. Nothing under
+`apps/`, `crates/`, `web/` or `contracts/` may depend on either of them. Each image's Dockerfile
 must set the `org.opencontainers.image.licenses` label to `Apache-2.0` on
 every line that sets it, at least once after its last `FROM` line; a
 comment line sets nothing.
@@ -594,5 +597,5 @@ same worktree refuses, naming the run that holds it.
 - Say what is open source and what is not, as
   [`FAIR_SOURCE.md`](FAIR_SOURCE.md) does: "The CYFR core, including
   authentication, policy and the vault, is open source under Apache-2.0.
-  The hosting application is Fair Source." Never "every file in the repository" or
-  "everything in the images".
+  The hosting application and the hosting daemon are Fair Source." Never
+  "every file in the repository" or "everything in the images".

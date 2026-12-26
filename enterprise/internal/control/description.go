@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package control
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// Description is what a hosted home is told of itself when it starts. It is
+// the whole of it: nothing is said in the environment or in an argument.
+type Description struct {
+	Version   int       `json:"version"`
+	HomeID    string    `json:"home_id"`
+	Folder    string    `json:"folder"`
+	Teller    string    `json:"teller"`
+	Directory string    `json:"directory"`
+	Listeners Listeners `json:"listeners"`
+	StatusFD  int       `json:"status_fd"`
+	Prism     string    `json:"prism,omitempty"`
+	Seed      string    `json:"seed,omitempty"`
+	Locus     *Locus    `json:"locus,omitempty"`
+	Limits    *Limits   `json:"limits,omitempty"`
+}
+
+// Listeners are the ways into a home, of which a hosted one has one.
+type Listeners struct {
+	Home Listener `json:"home"`
+}
+
+// Listener is a socket the home is handed, and the one name it has there.
+type Listener struct {
+	FD    int       `json:"fd"`
+	Hosts [1]string `json:"hosts"`
+}
+
+// Locus is where the home's runs are, and what it is known by there.
+type Locus struct {
+	Worker   string `json:"worker"`
+	Service  string `json:"service"`
+	HostAPI  string `json:"host_api"`
+	HostBind string `json:"host_bind"`
+	Secret   Secret `json:"secret"`
+}
+
+// Limits are the connections one listener of the home takes at once, and how
+// many of them may be one peer's.
+type Limits struct {
+	Connections     int `json:"connections"`
+	PeerConnections int `json:"peer_connections"`
+}
+
+// Secret is a credential. It is written into a description, and prints as
+// nothing of itself.
+type Secret string
+
+func (Secret) String() string   { return "[secret]" }
+func (Secret) GoString() string { return "[secret]" }
+
+// Hosted is the least a hosted home is told: who it is, the one name it has,
+// its folder, its teller's socket and the account directory's address.
+func Hosted(id, host, folder, teller, directory string) Description {
+	return Description{
+		Version: Version, HomeID: id, Folder: folder, Teller: teller, Directory: directory,
+		Listeners: Listeners{Home: Listener{FD: ListenerFD, Hosts: [1]string{host}}},
+		StatusFD:  StatusFD,
+	}
+}
+
+// Encode is the document the home reads.
+func (d Description) Encode() ([]byte, error) {
+	text, err := json.Marshal(d)
+	if err != nil {
+		return nil, err
+	}
+	if len(text) > MaxDescription {
+		return nil, fmt.Errorf("the description has %d bytes, and may have %d", len(text), MaxDescription)
+	}
+	return text, nil
+}

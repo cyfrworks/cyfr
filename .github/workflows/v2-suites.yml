@@ -9,6 +9,7 @@ name: V2 suites
 # is in `suites`:
 #
 #   workspace   every crate, and a release's own build of them
+#   enterprise  the hosting daemon, with the race detector and then as root
 #   keeper      the carried keeper
 #   runner      the carried runner
 #   codex       the carried command line, as V2 builds it
@@ -94,6 +95,34 @@ jobs:
 
       - name: Check that no crate builds for a release with its test doubles
         run: scripts/v2/release-guards.sh
+
+  enterprise:
+    name: The hosting daemon
+    if: contains(inputs.suites, 'enterprise')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: enterprise
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
+
+      - name: Lint the daemon
+        run: go vet ./...
+
+      - name: Test the daemon, and have it wake twenty homes at once
+        run: go test -race -count=1 ./...
+
+      # Only root gives each home users of its own, and only there is it seen
+      # that none of them reads what is another's.
+      - name: Test the daemon as root, each home as its own users
+        run: sudo env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" "GOCACHE=$(go env GOCACHE)" go test -count=1 ./internal/homes/... ./test/...
 
   keeper:
     name: Carried, the keeper

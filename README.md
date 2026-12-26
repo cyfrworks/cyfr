@@ -20,7 +20,7 @@ CYFR is a self-hosted runtime and control plane for agents that call APIs, use d
 
 When a task comes, search the registry or create your own reusable program for super fast execution instead of asking and waiting for a model to figure it out, especially when tasks become routine. **Pay for intelligence, not repetition.**
 
-> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. The hosting application is Fair Source. See [License](#license).
+> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. The hosting application and the hosting daemon are Fair Source. See [License](#license).
 
 ## How CYFR works
 
@@ -386,4 +386,4 @@ awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 
 The CYFR core, including authentication, policy and the vault, is open source under the **[Apache License 2.0](LICENSES/Apache-2.0.txt)**: you may run, study, change, redistribute and offer it, for any purpose, keeping its license and notices. Third parties' code and media in the tree keep the licenses they carry.
 
-The hosting application, in `apps/enterprise/`, is Fair Source: the **Functional Source License 1.1** with **Apache 2.0** as the Future License ([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)), which permits "any purpose other than a Competing Use" and grants each version an Apache 2.0 license two years after it is made available. The `cyfr_enterprise` release and the `cyfr-enterprise` image carry it, with both licences' notices; the ordinary release and the `cyfr` image carry none of it. [`FAIR_SOURCE.md`](FAIR_SOURCE.md) answers the practical questions.
+The hosting application, in `apps/enterprise/`, and the hosting daemon, in `enterprise/`, are Fair Source: the **Functional Source License 1.1** with **Apache 2.0** as the Future License ([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)), which permits "any purpose other than a Competing Use" and grants each version an Apache 2.0 license two years after it is made available. The `cyfr_enterprise` release and the `cyfr-enterprise` image carry the hosting application, with both licences' notices; the ordinary release and the `cyfr` image carry none of it, and no release carries the daemon. [`FAIR_SOURCE.md`](FAIR_SOURCE.md) answers the practical questions.
