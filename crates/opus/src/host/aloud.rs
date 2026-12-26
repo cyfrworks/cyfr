@@ -11,7 +11,7 @@ use arca::{Lane, SharedTx, WriteTx};
 use prima::digest::Digest;
 use prima::{Actor, CardId, Class, Generation, Reason, Refusal, RunId, SharedThreadId};
 use sanctum::cards::{Fact, LineKind};
-use sanctum::{Clearance, Cleared, Execution, Reader, Said};
+use sanctum::{Clearance, Cleared, Execution, Said};
 
 use super::shown::words;
 use super::{Asker, Guarded, Looked, Unasked, Verdict, asks};
@@ -98,10 +98,7 @@ impl Runs<'_> {
     {
         let store = self.opus.sanctum.store();
         let (mut events, mut ended) = (store.signal(RUN_EVENTS), store.signal(RUN_ENDED));
-        let by = Reader::Attempt {
-            run: aloud.run,
-            attempt: aloud.attempt,
-        };
+        let by = (aloud.run, aloud.attempt);
         let (mut asked, mut looked) = (None, Looked::default());
         loop {
             let (opus, aloud, write) = (self.opus.clone(), aloud.clone(), write.clone());
@@ -115,7 +112,7 @@ impl Runs<'_> {
                 Ok(Stands::Asked(number)) => Some(number),
                 Err(Unasked::Failed(why)) => return Err(why),
                 Err(Unasked::Shows(text)) => {
-                    let found = self.opus.looks(by.clone(), text).await?;
+                    let found = self.opus.looks(by, text).await?;
                     looked = found.ok_or(TELLS)?;
                     continue;
                 }

@@ -12,7 +12,7 @@
 use std::net::SocketAddr;
 
 use arca::{
-    AthanorTx, Change, Changed, HomeTx, Params, Query, Record, Row, ScopedRead, ScopedTx,
+    AthanorTx, Change, Changed, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead, ScopedTx,
     StoreError, Value,
 };
 use prima::digest::Digest;
@@ -273,6 +273,16 @@ impl Record for UncertainPost {
 pub(crate) fn live(home: &impl HomeRows, run: RunId) -> Result<Option<Live>, StoreError> {
     let run = run.to_string();
     home.one(LIVE, [("run_id", Value::Text(&run))])
+}
+
+/// Whom `run` answers to, for one whose attempt is open or ended of late.
+pub(crate) fn whose(
+    home: &HomeRead<'_, '_, OpusTables>,
+    run: RunId,
+) -> Result<Option<PersonId>, StoreError> {
+    let run = run.to_string();
+    let live: Option<Live> = home.one(LIVE, [("run_id", Value::Text(&run))])?;
+    Ok(live.map(|live| live.person))
 }
 
 /// The attempt is given out, to be stopped at `deadline`.

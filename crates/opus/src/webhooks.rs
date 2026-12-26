@@ -12,7 +12,7 @@ use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
 use sanctum::authority::StandingKind;
-use sanctum::{Admitted, MacScheme, PresentedMac, Repeat, Verified};
+use sanctum::{Admitted, PresentedMac, Repeat, Verified};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -22,6 +22,7 @@ use crate::locus::random;
 use crate::ops::schedule::{Note, Reagent, Starts};
 use crate::ops::webhook::{self, Sent};
 use crate::ops::{WebhookCreate, WebhookCreateAnswer};
+use crate::places::{SESSION_WAITS, Use};
 use crate::runs::{Begun, Origin, undecided};
 use crate::tables::{
     ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, FORGET_DELIVERIES, OpusTables, SLUG, WEBHOOK,
@@ -392,13 +393,13 @@ impl Webhooks<'_> {
                     return Ok(None);
                 };
                 let webhook = find(&tx.athanor(live.grant()), id)?;
-                Ok::<_, Refusal>(webhook.map(|webhook| (id, webhook.sent)))
+                Ok::<_, Refusal>(webhook.map(|webhook| (id, live.person(), webhook.sent)))
             }
         });
-        let (standing, sent) = found.await?.ok_or(NOT_TAKEN)?;
+        let (standing, whose, sent) = found.await?.ok_or(NOT_TAKEN)?;
         let given = presented(&sent, &headers).ok_or(NOT_TAKEN)?;
-        let custody = self.opus.sanctum.custody();
-        let verified = custody.verify(standing, MacScheme::HmacSha256, body.as_bytes(), &given);
+        let place = self.opus.place(whose, Use::Ask, SESSION_WAITS).await?;
+        let verified = place.verifies(standing, body.as_bytes(), &given);
         let alike = |why| if undecided(&why) { why } else { NOT_TAKEN };
         let verified = verified.await.map_err(alike)?;
         // Whoever signed it is told what it lacks.
@@ -504,6 +505,8 @@ impl Webhooks<'_> {
 
 #[cfg(test)]
 mod tests {
+    use sanctum::MacScheme;
+
     use super::*;
     use crate::triggers::tests::Home;
 

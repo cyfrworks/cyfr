@@ -26,6 +26,7 @@ use super::{LOST, Of, denied, unread};
 use crate::core::budget::Kind;
 use crate::core::unsaid::{Place, asked, places, without};
 use crate::locus::host::{Answer, Call};
+use crate::places::Use;
 use crate::runs::RUN_EVENTS;
 use crate::{Opus, rows};
 
@@ -275,7 +276,7 @@ impl Opus {
         for _ in 0..MASKS {
             let places = places(&said);
             let text = asked(&said, &places);
-            let masked = self.masks(of.reader(), &text, false).await?;
+            let masked = self.masks((of.run, of.fence), &text, false).await?;
             if masked == text {
                 at = Some(places);
                 break;
@@ -306,20 +307,26 @@ impl Opus {
         if !is_asked {
             return Ok(Some(place.first()));
         }
-        let cut = self.masks(of.reader(), &place.text, true).await?;
+        let cut = self.masks((of.run, of.fence), &place.text, true).await?;
         Ok(place.unfinished(&cut))
     }
 
-    /// `text` as the teller masks it of all that `of` was shown, as one that
-    /// is whole or was `cut` short.
-    pub(super) async fn masks(&self, of: Reader, text: &str, cut: bool) -> Result<String, Refusal> {
+    /// `text` as the teller masks it of all that `attempt` of `run` was shown,
+    /// as one that is whole or was `cut` short.
+    pub(super) async fn masks(
+        &self,
+        (run, attempt): (RunId, Generation),
+        text: &str,
+        cut: bool,
+    ) -> Result<String, Refusal> {
         let mut raw = vec![Raw::Data(text.as_bytes().to_vec())];
         if cut {
             // The last goes first.
             raw.insert(0, Raw::Cut);
         }
-        let custody = self.sanctum.custody();
-        let mut masked = custody.mask(of, Source::new(Text(raw))).await?;
+        let place = self.place_of(run, Use::Look).await?;
+        let of = Reader::Attempt { run, attempt };
+        let mut masked = place.masks(of, Source::new(Text(raw))).await?;
         let mut out = Vec::with_capacity(text.len());
         while let Some(piece) = masked.masked.next().await {
             out.extend(piece?);

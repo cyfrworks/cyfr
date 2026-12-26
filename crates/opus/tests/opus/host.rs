@@ -18,6 +18,8 @@ mod crash;
 mod ends;
 #[path = "host/events.rs"]
 mod events;
+#[path = "host/places.rs"]
+mod places;
 #[path = "host/questions.rs"]
 mod questions;
 #[path = "host/secrets.rs"]

@@ -104,6 +104,8 @@ impl Over {
     pub(crate) const SILENT: Self = Self::of("silent");
     /// What it wrote could not be masked, so none of it is shown.
     pub(crate) const UNSHOWN: Self = Self::of("unshown");
+    /// Its person has as many sessions masked as may be at once.
+    pub(crate) const BUSY: Self = Self::of("busy");
 
     const fn of(word: &'static str) -> Self {
         Self(Cow::Borrowed(word))
@@ -163,6 +165,7 @@ impl Over {
             "idle" => "Nobody used it for a long time.",
             "silent" => "The program said nothing for too long.",
             "unshown" => "What it writes cannot be shown safely just now.",
+            "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There was no room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
             "refused:program_failed" => "It ended badly too often. Change it to try again.",

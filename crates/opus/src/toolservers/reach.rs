@@ -31,6 +31,7 @@ use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::ToolserverCall;
 use crate::ops::toolserver::{At, Attached};
+use crate::places::Use;
 use crate::programs::entering;
 use crate::{EgressPolicy, Opus};
 
@@ -169,6 +170,8 @@ impl Posts for Outward {
 
     fn post<'a>(&'a self, to: &'a Url, post: Post) -> BoxFuture<'a, Result<Answered, Refusal>> {
         Box::pin(async move {
+            let left = post.until.saturating_duration_since(Instant::now());
+            let place = self.opus.place(self.whose.person(), Use::Ask, left).await?;
             let address = self.opus.pins(to).await?;
             let attached = self.attached.as_ref().ok_or(UNATTACHED)?;
             let (name, template) = placed(attached)?;
@@ -203,7 +206,7 @@ impl Posts for Outward {
                 },
                 body: post.body,
             };
-            self.opus.sanctum.custody().send(allowed, attach).await
+            place.sends(allowed, attach).await
         })
     }
 }

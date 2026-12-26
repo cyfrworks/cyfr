@@ -29,6 +29,7 @@ use super::{
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
 use crate::locus::{chosen, now_ms, random};
+use crate::places::Use;
 use crate::rows::Known;
 use crate::runs::UncertainPost;
 use crate::{Opus, rows};
@@ -486,6 +487,10 @@ impl Opus {
         // Everything before the teller is asked is bounded as any call is,
         // and a call given up here has sent nothing.
         let ready = async {
+            // Its place is there before anyone is asked: a permission is
+            // given once, and is not used up by a home that is busy.
+            let place = self.place_of(of.run, Use::Ask).await;
+            let place = place.map_err(|why| Answer::guest("rate_limited", &why.message))?;
             let Admitted {
                 allowed,
                 placement,
@@ -543,10 +548,10 @@ impl Opus {
                 Ok(rows::posted(&live.rows, at.run, &post, Known::Sent)?)
             });
             still.await?;
-            Ok((allowed, attach, timeout_ms))
+            Ok((place, allowed, attach, timeout_ms))
         };
         let ready = tokio::time::timeout(CALL_WITHIN, ready).await;
-        let (allowed, attach, timeout_ms) = match ready {
+        let (place, allowed, attach, timeout_ms) = match ready {
             Ok(Ok(ready)) => ready,
             Ok(Err(answer)) => return named(answer),
             Err(_) => return named(Answer::refused("unavailable")),
@@ -559,7 +564,7 @@ impl Opus {
         // as it may take, and its body is read no longer than that.
         let within = Duration::from_millis(timeout_ms);
         let until = tokio::time::Instant::now() + within;
-        let send = self.sanctum.custody().send(allowed, attach);
+        let send = place.sends(allowed, attach);
         match handed_over(send, within, gone).await {
             Some(sent) => {
                 self.came(&of, post, Known::Answered).await;

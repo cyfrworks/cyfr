@@ -11,9 +11,8 @@
 //! undone, the text is looked at, and the call is decided from its beginning.
 
 use arca::{Lane, StoreError, WriteTx};
-use prima::Refusal;
 use prima::dest::Destination;
-use sanctum::Reader;
+use prima::{Generation, Refusal, RunId};
 use sanctum::cards::{Fact, LineKind, To};
 
 use super::{Halt, Of, by_number};
@@ -186,7 +185,7 @@ impl Opus {
                 Err(Halt::Failed(_)) => {
                     return Err(Stopped::Answered(Answer::refused("unavailable")));
                 }
-                Err(Halt::Shows(text)) => match self.looks(of.reader(), text).await {
+                Err(Halt::Shows(text)) => match self.looks((of.run, of.fence), text).await {
                     Ok(Some(looked)) => looked,
                     Ok(None) => return Err(Stopped::Tells),
                     Err(_) => return Err(Stopped::Unlooked),
@@ -195,9 +194,13 @@ impl Opus {
         }
     }
 
-    /// Has the teller look at `text` for whatever `of` was shown. None where
-    /// it found any of it.
-    pub(super) async fn looks(&self, of: Reader, text: String) -> Result<Option<Looked>, Refusal> {
+    /// Has the teller look at `text` for whatever the attempt `of` of a run
+    /// was shown. None where it found any of it.
+    pub(super) async fn looks(
+        &self,
+        of: (RunId, Generation),
+        text: String,
+    ) -> Result<Option<Looked>, Refusal> {
         let masked = self.masks(of, &text, false).await?;
         Ok((masked == text).then_some(Looked(Some(text))))
     }

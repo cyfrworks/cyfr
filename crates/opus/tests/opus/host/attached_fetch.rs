@@ -9,12 +9,11 @@ use prima::teller::RequestHead;
 use super::children::guest;
 use super::*;
 
-const SENDER: &str = "r:local.sender";
+pub(super) const SENDER: &str = "r:local.sender";
 
-/// A home whose first person holds a reagent with a key placed in a query,
-/// and one placed in a header that no rule knows for a credential's.
-async fn sender(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker, Runner) {
-    let (home, mut worker) = home(lines, custody).await;
+/// Its person holds a reagent with a key placed in a query, and one placed in
+/// a header that no rule knows for a credential's.
+pub(super) async fn holds_sender(home: &Home) {
     let need = |place: &str, name: &str| {
         json!({
             "type": "api_key:example.com", "reason": "to send", "fields": [],
@@ -27,11 +26,21 @@ async fn sender(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker, 
         "needs": { "asked": need("query", "api_key"), "said": need("header", "X-Tenant") },
     });
     home.holds_reagent("sender", declares).await;
+}
+
+async fn sender(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker, Runner) {
+    let (home, mut worker) = home(lines, custody).await;
+    holds_sender(&home).await;
     let (_, _, runner) = attached(&home, &mut worker, SENDER, "api#go").await;
     (home, worker, runner)
 }
 
-fn request(ask_no: u8, connection: &str, query: &str, headers: &[(&str, &str)]) -> String {
+pub(super) fn request(
+    ask_no: u8,
+    connection: &str,
+    query: &str,
+    headers: &[(&str, &str)],
+) -> String {
     let request = json!({
         "ask_no": ask_no, "call_id": call_id(ask_no), "connection": connection,
         "headers": headers, "method": "GET", "purpose": "fetch",

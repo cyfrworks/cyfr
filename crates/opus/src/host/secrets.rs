@@ -24,6 +24,7 @@ use super::egress::{NAMED, fact, unrenewed};
 use super::{Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unread};
 use crate::locus::calls::{read_oauth_token, read_secret_get};
 use crate::locus::host::Answer;
+use crate::places::Use;
 use crate::rows::Known;
 use crate::{Opus, rows};
 
@@ -143,6 +144,9 @@ impl Opus {
         let Ok(keys) = endpoint.root.attempt_keys(&of.call.attempt) else {
             return Answer::refused("unavailable");
         };
+        let Ok(place) = self.place_of(of.run, Use::Ask).await else {
+            return Answer::refused("unavailable");
+        };
         let (at, callback, named) = (of.clone(), wanted.callback, wanted.named.clone());
         let ask_no = wanted.ask_no;
         let allows = move |tx: &WriteTx<'_>, by: &Looked| wanted.allowed(tx, &at, by);
@@ -164,8 +168,7 @@ impl Opus {
                 return unrenewed(&why);
             }
         };
-        let custody = self.sanctum.custody();
-        let shown = custody.disclose(vec![allowed], to).await;
+        let shown = place.discloses(vec![allowed], to).await;
         // Sealed for one call and answered to nobody, it was shown to nobody.
         self.came(&of, post, Known::Answered).await;
         match shown {

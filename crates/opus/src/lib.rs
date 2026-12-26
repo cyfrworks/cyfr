@@ -23,6 +23,7 @@ mod locus;
 mod mcp;
 #[path = "gen.rs"]
 pub mod ops;
+mod places;
 pub mod ports;
 mod programs;
 mod purge;
@@ -116,6 +117,8 @@ pub struct Opus {
     unsaid: Arc<host::Unsaid>,
     /// How the tool servers outside are spoken to.
     links: Arc<toolservers::Links>,
+    /// The room each person has at the teller.
+    places: Arc<places::Places>,
 }
 
 impl Opus {
@@ -145,6 +148,7 @@ impl Opus {
             declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
             links: Arc::default(),
+            places: Arc::default(),
         }
     }
 

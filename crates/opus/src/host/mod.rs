@@ -46,6 +46,7 @@ use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
 use crate::locus::host::{Answer, Call};
 use crate::locus::read_attempt_id;
+use crate::places::{CALL_WAITS, Place, Use};
 use crate::runs::{
     EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
 };
@@ -473,6 +474,20 @@ impl Opus {
         f: impl FnOnce(&WriteTx<'_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<T, Refusal> {
         self.sanctum.store().write(Lane::Normal, f).await
+    }
+
+    /// A place at the teller for something of `run`'s: one of those of the
+    /// person it answers to.
+    async fn place_of(&self, run: RunId, of: Use) -> Result<Place, Refusal> {
+        const NOBODYS: Refusal = Refusal::new(
+            Class::Stale,
+            Reason::new("attempt_over"),
+            "What asked for this has ended.",
+        );
+        let store = self.sanctum.store();
+        let whose = store.read(move |tx| Ok::<_, Refusal>(rows::whose(&tx.home(), run)?));
+        let whose = whose.await?.ok_or(NOBODYS)?;
+        self.place(whose, of, CALL_WAITS).await
     }
 
     /// `f`, in a transaction of the writer: what it came to, or the answer
