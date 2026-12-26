@@ -44,11 +44,12 @@ pub mod tincture;
 mod version;
 mod watch;
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal, ScopeId};
+use prima::{AthanorId, EntryRef, Refusal, RunId, ScopeId};
 use sanctum::Sanctum;
 
 pub use activation::Follows;
@@ -83,6 +84,11 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTa
         <purge::Purge as arca::Consumer>::SPEC,
     ]);
 
+pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Nothing panics while it holds one of these.
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What every part of Compendium works with.
 pub(crate) struct Core {
     sanctum: Arc<Sanctum>,
@@ -91,6 +97,8 @@ pub(crate) struct Core {
     /// What every athanor is filled with as it is made.
     shipped: Vec<Shipped>,
     names: Arc<dyn registry::Names>,
+    /// The builds this opening is at work on.
+    building: Mutex<BTreeSet<RunId>>,
     /// The entries a test lists, in place of the athanor's own rows.
     #[cfg(feature = "testkit")]
     listed: Option<testkit::Shelf>,
@@ -153,6 +161,7 @@ impl Compendium {
             blobs,
             shipped,
             names: Arc::new(registry::SystemNames),
+            building: Mutex::default(),
             #[cfg(feature = "testkit")]
             listed: None,
         })

@@ -30,7 +30,6 @@ use prima::{
 };
 use sanctum::{Admitted, Execution, Repeat};
 
-use crate::Core;
 use crate::bundle::{Bounds, Files, is_path};
 use crate::component::WIT_BOUNDS;
 use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
@@ -40,10 +39,11 @@ use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null
 use crate::sources::{self, Sources, TREE_BOUNDS};
 use crate::tables::{
     ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HAS_ORDER, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDERS, RUN_BUILD,
+    ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
     SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, served, wit_files};
+use crate::{Core, lock};
 
 /// The most of a build's outputs (`tests/fixtures/locus_builds.json`).
 const OUTPUT_BOUNDS: Bounds = Bounds {
@@ -452,8 +452,8 @@ fn open(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<Vec<BuildRow>, Refusal
     let mut open = Vec::new();
     for Unplaced(row, _) in found {
         let build = row.view.build.to_string();
-        let order: Option<Count> = home.one(HAS_ORDER, [("build", Value::Text(&build))])?;
-        if order.is_some_and(|order| order.0 > 0) {
+        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&build))])?;
+        if order.is_some_and(|order| !order.lapsed) {
             open.push(row);
         } else {
             abandon(rows, &row)?;
@@ -594,6 +594,7 @@ impl Order {
 
 /// An order that was let in and has what it takes.
 struct Begun {
+    _claim: Claim,
     order: Order,
     athanor: AthanorId,
     row: BuildRow,
@@ -691,7 +692,7 @@ impl Builds {
             )
         });
         queued.await?;
-        carry(&self.core, order);
+        carry(&self.core, build);
         Ok(view)
     }
 
@@ -712,11 +713,11 @@ impl Builds {
         let recovers = async move {
             let orders = core
                 .store()
-                .read(|tx| tx.home::<CompendiumTables>().many(ORDERS, ()));
+                .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
             // A home that cannot be read runs nothing, and its next opening
             // finds the same orders.
             for order in orders.await.unwrap_or_default() {
-                carry(&core, order);
+                carry(&core, order.build);
             }
         };
         let tasks = self.core.sanctum.tasks();
@@ -810,21 +811,21 @@ fn queue(
 }
 
 /// Runs an order to its end, whoever waits for it.
-fn carry(core: &Arc<Core>, order: Order) {
+fn carry(core: &Arc<Core>, build: RunId) {
     let work = {
         let core = core.clone();
         async move {
             // What stops it here is the home's own trouble: its row stays
             // open, and the next opening runs it again.
-            let _ = carried(&core, order).await;
+            let _ = carried(&core, build).await;
         }
     };
     let tasks = core.sanctum.tasks();
     tasks.effect("compendium.build", Box::pin(work));
 }
 
-async fn carried(core: &Arc<Core>, order: Order) -> Result<(), Refusal> {
-    let Some(begun) = begin(core, order).await? else {
+async fn carried(core: &Arc<Core>, build: RunId) -> Result<(), Refusal> {
+    let Some(begun) = begin(core, build).await? else {
         return Ok(());
     };
     let came = match made(core, &begun).await {
@@ -837,11 +838,44 @@ async fn carried(core: &Arc<Core>, order: Order) -> Result<(), Refusal> {
     end(core, begun, came).await
 }
 
+/// A build this opening is at work on. It is no longer once this goes.
+struct Claim {
+    core: Arc<Core>,
+    build: RunId,
+}
+
+impl Claim {
+    /// Claims `build`, unless somebody here is at work on it.
+    fn of(core: &Arc<Core>, build: RunId) -> Option<Self> {
+        lock(&core.building).insert(build).then(|| Self {
+            core: core.clone(),
+            build,
+        })
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        lock(&self.core.building).remove(&self.build);
+    }
+}
+
 /// Takes the order up in this opening, or lets go of it: one whose right
-/// ended, whether it does now or did before.
-async fn begin(core: &Arc<Core>, order: Order) -> Result<Option<Begun>, Refusal> {
+/// ended, whether it does now or did before. It is taken up as its row has it
+/// now, and by one at a time: what an opening finds as it starts may be
+/// ordered, taken up or over by the time it comes to it.
+async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal> {
     let (this, of) = (core.store().generation(), core.clone());
     let begun = core.store().write(Lane::Normal, move |tx| {
+        let Some(claim) = Claim::of(&of, build) else {
+            return Ok(None);
+        };
+        let named = build.to_string();
+        let home = tx.home::<CompendiumTables>();
+        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&named))])?;
+        let Some(order) = order else {
+            return Ok(None);
+        };
         if order.lapsed {
             order.lapse(&of, tx)?;
             return Ok(None);
@@ -855,13 +889,12 @@ async fn begin(core: &Arc<Core>, order: Order) -> Result<Option<Begun>, Refusal>
             }
         };
         let rows = tx.athanor(&grant);
-        let build = order.build.to_string();
         let now = [
-            ("build", Value::Text(&build)),
+            ("build", Value::Text(&named)),
             ("generation", Value::Integer(number(this.get())?)),
         ];
         rows.run(RUN_BUILD, now)?;
-        tx.home::<CompendiumTables>().run(SET_ORDER, now)?;
+        home.run(SET_ORDER, now)?;
         let row = self::build(&rows, order.build)?.ok_or(CORRUPT)?;
         let mut libraries = Vec::new();
         for embedded in &row.libraries {
@@ -873,6 +906,7 @@ async fn begin(core: &Arc<Core>, order: Order) -> Result<Option<Begun>, Refusal>
             libraries.push((embedded.clone(), held.blob(&rows), wit));
         }
         Ok(Some(Begun {
+            _claim: claim,
             order: Order {
                 generation: this,
                 ..order

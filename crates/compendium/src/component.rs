@@ -42,14 +42,20 @@ pub(crate) const WIT_BOUNDS: crate::bundle::Bounds = crate::bundle::Bounds {
 /// WIT can name more than any memory holds.
 pub(crate) const MAX_FUNCTIONS_BYTES: usize = 220 * 1024;
 /// The most a WIT folder names, over all its packages. Its reader copies
-/// what a world imports, exports and includes into every world that
-/// includes it, so a folder is counted before it is resolved.
+/// what a world holds into every world that includes it, and once more for
+/// each name an include gives it, so a folder is counted before it is
+/// resolved.
 const MAX_WORLDS: usize = 32;
 const MAX_INTERFACES: usize = 512;
-/// Of functions with what they take, types, imports, exports and includes.
+/// Of functions with what they take, types with their members, imports,
+/// exports and includes.
 const MAX_ITEMS: usize = 4_096;
-/// Of the names and docs that worlds hold, once for each world there is.
-const MAX_CARRIED_BYTES: usize = 16 * 1024 * 1024;
+/// Of all the copies there can be: of its items, and of its text, which is
+/// where every name and all docs are from.
+const MAX_COPIED_ITEMS: usize = MAX_WORLDS * MAX_ITEMS;
+const MAX_COPIED_BYTES: usize = 32 * 1024 * 1024;
+/// The most a function takes. The reader holds each name to all before it.
+const MAX_ARGUMENTS: usize = 256;
 /// The most types nested in one another, which is WebAssembly's own bound.
 const MAX_DEPTH: usize = 100;
 
@@ -203,7 +209,13 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
         let asked = matches!(key, WorldKey::Interface(_)).then_some(*id);
         let asked = asked.ok_or(IMPORT_REFUSED)?;
         if let Some(linked) = wasi(resolve, asked) {
-            supplied(resolve, asked, &|name| linked.resources.contains(name))?;
+            supplied(resolve, asked, &|name| {
+                if linked.functions.contains_key(name) {
+                    Some(Supplied::Function)
+                } else {
+                    linked.resources.get(name).map(|_| Supplied::Resource)
+                }
+            })?;
             for (name, function) in &resolve.interfaces[asked].functions {
                 let there = linked.functions.get(name).ok_or(IMPORT_REFUSED)?;
                 let same = spelt(resolve, function)? == *there;
@@ -218,8 +230,12 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
             return Err(IMPORT_REFUSED);
         }
         supplied(resolve, asked, &|name| {
-            let there = host.interfaces[at].types.get(name);
-            there.is_some_and(|id| matches!(host.types[*id].kind, TypeDefKind::Resource))
+            let there = &host.interfaces[at];
+            if there.functions.contains_key(name) {
+                return Some(Supplied::Function);
+            }
+            let defined = there.types.get(name)?;
+            matches!(host.types[*defined].kind, TypeDefKind::Resource).then_some(Supplied::Resource)
         })?;
         for (name, function) in &resolve.interfaces[*id].functions {
             let there = host.interfaces[at].functions.get(name);
@@ -235,14 +251,26 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// What the runner has in an interface under one name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Supplied {
+    Function,
+    Resource,
+}
+
 /// Fails unless every resource the interface `id` defines is one the runner
-/// has. One it only uses is another import's, and is held to that; under the
-/// name of one the runner has, it would be taken for it.
-fn supplied(resolve: &Resolve, id: InterfaceId, has: &dyn Fn(&str) -> bool) -> Result<(), Refusal> {
+/// has there. One it only uses is another import's, and is held to that:
+/// under a name the runner has anything by, it would be held to that thing.
+/// Any other type is no more than a name for one.
+fn supplied(
+    resolve: &Resolve,
+    id: InterfaceId,
+    there: &dyn Fn(&str) -> Option<Supplied>,
+) -> Result<(), Refusal> {
     for (name, id) in &resolve.interfaces[id].types {
         let is_met = match resolve.types[*id].kind {
-            TypeDefKind::Resource => has(name),
-            TypeDefKind::Type(Type::Id(of)) => !(has(name) && is_resource(resolve, of)),
+            TypeDefKind::Resource => there(name) == Some(Supplied::Resource),
+            TypeDefKind::Type(Type::Id(of)) if is_resource(resolve, of) => there(name).is_none(),
             _ => true,
         };
         is_met.then_some(()).ok_or(IMPORT_REFUSED)?;
@@ -295,48 +323,98 @@ fn spelt(resolve: &Resolve, function: &Function) -> Result<Digest, Refusal> {
 /// before any is resolved.
 #[derive(Default)]
 struct Named {
+    /// All the text of the folder.
+    bytes: usize,
     worlds: usize,
     interfaces: usize,
     items: usize,
-    /// Of the names and docs of what its worlds hold.
-    bytes: usize,
+    /// Its includes, and the names they give.
+    includes: usize,
 }
 
 impl Named {
     fn package(&mut self, package: &UnresolvedPackage) -> Result<(), Refusal> {
         self.worlds += package.worlds.len();
         self.interfaces += package.interfaces.len();
-        self.items += package.types.len();
+        for (_, defined) in package.types.iter() {
+            let members = match &defined.kind {
+                TypeDefKind::Record(of) => of.fields.len(),
+                TypeDefKind::Variant(of) => of.cases.len(),
+                TypeDefKind::Enum(of) => of.cases.len(),
+                TypeDefKind::Flags(of) => of.flags.len(),
+                TypeDefKind::Tuple(of) => of.types.len(),
+                _ => 0,
+            };
+            self.items += 1 + members;
+        }
+        let takes = |function: &Function| 1 + function.params.len();
         for (_, interface) in package.interfaces.iter() {
-            let functions = interface.functions.values();
-            self.items += functions.map(|it| 1 + it.params.len()).sum::<usize>();
+            self.items += interface.functions.values().map(takes).sum::<usize>();
         }
         for (_, world) in package.worlds.iter() {
-            self.items += world.includes.len();
-            for (key, item) in world.imports.iter().chain(&world.exports) {
-                self.items += 1;
-                if let WorldKey::Name(name) = key {
-                    self.bytes += name.len();
-                }
-                let docs = match item {
-                    WorldItem::Interface { docs, .. } => docs,
-                    WorldItem::Type { .. } => continue,
-                    WorldItem::Function(function) => {
-                        self.items += function.params.len();
-                        let names = function.params.iter().map(|param| param.name.len());
-                        self.bytes += function.name.len() + names.sum::<usize>();
-                        &function.docs
-                    }
+            for item in world.imports.values().chain(world.exports.values()) {
+                self.items += match item {
+                    WorldItem::Function(function) => takes(function),
+                    // What either is was counted where it is defined.
+                    WorldItem::Interface { .. } | WorldItem::Type { .. } => 1,
                 };
-                self.bytes += docs.contents.as_ref().map_or(0, String::len);
             }
+            let includes = world.includes.iter().map(|it| 1 + it.names.len());
+            let includes: usize = includes.sum();
+            self.includes += includes;
+            self.items += includes;
         }
+        let copies = self.worlds.saturating_mul(1 + self.includes);
         let is_held = self.worlds <= MAX_WORLDS
             && self.interfaces <= MAX_INTERFACES
             && self.items <= MAX_ITEMS
-            && self.worlds.saturating_mul(self.bytes) <= MAX_CARRIED_BYTES;
+            && copies.saturating_mul(self.items) <= MAX_COPIED_ITEMS
+            && copies.saturating_mul(self.bytes) <= MAX_COPIED_BYTES;
         is_held.then_some(()).ok_or(TOO_LARGE)
     }
+}
+
+/// Whether each list between parentheses in `text`, which are what functions
+/// take, is no longer than one may be. What its reader takes for a comment or
+/// a string is in none.
+fn lists_are_short(text: &str) -> bool {
+    let mut rest = text.chars().peekable();
+    // In a list, as many commas as it has so far.
+    let mut list = None;
+    while let Some(next) = rest.next() {
+        match next {
+            '(' => list = Some(0),
+            ')' => list = None,
+            ',' => list = list.map(|commas| commas + 1),
+            '"' => {
+                while let Some(next) = rest.next().filter(|next| *next != '"') {
+                    if next == '\\' {
+                        rest.next();
+                    }
+                }
+            }
+            '/' if rest.next_if_eq(&'/').is_some() => {
+                while rest.next().is_some_and(|next| next != '\n') {}
+            }
+            '/' if rest.next_if_eq(&'*').is_some() => {
+                let mut depth = 1;
+                while depth > 0
+                    && let Some(next) = rest.next()
+                {
+                    if next == '/' && rest.next_if_eq(&'*').is_some() {
+                        depth += 1;
+                    } else if next == '*' && rest.next_if_eq(&'/').is_some() {
+                        depth -= 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if list.is_some_and(|commas| commas > MAX_ARGUMENTS) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Every package of a WIT folder: the files at its root are one, and each
@@ -353,9 +431,15 @@ fn folder(files: &Files) -> Result<Resolve, Refusal> {
         if !path.ends_with(".wit") || (package.is_empty() && path.contains('/')) {
             return Err(WIT_INVALID);
         }
+        if !lists_are_short(text) {
+            return Err(TOO_LARGE);
+        }
         packages.entry(package).or_default().push((path, text));
     }
-    let mut named = Named::default();
+    let mut named = Named {
+        bytes: files.values().map(Vec::len).sum(),
+        ..Named::default()
+    };
     let mut groups = packages.into_iter().map(|(name, files)| {
         let mut map = wit_parser::SourceMap::default();
         for (path, text) in files {
@@ -987,7 +1071,52 @@ pub(crate) mod tests {
         for named in ["", " as mine"] {
             assert_eq!(uses(named), Ok(()), "{named}");
         }
-        assert_eq!(uses(" as input-stream"), Err(IMPORT_REFUSED));
+        for named in ["input-stream", "output-stream"] {
+            assert_eq!(uses(&format!(" as {named}")), Err(IMPORT_REFUSED));
+        }
+    }
+
+    /// Whatever the runner has under a name is what an import by that name is
+    /// held to, so a resource by a function's is no resource there.
+    #[test]
+    fn a_resource_is_used_under_no_name_the_runner_has_a_function_by() {
+        // As it is declared: an encoder leaves out what nothing uses.
+        let uses = |package: &str, interface: &str, named: &str| {
+            let (name, version) = package.split_once('@').unwrap();
+            let files = [
+                (
+                    "world.wit",
+                    format!(
+                        "package local:asks;\n\
+                         world asks {{ import {name}/{interface}@{version}; }}\n"
+                    ),
+                ),
+                (
+                    "deps/io/io.wit",
+                    "package wasi:io@0.2.6;\ninterface poll { resource pollable; }\n".to_owned(),
+                ),
+                (
+                    "deps/it/it.wit",
+                    format!(
+                        "package {package};\ninterface {interface} {{\n\
+                         use wasi:io/poll@0.2.6.{{pollable as {named}}};\n}}\n"
+                    ),
+                ),
+            ];
+            let files = files.map(|(path, text)| (path.to_owned(), text.into_bytes()));
+            let resolve = folder(&files.into()).unwrap();
+            let world = resolve.worlds.iter().find(|(_, it)| it.name == "asks");
+            imports(&resolve, world.unwrap().0)
+        };
+        for (package, interface, named) in [
+            ("wasi:cli@0.2.6", "environment", "get-environment"),
+            ("wasi:cli@0.2.6", "exit", "exit"),
+            ("cyfr:host@1.0.0", "clock", "sleep"),
+        ] {
+            let came = uses(package, interface, named);
+            assert_eq!(came, Err(IMPORT_REFUSED), "{package} {interface} {named}");
+            assert_eq!(uses(package, interface, "mine"), Ok(()), "{interface}");
+        }
     }
 
     #[test]
@@ -1090,8 +1219,129 @@ pub(crate) mod tests {
         }
         assert_eq!(folder(&apart).map(drop), Err(TOO_LARGE));
         // What there is room for is read.
-        let most = worlds(MAX_WORLDS - 1, "include base;", &exports(200));
+        let most = worlds(8, "include base;", &exports(200));
         assert!(folder(&most).is_ok());
+    }
+
+    /// One world includes another once for each name it gives what is in it,
+    /// and each is a copy of all there is to it.
+    #[test]
+    fn a_folder_is_counted_with_every_copy_its_includes_make() {
+        let renames = |count: usize| -> String {
+            let lines = (0..count).map(|n| format!("include base with {{ go as go{n} }}\n"));
+            lines.collect()
+        };
+        let at_once = |count: usize| -> String {
+            let names = (0..count).map(|n| format!("go as go{n}"));
+            format!(
+                "include base with {{ {} }}\n",
+                names.collect::<Vec<_>>().join(", ")
+            )
+        };
+        let fields: Vec<_> = (0..10_000).map(|n| format!("a{n}: u8")).collect();
+        let fields = |count: usize| fields[..count].join(", ");
+        let cases: Vec<_> = (0..5_000).map(|n| format!("a{n}")).collect();
+        let cases = cases.join(", ");
+        let docs = format!("/// {}\n", "a".repeat(100_000));
+        let holds = |what: &str| format!("world base {{\n{what}\n}}\n");
+        let takes = |functions: usize| -> String {
+            let line = |n: usize| format!("import go{n}: func({});\n", fields(200));
+            (0..functions).map(line).collect::<String>() + "import go: func();"
+        };
+        for (label, base, lines) in [
+            (
+                "a record",
+                holds(&format!("record go {{ {} }}", fields(10_000))),
+                renames(3_900),
+            ),
+            (
+                "a shorter record",
+                holds(&format!("record go {{ {} }}", fields(3_000))),
+                renames(90),
+            ),
+            (
+                "a variant",
+                holds(&format!("variant go {{ {cases} }}")),
+                renames(9),
+            ),
+            (
+                "an enum",
+                holds(&format!("enum go {{ {cases} }}")),
+                renames(9),
+            ),
+            (
+                "docs",
+                holds(&format!("{docs}export go: func();")),
+                renames(3_900),
+            ),
+            // Few items and few copies, and too much text in them.
+            (
+                "docs that few names copy",
+                holds(&format!("{docs}{docs}export go: func();")),
+                renames(80),
+            ),
+            (
+                "an interface's docs",
+                holds(&format!("import go: interface {{\n{docs}it: func();\n}}")),
+                renames(3_900),
+            ),
+            ("arguments", holds(&takes(10)), renames(1_500)),
+            (
+                "names given at once",
+                holds(&format!("{docs}export go: func();")),
+                at_once(3_900),
+            ),
+        ] {
+            let files = worlds(1, &lines, &base);
+            // Nothing before the count refuses it, its reader neither.
+            assert!(WIT_BOUNDS.hold(&files).is_ok(), "{label}");
+            let text = std::str::from_utf8(&files["world.wit"]).unwrap();
+            assert!(lists_are_short(text), "{label}");
+            assert_eq!(folder(&files).map(drop), Err(TOO_LARGE), "{label}");
+        }
+        // A few are what somebody writes.
+        let few = worlds(2, &renames(5), &holds("export go: func(it: string);"));
+        let resolve = folder(&few).unwrap();
+        let world = resolve
+            .worlds
+            .iter()
+            .find(|(_, it)| it.name == "w1")
+            .unwrap();
+        assert_eq!(world.1.exports.len(), 5);
+    }
+
+    #[test]
+    fn a_function_takes_no_more_than_its_reader_can_look_through() {
+        let list = |count: usize| vec!["a: u8"; count].join(", ");
+        for (text, short) in [
+            (format!("go: func({});", list(MAX_ARGUMENTS)), true),
+            (format!("go: func({});", list(MAX_ARGUMENTS + 2)), false),
+            // Each by itself, and only what a function takes.
+            (format!("go: func({0}); no: func({0});", list(200)), true),
+            (
+                format!("enum e {{ {} }}", vec!["a"; 3_000].join(", ")),
+                true,
+            ),
+            // What looks like a comment, a string or an end and is none.
+            (format!("go: func(// )\n{});", list(300)), false),
+            (format!("go: func(/* /* ) */ ) */ {});", list(300)), false),
+            (format!("@is(\"//\") go: func({});", list(300)), false),
+            (format!("@is(\"\\\"/*\") go: func({});", list(300)), false),
+            (format!("/* {}", list(300)), true),
+            (format!("go: func(a: u8 /* {} */);", list(300)), true),
+        ] {
+            assert_eq!(
+                lists_are_short(&text),
+                short,
+                "{}",
+                &text[..40.min(text.len())]
+            );
+        }
+        let text = format!(
+            "package a:b;\nworld w {{ export go: func({}); }}",
+            list(20_000)
+        );
+        assert_eq!(folder(&wit(&text)).map(drop), Err(TOO_LARGE));
     }
 
     /// A type written out doubles with each line, and so does every function

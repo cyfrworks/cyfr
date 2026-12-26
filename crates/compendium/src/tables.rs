@@ -111,7 +111,7 @@ arca::statements! { CompendiumTables;
     DROP_BUILD = delete compendium_builds where "build = :build";
 
     ORDERS = query "SELECT o.build, o.person, o.standing, o.generation, o.lapsed FROM compendium_orders o ORDER BY o.build";
-    HAS_ORDER = query "SELECT count(*) AS n FROM compendium_orders o WHERE o.build = :build AND o.lapsed = 0";
+    ORDER = query "SELECT o.build, o.person, o.standing, o.generation, o.lapsed FROM compendium_orders o WHERE o.build = :build";
     ADD_ORDER = insert compendium_orders (build, person, standing, generation, scope);
     SET_ORDER = update compendium_orders set "generation = :generation" where "build = :build";
     LAPSE_ORDER = update compendium_orders set "lapsed = 1" where "build = :build";

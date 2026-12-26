@@ -172,6 +172,7 @@ impl Shelf {
             blobs,
             shipped: Vec::new(),
             names: Arc::new(crate::registry::SystemNames),
+            building: std::sync::Mutex::default(),
             listed: Some(self),
         })
     }

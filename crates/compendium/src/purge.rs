@@ -51,7 +51,7 @@ fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reactio
     home.run(SERVES_NONE_OF, of)?;
     home.run(DROP_ORDERS_OF, [("scope", Value::Text(&scope))])?;
     Ok(match tx.purge(gone).rows::<CompendiumTables>(most)? {
-        Purged::More => Reaction::Again,
+        Purged::More => Reaction::More,
         Purged::Done => Reaction::Done,
     })
 }

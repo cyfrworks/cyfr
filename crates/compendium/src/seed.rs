@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use arca::{AthanorTx, Charge, Consumer, ConsumerSpec, Delivered, Reaction, StagedBlob, WriteTx};
 use prima::digest::Digest;
@@ -18,7 +18,6 @@ use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeId};
 use sanctum::{ATHANOR_MADE, Entered};
 
-use crate::Core;
 use crate::activation::Active;
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
@@ -28,6 +27,7 @@ use crate::rows::{self, Activated};
 use crate::tables::CompendiumTables;
 use crate::tincture::rules::content_type;
 use crate::version::{Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId};
+use crate::{Core, lock};
 
 /// The seed entries this release loads into an athanor.
 pub const SHIPPED: [&str; 3] = [
@@ -245,11 +245,6 @@ impl Seed {
     }
 }
 
-fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Nothing panics while it holds one of these.
-    held.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Fills each athanor with what the release ships, as it is made. The rows
 /// and this consumer's place are one commit.
 ///
@@ -323,7 +318,7 @@ impl Consumer for Fill {
             if let Some(stop) = lock(&self.stop).take() {
                 stop.cancel();
             }
-            return Ok(Reaction::Again);
+            return Ok(Reaction::More);
         };
         // What could not be staged fails the record, which is owed again.
         Seed::new(self.core.clone()).fill(&tx.athanor(&grant), filling?)?;

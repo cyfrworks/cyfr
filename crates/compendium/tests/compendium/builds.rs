@@ -634,6 +634,89 @@ async fn a_build_of_somebody_shut_out_ends_with_the_first_opening_that_lets_them
     }
 }
 
+/// How often a build was run.
+struct Counts(Arc<dyn BuildRunner>, AtomicUsize);
+
+impl BuildRunner for Counts {
+    fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.run(order)
+    }
+
+    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains()
+    }
+}
+
+/// What an opening finds as it starts can be ordered in that very opening, by
+/// a call that came before it looked. The build lapses before it is come to
+/// the second time, and is not run then: it ends.
+#[tokio::test]
+async fn a_build_that_lapsed_is_not_run_by_whoever_found_it_before_it_did() {
+    for (before, meanwhile, runs) in [(2, 0, 0), (0, 2, 1)] {
+        let lost = Arc::new(AtomicUsize::new(0));
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let made = FakeBuilds::default().builds(of, Ok(output("built")));
+        let made = Meanwhile(made, lost.clone(), meanwhile);
+        let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
+        let parts = Parts {
+            fences: Arc::new(Loses(lost.clone())),
+            ..Home::parts()
+        };
+        let home = Home::of(builds.clone(), parts);
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        home.write("r:local.made", 0, &files).await.unwrap();
+        home.compendium.start();
+        compile(&home, "r:local.made", &[]).await.unwrap();
+        lost.store(before, Ordering::SeqCst);
+        // Refused twice as it is run, and let in again from then on.
+        let ran = home.tasks.settle().await;
+        let twice = ["compendium.recover", "compendium.build", "compendium.build"];
+        assert_eq!(ran, twice);
+        assert_eq!(builds.1.load(Ordering::SeqCst), runs);
+
+        next(&home.sanctum, builds.clone()).start();
+        home.tasks.settle().await;
+        assert_eq!(builds.1.load(Ordering::SeqCst), runs);
+        let (state, versions) = stands(&home, "r:local.made").await;
+        assert!(state.unwrap() == (BuildState::Refused, Some("abandoned".to_owned())));
+        assert_eq!(versions, 0);
+        let heard = home.heard().await;
+        let [(kind, said)] = heard.as_slice() else {
+            panic!("{heard:?}")
+        };
+        assert_eq!(kind, "compendium.build.ended");
+        assert_eq!(said["built"], false);
+    }
+}
+
+/// Of two who come to one build at once, one runs it.
+#[tokio::test]
+async fn a_build_is_run_by_one_at_a_time() {
+    let of = FakeBuilds::sources(&sources(MANIFEST));
+    let made = FakeBuilds::default().builds(of, Ok(output("built")));
+    let builds = Arc::new(Held(made, AtomicUsize::new(0), Default::default()));
+    let home = Home::of(builds.clone(), Home::parts());
+    let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+    home.write("r:local.made", 0, &files).await.unwrap();
+    home.compendium.start();
+    compile(&home, "r:local.made", &[]).await.unwrap();
+    let [held, goes] = &builds.2;
+    let meanwhile = async {
+        held.notified().await;
+        // What the opening found is come to while the call's own is run.
+        assert_eq!(home.tasks.settle().await, ["compendium.build"]);
+        assert_eq!(builds.1.load(Ordering::SeqCst), 1);
+        assert!(stands(&home, "r:local.made").await.0.unwrap().0 == BuildState::Running);
+        goes.notify_one();
+    };
+    tokio::join!(home.tasks.settle(), meanwhile);
+    assert_eq!(builds.1.load(Ordering::SeqCst), 1);
+    let (state, versions) = stands(&home, "r:local.made").await;
+    assert!(state.unwrap() == (BuildState::Built, None));
+    assert_eq!((versions, home.heard().await.len()), (1, 1));
+}
+
 /// Holds back the first build it is given until a test lets it go.
 struct Held(FakeBuilds, AtomicUsize, [Notify; 2]);
 
