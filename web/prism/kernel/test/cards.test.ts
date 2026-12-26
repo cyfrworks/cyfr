@@ -463,13 +463,26 @@ test("what the tab's storage holds under a card that is no call is not signed fo
   // A call with a part missing, or of another kind than a call's.
   none.push({ op: call.op, args: call.args }, { op: call.op, idem: call.idem }, { args: call.args, idem: call.idem });
   none.push({ ...call, op: 7 }, { ...call, idem: null }, { ...call, args: null }, { ...call, args: [] }, { ...call, args: "{}" });
+  // A call nobody could name or key, and one too large to be made again once its card is named beside it.
+  none.push({ ...call, op: "" }, { ...call, idem: "" }, { ...call, idem: "k".repeat(129) }, { ...call, idem: "k\tk" }, { ...call, idem: "cl\u00e9" });
+  none.push({ ...call, args: { entry: "e".repeat(256 * 1024) } });
+  const most = (size: number) => ({ ...call, args: { entry: "e".repeat(size) } });
+  const frame = (kept: object) => JSON.stringify({ t: "call", id: Number.MAX_SAFE_INTEGER, ...kept, confirmation: CARD }).length;
+  // One byte past what a frame holds is too large, and the frame itself is not.
+  const room = 256 * 1024 - frame(most(0));
+  assert.equal(frame(most(room)), 256 * 1024);
+  none.push(most(room + 1));
   for (const kept of none) {
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
     assert.equal(confirmations.holds(CARD), false, JSON.stringify(kept));
     assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, JSON.stringify(kept));
   }
   assert.equal(home.sent.length, sent);
-  // The call whole is held, and nothing else was in its way.
+  // The call whole is held, and nothing else was in its way: the longest key, and the most a frame holds.
+  for (const kept of [{ ...call, idem: "k".repeat(128) }, most(room)]) {
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    assert.equal(confirmations.holds(CARD), true);
+  }
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: call }));
   assert.equal(confirmations.holds(CARD), true);
   void confirmations.signed(CARD, 3, "c2lnbmVk");

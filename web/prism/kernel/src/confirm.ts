@@ -9,7 +9,7 @@
 // which card went to be signed. A secret is sealed before it is a call.
 
 import type { Card } from "./cards.ts";
-import { type Outcome, type Sync, refused } from "./sync.ts";
+import { type Outcome, type Sync, refused, sendable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 
@@ -42,6 +42,8 @@ export function pagesOf(directory: string, kernel: string): string {
 }
 
 const WAITING = "cyfr.waiting";
+/** A call's key as the home takes one: a line of printable ASCII, no longer than a key is. */
+const KEY = /^[\x20-\x7e]{1,128}$/;
 const HANDOFF = "cyfr.handoff";
 
 /** Why a card is not signed from a tab that did not ask for its change. */
@@ -135,8 +137,11 @@ export class Confirmations {
   #asked(card: string): Asked | undefined {
     const waiting: Record<string, unknown> = this.#waiting();
     const kept = isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
-    const whole = isObject(kept) && typeof kept.op === "string" && typeof kept.idem === "string" && isObject(kept.args);
-    return whole ? (kept as Asked) : undefined;
+    if (!isObject(kept) || !isObject(kept.args)) return undefined;
+    const { op, args, idem } = kept;
+    const named = typeof op === "string" && op !== "" && typeof idem === "string" && KEY.test(idem);
+    // It is made again naming its card, and has to be something the home takes then: a signature is spent by settling.
+    return named && sendable({ t: "call", id: Number.MAX_SAFE_INTEGER, op, args, idem, confirmation: card }) ? { op, args, idem } : undefined;
   }
 
   #waiting(): Record<string, Asked> {
