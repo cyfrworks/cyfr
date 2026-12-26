@@ -350,15 +350,18 @@ impl Home {
     }
 }
 
-/// Gives `who` so many files under `data/many/` in the home of `folder`, as
-/// nothing writes them: nobody asks for their bytes.
+/// Gives `who`, who has had a file, so many under `data/many/` in the home of
+/// `folder`, each at a revision of its own, as nothing writes them: nobody
+/// asks for their bytes.
 fn has_many(folder: &Path, who: PersonId, files: u64) {
     let (athanor, digest) = (athanor_of(who), prima::digest::Digest::of(b""));
     let many = format!(
         "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {files}) \
          INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, \
          written_at, read_scopes) SELECT '{athanor}', format('data/many/%06d', i), 'data/many/', \
-         '{digest}', 'none:' || i, 0, i, 0, '[]' FROM n"
+         '{digest}', 'none:' || i, 0, i + (SELECT revision FROM opus_file_trees \
+         WHERE athanor_id = '{athanor}'), 0, '[]' FROM n; \
+         UPDATE opus_file_trees SET revision = revision + {files} WHERE athanor_id = '{athanor}'"
     );
     testkit::by_hand(folder, &many);
 }

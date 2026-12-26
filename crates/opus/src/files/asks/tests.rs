@@ -460,7 +460,8 @@ async fn a_folder_of_many_is_asked_about_once_and_whole() {
         ("Files", &MANY.to_string()),
         ("Size", &format!("{MANY} bytes")),
     ]);
-    assert_eq!(home.last_card().await.2, shown);
+    let asks = (1, "Delete a folder".to_owned(), shown);
+    assert_eq!(home.last_card().await, asks);
     home.says(card, Verdict::AllowOnce).await.unwrap();
     let gone = home.does(&turn, "file.delete", path("data/many/")).await;
     assert_eq!(gone.unwrap(), json!({ "deleted": { "files": MANY } }));

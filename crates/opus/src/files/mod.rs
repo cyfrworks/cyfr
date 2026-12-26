@@ -38,7 +38,7 @@ use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
 use asks::{Came, Writing, asked};
-use tree::{Entry, Held, Moving, NO_FILE, Stands, Wrote};
+use tree::{Entry, Held, Leaving, Moving, NO_FILE, Stands, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -413,16 +413,14 @@ impl Files<'_> {
     /// Deletes a file, or a folder with everything in it, and says how many
     /// files that was. A folder of many goes a part at a time: whoever asks
     /// again deletes the rest. The person of a turn is asked about all of it
-    /// before the first part goes.
+    /// before the first part goes, and what comes there afterwards stays.
     pub(crate) async fn delete(&self, call: Admitted<FileDelete>) -> Result<Came<u64>, Refusal> {
         let path = Path::parse(&call.args().path).ok_or(PATH_INVALID)?;
         if matches!(path, Path::Folder(_)) && call.args().seen.is_some() {
             return Err(NO_REVISION);
         }
-        let (call, mut gone) = (Arc::new(call), 0);
+        let (call, mut gone, mut left) = (Arc::new(call), 0, None::<Leaving>);
         loop {
-            // What goes on after a part went goes on as the same call.
-            let is_first = gone == 0;
             let (at, path) = (call.clone(), path.clone());
             let sanctum = self.opus.sanctum.clone();
             // It gives back what the disk has too little of.
@@ -436,22 +434,27 @@ impl Files<'_> {
                         asks::deleting(&at, path.allowed_with(), &whole)
                     }))
                 };
-                if is_first && let Some(card) = asked((&sanctum, tx), &at, about)? {
+                // What goes on after a part went goes on as the same call.
+                if left.is_none()
+                    && let Some(card) = asked((&sanctum, tx), &at, about)?
+                {
                     return Ok(Came::Asked(card));
                 }
-                let (gone, more) = match &path {
-                    Path::File(path) => (tree::delete(&rows, path, at.args().seen)?, false),
-                    Path::Folder(folder) => tree::delete_in(&rows, folder)?,
+                let (gone, rest) = match (path, left) {
+                    (Path::File(path), _) => (tree::delete(&rows, &path, at.args().seen)?, None),
+                    (Path::Folder(_), Some(left)) => left.part(&rows)?,
+                    (Path::Folder(folder), None) => Leaving::of(&rows, folder)?.part(&rows)?,
                 };
                 has_read(&at, &gone.drew_on);
-                Ok::<_, Refusal>(Came::Done((gone.files, more)))
+                Ok::<_, Refusal>(Came::Done((gone.files, rest)))
             });
-            let (some, more) = match deleted.await? {
+            let some;
+            (some, left) = match deleted.await? {
                 Came::Done(deleted) => deleted,
                 Came::Asked(card) => return Ok(Came::Asked(card)),
             };
             gone += some;
-            if !more {
+            if left.is_none() {
                 return Ok(Came::Done(gone));
             }
         }

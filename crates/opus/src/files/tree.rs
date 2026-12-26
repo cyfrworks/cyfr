@@ -21,8 +21,8 @@ use crate::core::files::{
 };
 use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
-    ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, FOLDER_WHOLE, MOVE_FILE,
-    MOVE_FOLDER, NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR,
+    ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, FILES_UPTO, FOLDER_WHOLE,
+    MOVE_FILE, MOVE_FOLDER, NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR,
 };
 
 /// How many files one transaction moves, and how many one deletes.
@@ -591,7 +591,7 @@ fn deletes(
     Ok(file)
 }
 
-/// All that `delete`, or `delete_in` for as long as there is more, would
+/// All that `delete`, or `Leaving` for as long as there is more, would
 /// delete: none where there is nothing, and a refusal where it would be
 /// refused.
 pub(crate) fn leaves(
@@ -622,19 +622,40 @@ pub(crate) fn delete(
     })
 }
 
-/// Deletes some of what is in `folder`, and says whether more is left: the
-/// rest is for a transaction of its own.
-pub(crate) fn delete_in(
-    rows: &AthanorTx<'_, '_>,
-    folder: &FolderPath,
-) -> Result<(Touched, bool), Refusal> {
-    let files = under(rows, folder, DELETED_AT_ONCE)?;
-    let gone = Touched::all(&files);
-    for file in files {
-        drop_file(rows, &file.path, file.holder)?;
+/// A folder that is deleted a part at a time, each in a transaction of its
+/// own: what was in it as the first began, and nothing written there since.
+pub(crate) struct Leaving {
+    folder: FolderPath,
+    /// The last revision there was by then.
+    upto: u64,
+}
+
+impl Leaving {
+    pub(crate) fn of(rows: &AthanorTx<'_, '_>, folder: FolderPath) -> Result<Self, Refusal> {
+        let upto = own(rows)?.revision;
+        Ok(Self { folder, upto })
     }
-    let more = gone.files == DELETED_AT_ONCE;
-    Ok((gone, more))
+
+    /// Deletes some of it, and answers with the rest where there may be one.
+    pub(crate) fn part(
+        self,
+        rows: &AthanorTx<'_, '_>,
+    ) -> Result<(Touched, Option<Self>), StoreError> {
+        let end = self.folder.end();
+        let within = [
+            ("after", Value::Text(self.folder.as_str())),
+            ("end", Value::Text(&end)),
+            ("upto", stored(self.upto)),
+            ("most", stored(DELETED_AT_ONCE)),
+        ];
+        let files: Vec<Under> = rows.many(FILES_UPTO, within)?;
+        let gone = Touched::all(&files);
+        for file in files {
+            drop_file(rows, &file.path, file.holder)?;
+        }
+        let more = gone.files == DELETED_AT_ONCE;
+        Ok((gone, more.then_some(self)))
+    }
 }
 
 /// A file, or a folder with everything in it, that nothing keeps from its new
@@ -804,6 +825,33 @@ mod tests {
         assert_eq!(whole, Ok(b"123456".to_vec()));
         let more = vec![0; most - 3];
         assert_eq!(with(blobs, there.as_ref(), &more).await, Err(TOO_LARGE));
+    }
+
+    /// What is deleted a part at a time is what was there at its beginning: a
+    /// file that is written meanwhile, or written over, stays.
+    #[tokio::test]
+    async fn a_folder_goes_as_it_was_when_its_first_part_did() {
+        let (home, folder) = (home(), FolderPath::parse("data/in/").unwrap());
+        let me = home.sender;
+        for n in 0..=DELETED_AT_ONCE {
+            home.puts(me, &format!("data/in/{n:03}"), b"1").await;
+        }
+        home.puts(me, "data/in/over", b"1").await;
+        let part = |left: Option<Leaving>| {
+            let folder = folder.clone();
+            home.rows(me, move |rows| {
+                let left = left.map_or_else(|| Leaving::of(rows, folder), Ok)?;
+                Ok(left.part(rows)?)
+            })
+        };
+        let (gone, left) = part(None).await.unwrap();
+        assert_eq!(gone.files, DELETED_AT_ONCE);
+        home.puts(me, "data/in/new", b"2").await;
+        home.puts(me, "data/in/over", b"2").await;
+        let (gone, left) = part(left).await.unwrap();
+        assert_eq!((gone.files, left.is_none()), (1, true));
+        let stay = home.everything(me).await.into_keys();
+        assert_eq!(stay.collect::<Vec<_>>(), ["data/in/new", "data/in/over"]);
     }
 
     /// Whoever reads a file has read what those who wrote what is in it had.

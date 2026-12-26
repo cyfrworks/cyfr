@@ -1737,6 +1737,7 @@ fn shown(catalog: &Catalog, line: &Line, ways: &[Way]) -> Result<String, Refusal
                 StorageAction::Read => "Read a file",
                 StorageAction::Write => "Write a file",
                 StorageAction::List => "List a folder",
+                StorageAction::Delete if path.ends_with('/') => "Delete a folder",
                 StorageAction::Delete => "Delete a file",
             }
         }

@@ -1242,16 +1242,22 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
         .await;
     let elsewhere = json!({ "entry": "r:alice.weather:1.0.0", "registry": ELSEWHERE });
     home.asked("entry.pull", &elsewhere).await;
-    // It was to send that credential, and is asked again once another is
+    // It is to send that credential, and is asked again while another is
     // chosen for the same place.
     home.uses(another()).await;
     let args = pulls("r:alice.weather:1.0.0");
-    let anew = home.asked("entry.pull", &args).await;
-    assert_ne!(anew, first);
-    // So is a yes to one use.
-    home.says(anew, "allow_once").await.unwrap();
+    assert_ne!(home.asked("entry.pull", &args).await, first);
     home.uses(credential()).await;
-    assert_ne!(home.asked("entry.pull", &args).await, anew);
+    drop(home.custody.clone().answers(Ok(head(404, &[]))));
+    let refused = home.refused("entry.pull", &args).await;
+    assert_eq!(refused, "registry_has_none");
+    // So is a yes to one use.
+    let args = pulls("r:alice.other:1.0.0");
+    let once = home.asked("entry.pull", &args).await;
+    home.says(once, "allow_once").await.unwrap();
+    home.uses(another()).await;
+    assert_ne!(home.asked("entry.pull", &args).await, once);
+    home.uses(credential()).await;
     home.forgets().await;
     home.asked("entry.pull", &pulls("r:alice.weather:2.0.0"))
         .await;
