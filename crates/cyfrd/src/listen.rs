@@ -24,7 +24,7 @@ use rustix::net::{SocketType, sockopt};
 use rustix::process::{PidfdFlags, PidfdGetfdFlags, geteuid, getpid, pidfd_getfd, pidfd_open};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, UnixListener};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::sleep;
 
 use crate::description::{At, Description, Limits};
@@ -32,16 +32,44 @@ use crate::opening::Stop;
 use crate::scope::Scope;
 
 /// How long to wait after a connection could not be accepted.
-const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
+pub(crate) const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 
 /// The bytes of one connection, whichever kind of socket it is of.
 pub(crate) type Connection = Box<dyn AsyncConn>;
+
+/// How many connections are open, whoever has them by now: a WebSocket is one
+/// for as long as it is.
+#[derive(Clone, Default)]
+pub(crate) struct Open(Arc<watch::Sender<usize>>);
+
+/// One of them.
+pub(crate) struct IsOpen(Open);
+
+impl Open {
+    pub(crate) fn one(&self) -> IsOpen {
+        self.0.send_modify(|open| *open += 1);
+        IsOpen(self.clone())
+    }
+
+    /// How many there are, and each time that changes.
+    pub(crate) fn watch(&self) -> watch::Receiver<usize> {
+        self.0.subscribe()
+    }
+}
+
+impl Drop for IsOpen {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|open| *open -= 1);
+    }
+}
 
 /// A connection that was let in, with its places. Whoever it is handed on to
 /// has them with it, and gives them back by closing it.
 struct Held {
     connection: Connection,
-    _places: (OwnedSemaphorePermit, OneOf),
+    /// Ready once whoever reads it is to take its other end for gone.
+    leaves: Option<BoxFuture<'static, ()>>,
+    _places: (OwnedSemaphorePermit, OneOf, IsOpen),
 }
 
 impl AsyncRead for Held {
@@ -50,6 +78,13 @@ impl AsyncRead for Held {
         cx: &mut Context<'_>,
         into: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if let Some(leaves) = &mut self.leaves
+            && leaves.as_mut().poll(cx).is_ready()
+        {
+            // It stays gone: what is ready is not asked again.
+            self.leaves = Some(Box::pin(std::future::ready(())));
+            return Poll::Ready(Ok(()));
+        }
         Pin::new(&mut self.connection).poll_read(cx, into)
     }
 }
@@ -123,13 +158,14 @@ enum Way {
     Runners,
 }
 
-fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
+pub(crate) fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
     move |why| Stop::Unavailable(format!("{what} cannot be listened at: {why}"))
 }
 
 /// Listens at `path`, in the place of a socket an earlier opening left. This
-/// one holds the home by now, so no other still answers there.
-fn socket(path: &Path) -> Result<UnixListener, Stop> {
+/// one holds the home by now, so no other still answers there. `mode` is who
+/// may connect.
+pub(crate) fn socket(path: &Path, mode: u32) -> Result<UnixListener, Stop> {
     let named = || path.display().to_string();
     match std::fs::symlink_metadata(path) {
         Ok(there) if there.file_type().is_socket() => {
@@ -143,9 +179,7 @@ fn socket(path: &Path) -> Result<UnixListener, Stop> {
         Err(why) => return Err(unbound(named())(why)),
     }
     let listener = UnixListener::bind(path).map_err(unbound(named()))?;
-    // Its user and its group, which is the way in of whoever is at the
-    // other end.
-    let shut = std::fs::Permissions::from_mode(0o660);
+    let shut = std::fs::Permissions::from_mode(mode);
     std::fs::set_permissions(path, shut).map_err(unbound(named()))?;
     Ok(listener)
 }
@@ -187,11 +221,19 @@ fn is_one_place(one: &Path, other: &Path) -> bool {
     one == other || (one.file_name() == other.file_name() && its.is_some() && its == others)
 }
 
-/// Fails if two of the sockets `description` names are one, whichever was
-/// made already: a home that makes its own takes the place of what is there,
-/// which would be the teller's, or the one it was handed.
+/// Fails if two of the sockets `description` names are one, or is where the
+/// home's own for its user is, whichever was made already: a home that makes
+/// its own takes the place of what is there, which would be the teller's, or
+/// the one it was handed.
 pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
-    let mut places = vec![("teller".to_owned(), description.teller.clone())];
+    let mut places = vec![
+        ("teller".to_owned(), description.teller.clone()),
+        ("admin.sock".to_owned(), description.admin()),
+    ];
+    if is_one_place(&places[0].1, &places[1].1) {
+        let why = "the description: teller is where admin.sock is";
+        return Err(Stop::Refused(why.to_owned()));
+    }
     for listener in &description.listeners {
         let member = listener.member();
         let path = match &listener.at {
@@ -232,7 +274,9 @@ impl On {
                 let bound = TcpListener::bind(at).await;
                 Self::Tcp(bound.map_err(unbound(at.to_string()))?)
             }
-            At::Socket(path) => Self::Unix(socket(path)?),
+            // Its user and its group, which is the way in of whoever is at
+            // the other end.
+            At::Socket(path) => Self::Unix(socket(path, 0o660)?),
             At::Given(number) => Self::Unix(adopted(*number)?),
         })
     }
@@ -278,8 +322,15 @@ impl Listeners {
 
     /// Lets people in, and the runners of the home's Locus: each listener is
     /// one task of `scope`, and each connection one of `connections`, that
-    /// `answers` answers.
-    pub(crate) fn serve(self, scope: &Scope, connections: &Scope, answers: &Answers) {
+    /// `answers` answers and `open` counts. A runner is taken for gone once
+    /// `leaves` is cancelled, which whoever answers it hears of in no other
+    /// way.
+    pub(crate) fn serve(
+        self,
+        (scope, connections): (&Scope, &Scope),
+        answers: &Answers,
+        (open, leaves): (&Open, &Token),
+    ) {
         for door in self.doors {
             let name = door.way.name();
             let accepts = Arc::new(Accepts {
@@ -291,6 +342,8 @@ impl Listeners {
                 }),
                 connections: connections.clone(),
                 answers: answers.clone(),
+                open: open.clone(),
+                leaves: leaves.clone(),
             });
             let work = move |token: Token| -> BoxFuture<'static, Exit> {
                 let accepts = accepts.clone();
@@ -403,6 +456,8 @@ struct Accepts {
     peers: Arc<Peers>,
     connections: Scope,
     answers: Answers,
+    open: Open,
+    leaves: Token,
 }
 
 impl Accepts {
@@ -434,10 +489,14 @@ impl Accepts {
             };
             let held = Box::new(Held {
                 connection,
-                _places: (room, one),
+                leaves: matches!(way, Way::Runners).then(|| {
+                    let leaves = self.leaves.clone();
+                    Box::pin(async move { leaves.cancelled().await }) as BoxFuture<'static, ()>
+                }),
+                _places: (room, one, self.open.one()),
             });
             let answered = (self.answers)(way.seals(peer, held));
-            self.connections.effect("connection", answered);
+            self.connections.effect(way.name(), answered);
         }
     }
 }

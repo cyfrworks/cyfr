@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
 use prima::teller::Opening;
-use prima::{Activation, Class, Generation, HomeId, Refusal};
+use prima::{Class, HomeId, Refusal};
 use sanctum::{Custody, Floor, Foundation, RestoreError};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -103,6 +103,7 @@ impl From<OpenError> for Stop {
                 row.get(),
                 floor.get()
             )),
+            OpenError::Absent => Self::Refused("there is no home in the folder".to_owned()),
             OpenError::Exposed => Self::Refused(
                 "the description: folder is another user's, or is not shut to every other"
                     .to_owned(),
@@ -151,13 +152,9 @@ fn teller(why: Refusal) -> Stop {
 }
 
 impl Opened {
-    /// Which opening this is.
-    pub(crate) fn activation(&self) -> Activation {
-        self.store.activation()
-    }
-
-    pub(crate) fn generation(&self) -> Generation {
-        self.store.generation()
+    /// The home's file, by which it says which opening this is.
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
     }
 }
 

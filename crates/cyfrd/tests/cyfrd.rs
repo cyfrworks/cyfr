@@ -27,6 +27,8 @@ use prima::teller::{
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
+#[path = "cyfrd/admin.rs"]
+mod admin;
 #[path = "cyfrd/ends.rs"]
 mod ends;
 #[path = "cyfrd/hosted.rs"]
@@ -293,8 +295,20 @@ impl Started {
         self
     }
 
-    /// The next line, or none once it says nothing more.
+    /// The next line, or none once it says nothing more. That it rests, or is
+    /// at work again, is not among them.
     fn line(&self) -> Option<Value> {
+        loop {
+            let line = self.any_line();
+            let rests = |line: &Value| line["t"] == "idle" || line["t"] == "busy";
+            if !line.as_ref().is_some_and(rests) {
+                return line;
+            }
+        }
+    }
+
+    /// The next, whichever it is.
+    fn any_line(&self) -> Option<Value> {
         match self.lines.recv_timeout(WITHIN) {
             Ok(line) => Some(line),
             Err(mpsc::RecvTimeoutError::Disconnected) => None,
@@ -380,7 +394,10 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
         &[][..],
         &["serve"],
         &["serve", "--description"],
-        &["admin", "schema"],
+        &["admin"],
+        &["admin", "schema", "--description", "/x"],
+        &["admin", "holders"],
+        &["admin", "erase", "--description", "/x"],
         &["serve", "--description", "/x", "--teller", "/y"],
     ] {
         let (code, said) = runs(arguments);

@@ -7,6 +7,7 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("cyfrd's `testkit` feature is for tests: a release build must not enable it");
 
+mod admin;
 #[cfg(test)]
 #[path = "../../build/index.rs"]
 mod build_index;
@@ -21,6 +22,7 @@ mod fences;
 mod generated;
 mod listen;
 mod opening;
+mod outward;
 mod process;
 mod roster;
 mod scope;
@@ -32,17 +34,20 @@ use std::process::ExitCode;
 
 use crate::opening::Stop;
 
-const USAGE: &str = "usage: cyfrd serve --description <path or fd:N>";
+const USAGE: &str = "usage: cyfrd serve --description <path or fd:N>, or cyfrd admin <holders, \
+                     roster, dump, link-text, restore-declare, setup-link or check> \
+                     --description <path or fd:N>, or cyfrd admin schema";
 
 fn main() -> ExitCode {
     process::say_where_a_panic_was();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let served = match args[..] {
+    let done = match args[..] {
         ["serve", "--description", source] => serve::serve(source),
+        ["admin", ref asked @ ..] => admin::admin(asked),
         _ => Err(Stop::Refused(USAGE.to_owned())),
     };
-    match served {
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(stop) => {
             eprintln!("cyfrd: {stop}");

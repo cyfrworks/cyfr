@@ -14,8 +14,9 @@ use crate::conformance;
 use crate::description::tests::{described, least};
 
 /// A home of the least description there is, over rows in memory.
-fn opened() -> (Home, Scope) {
-    let opening = arca::testkit::opening(&arca::testkit::clock());
+pub(crate) fn opened() -> (Home, Scope) {
+    let clock = arca::testkit::clock();
+    let opening = arca::testkit::opening_with_domains(&clock, crate::opening::DOMAINS);
     let mut description = described(&least()).ok().unwrap();
     let custody = Custody::new(&description.teller);
     let prepared = Prepared::of(&mut description).ok().unwrap();
@@ -42,6 +43,152 @@ async fn what_a_home_began_ends_with_its_scopes_though_nobody_drained_it() {
     let dropped = root.close(began + Duration::from_secs(10)).await;
     assert_eq!(dropped, Vec::<String>::new());
     assert!(began.elapsed() < Duration::from_secs(5));
+}
+
+/// Whoever is let in is answered for as long as anything they may ask for is
+/// there, and what answers them ends before what it asks.
+#[tokio::test(start_paused = true)]
+async fn a_home_closes_from_its_listeners_inwards() {
+    let (home, root) = opened();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let Scopes {
+        roster,
+        domains,
+        files,
+        chat,
+        connections,
+        listeners,
+    } = &home.scopes;
+    let inwards = [
+        ("listeners", listeners),
+        ("connections", connections),
+        ("chat", chat),
+        ("files", files),
+        ("domains", domains),
+        ("roster", roster),
+    ];
+    for (name, scope) in inwards {
+        let order = order.clone();
+        let lives = move |token: Token| -> BoxFuture<'static, Exit> {
+            let order = order.clone();
+            Box::pin(async move {
+                token.cancelled().await;
+                sleep(Duration::from_millis(10)).await;
+                order.lock().unwrap().push(name);
+                Exit::Done
+            })
+        };
+        scope.run("last", Box::new(lives));
+    }
+    root.close(Instant::now() + Duration::from_secs(10)).await;
+    assert_eq!(*order.lock().unwrap(), inwards.map(|(name, _)| name));
+}
+
+/// One that is stuck costs the domains none of the time they have to settle,
+/// and is said to be.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_does_not_end_is_cut_off_when_the_home_has_drained() {
+    let (home, root) = opened();
+    let connections = &home.scopes.connections;
+    connections.effect("loopback", Box::pin(std::future::pending()));
+    // A runner is told that nobody is there, and is through soon after.
+    let leaves = home.leaves.1.clone();
+    let runner = async move {
+        leaves.cancelled().await;
+        sleep(LEFT_WITHIN / 2).await;
+    };
+    connections.effect("host", Box::pin(runner));
+    let began = Instant::now();
+    let drained = home.drains(began + Duration::from_secs(10)).await;
+    assert_eq!(drained, ["connections.loopback"]);
+    assert_eq!(began.elapsed(), Duration::from_secs(10));
+    // Told to be quick, it is.
+    connections.effect("loopback", Box::pin(std::future::pending()));
+    let began = Instant::now();
+    assert!(
+        home.drains(began).await.is_empty(),
+        "nothing is begun there"
+    );
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    assert!(root.close(began + Duration::from_secs(10)).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_is_told_twice_to_stop_lets_go_of_who_is_connected() {
+    let (home, _root) = opened();
+    let connections = &home.scopes.connections;
+    connections.effect("loopback", Box::pin(std::future::pending()));
+    let began = Instant::now();
+    assert_eq!(home.drains(began).await, ["connections.loopback"]);
+    assert_eq!(began.elapsed(), LEFT_WITHIN);
+}
+
+/// Waits until the home rests, for longer than any part of it takes to look
+/// round once it has begun.
+async fn until_it_rests(home: &Home) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !home.rests().await {
+        assert!(Instant::now() < until, "it does not rest");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_rests_while_nothing_but_its_own_upkeep_goes_on() {
+    let (home, root) = opened();
+    home.settle().await.unwrap();
+    home.start();
+    until_it_rests(&home).await;
+    assert_eq!(home.next_wake().await, None);
+    // Its upkeep goes on, and is no work.
+    assert!(root.names().len() > 10);
+    for _ in 0..200 {
+        sleep(Duration::from_millis(500)).await;
+        assert!(home.rests().await);
+    }
+
+    // Whoever is connected, whatever answers them, a call that nobody waits
+    // for, and a turn.
+    let held = home.open.one();
+    assert!(!home.rests().await);
+    drop(held);
+    assert!(home.rests().await);
+    let second = Duration::from_secs(1);
+    home.scopes
+        .connections
+        .effect("host", Box::pin(sleep(second)));
+    assert!(!home.rests().await);
+    sleep(2 * second).await;
+    assert!(home.rests().await);
+    home.scopes.domains.effect("call", Box::pin(sleep(second)));
+    assert!(!home.rests().await);
+    sleep(2 * second).await;
+    assert!(home.rests().await);
+    let turn = move |_: Token| -> BoxFuture<'static, Exit> {
+        Box::pin(async move {
+            sleep(second).await;
+            Exit::Done
+        })
+    };
+    home.sanctum.tasks().run("aqua.turn", Box::new(turn));
+    assert!(!home.rests().await);
+    sleep(2 * second).await;
+    assert!(home.rests().await);
+    root.close(Instant::now() + 10 * second).await;
+}
+
+/// What cannot be told is not taken for rest, and wakes the home at once.
+#[tokio::test]
+async fn a_home_whose_rows_say_nothing_does_not_rest() {
+    let opening = arca::testkit::opening(&arca::testkit::clock());
+    let mut description = described(&least()).ok().unwrap();
+    let custody = Custody::new(&description.teller);
+    let prepared = Prepared::of(&mut description).ok().unwrap();
+    let root = Scope::root(Handle::current());
+    let base = Foundation::new(opening.store.clone(), opening.cap);
+    let home = home(base, custody, prepared, &root);
+    assert!(home.is_quiet() && !home.rests().await);
+    assert_eq!(home.next_wake().await, Some(opening.store.now()));
 }
 
 /// Leaves `text` with nobody to hold it, as a crash or a change of mind does.
@@ -141,4 +288,16 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
         Prepared::of(&mut description).ok().unwrap().shipped.len(),
         3
     );
+}
+
+impl Home {
+    /// One more connection, for as long as this is kept.
+    pub(crate) fn connects(&self) -> listen::IsOpen {
+        self.open.one()
+    }
+
+    /// Begins `work` as a call does.
+    pub(crate) fn begins(&self, work: BoxFuture<'static, ()>) {
+        self.scopes.domains.effect("call", work);
+    }
 }

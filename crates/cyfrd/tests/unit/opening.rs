@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use arca::TableScope;
 use prima::teller::{Answer, IntakeKey, VERSION};
 use prima::testkit::{cases, integer, own_vectors, text};
+use prima::{Activation, Generation};
 use sanctum::testing::FakeCustody;
 use serde_json::json;
 

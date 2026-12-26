@@ -13,12 +13,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
-use opus::{EgressPolicy, LocusEndpoint};
+use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusEndpoint};
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
 use prima::locus::envelope;
 use prima::locus::worker::Root;
+use prima::mac::Key;
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::secret::Secret;
 use prima::{HomeId, Ingress};
@@ -122,6 +123,9 @@ pub(crate) struct Description {
     pub(crate) directory_roots: Vec<String>,
     /// One at least, and none twice.
     pub(crate) listeners: Vec<Listener>,
+    /// What the link service proves itself with where it opens the channel it
+    /// is told by. None for a home that has no tunnel, or says none.
+    pub(crate) link_secret: Option<Secret<String>>,
     /// Who the proxy's listener lets in. Empty for a home that has none.
     pub(crate) trusted_proxies: Vec<IpAddr>,
     /// None for the home's own folder.
@@ -237,6 +241,21 @@ fn socket_address(value: Value) -> Option<SocketAddr> {
     text(value)?.parse().ok()
 }
 
+/// The base address of a service of the island's, which is reached in the
+/// clear.
+fn in_the_clear(value: Value) -> Option<String> {
+    let url = text(value)?;
+    envelope::base_url(&url)?
+        .starts_with("http://")
+        .then_some(url)
+}
+
+/// What two hold alike, as 32 bytes in hex.
+fn key(value: Value) -> Option<Key> {
+    let secret = Secret::new(text(value)?);
+    decode_hex::<32>(secret.expose_secret()).map(Secret::new)
+}
+
 /// A host's name as a browser says it: in lower case, with no port.
 fn is_host(name: &str) -> bool {
     Home::parse(&format!("http://{name}")).is_some_and(|home| home.host() == name)
@@ -284,6 +303,8 @@ const PATH: &str = "is not a path from the root";
 const SOCKET: &str = "is not a path from the root, of 107 bytes at the most";
 const ADDRESS: &str = "is not an address and a port";
 const DESCRIPTOR: &str = "is not a descriptor's number";
+const URL: &str = "is not an http address";
+const KEY: &str = "is not 32 bytes in hex";
 
 /// Certificates in PEM, one at least in each.
 fn roots(value: Value) -> Option<Vec<String>> {
@@ -433,7 +454,7 @@ impl Description {
         let directory = |value| Address::parse(&text(value)?);
         let directory = fields.need("directory", "is not an http or https address", directory)?;
 
-        let listeners = listeners(fields.need("listeners", "", Some)?)?;
+        let (listeners, link_secret) = listeners(fields.need("listeners", "", Some)?)?;
         let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
         let trusted = "is not a list of addresses of a network of its own, each once";
         let trusted = fields.may("trusted_proxies", trusted, proxies)?;
@@ -476,6 +497,7 @@ impl Description {
                 .may("directory_roots", "is not a list of certificates", roots)?
                 .unwrap_or_default(),
             listeners,
+            link_secret,
             trusted_proxies: trusted.unwrap_or_default(),
             blobs,
             limits: limits.unwrap_or_default(),
@@ -500,6 +522,11 @@ impl Description {
                 own: Vec::new(),
             },
         }
+    }
+
+    /// The home's own socket, for its user alone, beside the teller's.
+    pub(crate) fn admin(&self) -> PathBuf {
+        self.teller.with_file_name("admin.sock")
     }
 
     /// Fails unless the home's folder is this user's, and nobody else's.
@@ -541,10 +568,11 @@ impl Listener {
     }
 }
 
-/// Every listener there is, one at least.
-fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
+/// Every listener there is, one at least, and the tunnel's secret.
+fn listeners(value: Value) -> Result<(Vec<Listener>, Option<Secret<String>>), Stop> {
     let mut fields = Fields::of("listeners.", value)?;
     let mut all: Vec<Listener> = Vec::new();
+    let mut link_secret = None;
     for (name, of, ingress) in [
         ("loopback", "listeners.loopback.", Ingress::Loopback),
         ("proxy", "listeners.proxy.", Ingress::Proxy),
@@ -568,7 +596,17 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
                 }
                 At::Address(bind)
             }
-            Ingress::Tunnel => At::Socket(fields.need("socket", SOCKET, socket_path)?),
+            Ingress::Tunnel => {
+                // As `cyfr` mints it, and the link service sends it.
+                let spelled = |value| {
+                    let said = Secret::new(text(value)?);
+                    decode_hex::<32>(said.expose_secret())?;
+                    Some(said)
+                };
+                let why = "is not 64 lowercase hexadecimal digits";
+                link_secret = fields.may("secret", why, spelled)?;
+                At::Socket(fields.need("socket", SOCKET, socket_path)?)
+            }
             Ingress::HomeSocket => {
                 let given = fields.may("fd", DESCRIPTOR, descriptor_number)?;
                 match (fields.may("socket", SOCKET, socket_path)?, given) {
@@ -601,7 +639,7 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
     if all.is_empty() {
         return Err(refused("the description: listeners has none of them"));
     }
-    Ok(all)
+    Ok((all, link_secret))
 }
 
 /// Fails if two of `places`, each with the member that names it, are one.
@@ -686,25 +724,30 @@ fn limits(value: Value) -> Result<Limits, Stop> {
     })
 }
 
+/// Where one of a Locus's other roles is, which builds or runs programs, and
+/// what it and the home hold alike.
+fn role_of(of: &'static str, value: Value) -> Result<(String, Key), Stop> {
+    let mut fields = Fields::of(of, value)?;
+    let url = fields.need("url", URL, in_the_clear)?;
+    let key = fields.need("secret", KEY, key)?;
+    fields.end()?;
+    Ok((url, key))
+}
+
 /// The home's Locus, and the address its runners call the home back at.
 fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, SocketAddr), Stop> {
-    const URL: &str = "is not an http address";
     let mut fields = Fields::of("locus.", value)?;
-    let url = |value| {
-        let url = text(value)?;
-        envelope::base_url(&url)?
-            .starts_with("http://")
-            .then_some(url)
-    };
-    let secret = |value: Value| {
-        let secret = Secret::new(text(value)?);
-        decode_hex::<32>(secret.expose_secret()).map(Secret::new)
-    };
-    let worker = fields.need("worker", URL, url)?;
+    let worker = fields.need("worker", URL, in_the_clear)?;
     let service = fields.need("service", "is no name", text)?;
-    let host_api = fields.need("host_api", URL, url)?;
+    let host_api = fields.need("host_api", URL, in_the_clear)?;
     let host_bind = fields.need("host_bind", ADDRESS, socket_address)?;
-    let root = Root::new(fields.need("secret", "is not 32 bytes in hex", secret)?);
+    let root = Root::new(fields.need("secret", KEY, key)?);
+    let mut beside = |name, of| {
+        let role = fields.may(name, "", Some)?;
+        role.map(|role| role_of(of, role)).transpose()
+    };
+    let builds = beside("builds", "locus.builds.")?;
+    let backends = beside("backends", "locus.backends.")?;
     // Whoever reaches it is asked for its attempt's keys, and only the
     // island's own network has a reason to reach it.
     if !is_internal(host_bind.ip()) {
@@ -712,12 +755,21 @@ fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, So
     }
     fields.end()?;
     // What Locus and the home answer each other on is no run's to reach.
-    let authority = worker.trim_start_matches("http://").trim_end_matches('/');
-    let served = authority.parse::<SocketAddr>().map(|at| at.ip()).ok();
-    let own = [Some(host_bind.ip()), served].into_iter().flatten();
+    let urls = [&builds, &backends]
+        .into_iter()
+        .flatten()
+        .map(|(url, _)| url);
+    let served = std::iter::once(&worker).chain(urls).filter_map(|url| {
+        let authority = url.trim_start_matches("http://");
+        let authority = authority.split('/').next()?;
+        let at = authority.parse::<SocketAddr>().map(|at| at.ip());
+        // It may name no port.
+        at.or_else(|_| authority.parse()).ok()
+    });
+    let own: BTreeSet<_> = served.chain([host_bind.ip()]).collect();
     let egress = EgressPolicy {
         private_hosts: private_hosts.to_vec(),
-        own: own.map(IpAddr::into).collect(),
+        own: own.into_iter().map(IpAddr::into).collect(),
     };
     let endpoint = LocusEndpoint {
         worker,
@@ -725,8 +777,11 @@ fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, So
         host_api,
         root,
         egress,
-        builds: None,
-        backends: None,
+        builds: builds.map(|(url, key)| BuildsEndpoint { url, key }),
+        backends: backends.map(|(url, key)| BackendsEndpoint {
+            url,
+            key: BackendsKey::new(key),
+        }),
     };
     Ok((endpoint, host_bind))
 }

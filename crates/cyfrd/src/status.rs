@@ -74,6 +74,11 @@ impl Status {
         }
     }
 
+    /// Whether anybody hears what is said.
+    pub(crate) fn is_heard(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// The home is open, and lets people in. Whoever hears it takes it to be
     /// at work until it says that it rests.
     pub(crate) fn ready(&self, activation: Activation) {
@@ -81,20 +86,11 @@ impl Status {
     }
 
     /// The home is at work again, having said that it rests.
-    #[cfg_attr(not(test), expect(dead_code, reason = "see `idle`"))]
     pub(crate) fn busy(&self) {
         self.say(&Line::Busy {});
     }
 
     /// The home rests, until `next_wake` if anything of its own is due.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no domain says yet whether a run or a consumer of its is at work, and a \
-                      home that said it rests while one is would be closed under it"
-        )
-    )]
     pub(crate) fn idle(&self, next_wake: Option<WallTime>) {
         self.say(&Line::Idle { next_wake });
     }

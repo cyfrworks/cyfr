@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a request that carries no credential comes to: where it may go, whom
+//! it takes the other end for, and what is said to have become of it.
+
+use std::net::SocketAddr;
+
+use prima::teller::{RequestHead, SendLimits};
+use rustls::ServerConfig;
+use rustls::pki_types::PrivateKeyDer;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio_rustls::TlsAcceptor;
+
+use super::*;
+
+const BODY: &str = "{\"jsonrpc\":\"2.0\"}";
+const WHOLE: &str = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nmcp-session-id: s1\r\n\
+                     transfer-encoding: chunked\r\n\r\n4\r\nwhol\r\n1\r\ne\r\n0\r\n\r\n";
+
+/// The whole of one request, and `answer` to it, after which the connection
+/// is kept until whoever asked lets go of it, or is `cut`.
+async fn answers<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    (answer, cut): (&str, bool),
+    asked: &mpsc::UnboundedSender<String>,
+) {
+    let mut request = Vec::new();
+    while !request.ends_with(BODY.as_bytes()) {
+        match stream.read_u8().await {
+            Ok(byte) => request.push(byte),
+            Err(_) => return,
+        }
+    }
+    asked.send(String::from_utf8(request).unwrap()).unwrap();
+    let _ = stream.write_all(answer.as_bytes()).await;
+    let _ = stream.flush().await;
+    if !cut {
+        let _ = stream.read_u8().await;
+    }
+}
+
+/// A server on this machine that is known as `localhost`, with TLS if it is
+/// given a key, and what it is asked.
+async fn server(
+    answer: &'static str,
+    cut: bool,
+    tls: Option<Arc<ServerConfig>>,
+) -> (SocketAddr, mpsc::UnboundedReceiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let (asks, asked) = mpsc::unbounded_channel();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test starts work of its own, under no home's scope"
+    )]
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let answer = (answer, cut);
+            match &tls {
+                None => answers(stream, answer, &asks).await,
+                Some(tls) => {
+                    if let Ok(stream) = TlsAcceptor::from(tls.clone()).accept(stream).await {
+                        answers(stream, answer, &asks).await;
+                    }
+                }
+            }
+        }
+    });
+    (at, asked)
+}
+
+fn request(url: &str, address: SocketAddr) -> Unattached {
+    Unattached {
+        head: RequestHead {
+            method: dest::Method::Post,
+            url: url.to_owned(),
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+        },
+        address,
+        limits: SendLimits {
+            request_bytes: BODY.len() as u64,
+            response_bytes: 64,
+            timeout_ms: 5_000,
+        },
+        body: BODY.as_bytes().to_vec(),
+    }
+}
+
+fn outward(private: &[&str], roots: &[String]) -> Outward {
+    let egress = EgressPolicy {
+        private_hosts: private.iter().map(|host| (*host).to_owned()).collect(),
+        own: vec!["10.9.0.0/16".parse().unwrap()],
+    };
+    Outward::new(egress, trusts(roots).ok().unwrap())
+}
+
+/// Sends `request` to a server of a test's own, which is where no request may
+/// go: whether it may is `where_a_request_may_go`'s to hold.
+async fn sent(by: &Outward, request: Unattached) -> Result<Attached, Refusal> {
+    let url: Uri = request.head.url.parse().unwrap();
+    let name = ServerName::try_from(url.host().unwrap().to_owned()).unwrap();
+    by.sends(url, name, request).await
+}
+
+async fn read(answer: &mut Attached) -> Result<String, Refusal> {
+    let mut whole = Vec::new();
+    while let Some(piece) = answer.body.next().await {
+        whole.extend(piece?);
+    }
+    Ok(String::from_utf8(whole).unwrap())
+}
+
+#[tokio::test]
+async fn a_request_goes_out_whole_and_its_answer_comes_back_as_it_was() {
+    let (at, mut asked) = server(WHOLE, false, None).await;
+    let url = format!("http://localhost:{}/mcp?of=1", at.port());
+    let mut answer = sent(&outward(&[], &[]), request(&url, at)).await.unwrap();
+    assert_eq!(answer.status, 200);
+    let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let headers = [
+        header("content-type", "application/json"),
+        header("mcp-session-id", "s1"),
+    ];
+    // What framed its body is no part of it.
+    assert_eq!(answer.headers, headers);
+    assert_eq!(read(&mut answer).await.unwrap(), "whole");
+    let asked = asked.recv().await.unwrap();
+    assert!(asked.starts_with("POST /mcp?of=1 HTTP/1.1\r\n"), "{asked}");
+    for line in [
+        &format!("host: localhost:{}", at.port()),
+        "content-type: application/json",
+        "accept-encoding: identity",
+        "connection: close",
+        &format!("content-length: {}", BODY.len()),
+    ] {
+        assert!(
+            asked.contains(&format!("\r\n{line}\r\n")),
+            "{line}: {asked}"
+        );
+    }
+}
+
+/// By its certificate, for the name the request is to, or not at all.
+#[tokio::test]
+async fn a_server_is_known_before_it_is_asked_anything() {
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+    let tls = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    let (at, mut asked) = server(WHOLE, false, Some(Arc::new(tls))).await;
+    let url = |host: &str| format!("https://{host}:{}/", at.port());
+    let vouched = outward(&[], &[made.cert.pem()]);
+    let mut answer = sent(&vouched, request(&url("localhost"), at)).await;
+    assert_eq!(read(answer.as_mut().ok().unwrap()).await.unwrap(), "whole");
+    drop(answer);
+    asked.recv().await.unwrap();
+    let another = request(&url("tools.example"), at);
+    for (by, request) in [
+        (&outward(&[], &[]), request(&url("localhost"), at)),
+        (&vouched, another),
+    ] {
+        assert_eq!(sent(by, request).await.err(), Some(UNSENT));
+    }
+    assert!(asked.try_recv().is_err(), "nothing was asked of it");
+}
+
+#[tokio::test]
+async fn a_redirect_is_an_answer_and_is_followed_by_nobody() {
+    let (elsewhere, mut found) = server(WHOLE, false, None).await;
+    // The same in every test: it is where nobody is sent.
+    let moved = format!(
+        "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://{elsewhere}/\r\ncontent-length: 0\r\n\r\n"
+    );
+    let (at, mut asked) = server(moved.leak(), false, None).await;
+    let url = format!("http://localhost:{}/", at.port());
+    let mut answer = sent(&outward(&[], &[]), request(&url, at)).await.unwrap();
+    assert_eq!(answer.status, 307);
+    let to = ("location".to_owned(), format!("http://{elsewhere}/"));
+    assert_eq!(answer.headers, [to]);
+    assert_eq!(read(&mut answer).await.unwrap(), "");
+    asked.recv().await.unwrap();
+    assert!(asked.try_recv().is_err() && found.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn what_became_of_a_request_is_said_as_far_as_it_is_known() {
+    let by = outward(&[], &[]);
+    // Nobody is there, so nothing left.
+    let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = nobody.local_addr().unwrap();
+    drop(nobody);
+    let url = |at: SocketAddr| format!("http://localhost:{}/", at.port());
+    let unsent = sent(&by, request(&url(at), at)).await.err();
+    assert_eq!(unsent.map(|why| why.class), Some(Class::Unavailable));
+    // It has it, and says nothing that reads.
+    for (answer, cut) in [("", true), ("no HTTP", true), ("", false)] {
+        let (at, _asked) = server(answer, cut, None).await;
+        let mut request = request(&url(at), at);
+        request.limits.timeout_ms = 200;
+        let lost = sent(&by, request).await.err();
+        assert_eq!(lost, Some(UNCERTAIN), "{answer:?}, cut: {cut}");
+    }
+    // It answers, and not all of it.
+    let long = "HTTP/1.1 200 OK\r\ncontent-length: 65\r\n\r\n\
+                xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    let short = "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\ncut";
+    for (answer, cut, why) in [
+        (long, false, TOO_LONG),
+        (short, true, CUT),
+        (short, false, CUT),
+    ] {
+        let (at, _asked) = server(answer, cut, None).await;
+        let mut request = request(&url(at), at);
+        request.limits.timeout_ms = 200;
+        let mut answer = sent(&by, request).await.unwrap();
+        assert_eq!(read(&mut answer).await, Err(why));
+        // After that there is nothing more of it.
+        assert!(answer.body.next().await.is_none());
+    }
+}
+
+/// Whoever decided so before, no request is sent to an address its host may
+/// not be reached at.
+#[tokio::test]
+async fn where_a_request_may_go_is_held_to_once_more() {
+    let by = outward(&["tools.lan"], &[]);
+    for (url, address, may) in [
+        ("https://tools.example/", "93.184.216.34:443", true),
+        ("https://[2606:4700::1]/", "[2606:4700::1]:443", true),
+        ("http://tools.lan/", "10.0.0.7:80", true),
+        ("http://TOOLS.LAN/", "10.0.0.7:80", true),
+        ("https://tools.example/", "10.0.0.7:443", false),
+        ("https://tools.example/", "127.0.0.1:443", false),
+        ("https://tools.example/", "[::1]:443", false),
+        ("https://tools.example/", "169.254.169.254:443", false),
+        ("https://tools.example/", "[::ffff:127.0.0.1]:443", false),
+        // The home's own, whatever its operator listed.
+        ("http://tools.lan/", "10.9.0.3:80", false),
+        ("http://tools.lan/", "127.0.0.1:80", false),
+        ("not a url", "93.184.216.34:443", false),
+    ] {
+        let request = request(url, address.parse().unwrap());
+        let reached = match url.parse::<Uri>() {
+            Ok(url) => by.reaches(&url, &request).map(drop),
+            Err(_) => Err(ELSEWHERE),
+        };
+        assert_eq!(reached.is_ok(), may, "{url} at {address}");
+        if !may {
+            // So it is for whoever asks, who hears it at once.
+            assert_eq!(by.send(request).await.err(), Some(ELSEWHERE));
+        }
+    }
+}

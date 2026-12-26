@@ -155,30 +155,149 @@ async fn an_effect_goes_on_when_nobody_waits_for_it_and_is_waited_for_at_the_end
     assert!(root.names().is_empty());
 }
 
+/// What was told to end, and what ended, in order.
+type Order = Arc<Mutex<Vec<String>>>;
+
+/// Work that ends as long after it is told to as `takes` says.
+fn ends_after(name: &'static str, takes: u64, order: &Order) -> Work {
+    let order = order.clone();
+    Box::new(move |token| {
+        let order = order.clone();
+        let says = move |what: &str| order.lock().unwrap().push(format!("{what} {name}"));
+        Box::pin(async move {
+            token.cancelled().await;
+            says("told");
+            // Whoever waits for it waits for all of it.
+            sleep(Duration::from_millis(takes)).await;
+            says("over");
+            Exit::Done
+        })
+    })
+}
+
+/// A scope is closed before the next is told anything, and all that lives in
+/// one is told at once, the last that began first.
 #[tokio::test(start_paused = true)]
 async fn what_began_last_ends_first() {
-    let (root, order) = (root(), Arc::new(Mutex::new(Vec::new())));
-    let lives = |name: &'static str| -> Work {
-        let order = order.clone();
-        Box::new(move |token| {
-            let order = order.clone();
-            Box::pin(async move {
-                token.cancelled().await;
-                // Whoever waits for it waits for all of it.
-                sleep(Duration::from_millis(10)).await;
-                order.lock().unwrap().push(name);
-                Exit::Done
-            })
-        })
-    };
+    let (root, order) = (root(), Order::default());
+    let lives = |name, takes| ends_after(name, takes, &order);
     let first = root.child("first", Policy::Never);
     let second = root.child("second", Policy::Never);
-    second.run("c", lives("c"));
-    first.run("a", lives("a"));
-    first.run("b", lives("b"));
-    second.run("d", lives("d"));
-    root.run("e", lives("e"));
+    second.run("c", lives("c", 20));
+    first.run("a", lives("a", 20));
+    first.run("b", lives("b", 10));
+    second.run("d", lives("d", 10));
+    root.run("e", lives("e", 10));
     assert_eq!(root.names().len(), 5);
     assert!(root.close(soon()).await.is_empty());
-    assert_eq!(*order.lock().unwrap(), ["e", "d", "c", "b", "a"]);
+    let told = [
+        "told e", "over e", "told d", "told c", "over d", "over c", "told b", "told a", "over b",
+        "over a",
+    ];
+    assert_eq!(*order.lock().unwrap(), told);
+}
+
+/// What starts something by itself is told to end before what it started is
+/// waited for, and starts nothing in that time.
+#[tokio::test(start_paused = true)]
+async fn what_a_scope_that_closes_waits_for_does_not_grow_by_what_lives_in_it() {
+    let root = root();
+    let scope = root.child("domains", Policy::Never);
+    let (starts, begun) = (scope.clone(), Arc::new(AtomicUsize::new(0)));
+    let counts = begun.clone();
+    scope.run(
+        "triggers",
+        Box::new(move |token| {
+            let (starts, counts) = (starts.clone(), counts.clone());
+            Box::pin(async move {
+                while !token.is_cancelled() {
+                    counts.fetch_add(1, Ordering::Relaxed);
+                    let work = sleep(Duration::from_secs(3));
+                    starts.effect("fired", Box::pin(work));
+                    tokio::select! {
+                        () = token.cancelled() => {}
+                        () = sleep(Duration::from_secs(1)) => {}
+                    }
+                }
+                Exit::Done
+            })
+        }),
+    );
+    sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(begun.load(Ordering::Relaxed), 3);
+    let began = Instant::now();
+    assert!(root.close(soon()).await.is_empty());
+    assert_eq!(begun.load(Ordering::Relaxed), 3);
+    assert_eq!(began.elapsed(), Duration::from_millis(2_500));
+}
+
+/// An effect may need another to be through with what it does. One that goes
+/// on so past its time begins no more, and none is left.
+#[tokio::test(start_paused = true)]
+async fn an_effect_begins_another_while_its_scope_has_time_and_none_after() {
+    fn again(scope: Scope, begun: Arc<AtomicUsize>) -> BoxFuture<'static, ()> {
+        begun.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            sleep(Duration::from_secs(4)).await;
+            scope.effect("again", again(scope.clone(), begun));
+        })
+    }
+    let (root, begun) = (root(), Arc::new(AtomicUsize::new(0)));
+    let scope = root.child("domains", Policy::Never);
+    scope.effect("again", again(scope.clone(), begun.clone()));
+    let deadline = soon();
+    assert_eq!(root.close(deadline).await, ["domains.again"]);
+    assert_eq!(Instant::now(), deadline);
+    assert_eq!(begun.load(Ordering::Relaxed), 3);
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(begun.load(Ordering::Relaxed), 3);
+    assert!(root.names().is_empty());
+    // What is made in it by then is as closed as it is.
+    let late = scope.child("late", Policy::Never);
+    late.effect("one", Box::pin(async { panic!("it is not begun") }));
+    sleep(Duration::from_secs(1)).await;
+    assert!(late.names().is_empty());
+}
+
+/// Whoever closes a scope may be cut off, and closes it again: nothing that
+/// was being waited for is lost sight of.
+#[tokio::test(start_paused = true)]
+async fn a_scope_whose_close_was_cut_off_is_closed_by_the_next() {
+    let root = root();
+    let scope = root.child("connections", Policy::Never);
+    scope.effect("slow", Box::pin(sleep(Duration::from_secs(5))));
+    scope.effect("stuck", Box::pin(std::future::pending()));
+    let cut = tokio::time::timeout(Duration::from_secs(1), scope.close(soon()));
+    assert!(cut.await.is_err());
+    assert_eq!(root.names(), ["connections.slow", "connections.stuck"]);
+    let dropped = scope.close(Instant::now() + Duration::from_secs(1)).await;
+    assert_eq!(dropped, ["connections.stuck", "connections.slow"]);
+    assert!(root.names().is_empty());
+    assert!(root.close(soon()).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_there_from_the_beginning_is_no_work_and_all_else_is() {
+    let root = root();
+    let policy = Policy::OnFault {
+        max: 3,
+        within: Duration::from_secs(60),
+    };
+    let scope = root.child("domains", policy);
+    let order = Order::default();
+    scope.run("upkeep", ends_after("upkeep", 0, &order));
+    // One that is not through yet, though it was begun before.
+    scope.effect("recovers", Box::pin(sleep(Duration::from_secs(1))));
+    let begun = scope.begun();
+    assert!(scope.is_at_work(begun));
+    sleep(Duration::from_secs(2)).await;
+    assert!(!scope.is_at_work(begun));
+    // A turn lives as long as it has to, and is begun again where it faults.
+    let (work, _) = counted(|n| if n < 3 { BROKE } else { Exit::Done });
+    scope.run("turn", work);
+    assert!(scope.is_at_work(begun));
+    sleep(Duration::from_secs(5)).await;
+    assert!(!scope.is_at_work(begun));
+    scope.effect("call", Box::pin(sleep(Duration::from_secs(1))));
+    assert!(scope.is_at_work(begun) && root.is_at_work(0));
 }

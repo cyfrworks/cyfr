@@ -52,6 +52,10 @@ enum Child {
     Scope(Scope),
 }
 
+/// How long one that was cut off has to be gone. It is, wherever it next
+/// waits for anything.
+const GONE_WITHIN: Duration = Duration::from_secs(1);
+
 /// A task, and whether it is still there.
 #[derive(Clone)]
 struct Going {
@@ -60,13 +64,16 @@ struct Going {
 }
 
 impl Going {
-    /// Whether it ended by `deadline`. One that did not is cut off.
+    /// Whether it ended by `deadline`. One that did not is cut off, and
+    /// nothing of it goes on after this.
     async fn ends_by(mut self, deadline: Instant) -> bool {
-        let ended = timeout_at(deadline, self.ended.wait_for(|ended| *ended));
         // An error is that the task is gone, which is an end.
+        let ended = timeout_at(deadline, self.ended.wait_for(|ended| *ended));
         let in_time = ended.await.is_ok();
         if !in_time {
             self.aborts.abort();
+            let gone = Instant::now() + GONE_WITHIN;
+            let _ = timeout_at(gone, self.ended.wait_for(|ended| *ended)).await;
         }
         in_time
     }
@@ -77,7 +84,9 @@ struct Children {
     /// In the order they began.
     all: BTreeMap<u64, Child>,
     begun: u64,
-    /// Nothing is begun once the scope has closed.
+    /// Nothing that would live long is begun once the scope closes,
+    closing: bool,
+    /// and nothing at all once it has closed, or its time is up.
     closed: bool,
 }
 
@@ -126,7 +135,8 @@ impl Scope {
     /// A scope inside this one, that ends with it.
     pub(crate) fn child(&self, name: &'static str, policy: Policy) -> Self {
         let child = Self::new(name, policy, self.0.on.clone(), Some(self.clone()));
-        self.begin(|_| Child::Scope(child.clone()));
+        child.children().closed = self.children().closed;
+        self.begin(false, |_| Child::Scope(child.clone()));
         child
     }
 
@@ -135,10 +145,11 @@ impl Scope {
         children.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps what `begins` begins, under a number of its own.
-    fn begin(&self, begins: impl FnOnce(u64) -> Child) {
+    /// Keeps what `begins` begins, under a number of its own. `lives` is
+    /// whether that would live long.
+    fn begin(&self, lives: bool, begins: impl FnOnce(u64) -> Child) {
         let mut children = self.children();
-        if children.closed {
+        if children.closed || lives && children.closing {
             return;
         }
         let number = children.begun;
@@ -176,7 +187,7 @@ impl Scope {
     ) {
         let (over, token) = Token::new();
         let work = work(token.clone());
-        self.begin(|number| {
+        self.begin(true, |number| {
             let scope = self.clone();
             let one = async move {
                 if let Err(why) = start(&scope.0.on, work).await
@@ -215,6 +226,25 @@ impl Scope {
         }
     }
 
+    /// How much was begun in it so far, by which `is_at_work` knows what was
+    /// begun since.
+    pub(crate) fn begun(&self) -> u64 {
+        self.children().begun
+    }
+
+    /// Whether anything goes on in it but what has lived there since it had
+    /// `begun` so much: any effect, and whatever was to live long after that.
+    pub(crate) fn is_at_work(&self, begun: u64) -> bool {
+        self.children()
+            .all
+            .iter()
+            .any(|(number, child)| match child {
+                Child::Lives(..) => *number >= begun,
+                Child::Effect(..) => true,
+                Child::Scope(scope) => scope.is_at_work(0),
+            })
+    }
+
     /// The names of everything that goes on in it, as deep as it goes.
     pub(crate) fn names(&self) -> Vec<String> {
         let children = self.children();
@@ -233,37 +263,67 @@ impl Scope {
         names
     }
 
-    /// Ends everything in it, the last that began first: what lives long is
-    /// told to end, and an effect is waited for. Whatever is left at
-    /// `deadline` is cut off, and the names of the effects among it are
-    /// answered: nobody knows what came of those.
+    /// Ends everything in it, the last that began first. What lives long is
+    /// told to end before any of it is waited for, so that it begins nothing
+    /// more, and an effect is waited for. Whatever is left at `deadline` is
+    /// cut off, and the names of the effects among it are answered: nobody
+    /// knows what came of those.
+    ///
+    /// Whoever stops waiting for this may ask again: what has not ended is
+    /// still here.
     pub(crate) fn close(&self, deadline: Instant) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let mut dropped = Vec::new();
-            loop {
-                let last = {
-                    let mut children = self.children();
-                    let Some((_, last)) = children.all.pop_last() else {
-                        children.closed = true;
-                        return dropped;
-                    };
-                    last
-                };
-                match last {
-                    Child::Lives(_, over, going) => {
+            {
+                let mut children = self.children();
+                children.closing = true;
+                for child in children.all.values().rev() {
+                    if let Child::Lives(_, over, _) = child {
                         over.cancel();
+                    }
+                }
+            }
+            let mut dropped = Vec::new();
+            while let Some((number, last)) = self.last(deadline) {
+                match last {
+                    Last::Lives(going) => {
                         going.ends_by(deadline).await;
                     }
-                    Child::Effect(name, going) => {
+                    Last::Effect(name, going) => {
                         if !going.ends_by(deadline).await {
                             dropped.push(format!("{}.{name}", self.0.name));
                         }
                     }
-                    Child::Scope(scope) => dropped.extend(scope.close(deadline).await),
+                    Last::Scope(scope) => dropped.extend(scope.close(deadline).await),
                 }
+                self.children().all.remove(&number);
             }
+            dropped
         })
     }
+
+    /// What began last of all that is there, or none once the scope has
+    /// closed. Past `deadline` nothing is begun any more, by what is cut off
+    /// either.
+    fn last(&self, deadline: Instant) -> Option<(u64, Last)> {
+        let mut children = self.children();
+        let last = children.all.last_key_value().map(|(number, last)| {
+            let last = match last {
+                Child::Lives(_, _, going) => Last::Lives(going.clone()),
+                Child::Effect(name, going) => Last::Effect(name, going.clone()),
+                Child::Scope(scope) => Last::Scope(scope.clone()),
+            };
+            (*number, last)
+        });
+        children.closed |= last.is_none() || Instant::now() >= deadline;
+        last
+    }
+}
+
+/// What a scope that closes waits for next.
+enum Last {
+    Lives(Going),
+    Effect(&'static str, Going),
+    Scope(Scope),
 }
 
 /// One start of `work`, and why it faulted if it did. A panic is a fault of
@@ -320,12 +380,12 @@ async fn keeps(
 
 impl Tasks for Scope {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
-        self.begin(|number| Child::Effect(name, self.task(number, work)));
+        self.begin(false, |number| Child::Effect(name, self.task(number, work)));
     }
 
     fn run(&self, name: &'static str, work: Work) {
         let (over, token) = Token::new();
-        self.begin(|number| {
+        self.begin(true, |number| {
             let scope = self.clone();
             let lives = async move {
                 let Inner { on, policy, .. } = &*scope.0;

@@ -63,6 +63,9 @@ fn written(description: &Description, told: &Value) -> Value {
         }
         whole["listeners"][name] = listener;
     }
+    if let Some(secret) = &description.link_secret {
+        whole["listeners"]["tunnel"]["secret"] = secret.expose_secret().as_str().into();
+    }
     let mut lists = [
         ("directory_roots", description.directory_roots.clone()),
         ("private_hosts", description.private_hosts.clone()),
@@ -126,6 +129,21 @@ fn written(description: &Description, told: &Value) -> Value {
             "worker": locus.worker, "service": locus.service, "host_api": locus.host_api,
             "host_bind": description.host_bind.unwrap().to_string(), "secret": hex,
         });
+        let key = |role: &str| {
+            let secret = told["locus"][role]["secret"].clone();
+            let bytes: [u8; 32] = decode_hex(secret.as_str().unwrap()).unwrap();
+            (secret, Secret::new(bytes))
+        };
+        if let Some(builds) = &locus.builds {
+            let (secret, key) = key("builds");
+            assert!(builds.key.eq_ct(&key));
+            whole["locus"]["builds"] = json!({ "url": builds.url, "secret": secret });
+        }
+        if let Some(backends) = &locus.backends {
+            // Nothing tells its key either, and `BackendsKey` compares none.
+            let secret = &told["locus"]["backends"]["secret"];
+            whole["locus"]["backends"] = json!({ "url": backends.url, "secret": secret });
+        }
     }
     whole
 }
@@ -199,6 +217,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         // It says what is wrong, and repeats no secret.
         for secret in [
             &told["locus"]["secret"],
+            &told["listeners"]["tunnel"]["secret"],
             &told["blobs"]["s3"]["secret_access_key"],
         ] {
             let said = secret
@@ -223,10 +242,108 @@ fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
         "host_api": "http://127.0.0.2:4001", "host_bind": "127.0.0.2:4001",
         "secret": "07".repeat(32),
     });
-    let egress = described(&whole).ok().unwrap().egress();
-    assert_eq!(egress.private_hosts, ["models.lan", "10.0.0.7"]);
-    let own: Vec<_> = egress.own.iter().map(ToString::to_string).collect();
-    assert_eq!(own, ["127.0.0.2/32", "127.0.0.1/32"]);
+    let own = |whole: &Value| -> Vec<String> {
+        let egress = described(whole).ok().unwrap().egress();
+        assert_eq!(egress.private_hosts, ["models.lan", "10.0.0.7"]);
+        egress.own.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(own(&whole), ["127.0.0.1/32", "127.0.0.2/32"]);
+    // Each of its roles, wherever that is, and however it is written.
+    let role = |url: &str| json!({ "url": url, "secret": "08".repeat(32) });
+    whole["locus"]["builds"] = role("http://127.0.0.3");
+    whole["locus"]["backends"] = role("http://127.0.0.4:4400/");
+    let last = ["127.0.0.3/32", "127.0.0.4/32"];
+    assert_eq!(own(&whole)[2..], last);
+    whole["locus"]["backends"] = role("http://127.0.0.3:4400");
+    assert_eq!(own(&whole)[2..], last[..1]);
+}
+
+/// The members that `cyfr-hostd`'s fake home has no name for, and which the
+/// contract has no accepted description with, therefore.
+#[test]
+fn a_locus_has_its_other_roles_and_a_tunnel_its_secret_where_they_are_said() {
+    let mut whole = least();
+    whole["listeners"]["tunnel"] = json!({
+        "socket": "/run/cyfr-link/cyfrd.sock", "hosts": ["home.link.example"],
+    });
+    whole["locus"] = json!({
+        "worker": "http://172.31.0.3:4200", "service": "wrk_locus",
+        "host_api": "http://172.31.0.2:4300", "host_bind": "172.31.0.2:4300",
+        "secret": "07".repeat(32),
+    });
+    let none = described(&whole).ok().unwrap();
+    let locus = none.locus.as_ref().unwrap();
+    assert!(none.link_secret.is_none() && locus.builds.is_none() && locus.backends.is_none());
+    assert_eq!(written(&none, &whole), whole);
+
+    let role = |url: &str, digits: &str| json!({ "url": url, "secret": digits.repeat(32) });
+    let vectors = prima::testkit::vectors("link");
+    for secret in vectors.cases("secrets") {
+        whole["listeners"]["tunnel"]["secret"] = secret["text"].clone();
+        whole["locus"]["builds"] = role("http://172.31.0.3:4100", "08");
+        whole["locus"]["backends"] = role("http://172.31.0.3:4400", "09");
+        let all = described(&whole).unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(written(&all, &whole), whole);
+    }
+    for secret in vectors.cases("secret_refusals") {
+        let mut whole = whole.clone();
+        whole["listeners"]["tunnel"]["secret"] = secret["text"].clone();
+        let named = "the description: listeners.tunnel.secret ";
+        assert!(why(&whole, None).starts_with(named), "{}", secret["why"]);
+    }
+    for (role, member, value, names) in [
+        ("builds", "url", json!(null), "locus.builds.url"),
+        (
+            "builds",
+            "url",
+            json!("https://172.31.0.3"),
+            "locus.builds.url",
+        ),
+        (
+            "builds",
+            "secret",
+            json!("08".repeat(31)),
+            "locus.builds.secret",
+        ),
+        (
+            "backends",
+            "url",
+            json!("http://172.31.0.3/v1"),
+            "locus.backends.url",
+        ),
+        (
+            "backends",
+            "secret",
+            json!("ZZ".repeat(32)),
+            "locus.backends.secret",
+        ),
+        (
+            "backends",
+            "service",
+            json!("wrk"),
+            "locus.backends.service",
+        ),
+    ] {
+        let mut whole = whole.clone();
+        whole["locus"][role][member] = value;
+        let why = why(&whole, None);
+        let named = format!("the description: {names} ");
+        assert!(why.starts_with(&named), "{why}");
+        assert!(!why.contains("ZZZ") && !why.contains("0808"), "{why}");
+    }
+    let missing = |role: &str, member: &str| {
+        let mut whole = whole.clone();
+        whole["locus"][role].as_object_mut().unwrap().remove(member);
+        why(&whole, None)
+    };
+    for (role, member) in [
+        ("builds", "url"),
+        ("builds", "secret"),
+        ("backends", "secret"),
+    ] {
+        let named = format!("the description: locus.{role}.{member} is missing");
+        assert_eq!(missing(role, member), named);
+    }
 }
 
 /// The sources of `cyfrd`, each by its name.
