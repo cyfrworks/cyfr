@@ -312,7 +312,7 @@ impl Opus {
         // Taken before anything is entered, so that no end of the right is
         // missed.
         let right = self.sanctum.watch_execution(wants.person, wants.standing);
-        let boot = self.greeted().await?;
+        self.greeted().await?;
         let store = self.sanctum.store();
         let id = RunId::mint(store.now().0, random()?);
         let (wanted, is_wanted) = Wanted::new(&self.held, id);
@@ -338,7 +338,7 @@ impl Opus {
             {
                 return Err(held_back(program.faults, wait));
             }
-            let program = opus.lets_have(tx, &owner, program, &boot)?;
+            let program = opus.lets_have(tx, &owner, program)?;
             let key = wants.key.unwrap_or_else(|| id.to_string());
             let new = Opens {
                 id,

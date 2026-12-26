@@ -9,13 +9,15 @@ use arca::Delivery;
 use opus::BrainPosted;
 use opus::testkit::programs::brain::FakeBrain;
 use prima::teller::{CredentialKind, SessionOwner};
-use sanctum::testing::{disclosed, renews, revokes, sealed, work_ended};
+use sanctum::testing::{disclosed, enters_anew, renews, revokes, sealed, work_ended};
 use sanctum::{Reader, VaultEntry};
 
 use super::brain::{going_on, hears, saying, starting, thinker};
 use super::dropped::stops;
 use super::teller::secret;
 use super::*;
+
+const MINUTE_MS: u64 = 60_000;
 
 fn key() -> EntryId {
     EntryId::mint(1, [1; 10])
@@ -32,6 +34,16 @@ impl Home {
     /// One whose person keeps a credential of `kind`, and signed for
     /// `program` to be shown it.
     async fn showing(kind: CredentialKind, program: Value) -> Self {
+        Self::showing_until(kind, program, None).await
+    }
+
+    /// The same of an account whose token is good for so many minutes, which
+    /// the home renews as its own client at the provider.
+    async fn with_an_account(minutes: u64, program: Value) -> Self {
+        Self::showing_until(CredentialKind::Oauth, program, Some(minutes)).await
+    }
+
+    async fn showing_until(kind: CredentialKind, program: Value, minutes: Option<u64>) -> Self {
         let home = Self::live().await;
         home.backends.plays("the-shell", || {
             |heard: Heard<'_>| match heard {
@@ -51,11 +63,41 @@ impl Home {
             disclosable: true,
             live: true,
             entered: 1,
-            expires_at: None,
+            expires_at: minutes.map(|it| home.in_minutes(it)),
         };
+        if minutes.is_some() {
+            let client = VaultEntry {
+                entry: EntryId::mint(1, [2; 10]),
+                name: "This CYFR at GitHub".to_owned(),
+                disclosable: false,
+                expires_at: None,
+                ..entry.clone()
+            };
+            let kind = CredentialKind::OauthClient;
+            sanctum::testing::store(&home.sanctum, home.me, kind, client).await;
+        }
         sanctum::testing::store(&home.sanctum, home.me, kind, entry).await;
         home.signs_for(&shown(program), false).await;
         home
+    }
+
+    /// The time in so many minutes, by the home's clock.
+    fn in_minutes(&self, minutes: u64) -> u64 {
+        self.sanctum.store().now().0 + minutes * MINUTE_MS
+    }
+
+    /// Has it be so many milliseconds before the token there is may be shown
+    /// to nobody new.
+    async fn is_as_the_token_ends(&self, before: u64) {
+        let vault = self.sanctum.vault();
+        let athanor = athanor_kept(&self.sanctum, self.me).await;
+        let ends = self.sanctum.store().read(move |tx| {
+            let owner = arca::testkit::athanor(tx, athanor);
+            Ok::<_, Refusal>(vault.entry(tx, &owner, key())?.unwrap().expires_at)
+        });
+        let ends = ends.await.unwrap().expect("its provider said");
+        self.clock
+            .advance_ms(ends - MINUTE_MS - before - self.in_minutes(0));
     }
 
     fn teller(&self) -> &Teller {
@@ -280,7 +322,7 @@ async fn a_session_is_opened_only_with_what_its_person_lets_it_have_now() {
         let first = home.opens("shell").await.unwrap();
         assert_eq!(home.were_shown(), [(1, secret(1))]);
         if is_entered_anew {
-            renews(&home.sanctum, key()).await;
+            enters_anew(&home.sanctum, key()).await;
         } else {
             revokes(&home.sanctum, key()).await;
         }
@@ -306,95 +348,277 @@ async fn a_session_is_opened_only_with_what_its_person_lets_it_have_now() {
     }
 }
 
-/// The home renews an account by itself. Whoever is at work goes on with what
-/// they have, and nobody new is given that: the program goes to its next
-/// version as soon as nothing of it is at work.
+/// The home renews an account by itself, and that ends nothing and keeps
+/// nothing from being opened. The service has one environment for what is at
+/// work, which whatever is opened beside it shares, and nothing newer is said
+/// to have been shown to them. Once nothing is at work the next is given what
+/// there is by then.
 #[tokio::test]
-async fn an_account_that_was_renewed_ends_nothing_that_is_at_work() {
-    let home = Home::showing(CredentialKind::Oauth, shell()).await;
+async fn an_account_that_was_renewed_ends_nothing_and_keeps_nothing_from_opening() {
+    let home = Home::with_an_account(60, shell()).await;
     let first = home.opens("shell").await.unwrap();
+    let version = home.version().await;
+    for _ in 0..3 {
+        renews(&home.sanctum, key()).await;
+    }
+    let second = home.opens("shell").await.unwrap();
+    assert_eq!(home.were_shown(), [(1, secret(1)), (1, secret(1))]);
+    assert_eq!(home.is_shown(&version).await, 1);
+    for session in [first, second] {
+        assert!(home.types("shell", session, "ls").await.is_ok());
+    }
+    home.closes("shell", first).await.unwrap();
+    home.closes("shell", second).await.unwrap();
+    home.opens("shell").await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(2, secret(4))]);
+    // The teller renewed none of it for this.
+    assert!(home.teller().renews().is_empty());
+}
+
+/// What an account's person authorized anew is another credential, however
+/// alike it is: while the last one is at work no session is opened, and the
+/// next is given the new one.
+#[tokio::test]
+async fn an_account_that_was_authorized_anew_waits_for_what_is_at_work() {
+    let home = Home::with_an_account(60, shell()).await;
+    let first = home.opens("shell").await.unwrap();
+    enters_anew(&home.sanctum, key()).await;
+    // Renewed after, it is still another than there was.
     renews(&home.sanctum, key()).await;
     let no = home.opens("shell").await.unwrap_err();
     assert_eq!(
         refused(&no),
-        (Class::Conflict, "program_credential_renewed")
+        (Class::Conflict, "program_credential_changed")
     );
     assert!(home.types("shell", first, "ls").await.is_ok());
     assert_eq!(home.were_shown(), [(1, secret(1))]);
     home.closes("shell", first).await.unwrap();
     home.opens("shell").await.unwrap();
     home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(2, secret(3))]);
+}
+
+/// Nothing is started with a token that has run out, or is about to. While
+/// something is at work with it that is said, whether or not the account was
+/// renewed since, and what is at work goes on. The next that opens has it
+/// renewed.
+#[tokio::test]
+async fn a_token_that_ran_out_is_given_to_nobody_new() {
+    for is_renewed in [false, true] {
+        let home = Home::with_an_account(60, shell()).await;
+        let first = home.opens("shell").await.unwrap();
+        if is_renewed {
+            renews(&home.sanctum, key()).await;
+        }
+        // Each opening is some moments after the last.
+        home.is_as_the_token_ends(10).await;
+        let second = home.opens("shell").await.unwrap();
+        home.closes("shell", second).await.unwrap();
+        home.clock.advance_ms(10);
+        let no = home.opens("shell").await.unwrap_err();
+        assert_eq!(
+            refused(&no),
+            (Class::Conflict, "program_credential_run_out")
+        );
+        assert!(home.types("shell", first, "ls").await.is_ok());
+        assert!(home.teller().renews().is_empty());
+        home.closes("shell", first).await.unwrap();
+        home.teller().renews_until(Some(home.in_minutes(60)));
+        home.opens("shell").await.unwrap();
+        home.backends.until_running(1).await;
+        let now = if is_renewed { 3 } else { 2 };
+        assert_eq!(home.were_shown(), [(2, secret(now))]);
+        assert_eq!(home.teller().renews(), [now - 1]);
+    }
+}
+
+/// An account whose token is about to run out is renewed before a program is
+/// shown it, once however many begin, and the program is given what it was
+/// renewed to and is masked of that.
+#[tokio::test]
+async fn an_account_that_is_about_to_run_out_is_renewed_before_a_program_is_shown_it() {
+    let home = Home::with_an_account(1, shell()).await;
+    home.teller().renews_until(Some(home.in_minutes(60)));
+    let (one, other) = tokio::join!(home.opens("shell"), home.opens("shell"));
+    let (one, _) = (one.unwrap(), other.unwrap());
+    assert_eq!(home.were_shown(), [(1, secret(2)), (1, secret(2))]);
+    assert_eq!(home.teller().renews(), [1]);
+    let mut screen = home.watches("shell", one, None).await.unwrap();
+    let encoded = teller::encoded(2);
+    home.types("shell", one, &encoded).await.unwrap();
+    assert_eq!(shows(&mut screen).await, "[REDACTED]");
+    // It is what the version was given: nothing newer is there for the next.
+    home.opens("shell").await.unwrap();
+    assert_eq!(home.were_shown().len(), 3);
+    assert!(home.were_shown().iter().all(|it| *it == (1, secret(2))));
+    assert_eq!(home.teller().renews(), [1]);
+}
+
+/// A provider that gives tokens which run out at once is asked for one, and
+/// the program starts with that. Nothing shares it: it is as good as run out.
+#[tokio::test]
+async fn a_token_that_is_never_good_for_long_is_renewed_once_for_a_start() {
+    let home = Home::with_an_account(1, shell()).await;
+    home.teller().renews_until(Some(home.in_minutes(1)));
+    home.opens("shell").await.unwrap();
+    assert_eq!(home.were_shown(), [(1, secret(2))]);
+    assert_eq!(home.teller().renews(), [1]);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(
+        refused(&no),
+        (Class::Conflict, "program_credential_run_out")
+    );
+}
+
+/// A start is refused where the account is not renewed, in the words a
+/// request is refused in. Nothing runs, nothing is left open, and once its
+/// person has seen to the account the program starts.
+#[tokio::test]
+async fn a_program_does_not_start_with_an_account_that_is_not_renewed() {
+    let home = Home::with_an_account(1, shell()).await;
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::SetupRequired, "grant_refused"));
+    assert_eq!(home.were_shown(), []);
+    let listed = &home.lists().await[0];
+    assert_eq!(listed["sessions"], json!([]));
+    assert_eq!(listed["ended"][0]["reason"], "It could not be started.");
+    home.teller().renews_until(Some(home.in_minutes(60)));
+    home.opens("shell").await.unwrap();
     assert_eq!(home.were_shown(), [(2, secret(2))]);
 }
 
-/// A brain at its work is not ended by a renewal, and one that rests makes
-/// room for the next version. The turn that comes back to one that rests is
-/// new work as any other: it is given leave anew.
-#[tokio::test]
-async fn a_brain_at_rest_is_gone_on_with_only_with_what_it_was_shown() {
-    let home = Home::showing(CredentialKind::Oauth, thinker()).await;
-    let _speaks = home.speaks();
-    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
-    renews(&home.sanctum, key()).await;
-    let elsewhere = |n: u8| opus::BrainStart {
+fn elsewhere(n: u8) -> opus::BrainStart {
+    opus::BrainStart {
         thread: brain::thread(n),
         ..starting()
-    };
-    let no = home
-        .thinks(&home.turn(2, 1), elsewhere(2))
-        .await
-        .unwrap_err();
-    assert_eq!(no.reason.as_str(), "program_credential_renewed");
+    }
+}
+
+/// Has `brain` do its work, and leaves it to rest.
+async fn rests(mut brain: opus::Brain) {
     assert_eq!(brain.post(saying("p", "Hi.")).await, Ok(BrainPosted::Taken));
     hears(&mut brain).await;
     hears(&mut brain).await;
     assert_eq!(brain.rest().await, None);
-    let mut other = home.thinks(&home.turn(2, 1), elsewhere(2)).await.unwrap();
-    home.backends.until_running(1).await;
-    assert_eq!(home.were_shown(), [(2, secret(2))]);
-    // The same of the thread's own.
-    other.post(saying("q", "Hi.")).await.unwrap();
-    hears(&mut other).await;
-    hears(&mut other).await;
-    assert_eq!(other.rest().await, None);
+}
+
+/// A brain at its work is ended by no renewal, and another thread's thinks
+/// beside it with the same. One that rests gives way: the turn that comes
+/// back to it is new work as any other, and is given what there is by then,
+/// unless something is at work that keeps the program's environment what it
+/// is.
+#[tokio::test]
+async fn a_brain_at_rest_gives_way_to_what_its_person_has_by_now() {
+    let home = Home::with_an_account(60, thinker()).await;
+    let _speaks = home.speaks();
     let again = |n| opus::BrainStart {
         thread: brain::thread(n),
         ..going_on("session-1", &[])
     };
+    let first = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    renews(&home.sanctum, key()).await;
+    let other = home.thinks(&home.turn(2, 1), elsewhere(2)).await.unwrap();
+    assert_eq!(home.were_shown(), [(1, secret(1)), (1, secret(1))]);
+    // The first is at work, so the other goes on as it is.
+    let started = home.backends.running()[1].0.clone();
+    rests(other).await;
     let other = home.thinks(&home.turn(3, 1), again(2)).await.unwrap();
+    assert_eq!(home.backends.running()[1].0, started);
+    rests(other).await;
+    rests(first).await;
+    // Both rest, and the one that is gone on with begins anew.
+    let other = home.thinks(&home.turn(4, 1), again(2)).await.unwrap();
+    home.backends.until_running(1).await;
     assert_eq!(home.were_shown(), [(2, secret(2))]);
-    drop(other);
-    home.backends.until_running(0).await;
-    let mut last = home.thinks(&home.turn(4, 1), again(2)).await.unwrap();
-    last.post(saying("r", "Hi.")).await.unwrap();
-    hears(&mut last).await;
-    hears(&mut last).await;
-    assert_eq!(last.rest().await, None);
+    rests(other).await;
+
+    // One that has what there is goes on with it. Its token runs out, and it
+    // gives way though nothing was renewed yet.
+    let started = home.backends.running()[0].0.clone();
+    let other = home.thinks(&home.turn(5, 1), again(2)).await.unwrap();
+    assert_eq!(home.backends.running()[0].0, started);
+    home.clock.advance_ms(59 * MINUTE_MS);
+    rests(other).await;
+    home.teller().renews_until(Some(home.in_minutes(60)));
+    let other = home.thinks(&home.turn(6, 1), again(2)).await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(3, secret(3))]);
+    rests(other).await;
+
     revokes(&home.sanctum, key()).await;
-    let no = home.thinks(&home.turn(5, 1), again(2)).await.unwrap_err();
+    let no = home.thinks(&home.turn(7, 1), again(2)).await.unwrap_err();
     assert_eq!(no.reason.as_str(), "definition_not_confirmed");
     home.backends.until_running(0).await;
 }
 
 /// A server of tools is one process for whoever uses it. None of them has it
-/// use what their person took back, and one whose account was renewed is
-/// started again as soon as nobody waits for it.
+/// use what their person took back, and one whose account was renewed, or
+/// whose token has run out, is started again before its next use as soon as
+/// nobody waits for it.
 #[tokio::test]
 async fn a_server_of_tools_is_used_only_with_what_its_person_lets_it_have_now() {
-    let home = Home::showing(CredentialKind::Oauth, server::server()).await;
+    let home = Home::with_an_account(60, server::server()).await;
     let told = server::Told::default();
     told.plays(&home);
     let _speaks = home.speaks();
     home.connects().await.unwrap();
     home.uses(json!({ "a": 1 })).await.unwrap();
     assert_eq!(home.were_shown(), [(1, secret(1))]);
-    renews(&home.sanctum, key()).await;
-    home.uses(json!({ "a": 2 })).await.unwrap();
+    {
+        // It is at work for somebody.
+        let mut waits = Box::pin(home.uses(json!({ "do": "hold" })));
+        tokio::select! {
+            _ = &mut waits => unreachable!("nothing answers it"),
+            () = told.until(|told| told.last()["params"]["arguments"]["do"] == "hold") => {}
+        }
+        renews(&home.sanctum, key()).await;
+        home.uses(json!({ "a": 2 })).await.unwrap();
+        assert_eq!(home.were_shown(), [(1, secret(1))]);
+    }
+    home.uses(json!({ "a": 3 })).await.unwrap();
     home.backends.until_running(1).await;
     assert_eq!(home.were_shown(), [(2, secret(2))]);
+
+    home.clock.advance_ms(59 * MINUTE_MS);
+    home.teller().renews_until(Some(home.in_minutes(60)));
+    home.uses(json!({ "a": 4 })).await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(3, secret(3))]);
+
     revokes(&home.sanctum, key()).await;
     let before = told.methods().len();
-    let no = home.uses(json!({ "a": 3 })).await.unwrap_err();
+    let no = home.uses(json!({ "a": 5 })).await.unwrap_err();
     assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
     assert_eq!(told.methods().len(), before);
+}
+
+/// The process of a server of tools that nobody asks anything is at nothing:
+/// it gives way to its program's own terminal, which is given what there is
+/// by now. While the terminal is at work the server shares that.
+#[tokio::test]
+async fn an_idle_server_of_tools_gives_way_to_its_programs_terminal() {
+    let home = Home::with_an_account(60, server::server()).await;
+    let told = server::Told::default();
+    told.plays(&home);
+    let _speaks = home.speaks();
+    home.connects().await.unwrap();
+    home.uses(json!({ "a": 1 })).await.unwrap();
+    renews(&home.sanctum, key()).await;
+    let terminal = home.opens("tools").await.unwrap();
+    assert_eq!(home.version().await.epoch, 2);
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(2, secret(2))]);
+
+    renews(&home.sanctum, key()).await;
+    home.uses(json!({ "a": 2 })).await.unwrap();
+    home.uses(json!({ "a": 3 })).await.unwrap();
+    assert_eq!(home.were_shown(), [(2, secret(2)), (2, secret(2))]);
+    let greeted = told.methods().into_iter().filter(|it| it == "initialize");
+    assert_eq!(greeted.count(), 2, "it was started once more and goes on");
+
+    home.closes("tools", terminal).await.unwrap();
+    home.uses(json!({ "a": 4 })).await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(3, secret(3))]);
 }

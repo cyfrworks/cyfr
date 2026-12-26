@@ -46,7 +46,7 @@ impl Told {
     }
 
     /// Waits until what it was told is so.
-    async fn until(&self, is_so: impl Fn(&Self) -> bool) {
+    pub(super) async fn until(&self, is_so: impl Fn(&Self) -> bool) {
         while !is_so(self) {
             tokio::task::yield_now().await;
         }
@@ -63,7 +63,7 @@ impl Told {
         asked.unwrap().clone()
     }
 
-    fn last(&self) -> Value {
+    pub(super) fn last(&self) -> Value {
         self.0.lock().unwrap().last().unwrap().clone()
     }
 

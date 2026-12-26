@@ -67,8 +67,8 @@ pub(crate) struct Live {
     pub(super) asked: Mutex<Option<Asked>>,
     /// The packs its process has, by the name of their set.
     pub(super) packs: Mutex<Option<Digest>>,
-    /// Whether its person's vault has something newer than what its version
-    /// was shown.
+    /// Whether a process that began now would be given something newer of its
+    /// person's vault than its version was, or what that was has run out.
     pub(super) is_outdated: AtomicBool,
     /// What the service calls its process, once it said that it runs.
     pub(super) named: OnceCell<String>,
@@ -513,6 +513,15 @@ impl Held {
             live.finds(over);
         }
         self.owes.notify_one();
+    }
+
+    /// The sessions of the program `server` that are at nothing: its brains
+    /// that rest, and its process as a server of tools while nobody waits for
+    /// anything of that.
+    pub(super) fn idle(&self, server: &str) -> BTreeSet<RunId> {
+        let mut idle = self.rests.of(server);
+        idle.extend(self.talks.idle(server));
+        idle
     }
 
     /// The place of the program `server`'s process as a server of tools.

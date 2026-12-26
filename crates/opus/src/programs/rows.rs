@@ -101,8 +101,8 @@ pub(crate) struct Program {
     pub(crate) epoch: u64,
     /// The folder it keeps, by the name the service knows it by.
     pub(crate) folder: Option<String>,
-    /// The revision of each credential that this version of it was shown, as
-    /// `Opus::leave` says them. None until one of its sessions was opened.
+    /// What the service was given of its person's vault for a version of it,
+    /// and which that was, as `environment` writes it. None until one was.
     pub(crate) shown: Option<String>,
     pub(crate) faults: Faults,
 }
@@ -448,7 +448,8 @@ pub(crate) fn version_over(
     Ok(is_over)
 }
 
-/// The version of the program `server` that there is now was shown `shown`.
+/// What the service was given for the version of the program `server` is
+/// `shown` from here on.
 pub(crate) fn is_shown(rows: &impl ScopedTx, server: &str, shown: &str) -> Result<(), StoreError> {
     let now = [
         ("shown", Value::Text(shown)),
