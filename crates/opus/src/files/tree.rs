@@ -27,7 +27,7 @@ use crate::tables::{
 
 /// How many files one transaction moves, and how many one deletes.
 pub(crate) const MOVED_AT_ONCE: u64 = 5_000;
-pub(crate) const DELETED_AT_ONCE: u64 = 500;
+pub(super) const DELETED_AT_ONCE: u64 = 500;
 
 pub(crate) const NO_FILE: Refusal = Refusal::new(
     Class::NotFound,
@@ -735,7 +735,7 @@ pub(crate) async fn bytes(blobs: &Blobs, file: &Held) -> Result<Vec<u8>, Refusal
 }
 
 /// Charges the person of `athanor` for a file of `size` bytes, before any of
-/// it is stored. It is given back with what is answered.
+/// it is stored. It is given back once what this answers is gone.
 pub(crate) async fn charge(
     blobs: &Blobs,
     athanor: AthanorId,
