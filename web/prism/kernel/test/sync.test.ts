@@ -299,6 +299,30 @@ test("a revoke ends every stream and call, and opens nothing again", async () =>
   assert.deepEqual(told.revoked, ["signed_out", "no_session"]);
 });
 
+test("a ready that says nothing of a session is none, and one that says half of it is passed over", async () => {
+  const { sync, home, clock, told } = wired();
+  sync.start();
+  const answer = sync.call("message.send", { body: "hi" }, "k1");
+  home.last.heard.open();
+  for (const half of [
+    { session_expires: 1790000000000 },
+    { app: "app1" },
+    { session_expires: null, app: null },
+    { session_expires: null, app: "app1" },
+  ]) {
+    home.say({ t: "ready", activation: "act_1", ...half });
+  }
+  assert.deepEqual([told.ready, told.revoked, home.sent.length], [[], [], 1]);
+
+  // What a home says to whoever carries a chat.
+  home.say({ t: "ready", activation: "act_1" });
+  assert.deepEqual([told.ready, told.revoked, told.connected], [[], ["no_session"], [false]]);
+  assert.equal(((await answer) as Json).refusal.class, "unauthenticated");
+  assert.deepEqual([home.sent.length, home.last.closed], [1, true]);
+  clock.advance(60_000);
+  assert.equal(home.sockets.length, 1);
+});
+
 test("a stream the home ends is over, and a frame's message goes to its frame", () => {
   const { sync, home, told } = wired();
   const ended: string[] = [];

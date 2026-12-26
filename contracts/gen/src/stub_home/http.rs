@@ -277,9 +277,9 @@ fn call(home: &StubHome, request: &Request, name: &str) -> Result<Answer, Reject
     Ok(Answer::json(200, answer))
 }
 
-/// Whose socket is asked for, and the answer that makes it one. Whether
-/// there is a session is said over it, so that a kernel can tell that from a
-/// proxy that carries no socket.
+/// Whose socket is asked for, and the answer that makes it one. Whether they
+/// are anyone is said over it, so that a kernel can tell that from a proxy
+/// that carries no socket.
 fn upgrades(request: &Request) -> Result<(Caller, Answer), Answer> {
     let caller = request.caller().map_err(|why| Answer::refused(&why))?;
     let is_asked = request
@@ -302,11 +302,6 @@ fn upgrades(request: &Request) -> Result<(Caller, Answer), Answer> {
     let accepted = accepted
         .with("connection", "upgrade")
         .with("upgrade", "websocket");
-    // A token has no session, and there is no other way to have one.
-    let caller = match caller {
-        Caller::Person => Caller::Person,
-        _ => Caller::Nobody,
-    };
     Ok((caller, accepted))
 }
 

@@ -22,7 +22,7 @@ pub const MAX_STREAMS: usize = 64;
 pub const MAX_CREDIT: u32 = 1_024;
 /// The most that waits in the first lane before the socket is closed.
 pub const MAX_SYSTEM_PENDING: usize = 32;
-/// The most sockets one session has.
+/// The most sockets one session has, and one chat.
 pub const MAX_SOCKETS: usize = 8;
 /// What a frame spells beside the item it carries, at the most.
 const EV_BYTES: usize = 96;
@@ -56,7 +56,8 @@ pub enum Saying {
 /// What happens at a home that its sockets hear of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Over {
-    /// The session was signed out, or its person let in no more.
+    /// The session was signed out, the chat ended, or their person is let in
+    /// no more.
     Ended,
     /// The session reached its own end.
     Expired,
@@ -88,7 +89,7 @@ pub struct Session<'h> {
     lanes: [VecDeque<(Option<u64>, String)>; 3],
     closing: Option<Closing>,
     is_closed: bool,
-    /// Its place among the session's sockets, for as long as it is one.
+    /// Its place among the home's sockets, for as long as it is one.
     seat: Option<Seat<'h>>,
 }
 
@@ -100,7 +101,8 @@ struct Asked {
 }
 
 impl<'h> Session<'h> {
-    /// A socket of `caller`'s, who has a session when they are a person.
+    /// A socket of `caller`'s, who has a session when they are a person. A
+    /// chat has none, and calls by its token.
     pub fn new(home: &'h StubHome, caller: Caller) -> Self {
         Self {
             home,
@@ -259,7 +261,7 @@ impl<'h> Session<'h> {
     }
 
     fn greets(&mut self) {
-        if self.caller != Caller::Person {
+        if self.caller == Caller::Nobody {
             let revoke = FromHome::Revoke(Revoke::of("no_session".to_owned()));
             return self.close(Some(&revoke), Closing::Done);
         }
@@ -269,7 +271,11 @@ impl<'h> Session<'h> {
         }
         self.is_ready = true;
         let opening = self.home.opening();
-        let ready = Ready::of(opening.activation, opening.session_expires, opening.app);
+        let (expires, app) = match self.caller {
+            Caller::Person => (Some(opening.session_expires), Some(opening.app)),
+            _ => (None, None),
+        };
+        let ready = Ready::of(opening.activation, expires, app);
         self.say(SYSTEM, &FromHome::Ready(ready));
     }
 
@@ -326,14 +332,27 @@ impl<'h> Session<'h> {
     }
 
     /// Answers what an open tincture's frame asks with what the home was
-    /// given to answer, or with a run that returned nothing.
+    /// given to answer, or with a run that returned nothing. Whoever has no
+    /// session opened none.
     fn carries(&mut self, framed: &Framed) {
         let asked = serde_json::from_str::<Asked>(framed.msg.get()).ok();
         let Some(Asked { id: Some(id), .. }) = asked.filter(|asked| asked.t == "invoke") else {
             return;
         };
         let nothing = || vec![format!(r#"{{"t":"result","id":{id},"ok":null}}"#)];
-        for msg in self.home.frame_hears().unwrap_or_else(nothing) {
+        let hears = if self.caller == Caller::Person {
+            self.home.frame_hears().unwrap_or_else(nothing)
+        } else {
+            let why = Rejection::new(
+                "not_found",
+                "surface",
+                "frame_not_found",
+                "There is no such frame.",
+            );
+            let why = serde_json::to_string(&why).unwrap_or_default();
+            vec![format!(r#"{{"t":"result","id":{id},"refusal":{why}}}"#)]
+        };
+        for msg in hears {
             let framed = Framed::of(framed.frame_id.clone(), raw(&msg));
             self.say(INTERACTIVE, &FromHome::Frame(framed));
         }

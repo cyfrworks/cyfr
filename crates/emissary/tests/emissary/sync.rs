@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use prima::Ingress;
-use sanctum::testing::{SESSION_MS, alice, deny};
+use sanctum::testing::{SESSION_MS, deny};
 use serde_json::{Value, json};
 
 use crate::support::{Heard, House, Kernel, ORIGIN, THREAD, WITHIN};
@@ -63,7 +63,7 @@ async fn whoever_has_no_session_is_told_so_over_the_socket() {
         page(),
         page().header("cookie", "cyfr_session=nobody"),
         page().header("cookie", &format!("{cookie}; {cookie}")),
-        // A key is looked at alone, and there is none it could be.
+        // A token is looked at alone, and there is no chat it is of.
         page()
             .header("cookie", &cookie)
             .header("authorization", "Bearer sk-1"),
@@ -291,11 +291,11 @@ async fn a_session_that_ends_is_said_so_at_once_and_nothing_after() {
                 .unwrap();
         })
     };
-    let lets_go: Ends = |house, _| {
+    let lets_go: Ends = |house, cookie| {
         Box::pin(async move {
-            let me = sanctum::testing::decided(&house.sanctum).await;
-            assert!(!me.is_empty());
-            deny(&house.sanctum, person(house).await).await;
+            let decided = sanctum::testing::decided(&house.sanctum).await;
+            assert!(!decided.is_empty());
+            deny(&house.sanctum, house.person(cookie).await).await;
         })
     };
     for ends in [signs_out, lets_go] {
@@ -330,15 +330,6 @@ async fn a_session_that_ends_is_said_so_at_once_and_nothing_after() {
         kernel.says(&json!({ "t": "hello", "v": 1 })).await;
         assert_eq!(kernel.hears().await["reason"], "no_session");
     }
-}
-
-/// Who Alice is in this house.
-async fn person(house: &House) -> prima::PersonId {
-    let cookie = house.signs_in(&alice()).await;
-    let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
-    let people = house.sanctum.people();
-    let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
-    caller.unwrap().person()
 }
 
 #[tokio::test(start_paused = true)]
