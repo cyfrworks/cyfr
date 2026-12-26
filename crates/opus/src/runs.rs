@@ -508,14 +508,20 @@ impl Ending {
 }
 
 /// Ends `run` in its athanor's rows, with every run it asked for, and lets
-/// go of all they held. Each end that was not written before is owed to
-/// whoever waits for it. The first end stands: false when it had ended.
+/// go of all they held. The first end stands, one that only the home's own
+/// list has among them: false when it had ended.
 pub(crate) fn settle(
     rows: &AthanorTx<'_, '_>,
     run: RunId,
     end: &RunEnd,
     how: Ending,
 ) -> Result<bool, Refusal> {
+    written_down(rows)?;
+    ends(rows, run, end, how)
+}
+
+/// `settle`, once the athanor's rows say every end there was.
+fn ends(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Ending) -> Result<bool, Refusal> {
     let Some(of) = rows::run(rows, run)? else {
         return Ok(false);
     };
@@ -537,13 +543,14 @@ pub(crate) fn settle(
         };
         rows::end_live(rows, id, end, &leaves)?;
         rows::let_go(rows, of.root, &id.to_string())?;
-        ended(rows, id)?;
         any |= is_it;
     }
     Ok(any)
 }
 
-/// Writes down in its athanor how `run` ended and its attempt closed.
+/// Writes down in its athanor how `run` ended and its attempt closed. The end
+/// is owed to whoever waits for it by the one write that has the run's row
+/// say so, and by nothing else: it is owed once, whoever comes to it.
 fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Closed) -> Result<(), Refusal> {
     if rows::end(rows, run, end)? {
         let (state, _) = rows::spelled(end)?;
@@ -553,18 +560,13 @@ fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Closed) -> Re
         if let Some(closed) = attempt.state.step(Event::Close(how)) {
             rows::set_attempt(rows, run, Generation::FIRST, closed)?;
         }
+        rows.emit(OutboxRecord {
+            kind: RUN_ENDS,
+            source_id: run.to_string(),
+            source_revision: Revision(1),
+            payload: json!(RunEnded { run }),
+        })?;
     }
-    Ok(())
-}
-
-/// Owes the end of `run` to whoever waits for it.
-fn ended(rows: &impl ScopedTx, run: RunId) -> Result<(), Refusal> {
-    rows.emit(OutboxRecord {
-        kind: RUN_ENDS,
-        source_id: run.to_string(),
-        source_revision: Revision(1),
-        payload: json!(RunEnded { run }),
-    })?;
     Ok(())
 }
 
@@ -605,12 +607,12 @@ pub(crate) fn settle_anywhere(
 }
 
 /// Writes down the ends of this athanor's runs that only the home's own list
-/// says, now that its person is let in again.
+/// says, now that its person is let in again. What such a run asked for ends
+/// with it, as it does with any.
 pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
     for (run, end) in rows::unwritten(rows)? {
-        writes(rows, run, &end, Closed::Lost)?;
+        ends(rows, run, &end, Ending::HERE)?;
         rows::written(rows, run)?;
-        ended(rows, run)?;
     }
     Ok(())
 }

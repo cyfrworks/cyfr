@@ -769,7 +769,8 @@ impl Record for Unwritten {
 
 /// The ends of this athanor's runs that its own rows do not say yet.
 pub(crate) fn unwritten(rows: &impl ScopedRead) -> Result<Vec<(RunId, RunEnd)>, StoreError> {
-    let found: Vec<Unwritten> = rows.many(UNWRITTEN, ())?;
+    let athanor = rows.scope().to_string();
+    let found: Vec<Unwritten> = rows.many(UNWRITTEN, [("athanor_id", Value::Text(&athanor))])?;
     Ok(found.into_iter().map(|it| (it.0, it.1)).collect())
 }
 
@@ -1426,4 +1427,102 @@ pub(crate) fn paced(
         Ok(next) => Ok(counts(rows, (&root, ASKS), was, next)?),
         Err(wait) => Err(wait),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use arca::testkit::{clock, opening_in, read_by_hand};
+    use arca::{Domain, Shape, Statements, Table};
+
+    use crate::tables::OpusTables;
+
+    /// What there is more of with every run there ever was.
+    const HISTORY: [&str; 8] = [
+        "opus_runs",
+        "opus_attempts",
+        "opus_uncertain",
+        "opus_lines",
+        "opus_pins",
+        "opus_run_events",
+        "opus_rates",
+        "opus_holds",
+    ];
+
+    /// `sql` with each parameter some value, which tells SQLite as much.
+    fn given(sql: &str) -> String {
+        let mut parts = sql.split(':');
+        let mut given = parts.next().unwrap().to_owned();
+        for part in parts {
+            let rest = part.trim_start_matches(|c: char| c.is_ascii_lowercase() || c == '_');
+            // One that names nothing is a colon.
+            given.push_str(if rest == part { ":" } else { "'x'" });
+            given.push_str(rest);
+        }
+        given
+    }
+
+    /// A statement as the store runs it for one athanor.
+    fn for_one(shape: &Shape) -> Option<String> {
+        const OWN: &str = "athanor_id = 'x'";
+        let owned = |table: &str| HISTORY.contains(&table);
+        Some(match shape {
+            Shape::Query { sql } => {
+                let mut sql = given(sql);
+                for Table { name, .. } in OpusTables::TABLES {
+                    let own = format!("(SELECT * FROM {name} WHERE {OWN}) ");
+                    sql = sql.replace(&format!("own_{name} "), &own);
+                }
+                sql
+            }
+            Shape::Update {
+                table,
+                set,
+                condition,
+            } if owned(table) => {
+                let (set, condition) = (given(set), given(condition));
+                format!("UPDATE {table} SET {set} WHERE {OWN} AND ({condition})")
+            }
+            Shape::Delete { table, condition } if owned(table) => {
+                let condition = given(condition);
+                format!("DELETE FROM {table} WHERE {OWN} AND ({condition})")
+            }
+            _ => return None,
+        })
+    }
+
+    /// A run is started, goes on and ends in the same time whatever its
+    /// person ran before: of what grows with every run, no statement reads
+    /// more than one run's, one tree's or one card's, or those that are open.
+    #[test]
+    fn no_statement_reads_the_runs_there_were() {
+        let folder = std::env::temp_dir().join(format!("opus-plans-{}", std::process::id()));
+        let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
+        drop(opening_in(&folder, None, &domains, &clock()).unwrap());
+        let (mut looked, mut all) = (0, Vec::new());
+        for statement in OpusTables::ALL {
+            let Some(sql) = for_one(&statement.shape) else {
+                continue;
+            };
+            if !HISTORY.iter().any(|table| sql.contains(table)) {
+                continue;
+            }
+            looked += 1;
+            let steps = read_by_hand(&folder, &format!("EXPLAIN QUERY PLAN {sql}"));
+            for step in steps {
+                let (_, step) = step.into_iter().find(|(name, _)| name == "detail").unwrap();
+                let mut words = step.split(' ');
+                let how = words.next().unwrap_or_default();
+                let of = words.next().unwrap_or_default();
+                let every = how == "SCAN"
+                    || (how == "SEARCH" && step.ends_with("(athanor_id=?)"))
+                        && !step.contains("INDEX opus_runs_open");
+                if HISTORY.contains(&of) && every {
+                    all.push(format!("{}: {step}", statement.name));
+                }
+            }
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(looked >= 30, "{looked}");
+        assert_eq!(all, Vec::<String>::new());
+    }
 }

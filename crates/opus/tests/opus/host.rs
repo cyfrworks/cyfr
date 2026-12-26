@@ -10,6 +10,8 @@ mod aloud;
 mod children;
 #[path = "host/crash.rs"]
 mod crash;
+#[path = "host/ends.rs"]
+mod ends;
 #[path = "host/events.rs"]
 mod events;
 #[path = "host/questions.rs"]

@@ -36,7 +36,9 @@ CREATE TABLE opus_runs (
 ) STRICT;
 
 CREATE UNIQUE INDEX opus_runs_called ON opus_runs (athanor_id, call_key);
-CREATE INDEX opus_runs_of_a_tree ON opus_runs (athanor_id, root_id);
+CREATE INDEX opus_runs_of_a_tree ON opus_runs (athanor_id, root_id, run_id);
+-- Those that go on, however many there were.
+CREATE INDEX opus_runs_open ON opus_runs (athanor_id, run_id) WHERE ended IS NULL;
 
 -- An attempt of a run. `holds_credential` is set before a runner is shown a
 -- credential, and never cleared.
@@ -90,7 +92,7 @@ CREATE TABLE opus_live (
     kept_until    INTEGER NOT NULL
 ) STRICT;
 
-CREATE INDEX opus_live_of_an_athanor ON opus_live (athanor_id);
+CREATE INDEX opus_live_of_an_athanor ON opus_live (athanor_id, written);
 
 -- A post of a run that asks somebody else, written down before it is sent.
 -- One whose answer came is `known`. Any other was sent, perhaps, and nobody
@@ -120,7 +122,7 @@ CREATE TABLE opus_lines (
     PRIMARY KEY (athanor_id, run_id, ask_no)
 ) STRICT;
 
-CREATE INDEX opus_lines_at_a_card ON opus_lines (athanor_id, card_id);
+CREATE INDEX opus_lines_at_a_card ON opus_lines (athanor_id, card_id, run_id);
 
 -- A pin a run was given: where it goes, and until when. `origin` is a
 -- scheme, a host and a port: what is asked there can hold a credential the
