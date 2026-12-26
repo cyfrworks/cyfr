@@ -15,7 +15,9 @@ CREATE TABLE sanctum_people (
     security_rev INTEGER NOT NULL,
     account_log TEXT NOT NULL,
     read_at INTEGER NOT NULL,
-    -- Whether what they do waits until their account's log is read again.
+    -- How much of what they do waits until their account's log is read
+    -- again: 0 for nothing, 1 for what they are reached by from outside (a
+    -- key, a chat, a webhook), 2 for all of it.
     paused INTEGER NOT NULL CHECK (paused IN (0, 1, 2))
 ) STRICT;
 

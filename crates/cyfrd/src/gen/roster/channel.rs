@@ -11,6 +11,16 @@ pub(super) mod channel {
         let owner: Arc<dyn ::sanctum::ops::ChannelHandlers> = owners.sanctum.clone();
         table
             .operation::<
+                ::sanctum::ops::ChannelList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::ChannelPair,
             >({
                 let owner = owner.clone();
@@ -42,6 +52,7 @@ pub(super) mod channel {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::ChannelList>().await;
         held.operation::<::sanctum::ops::ChannelPair>().await;
         held.operation::<::sanctum::ops::ChannelRevoke>().await;
         held.operation::<::sanctum::ops::ChannelUpdate>().await;

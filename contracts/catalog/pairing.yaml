@@ -74,6 +74,7 @@ operations:
   # A person answers a device of theirs that asked to be let in: it signed
   # with a key their account's log lists, and waits for them. One that is
   # refused is removed, and asks no more until it is let back in.
+  # Refusing a device takes authority away; letting it in gives.
   pairing.settle:
     summary: Let a device that waits in, or refuse it.
     effect: write
@@ -83,7 +84,7 @@ operations:
     kernel_only: true
     requestable: false
     replay: keyed
-    reduces_authority: false
+    reduces_authority: by_arguments
     recorded: true
     cli: false
     mcp: false

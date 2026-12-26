@@ -10,12 +10,12 @@ use arca::testkit::read_by_hand;
 use prima::{Reason, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
-    AthanorErase, AthanorGet, ChannelRevoke, ChannelUpdate, DecisionList, DoorAllow, DoorDemote,
-    DoorDeny, DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke,
-    KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingReadmit, PairingRemove, PairingSettle,
-    PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock, SettingsGet,
-    SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList, ShareRevoke,
-    SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
+    AthanorErase, AthanorGet, ChannelList, ChannelRevoke, ChannelUpdate, DecisionList, DoorAllow,
+    DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate, InvitationHandlers,
+    InvitationRevoke, KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingReadmit, PairingRemove,
+    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock,
+    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
     SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList, VaultRevoke, VaultUpdate,
 };
@@ -229,6 +229,7 @@ async fn every_operation(
         AthanorErase: json!({ "account": "a" }),
         AthanorGet: json!({}),
         ChannelPair: a_pairing(),
+        ChannelList: json!({}),
         ChannelRevoke: json!({ "channel": standing }),
         ChannelUpdate: json!({ "channel": standing }),
         DecisionList: json!({}),

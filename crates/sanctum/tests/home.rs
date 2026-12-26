@@ -37,8 +37,8 @@ use prima::{
 use sanctum::cards::{Checked, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
-    ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
-    VaultIntake, VaultPut,
+    ChannelHandlers, ChannelList, ChannelPair, SystemCards, SystemHandlers, SystemSettle,
+    VaultHandlers, VaultIntake, VaultPut,
 };
 use sanctum::testing::{
     self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
@@ -608,6 +608,19 @@ impl Home {
             caller,
             raw,
             move |call| Box::pin(async move { first.pair(call).await }),
+            sanctum::unrepeatable,
+        )
+        .await
+    }
+
+    /// The chats `caller` is told of.
+    async fn chats(&self, caller: &Caller) -> Outcome {
+        let first = self.sanctum.clone();
+        let gate = self.sanctum.gate();
+        gate.answer::<ChannelList>(
+            caller,
+            raw(json!({})),
+            move |call| Box::pin(async move { ChannelHandlers::list(&*first, call).await }),
             sanctum::unrepeatable,
         )
         .await

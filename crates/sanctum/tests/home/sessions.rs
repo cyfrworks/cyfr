@@ -1344,12 +1344,14 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     let client = certificate_of(&let_in).terms().client_id.clone();
     assert!(home.renews(&alice, ORIGIN, &client).await.is_ok());
 
-    // What is declared to take a device on waits for room, though this
-    // answer would refuse one: the device waits, and has nothing here
-    // while it does.
-    let refusing = home.settles(&bob_here, &bob, "refuse").await;
-    assert_eq!(why(refusing), no_room);
+    // A device that waits is refused there: that only takes away.
     assert!(matches!(devices.settled(&waits).await, Ok(None)));
+    let refused = answer(home.settles(&bob_here, &bob, "refuse").await);
+    assert_eq!(
+        refused,
+        json!({ "refused": { "device": bob.device_kid() } })
+    );
+    not_let_in(&why_not(devices.settled(&waits).await));
     answer(home.lock(&device, &unlocked.lock).await);
     assert!(!home.acts(&unlocked.caller).await);
     home.removes_device(&me, &alice).await;

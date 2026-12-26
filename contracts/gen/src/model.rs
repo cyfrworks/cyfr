@@ -30,7 +30,7 @@ pub struct Operation {
     pub requestable: bool,
     pub fresh: Option<String>,
     pub replay: String,
-    /// `false`, `true` or `by_card`.
+    /// `false`, `true`, `by_card` or `by_arguments`.
     pub reduces_authority: String,
     pub recorded: bool,
     pub cli: bool,

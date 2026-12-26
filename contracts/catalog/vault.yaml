@@ -144,6 +144,8 @@ operations:
 
   # A destination is only ever narrowed. Sending a secret anywhere else is
   # entering it again.
+  # A call that narrows where it may be sent, and says nothing else, takes
+  # authority away; a new name and being offered first give.
   vault.update:
     summary: Rename a credential, make it the one used first, or narrow where it may be sent.
     effect: write
@@ -153,7 +155,7 @@ operations:
     kernel_only: false
     requestable: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: by_arguments
     recorded: true
     cli: false
     mcp: false

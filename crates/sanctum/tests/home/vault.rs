@@ -445,11 +445,11 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     assert_eq!(refused(sent), "no_credential_fits");
 }
 
-/// A home without room changes no credential: what an operation may do
-/// there is its declaration's to say, and a change of a credential is
-/// declared as one that may take more on. Ending one is taken there.
+/// A home without room narrows where a credential may be sent, which only
+/// takes away, and ends one. It gives none a new name and offers none
+/// first, whatever the same call narrows.
 #[tokio::test]
-async fn a_depleted_home_changes_no_credential_and_ends_one() {
+async fn a_depleted_home_narrows_a_credential_and_ends_one_and_changes_nothing_else() {
     let home = home();
     let me = home.alice().await;
     home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
@@ -458,13 +458,21 @@ async fn a_depleted_home_changes_no_credential_and_ends_one() {
     let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
     for change in [
         json!({ "entry": KEY, "name": "Work", "destination": to() }),
+        json!({ "entry": KEY, "default": true, "destination": to() }),
         json!({ "entry": KEY, "name": "Work" }),
-        json!({ "entry": KEY, "destination": to() }),
+        json!({ "entry": KEY, "default": true }),
     ] {
         assert_eq!(why(home.update(&me, change).await), no_room);
     }
     let known = home.known(&me, KEY).await.1.unwrap();
     assert_eq!((known.revision, known.name.as_str()), (1, "OpenAI"));
+    // Nothing was asked of the teller for what was refused.
+    home.seals();
+    let narrowed = json!({ "entry": KEY, "destination": to() });
+    let updated = json!({ "updated": { "entry": KEY, "revision": 2 } });
+    assert_eq!(answer(home.update(&me, narrowed).await), updated);
+    let known = home.known(&me, KEY).await.1.unwrap();
+    assert_eq!((known.revision, known.name.as_str()), (2, "OpenAI"));
     answer(home.revoke(&me, KEY).await);
 }
 

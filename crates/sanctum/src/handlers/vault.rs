@@ -268,6 +268,11 @@ impl VaultHandlers for Sanctum {
         Box::pin(async move {
             let (core, call) = (self.core.clone(), Arc::new(call));
             let args = call.args();
+            // Narrowing where it may be sent, and nothing else, only takes
+            // away. A new name and being offered first give.
+            let narrows = args.destination.is_some();
+            let only_takes_away = narrows && args.name.is_none() && args.default.is_none();
+            let lane = crate::room::lane(&core, only_takes_away)?;
             // An account is not renewed while its secret is sealed again.
             let turn = core.renewals.of(args.entry);
             let _turn = match &args.destination {
@@ -278,7 +283,7 @@ impl VaultHandlers for Sanctum {
                 Some(to) => narrowed(&core, &call, to.clone()).await?,
                 None => None,
             };
-            let updated = core.store.write(Lane::Normal, {
+            let updated = core.store.write(lane, {
                 let (core, call) = (core.clone(), call.clone());
                 move |tx| {
                     let athanor = call.enter(tx)?.athanor();

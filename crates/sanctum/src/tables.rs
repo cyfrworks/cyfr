@@ -151,6 +151,7 @@ arca::statements! { SanctumTables;
 
     CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE standing_id = :standing_id";
     CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels ORDER BY standing_id";
+    CHANNELS_OF = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries FROM sanctum_channels WHERE athanor_id = :athanor_id ORDER BY standing_id";
     ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
@@ -1638,6 +1639,11 @@ impl Rows<'_, '_> {
 
     pub(crate) fn channels(&self) -> Kept<Vec<ChannelRow>> {
         self.many(CHANNELS, Binds(Vec::new()))
+    }
+
+    /// Every chat of `athanor`'s, in the order they were asked for.
+    pub(crate) fn channels_of(&self, athanor: AthanorId) -> Kept<Vec<ChannelRow>> {
+        self.many(CHANNELS_OF, Binds(vec![("athanor_id", text(athanor))]))
     }
 
     pub(crate) fn entry(&self, id: EntryId) -> Kept<Option<EntryRow>> {

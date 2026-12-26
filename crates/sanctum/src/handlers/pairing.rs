@@ -99,20 +99,21 @@ impl PairingHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<PairingSettleAnswer, Refusal>> {
         let core = self.core.clone();
         // A refusal only takes away, and a depleted home takes it.
-        let lane = match call.args().verdict {
-            Verdict::Admit => Lane::Normal,
-            Verdict::Refuse => Lane::Control,
-        };
-        Box::pin(self.core.store.write(lane, move |tx| {
-            drop(call.enter(tx)?);
-            let (device, verdict) = (call.args().device.clone(), call.args().verdict);
-            let waiting = DeviceState::Waiting;
-            match verdict {
-                Verdict::Admit => lets_in(&core, tx, &call, &device, waiting)?,
-                Verdict::Refuse => lets_go(&core, tx, call.person(), &device, waiting)?,
-            }
-            Ok(settled(verdict, device))
-        }))
+        let only_takes_away = call.args().verdict == Verdict::Refuse;
+        Box::pin(async move {
+            let lane = crate::room::lane(&core, only_takes_away)?;
+            let settled = self.core.store.write(lane, move |tx| {
+                drop(call.enter(tx)?);
+                let (device, verdict) = (call.args().device.clone(), call.args().verdict);
+                let waiting = DeviceState::Waiting;
+                match verdict {
+                    Verdict::Admit => lets_in(&core, tx, &call, &device, waiting)?,
+                    Verdict::Refuse => lets_go(&core, tx, call.person(), &device, waiting)?,
+                }
+                Ok(settled(verdict, device))
+            });
+            settled.await
+        })
     }
 
     fn settle_repeat(
