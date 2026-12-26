@@ -53,7 +53,7 @@ macro_rules! call {
 
 /// The whole of what a call was refused with.
 fn whole(answered: Outcome) -> Refusal {
-    let refused = answered.map(|answer| answer.to_string()).unwrap_err();
+    let refused = answered.map(drop).unwrap_err();
     assert_eq!(refused.card(), None);
     refused.refusal().clone()
 }

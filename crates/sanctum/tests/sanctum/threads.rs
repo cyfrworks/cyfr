@@ -6,13 +6,15 @@
 
 use arca::testkit::delivered;
 use arca::{Lane, OutboxRecord, RecordKind, WriteTx};
-use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, ShareId, SharedThreadId};
+use prima::{
+    Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ShareId, SharedThreadId,
+};
 use sanctum::ops::{
     SharedThreadCreate, SharedThreadHandlers, SharedThreadPair, SharedThreadPeople,
     SharedThreadRemove, SharedThreadUpdate,
 };
 use sanctum::testing::{self, AllowGate, Parts, RefuseGate, Rights, people};
-use sanctum::{Admitted, Caller, Entered, RawCall, Sanctum, SharedThreads, Unseated};
+use sanctum::{Admitted, Caller, Entered, RawCall, Sanctum, SharedThreads, Unseated, unrepeatable};
 use serde_json::{Value, json};
 
 use super::raw;
@@ -241,7 +243,7 @@ async fn each_operation_is_answered_by_a_tests_gate() {
             move |call| Box::pin(async move { first.create(call).await }),
             move |call| Box::pin(async move { again.create_repeat(call).await }),
         );
-        let made = made.await.unwrap().to_string();
+        let made = made.await.unwrap().get().to_owned();
         let (first, again) = (sanctum.clone(), sanctum.clone());
         let paired = sanctum.gate().answer::<SharedThreadPair>(
             &caller,
@@ -249,9 +251,20 @@ async fn each_operation_is_answered_by_a_tests_gate() {
             move |call| Box::pin(async move { SharedThreadHandlers::pair(&*first, call).await }),
             move |call| Box::pin(async move { again.pair_repeat(call).await }),
         );
-        answers.push((made, paired.await.unwrap().to_string()));
+        answers.push((made, paired.await.unwrap().get().to_owned()));
     }
     assert_eq!(answers[0], answers[1]);
+
+    // An answer names the thread it was read from.
+    let asked = sanctum.clone();
+    let there = sanctum.gate().answer::<SharedThreadPeople>(
+        &caller,
+        raw(json!({ "thread": thread })),
+        move |call| Box::pin(async move { SharedThreadHandlers::people(&*asked, call).await }),
+        unrepeatable,
+    );
+    let read = there.await.unwrap().read;
+    assert_eq!(read, ScopeSet::from_iter([ScopeId::Shared(thread)]));
 }
 
 #[tokio::test]

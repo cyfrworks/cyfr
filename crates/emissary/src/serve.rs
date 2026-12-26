@@ -413,8 +413,9 @@ async fn call(
         confirmation,
         ..RawCall::new(args.into())
     };
-    let answer = home.sanctum.gate().dispatch(caller, name, call).await?;
-    Ok(json(StatusCode::OK, String::from(Box::<str>::from(answer))))
+    let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
+    let answer = Box::<str>::from(answered.answer);
+    Ok(json(StatusCode::OK, String::from(answer)))
 }
 
 /// The one WebSocket. Whether a session is one is said over it, and which

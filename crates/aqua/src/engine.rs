@@ -300,7 +300,7 @@ impl Engine {
         let answer = either(gate.dispatch(&step, name, raw), token.cancelled());
         let answer = match answer.await {
             None => return Ok(None),
-            Some(Ok(answer)) => answer,
+            Some(Ok(answered)) => answered.answer,
             Some(Err(why)) if is_being_made(why.refusal()) => {
                 return Err(why.refusal().clone());
             }

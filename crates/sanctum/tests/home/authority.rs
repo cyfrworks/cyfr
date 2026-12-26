@@ -22,6 +22,16 @@ fn word(verdict: Verdict) -> String {
     word.as_str().unwrap().to_owned()
 }
 
+const VERDICTS: [Verdict; 7] = [
+    Verdict::Deny,
+    Verdict::AllowOnce,
+    Verdict::AllowAlways,
+    Verdict::Approve,
+    Verdict::Cancel,
+    Verdict::Sign,
+    Verdict::Dismiss,
+];
+
 /// Every kind of card, and of the changes that are signed for one that only
 /// takes authority away.
 const RAISED: [(Asked, bool); 7] = [
@@ -242,7 +252,7 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
                 Some(verdict) => vec![*verdict],
                 None => {
                     let given = tables().verdicts(of.0, surface, so(of.1, from.1, false));
-                    let rest = tables().all_verdicts().iter().copied();
+                    let rest = VERDICTS.into_iter();
                     rest.filter(|verdict| !given.contains(verdict)).collect()
                 }
             };
@@ -290,13 +300,12 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
 /// The table's own rows, as far as each is taken in these circumstances.
 fn listed(depleted: bool) -> BTreeSet<Cell> {
     let mut listed = BTreeSet::new();
-    for row in tables().settlements() {
+    for verdict in VERDICTS {
         for from in ANSWERED {
             for of in RAISED {
                 let now = so(of.1, from.1, depleted);
-                let taken = tables().settles(row.card, row.surface, row.verdict, now);
-                if of.0 == row.card && row.surface == from.0 && taken {
-                    listed.insert(cell(of, from, row.verdict));
+                if tables().settles(of.0, from.0, verdict, now) {
+                    listed.insert(cell(of, from, verdict));
                 }
             }
         }
@@ -373,7 +382,7 @@ async fn a_card_that_waits_for_nobody_or_for_another_is_answered_from_nowhere() 
             assert_eq!(testing::card_state(sanctum, card).await, state);
         }
         for surface in Surface::ALL {
-            for verdict in tables().all_verdicts() {
+            for verdict in &VERDICTS {
                 let args = json!({
                     "card": card, "revision": 0, "verdict": word(*verdict),
                     "signed": "bm90aGluZw",

@@ -82,8 +82,9 @@ use frame_requests::FrameCalls;
 pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
-    Admitted, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller, RawCall,
-    RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
+    Admitted, Answered, CallKey, Caller, Ends, Execution, Gate, Grant, Outcome, PersonCaller,
+    RawCall, RawSubject, Repeat, RunClaim, Session, StandingCaller, Subscription, TurnClaim,
+    unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
 pub use people::{ATHANOR_MADE, Challenge, NewSession, People, SessionToken, SignInAnswer};

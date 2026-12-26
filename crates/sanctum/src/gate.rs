@@ -17,8 +17,8 @@ use prima::op::{Bounded, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, SharedThreadId,
-    Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, SessionId,
+    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -374,9 +374,36 @@ impl RawCall {
 #[derive(Clone)]
 pub struct RawSubject(pub Arc<RawValue>);
 
-/// What a call made by name is answered: the declared answer, as JSON, or
-/// why there is none and which card would change that.
-pub type Outcome = Result<Box<RawValue>, GateRejection>;
+/// What a call made by name is answered: the declared answer, as JSON, with
+/// every scope it drew on, or why there is none and which card would change
+/// that.
+pub type Outcome = Result<Answered, GateRejection>;
+
+/// A call's answer, and whose rows it was read from. Whoever passes the
+/// answer on has read each of those scopes.
+#[derive(Debug, Clone)]
+pub struct Answered {
+    pub answer: Box<RawValue>,
+    /// The athanor or the shared thread the call reached, and whatever its
+    /// owner said it drew on besides. Empty for a call that reached the
+    /// home's own rows or nobody's.
+    pub read: ScopeSet,
+}
+
+impl Answered {
+    /// The answer's text.
+    pub fn get(&self) -> &str {
+        self.answer.get()
+    }
+}
+
+/// An answer that drew on nobody's rows.
+impl From<Box<RawValue>> for Answered {
+    fn from(answer: Box<RawValue>) -> Self {
+        let read = ScopeSet::new();
+        Self { answer, read }
+    }
+}
 
 /// Whose rows a call or a subscription reaches: what its declaration says of
 /// its scope, with the thread its arguments name.
@@ -654,6 +681,8 @@ impl Ended {
 pub(crate) struct Footing {
     entered: AtomicBool,
     refused: AtomicBool,
+    /// What the call's owner said it drew on beside the rows it reached.
+    drawn: Mutex<ScopeSet>,
 }
 
 impl Footing {
@@ -668,6 +697,19 @@ impl Footing {
 
     fn shut_out(&self) -> bool {
         self.refused.load(Ordering::Relaxed) && !self.entered.load(Ordering::Relaxed)
+    }
+
+    /// Everything an answer drew on: the rows `reach` names in `athanor`'s
+    /// person's reach, and what its owner added.
+    fn read(&self, reach: Reach, athanor: AthanorId) -> ScopeSet {
+        let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut read = drawn.clone();
+        match reach {
+            Reach::Own => read.insert(ScopeId::Athanor(athanor)),
+            Reach::Shared(thread) => read.insert(ScopeId::Shared(thread)),
+            Reach::Unscoped => {}
+        }
+        read
     }
 }
 
@@ -1056,6 +1098,7 @@ impl Gate {
             }
             (Recorded::First(working), key) => Passed::First(Admitted {
                 args,
+                reach,
                 admission: Admission {
                     basis,
                     named: O::NAME,
@@ -1141,13 +1184,16 @@ impl Gate {
             // What it is answered is the first call's record, which has
             // ended. One that is refused is written down as any refusal is.
             Passed::Repeat(call) => {
+                let read = Footing::default().read(call.reach, call.basis.found.athanor);
                 let again = repeat(call).await.map_err(GateRejection::from);
-                return Ok(as_json(&self.refuse_recorded(&met, again).await?)?);
+                let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
+                return Ok(Answered { answer, read });
             }
         };
         // Kept here and not by the handler, so that the call is at work
         // until its ending is written or this is dropped without one.
         let (working, footing) = (call.working.take(), call.footing.clone());
+        let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
         if let Some(working) = &working {
@@ -1161,7 +1207,11 @@ impl Gate {
                 .finish(&self.core, working.record, ended)
                 .await;
         }
-        Ok(outcome?)
+        let read = footing.read(reach, athanor);
+        Ok(Answered {
+            answer: outcome?,
+            read,
+        })
     }
 
     /// Decides one subscription, by what its subject names. It stands until
@@ -1285,6 +1335,7 @@ impl Gate {
 pub struct Admitted<O: Operation> {
     args: O::Args,
     admission: Admission,
+    reach: Reach,
     /// Its row, until its ending is written.
     working: Option<Working>,
     footing: Arc<Footing>,
@@ -1366,6 +1417,16 @@ impl<O: Operation> Admitted<O> {
         let seated = self.core.seat(tx, &self.admission.basis, thread);
         self.footing.note(&seated);
         seated
+    }
+
+    /// Says that the answer draws on `scope` beside the rows the call
+    /// reached: whoever is answered has read it too.
+    pub fn drew_on(&self, scope: ScopeId) {
+        let mut drawn = self.footing.drawn.lock();
+        drawn
+            .as_mut()
+            .unwrap_or_else(|held| held.get_mut())
+            .insert(scope);
     }
 
     /// Uses up the signature the call was repeated with, in the transaction

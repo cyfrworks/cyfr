@@ -192,7 +192,7 @@ fn answer(answered: Outcome) -> Value {
 
 /// A refusal whole, so that two are compared by all they say.
 fn refusal(answered: Outcome) -> Refusal {
-    let refused = answered.map(|answer| answer.to_string()).unwrap_err();
+    let refused = answered.map(drop).unwrap_err();
     refused.refusal().clone()
 }
 

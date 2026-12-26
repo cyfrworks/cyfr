@@ -476,8 +476,11 @@ impl Bot {
             ..RawCall::of(args)?
         };
         let gate = self.home.sanctum.gate();
-        let answer = gate.dispatch(caller, OpName::declared(name), call).await;
-        answer.map_err(|why| why.refusal().clone())
+        let answered = gate.dispatch(caller, OpName::declared(name), call).await;
+        match answered {
+            Ok(answered) => Ok(answered.answer),
+            Err(why) => Err(why.refusal().clone()),
+        }
     }
 
     /// What its person wrote: a stop, or something for their Aqua.

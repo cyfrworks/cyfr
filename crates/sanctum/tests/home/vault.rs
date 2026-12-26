@@ -163,7 +163,7 @@ async fn nobody_learns_of_anothers_vault() {
     let listed = answer(home.vault_list(&other, json!({})).await);
     assert_eq!(listed, nothing);
     let refusal = |answered: Outcome| {
-        let refused = answered.map(|it| it.to_string()).unwrap_err();
+        let refused = answered.map(drop).unwrap_err();
         refused.refusal().clone()
     };
     let missing = refusal(home.vault_list(&other, json!({ "entry": BOT })).await);

@@ -463,7 +463,7 @@ fn with(card: CardId, args: Value) -> RawCall {
 
 /// What a refused call was refused with.
 fn why(answered: Outcome) -> (Class, String, Stage) {
-    let refused = answered.map(|answer| answer.to_string()).unwrap_err();
+    let refused = answered.map(drop).unwrap_err();
     assert_eq!(refused.card(), None);
     let refusal = refused.refusal();
     (
@@ -479,7 +479,7 @@ fn at(class: Class, reason: &str, stage: Stage) -> (Class, String, Stage) {
 
 /// The card a call waits for.
 fn asked(answered: Outcome) -> CardId {
-    let refused: GateRejection = answered.map(|answer| answer.to_string()).unwrap_err();
+    let refused: GateRejection = answered.map(drop).unwrap_err();
     assert_eq!(refused.class(), Class::ConfirmationRequired);
     refused.card().unwrap()
 }

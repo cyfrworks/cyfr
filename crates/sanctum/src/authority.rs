@@ -9,12 +9,12 @@
 //! table does not say, so a change of authority is a change of that file,
 //! and of `SECURITY.md` before it.
 
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use prima::op::{CallerClass, Effect, Fresh, ScopeClass};
-use prima::{Class, OpDecl, Plane, StreamDecl};
+use prima::{OpDecl, Plane, StreamDecl};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::ops::system::Verdict;
 
@@ -145,16 +145,6 @@ pub enum Depleted {
     Reducing,
 }
 
-/// What a call needs of its caller to reach its scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Needs {
-    Seat,
-    /// A seat, where the thread it names is a shared one.
-    SeatWhereShared,
-    Administrator,
-}
-
 /// What else has to be so for an answer to be legal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,16 +169,6 @@ struct CallerRow {
     classes: Vec<String>,
     standing: Option<StandingKind>,
     surface: Option<Surface>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScopeRow {
-    scope: String,
-    #[serde(rename = "reaches")]
-    _reaches: String,
-    needs: Option<Needs>,
-    without: Option<Class>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -229,17 +209,9 @@ struct CeilingRow {
 struct LineRow {
     line: LineName,
     card: Card,
-    standing_answer: Vec<String>,
+    #[serde(rename = "standing_answer")]
+    _standing_answer: IgnoredAny,
     any_caller: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CardRow {
-    card: Card,
-    kind: crate::ops::system::CardKind,
-    #[serde(rename = "raised_by")]
-    _raised_by: Vec<String>,
 }
 
 /// One legal answer to a card.
@@ -260,37 +232,6 @@ struct FrameRequests {
     _needs: Vec<String>,
     with_fresh: Card,
     without_fresh: Card,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FreshRow {
-    row: String,
-    #[serde(rename = "guards")]
-    _guards: String,
-    operations: Vec<SignedRow>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedRow {
-    name: String,
-    kernel_only: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KernelOnly {
-    operations: Vec<String>,
-    streams: Vec<String>,
-    admitting: Admitting,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Admitting {
-    families: Vec<String>,
-    verbs: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -338,19 +279,31 @@ pub struct Tables {
     #[serde(rename = "$comment")]
     _comment: String,
     callers: Vec<CallerRow>,
-    scopes: Vec<ScopeRow>,
-    administered: Vec<String>,
     ceilings: Vec<CeilingRow>,
-    refusals: BTreeMap<String, Class>,
     lines: Vec<LineRow>,
-    cards: Vec<CardRow>,
-    surfaces: Vec<Surface>,
-    verdicts: Vec<Verdict>,
     settlements: Vec<Settlement>,
     frame_requests: FrameRequests,
-    fresh: Vec<FreshRow>,
-    kernel_only: KernelOnly,
     machines: Machines,
+    // What these say of an operation, a scope or a card its declaration in
+    // the catalog says too, and nothing is decided by them here:
+    // `contracts-gen check` holds the catalog to them, and the kernel
+    // follows the catalog.
+    #[serde(rename = "scopes")]
+    _scopes: IgnoredAny,
+    #[serde(rename = "administered")]
+    _administered: IgnoredAny,
+    #[serde(rename = "refusals")]
+    _refusals: IgnoredAny,
+    #[serde(rename = "cards")]
+    _cards: IgnoredAny,
+    #[serde(rename = "surfaces")]
+    _surfaces: IgnoredAny,
+    #[serde(rename = "verdicts")]
+    _verdicts: IgnoredAny,
+    #[serde(rename = "fresh")]
+    _fresh: IgnoredAny,
+    #[serde(rename = "kernel_only")]
+    _kernel_only: IgnoredAny,
 }
 
 /// The tables. They are read once, and a home that was built with a file
@@ -380,16 +333,6 @@ const fn effect_word(effect: Effect) -> &'static str {
         Effect::Execute => "execute",
         Effect::Destructive => "destructive",
         Effect::External => "external",
-    }
-}
-
-const fn scope_word(scope: ScopeClass) -> &'static str {
-    match scope {
-        ScopeClass::Athanor => "athanor",
-        ScopeClass::Shared => "shared",
-        ScopeClass::Thread => "thread",
-        ScopeClass::Home => "home",
-        ScopeClass::None => "none",
     }
 }
 
@@ -455,30 +398,6 @@ impl Tables {
         self.caller(kind)?.surface
     }
 
-    /// Where: what a call of `scope` needs of its caller.
-    pub fn needs(&self, scope: ScopeClass) -> Option<Needs> {
-        let mut rows = self.scopes.iter();
-        let row = rows.find(|row| row.scope == scope_word(scope))?;
-        row.needs
-    }
-
-    /// The class a call of `scope` is refused with for want of what it
-    /// needs.
-    pub fn unplaced(&self, scope: ScopeClass) -> Option<Class> {
-        let mut rows = self.scopes.iter();
-        let row = rows.find(|row| row.scope == scope_word(scope))?;
-        row.without
-    }
-
-    /// Whether the operation or the stream of this name is the home's own
-    /// to administer: its family is listed, or it is by its own name. Each
-    /// of them is of the home's scope.
-    pub fn administers(&self, name: &str) -> bool {
-        let family = name.split_once('.').map_or(name, |(family, _)| family);
-        let listed = |held: &String| held == family || held == name;
-        self.administered.iter().any(listed)
-    }
-
     /// May: whether a standing of `kind` that holds `effects` may call the
     /// operation `decl`. A key holds the effects it was made with, and any
     /// other standing those of its ceiling.
@@ -514,22 +433,10 @@ impl Tables {
         EFFECTS.into_iter().filter(holds).collect()
     }
 
-    /// The class a call is refused with at `step`.
-    pub fn refusal(&self, step: &str) -> Option<Class> {
-        self.refusals.get(step).copied()
-    }
-
     /// The card a guarded call of `line` is asked on.
     pub fn card_of(&self, line: LineName) -> Option<Card> {
         let mut rows = self.lines.iter();
         rows.find(|row| row.line == line).map(|row| row.card)
-    }
-
-    /// What a standing answer to `line` names.
-    pub fn standing_answer(&self, line: LineName) -> &[String] {
-        let mut rows = self.lines.iter();
-        let row = rows.find(|row| row.line == line);
-        row.map_or(&[], |row| row.standing_answer.as_slice())
     }
 
     /// The row a standing answer to `line` that covers any caller is signed
@@ -538,26 +445,6 @@ impl Tables {
         let mut rows = self.lines.iter();
         let row = rows.find(|row| row.line == line)?;
         row.any_caller.as_deref().and_then(Fresh::of)
-    }
-
-    /// What `system.cards` calls `card`.
-    pub fn shown_as(&self, card: Card) -> Option<crate::ops::system::CardKind> {
-        let mut rows = self.cards.iter();
-        rows.find(|row| row.card == card).map(|row| row.kind)
-    }
-
-    /// Every legal answer, as the file lists them.
-    pub fn settlements(&self) -> &[Settlement] {
-        &self.settlements
-    }
-
-    /// Every surface and every verdict the file knows.
-    pub fn surfaces(&self) -> &[Surface] {
-        &self.surfaces
-    }
-
-    pub fn all_verdicts(&self) -> &[Verdict] {
-        &self.verdicts
     }
 
     /// Whether `verdict` settles `card` from `surface`, as things are
@@ -606,41 +493,6 @@ impl Tables {
         } else {
             self.frame_requests.without_fresh
         }
-    }
-
-    /// The row the operation of this name is signed for under, and whether
-    /// the kernel alone sends it.
-    pub fn signed_under(&self, name: &str) -> Option<(Fresh, bool)> {
-        self.fresh.iter().find_map(|row| {
-            let mut signed = row.operations.iter();
-            let signed = signed.find(|signed| signed.name == name)?;
-            Some((Fresh::of(&row.row)?, signed.kernel_only))
-        })
-    }
-
-    /// Every operation that is signed for, by its name.
-    pub fn signed(&self) -> impl Iterator<Item = (&str, Fresh, bool)> {
-        self.fresh.iter().flat_map(|row| {
-            let of = Fresh::of(&row.row);
-            let signed = row.operations.iter();
-            signed.filter_map(move |it| Some((it.name.as_str(), of?, it.kernel_only)))
-        })
-    }
-
-    /// Whether the kernel alone sends the operation of this name.
-    pub fn is_kernels(&self, name: &str) -> bool {
-        let (family, action) = name.split_once('.').unwrap_or((name, ""));
-        let verb = action.split('_').next().unwrap_or_default();
-        let held = |names: &[String], name: &str| names.iter().any(|held| held == name);
-        let admitting = &self.kernel_only.admitting;
-        held(&self.kernel_only.operations, name)
-            || self.signed_under(name).is_some_and(|(_, kernels)| kernels)
-            || held(&admitting.families, family) && held(&admitting.verbs, verb)
-    }
-
-    /// Whether the kernel alone reads the stream of this name.
-    pub fn reads_alone(&self, name: &str) -> bool {
-        self.kernel_only.streams.iter().any(|held| held == name)
     }
 
     fn machine(&self, of: Machine) -> (&[String], &[Move]) {
