@@ -577,8 +577,8 @@ impl Order {
     }
 
     /// Ends an order whose right to go on ended, and its build with it, in
-    /// the rows of its own person: they may be here still though the key they
-    /// ordered it by is not. Nothing it made is kept. Where they are not
+    /// the rows of its own person: they may be here still though the chat they
+    /// ordered it from is not. Nothing it made is kept. Where they are not
     /// either, the order stays, lapsed, for the first who finds them let in
     /// again: the next opening, or `end_lapsed`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {

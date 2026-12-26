@@ -389,7 +389,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 }
 
 /// contracts.md §4.6 and opus.md §3.1, §4: how many there are, who is
-/// offered each, what is signed for, and what a key has to be made with.
+/// offered each, and what is signed for.
 #[test]
 fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
@@ -475,7 +475,7 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
         named(&|decl| decl.effect == Effect::External),
         these(&["toolserver.call"])
     );
-    // A key that may start nothing has nothing start by itself either.
+    // What starts something by itself is as much as starting it.
     assert_eq!(
         named(&|decl| decl.effect == Effect::Execute),
         these(&["feed.set", "program.session", "run.start", "schedule.set"])
