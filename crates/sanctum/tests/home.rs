@@ -10,7 +10,7 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
@@ -47,7 +47,7 @@ use sanctum::{
     Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
     Foundation, FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Paired, RawCall,
     RawSubject, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
-    Subscription, TurnClaim, Writer, Written,
+    Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -284,6 +284,35 @@ impl EntryFacts for Tinctures {
     }
 }
 
+/// The tools the servers of a test's home declare, each by its server and
+/// its name, and the digest of what was declared of it.
+#[derive(Clone, Default)]
+struct Served(Arc<Mutex<BTreeMap<(String, String), Digest>>>);
+
+impl Served {
+    /// `server` declares `tool` as `said`, in the place of what it said.
+    fn declares(&self, server: &str, tool: &str, said: &str) {
+        let (named, digest) = ((server.to_owned(), tool.to_owned()), said.as_bytes());
+        self.0.lock().unwrap().insert(named, Digest::of(digest));
+    }
+}
+
+impl ToolProxy for Served {
+    fn tool(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        server: &str,
+        tool: &str,
+    ) -> Result<Option<ToolFacts>, Refusal> {
+        let named = (server.to_owned(), tool.to_owned());
+        let declared = self.0.lock().unwrap().get(&named).copied();
+        Ok(declared.map(|digest| ToolFacts {
+            digest,
+            input_schema: "{}".to_owned(),
+        }))
+    }
+}
+
 /// The attempts and the steps a test holds open, whoever's rows they are
 /// asked of.
 #[derive(Clone, Default)]
@@ -311,6 +340,7 @@ struct Home {
     directory: Arc<Directory>,
     teller: FakeCustody,
     open: Open,
+    served: Served,
     /// Rises with each record the end of a card's waiting owes.
     owed: watch::Receiver<u64>,
     /// The folder of a home that is kept in a file, and what holds the
@@ -358,6 +388,7 @@ fn home_of(folder: Option<Folder>) -> Home {
 /// `domains` beside Sanctum's own.
 fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec]) -> Home {
     let (clock, open) = (arca::testkit::clock(), Open::default());
+    let served = Served::default();
     let directory = Arc::new(directory);
     let (teller, by_name) = (FakeCustody::default(), Arc::new(ByName::default()));
     let catalog = sanctum::ops::declare(Catalog::default());
@@ -373,6 +404,7 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
         custody: teller.custody(),
         entries: Arc::new(Tinctures),
         fences: Arc::new(open.clone()),
+        tools: Arc::new(served.clone()),
         ..Parts::default()
     }
     .with_domains(domains);
@@ -394,6 +426,7 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
         directory,
         teller,
         open,
+        served,
         owed,
         file,
     }
@@ -602,6 +635,8 @@ impl Home {
         let mut waiting = Vec::new();
         while let Some(Some(event)) = ready(cards.next()) {
             waiting.push(event.data);
+            // A task that never waits is made to, however much is ready.
+            tokio::task::yield_now().await;
         }
         waiting
     }
@@ -1519,6 +1554,7 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
         },
         number,
         manifest: Digest::of(manifest.as_bytes()),
+        entry: Some(EntryRef::parse(REAGENT).unwrap()),
         digest: Digest::of(format!("GET https://example.com/{number}").as_bytes()),
         kind: LineKind::Http {
             host: "example.com".to_owned(),
@@ -1567,7 +1603,14 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
         shown.verdicts,
         [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
     );
-    assert_eq!(shown.facts[0].value, "example.com");
+    let facts = shown.facts.iter();
+    let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
+    let asked = [
+        ("Asked by", REAGENT),
+        ("Address", "example.com"),
+        ("Always allows", "Requests to example.com"),
+    ];
+    assert_eq!(facts, asked);
     assert_eq!((shown.signing, shown.deadline), (None, None));
     // A line is not signed for.
     let signed = json!({ "card": card, "revision": 0, "verdict": "sign", "signed": "x" });

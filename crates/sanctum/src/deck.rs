@@ -6,7 +6,7 @@
 
 use arca::{
     Consumer, ConsumerSpec, Delivered, Head, OutboxRecord, Reaction, RecordKind, ReserveState,
-    StoreError, WriteTx,
+    StoreError, Tx, WriteTx,
 };
 use prima::chat::Platform;
 use prima::confirm::{Detail, Preview, Record, Reference};
@@ -18,20 +18,22 @@ use prima::json;
 use prima::op::Reduces;
 use prima::teller::{Binding, CredentialKind};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, OpName, Reason,
-    Refusal, Revision, SessionId, Stage, StandingId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, OpDecl, OpName, Operation,
+    Plane, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
-use crate::authority;
+use crate::authority::{self, LineName};
 use crate::cards::{
-    Allowed, Arguments, Attachable, Checked, Confirmed, Fact, Line, LineKind, Withdrawal, preview,
-    unshowable,
+    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Disclosure, Fact, Line, LineKind,
+    StorageAction, Withdrawal, preview, unshowable,
 };
 use crate::entropy;
-use crate::gate::{Admission, Found};
+use crate::gate::{Admission, Basis, Found};
 use crate::live::whose;
+use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
 use crate::people::RETURN_PATH;
 use crate::rows::{
@@ -145,6 +147,21 @@ const NO_CREDENTIAL: Refusal = Refusal::new(
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
 );
+const NO_TOOL: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("tool_not_found"),
+    "There is no such tool.",
+);
+const UNDECLARED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("path_undeclared"),
+    "This path is not one its manifest names.",
+);
+const NO_ANSWER: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("answer_not_found"),
+    "There is no such standing answer.",
+);
 const NOT_ASKED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("line_not_asked_here"),
@@ -157,10 +174,16 @@ const UNSHOWN: Refusal = Refusal::new(
 );
 
 /// What a card of a line shows.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Shown {
     title: String,
     facts: Vec<ShownFact>,
+    /// What exactly an ask would do, for as long as it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payload: Option<String>,
+    /// What allowing it always would leave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    always: Option<Always>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -168,6 +191,24 @@ struct ShownFact {
     label: String,
     value: String,
     untrusted: bool,
+}
+
+/// What a standing answer to a card's line says beside the line itself.
+#[derive(Serialize, Deserialize)]
+struct Always {
+    /// Who asks, and what it is an answer about, as its person reads them.
+    caller: String,
+    about: String,
+    /// The share its credential is used by, and how that credential stood.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    share: Option<ShareId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bound: Option<Digest>,
+}
+
+fn shown_of(row: &CardRow) -> Result<Shown, Refusal> {
+    let unread = |_| Refusal::from(StoreError::Corrupt { statement: "CARD" });
+    serde_json::from_str(&row.shown).map_err(unread)
 }
 
 /// From where a card is answered, and what is so there.
@@ -185,12 +226,19 @@ impl Surface {
         allows_once: false,
     };
 
-    /// The surface a caller found by these rows answers from. Every
-    /// standing this home makes is a paired chat.
+    /// The surface a caller found by these rows answers from: a key's own,
+    /// and a chat's for any other standing.
     pub(crate) fn of(rows: &Rows<'_, '_>, via: Option<StandingId>) -> Kept<Self> {
         let Some(standing) = via else {
             return Ok(Self::KERNEL);
         };
+        let row = rows.standing(standing)?;
+        if row.is_some_and(|row| row.kind == authority::StandingKind::Key) {
+            return Ok(Self {
+                of: authority::Surface::Key,
+                allows_once: false,
+            });
+        }
         let channel = rows.channel(standing)?;
         Ok(Self {
             of: authority::Surface::Channel,
@@ -199,11 +247,16 @@ impl Surface {
     }
 }
 
-/// The card of the settlement tables that a card of `kind` is answered as.
-/// No line this home asks discloses a secret.
-const fn answered_as(kind: CardKind) -> authority::Card {
-    match kind {
-        CardKind::Line => authority::Card::Line,
+/// The card of the settlement tables that `row` is answered as. A line is
+/// answered as the tables say of the one it is, and one they do not know as
+/// strictly as any.
+fn answered_as(row: &CardRow) -> authority::Card {
+    match row.kind {
+        CardKind::Line => {
+            let line = row.line.as_deref().and_then(line_of::<LineName>);
+            let card = line.and_then(|line| authority::tables().card_of(line));
+            card.unwrap_or(authority::Card::LineSecret)
+        }
         CardKind::Ask => authority::Card::Ask,
         CardKind::FrameRequest => authority::Card::FrameRequest,
         CardKind::Fresh => authority::Card::FreshConfirmation,
@@ -233,7 +286,7 @@ fn circumstances(core: &Core, row: &CardRow, surface: Surface) -> authority::Cir
 /// whoever sends it.
 pub(crate) fn verdicts(core: &Core, row: &CardRow, surface: Surface) -> Vec<Verdict> {
     let now = circumstances(core, row, surface);
-    authority::tables().verdicts(answered_as(row.kind), surface.of, now)
+    authority::tables().verdicts(answered_as(row), surface.of, now)
 }
 
 /// What a chat app is called to a person, by the word a call names it with.
@@ -258,14 +311,10 @@ fn sentence_of(catalog: &Catalog, record: &Record) -> Option<String> {
     Some(sentence.replacen(THE_APP, app.unwrap_or(THE_APP), 1))
 }
 
-/// Which of the lines a card of a line is, by the word its row begins
-/// with.
-fn line_of(named: &str) -> Option<system::CardLine> {
-    match named.split(':').next()? {
-        "http" => Some(system::CardLine::Http),
-        "credential" => Some(system::CardLine::Credential),
-        _ => None,
-    }
+/// Which of the lines a line is, by the word its row begins with.
+fn line_of<L: DeserializeOwned>(line: &str) -> Option<L> {
+    let word = line.split(':').next()?;
+    serde_json::from_value(serde_json::Value::String(word.to_owned())).ok()
 }
 
 fn waits(row: &CardRow) -> bool {
@@ -322,7 +371,7 @@ fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         kind: CARD_SETTLED,
         source_id: row.id.to_string(),
         source_revision: Revision(row.revision),
-        payload: serde_json::to_value(settled).map_err(|_| arca::StoreError::Internal)?,
+        payload: serde_json::to_value(settled).map_err(|_| StoreError::Internal)?,
     };
     rows.emit(row.athanor, record)
 }
@@ -338,7 +387,7 @@ fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kept<CardRow> 
 }
 
 fn request_of(row: &CardRow) -> Result<Request, Refusal> {
-    let unread = || Refusal::from(arca::StoreError::Corrupt { statement: "CARD" });
+    let unread = || Refusal::from(StoreError::Corrupt { statement: "CARD" });
     let value = json::read(row.shown.as_bytes()).map_err(|_| unread())?;
     Request::read(&value).map_err(|_| unread())
 }
@@ -356,7 +405,7 @@ pub(crate) fn signing(row: &CardRow) -> Result<(Request, Box<Record>), Refusal> 
             Ok((request, record))
         }
         Purpose::Confirm { record: None, .. } | Purpose::SignIn => {
-            Err(arca::StoreError::Corrupt { statement: "CARD" }.into())
+            Err(StoreError::Corrupt { statement: "CARD" }.into())
         }
     }
 }
@@ -435,6 +484,8 @@ pub(crate) fn times(
 /// snapshot, that none that waits has waited past its time (`times`).
 pub(crate) fn item(
     core: &Core,
+    rows: &Rows<'_, '_>,
+    now: u64,
     card: &CardRow,
     event: &CardEvent,
     surface: Surface,
@@ -461,23 +512,30 @@ pub(crate) fn item(
         Vec::new()
     };
     let catalog = &core.catalog;
+    let mut payload = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::FrameRequest | CardKind::RestoreChecklist => {
-            let unread = |_| Refusal::from(arca::StoreError::Corrupt { statement: "CARD" });
-            let shown: Shown = serde_json::from_str(&row.shown).map_err(unread)?;
+            let shown = shown_of(row)?;
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
                 label: fact.label,
                 untrusted: fact.untrusted,
                 value: fact.value,
             });
+            let mut facts: Vec<_> = facts.collect();
+            // Said where it can be answered so, and nowhere else.
+            if let Some(always) = shown.always.filter(|_| may.contains(&Verdict::AllowAlways)) {
+                facts.push(fact("Always allows", always.about));
+            }
+            payload = shown.payload.filter(|_| waiting);
+            let sentence = sentence_of_line(row).map(str::to_owned);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
                 CardKind::FrameRequest => system::CardKind::FrameRequest,
                 CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
                 CardKind::Line | CardKind::Fresh => system::CardKind::Line,
             };
-            (kind, shown.title, None, facts.collect(), None)
+            (kind, shown.title, sentence, facts, None)
         }
         CardKind::Fresh => {
             let (request, record) = signing(row)?;
@@ -497,16 +555,22 @@ pub(crate) fn item(
             )
         }
     };
+    let link = if waiting {
+        link(core, rows, now, row, surface, &may)?
+    } else {
+        None
+    };
+    let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     Ok(system::Card {
         app: None,
         card: row.id,
         deadline: row.deadline,
         facts,
         kind,
-        line: row.line.as_deref().and_then(line_of),
-        link: None,
+        line: of_line.and_then(line_of),
+        link,
         operation: None,
-        payload: None,
+        payload,
         revision: row.revision,
         sentence,
         signing,
@@ -515,6 +579,51 @@ pub(crate) fn item(
         verdict: row.verdict,
         verdicts: may,
     })
+}
+
+/// What is said on a card of a line or an ask beside its title, where it
+/// says more than its facts do.
+fn sentence_of_line(row: &CardRow) -> Option<&'static str> {
+    match answered_as(row) {
+        authority::Card::Ask => Some("The reagent asks to do this."),
+        authority::Card::LineSecret => Some("The code that asks reads the secret itself."),
+        authority::Card::Line
+        | authority::Card::FrameRequest
+        | authority::Card::FreshConfirmation
+        | authority::Card::RestoreChecklist => None,
+    }
+}
+
+/// Where its person answers `row` with what `surface` may not: the home's
+/// own page, at the address a confirmation is signed at, and for any other
+/// card at the one its person last signed in at and still may use. None
+/// where the surface may give every verdict there is now, and where its
+/// person is signed in nowhere.
+fn link(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    now: u64,
+    row: &CardRow,
+    surface: Surface,
+    may: &[Verdict],
+) -> Result<Option<String>, Refusal> {
+    let kernels = verdicts(core, row, Surface::KERNEL);
+    if kernels.iter().all(|verdict| may.contains(verdict)) {
+        return Ok(None);
+    }
+    let home = if row.kind == CardKind::Fresh {
+        Some(request_of(row)?.audience)
+    } else {
+        let athanor = rows.athanor(row.athanor)?;
+        let sessions = match athanor {
+            Some(athanor) => rows.sessions_of(athanor.person)?,
+            None => Vec::new(),
+        };
+        let going = sessions.iter().filter(|session| now < session.expires_at);
+        let last = going.max_by_key(|session| (session.opened_at, session.id));
+        last.and_then(|session| Home::parse(&session.address))
+    };
+    Ok(home.map(|home| format!("{}/#{}", home.as_str(), row.id)))
 }
 
 /// What `fresh` is told of the call it decides.
@@ -572,6 +681,8 @@ pub(crate) fn fresh(
             }
         }
     }
+    // Nobody is asked, or asked again, for what cannot be done.
+    let broadening = broadening(&rows, now, found, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let row = current(&rows, row, now).map_err(read)?;
@@ -584,7 +695,8 @@ pub(crate) fn fresh(
     let home = Home::parse(&session.address).ok_or(NO_SESSION)?;
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
-    let also = crate::handlers::shown_too(core, found, decl, asked)?;
+    let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
+    also.extend(broadening);
     let shown =
         preview(home.clone(), athanor.name, decl, asked, also).map_err(|why| unshowable(&why))?;
     if !shows(&confirmation_facts(&shown)) {
@@ -686,57 +798,203 @@ pub(crate) fn confirmed(
 }
 
 /// The standing answer that allowing `row` for good leaves: to the line it
-/// kept, asked by `caller`, named for its person by what the card said.
-fn standing_answer(row: &CardRow, caller: Digest, line: String) -> AnswerRow {
-    let key = format!("{}\n{caller}\n{line}", row.athanor);
-    let id = Digest::of(key.as_bytes()).to_string();
-    let id = id.rsplit(':').next().unwrap_or_default();
-    let kind = line.split(':').next().unwrap_or_default().to_owned();
-    let title = json::read(row.shown.as_bytes()).ok();
-    let title = title
-        .as_ref()
-        .and_then(|shown| shown.get("title")?.as_text());
-    AnswerRow {
-        id: format!("ans_{}", &id[..id.len().min(32)]),
+/// kept, asked by the code that asked it, named for its person as the card
+/// named it. None for a card that keeps no line.
+fn standing_answer(row: &CardRow, now: u64) -> Result<Option<AnswerRow>, Refusal> {
+    let (Some(caller), Some(line)) = (row.manifest, row.line.clone()) else {
+        return Ok(None);
+    };
+    let Some(always) = shown_of(row)?.always else {
+        return Ok(None);
+    };
+    // In the order they were given, and none like another.
+    let drawn = u128::from_be_bytes(entropy::bytes()?);
+    Ok(Some(AnswerRow {
+        id: format!("ans_{now:012x}{drawn:032x}"),
         athanor: row.athanor,
         caller: Some(caller),
-        kind,
+        kind: line.split(':').next().unwrap_or_default().to_owned(),
         allow: true,
-        entry: row.entry,
-        share: None,
+        entry: row.entry.filter(|_| always.share.is_none()),
+        share: always.share,
         thread: row.thread,
         audience_rev: row.audience_rev,
-        named: row.asker.clone(),
-        about: title.unwrap_or(&line).to_owned(),
+        bound: always.bound,
+        named: always.caller,
+        about: always.about,
         line,
         until: None,
+    }))
+}
+
+/// Why a guarded call is not decided further: it is refused, or its home
+/// could not say.
+enum Stop {
+    Refused(Refusal),
+    Failed(Refusal),
+}
+
+impl From<Refusal> for Stop {
+    fn from(why: Refusal) -> Self {
+        Self::Refused(why)
     }
 }
 
-/// What a standing answer to `kind` names, with the credential it would
-/// attach: `shown`, where a card has asked about it already, and no other.
+impl From<StoreError> for Stop {
+    fn from(why: StoreError) -> Self {
+        Self::Failed(why.into())
+    }
+}
+
+/// A credential a line may use: its person's own, or one its owner shares
+/// with them.
+struct Offer {
+    entry: EntryRow,
+    share: Option<ShareId>,
+}
+
+impl Offer {
+    /// Whether it is at the provider the manifest names its `need` by.
+    fn is_at(&self, need: &str) -> bool {
+        let provider = self.entry.provider.as_deref();
+        provider.is_some_and(|provider| provider.eq_ignore_ascii_case(need))
+    }
+
+    /// Its place among others for the manifest's `need`, the least first: of
+    /// the provider the manifest names, its person's default, their own
+    /// before one shared with them, and then by its name.
+    fn rank(&self, need: &str) -> (bool, bool, bool, String, EntryId) {
+        let shared = self.share.is_some();
+        (
+            !self.is_at(need),
+            // Another owner's default is none of theirs.
+            shared || !self.entry.preferred,
+            shared,
+            self.entry.name.to_lowercase(),
+            self.entry.id,
+        )
+    }
+
+    /// How a standing answer names it.
+    fn named(&self) -> String {
+        match self.share {
+            Some(share) => share.to_string(),
+            None => self.entry.id.to_string(),
+        }
+    }
+
+    /// How it stands now: what its person said of it, and which secret they
+    /// entered. An account's tokens are renewed with nobody there, so it is
+    /// told by what it was authorized for instead.
+    fn bound(&self) -> Result<Digest, Refusal> {
+        let entry = &self.entry;
+        let entered = (entry.kind != CredentialKind::Oauth).then_some(entry.revision);
+        let stands = (
+            entry.kind,
+            &entry.destination,
+            entry.disclosable,
+            &entry.oauth,
+            &entry.scopes,
+            entered,
+        );
+        let stands = serde_json::to_string(&stands).map_err(|_| UNSHOWN)?;
+        Ok(Digest::of(stands.as_bytes()))
+    }
+}
+
+/// `offers` that fit, best first for the manifest's `need`.
+fn ranked(offers: Vec<Offer>, need: &str, fits: impl Fn(&Offer) -> bool) -> Vec<Offer> {
+    let mut fitting: Vec<_> = offers.into_iter().filter(fits).collect();
+    fitting.sort_by_cached_key(|offer| offer.rank(need));
+    fitting
+}
+
+/// One way a guarded call can be answered: the line a card of it keeps and a
+/// standing answer names, and the credential it would use, if it uses one.
+struct Way {
+    line: String,
+    offer: Option<Offer>,
+    /// What answering it for good answers, in one line.
+    about: String,
+}
+
+impl Way {
+    fn of(line: String, about: String) -> Self {
+        Self {
+            line,
+            offer: None,
+            about,
+        }
+    }
+}
+
+const fn acts(action: StorageAction) -> (&'static str, &'static str) {
+    match action {
+        StorageAction::Read => ("read", "Read"),
+        StorageAction::Write => ("write", "Write"),
+        StorageAction::List => ("list", "List"),
+        StorageAction::Delete => ("delete", "Delete"),
+    }
+}
+
+/// Whether `path` has one spelling and can be shown whole: names between
+/// slashes, none of them empty or a step elsewhere, and a slash at the end
+/// of a folder's.
+fn is_plain_path(path: &str) -> bool {
+    let names = path.strip_suffix('/').unwrap_or(path);
+    let plain = |name: &str| !matches!(name, "" | "." | "..") && !name.contains('\\');
+    names.split('/').all(plain) && is_shown(path, MAX_VALUE_CHARS)
+}
+
+/// Every prefix that covers `path`, the longest first: itself, and each
+/// folder it is below.
+fn covering(path: &str) -> Vec<&str> {
+    let folders = path.match_indices('/').map(|(at, _)| at + 1);
+    let folders = folders.filter(|end| *end < path.len());
+    let mut covering: Vec<_> = folders.filter_map(|end| path.get(..end)).collect();
+    covering.push(path);
+    covering.reverse();
+    covering
+}
+
+fn storage_line(action: StorageAction, prefix: &str) -> String {
+    format!("storage:{}:{prefix}", acts(action).0)
+}
+
+/// Every way to answer `line`, the best first: what a card of it asks about,
+/// and what a standing answer to it names. There is one at least.
 fn named(
+    core: &Core,
+    tx: &WriteTx<'_>,
     rows: &Rows<'_, '_>,
-    athanor: AthanorId,
-    kind: &LineKind,
-    shown: Option<EntryId>,
-) -> Result<(String, Option<EntryRow>), Refusal> {
-    match kind {
+    found: &Found,
+    line: &Line,
+) -> Result<Vec<Way>, Stop> {
+    let one = |line, about| Ok(vec![Way::of(line, about)]);
+    // Every credential the person may be offered, whether or not it fits.
+    let offers = || -> Kept<Vec<Offer>> {
+        let own = rows.entries(found.athanor)?.into_iter();
+        Ok(own.map(|entry| Offer { entry, share: None }).collect())
+    };
+    match &line.kind {
         // What this home asks no card about yet is refused, and the call
         // with it.
-        LineKind::Storage { .. }
-        | LineKind::Secret { .. }
-        | LineKind::Ask { .. }
-        | LineKind::Tool { .. }
-        | LineKind::Aloud { .. } => Err(NOT_ASKED),
-        LineKind::Http { host } => Ok((format!("http:{host}"), None)),
+        LineKind::Aloud { .. } => Err(NOT_ASKED.into()),
+        LineKind::Http { host } => {
+            if !is_shown(host, MAX_VALUE_CHARS) {
+                return Err(UNSHOWN.into());
+            }
+            one(format!("http:{host}"), format!("Requests to {host}"))
+        }
         LineKind::Credential {
             need,
             destination,
             to,
         } => {
             // Its person may have bound it to less than the manifest asks
-            // for: it fits every request it covers, and no other.
+            // for: it fits every request it covers, and no other. An
+            // account's client, what signs a webhook and a chat's bot are
+            // never a run's to use.
             let target = Target {
                 scheme: destination.scheme,
                 host: &to.host,
@@ -744,88 +1002,529 @@ fn named(
                 method: to.method,
                 path: &to.path,
             };
-            let fits = |entry: &EntryRow| {
-                entry.live()
-                    && entry.kind == CredentialKind::ApiKey
-                    && shown.is_none_or(|shown| entry.id == shown)
-                    && entry.destination.covers(&target)
+            let fits = |offer: &Offer| {
+                let entry = &offer.entry;
+                let attached = matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth);
+                entry.live() && attached && entry.destination.covers(&target)
             };
-            let entries: Vec<_> = rows.entries(athanor)?.into_iter().filter(fits).collect();
-            let wanted = entries.iter().position(|entry| entry.name == *need);
-            let entry = entries.into_iter().nth(wanted.unwrap_or(0));
-            let entry = entry.ok_or(NO_CREDENTIAL)?;
-            let to = serde_json::to_string(destination).map_err(|_| UNSHOWN)?;
-            let line = format!("credential:{}:{}", entry.id, Digest::of(to.as_bytes()));
-            Ok((line, Some(entry)))
+            let where_to = serde_json::to_string(destination).map_err(|_| UNSHOWN)?;
+            let where_to = Digest::of(where_to.as_bytes());
+            let hosts: Vec<_> = destination.hosts.iter().map(ToString::to_string).collect();
+            let hosts = hosts.join(", ");
+            let way = |offer: Offer| Way {
+                line: format!("credential:{}:{where_to}", offer.named()),
+                about: format!("Use {} at {hosts}", offer.entry.name),
+                offer: Some(offer),
+            };
+            let offers = ranked(offers()?, need, fits);
+            Ok(offers.into_iter().map(way).collect())
+        }
+        LineKind::Storage {
+            path,
+            action,
+            declared,
+        } => {
+            if !is_plain_path(path) || !is_plain_path(declared) {
+                return Err(UNSHOWN.into());
+            }
+            if !covering(path).contains(&declared.as_str()) {
+                return Err(UNDECLARED.into());
+            }
+            let act = acts(*action).1;
+            let about = if declared.ends_with('/') {
+                format!("{act} anything under {declared}")
+            } else {
+                format!("{act} {declared}")
+            };
+            one(storage_line(*action, declared), about)
+        }
+        LineKind::Secret { need, field, .. } => {
+            if !is_shown(field, MAX_NAME_CHARS) {
+                return Err(UNSHOWN.into());
+            }
+            // Its person's own and no other, only where they said code may
+            // see it, and only one that is what the manifest names.
+            let fits = |offer: &Offer| {
+                let entry = &offer.entry;
+                let read = matches!(
+                    entry.kind,
+                    CredentialKind::ApiKey | CredentialKind::Bundle | CredentialKind::Oauth
+                );
+                let wanted = offer.is_at(need) || entry.name.eq_ignore_ascii_case(need);
+                entry.live() && entry.disclosable && read && offer.share.is_none() && wanted
+            };
+            let way = |offer: Offer| Way {
+                line: format!("secret:{}:{field}", offer.entry.id),
+                about: format!("Show {field} of {}", offer.entry.name),
+                offer: Some(offer),
+            };
+            let offers = ranked(offers()?, need, fits);
+            Ok(offers.into_iter().map(way).collect())
+        }
+        LineKind::Ask {
+            action,
+            summary,
+            payload,
+        } => {
+            let whole = |c: char| BREAKS.contains(&c) || !is_unseen(c);
+            let operation = !payload.is_empty()
+                && payload.chars().count() <= MAX_PAYLOAD_CHARS
+                && payload.chars().all(whole);
+            let shown = is_shown(action, MAX_NAME_CHARS)
+                && is_shown(summary, MAX_SUMMARY_CHARS)
+                && operation;
+            if !shown {
+                return Err(UNSHOWN.into());
+            }
+            one(format!("ask:{action}"), action.clone())
+        }
+        LineKind::Tool {
+            server: Some(server),
+            tool,
+        } => {
+            if !is_shown(server, MAX_NAME_CHARS) || !is_shown(tool, MAX_NAME_CHARS) {
+                return Err(UNSHOWN.into());
+            }
+            // The tool as its server declares it: one declared anew is
+            // another tool.
+            let basis = Basis {
+                found: *found,
+                session: None,
+                execution: None,
+            };
+            let grant = core.enter(tx, &basis)?;
+            let declared = core.tools.tool(&tx.read_athanor(&grant), server, tool);
+            let declared = declared.map_err(Stop::Failed)?.ok_or(NO_TOOL)?;
+            let said = (server, tool, declared.digest);
+            let said = serde_json::to_string(&said).map_err(|_| UNSHOWN)?;
+            let line = format!("tool:served:{}", Digest::of(said.as_bytes()));
+            one(line, format!("Use {tool} of {server}"))
+        }
+        LineKind::Tool { server: None, tool } => {
+            // The home's own are its operations that a turn may call.
+            let name = OpName::parse(tool);
+            let decl = name.and_then(|name| core.catalog.operation(&name));
+            decl.filter(|decl| decl.planes.contains(&Plane::Turn))
+                .ok_or(NO_TOOL)?;
+            one(format!("tool:home:{tool}"), format!("Use {tool}"))
         }
     }
 }
 
-/// Permission for one call, with the credential of `entry` as the teller
-/// is handed it.
-fn allow(
+/// Whether `by` may ask a line of this kind at all: a secret is shown to an
+/// attempt of the run that asks and to no other, a reagent asks for itself
+/// as it runs, and a tool is a turn's.
+fn may_ask(by: Actor, kind: &LineKind) -> bool {
+    match (by, kind) {
+        (Actor::Run { id, .. }, LineKind::Secret { to, .. }) => to.run == id,
+        (Actor::Run { .. }, LineKind::Tool { .. })
+        | (Actor::Turn { .. }, LineKind::Secret { .. } | LineKind::Ask { .. }) => false,
+        (Actor::Run { .. } | Actor::Turn { .. }, _) => true,
+        (Actor::Person(_) | Actor::Standing { .. } | Actor::Home, _) => false,
+    }
+}
+
+/// What a standing answer decides of a call.
+enum Standing {
+    Allowed(Box<Way>),
+    Denied,
+    /// None covers it.
+    Silent(Vec<Way>),
+}
+
+/// What the standing answers to `line` decide of `ways` to answer it. One
+/// that denies wins over any that allows, and of those that allow the one of
+/// the best way does. An allow whose time is up, and one whose credential is
+/// no longer as it was when it was given, never holds again: it is dropped,
+/// and the call is asked anew.
+fn standing(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    line: &Line,
+    mut ways: Vec<Way>,
+    now: u64,
+) -> Result<Standing, Stop> {
+    // One for any caller is of the lines the tables give such an answer.
+    let first = ways.first().and_then(|way| line_of::<LineName>(&way.line));
+    let any = first.is_some_and(|line| authority::tables().any_caller(line).is_some());
+    let callers = [Some(&line.manifest)]
+        .into_iter()
+        .chain(any.then_some(None));
+    let mut allowed = None;
+    for (at, way) in ways.iter().enumerate() {
+        let lines = match &line.kind {
+            LineKind::Storage { path, action, .. } => {
+                let prefixes = covering(path).into_iter();
+                prefixes.map(|it| storage_line(*action, it)).collect()
+            }
+            _ => vec![way.line.clone()],
+        };
+        let bound = way.offer.as_ref().map(Offer::bound).transpose()?;
+        for (line, caller) in lines
+            .iter()
+            .flat_map(|line| callers.clone().map(move |caller| (line, caller)))
+        {
+            let Some(answer) = rows.answer(athanor, caller, line)? else {
+                continue;
+            };
+            let over = answer.until.is_some_and(|until| until <= now);
+            if over || answer.allow && answer.bound != bound {
+                rows.drop_answer(&answer)?;
+            } else if answer.allow {
+                allowed = allowed.or(Some(at));
+            } else {
+                return Ok(Standing::Denied);
+            }
+        }
+    }
+    Ok(match allowed {
+        Some(at) => Standing::Allowed(Box::new(ways.swap_remove(at))),
+        None => Standing::Silent(ways),
+    })
+}
+
+/// The standing answer `id` of `athanor`'s person that holds at `now`.
+/// Anyone else's is not found, as one that never was.
+fn own_answer(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    id: &str,
+    now: u64,
+) -> Result<AnswerRow, Refusal> {
+    let holds =
+        |row: &AnswerRow| row.athanor == athanor && row.until.is_none_or(|until| now < until);
+    rows.answer_named(id)?.filter(holds).ok_or(NO_ANSWER)
+}
+
+/// The standing answers of `athanor`'s person after `after`, in the order
+/// they were given, and whether there are more.
+pub(crate) fn answers(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    after: &str,
+    now: u64,
+) -> Result<(Vec<system::Answer>, bool), Refusal> {
+    const PAGE: usize = 100;
+    let mut page = rows.answers_after(athanor, after, now)?;
+    let more = page.len() > PAGE;
+    page.truncate(PAGE);
+    let read = |row: AnswerRow| {
+        let line = line_of(&row.kind).ok_or(StoreError::Corrupt {
+            statement: "ANSWERS_AFTER",
+        })?;
+        Ok(system::Answer {
+            about: row.about,
+            answer: row.id,
+            caller: row.named,
+            line,
+            until: row.until,
+            verdict: if row.allow {
+                system::AnswerVerdict::Allow
+            } else {
+                system::AnswerVerdict::Deny
+            },
+        })
+    };
+    let page: Result<_, Refusal> = page.into_iter().map(read).collect();
+    Ok((page?, more))
+}
+
+/// Takes back the standing answer `id`: the next such call asks again.
+pub(crate) fn forget(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    id: &str,
+    now: u64,
+) -> Result<(), Refusal> {
+    let answer = own_answer(rows, athanor, id, now)?;
+    Ok(rows.drop_answer(&answer)?)
+}
+
+/// Who a standing answer for any caller is for, as its person reads it.
+const ANYONE: &str = "Any reagent";
+
+/// The standing answer `id`, if its person may have it cover any caller: it
+/// allows, one caller has it, and the tables give its line such an answer.
+fn narrow(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    id: &str,
+    now: u64,
+) -> Result<AnswerRow, Refusal> {
+    const NOT_BROADENED: Refusal = Refusal::new(
+        Class::InvalidArgument,
+        Reason::new("answer_not_for_any"),
+        "This answer is for the one who asked, and for nobody else.",
+    );
+    let answer = own_answer(rows, athanor, id, now)?;
+    let any = line_of::<LineName>(&answer.line)
+        .is_some_and(|line| authority::tables().any_caller(line).is_some());
+    let one = answer.allow && answer.caller.is_some();
+    (any && one).then_some(answer).ok_or(NOT_BROADENED)
+}
+
+/// What a confirmation shows of the standing answer that `system.broaden`
+/// is about to have cover any caller. Nothing for any other operation, and
+/// nobody is asked to sign for one that cannot be.
+fn broadening(
+    rows: &Rows<'_, '_>,
+    now: u64,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    if decl.name != SystemBroaden::NAME {
+        return Ok(Vec::new());
+    }
+    let id = asked.get("answer").and_then(json::Value::as_text);
+    let answer = narrow(rows, found.athanor, id.unwrap_or_default(), now)
+        .map_err(|why| why.at(Stage::Fresh))?;
+    let also = |name, label, value| Also { name, label, value };
+    Ok(vec![
+        also("allows", "Always allows", answer.about),
+        also("until_now", "Until now for", answer.named),
+        also("from_now", "From now on for", ANYONE.to_owned()),
+    ])
+}
+
+/// Has the standing answer `id` cover any caller, under the id it has. It
+/// is one answer still: its person takes it back whole.
+pub(crate) fn broaden(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    id: &str,
+    now: u64,
+) -> Result<(), Refusal> {
+    let answer = narrow(rows, athanor, id, now)?;
+    rows.drop_answer(&answer)?;
+    rows.put_answer(&AnswerRow {
+        caller: None,
+        named: ANYONE.to_owned(),
+        ..answer
+    })?;
+    Ok(())
+}
+
+/// Whether the answer `id` of `athanor`'s person covers any caller.
+pub(crate) fn is_broad(rows: &Rows<'_, '_>, athanor: AthanorId, id: &str) -> Kept<bool> {
+    let row = rows.answer_named(id)?;
+    Ok(row.is_some_and(|row| row.athanor == athanor && row.caller.is_none()))
+}
+
+/// The credential of `entry` as the teller is handed it.
+fn attachable(core: &Core, rows: &Rows<'_, '_>, entry: &EntryRow) -> Result<Attachable, Refusal> {
+    let envelope = rows.envelope(entry.id, entry.revision)?;
+    Ok(Attachable {
+        generation: core.store.generation(),
+        binding: Binding {
+            home: core.store.home(),
+            athanor: entry.athanor,
+            entry: entry.id,
+            revision: entry.revision,
+            kind: entry.kind,
+            destination: entry.destination.clone(),
+            disclosable: entry.disclosable,
+            oauth: entry.oauth.clone(),
+        },
+        envelope: envelope.ok_or(NO_CREDENTIAL)?,
+    })
+}
+
+/// Permission for one request that the credential of `entry` is attached to.
+fn attaching(
     core: &Core,
     rows: &Rows<'_, '_>,
     line: Digest,
-    entry: Option<&EntryRow>,
+    entry: &EntryRow,
 ) -> Result<Allowed, Refusal> {
-    let credential = match entry {
-        None => None,
-        Some(entry) => {
-            let envelope = rows.envelope(entry.id, entry.revision)?;
-            Some(Box::new(Attachable {
-                generation: core.store.generation(),
-                binding: Binding {
-                    home: core.store.home(),
-                    athanor: entry.athanor,
-                    entry: entry.id,
-                    revision: entry.revision,
-                    kind: entry.kind,
-                    destination: entry.destination.clone(),
-                    disclosable: entry.disclosable,
-                    oauth: None,
-                },
-                envelope: envelope.ok_or(NO_CREDENTIAL)?,
-            }))
-        }
-    };
-    Ok(Allowed { line, credential })
+    Ok(Allowed {
+        line,
+        credential: Some(Box::new(attachable(core, rows, entry)?)),
+        disclosure: None,
+    })
 }
 
-/// What a card of `line` shows, held to what a card may show.
-fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
-    let title = match line.kind {
+/// Permission for the one call `line`, answered in `way`. A secret's is
+/// written down as disclosed before it is given.
+fn allow(
+    core: &Core,
+    rows: &RowsMut<'_, '_>,
+    line: &Line,
+    way: &Way,
+    now: u64,
+) -> Result<Allowed, Refusal> {
+    let mut allowed = Allowed {
+        line: line.digest,
+        credential: None,
+        disclosure: None,
+    };
+    if let Some(offer) = &way.offer {
+        if let LineKind::Secret { field, to, .. } = &line.kind {
+            let held = attachable(core, rows, &offer.entry)?;
+            let recorded = Disclosure::recorded(rows, held, field.clone(), *to, now)?;
+            allowed.disclosure = Some(Box::new(recorded));
+        } else {
+            return attaching(core, rows, line.digest, &offer.entry);
+        }
+    }
+    Ok(allowed)
+}
+
+/// The most characters of the name of an action, a tool, a server or a
+/// field, of a reagent's own line, and of what exactly it would do.
+const MAX_NAME_CHARS: usize = 80;
+const MAX_SUMMARY_CHARS: usize = 200;
+const MAX_PAYLOAD_CHARS: usize = 4_096;
+/// Of what a standing answer is about.
+const MAX_ABOUT_CHARS: usize = 255;
+
+/// What ends or indents a line of a text of several.
+const BREAKS: [char; 5] = ['\n', '\r', '\t', '\u{2028}', '\u{2029}'];
+
+/// Whether `c` is none anybody sees: a control character, a format character
+/// (Unicode's `Cf`), which turns a text around or hides in it, or what ends
+/// a line.
+fn is_unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61c}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8e2}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0001}'
+                | '\u{e0020}'..='\u{e007f}'
+        )
+}
+
+/// Whether `text` is one line that is shown as it is: something, no longer
+/// than `most`, and nothing in it that nobody sees.
+fn is_shown(text: &str, most: usize) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(is_unseen)
+}
+
+/// `text` on one line, without what nobody would see in it.
+fn inert(text: &str) -> String {
+    let shown = |c: char| match c {
+        c if BREAKS.contains(&c) => Some(' '),
+        c if is_unseen(c) => None,
+        c => Some(c),
+    };
+    text.chars().filter_map(shown).collect()
+}
+
+/// `text` as far as `most` characters go, and a sign where it goes on.
+fn shortened(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let kept = text.chars().take(most.saturating_sub(1));
+    kept.chain(['…']).collect()
+}
+
+/// What a card of `line` shows, held to what a card may show: who asks,
+/// what the line itself says, what its asker shows of it, and the
+/// credential of the best of `ways` beside the names of the others that fit.
+/// What tells exactly what would be done is shown whole (`named`), and
+/// anything else without what nobody would see in it.
+fn shown(line: &Line, ways: &[Way]) -> Result<String, Refusal> {
+    let caller = match (&line.entry, line.by) {
+        (Some(entry), _) => entry.to_string(),
+        (None, Actor::Turn { .. }) => "Your Aqua".to_owned(),
+        // A run is of an entry.
+        (None, _) => return Err(NOT_A_LINE),
+    };
+    let fact = |label: &str, value: &str, untrusted| ShownFact {
+        label: label.to_owned(),
+        value: value.to_owned(),
+        untrusted,
+    };
+    let mut facts = vec![fact("Asked by", &caller, false)];
+    let mut payload = None;
+    let title = match &line.kind {
+        LineKind::Aloud { .. } => return Err(NOT_ASKED),
         LineKind::Http { .. } => "Send a request",
         LineKind::Credential { .. } => "Use a credential",
-        LineKind::Storage { .. }
-        | LineKind::Secret { .. }
-        | LineKind::Ask { .. }
-        | LineKind::Tool { .. }
-        | LineKind::Aloud { .. } => return Err(NOT_ASKED),
+        LineKind::Storage { path, action, .. } => {
+            facts.push(fact("Path", path, true));
+            match action {
+                StorageAction::Read => "Read a file",
+                StorageAction::Write => "Write a file",
+                StorageAction::List => "List a folder",
+                StorageAction::Delete => "Delete a file",
+            }
+        }
+        LineKind::Secret { field, .. } => {
+            facts.push(fact("Field", field, true));
+            "Show a secret to code"
+        }
+        LineKind::Ask {
+            action,
+            summary,
+            payload: operation,
+        } => {
+            facts.push(fact("Action", action, true));
+            facts.push(fact("It will", summary, true));
+            payload = Some(operation.clone());
+            "Allow what a reagent asks"
+        }
+        LineKind::Tool { server, tool } => {
+            // Its server named the tool, and its person the server.
+            facts.push(fact("Tool", tool, server.is_some()));
+            facts.extend(server.iter().map(|server| fact("Server", server, false)));
+            "Use a tool"
+        }
     };
-    let of = |fact: &Fact| ShownFact {
-        label: fact.label.clone(),
-        value: fact.value.clone(),
-        untrusted: fact.untrusted,
-    };
-    let mut facts: Vec<_> = line.facts.iter().map(of).collect();
-    if let Some(entry) = entry {
-        facts.push(ShownFact {
-            label: "Credential".to_owned(),
-            value: entry.name.clone(),
-            untrusted: false,
-        });
+    let of = |it: &Fact| fact(&inert(&it.label), &inert(&it.value), it.untrusted);
+    facts.extend(line.facts.iter().map(of));
+    let (best, others) = ways.split_first().ok_or(NO_CREDENTIAL)?;
+    if let Some(offer) = &best.offer {
+        let label = match offer.share {
+            None => "Credential",
+            Some(_) => "Credential shared with you",
+        };
+        facts.push(fact(label, &inert(&offer.entry.name), false));
+    }
+    let others = others.iter().filter_map(|way| way.offer.as_ref());
+    let others: Vec<_> = others.map(|offer| inert(&offer.entry.name)).collect();
+    if !others.is_empty() {
+        let others = shortened(&others.join(", "), MAX_VALUE_CHARS);
+        facts.push(fact("Not used, and would fit", &others, false));
     }
     let bounded = |fact: &ShownFact| {
         let label = fact.label.chars().count();
         (1..=MAX_LABEL_CHARS).contains(&label) && fact.value.chars().count() <= MAX_VALUE_CHARS
     };
-    if facts.len() > MAX_FACTS || !facts.iter().all(bounded) {
+    // One more is what allowing it always would allow.
+    if facts.len() >= MAX_FACTS || !facts.iter().all(bounded) {
         return Err(UNSHOWN);
     }
+    let bound = best.offer.as_ref().map(Offer::bound).transpose()?;
     let shown = Shown {
         title: title.to_owned(),
         facts,
+        payload,
+        always: Some(Always {
+            caller,
+            about: shortened(&inert(&best.about), MAX_ABOUT_CHARS),
+            share: best.offer.as_ref().and_then(|offer| offer.share),
+            bound,
+        }),
     };
     serde_json::to_string(&shown).map_err(|_| UNSHOWN)
 }
@@ -835,74 +1534,94 @@ fn shown(line: &Line, entry: Option<&EntryRow>) -> Result<String, Refusal> {
 /// is decided of the credential that card showed: once it no longer covers
 /// the request the call is refused, whatever else would.
 pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
+    match decided(core, tx, &line) {
+        Ok(checked) => Ok(checked),
+        Err(Stop::Refused(why)) => Ok(Checked::Refused(why)),
+        Err(Stop::Failed(why)) => Err(why),
+    }
+}
+
+fn decided(core: &Core, tx: &WriteTx<'_>, line: &Line) -> Result<Checked, Stop> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let asker = match line.by {
         Actor::Run { id, .. } => format!("run:{id}"),
         Actor::Turn { id, .. } => format!("turn:{id}"),
-        Actor::Person(_) | Actor::Standing { .. } | Actor::Home => {
-            return Ok(Checked::Refused(NOT_A_LINE));
-        }
+        Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Err(NOT_A_LINE.into()),
     };
-    let Some(person) = line.by.person() else {
-        return Ok(Checked::Refused(NOT_A_LINE));
-    };
+    if !may_ask(line.by, &line.kind) {
+        return Err(NOT_A_LINE.into());
+    }
+    let person = line.by.person().ok_or(NOT_A_LINE)?;
     // The person the asker acts for, as the rows have them now.
-    let found = match whose(&rows, person, None) {
-        Ok(found) => found,
-        Err(why) => return Ok(Checked::Refused(why)),
-    };
+    let found = whose(&rows, person, None)?;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
     if asked.as_ref().is_some_and(|row| row.digest != line.digest) {
-        return Ok(Checked::Refused(ANOTHER));
+        return Err(ANOTHER.into());
     }
-    let of_card = asked.as_ref().and_then(|row| row.entry);
-    let (named, entry) = match named(&rows, found.athanor, &line.kind, of_card) {
-        Ok(named) => named,
-        Err(why) => return Ok(Checked::Refused(why)),
-    };
-    let standing = rows.answer(found.athanor, Some(&line.manifest), &named)?;
-    let stands = |answer: &AnswerRow| {
-        answer.until.is_none_or(|until| now < until)
-            && answer.entry == entry.as_ref().map(|entry| entry.id)
-    };
-    if let Some(answer) = standing.filter(stands) {
-        return Ok(if answer.allow {
-            Checked::Allowed(allow(core, &rows, line.digest, entry.as_ref())?)
+    let mut ways = named(core, tx, &rows, &found, line)?;
+    if let Some(row) = &asked {
+        ways.retain(|way| Some(&way.line) == row.line.as_ref());
+    }
+    if ways.is_empty() {
+        let of_credential = matches!(
+            line.kind,
+            LineKind::Credential { .. } | LineKind::Secret { .. }
+        );
+        // What a card asked about is no more, or none ever was.
+        return Err(if of_credential {
+            NO_CREDENTIAL
         } else {
-            Checked::Refused(DENIED)
-        });
+            ANOTHER
+        }
+        .into());
     }
-    if let Some(row) = asked {
-        let mut row = current(&rows, row, now)?;
-        let allowed = matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::AllowAlways));
-        return Ok(match row.state {
-            CardState::Open | CardState::Left => Checked::Asked(row.id),
-            CardState::Settled if allowed => {
-                let allowed = allow(core, &rows, line.digest, entry.as_ref())?;
-                // What it allowed is done once.
+    let answered = |row: &CardRow| {
+        row.state == CardState::Settled
+            && matches!(row.verdict, Some(Verdict::AllowOnce | Verdict::AllowAlways))
+    };
+    let ways = match standing(&rows, found.athanor, line, ways, now)? {
+        Standing::Denied => return Err(DENIED.into()),
+        Standing::Allowed(way) => {
+            let allowed = allow(core, &rows, line, &way, now)?;
+            // What a card of this very call allowed is done with it.
+            if let Some(mut row) = asked.filter(answered) {
                 row.state = CardState::Spent;
                 keep(&rows, &mut row)?;
-                Checked::Allowed(allowed)
             }
-            CardState::Settled | CardState::Spent | CardState::Expired | CardState::Withdrawn => {
-                Checked::Refused(DENIED)
-            }
-        });
+            return Ok(Checked::Allowed(allowed));
+        }
+        Standing::Silent(ways) => ways,
+    };
+    if let Some(row) = asked {
+        let mut row = current(&rows, row, now)?;
+        if waits(&row) {
+            return Ok(Checked::Asked(row.id));
+        }
+        let (true, Some(way)) = (answered(&row), ways.first()) else {
+            return Err(DENIED.into());
+        };
+        let allowed = allow(core, &rows, line, way, now)?;
+        // What it allowed is done once.
+        row.state = CardState::Spent;
+        keep(&rows, &mut row)?;
+        return Ok(Checked::Allowed(allowed));
     }
-    let shown = match shown(&line, entry.as_ref()) {
-        Ok(shown) => shown,
-        Err(why) => return Ok(Checked::Refused(why)),
+    let shown = shown(line, &ways)?;
+    let best = ways.into_iter().next().ok_or(NO_CREDENTIAL)?;
+    let kind = match line.kind {
+        LineKind::Ask { .. } => CardKind::Ask,
+        _ => CardKind::Line,
     };
     let mut row = CardRow {
         id: CardId::mint(now, entropy::bytes()?),
         athanor: found.athanor,
-        kind: CardKind::Line,
+        kind,
         asker,
         number: Some(line.number),
         digest: line.digest,
         manifest: Some(line.manifest),
-        line: Some(named),
-        entry: entry.map(|entry| entry.id),
+        line: Some(best.line),
+        entry: best.offer.map(|offer| offer.entry.id),
         shown,
         stored_call: None,
         frame: None,
@@ -1000,7 +1719,7 @@ pub(crate) fn settle(
     };
     let surface = Surface::of(&rows, found.via)?;
     let so = circumstances(core, &row, surface);
-    let (tables, card) = (authority::tables(), answered_as(row.kind));
+    let (tables, card) = (authority::tables(), answered_as(&row));
     if !tables.settles(card, surface.of, settlement.verdict, so) {
         // What the surface may give and a depleted home does not take is
         // refused as anything is that would take more on.
@@ -1020,10 +1739,10 @@ pub(crate) fn settle(
     match settlement.verdict {
         Verdict::Sign => row.deadline = Some(now + USE_MS),
         Verdict::AllowAlways => {
-            let (Some(caller), Some(line)) = (row.manifest, row.line.clone()) else {
+            let Some(answer) = standing_answer(&row, now)? else {
                 return Ok(Err(NOT_HERE));
             };
-            rows.put_answer(&standing_answer(&row, caller, line))?;
+            rows.put_answer(&answer)?;
         }
         Verdict::Deny
         | Verdict::AllowOnce
@@ -1068,12 +1787,8 @@ pub(crate) fn registry(
         .entry(entry)?
         .filter(|row| row.live() && row.athanor == athanor && row.kind == CredentialKind::Registry);
     let kept = kept.ok_or(NO_CREDENTIAL)?;
-    allow(
-        core,
-        rows,
-        Digest::of(entry.to_string().as_bytes()),
-        Some(&kept),
-    )
+    let line = Digest::of(entry.to_string().as_bytes());
+    attaching(core, rows, line, &kept)
 }
 
 /// Ends the cards `asker` raised that still wait. When the asker has ended,
@@ -1140,10 +1855,97 @@ pub(crate) fn channel(
     let (true, Some(bot)) = (carried, bot) else {
         return Err(ENDED);
     };
-    allow(
-        core,
-        rows,
-        Digest::of(standing.to_string().as_bytes()),
-        Some(&bot),
-    )
+    let line = Digest::of(standing.to_string().as_bytes());
+    attaching(core, rows, line, &bot)
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::dest::{Destination, HostPattern, Method, Scheme};
+
+    use super::*;
+    use crate::rows::EntryState;
+
+    fn offer(name: &str, provider: Option<&str>, preferred: bool, shared: bool) -> Offer {
+        let entry = EntryRow {
+            id: EntryId::mint(1, [1; 10]),
+            athanor: AthanorId::mint(1, [1; 10]),
+            name: name.to_owned(),
+            kind: CredentialKind::ApiKey,
+            provider: provider.map(str::to_owned),
+            destination: Destination {
+                hosts: vec![HostPattern::parse("api.example.com").unwrap()],
+                scheme: Scheme::Https,
+                port: 443,
+                methods: vec![Method::Post],
+                paths: Vec::new(),
+            },
+            disclosable: false,
+            preferred,
+            state: EntryState::Live,
+            revision: 1,
+            oauth: None,
+            scopes: Vec::new(),
+            expires_at: None,
+            grant: None,
+        };
+        let share = shared.then(|| ShareId::mint(1, [1; 10]));
+        Offer { entry, share }
+    }
+
+    fn names(offers: Vec<Offer>) -> Vec<String> {
+        let ranked = ranked(offers, "openai", |_| true).into_iter();
+        ranked.map(|offer| offer.entry.name).collect()
+    }
+
+    /// Each rule decides where those before it do not, and only there.
+    #[test]
+    fn a_credential_is_ranked_by_each_rule_in_its_order() {
+        // By name, whatever its case.
+        let by_name = vec![
+            offer("b", None, false, false),
+            offer("A", None, false, false),
+        ];
+        assert_eq!(names(by_name), ["A", "b"]);
+        // One's own before one that is shared.
+        let own = vec![
+            offer("a", None, false, true),
+            offer("b", None, false, false),
+        ];
+        assert_eq!(names(own), ["b", "a"]);
+        // One's default before any other, and another owner's is none.
+        let default = vec![
+            offer("a", None, true, true),
+            offer("b", None, false, false),
+            offer("c", None, true, false),
+        ];
+        assert_eq!(names(default), ["c", "b", "a"]);
+        // The provider the manifest names before anything.
+        let provider = vec![
+            offer("a", None, true, false),
+            offer("b", Some("other"), true, false),
+            offer("c", Some("OpenAI"), false, true),
+        ];
+        assert_eq!(names(provider), ["c", "a", "b"]);
+    }
+
+    /// A shared credential is named by its share: the answer to it is none to
+    /// its owner's entry, nor to another share of it.
+    #[test]
+    fn an_offer_is_named_by_what_it_is_offered_by() {
+        let (own, shared) = (
+            offer("a", None, false, false),
+            offer("a", None, false, true),
+        );
+        assert_eq!(own.named(), own.entry.id.to_string());
+        assert_eq!(Some(shared.named()), shared.share.map(|it| it.to_string()));
+        assert_ne!(own.named(), shared.named());
+    }
+
+    #[test]
+    fn a_prefix_covers_whole_names() {
+        assert_eq!(covering("a/b/c"), ["a/b/c", "a/b/", "a/"]);
+        assert_eq!(covering("a/b/"), ["a/b/", "a/"]);
+        assert_eq!(covering("a"), ["a"]);
+    }
 }

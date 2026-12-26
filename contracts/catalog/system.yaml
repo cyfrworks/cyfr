@@ -112,6 +112,42 @@ operations:
       title: Forget this answer
       labels: { answer: Answer }
 
+  # The broadest standing delegation there is: an answer to what one reagent
+  # asked holds for any other that asks the same. It is one answer still, and
+  # is taken back as any is.
+  system.broaden:
+    summary: Have something you allowed a reagent for good hold for any that asks it.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: question_always_any
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: answer, kind: standing_answer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [answer]
+      properties:
+        answer: { $ref: "#/$defs/AnswerId" }
+    answers:
+      broadened:
+        type: object
+        additionalProperties: false
+        required: [answer]
+        properties:
+          answer: { $ref: "#/$defs/AnswerId" }
+    words:
+      title: Allow this for any reagent
+      sentence: Any reagent that asks for this is then allowed, without asking you.
+      labels: { answer: Answer }
+
 streams:
   system.cards:
     summary: The cards that wait for you, and what became of them.
@@ -198,7 +234,8 @@ $defs:
       answer: { $ref: "#/$defs/AnswerId" }
       line: { type: string, enum: [http, credential, storage, secret, ask, tool, aloud] }
       verdict: { type: string, enum: [allow, deny] }
-      # Who asks: a reagent or a tincture by its reference, or your Aqua.
+      # Who asks: a reagent or a tincture by its reference, your Aqua, or
+      # any reagent.
       caller: { type: string, minLength: 1, maxLength: 200 }
       # What it is an answer about, in one line.
       about: { type: string, minLength: 1, maxLength: 255 }

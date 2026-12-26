@@ -164,7 +164,6 @@ fn the_catalog_signs_for_what_the_table_names_and_nothing_else() {
         "door.promote",
         "program.create",
         "program.update",
-        "system.broaden",
         "system.reenable",
         "toolserver.create",
         "toolserver.update",

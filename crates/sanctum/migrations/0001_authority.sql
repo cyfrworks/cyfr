@@ -237,7 +237,9 @@ CREATE TABLE sanctum_card_events (
 CREATE INDEX sanctum_card_events_by_athanor ON sanctum_card_events (athanor_id, seq);
 
 -- A standing answer to one kind of call by one caller. One for any caller
--- names none. `about` is what it answers, in one line of its person's own.
+-- names none. `about` is what it answers, in one line of its person's own,
+-- and `bound` how the credential it names stood when it was given: an allow
+-- is good for no other.
 CREATE TABLE sanctum_answers (
     answer_id TEXT NOT NULL UNIQUE,
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
@@ -249,6 +251,7 @@ CREATE TABLE sanctum_answers (
     share TEXT,
     thread TEXT,
     audience_rev INTEGER,
+    bound TEXT,
     named TEXT NOT NULL,
     about TEXT NOT NULL,
     until INTEGER,
@@ -263,7 +266,7 @@ CREATE TABLE sanctum_disclosures (
     revision INTEGER NOT NULL,
     field TEXT NOT NULL,
     at INTEGER NOT NULL,
-    PRIMARY KEY (recipient, entry_id, field)
+    PRIMARY KEY (recipient, entry_id, revision, field)
 ) STRICT;
 
 CREATE INDEX sanctum_disclosures_by_entry ON sanctum_disclosures (entry_id, revision);

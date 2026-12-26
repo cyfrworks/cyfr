@@ -465,6 +465,8 @@ pub(crate) struct AnswerRow {
     /// For what is said aloud: where, and to which audience.
     pub(crate) thread: Option<SharedThreadId>,
     pub(crate) audience_rev: Option<u64>,
+    /// How the credential it names stood when it was given.
+    pub(crate) bound: Option<Digest>,
     /// Who asks, and what it is about, as its person reads them.
     pub(crate) named: String,
     pub(crate) about: String,

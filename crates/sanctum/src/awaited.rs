@@ -65,7 +65,15 @@ mod tests {
         let answered = declared.iter().filter(|name| !awaited.contains(name));
         assert_eq!(
             answered.copied().collect::<Vec<_>>(),
-            ["channel.pair", "system.settle", "vault.intake", "vault.put"]
+            [
+                "channel.pair",
+                "system.answers",
+                "system.broaden",
+                "system.forget",
+                "system.settle",
+                "vault.intake",
+                "vault.put"
+            ]
         );
     }
 }

@@ -150,10 +150,11 @@ arca::statements! { SanctumTables;
     ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq);
     SET_CARD = update sanctum_cards set "entry = :entry, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
 
-    ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
-    ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until FROM sanctum_answers WHERE answer_id = :answer_id";
+    ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
+    ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE answer_id = :answer_id";
+    ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT 101";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
-    ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, named, about, until);
+    ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until);
 
     DISCLOSURES_TO = query "SELECT athanor_id, recipient, entry_id, revision, field, at FROM sanctum_disclosures WHERE recipient = :recipient ORDER BY entry_id, field";
     ADD_DISCLOSURE = insert sanctum_disclosures (athanor_id, recipient, entry_id, revision, field, at);
@@ -880,6 +881,7 @@ impl Record for AnswerRow {
             share: read.maybe_parsed("share", ShareId::parse)?,
             thread: read.maybe_parsed("thread", SharedThreadId::parse)?,
             audience_rev: read.maybe_number("audience_rev")?,
+            bound: read.maybe_parsed("bound", Digest::parse)?,
             named: read.text("named")?.to_owned(),
             about: read.text("about")?.to_owned(),
             until: read.maybe_number("until")?,
@@ -1575,6 +1577,22 @@ impl Rows<'_, '_> {
         self.one(ANSWER_NAMED, Binds(vec![("answer_id", text(id))]))
     }
 
+    /// The standing answers of `athanor` that hold at `now`, from the one
+    /// after `after`: a page of them, and one more where there is more.
+    pub(crate) fn answers_after(
+        &self,
+        athanor: AthanorId,
+        after: &str,
+        now: u64,
+    ) -> Kept<Vec<AnswerRow>> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("after", text(after)),
+            ("now", number(now)),
+        ]);
+        self.many(ANSWERS_AFTER, binds)
+    }
+
     pub(crate) fn frame(&self, id: FrameId) -> Kept<Option<FrameRow>> {
         self.one(FRAME, Binds(vec![("frame_id", text(id))]))
     }
@@ -1886,6 +1904,7 @@ impl RowsMut<'_, '_> {
             ("share", maybe(row.share, text)),
             ("thread", maybe(row.thread, text)),
             ("audience_rev", maybe(row.audience_rev, number)),
+            ("bound", maybe(row.bound, text)),
             ("named", text(&row.named)),
             ("about", text(&row.about)),
             ("until", maybe(row.until, number)),

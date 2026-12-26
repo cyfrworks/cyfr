@@ -4,7 +4,7 @@ error: cannot construct `Sanctum` with struct literal syntax due to private fiel
 7 |     sanctum::Sanctum { gate }
   |     ^^^^^^^^^^^^^^^^   ---- private field
   |
-  = note: ...and other private fields `core`, `tools` and `tasks` that were not provided
+  = note: ...and other private fields `core` and `tasks` that were not provided
 help: you might have meant to use the `assemble` associated function
   |
 7 -     sanctum::Sanctum { gate }
