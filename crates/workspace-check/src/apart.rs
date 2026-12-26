@@ -85,9 +85,12 @@ fn naming(
     if at.is_symlink() {
         match at.canonicalize() {
             Ok(target) => {
-                let permitted = target
-                    .strip_prefix(root)
-                    .is_ok_and(|target| !APART.iter().any(|zone| target.starts_with(zone)));
+                let permitted = target.strip_prefix(root).is_ok_and(|target| {
+                    !APART
+                        .iter()
+                        .map(Path::new)
+                        .any(|zone| target.starts_with(zone) || zone.starts_with(target))
+                });
                 if !permitted {
                     broken.push(format!(
                         "{path}: symlink leaves the Apache-2.0 zone: {}",
@@ -102,9 +105,10 @@ fn naming(
     if at.is_dir() {
         let wrong = |why| format!("{path}: {why}");
         for entry in std::fs::read_dir(&at).map_err(wrong)? {
-            let name = entry.map_err(wrong)?.file_name();
+            let entry = entry.map_err(wrong)?;
+            let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !MADE.contains(&&*name) {
+            if !MADE.contains(&&*name) || entry.file_type().map_err(wrong)?.is_symlink() {
                 naming(root, &format!("{path}/{name}"), read, broken)?;
             }
         }
@@ -231,6 +235,55 @@ mod tests {
                 .iter()
                 .any(|error| { error.starts_with("crates/arca/missing: cannot resolve symlink:") }),
             "{errors:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_cannot_reach_a_licence_zone_through_its_parent_or_an_ignored_name() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = Scratch::new("license-parent-links");
+        scratch.write("Cargo.toml", ROOT);
+        scratch.write("crates/arca/Cargo.toml", MANIFEST);
+        scratch.write("apps/enterprise/private.txt", "");
+        scratch.write("enterprise/secret.txt", "");
+        let workspace = Workspace::read(&scratch.0).unwrap();
+        for (name, target) in [
+            ("checkout", ""),
+            ("apps", "apps"),
+            ("data", "enterprise"),
+            ("target", "apps/enterprise"),
+            ("dist", "apps"),
+            ("node_modules", ""),
+        ] {
+            symlink(
+                scratch.0.join(target),
+                scratch.0.join("crates/arca").join(name),
+            )
+            .unwrap();
+        }
+        let mut links: Vec<_> = broken(&workspace)
+            .unwrap()
+            .into_iter()
+            .map(|error| {
+                let (path, _) = error
+                    .split_once(": symlink leaves the Apache-2.0 zone: ")
+                    .unwrap();
+                path.to_owned()
+            })
+            .collect();
+        links.sort();
+        assert_eq!(
+            links,
+            [
+                "crates/arca/apps",
+                "crates/arca/checkout",
+                "crates/arca/data",
+                "crates/arca/dist",
+                "crates/arca/node_modules",
+                "crates/arca/target",
+            ]
         );
     }
 

@@ -36,9 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      lane: ${{ steps.change.outputs.lane }}
-      suites: ${{ steps.change.outputs.suites }}
-      run_suites: ${{ steps.change.outputs.lane == 'fortress' || steps.change.outputs.suites != '' }}
+      suites: ${{ steps.select.outputs.suites }}
+      run_suites: ${{ steps.select.outputs.suites != '' }}
     # The linker main's cache was built with (v2-fast-product.yml): with
     # another, Cargo builds everything again.
     env:
@@ -87,15 +86,31 @@ jobs:
           { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
 
+      - name: Select suites that run in the fortress
+        id: select
+        env:
+          LANE: ${{ steps.change.outputs.lane }}
+          CHANGED_SUITES: ${{ steps.change.outputs.suites }}
+        run: |
+          selected=()
+          if [ "$LANE" = fortress ]; then
+            selected+=(workspace enterprise)
+          fi
+          read -r -a changed <<<"$CHANGED_SUITES"
+          for suite in "${changed[@]}"; do
+            case "$suite" in
+              keeper|runner|codex|hostd|stack|prism-rings|locus|slice) selected+=("$suite") ;;
+            esac
+          done
+          printf 'suites=%s\n' "${selected[*]}" >>"$GITHUB_OUTPUT"
+
   suites:
     name: The suites
     needs: classify
     if: needs.classify.outputs.run_suites == 'true'
     uses: ./.github/workflows/v2-suites.yml
     with:
-      # The whole workspace is the lane's own, and so is the hosting daemon,
-      # which is no crate of it.
-      suites: ${{ needs.classify.outputs.lane == 'fortress' && 'workspace enterprise ' || '' }}${{ needs.classify.outputs.suites }}
+      suites: ${{ needs.classify.outputs.suites }}
 
   verdict:
     name: Kernel fortress verdict

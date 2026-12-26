@@ -87,3 +87,89 @@ fn the_kernel_fortress_verdict_requires_every_selected_job() {
         ("suites", "run_suites", "RUN_SUITES", "SUITES"),
     );
 }
+
+#[test]
+fn the_fortress_selects_only_suites_it_can_run() {
+    let repository = super::Repository::new("fortress-suites");
+    repository.write("web/prism/app/src/example.ts", "export {};\n");
+    let (lane, _) = repository.lane();
+    let generator = super::contracts_gen().to_str().unwrap();
+    let affected = repository.check(&["affected", "--base", "main", "--contracts-gen", generator]);
+    assert!(affected.status.success(), "{}", super::stderr(&affected));
+    let affected = super::stdout(&affected);
+    let prism_suites = affected
+        .lines()
+        .find_map(|line| line.strip_prefix("suites="))
+        .unwrap();
+    assert_eq!((lane.trim(), prism_suites), ("fast", "prism-app"));
+
+    let workflow: Value = serde_yaml_ng::from_str(include_str!(
+        "../../../../.github/workflows/v2-kernel-fortress.yml"
+    ))
+    .unwrap();
+    let classify = &workflow["jobs"]["classify"];
+    let select = classify["steps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"] == "select")
+        .unwrap();
+    let script = select["run"].as_str().unwrap();
+    assert_eq!(
+        classify["outputs"]["suites"],
+        "${{ steps.select.outputs.suites }}"
+    );
+    assert_eq!(
+        classify["outputs"]["run_suites"],
+        "${{ steps.select.outputs.suites != '' }}"
+    );
+    assert_eq!(
+        workflow["jobs"]["suites"]["with"]["suites"],
+        "${{ needs.classify.outputs.suites }}"
+    );
+
+    let output = repository.0.join("github-output");
+    let selected = |lane: &str, suites: &str| {
+        std::fs::write(&output, "").unwrap();
+        let run = Command::new("bash")
+            .args(["-e", "-c", script])
+            .env("LANE", lane)
+            .env("CHANGED_SUITES", suites)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{}", super::stderr(&run));
+        std::fs::read_to_string(&output).unwrap()
+    };
+    assert_eq!(selected(lane.trim(), prism_suites), "suites=\n");
+    assert_eq!(
+        selected("fast", "prism-sdk prism-kernel cli-table"),
+        "suites=\n"
+    );
+    assert_eq!(selected("fast", "keeper-extra"), "suites=\n");
+    assert_eq!(selected("fast", "prism-app runner"), "suites=runner\n");
+    assert_eq!(
+        selected("fortress", "prism-app"),
+        "suites=workspace enterprise\n"
+    );
+
+    let reusable: Value =
+        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/v2-suites.yml"))
+            .unwrap();
+    for job in reusable["jobs"].as_mapping().unwrap().values() {
+        let condition = job["if"].as_str().unwrap();
+        let suite = condition
+            .strip_prefix("contains(inputs.suites, '")
+            .and_then(|text| text.strip_suffix("')"))
+            .unwrap();
+        if ["workspace", "enterprise"].contains(&suite) {
+            assert!(
+                selected("fortress", "")
+                    .split(['=', ' ', '\n'])
+                    .any(|it| it == suite)
+            );
+        } else {
+            assert_eq!(selected("fast", suite), format!("suites={suite}\n"));
+        }
+    }
+}

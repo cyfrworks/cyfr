@@ -82,13 +82,11 @@ impl Changes {
         git(&self.root, &["show", &format!("{base}:{path}")]).map(Some)
     }
 
-    /// The lines of `path` the change adds: all of them, when the file is
-    /// new or there is nothing to compare it with.
-    pub fn added(&self, path: &str) -> Result<Vec<String>, String> {
-        let lines = |text: &str| text.lines().map(str::to_owned).collect();
+    /// The one-based line numbers added to `path`.
+    pub fn added(&self, path: &str, now: &str) -> Result<BTreeSet<usize>, String> {
         let then = match &self.base {
             Some(base) if !self.listed_then(path)?.is_empty() => base,
-            _ => return Ok(self.now(path)?.as_deref().map(lines).unwrap_or_default()),
+            _ => return Ok((1..=now.lines().count()).collect()),
         };
         let differ = [
             "diff",
@@ -102,14 +100,8 @@ impl Changes {
             "--",
             path,
         ];
-        let said = git(&self.root, &differ)?;
-        // What comes before the first hunk names the file.
-        Ok(said
-            .lines()
-            .skip_while(|line| !line.starts_with("@@"))
-            .filter_map(|line| line.strip_prefix('+'))
-            .map(str::to_owned)
-            .collect())
+        added_lines(&git(&self.root, &differ)?)
+            .ok_or_else(|| format!("{path}: unreadable diff hunk"))
     }
 
     /// The files at or under `path` before the change.
@@ -132,12 +124,23 @@ impl Changes {
     }
 }
 
-/// Whether `text` has `name` as a whole word.
-pub fn names(text: &str, name: &str) -> bool {
-    let word = |byte: Option<char>| byte.is_some_and(|it| it.is_alphanumeric() || it == '_');
-    text.match_indices(name).any(|(at, _)| {
-        !word(text[..at].chars().next_back()) && !word(text[at + name.len()..].chars().next())
-    })
+fn added_lines(diff: &str) -> Option<BTreeSet<usize>> {
+    let mut added = BTreeSet::new();
+    let mut line_number = None;
+    for line in diff.lines() {
+        if let Some(header) = line.strip_prefix("@@ ") {
+            let start = header.split_whitespace().nth(1)?.strip_prefix('+')?;
+            line_number = Some(start.split(',').next()?.parse::<usize>().ok()?);
+        } else if let Some(number) = &mut line_number {
+            if line.starts_with('+') {
+                added.insert(*number);
+                *number += 1;
+            } else if line.starts_with(' ') {
+                *number += 1;
+            }
+        }
+    }
+    Some(added)
 }
 
 /// The commit a branch left `revision` at.
@@ -177,12 +180,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_name_is_a_whole_word() {
-        for text in ["SeatCheck", "x(SeatCheck)", "SeatChecks, SeatCheck,"] {
-            assert!(names(text, "SeatCheck"), "{text}");
-        }
-        for text in ["", "my_SeatCheck", "SeatChecks", "seatcheck"] {
-            assert!(!names(text, "SeatCheck"), "{text}");
-        }
+    fn added_lines_use_the_new_positions_of_each_hunk() {
+        let diff = "+++ b/x.rs\n@@ -2 +2,2 @@\n-old\n+first\n+second\n@@ -8 +9,0 @@\n-gone\n@@ -17,0 +19 @@\n+last\n";
+        assert_eq!(added_lines(diff), Some([2, 3, 19].into()));
     }
 }

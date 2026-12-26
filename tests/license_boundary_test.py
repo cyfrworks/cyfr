@@ -209,6 +209,15 @@ CASES = [
      {"crates/x/hostd.rs": Path("../../enterprise/hostd.rs"),
       "enterprise/hostd.rs": f"// {FSL}\nfn main() {{}}\n"}, {}, {},
      [("crates/x/hostd.rs", SYMLINK_ZONE)]),
+    ("Apache symlinks to directories holding FSL zones",
+     {"crates/x/apps": Path("../../apps"), "crates/x/checkout": Path("../..")}, {}, {},
+     [("crates/x/apps", SYMLINK_ZONE), ("crates/x/checkout", SYMLINK_ZONE)]),
+    ("a tracked symlink named data that leads to the hosting daemon",
+     {"crates/x/data": Path("../../enterprise")}, {}, {},
+     [("crates/x/data", SYMLINK_ZONE)]),
+    ("an Apache symlink to the checkout's parent",
+     {"crates/x/parent": Path("../../..")}, {}, {},
+     [("crates/x/parent", SYMLINK_ZONE)]),
     # Nothing Apache-2.0 depends on a zone, by whatever its language has for
     # that; each is planted once.
     depends("a Go file that imports the daemon", "apps/codex/b.go", f'package a\n\nimport "{MODULE}/internal/homes"\n'),
@@ -366,6 +375,15 @@ CASES = [
     ("the CYFR daemon's image with the wrong licence label",
      {"Dockerfile.cyfrd": f"FROM debian\n{OLD_LABEL}\n"}, {}, {},
      [("Dockerfile.cyfrd", LABEL_VALUE)]),
+    ("the CYFR daemon's licence set only in ENV",
+     {"Dockerfile.cyfrd": f'FROM debian\nENV {KEY}="Apache-2.0"\n'}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
+    ("the CYFR daemon's licence in the text of another label",
+     {"Dockerfile.cyfrd": f"FROM debian\nLABEL example='example {KEY}=Apache-2.0'\n"}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
+    ("the CYFR daemon's licence label in a Docker heredoc",
+     {"Dockerfile.cyfrd": f"FROM debian\nCOPY <<'EOF' /example\n{LABEL}\nEOF\n"}, {}, {},
+     [("Dockerfile.cyfrd", LABEL_NONE)]),
     # The image that carries the hosting application: its own stage, chosen
     # by the release selector, says both licences, and nothing else may.
     ("the app image's last stage chosen by CYFR_RELEASE, each choice labelled",

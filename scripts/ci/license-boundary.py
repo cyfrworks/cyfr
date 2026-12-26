@@ -22,10 +22,9 @@ holds each rule to a case, and runs this on the checkout itself.
    that must show such a line is in EXAMPLES, which is exact.
 4. Checked: every file of CHECKED_TYPES, but under the paths NOT_CHECKED
    names, which is exact; in the zones every one.
-5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
-   least one line, every such line to Apache-2.0, and one of them after the
-   last line beginning with FROM. A line sets it when it is no comment
-   line (it does not begin with #) and names the key whole. One exception,
+5. Each shipping Dockerfile sets org.opencontainers.image.licenses in a
+   LABEL instruction after its last FROM. Every LABEL instruction setting
+   that key gives it the value Apache-2.0. One exception,
    the image that carries the hosting application: in `Dockerfile` alone,
    when its last FROM line is exactly the release selector
    `FROM final-${CYFR_RELEASE}`, no line after it sets the key; the
@@ -48,23 +47,23 @@ holds each rule to a case, and runs this on the checkout itself.
      may show one that is refused).
    A path that a file must show as an example is in SHOWS, which is exact.
 7. Every tracked symlink resolves inside the checkout to a target with the
-   same licence. A file it names is read under the symlink's tracked path.
+   same licence. An Apache-2.0 link also has no FSL zone under its target.
+   A file it names is read under the symlink's tracked path.
 
 What it deliberately does not do: it reads no comment or string for a
 header, so one below line five, or after code, is missing; for rule 6 a
 path in a comment counts, and a Go import in one does not, and an Elixir module that is only called by
 its whole name does not, which Cyfr.BoundariesTest finds in what was
-compiled; it reads a Dockerfile
-stage only by its FROM line's name, so an inherited label does not count
-and a FROM line inside a heredoc makes it refuse; and the label on a built
-image is proved where images are built (tests/release-boot/
-enterprise-image.sh), not here.
+compiled. A Dockerfile stage's own LABEL sets its licence. The built
+image's label is checked by tests/release-boot/enterprise-image.sh.
 """
 
 import os
 import re
+import shlex
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 
 ZONES = ("apps/enterprise/", "enterprise/")
@@ -115,9 +114,7 @@ ELIXIR_TAKES = re.compile(r"^\s*(?:alias|import|require|use)[\s(]+Enterprise\b",
 
 SHIPPING = ["Dockerfile", "Dockerfile.locus", "Dockerfile.cyfrd"]
 LABEL_KEY = "org.opencontainers.image.licenses"
-# The key named whole, not as the tail or head of a longer key.
-LABEL_NAMED = re.compile(r"(?<![\w.-])" + re.escape(LABEL_KEY) + r"(?![\w.-])")
-LABEL_SET = re.compile(LABEL_NAMED.pattern + r"""(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s\\]+)""")
+LABEL_LINE = re.compile(r"^\s*LABEL\s+(.*)$", re.IGNORECASE)
 FROM_LINE = re.compile(r"^\s*FROM\s", re.IGNORECASE)
 # A FROM line's stage name, when it gives one.
 STAGE_NAME = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*\S+\s+AS\s+(\S+)\s*$", re.IGNORECASE)
@@ -129,6 +126,9 @@ SELECTED = {"final-cyfr": APACHE, "final-cyfr_enterprise": BOTH}
 SELECTOR_DEFAULT = "ARG CYFR_RELEASE=cyfr"
 # An ARG instruction's names, each with its default when it gives one.
 ARG_LINE = re.compile(r"^\s*ARG\s+(.*)$", re.IGNORECASE)
+HEREDOC_INSTRUCTION = re.compile(r"^\s*(?:RUN|COPY|ADD)\s", re.IGNORECASE)
+# Match a heredoc opener, or consume a quoted argument before looking again.
+HEREDOC = re.compile(r"""(?<![<\\])<<(?P<tabs>-?)(?P<quote>['"]?)(?P<end>[\w.-]+)(?P=quote)(?=\s|$)|"[^"]*"|'[^']*'""")
 
 
 def header_id(line):
@@ -159,6 +159,17 @@ def is_fsl(path):
     return (path + "/").startswith(ZONES)
 
 
+def link_stays_in_zone(path, target, root):
+    if not target.is_relative_to(root):
+        return False
+    relative = target.relative_to(root)
+    if is_fsl(path):
+        return is_fsl(relative.as_posix())
+    return not is_fsl(relative.as_posix()) and not any(
+        Path(zone).is_relative_to(relative) for zone in ZONES
+    )
+
+
 def file_paths(root):
     """Tracked files and permitted targets, with a breach for each invalid link."""
     paths, errors = {}, []
@@ -170,7 +181,7 @@ def file_paths(root):
             except (OSError, RuntimeError) as why:
                 errors.append((path, f"cannot resolve symlink: {why}"))
                 continue
-            if not target.is_relative_to(root) or is_fsl(path) != is_fsl(target.relative_to(root).as_posix()):
+            if not link_stays_in_zone(path, target, root):
                 errors.append((path, f"symlink leaves its licence zone: {target}"))
                 continue
             full = target
@@ -304,30 +315,33 @@ def check_label(paths, dockerfile):
     lines = lines_of(paths.get(dockerfile))
     if lines is None:
         return [(dockerfile, "a shipping Dockerfile is missing")]
-    froms = [n for n, line in enumerate(lines, 1) if FROM_LINE.match(line)]
-    last_from = froms[-1] if froms else 0
-    selector = dockerfile == "Dockerfile" and last_from and lines[last_from - 1].strip() == SELECTOR
+    parsed = instructions(lines)
+    froms = [(n, line) for n, line in parsed if FROM_LINE.match(line)]
+    last_from, last_stage = froms[-1] if froms else (0, "")
+    selector = dockerfile == "Dockerfile" and last_stage.strip() == SELECTOR
     errors, last_set, stage, finals = [], 0, None, {}
-    for n, line in enumerate(lines, 1):
+    for n, line in parsed:
         if FROM_LINE.match(line):
             m = STAGE_NAME.match(line)
             stage = m.group(1) if m else None
             if stage and stage.lower().startswith("final-"):
                 finals.setdefault(stage, [])
-        named = len(LABEL_NAMED.findall(line))
-        if not named or line.lstrip().startswith("#"):
+        label = LABEL_LINE.match(line)
+        if label is None:
             continue
-        values = [v.strip("\"'") for v in LABEL_SET.findall(line)]
+        values = licence_values(label.group(1))
+        if not values:
+            continue
         want = SELECTED.get(stage, APACHE) if selector else APACHE
-        if stage == "final-cyfr_enterprise" and selector and len(values) == named and any(v != BOTH for v in values):
+        if stage == "final-cyfr_enterprise" and selector and any(v != BOTH for v in values):
             errors.append((dockerfile, f"line {n} labels final-cyfr_enterprise, the Fair Source image's stage, other than {BOTH}: {line.strip()}"))
-        elif len(values) != named or any(v != want for v in values):
+        elif any(v != want for v in values):
             errors.append((dockerfile, f"line {n} sets {LABEL_KEY} to other than {APACHE}: {line.strip()}"))
         if stage in finals:
             finals[stage] += values
         last_set = n
     if selector:
-        errors += [(dockerfile, f"the last FROM line is the release selector {SELECTOR}, but {why}") for why in selector_breaches(lines, last_set, last_from, finals)]
+        errors += [(dockerfile, f"the last FROM line is the release selector {SELECTOR}, but {why}") for why in selector_breaches(parsed, last_set, last_from, finals)]
     elif not last_set:
         errors.append((dockerfile, f"no line sets {LABEL_KEY}; it must be {APACHE}"))
     elif last_set < last_from:
@@ -335,29 +349,47 @@ def check_label(paths, dockerfile):
     return errors
 
 
+def licence_values(arguments):
+    """Values of the licence key in LABEL's assignment or legacy pair form."""
+    try:
+        words = shlex.split(arguments)
+    except ValueError:
+        return [None] if LABEL_KEY in arguments else []
+    if not words:
+        return []
+    if "=" not in words[0]:
+        return [" ".join(words[1:])] if words[0] == LABEL_KEY else []
+    return [value for key, _, value in (word.partition("=") for word in words) if key == LABEL_KEY]
+
+
 def instructions(lines):
-    """The Dockerfile's instructions, each as (its first line's number, its
-    lines joined): a line ending in a backslash continues onto the next, and
-    a comment line inside an instruction is skipped, as BuildKit reads them."""
+    """Join continuations and skip comment lines and heredoc bodies."""
     out, start, parts = [], 0, []
+    heredocs = deque()
     for n, line in enumerate(lines, 1):
-        if line.lstrip().startswith("#"):
-            if not parts:
-                out.append((n, line))
+        if heredocs:
+            end, strip_tabs = heredocs[0]
+            if (line.lstrip("\t") if strip_tabs else line) == end:
+                heredocs.popleft()
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
         if not parts:
             start = n
         if line.rstrip().endswith("\\"):
             parts.append(line.rstrip()[:-1])
             continue
-        out.append((start, " ".join(parts + [line])))
+        text = " ".join(parts + [line])
+        out.append((start, text))
+        if HEREDOC_INSTRUCTION.match(text):
+            heredocs.extend((m["end"], m["tabs"] == "-") for m in HEREDOC.finditer(text) if m["end"])
         parts = []
     if parts:
         out.append((start, " ".join(parts)))
     return out
 
 
-def selector_breaches(lines, last_set, last_from, finals):
+def selector_breaches(parsed, last_set, last_from, finals):
     """What the release selector's shape lacks: no label after it, exactly
     the two final stages each labelled, and the argument's default."""
     breaches = []
@@ -368,8 +400,8 @@ def selector_breaches(lines, last_set, last_from, finals):
     for name in sorted(set(SELECTED) & set(finals)):
         if not finals[name]:
             breaches.append(f"the stage {name} labels no licence; it must be {SELECTED[name]}")
-    first_from = next(n for n, line in enumerate(lines, 1) if FROM_LINE.match(line))
-    args = [(n, text) for n, text in instructions(lines) if (m := ARG_LINE.match(text))
+    first_from = next(n for n, line in parsed if FROM_LINE.match(line))
+    args = [(n, text) for n, text in parsed if (m := ARG_LINE.match(text))
             and any(word.startswith("CYFR_RELEASE=") for word in m.group(1).split())]
     defaults = [n for n, _text in args]
     if len(args) != 1 or args[0][0] >= first_from or args[0][1].strip() != SELECTOR_DEFAULT:

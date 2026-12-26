@@ -19,7 +19,22 @@ const FIXTURE: &str = "cyfr-fixture";
 
 /// A line for each crate that does not say what it must.
 pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
-    let mut broken = armed(workspace);
+    let mut broken = armed(&workspace.manifest, true);
+    for path in [".cargo/config", ".cargo/config.toml"] {
+        if workspace
+            .root
+            .join(path)
+            .try_exists()
+            .map_err(|why| format!("{path}: {why}"))?
+        {
+            let config = crate::manifest::table(&workspace.root, path)?;
+            broken.extend(
+                armed(&config, false)
+                    .into_iter()
+                    .map(|why| format!("{path}: {why}")),
+            );
+        }
+    }
     if !forbids_everywhere(workspace) {
         broken.push(
             "Cargo.toml does not say `unsafe_code = \"forbid\"` in [workspace.lints.rust]"
@@ -121,20 +136,31 @@ pub fn roots(root: &Path, member: &Member) -> Result<BTreeSet<String>, String> {
 /// The build script is hosted by Cargo. It inherits the workspace's lints
 /// and is checked for restricted uses alongside the release's Rust code.
 pub fn build_script(root: &Path, member: &Member) -> Result<Option<String>, String> {
-    let build = member
-        .manifest
-        .get("package")
-        .and_then(|package| package.get("build"));
-    if build.and_then(Value::as_bool) == Some(false) {
+    let build = build_option(&member.manifest);
+    let Some(path) = build_script_path(member)? else {
         return Ok(None);
-    }
-    let file = build.and_then(Value::as_str).unwrap_or("build.rs");
-    let path = joined(&member.folder, file)?;
+    };
     match root.join(&path).symlink_metadata() {
         Ok(_) => Ok(Some(path)),
         Err(why) if why.kind() == std::io::ErrorKind::NotFound && build.is_none() => Ok(None),
         Err(why) => Err(format!("{path}: {why}")),
     }
+}
+
+/// The path Cargo takes, including an explicitly named script that is gone.
+pub fn build_script_path(member: &Member) -> Result<Option<String>, String> {
+    let build = build_option(&member.manifest);
+    if build.and_then(Value::as_bool) == Some(false) {
+        return Ok(None);
+    }
+    let file = build.and_then(Value::as_str).unwrap_or("build.rs");
+    joined(&member.folder, file).map(Some)
+}
+
+pub fn build_option(manifest: &toml::Table) -> Option<&Value> {
+    manifest
+        .get("package")
+        .and_then(|package| package.get("build"))
 }
 
 fn listed(attribute: &Attribute) -> Vec<Meta> {
@@ -217,19 +243,18 @@ fn ordinary_testkit(member: &Member) -> Vec<String> {
 
 /// The profiles of a release that have debug assertions on, under which no
 /// guard refuses anything.
-fn armed(workspace: &Workspace) -> Vec<String> {
-    let profiles = workspace
-        .manifest
-        .get("profile")
-        .and_then(Value::as_table)
-        .into_iter()
-        .flatten()
-        .filter(|(name, _)| !["dev", "test"].contains(&name.as_str()));
-    let enabled =
-        |options: &Value| options.get("debug-assertions").and_then(Value::as_bool) == Some(true);
+fn armed(manifest: &toml::Table, check_inheritance: bool) -> Vec<String> {
+    let Some(profiles) = manifest.get("profile").and_then(Value::as_table) else {
+        return Vec::new();
+    };
     let mut broken = Vec::new();
     for (name, profile) in profiles {
-        if enabled(profile) {
+        if ["dev", "test"].contains(&name.as_str()) {
+            continue;
+        }
+        if debug_assertions(profile) == Some(true)
+            || check_inheritance && inherited_assertions(profiles, name)
+        {
             broken.push(format!(
                 "the {name} profile has debug assertions, so no guard refuses `{TESTKIT}`"
             ));
@@ -240,7 +265,7 @@ fn armed(workspace: &Workspace) -> Vec<String> {
             .into_iter()
             .flatten()
         {
-            if enabled(options) {
+            if debug_assertions(options) == Some(true) {
                 broken.push(format!(
                     "the {name} profile enables debug assertions for {package}, so its guard cannot refuse `{TESTKIT}`"
                 ));
@@ -248,6 +273,28 @@ fn armed(workspace: &Workspace) -> Vec<String> {
         }
     }
     broken
+}
+
+fn debug_assertions(options: &Value) -> Option<bool> {
+    options.get("debug-assertions").and_then(Value::as_bool)
+}
+
+fn inherited_assertions<'a>(profiles: &'a toml::Table, mut name: &'a str) -> bool {
+    let mut seen = BTreeSet::new();
+    while seen.insert(name) {
+        let profile = profiles.get(name);
+        if let Some(enabled) = profile.and_then(debug_assertions) {
+            return enabled;
+        }
+        match profile
+            .and_then(|profile| profile.get("inherits"))
+            .and_then(Value::as_str)
+        {
+            Some(parent) => name = parent,
+            None => return ["dev", "test"].contains(&name),
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -441,6 +488,44 @@ mod tests {
             ["*", "arca"].map(|package| format!(
                 "the release profile enables debug assertions for {package}, so its guard cannot refuse `testkit`"
             ))
+        );
+    }
+    #[test]
+    fn a_custom_profile_cannot_inherit_dev_assertions() {
+        let profile = format!(
+            "{ROOT}[profile.derived]\ninherits = 'dev'\n\
+             [profile.preview]\ninherits = 'derived'\n\
+             [profile.disabled]\ninherits = 'dev'\ndebug-assertions = false\n"
+        );
+        assert_eq!(
+            of(
+                "inherited-profile",
+                &profile,
+                MANIFEST,
+                &[("src/lib.rs", LIB)]
+            ),
+            ["derived", "preview"].map(|name| format!(
+                "the {name} profile has debug assertions, so no guard refuses `testkit`"
+            ))
+        );
+    }
+
+    #[test]
+    fn cargo_configuration_cannot_enable_release_assertions() {
+        let scratch = Scratch::new("cargo-profile-config");
+        scratch.write("Cargo.toml", ROOT);
+        scratch.write("crates/arca/Cargo.toml", MANIFEST);
+        scratch.write("crates/arca/src/lib.rs", LIB);
+        scratch.write(
+            ".cargo/config.toml",
+            "[profile.release]\ndebug-assertions = true\n",
+        );
+        let workspace = Workspace::read(&scratch.0).unwrap();
+        assert_eq!(
+            broken(&workspace).unwrap(),
+            [
+                ".cargo/config.toml: the release profile has debug assertions, so no guard refuses `testkit`"
+            ]
         );
     }
 }
