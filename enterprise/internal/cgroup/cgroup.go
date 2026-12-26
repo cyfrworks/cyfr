@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,6 +51,8 @@ type Tree struct {
 	path string
 	// bounds is whether the kernel bounds what is in them.
 	bounds bool
+	// dirs keeps a sibling's cleanup from removing a parent during creation.
+	dirs sync.Mutex
 }
 
 // Open is the tree in the group base, a path below the root of all groups, or
@@ -146,9 +149,16 @@ func (t *Tree) Group(home, program string) *Group {
 	return &Group{tree: t, home: above, path: filepath.Join(above, program)}
 }
 
-// Make makes the group where there is none, with these limits, and answers
-// its folder, which a process is started in by. Whoever is told closes it.
+// Make creates a fresh group with these limits and returns its folder for
+// starting the process. The caller closes the folder.
 func (g *Group) Make(limits Limits) (*os.File, error) {
+	g.tree.dirs.Lock()
+	defer g.tree.dirs.Unlock()
+	// On some kernels, a group that has been killed also kills the next
+	// process cloned into it.
+	if err := remove(g.path); err != nil {
+		return nil, err
+	}
 	if err := mkdir(g.home); err != nil {
 		return nil, err
 	}
@@ -157,7 +167,7 @@ func (g *Group) Make(limits Limits) (*os.File, error) {
 			return nil, err
 		}
 	}
-	if err := mkdir(g.path); err != nil {
+	if err := os.Mkdir(g.path, 0o755); err != nil {
 		return nil, err
 	}
 	if g.tree.bounds {
@@ -231,10 +241,26 @@ func (g *Group) Kill() error {
 // Remove takes the group away, which is empty, and the home's with it once
 // that has no other.
 func (g *Group) Remove() error {
-	if err := os.Remove(g.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	g.tree.dirs.Lock()
+	defer g.tree.dirs.Unlock()
+	if err := remove(g.path); err != nil {
 		return err
 	}
-	if err := os.Remove(g.home); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, unix.EBUSY) && !errors.Is(err, unix.ENOTEMPTY) {
+	if err := remove(g.home); err != nil && !errors.Is(err, unix.EBUSY) && !errors.Is(err, unix.ENOTEMPTY) {
+		return err
+	}
+	return nil
+}
+
+// RemoveHome removes the home's group after its programs' groups are gone.
+func (t *Tree) RemoveHome(home string) error {
+	t.dirs.Lock()
+	defer t.dirs.Unlock()
+	return remove(filepath.Join(t.path, home))
+}
+
+func remove(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
