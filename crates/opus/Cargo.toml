@@ -14,7 +14,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["compendium/testkit", "sanctum/testkit"]
+testkit = ["compendium/testkit", "sanctum/testkit", "tokio/rt"]
 
 [dependencies]
 arca.workspace = true
