@@ -747,6 +747,23 @@ async fn a_single_time_is_fired_once_and_is_over() {
     assert_eq!(passed.unwrap_err().reason.as_str(), "schedule_never");
 }
 
+/// A single time that is over is still one of its person's schedules, which
+/// they see and may delete: it keeps its place among what they may have.
+#[tokio::test]
+async fn a_single_time_that_is_over_keeps_its_place() {
+    let home = Home::open().await;
+    let once = json!({ "at": home.clock.now().0 + MINUTE });
+    home.sets(fetches(once)).await.unwrap();
+    home.clock.advance_ms(MINUTE);
+    assert_eq!(home.claims().await.len(), 1);
+    for _ in 2..MOST {
+        home.places(StandingKind::Schedule, noting()).await;
+    }
+    home.sets(fetches(every_minute())).await.unwrap();
+    let full = home.sets(fetches(every_minute())).await;
+    assert_eq!(full.unwrap_err().reason.as_str(), "trigger_limit");
+}
+
 /// A standing that does not act fires nothing: whoever finds that out takes
 /// it off the list, and it is due again once it is given back, at no time
 /// that passed meanwhile.
@@ -992,6 +1009,32 @@ async fn a_person_who_waits_for_their_account_holds_up_nobody() {
     clock.advance_ms(next - clock.now().0);
     home.claims().await;
     assert_eq!(home.next(waits).await, Some(next + MINUTE));
+}
+
+/// Whoever sends to a person whose account cannot be read is told to send
+/// again, and not that there is no such webhook: what they sent is taken once
+/// the account is read.
+#[tokio::test]
+async fn a_delivery_to_a_person_who_waits_is_taken_when_it_is_sent_again() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    home.webhook().await;
+    let who = home.me;
+    drop(home);
+    lease.release().await.unwrap();
+
+    paused(&folder, who, true);
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let refused = home.sends("d-1").await.unwrap_err();
+    assert_eq!(refused.class, Class::Unavailable);
+    assert!(home.is_reached().await);
+    drop(home);
+    lease.release().await.unwrap();
+
+    paused(&folder, who, false);
+    let (home, _lease) = Home::in_folder(&folder.0, &clock).await;
+    assert_eq!(home.sends("d-1").await, Ok(Received::New));
+    assert_eq!(home.sends("d-1").await, Ok(Received::Already));
 }
 
 /// A webhook that was given back after what it starts was removed is found by
