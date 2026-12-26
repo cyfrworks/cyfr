@@ -337,6 +337,53 @@ pub(crate) async fn post(
         .map_err(|_| Broken)?
 }
 
+/// As `post`, to a server that may refuse a request by its head: an answer
+/// is heard as it comes, and what is left of the body is then not sent.
+pub(crate) async fn post_heard_early(
+    authority: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    most: usize,
+    within: Duration,
+) -> Result<(u16, Vec<u8>), Broken> {
+    let asked = async {
+        let mut stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
+        let (from, mut to) = stream.split();
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nhost: {authority}\r\ncontent-length: {}\r\nconnection: close\r\n",
+            body.len()
+        );
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("\r\n");
+        let sends = async {
+            to.write_all(head.as_bytes()).await?;
+            to.write_all(body).await?;
+            to.flush().await
+        };
+        let hears = async {
+            let mut from = BufReader::new(from);
+            let mut left = MAX_HEAD_BYTES;
+            let first = line(&mut from, &mut left).await?;
+            let status = status(&first).ok_or(Broken)?;
+            let headers = self::headers(&mut from, &mut left).await?;
+            Ok((status, answer_body(&mut from, &headers, most).await?))
+        };
+        tokio::pin!(sends, hears);
+        tokio::select! {
+            heard = &mut hears => heard,
+            // Whoever hangs up on the rest of a body may have answered first,
+            // so that it was not all sent is no word of theirs.
+            _ = &mut sends => hears.await,
+        }
+    };
+    tokio::time::timeout(within, asked)
+        .await
+        .map_err(|_| Broken)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

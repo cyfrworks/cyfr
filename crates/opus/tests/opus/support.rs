@@ -357,6 +357,7 @@ impl Home {
             host_api: host_api.to_owned(),
             root: root(),
             egress,
+            backends: None,
         };
         let opus = hosts
             .clone()

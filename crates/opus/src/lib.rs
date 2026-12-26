@@ -44,7 +44,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use feeds::Feeds;
 pub use files::Files;
-pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
+pub use locus::{BackendsEndpoint, BackendsKey, EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
 pub use programs::Programs;
 pub use runs::{

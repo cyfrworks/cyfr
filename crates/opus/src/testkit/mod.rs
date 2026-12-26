@@ -4,6 +4,8 @@
 //! Opus for another crate's tests: runs that end as a test says, with no
 //! Locus behind them.
 
+pub mod locus;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
