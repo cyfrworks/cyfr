@@ -134,9 +134,8 @@ pub(super) struct Mind {
     pub(super) tools: Vec<Tool>,
     /// and how it began.
     pub(super) began: Option<BrainBegan>,
-    /// How often somebody had been at the program's terminal by then. None
-    /// where somebody was.
-    pub(super) touches: Option<u64>,
+    /// The program's mark as its process was about to be asked for.
+    mark: u64,
     /// Whose it is.
     pub(super) generation: Generation,
     since: Instant,
@@ -164,7 +163,7 @@ impl Mind {
         standing: Option<StandingId>,
         start: BrainStart,
         tools: Vec<Tool>,
-        touches: Option<u64>,
+        mark: u64,
     ) -> Self {
         Self {
             live,
@@ -173,7 +172,7 @@ impl Mind {
             start,
             tools,
             began: None,
-            touches,
+            mark,
             generation: Generation::FIRST,
             since: Instant::now(),
             session: Session::opened(0),
@@ -493,6 +492,12 @@ impl Mind {
         } else {
             self.is_unsent();
         }
+    }
+
+    /// Whether nothing was done to the program since that this process of it
+    /// may not know of.
+    pub(super) fn is_as_begun(&self, opus: &Opus) -> bool {
+        self.mark == opus.held.mark(&self.live.server)
     }
 
     /// Tells the service that the program waits, so that it is what goes

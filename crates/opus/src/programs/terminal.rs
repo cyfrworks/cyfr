@@ -100,6 +100,7 @@ impl Programs<'_> {
                 let live = self.reaches(&write.session, program, enter).await?;
                 let (named, of) = self.opus.runs_as(&live).await?;
                 let backends = self.opus.locus.backends()?;
+                let _changes = self.opus.held.changes(&live.server);
                 let given = backends.input(&of, &named, bytes).await;
                 self.opus.given(&live, given).await?;
                 Ok(Acted::Done(live.id))
@@ -279,15 +280,17 @@ impl Items<Event<Written>> for Watch {
 impl Opus {
     /// Has the next of what the session's process writes be held for whoever
     /// reads it, unless there is some past `place` by the time it is asked
-    /// for. One that ended is written down as ended.
+    /// for. One that ended is written down as ended. What was typed there can
+    /// have done its work only by then, so that marks the program as well.
     async fn reads_on(&self, live: &Arc<Live>, place: u64) {
         let mut written = live.reads(self).await;
         if live.tail.after(place).is_some() {
             return;
         }
         let next = written.next().await;
-        if let super::output::Next::Over(over) = &next {
-            self.ends(live, over.clone()).await;
+        match &next {
+            super::output::Next::Over(over) => self.ends(live, over.clone()).await,
+            _ => self.held.marks(&live.server),
         }
         live.tail.takes(next);
     }
