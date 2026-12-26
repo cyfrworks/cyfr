@@ -649,7 +649,6 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "vault.authorize",
         "share.create",
         "share.audience",
-        "key.create",
         "invitation.create",
         "pairing.settle",
         "session.unlock",
@@ -658,13 +657,13 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "channel.create",
         "pairing.pair",
         "pairing.readmit",
-        "key.readmit_device",
+        "pairing.readmit_device",
     ] {
         assert!(is_kernels(name), "{name}");
     }
     for name in [
-        "key.revoke",
-        "key.list",
+        "channel.revoke",
+        "channel.list",
         "vault.list",
         "thread.create",
         "run.start",
