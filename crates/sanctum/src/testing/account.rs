@@ -5,8 +5,8 @@
 //! the carried vectors' own, and every answer is signed with their keys.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use ed25519_dalek::Signer as _;
 use prima::b64;
@@ -24,13 +24,25 @@ use crate::DirectoryTransport;
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
 
+/// The vectors' keys and their log entries. Every account is made of them,
+/// and the file is long, so it is read once.
+fn wire() -> &'static (&'static serde_json::Value, &'static serde_json::Value) {
+    type Read = (&'static serde_json::Value, &'static serde_json::Value);
+    static READ: OnceLock<Read> = OnceLock::new();
+    READ.get_or_init(|| {
+        let wire = vectors("directory_wire");
+        (wire.section("keys"), wire.section("entries"))
+    })
+}
+
 pub(super) fn seed(key: &str) -> [u8; 32] {
-    let keys = vectors("directory_wire").section("keys");
+    let keys = wire().0;
     let seed = b64::decode_url(text(&keys[key]["seed"])).unwrap();
     seed.try_into().unwrap()
 }
 
 /// One account, with a passkey and a device of its own.
+#[derive(Clone)]
 pub struct Account {
     pub identifier: String,
     /// Its log, entry by entry, as the directory serves it.
@@ -41,7 +53,7 @@ pub struct Account {
 }
 
 fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
-    let key = &vectors("directory_wire").section("keys")["alice-passkey"];
+    let key = &wire().0["alice-passkey"];
     let bytes = |member: &str| b64::decode_url(text(&key[member])).unwrap();
     let signing = p256::ecdsa::SigningKey::from_slice(&bytes("private")).unwrap();
     let point = bytes("public").try_into().unwrap();
@@ -49,7 +61,7 @@ fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
 }
 
 fn entry(name: &str) -> String {
-    text(&vectors("directory_wire").section("entries")[name]).to_owned()
+    text(&wire().1[name]).to_owned()
 }
 
 pub(super) fn hash_of(entry: &str) -> Digest {
@@ -60,6 +72,11 @@ pub(super) fn hash_of(entry: &str) -> Digest {
 
 /// The vectors' Alice: her passkey, and the device it added.
 pub fn alice() -> Account {
+    static MADE: OnceLock<Account> = OnceLock::new();
+    MADE.get_or_init(make_alice).clone()
+}
+
+fn make_alice() -> Account {
     let log = vec![
         entry("genesis-alice"),
         entry("add-passkey"),
@@ -77,6 +94,11 @@ pub fn alice() -> Account {
 
 /// The vectors' Bob, with a passkey his recovery key added.
 pub fn bob() -> Account {
+    static MADE: OnceLock<Account> = OnceLock::new();
+    MADE.get_or_init(make_bob).clone()
+}
+
+fn make_bob() -> Account {
     let genesis = entry("genesis-bob");
     let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("bob-recovery"));
     let (passkey, credential_id, point) = passkey();
