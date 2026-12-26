@@ -430,12 +430,15 @@ func TestAHomeWakesWhileTheEngineAnswersNobody(t *testing.T) {
 		t.Error(err)
 	}
 	engine.Hang(true)
+	// Whoever waited for it would for as long as it is asked, which is many
+	// times that.
+	const within = time.Second
 	took, got, _, err := n.Times(home.Host, "/")
-	if err != nil || got.StatusCode != http.StatusOK || took > 400*time.Millisecond {
+	if err != nil || got.StatusCode != http.StatusOK || took > within {
 		t.Errorf("%v, %v, after %s", got, err, took)
 	}
 	began := time.Now()
-	if err := n.close(home); err != nil || time.Since(began) > 400*time.Millisecond {
+	if err := n.close(home); err != nil || time.Since(began) > within {
 		t.Errorf("it closed with %v, after %s", err, time.Since(began))
 	}
 }

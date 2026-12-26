@@ -22,8 +22,8 @@
 //
 // serve exits 0 once told to stop (SIGTERM, SIGINT, `cyfr-hostd node stop`)
 // and every home has closed, and its Locus with it, 1 when it could not serve
-// or one of them did not end well, and 64 on usage. A command exits 0 when it is done, 1 when
-// it is not, and 64 on usage.
+// or one of them did not end well, and 64 on usage. A command exits 0 when it
+// is done, 1 when it is not, and 64 on usage.
 package main
 
 import (

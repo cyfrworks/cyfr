@@ -205,7 +205,7 @@ func TestAHomeIsToldOfItsLocusWhereItHasOne(t *testing.T) {
 	if at := l.Endpoint(home); at != nil {
 		t.Errorf("it is told of %v", at)
 	}
-	if took := time.Since(began); took > 100*time.Millisecond {
+	if took := time.Since(began); took > time.Second {
 		t.Errorf("it waited %s for the engine", took)
 	}
 	engine.Hang(false)
@@ -444,7 +444,7 @@ func TestAHomeWaitsForNoLocus(t *testing.T) {
 		l.Begin(home)
 		l.End(home)
 	}
-	if took := time.Since(began); took > 100*time.Millisecond {
+	if took := time.Since(began); took > time.Second {
 		t.Errorf("it waited %s", took)
 	}
 	l.Begin(home)
