@@ -2,15 +2,20 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The teller's client at a socket, against a teller that holds no key and
-//! answers what each test says, frame by frame.
+//! answers what each test says, frame by frame. `live` has the same client
+//! at the socket of a real one.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[cfg(target_os = "linux")]
+mod live;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use arca::Lane;
@@ -18,15 +23,22 @@ use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::teller::{
     ACK_BYTES, Answer, Control, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind,
-    IntakeKey, Job, MAX_FRAME_BYTES, MAX_IN_FLIGHT_BYTES, Opening, Owed, Placement, RequestHead,
-    SendLimits, TellerRefusal, Template, VERSION,
+    Grant, GrantCode, Held, IntakeKey, Job, MAX_FRAME_BYTES, MAX_IN_FLIGHT_BYTES, Opening, Owed,
+    Placement, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal, Template, VERSION,
+    Variable,
 };
-use prima::{Activation, Actor, Class, Generation, HomeId, Refusal};
+use prima::{
+    Activation, Actor, Class, EntryId, Generation, HomeId, Refusal, RunId, Secret, StandingId,
+};
 use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
-use sanctum::testing::{AllowGate, Parts, people};
-use sanctum::{Attach, Custody, Floor, Sanctum};
+use sanctum::testing::{AllowGate, FakeCustody, FakeKept, Parts, custody as jobs, people};
+use sanctum::{
+    Attach, Custody, Floor, GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient,
+    Relayed, Sanctum, Source, ToDisclose, Upgrade,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
 
 /// How many tellers this process has bound: each has a folder of its own.
@@ -662,4 +674,944 @@ async fn a_body_that_does_not_reach_its_end_fails_once_and_is_over() {
         assert_eq!(named(&failed), failure);
         assert_eq!(third, None);
     }
+}
+
+// Every other job, each asked over a socket of its own.
+
+/// Has a teller take one job, answer it so, and say what it was asked. The
+/// job has no body behind it.
+fn answering(answer: Answer) -> (PathBuf, tokio::task::JoinHandle<Job>) {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        let job = connection.job().await;
+        connection.write_frame(answer.into()).await;
+        assert!(connection.exchange.done());
+        job
+    });
+    (path, served)
+}
+
+/// A client whose home's rows say what `FakeKept` has them say.
+fn keeping(path: &Path) -> (Custody, FakeKept) {
+    let (custody, kept) = (Custody::new(path), FakeKept::default());
+    jobs::keeps(&custody, kept.clone());
+    (custody, kept)
+}
+
+fn entry() -> EntryId {
+    EntryId::mint(1, [9; 10])
+}
+
+fn reader() -> Reader {
+    Reader::Attempt {
+        run: RunId::mint(1, [1; 10]),
+        attempt: Generation::FIRST,
+    }
+}
+
+#[tokio::test]
+async fn a_secret_is_sealed_and_sealed_again_for_less() {
+    let kept = FakeKept::default().account;
+    let sealing = Sealed {
+        kid: "k1".to_owned(),
+        enc: "enc".to_owned(),
+        ciphertext: "text".to_owned(),
+    };
+    let (path, served) = answering(sealed());
+    let (custody, generation) = (Custody::new(&path), Generation::FIRST);
+    let envelope = jobs::seal(
+        &custody,
+        generation,
+        (*kept.binding).clone(),
+        sealing.clone(),
+    );
+    assert_eq!(envelope.await, Ok(Envelope("sealed".to_owned())));
+    let asked = Job::Seal {
+        generation,
+        binding: (*kept.binding).clone(),
+        sealed: sealing,
+    };
+    assert_eq!(served.await.unwrap(), asked);
+
+    let mut narrower = (*kept.binding).clone();
+    narrower.revision += 1;
+    let (path, served) = answering(sealed());
+    let custody = Custody::new(&path);
+    let envelope = jobs::rewrap(&custody, generation, kept.clone(), narrower.clone());
+    assert_eq!(envelope.await, Ok(Envelope("sealed".to_owned())));
+    let asked = Job::Rewrap {
+        generation,
+        binding: kept.binding.clone(),
+        envelope: kept.envelope.clone(),
+        narrower: Box::new(narrower.clone()),
+    };
+    assert_eq!(served.await.unwrap(), asked);
+
+    let why = TellerRefusal::BindingWidened;
+    let (path, _served) = answering(Answer::Refused { why });
+    let custody = Custody::new(&path);
+    let refused = jobs::rewrap(&custody, generation, kept, narrower).await;
+    assert_eq!(
+        named(&refused.unwrap_err()),
+        (Class::Forbidden, "binding_widened")
+    );
+}
+
+#[tokio::test]
+async fn values_are_disclosed_together_to_the_one_that_reads_them() {
+    let kept = FakeKept::default();
+    let held = &kept.disclosed[0];
+    let to = Recipient::Session {
+        key: prima::teller::RecipientKey::new(&Secret::new([7; 32])),
+        owner: owner(),
+        programs: [(
+            "fetch".to_owned(),
+            [("KEY".to_owned(), Variable::Value(0))].into(),
+        )]
+        .into(),
+    };
+    let (path, served) = answering(Answer::Disclosed {
+        sealed: "for the reader".to_owned(),
+    });
+    let value = |field: &str| ToDisclose {
+        allowed: jobs::allowed(Generation::FIRST, held),
+        field: field.to_owned(),
+    };
+    let values = vec![value("id"), value("key")];
+    let disclosed = Custody::new(&path).disclose(values, to.clone()).await;
+    assert_eq!(disclosed.unwrap().sealed, "for the reader");
+    let Job::Disclose {
+        generation,
+        values,
+        to: asked,
+    } = served.await.unwrap()
+    else {
+        panic!("another job")
+    };
+    assert_eq!((generation, asked), (Generation::FIRST, to.clone()));
+    let fields: Vec<_> = values.iter().map(|value| value.field.as_str()).collect();
+    assert_eq!(fields, ["id", "key"]);
+    assert!(values.iter().all(|value| value.envelope == held.envelope));
+
+    // Of nothing, nobody is asked.
+    let nobody = Custody::new(Path::new("/nowhere"));
+    let nothing = nobody.disclose(Vec::new(), to).await.unwrap_err();
+    assert_eq!(named(&nothing).1, "no_credential_allowed");
+}
+
+fn owner() -> SessionOwner {
+    SessionOwner {
+        athanor: FakeKept::default().account.binding.athanor,
+        server: "mcp_1".to_owned(),
+        generation: 3,
+        epoch: 7,
+        boot: "bb_1".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_body_is_verified_whole_under_its_standings_secret() {
+    let (teller, path) = Teller::bind();
+    let body = patterned(2 * MAX_IN_FLIGHT_BYTES + 5);
+    let served = tokio::spawn(async move {
+        let mut asked = Vec::new();
+        for valid in [true, false] {
+            let mut connection = teller.accept().await;
+            let job = connection.job().await;
+            let signed = connection.request().await;
+            let verified = Answer::Verified { valid };
+            connection.write_frame(verified.into()).await;
+            asked.push((job, signed));
+        }
+        // One that cannot be asked is no signature that is wrong.
+        let mut lost = teller.accept().await;
+        lost.job().await;
+        let why = TellerRefusal::Internal;
+        lost.write_frame(Answer::Refused { why }.into()).await;
+        asked
+    });
+
+    let (custody, kept) = keeping(&path);
+    let standing = StandingId::mint(1, [3; 10]);
+    let given = PresentedMac::new(vec![1, 2, 0xff]);
+    let verify = || custody.verify(standing, MacScheme::HmacSha256, &body, &given);
+    let verified = verify().await.unwrap();
+    assert_eq!(verified.standing(), standing);
+    assert_eq!(verified.digest(), Digest::of(&body));
+    let refused = (Class::Unauthenticated, "signature_refused");
+    assert_eq!(named(&verify().await.unwrap_err()), refused);
+    let lost = (Class::Internal, "teller_failed");
+    assert_eq!(named(&verify().await.unwrap_err()), lost);
+
+    for (job, signed) in served.await.unwrap() {
+        assert!(signed == body, "{} bytes", signed.len());
+        let Job::Verify {
+            binding,
+            signature,
+            scheme,
+            ..
+        } = job
+        else {
+            panic!("{job:?}")
+        };
+        assert_eq!(binding, kept.signing.binding);
+        assert_eq!(
+            (signature.as_str(), scheme),
+            ("AQL_", MacScheme::HmacSha256)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_client_no_home_has_bound_its_rows_to_asks_nothing_of_them() {
+    let custody = Custody::new(Path::new("/nowhere"));
+    let unbound = (Class::Internal, "credentials_not_kept");
+    let given = PresentedMac::new(vec![1]);
+    let standing = StandingId::mint(1, [3; 10]);
+    let verified = custody.verify(standing, MacScheme::HmacSha256, b"", &given);
+    assert_eq!(named(&verified.await.unwrap_err()), unbound);
+    let masked = custody.mask(reader(), pieces([])).await;
+    assert_eq!(named(&masked.map(drop).unwrap_err()), unbound);
+    let begin = GrantStep::Begin { scopes: Vec::new() };
+    let begun = jobs::exchange(&custody, entry(), begin).await;
+    assert_eq!(named(&begun.unwrap_err()), unbound);
+
+    // A copy of it that was there before is bound with it.
+    let copy = custody.clone();
+    let nothing = FakeKept {
+        disclosed: Vec::new(),
+        ..FakeKept::default()
+    };
+    jobs::keeps(&custody, nothing);
+    let masked = copy.mask(reader(), pieces([])).await;
+    assert_eq!(
+        named(&masked.map(drop).unwrap_err()),
+        (Class::Internal, "nothing_disclosed")
+    );
+}
+
+#[tokio::test]
+async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
+    let step = async |step: GrantStep, answer: Answer| {
+        let (path, served) = answering(answer);
+        let (custody, _) = keeping(&path);
+        let came_to = jobs::exchange(&custody, entry(), step).await;
+        (came_to, served.await.unwrap())
+    };
+    let kept = FakeKept::default();
+    let address = "104.18.6.192:443".parse().unwrap();
+
+    let begun = Answer::Begun {
+        attempt: Envelope("an attempt".to_owned()),
+        challenge: "a challenge".to_owned(),
+    };
+    let scopes = vec!["mail.read".to_owned()];
+    let (came_to, job) = step(GrantStep::Begin { scopes }, begun.clone()).await;
+    assert_eq!(came_to, Ok((begun, None)));
+    let Job::Exchange { client, grant, .. } = job else {
+        panic!("{job:?}")
+    };
+    assert_eq!((client, grant), (kept.client, Grant::Begin));
+
+    let granted = Answer::Granted {
+        envelope: Envelope("the tokens".to_owned()),
+        expires_at: Some(17),
+        scopes: Some(vec!["mail.read".to_owned()]),
+    };
+    let code = GrantStep::Code {
+        code: GrantCode("4/0A".to_owned()),
+        state: "a state".to_owned(),
+        address,
+    };
+    let (came_to, job) = step(code, granted.clone()).await;
+    let account = *kept.account.binding.clone();
+    assert_eq!(came_to, Ok((granted.clone(), Some(account.clone()))));
+    let Job::Exchange { grant, .. } = job else {
+        panic!("{job:?}")
+    };
+    let asked = Grant::Code {
+        code: GrantCode("4/0A".to_owned()),
+        attempt: kept.attempt,
+        redirect_uri: kept.redirect_uri,
+        account: Box::new(account.clone()),
+        address,
+    };
+    assert_eq!(grant, asked);
+
+    // New tokens are the account's next revision.
+    let (came_to, job) = step(GrantStep::Refresh { address }, granted.clone()).await;
+    let next = prima::teller::Binding {
+        revision: account.revision + 1,
+        ..account
+    };
+    assert_eq!(came_to, Ok((granted, Some(next))));
+    let Job::Exchange { grant, .. } = job else {
+        panic!("{job:?}")
+    };
+    let account = kept.account;
+    assert_eq!(grant, Grant::Refresh { account, address });
+
+    let why = TellerRefusal::GrantRefused;
+    let refused = step(GrantStep::Refresh { address }, Answer::Refused { why }).await;
+    let refused = refused.0.unwrap_err();
+    assert_eq!(named(&refused), (Class::SetupRequired, "grant_refused"));
+}
+
+/// These pieces, and then the end.
+fn pieces<const N: usize>(pieces: [Raw; N]) -> Source<Raw> {
+    Source::new(sanctum::testing::Listed(pieces.into()))
+}
+
+/// What is written as a test writes it, and ends when its sender is dropped.
+struct Written(mpsc::Receiver<Raw>);
+
+impl sanctum::Items<Raw> for Written {
+    fn next(&mut self) -> prima::task::BoxFuture<'_, Option<Raw>> {
+        Box::pin(self.0.recv())
+    }
+}
+
+fn written_by_hand() -> (mpsc::Sender<Raw>, Source<Raw>) {
+    let (write, written) = mpsc::channel(1);
+    (write, Source::new(Written(written)))
+}
+
+/// All that is left of `body`, whole.
+async fn read(body: &mut Source<Result<Vec<u8>, Refusal>>) -> Vec<u8> {
+    let mut read = Vec::new();
+    while let Some(piece) = body.next().await {
+        read.extend(piece.unwrap());
+    }
+    read
+}
+
+impl Connection {
+    /// Takes the job of a mask and says that it is ready.
+    async fn masks(&mut self) -> Job {
+        let job = self.job().await;
+        self.write_frame(Answer::Masking.into()).await;
+        job
+    }
+
+    /// Sends back what it is sent until that ends, and answers with what.
+    /// A piece is acknowledged only once it has gone back.
+    async fn echo(&mut self) -> Flow {
+        let mut held = VecDeque::new();
+        let mut over = None;
+        loop {
+            while let Some(chunk) = held.pop_front() {
+                if self.exchange.room(End::Teller) < Vec::len(&chunk) {
+                    held.push_front(chunk);
+                    break;
+                }
+                let ack = self.owed.take(chunk.len());
+                self.write_frame(Frame::Data(chunk)).await;
+                if let Some(ack) = ack {
+                    self.write_frame(ack.into()).await;
+                }
+            }
+            if let Some(over) = over
+                && held.is_empty()
+            {
+                return over;
+            }
+            match self.read_frame().await.expect("the home hung up") {
+                Frame::Data(bytes) => held.push_back(bytes),
+                Frame::Control(control) => match *control {
+                    Control::Flow(flow @ (Flow::End | Flow::Cut)) => over = Some(flow),
+                    Control::Flow(Flow::Ack { .. }) => {}
+                    other => panic!("{other:?}"),
+                },
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_is_written_is_masked_as_it_comes_and_ends_as_it_ended() {
+    for (last, over) in [(None, Flow::End), (Some(Raw::Cut), Flow::Cut)] {
+        let (teller, path) = Teller::bind();
+        let served = tokio::spawn(async move {
+            let mut connection = teller.accept().await;
+            let job = connection.masks().await;
+            let over = connection.echo().await;
+            connection.write_frame(Frame::Data(b"tail".to_vec())).await;
+            connection.write_frame(Flow::End.into()).await;
+            (job, over)
+        });
+        let (custody, kept) = keeping(&path);
+        let (write, raw) = written_by_hand();
+        let Masked { mut masked } = custody.mask(reader(), raw).await.unwrap();
+        // Each piece is there before the next is written.
+        for piece in [b"one".to_vec(), b"two".to_vec()] {
+            write.send(Raw::Data(piece.clone())).await.unwrap();
+            assert_eq!(masked.next().await, Some(Ok(piece)));
+        }
+        // One with nothing in it is none.
+        write.send(Raw::Data(Vec::new())).await.unwrap();
+        let ends = async {
+            if let Some(last) = last {
+                write.send(last).await.unwrap();
+            }
+            drop(write);
+        };
+        let ((), rest) = tokio::join!(ends, read(&mut masked));
+        assert_eq!(rest, b"tail");
+        assert_eq!(masked.next().await, None);
+        let (job, ended) = served.await.unwrap();
+        assert_eq!(ended, over);
+        let asked = Job::Mask {
+            generation: Generation::FIRST,
+            disclosed: kept.disclosed,
+        };
+        assert_eq!(job, asked);
+    }
+}
+
+/// How often it was asked for more, and the same piece each time.
+struct Counted {
+    asked: Arc<AtomicUsize>,
+    left: usize,
+}
+
+impl sanctum::Items<Raw> for Counted {
+    fn next(&mut self) -> prima::task::BoxFuture<'_, Option<Raw>> {
+        Box::pin(async {
+            if self.left == 0 {
+                return None;
+            }
+            self.left -= 1;
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            Some(Raw::Data(patterned(MAX_FRAME_BYTES)))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_long_mask_is_written_no_faster_than_it_is_read() {
+    const PIECES: usize = 80;
+    let credit = MAX_IN_FLIGHT_BYTES / MAX_FRAME_BYTES;
+    assert!(PIECES > 4 * credit);
+    let (teller, path) = Teller::bind();
+    let (took, mut taken) = mpsc::unbounded_channel();
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        connection.masks().await;
+        // As much as the home may send before any of it is acknowledged,
+        // and no more comes.
+        let mut held = 0;
+        while held < MAX_IN_FLIGHT_BYTES {
+            let frame = connection.read_frame().await;
+            let Some(Frame::Data(bytes)) = frame else {
+                panic!("{frame:?}")
+            };
+            held += bytes.len();
+        }
+        let more = tokio::time::timeout(Duration::from_millis(50), connection.read_frame()).await;
+        assert!(more.is_err(), "{more:?}");
+        took.send(()).unwrap();
+        let ack = Flow::Ack { bytes: held as u64 };
+        connection.write_frame(ack.into()).await;
+        for _ in 0..credit {
+            connection.data(&patterned(MAX_FRAME_BYTES)).await;
+        }
+        let over = connection.echo().await;
+        connection.write_frame(Flow::End.into()).await;
+        over
+    });
+
+    let asked = Arc::new(AtomicUsize::new(0));
+    let raw = Source::new(Counted {
+        asked: asked.clone(),
+        left: PIECES,
+    });
+    let (custody, _) = keeping(&path);
+    let Masked { mut masked } = custody.mask(reader(), raw).await.unwrap();
+    // Nothing is asked for until somebody reads.
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+    // Whoever reads stops waiting often, and nothing is lost by it.
+    let first = loop {
+        tokio::select! {
+            piece = masked.next() => break piece,
+            _ = tokio::time::sleep(Duration::from_millis(1)) => {
+                // One more than is on its way is held for when there is room.
+                assert!(asked.load(Ordering::Relaxed) <= credit + 1 || taken.try_recv().is_ok());
+            }
+        }
+    };
+    let mut read_back = first.unwrap().unwrap();
+    read_back.extend(read(&mut masked).await);
+    assert_eq!(served.await.unwrap(), Flow::End);
+    assert_eq!(asked.load(Ordering::Relaxed), PIECES);
+    let whole = patterned(MAX_FRAME_BYTES).repeat(PIECES);
+    assert!(read_back == whole, "{} bytes", read_back.len());
+}
+
+/// Far longer than a teller may be silent before it has answered.
+const HOURS: Duration = Duration::from_secs(5 * 60 * 60);
+
+#[tokio::test(start_paused = true)]
+async fn a_mask_and_a_socket_outlive_any_silence_once_they_are_open() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        let mut mask = teller.accept().await;
+        mask.masks().await;
+        assert_eq!(mask.echo().await, Flow::End);
+        mask.write_frame(Flow::End.into()).await;
+        let mut socket = teller.accept().await;
+        socket.opens().await;
+        tokio::time::sleep(HOURS).await;
+        socket.write_frame(Frame::Data(b"late".to_vec())).await;
+        assert_eq!(
+            socket.read_frame().await,
+            Some(Frame::Data(b"later".to_vec()))
+        );
+        socket.write_frame(Flow::End.into()).await;
+    });
+
+    let (custody, _) = keeping(&path);
+    let (write, raw) = written_by_hand();
+    let Masked { mut masked } = custody.mask(reader(), raw).await.unwrap();
+    let began = Instant::now();
+    let later = async {
+        tokio::time::sleep(HOURS).await;
+        write.send(Raw::Data(b"at last".to_vec())).await.unwrap();
+        drop(write);
+    };
+    let ((), read) = tokio::join!(later, read(&mut masked));
+    assert_eq!(read, b"at last");
+    assert!(began.elapsed() >= HOURS);
+
+    let mut socket = opened(&path).await;
+    let began = Instant::now();
+    assert_eq!(socket.next().await, Some(Ok(b"late".to_vec())));
+    assert!(began.elapsed() >= HOURS);
+    tokio::time::sleep(HOURS).await;
+    socket.send(b"later".to_vec()).await.unwrap();
+    assert_eq!(socket.next().await, None);
+    served.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mask_and_a_socket_that_are_never_answered_are_given_up() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        for _ in 0..2 {
+            let mut silent = teller.accept().await;
+            silent.job().await;
+            assert_eq!(silent.read_frame().await, None);
+        }
+        // Neither is asked a second time.
+        let again = tokio::time::timeout(2 * RETRY_FOR, teller.accept()).await;
+        assert!(again.is_err());
+    });
+
+    let (custody, _) = keeping(&path);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let raw = Source::new(Counted {
+        asked: asked.clone(),
+        left: 1,
+    });
+    let began = Instant::now();
+    let silent = custody.mask(reader(), raw).await;
+    assert_eq!(named(&silent.map(drop).unwrap_err()), GONE);
+    assert!(began.elapsed() >= QUIET_FOR && began.elapsed() < 2 * QUIET_FOR);
+    // What was written was not asked for by a teller that was not ready.
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+
+    // A platform is given its own time on top, and may have been asked.
+    let limit = QUIET_FOR + Duration::from_millis(upgrade().timeout_ms);
+    let began = Instant::now();
+    let silent = custody.socket(bots(), upgrade()).await;
+    assert_eq!(named(&silent.map(drop).unwrap_err()), UNCERTAIN);
+    assert!(began.elapsed() >= limit && began.elapsed() < 2 * limit);
+    served.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mask_whose_teller_comes_back_is_asked_again_with_nothing_lost() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        teller.accept().await.job().await;
+        let mut back = teller.accept().await;
+        back.masks().await;
+        assert_eq!(back.echo().await, Flow::End);
+        back.write_frame(Flow::End.into()).await;
+    });
+    let (custody, _) = keeping(&path);
+    let raw = pieces([Raw::Data(b"all of it".to_vec())]);
+    let Masked { mut masked } = custody.mask(reader(), raw).await.unwrap();
+    assert_eq!(read(&mut masked).await, b"all of it");
+    served.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_mask_ends_from_either_side_and_never_as_if_it_were_whole() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        // It goes away, refuses, and says that it is over before it was
+        // sent all: each in the middle of what is written.
+        let why = TellerRefusal::Internal;
+        for last in [
+            Vec::new(),
+            written(Answer::Refused { why }),
+            written(Flow::End),
+        ] {
+            let mut connection = teller.accept().await;
+            connection.masks().await;
+            connection.read_frame().await;
+            connection.write_unchecked(&last).await;
+        }
+        // Whoever reads lets go of it, and it is hung up on.
+        let mut left = teller.accept().await;
+        left.masks().await;
+        assert_eq!(left.read_frame().await, None);
+        // Refused before it is ready.
+        let mut busy = teller.accept().await;
+        busy.job().await;
+        let why = TellerRefusal::Busy;
+        busy.write_frame(Answer::Refused { why }.into()).await;
+    });
+
+    let (custody, _) = keeping(&path);
+    for failure in [GONE, (Class::Internal, "teller_failed"), BROKEN] {
+        let (write, raw) = written_by_hand();
+        let Masked { mut masked } = custody.mask(reader(), raw).await.unwrap();
+        write.send(Raw::Data(b"some".to_vec())).await.unwrap();
+        let failed = masked.next().await.unwrap().unwrap_err();
+        assert_eq!(named(&failed), failure);
+        assert_eq!(masked.next().await, None);
+        // What was to be masked is let go of with it.
+        assert!(write.is_closed());
+    }
+    let (write, raw) = written_by_hand();
+    let masked = custody.mask(reader(), raw).await.unwrap();
+    drop(masked);
+    assert!(write.is_closed());
+    let busy = custody.mask(reader(), pieces([])).await;
+    assert_eq!(
+        named(&busy.map(drop).unwrap_err()),
+        (Class::RateLimited, "teller_busy")
+    );
+    served.await.unwrap();
+}
+
+// A socket.
+
+fn upgrade() -> Upgrade {
+    Upgrade {
+        head: RequestHead {
+            method: Method::Get,
+            url: "https://gateway.example.com/?v=10".to_owned(),
+            headers: vec![("sec-websocket-version".to_owned(), "13".to_owned())],
+        },
+        address: "162.159.135.234:443".parse().unwrap(),
+        message: Template::parse(r#"{"token":"{}"}"#).unwrap(),
+        timeout_ms: 3_000,
+    }
+}
+
+/// Permission to use a bot's token.
+fn bots() -> Allowed {
+    jobs::allowed(Generation::FIRST, &FakeKept::default().signing)
+}
+
+fn upgraded(status: u16) -> Answer {
+    Answer::Head {
+        status,
+        headers: vec![("sec-websocket-accept".to_owned(), "yes".to_owned())],
+    }
+}
+
+async fn opened(path: &Path) -> Relayed {
+    let relayed = Custody::new(path).socket(bots(), upgrade()).await.unwrap();
+    assert_eq!(relayed.status, 101);
+    relayed
+}
+
+impl Connection {
+    /// Takes the job of a socket and says that it is open.
+    async fn opens(&mut self) -> Job {
+        let job = self.job().await;
+        self.write_frame(upgraded(101).into()).await;
+        job
+    }
+}
+
+fn is(frame: &Option<Frame>, flow: Flow) -> bool {
+    matches!(frame, Some(Frame::Control(control)) if **control == Control::Flow(flow))
+}
+
+#[tokio::test]
+async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked_for() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        let job = connection.opens().await;
+        connection.write_frame(Frame::Data(b"hello".to_vec())).await;
+        let mut said = Vec::new();
+        loop {
+            let frame = connection.read_frame().await;
+            let is_over = is(&frame, Flow::End);
+            said.push(frame.expect("the home hung up"));
+            if is_over {
+                break;
+            }
+        }
+        // The platform says why it hangs up after the home has ended.
+        connection.write_frame(Frame::Data(b"bye".to_vec())).await;
+        connection.write_frame(Flow::End.into()).await;
+        (job, said)
+    });
+
+    let mut socket = opened(&path).await;
+    assert_eq!(socket.headers[0].1, "yes");
+    assert_eq!(socket.next().await, Some(Ok(b"hello".to_vec())));
+    socket.send(b"before".to_vec()).await.unwrap();
+    socket.inject().await.unwrap();
+    // It goes once, and the socket is none the worse for being asked again.
+    let spent = socket.inject().await.unwrap_err();
+    assert_eq!(named(&spent), (Class::Conflict, "message_spent"));
+    socket.send(b"after".to_vec()).await.unwrap();
+    socket.end().await.unwrap();
+    let over = (Class::Unavailable, "connection_over");
+    assert_eq!(
+        named(&socket.send(b"more".to_vec()).await.unwrap_err()),
+        over
+    );
+    assert_eq!(socket.next().await, Some(Ok(b"bye".to_vec())));
+    assert_eq!(socket.next().await, None);
+    assert_eq!(named(&socket.end().await.unwrap_err()), over);
+
+    let (job, said) = served.await.unwrap();
+    let data = |bytes: &[u8]| Frame::Data(bytes.to_vec());
+    let expected = [
+        data(b"before"),
+        Flow::Inject.into(),
+        data(b"after"),
+        Flow::End.into(),
+    ];
+    assert_eq!(said, expected);
+    let Held { binding, envelope } = FakeKept::default().signing;
+    let Upgrade {
+        head,
+        address,
+        message,
+        timeout_ms,
+    } = upgrade();
+    let asked = Job::Socket {
+        generation: Generation::FIRST,
+        binding,
+        envelope,
+        head,
+        address,
+        message,
+        timeout_ms,
+    };
+    assert_eq!(job, asked);
+}
+
+#[tokio::test]
+async fn a_socket_holds_both_ends_to_their_credit() {
+    let (teller, path) = Teller::bind();
+    let (up, down) = (
+        patterned(3 * MAX_IN_FLIGHT_BYTES + 11),
+        patterned(2 * MAX_IN_FLIGHT_BYTES + 7),
+    );
+    let (sent, answered) = (up.clone(), down.clone());
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        connection.opens().await;
+        // All it may say before the home has read any, while the home waits
+        // for room to say more itself.
+        let (now, later) = answered.split_at(MAX_IN_FLIGHT_BYTES);
+        for chunk in now.chunks(MAX_FRAME_BYTES) {
+            connection.write_frame(Frame::Data(chunk.to_vec())).await;
+        }
+        let request = connection.request().await;
+        connection.respond(later).await;
+        request
+    });
+
+    let mut socket = opened(&path).await;
+    // It is waited for while there is no room, and what comes is kept.
+    socket.send(up).await.unwrap();
+    socket.end().await.unwrap();
+    let mut read = Vec::new();
+    while let Some(piece) = socket.next().await {
+        read.extend(piece.unwrap());
+    }
+    assert!(read == down, "{} bytes", read.len());
+    assert!(served.await.unwrap() == sent);
+}
+
+#[tokio::test]
+async fn what_was_to_be_said_goes_out_though_nobody_waits_for_it() {
+    let (teller, path) = Teller::bind();
+    let body = patterned(MAX_IN_FLIGHT_BYTES + 3);
+    let expected = body.clone();
+    let (go, gone) = tokio::sync::oneshot::channel::<()>();
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        connection.opens().await;
+        gone.await.unwrap();
+        let mut taken = Vec::new();
+        while taken.len() < body.len() {
+            let Some(Frame::Data(bytes)) = connection.read_frame().await else {
+                panic!("the home hung up")
+            };
+            let ack = connection.owed.take(bytes.len());
+            taken.extend(bytes);
+            if let Some(ack) = ack {
+                connection.write_frame(ack.into()).await;
+            }
+        }
+        connection.write_frame(Flow::End.into()).await;
+        taken
+    });
+    let mut socket = opened(&path).await;
+    let saying = socket.send(expected.clone());
+    let left = tokio::time::timeout(Duration::from_millis(20), saying).await;
+    assert!(left.is_err(), "nobody has taken it");
+    go.send(()).unwrap();
+    assert_eq!(socket.next().await, None);
+    assert!(served.await.unwrap() == expected);
+}
+
+#[tokio::test]
+async fn a_socket_ends_from_either_side_and_is_told_of_once() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        // The platform did not open it.
+        let mut refused = teller.accept().await;
+        refused.job().await;
+        refused.write_frame(upgraded(403).into()).await;
+        refused.write_frame(Flow::End.into()).await;
+        // The teller refuses it before and after it was open.
+        let mut never = teller.accept().await;
+        never.job().await;
+        let why = TellerRefusal::AddressRefused;
+        never.write_frame(Answer::Refused { why }.into()).await;
+        let mut echoed = teller.accept().await;
+        echoed.opens().await;
+        echoed.write_frame(Frame::Data(b"some".to_vec())).await;
+        let why = TellerRefusal::CredentialEchoed;
+        echoed.write_frame(Answer::Refused { why }.into()).await;
+        // It goes away with the socket open.
+        let mut gone = teller.accept().await;
+        gone.opens().await;
+        gone.write_frame(Frame::Data(b"some".to_vec())).await;
+        drop(gone);
+        // It breaks the wire, and stays.
+        let mut broken = teller.accept().await;
+        broken.opens().await;
+        broken.write_unchecked(&written(head())).await;
+        while broken.read_frame().await.is_some() {}
+        // The home lets go of it.
+        let mut left = teller.accept().await;
+        left.opens().await;
+        assert_eq!(left.read_frame().await, None);
+    });
+
+    let custody = Custody::new(&path);
+    let mut closed = custody.socket(bots(), upgrade()).await.unwrap();
+    assert_eq!(closed.status, 403);
+    let over = (Class::Unavailable, "connection_over");
+    assert_eq!(named(&closed.send(b"?".to_vec()).await.unwrap_err()), over);
+    assert_eq!(closed.next().await, None);
+
+    let never = custody.socket(bots(), upgrade()).await;
+    assert_eq!(
+        named(&never.map(drop).unwrap_err()),
+        (Class::Forbidden, "address_refused")
+    );
+
+    // What came before is read, and then why it ended.
+    let mut echoed = opened(&path).await;
+    assert_eq!(echoed.next().await, Some(Ok(b"some".to_vec())));
+    let why = echoed.next().await.unwrap().unwrap_err();
+    assert_eq!(named(&why), (Class::Internal, "credential_echoed"));
+    assert_eq!(echoed.next().await, None);
+
+    // Whoever is saying something is told, and so is whoever reads.
+    for (before, failure) in [(Some(b"some".to_vec()), UNCERTAIN), (None, BROKEN)] {
+        let mut socket = opened(&path).await;
+        let why = loop {
+            if let Err(why) = socket.send(patterned(MAX_FRAME_BYTES)).await {
+                break why;
+            }
+        };
+        assert_eq!(named(&why), failure);
+        let late = socket.send(b"late".to_vec()).await.unwrap_err();
+        assert_eq!(named(&late), over);
+        if let Some(before) = before {
+            assert_eq!(socket.next().await, Some(Ok(before)));
+        }
+        assert_eq!(named(&socket.next().await.unwrap().unwrap_err()), failure);
+        assert_eq!(socket.next().await, None);
+    }
+
+    drop(opened(&path).await);
+    served.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_provider_that_may_have_been_asked_is_not_asked_again() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        // An attempt that is drawn asks nobody, and is drawn again.
+        teller.accept().await.job().await;
+        let mut begun = teller.accept().await;
+        begun.job().await;
+        let answer = Answer::Begun {
+            attempt: Envelope("an attempt".to_owned()),
+            challenge: "a challenge".to_owned(),
+        };
+        begun.write_frame(answer.into()).await;
+        // A refresh may have spent the token it was asked with.
+        teller.accept().await.job().await;
+        let again = tokio::time::timeout(2 * RETRY_FOR, teller.accept()).await;
+        assert!(again.is_err(), "a grant was asked for again");
+    });
+    let (custody, _) = keeping(&path);
+    let begin = GrantStep::Begin { scopes: Vec::new() };
+    assert!(jobs::exchange(&custody, entry(), begin).await.is_ok());
+    let address = "104.18.6.192:443".parse().unwrap();
+    let lost = jobs::exchange(&custody, entry(), GrantStep::Refresh { address }).await;
+    assert_eq!(named(&lost.unwrap_err()), UNCERTAIN);
+    served.await.unwrap();
+}
+
+/// Another crate's test has a script in the place of a socket, and what
+/// goes on behind an answer goes on there too.
+#[tokio::test]
+async fn a_script_masks_and_relays_as_a_teller_does() {
+    let (silent, let_go) = FakeCustody::default()
+        .answers_with(Ok(Answer::Masking), vec![b"[REDACTED]".to_vec()])
+        .answers_with(Ok(upgraded(101)), vec![b"hello".to_vec()])
+        .stalls(Some((Answer::Masking, Vec::new())));
+    let custody = silent.custody();
+    let data = |bytes: &[u8]| Frame::Data(bytes.to_vec());
+
+    let raw = pieces([Raw::Data(b"s3cr3t".to_vec()), Raw::Cut]);
+    let Masked { mut masked } = custody.mask(reader(), raw).await.unwrap();
+    assert_eq!(read(&mut masked).await, b"[REDACTED]");
+    assert_eq!(silent.heard(), [data(b"s3cr3t"), Flow::Cut.into()]);
+
+    let mut socket = custody.socket(bots(), upgrade()).await.unwrap();
+    assert_eq!(socket.next().await, Some(Ok(b"hello".to_vec())));
+    socket.inject().await.unwrap();
+    socket.send(b"beat".to_vec()).await.unwrap();
+    assert_eq!(silent.heard()[2..], [Flow::Inject.into(), data(b"beat")]);
+    assert_eq!(socket.next().await, None);
+    let over = socket.send(b"late".to_vec()).await.unwrap_err();
+    assert_eq!(named(&over), (Class::Unavailable, "connection_over"));
+
+    let masked = custody.mask(reader(), pieces([])).await.unwrap();
+    assert!(!let_go.is_cancelled());
+    drop(masked);
+    assert!(let_go.is_cancelled());
+    let asked = silent.asked();
+    assert!(matches!(asked[1].0, Job::Socket { .. }), "{asked:?}");
 }

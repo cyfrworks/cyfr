@@ -61,8 +61,8 @@ use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
 pub use custody::{
-    Attach, Attached, Custody, Disclosed, Floor, GrantStep, Granted, MacScheme, Masked,
-    PresentedMac, Recipient, Relayed, Verified,
+    Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, Granted, MacScheme, Masked,
+    PresentedMac, Raw, Reader, Recipient, Relayed, ToDisclose, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use events::{

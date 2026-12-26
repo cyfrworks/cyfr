@@ -23,8 +23,8 @@ use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
 use prima::teller::{
-    Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Job,
-    MAX_FRAME_BYTES, WireRefusal,
+    Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
+    MAX_FRAME_BYTES, Sealed, WireRefusal,
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
@@ -35,7 +35,10 @@ use prima::{
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Line, LineKind, preview, unshowable,
 };
-use crate::custody::{Courier, MacScheme, NOT_ITS_ANSWER, PresentedMac, Reply};
+use crate::custody::{
+    Attempt, Body, Courier, Exchanged, GrantStep, Kept, NOT_ITS_ANSWER, Raw, Reader, Reply, Rest,
+    SOCKET_OVER, Said,
+};
 use crate::gate::{
     Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
     NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
@@ -1214,6 +1217,7 @@ impl Tasks for Inline {
 pub struct FakeCustody {
     script: Arc<Mutex<VecDeque<Scripted>>>,
     asked: Arc<Mutex<Vec<Asked>>>,
+    heard: Arc<Mutex<Vec<Frame>>>,
     /// What each body that is next asked about is said to be, in order.
     /// One past them is signed.
     signed: Arc<Mutex<VecDeque<Result<bool, Refusal>>>>,
@@ -1225,32 +1229,232 @@ pub type Asked = (Job, Vec<u8>);
 enum Scripted {
     Answers(Result<Answer, Refusal>, Vec<Vec<u8>>),
     /// Never answered, or only so far.
-    Stalls(Option<(Answer, Vec<Vec<u8>>)>, Held),
+    Stalls(Option<(Answer, Vec<Vec<u8>>)>, LetGo),
 }
 
 /// Kept by a job whose end never comes, and says when whoever asked it has
 /// let go of it.
-struct Held(Canceller);
+struct LetGo(Canceller);
 
-impl Drop for Held {
+impl Drop for LetGo {
     fn drop(&mut self) {
         self.0.cancel();
     }
 }
 
-/// These pieces, and then nothing more for as long as it is held.
-struct Stalls(
-    VecDeque<Vec<u8>>,
-    #[expect(dead_code, reason = "dropped")] Held,
-);
+/// What a script has behind an answer: these pieces, and then the end, or
+/// nothing more for as long as it is held.
+struct Played {
+    wire: Wire,
+    pieces: VecDeque<Vec<u8>>,
+    held: Option<LetGo>,
+    /// What is to be masked. All of it is taken before the end is said.
+    raw: Option<Source<Raw>>,
+    heard: Arc<Mutex<Vec<Frame>>>,
+}
 
-impl Items<Result<Vec<u8>, Refusal>> for Stalls {
+impl Played {
+    /// Hears one frame of what the home says once it was answered.
+    fn hear(&mut self, frame: Frame) -> Result<(), Refusal> {
+        let heard = match frame {
+            Frame::Data(bytes) => Frame::Data(
+                self.wire
+                    .data(End::Home, &bytes)
+                    .map_err(|_| NOT_ITS_ANSWER)?,
+            ),
+            flow @ Frame::Control(_) => self
+                .wire
+                .cross(End::Home, flow)
+                .map_err(|_| NOT_ITS_ANSWER)?,
+        };
+        lock(&self.heard).push(heard);
+        Ok(())
+    }
+
+    async fn piece(&mut self) -> Result<Option<Vec<u8>>, Refusal> {
+        if self.wire.home.done() {
+            return Ok(None);
+        }
+        if let Some(piece) = self.pieces.pop_front() {
+            let read = self.wire.data(End::Teller, &piece);
+            return read.map(Some).map_err(|_| NOT_ITS_ANSWER);
+        }
+        if self.held.is_some() {
+            std::future::pending::<()>().await;
+        }
+        while let Some(raw) = &mut self.raw {
+            let frame = match raw.next().await {
+                Some(Raw::Data(bytes)) => Frame::Data(bytes),
+                Some(Raw::Cut) => Flow::Cut.into(),
+                None => Flow::End.into(),
+            };
+            if matches!(frame, Frame::Control(_)) {
+                self.raw = None;
+            }
+            self.hear(frame)?;
+        }
+        let end = self.wire.cross(End::Teller, Flow::End.into());
+        end.map(|_| None).map_err(|_| NOT_ITS_ANSWER)
+    }
+}
+
+impl Rest for Played {
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
-        let next = self.0.pop_front();
+        Box::pin(async { self.piece().await.transpose() })
+    }
+
+    fn say(&mut self, said: Said) -> BoxFuture<'_, Result<(), Refusal>> {
+        let frame = match said {
+            Said::Data(bytes) => Frame::Data(bytes),
+            Said::Inject => Flow::Inject.into(),
+            Said::End => Flow::End.into(),
+        };
+        let said = self.hear(frame).map_err(|_| SOCKET_OVER);
+        Box::pin(async { said })
+    }
+}
+
+/// What a home's rows would say of every standing, reader and entry alike.
+/// The envelopes are none a teller sealed, until a test gives its own.
+#[derive(Clone)]
+pub struct FakeKept {
+    pub generation: Generation,
+    pub signing: Held,
+    pub disclosed: Vec<Held>,
+    pub client: Held,
+    pub account: Held,
+    /// An attempt at the account's grant, and where its person comes back.
+    pub attempt: Envelope,
+    pub redirect_uri: String,
+}
+
+impl Default for FakeKept {
+    fn default() -> Self {
+        let held = |n: u8, kind| Held {
+            binding: Box::new(Binding {
+                home: prima::HomeId::mint([1; 10]),
+                athanor: AthanorId::mint(1, [1; 10]),
+                entry: EntryId::mint(1, [n; 10]),
+                revision: 1,
+                kind,
+                destination: Destination {
+                    hosts: vec![HostPattern::parse("kept.example").expect("a host's name")],
+                    scheme: Scheme::Https,
+                    port: 443,
+                    methods: vec![Method::Post],
+                    paths: Vec::new(),
+                },
+                disclosable: matches!(kind, CredentialKind::ApiKey),
+                oauth: None,
+            }),
+            envelope: Envelope("test".to_owned()),
+        };
+        Self {
+            generation: Generation::FIRST,
+            signing: held(1, CredentialKind::Signing),
+            disclosed: vec![held(2, CredentialKind::ApiKey)],
+            client: held(3, CredentialKind::OauthClient),
+            account: held(4, CredentialKind::Oauth),
+            attempt: Envelope("attempt".to_owned()),
+            redirect_uri: "https://home.example/back".to_owned(),
+        }
+    }
+}
+
+impl Kept for FakeKept {
+    fn generation(&self) -> Generation {
+        self.generation
+    }
+
+    fn signing(&self, _of: StandingId) -> BoxFuture<'_, Result<Held, Refusal>> {
+        Box::pin(async { Ok(self.signing.clone()) })
+    }
+
+    fn disclosed(&self, _to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>> {
+        Box::pin(async { Ok(self.disclosed.clone()) })
+    }
+
+    fn client(&self, _of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
+        Box::pin(async { Ok(self.client.clone()) })
+    }
+
+    fn attempt(&self, _of: EntryId, _state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
         Box::pin(async {
-            match next {
-                Some(piece) => Some(Ok(piece)),
-                None => std::future::pending().await,
+            Ok(Attempt {
+                envelope: self.attempt.clone(),
+                redirect_uri: self.redirect_uri.clone(),
+                account: self.account.binding.clone(),
+            })
+        })
+    }
+
+    fn account(&self, _of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
+        Box::pin(async { Ok(self.account.clone()) })
+    }
+}
+
+/// What only Sanctum itself asks of the teller, for a test that has a client
+/// and no home around it.
+pub mod custody {
+    use super::*;
+
+    /// Has `kept` stand in for a home's rows, where none are bound yet.
+    pub fn keeps(custody: &Custody, kept: FakeKept) {
+        custody.keeps(Arc::new(kept));
+    }
+
+    /// Permission to use `held` once, as a card would give it.
+    pub fn allowed(generation: Generation, held: &Held) -> Allowed {
+        Allowed {
+            line: Digest::of(held.binding.entry.to_string().as_bytes()),
+            credential: Some(Box::new(Attachable {
+                generation,
+                binding: (*held.binding).clone(),
+                envelope: held.envelope.clone(),
+            })),
+        }
+    }
+
+    pub async fn seal(
+        custody: &Custody,
+        generation: Generation,
+        binding: Binding,
+        sealed: Sealed,
+    ) -> Result<Envelope, Refusal> {
+        custody.seal(generation, binding, sealed).await
+    }
+
+    pub async fn rewrap(
+        custody: &Custody,
+        generation: Generation,
+        held: Held,
+        narrower: Binding,
+    ) -> Result<Envelope, Refusal> {
+        custody.rewrap(generation, held, narrower).await
+    }
+
+    /// What a step of a grant came to, as the teller answered it, beside the
+    /// binding the account's tokens are now sealed for.
+    pub async fn exchange(
+        custody: &Custody,
+        entry: EntryId,
+        step: GrantStep,
+    ) -> Result<(Answer, Option<Binding>), Refusal> {
+        Ok(match custody.exchange(entry, step).await? {
+            Exchanged::Begun {
+                attempt, challenge, ..
+            } => (Answer::Begun { attempt, challenge }, None),
+            Exchanged::Granted {
+                account,
+                expires_at,
+                scopes,
+            } => {
+                let answer = Answer::Granted {
+                    envelope: account.envelope,
+                    expires_at,
+                    scopes,
+                };
+                (answer, Some(*account.binding))
             }
         })
     }
@@ -1287,14 +1491,28 @@ impl FakeCustody {
     /// has let go of the job.
     pub fn stalls(self, begun: Option<(Answer, Vec<Vec<u8>>)>) -> (Self, Token) {
         let (held, let_go) = Token::new();
-        lock(&self.script).push_back(Scripted::Stalls(begun, Held(held)));
+        lock(&self.script).push_back(Scripted::Stalls(begun, LetGo(held)));
         (self, let_go)
     }
 
+    /// Its client, for a test whose home keeps no standing's secret and no
+    /// disclosure: `FakeKept` says what each is.
     pub fn custody(&self) -> Custody {
-        Custody {
-            courier: Arc::new(self.clone()),
-        }
+        let custody = self.unkept();
+        custody.keeps(Arc::new(FakeKept::default()));
+        custody
+    }
+
+    /// Its client, for a home whose own rows say what they keep.
+    pub fn unkept(&self) -> Custody {
+        Custody::over(Arc::new(self.clone()))
+    }
+
+    /// All that the home said over a mask or an open socket once it was
+    /// answered: the bytes, and where among them the message was asked for
+    /// and the end was said.
+    pub fn heard(&self) -> Vec<Frame> {
+        lock(&self.heard).clone()
     }
 
     /// Every job so far, in order.
@@ -1303,38 +1521,48 @@ impl FakeCustody {
     }
 
     /// The answer, or what is held where there will be none.
-    fn answer(&self, job: Job, body: &[u8]) -> Result<Result<Reply, Held>, Refusal> {
+    fn answer(&self, job: Job, body: Body) -> Result<Result<Reply, LetGo>, Refusal> {
         let mut wire = Wire::default();
-        let asked = wire.job(job, body).map_err(|_| NOT_ITS_ANSWER)?;
+        let (whole, raw) = match body {
+            Body::None => (None, None),
+            Body::Whole(bytes) => (Some(bytes), None),
+            Body::Comes(raw) => (None, Some(raw)),
+        };
+        let asked = wire
+            .job(job, whole.as_deref())
+            .map_err(|_| NOT_ITS_ANSWER)?;
+        let is_verify = matches!(asked.0, Job::Verify { .. });
         lock(&self.asked).push(asked);
-        let (answer, body, held) = match lock(&self.script).pop_front().ok_or(UNSCRIPTED)? {
-            Scripted::Answers(answer, body) => (answer?, body, None),
-            Scripted::Stalls(Some((answer, body)), held) => (answer, body, Some(held)),
+        let next = if is_verify {
+            let valid = lock(&self.signed).pop_front().unwrap_or(Ok(true));
+            Scripted::Answers(valid.map(|valid| Answer::Verified { valid }), Vec::new())
+        } else {
+            lock(&self.script).pop_front().ok_or(UNSCRIPTED)?
+        };
+        let (answer, pieces, held) = match next {
+            Scripted::Answers(answer, pieces) => (answer?, pieces, None),
+            Scripted::Stalls(Some((answer, pieces)), held) => (answer, pieces, Some(held)),
             Scripted::Stalls(None, held) => return Ok(Err(held)),
         };
-        let (answer, body) = wire.answer(answer, body).map_err(|_| NOT_ITS_ANSWER)?;
-        let body = match held {
-            None => Source::new(Listed(body.into_iter().map(Ok).collect())),
-            Some(held) => Source::new(Stalls(body.into(), held)),
-        };
-        Ok(Ok(Reply { answer, body }))
+        let answer = wire.answer(answer).map_err(|_| NOT_ITS_ANSWER)?;
+        // Nothing follows an answer that is whole.
+        if wire.home.done() && !pieces.is_empty() {
+            return Err(NOT_ITS_ANSWER);
+        }
+        let rest = Box::new(Played {
+            wire,
+            pieces: pieces.into(),
+            held,
+            raw,
+            heard: self.heard.clone(),
+        });
+        Ok(Ok(Reply { answer, rest }))
     }
 }
 
 impl Courier for FakeCustody {
-    fn verify<'a>(
-        &'a self,
-        _of: StandingId,
-        _scheme: MacScheme,
-        _body: &'a [u8],
-        _given: &'a PresentedMac,
-    ) -> BoxFuture<'a, Result<bool, Refusal>> {
-        let said = lock(&self.signed).pop_front().unwrap_or(Ok(true));
-        Box::pin(async { said })
-    }
-
-    fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
-        let reply = self.answer(job, &body);
+    fn job(&self, job: Job, body: Body) -> BoxFuture<'_, Result<Reply, Refusal>> {
+        let reply = self.answer(job, body);
         Box::pin(async {
             match reply? {
                 Ok(reply) => Ok(reply),
@@ -1385,11 +1613,11 @@ impl Wire {
         Ok(taken)
     }
 
-    fn job(&mut self, job: Job, body: &[u8]) -> Result<Asked, WireRefusal> {
-        let has_body = matches!(job, Job::Send { .. });
+    fn job(&mut self, job: Job, body: Option<&[u8]>) -> Result<Asked, WireRefusal> {
         let read = self.cross(End::Home, job.into())?;
-        let taken = self.data(End::Home, body)?;
-        if has_body {
+        let mut taken = Vec::new();
+        if let Some(body) = body {
+            taken = self.data(End::Home, body)?;
             self.cross(End::Home, Flow::End.into())?;
         }
         match read {
@@ -1401,20 +1629,10 @@ impl Wire {
         }
     }
 
-    fn answer(
-        &mut self,
-        answer: Answer,
-        body: Vec<Vec<u8>>,
-    ) -> Result<(Answer, Vec<Vec<u8>>), WireRefusal> {
-        let read = self.cross(End::Teller, answer.into())?;
-        let pieces = body.iter().map(|piece| self.data(End::Teller, piece));
-        let body = pieces.collect::<Result<_, _>>()?;
-        if !self.home.done() {
-            self.cross(End::Teller, Flow::End.into())?;
-        }
-        match read {
+    fn answer(&mut self, answer: Answer) -> Result<Answer, WireRefusal> {
+        match self.cross(End::Teller, answer.into())? {
             Frame::Control(control) => match *control {
-                prima::teller::Control::Answer(answer) => Ok((answer, body)),
+                prima::teller::Control::Answer(answer) => Ok(answer),
                 _ => Err(WireRefusal::OutOfOrder),
             },
             Frame::Data(_) => Err(WireRefusal::OutOfOrder),
