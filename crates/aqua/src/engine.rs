@@ -21,8 +21,7 @@ use prima::task::{Exit, Token};
 use prima::{
     Class, Generation, OpName, Operation as _, Reason, Refusal, RunId, ScopeSet, Stage, StandingId,
 };
-use sanctum::{Caller, RawCall, Sanctum, TurnClaim};
-use serde_json::value::RawValue;
+use sanctum::{Answered, Caller, RawCall, Sanctum, TurnClaim};
 
 use crate::brain;
 use crate::hand::{Doing, Hand};
@@ -47,7 +46,8 @@ const UNREADABLE: Refusal = Refusal::new(
 enum Came {
     /// It was a run, which ended so and drew on these.
     Ran(RunEnd, ScopeSet),
-    Answered(Box<RawValue>),
+    /// It was answered at once.
+    Answered(Answered),
     Refused(Refusal),
 }
 
@@ -300,7 +300,7 @@ impl Engine {
         let answer = either(gate.dispatch(&step, name, raw), token.cancelled());
         let answer = match answer.await {
             None => return Ok(None),
-            Some(Ok(answered)) => answered.answer,
+            Some(Ok(answered)) => answered,
             Some(Err(why)) if is_being_made(why.refusal()) => {
                 return Err(why.refusal().clone());
             }
@@ -412,10 +412,10 @@ fn tool_said(call: &ToolCall, came: Came) -> TurnEvent {
             let result = end.returned().map_or_else(refused, ToolOutcome::of);
             (result, read)
         }
-        Came::Answered(answer) => {
-            let answer: Result<Value, _> = json::read(answer.get().as_bytes());
+        Came::Answered(answered) => {
+            let answer: Result<Value, _> = json::read(answered.get().as_bytes());
             let result = answer.map_or(ToolOutcome::Uncertain, ToolOutcome::of);
-            (result, ScopeSet::new())
+            (result, answered.read)
         }
         Came::Refused(why) => (refused(why), ScopeSet::new()),
     };

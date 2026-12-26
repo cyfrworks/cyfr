@@ -313,7 +313,7 @@ CREATE INDEX sanctum_frames_by_athanor ON sanctum_frames (athanor_id) WHERE stat
 
 CREATE TABLE sanctum_decisions (
     decision_id INTEGER PRIMARY KEY,
-    person_id TEXT,
+    person_id TEXT NOT NULL,
     actor TEXT,
     named TEXT NOT NULL,
     stream INTEGER NOT NULL CHECK (stream IN (0, 1)),
@@ -326,7 +326,8 @@ CREATE TABLE sanctum_decisions (
     refusal TEXT,
     at INTEGER NOT NULL,
     ended_at INTEGER,
-    answer_bytes INTEGER NOT NULL
+    answer_bytes INTEGER NOT NULL,
+    read_scopes TEXT
 ) STRICT;
 
 CREATE UNIQUE INDEX sanctum_decisions_by_key ON sanctum_decisions (person_id, idem)

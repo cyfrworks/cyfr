@@ -34,8 +34,8 @@ use sanctum::testing::{
     signed_in,
 };
 use sanctum::{
-    Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall, RawSubject,
-    Sanctum, Source, Subscribe, Subscription, TurnClaim,
+    Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall,
+    RawSubject, Sanctum, Source, Subscribe, Subscription, TurnClaim,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -56,6 +56,8 @@ struct Owners {
     before: Mutex<VecDeque<Option<Meanwhile>>>,
     /// Whether what the next call was answered is lost.
     loses: AtomicBool,
+    /// What the next calls that start no run are answered, in order.
+    says: Mutex<VecDeque<Answered>>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -66,7 +68,11 @@ const LOST: Refusal = Refusal::new(
 
 impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
-        assert_eq!(call.name.as_str(), "run.start");
+        if call.name.as_str() != "run.start" {
+            let said = self.says.lock().unwrap().pop_front();
+            let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
+            return Box::pin(async { Ok(said) });
+        }
         let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
         let (first, repeat) = (opus.clone(), opus.clone());
         let meanwhile = self.meanwhile.lock().unwrap().pop_front().flatten();
@@ -467,17 +473,17 @@ pub(crate) fn says(text: &str) -> serde_json::Value {
     model(&json!([{ "text": text }]))
 }
 
-fn calls(arguments: &str) -> serde_json::Value {
+fn calls(name: &str, arguments: &str) -> serde_json::Value {
     model(&json!([
         { "text": "I will look." },
-        { "tool-call": { "id": "c1", "name": "run-start", "arguments": arguments } },
+        { "tool-call": { "id": "c1", "name": name, "arguments": arguments } },
     ]))
 }
 
 pub(crate) fn reads_a_page() -> serde_json::Value {
     let input = json!({ "url": "https://example.com" });
     let call = json!({ "entry": "r:local.http:2.0.4", "function": "api#read", "input": input });
-    calls(&call.to_string())
+    calls("run-start", &call.to_string())
 }
 
 #[tokio::test]
@@ -1069,8 +1075,11 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         { "tool-call": { "id": "c1", "name": "rm -rf", "arguments": "{}" } },
     ]));
     let cases = [
-        (calls("{"), "arguments do not read"),
-        (calls(r#"{"entry":1}"#), "arguments do not read"),
+        (calls("run-start", "{"), "arguments do not read"),
+        (
+            calls("run-start", r#"{"entry":1}"#),
+            "arguments do not read",
+        ),
         (unknown, "no such tool"),
     ];
     for (asks, why) in cases {
@@ -1230,6 +1239,39 @@ async fn what_was_said_and_done_is_captured_with_what_it_was_drawn_from() {
     );
     assert_eq!(messages[0].source_scopes, ScopeSet::new());
     assert_eq!(messages[1].source_scopes, own);
+}
+
+/// A tool that is no run is answered at once, and its answer names whose rows
+/// it was read from: the turn has read them, and so has what it says after.
+#[tokio::test]
+async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
+    let [lent, shared] = [
+        ScopeId::Athanor(athanor_of(people().seated[1])),
+        ScopeId::Shared(people().thread),
+    ];
+    let script = Scripted::default()
+        .then(ended(&calls("thread-stop", "{}")))
+        .then(ended(&says("It says hello.")));
+    let home = home(script);
+    home.owners.says.lock().unwrap().push_back(Answered {
+        answer: to_raw_value(&json!({ "found": "Hello" })).unwrap(),
+        read: ScopeSet::from_iter([lent, shared]),
+    });
+    let thread = home.say("k1", "Hi").await;
+    let turn = turn(&home, thread).await;
+    home.carry().await;
+    assert!(home.owners.says.lock().unwrap().is_empty());
+    let captured = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me()));
+        Capture::turn(tx, &grant, turn)
+    });
+    let captured = captured.await.unwrap().unwrap();
+    assert_eq!(captured.text, "Called thread.stop. Answered.");
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let read = ScopeSet::from_iter([own, lent, shared]);
+    assert_eq!(captured.source_scopes, read);
+    let told = json::write(&home.runs.started()[1].input);
+    assert!(told.contains("Hello"), "{told}");
 }
 
 #[tokio::test]

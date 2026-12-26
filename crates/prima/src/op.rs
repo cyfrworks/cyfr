@@ -77,7 +77,7 @@ pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 /// The key a caller gives one call: the same call made twice under it is
 /// done once. It is 1 to `MAX_IDEMPOTENCY_KEY_BYTES` of ASCII's visible
 /// characters, whichever surface it came by, and is kept with the call.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdempotencyKey(Box<str>);
 
 impl IdempotencyKey {

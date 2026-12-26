@@ -31,8 +31,8 @@ use prima::teller::{
 };
 use prima::{
     Actor, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation, Ingress,
-    OpDecl, OpName, Operation, PersonId, Plane, Refusal, RunId, Stage, StandingId, Stream,
-    ThreadRef, TurnId,
+    OpDecl, OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage,
+    StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
@@ -46,7 +46,7 @@ use sanctum::testing::{
 use sanctum::{
     Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
     Foundation, FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Paired, RawCall,
-    RawSubject, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
+    RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
     Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
@@ -1135,52 +1135,158 @@ async fn a_session_goes_on_when_what_would_end_it_does_not_commit() {
     assert_eq!(over.map(drop).unwrap_err().class, Class::Unauthenticated);
 }
 
-/// A key is kept of a call the home took, and of no other: whoever is
-/// refused leaves no text of their own choosing in the home, however often
-/// they try.
+/// A call's key is an `IdempotencyKey` and nothing else. It is kept of a call
+/// the home took, and of no other: whoever is refused leaves no text of their
+/// own choosing in the home, however often they try.
 #[tokio::test]
 async fn a_calls_key_is_bounded_and_none_is_kept_of_a_call_that_was_refused() {
     let home = home();
     let me = home.alice().await;
-    let written = || async {
-        let decided = testing::decided(&home.sanctum).await;
-        let probes = decided.into_iter().filter(|it| it.named == "test.probe");
-        probes.map(|it| (it.idem, it.ended)).collect::<Vec<_>>()
-    };
-    let nobody = Caller::Anonymous(Ingress::Loopback);
-    let refused = home.probe(&nobody, keyed("whatever nobody says", json!({})));
-    let unknown = at(Class::Unauthenticated, "not_signed_in", Stage::Who);
-    assert_eq!(why(refused.await), unknown);
-    assert_eq!(written().await, [(None, Some(Err(Class::Unauthenticated)))]);
-
-    // The longest key there is, and one byte more, which is no key.
-    let (longest, longer) = ("k".repeat(255), "k".repeat(256));
-    assert!(home.probe(&me, keyed(&longest, json!({}))).await.is_ok());
-    let too_long = at(
+    let since = testing::decided(&home.sanctum).await.len();
+    let longest = "k".repeat(128);
+    for key in [&*longest, "k", "order-17/a~!"] {
+        assert!(home.probe(&me, keyed(key, json!({}))).await.is_ok());
+    }
+    let unreadable = at(
         Class::InvalidArgument,
-        "idempotency_key_too_long",
+        "idempotency_key_unreadable",
         Stage::Known,
     );
-    assert_eq!(
-        why(home.probe(&me, keyed(&longer, json!({}))).await),
-        too_long
-    );
-    assert_eq!(
-        written().await,
-        [
-            (None, Some(Err(Class::Unauthenticated))),
-            (Some(longest), Some(Ok(()))),
-            (None, Some(Err(Class::InvalidArgument))),
-        ]
-    );
+    let longer = "k".repeat(129);
+    let none = ["", &longer, "k 1", "k\tk", "k\u{7f}", "cl\u{e9}"];
+    for key in none {
+        let refused = home.probe(&me, keyed(key, json!({}))).await;
+        assert_eq!(why(refused), unreadable, "{key:?}");
+    }
+    // One that is a key, of a call that is refused for something else.
+    let refused = home.probe(&me, keyed("k2", json!(7))).await;
+    assert_eq!(why(refused).2, Stage::Shaped);
+
+    let written = testing::decided(&home.sanctum).await.split_off(since);
+    let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
+    let taken = [&*longest, "k", "order-17/a~!"];
+    let taken = taken.map(|key| (Some(key.to_owned()), Some(Ok(()))));
+    let refused = vec![(None, Some(Err(Class::InvalidArgument))); none.len() + 1];
+    assert_eq!(written, [taken.to_vec(), refused].concat());
+}
+
+/// Whoever is nobody here writes nothing into the home, however often they
+/// are refused, at whichever step, and whether or not it has room. Each time
+/// is counted. Whoever is somebody is written down.
+#[tokio::test]
+async fn what_nobody_asks_is_counted_and_takes_no_storage() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let nobody = Caller::Anonymous(Ingress::Loopback);
+    let (sanctum, gate) = (&home.sanctum, home.sanctum.gate());
+    // What each of five is refused with: one that reads, one that does not,
+    // one under no key, one that names nothing and a subscription.
+    let ask = async |caller: &Caller| {
+        let probe = async |raw| home.probe(caller, raw).await.map(drop);
+        let unknown = OpName::parse("nobody.knows").unwrap();
+        let subject = serde_json::value::to_raw_value(&json!({})).unwrap();
+        let opened = gate.open::<SystemCards>(caller, RawSubject(subject.into()));
+        let refused = [
+            probe(keyed("k1", json!({}))).await,
+            probe(keyed("k1", json!(7))).await,
+            probe(keyed(&"k".repeat(300), json!({}))).await,
+            gate.dispatch(caller, unknown, raw(json!({})))
+                .await
+                .map(drop),
+            opened.await.map(drop).map_err(GateRejection::from),
+        ];
+        refused.map(|it| it.err().map(|why| why.class()))
+    };
+    let kept = async || {
+        let (folder, _) = home.file.as_ref().unwrap();
+        let size = |name| std::fs::metadata(folder.0.join(name)).map_or(0, |it| it.len());
+        let sizes = ["home.db", "home.db-wal"].map(size);
+        (testing::decisions(sanctum, 0).await, sizes)
+    };
+    let comes = |first, last| {
+        let malformed = Some(Class::InvalidArgument);
+        [first, malformed, malformed, Some(Class::NotFound), last]
+    };
+    let unknown = Some(Class::Unauthenticated);
+    for depleted in [false, true] {
+        if depleted {
+            home.depletes();
+        }
+        let (before, counted) = (kept().await, sanctum.refused_of_nobody());
+        for _ in 0..50 {
+            assert_eq!(ask(&nobody).await, comes(unknown, unknown));
+        }
+        assert_eq!(kept().await, before);
+        assert_eq!(sanctum.refused_of_nobody(), counted + 5 * 50);
+
+        let refused = comes(depleted.then_some(Class::Unavailable), None);
+        assert_eq!(ask(&me).await, refused);
+        let written = testing::decisions(sanctum, before.0.len() as u64).await;
+        let written = written
+            .into_iter()
+            .filter_map(|it| Some((it.person, it.actor, it.refusal?.class)));
+        let mine = refused.into_iter().flatten();
+        let mine = mine.map(|class| (person_of(&me), me.actor(), class));
+        assert_eq!(Vec::from_iter(written), Vec::from_iter(mine));
+        assert_eq!(sanctum.refused_of_nobody(), counted + 5 * 50);
+    }
+}
+
+/// What an answer was read from is kept with its call's key, so whoever
+/// makes the call again is told the same of it, though the home was shut in
+/// between.
+#[tokio::test]
+async fn a_repeat_is_read_from_what_its_first_was_though_the_home_opened_again() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let lent = ScopeId::Shared(SharedThreadId::mint(1, [4; 10]));
+    let probe = async |home: &Home, me: &Caller, key: &str, draws: bool| {
+        let first = move |call: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            if draws {
+                call.drew_on(lent);
+            }
+            Box::pin(async { Ok(()) })
+        };
+        let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            Box::pin(async { Ok(()) })
+        };
+        let gate = home.sanctum.gate();
+        let answered = gate.answer::<Probe>(me, keyed(key, json!({})), first, repeat);
+        answered.await.unwrap().read
+    };
+    let own = probe(&home, &me, "own", false).await;
+    assert!(matches!(
+        own.iter().collect::<Vec<_>>()[..],
+        [ScopeId::Athanor(_)]
+    ));
+    let mut both = own.clone();
+    both.insert(lent);
+    assert_eq!(probe(&home, &me, "both", true).await, both);
+    let again = async |home: &Home, me: &Caller| {
+        for (key, read) in [("own", &own), ("both", &both)] {
+            assert_eq!(probe(home, me, key, false).await, *read, "{key}");
+        }
+    };
+    again(&home, &me).await;
+
+    let Home { sanctum, file, .. } = home;
+    let (folder, lease) = file.unwrap();
+    drop(sanctum);
+    lease.release().await.unwrap();
+    let home = home_of(Some(folder));
+    let people = home.sanctum.people();
+    let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
+    let me = Caller::from(me.unwrap());
+    again(&home, &me).await;
 }
 
 #[tokio::test]
-async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
+async fn each_step_refuses_what_it_must_and_every_decision_of_somebody_is_written() {
     let home = &home();
     let me = home.alice().await;
     let probe = |caller: Caller| async move { why(home.probe(&caller, raw(json!({}))).await) };
 
+    // Nobody, of whom nothing is written.
     let nobody = Caller::Anonymous(Ingress::Loopback);
     assert_eq!(
         probe(nobody).await,
@@ -1216,13 +1322,12 @@ async fn each_step_refuses_what_it_must_and_every_decision_is_written() {
         ended,
         [
             Some(Err(Class::Unauthenticated)),
-            Some(Err(Class::Unauthenticated)),
             Some(Err(Class::Forbidden)),
             Some(Err(Class::Stale)),
             Some(Ok(())),
         ]
     );
-    assert_eq!(written[2].named, "vault.put");
+    assert_eq!(written[1].named, "vault.put");
 }
 
 #[tokio::test]
